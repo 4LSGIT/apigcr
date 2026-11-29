@@ -233,21 +233,21 @@ MySQL-native).
                   role app|pages, type platform|custom, status, verified_at
 
 Day-one rows for 4lsg: `app.4lsg.com` (app/custom — unchanged behavior),
-`4lsg.yisracase.com` (app/platform), `4lsg.p.yisracase.com` (pages/platform).
-Label order matters: tenant label directly under `p.` so **two wildcard certs
-cover everything forever** (`*.yisracase.com` + `*.p.yisracase.com`; wildcards
-match one label — `p.<slug>.yisracase.com` would need a cert per tenant).
-Vanity/custom domains are direct host bindings (CNAME, or A/ALIAS for an apex)
-with their own managed cert — never redirects. Current state
+`4lsg.yisracase.com` (app/platform), `4lsg.yisrapage.com` (pages/platform),
+`4lsg.com` (pages/custom, primary). The public platform domain is a separate
+registrable domain, `yisrapage.com` (ruled 2026-11-29 — amendment 6 below), so
+two one-label wildcards cover every tenant (`*.yisracase.com` +
+`*.yisrapage.com`). Vanity/custom domains are host bindings with their own
+managed cert — never redirects. Current state
 (registrar-verified 2026-10-05): `app.4lsg.com` (CNAME
 `ghs.googlehosted.com`) and the `4lsg.com` apex (Google anycast A/AAAA set)
 are both direct Cloud Run domain mappings, no proxy/CDN in front — and
 `4lsg.com`/`www.4lsg.com` are already `landing_hosts` rows (pages role in
 today's terms) with dead-ends redirecting to `fe-firm_site_url`. Front door:
-direct Cloud Run domain mappings are a dev/demo compromise only (Preview, not
-production-recommended, no wildcard certs); HTTPS LB + Certificate Manager
-DNS-auth wildcard certs (~$18/mo) before paying tenants — rides the
-funding-gated productionization wave with Cloud SQL.
+Cloudflare in front of every host (ruled 2026-11-29 — "Front door, hosts and
+routes" below). Direct Cloud Run domain mappings remain only for the two 4lsg
+hosts until they are moved on purpose; the HTTPS LB + Certificate Manager
+option is dropped.
 
 ### Identity ruling
 
@@ -383,10 +383,84 @@ amendments, which bind every slice that touches hosts:
 5. **Per-site page binding.** Multi-site needs `pages.site_id` (today every
    root slug serves on every public host), and token links mint on the
    primary site's canonical host.
-6. **Registrable-domain separation for public sites.** Tenant pages under
-   `*.p.yisracase.com` share a registrable domain with the app hosts (the
-   same-site cookie trap): get `p.yisracase.com` onto the Public Suffix List,
-   or serve public sites from a separate registrable domain.
+6. **Registrable-domain separation for public sites.** Tenant pages must not
+   share a registrable domain with the app hosts (the same-site cookie trap).
+   RESOLVED 2026-11-29: public sites serve from `yisrapage.com`, a separate
+   registrable domain; `*.p.yisracase.com` is not used.
+
+### Front door, hosts and routes (Fred, 2026-11-29)
+
+To be built in **v2**, while each piece can be proven. Nothing here is built
+yet. Order: (1) 4lsg first — routes, hosts, then the Cloudflare crossover,
+which is rehearsed and reversible so nothing of 4lsg's breaks; (2) then a
+fake second tenant on its own database in the same Cloud SQL instance. Step 2
+needs the P0 phases above (resolver, `getDb`, firmConfig tenanting, token
+tenancy P0-7): a second database is cheap, the code that picks it by host is
+the tenancy work. `yisrapage.com` is not registered yet (2026-11-29); if it
+is unavailable another separate registrable domain takes its place and
+nothing else here changes — keep the name in config, never in code.
+
+**Front door: Cloudflare in front of everything.** The reason is signup:
+adding a tenant or a tenant's domain must never touch Cloud Run.
+- Platform hosts: one proxied wildcard record per platform domain
+  (`*.yisracase.com`, `*.yisrapage.com`). A new tenant is a registry row.
+- Custom domains: Cloudflare for SaaS custom hostnames, created by API at
+  signup; the tenant adds a CNAME, we poll until active. 100 hostnames are
+  included on the Free plan, $0.10/mo each beyond (checked 2026-11-29).
+- One Worker forwards every request to the single Cloud Run URL with
+  `x-original-host` + the shared secret (invariant 1). No domain mappings, no
+  load balancer, no Certificate Manager.
+- Binding requirements, same slice as the Worker: (a) the origin FAILS CLOSED
+  — a request without the secret never gets a tenant from a header, and the
+  bare `run.app` URL serves nothing; (b) `lib/rateLimiter.getClientIp` reads
+  `cf-connecting-ip` when, and only when, the secret is present (its own
+  header says to revisit on this change; `routes/pageLanding.js` still has the
+  inline `cf-connecting-ip || req.ip` copy); (c) an unknown host is a hard
+  failure, never the staff app (today a host mapped to Cloud Run but absent
+  from `landing_hosts` gets `/login`).
+- Accepted: Cloudflare terminates TLS for app traffic too. A tenant apex only
+  works where the tenant's DNS flattens CNAMEs; otherwise `www` + an apex
+  redirect.
+
+**Hosts per tenant.** Two platform hosts always exist: `<slug>.yisracase.com`
+(app) and `<slug>.yisrapage.com` (public). A tenant may register two custom
+hosts: an app host (`app.acme.com`) and a **primary public host**
+(`acme.com`), plus any number of additional public hosts
+(`acmeotherdomain.com`). Amendment 3 still holds for the app side.
+
+**The public host serves the whole public surface at the same paths** — what
+`landingAllowed` serves on 4lsg.com today: `/p /b /book /m /f /r /v /t /d /c
+/u` and their APIs. `acme.com/m/<token>` and `acme.yisrapage.com/m/<token>`
+are the same resource.
+
+**Link minting = primary public host, platform host as fallback.**
+`firmConfig.publicUrl()` already has this shape (`landing_hosts[0]`, else
+`app_url`): it becomes "the tenant's primary public host when its status is
+active, else `<slug>.yisrapage.com`". Both always answer every token path, so
+a link minted on a custom domain that later lapses still has a working twin.
+
+**Reserved paths.** Every single-character first path segment is reserved for
+the platform, used or not, with the named allowlist. Root slugs and pinned
+paths of one character are refused at write (`pageService.SLUG_RE` accepts
+them today; the allowlist only wins at serve time).
+
+**One table for pins (`host_routes`)** instead of `host`/`path` columns per
+feature: `host` (a registered public host), `path`, `kind`
+(page | booking | form | redirect), `target`, `mode` (serve | redirect),
+optional default `src` tag, status. One lookup in `pageHostMiddleware`, before
+any canonicalization, so `acmeotherdomain.com/booknow` can serve booking view
+`book1` (or redirect to the primary host's `/b/book1`). `pages.host` /
+`pages.path` migrate into it (all NULL live, 2026-11-29) and this replaces
+amendment 5's `pages.site_id`. Pages served on additional hosts default to
+`noindex` unless marked as that host's real site (doorway-page risk).
+
+**The portal stays on the app host** (Fred, 2026-11-29: "app host for now"):
+`<slug>.yisracase.com/portal`, or `app.acme.com/portal` when the tenant has a
+custom app host. Amendment 1 is the reason: the portal keeps its token in
+localStorage, and staff-authored page JS shares the public origin. Moving it
+to the public host later needs a third origin or authored pages taken off the
+origin (`Content-Security-Policy: sandbox` — untested; nested form iframes
+inherit the sandbox).
 
 ---
 
@@ -1925,7 +1999,7 @@ Active surfaces with known next steps.
   `CONTACT_CSV_COLUMNS` (`public/scripts.js`). Until then a report exports any
   shape. Fred, 2026-10-27: simple → ship, complex → defer and rely on Reports.
 
-- **Pinned pages on a second public domain (2026-10-21).** `pages.host` is bound to `landing_hosts` (pageService.assertHostAllowed), but the landing branch of `pageHostMiddleware` canonicalizes every GET on a non-first landing host to `landing_hosts[0]` BEFORE the pin lookup, so a page pinned to e.g. `www.4lsg.com` is accepted at write and never served by GET. No live row is affected (all 8 `pages` rows had `host` NULL on 2026-10-21). RULED (Fred, 2026-10-22): refuse non-canonical hosts at write — done in `pageService.assertHostAllowed` (only `landing_hosts[0]` is accepted). Revisit — check pins before canonicalizing — when a second marketing domain is wanted; converges with YCv3 multi-site (`pages.site_id`).
+- **Pinned pages on a second public domain (2026-10-21).** `pages.host` is bound to `landing_hosts` (pageService.assertHostAllowed), but the landing branch of `pageHostMiddleware` canonicalizes every GET on a non-first landing host to `landing_hosts[0]` BEFORE the pin lookup, so a page pinned to e.g. `www.4lsg.com` is accepted at write and never served by GET. No live row is affected (all 8 `pages` rows had `host` NULL on 2026-10-21). RULED (Fred, 2026-10-22): refuse non-canonical hosts at write — done in `pageService.assertHostAllowed` (only `landing_hosts[0]` is accepted). Superseded by the `host_routes` plan (YC 3.0 — "Front door, hosts and routes", 2026-11-29): pins are looked up before canonicalizing, for every kind, not only pages.
 - **YisraMail direction (review 2026-10-21; Fred: yes, future plan, nothing
   started).** Full design (consent + unsubscribe for both channels, transport,
   campaigns v2, builder): `ref/YISRAMAIL_DESIGN.md` — draft under review
