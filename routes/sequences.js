@@ -700,7 +700,7 @@ router.get('/sequences/templates/:id/draft-diff', jwtOrApiKey, async (req, res) 
     const validation = await _validateSequenceDraft(db, draftSteps);
 
     const [inFlight] = await db.query(
-      `SELECT id, status, current_step, contact_id, created_at
+      `SELECT id, status, current_step, contact_id, enrolled_at
          FROM sequence_enrollments
         WHERE template_id = ? AND template_version = ? AND status = 'active'
         ORDER BY id DESC`,
