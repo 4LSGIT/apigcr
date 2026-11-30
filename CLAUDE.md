@@ -411,6 +411,13 @@ The rest, in no particular order:
 - `case.html` and `contact.html` render in quirks mode (no doctype): tables there don't inherit `font-size` — declare it on the table (`.logTable` does). Expect other quirks (box model) until the doctype slice in `ref/plans.md` lands.
 - `scripts.js` injects its dialog CSS from `<head>`, BEFORE `style.css`'s `<link>` — an injected rule that only TIES a style.css rule loses. The usual winner is style.css's global `input:not([type=radio]):not([type=checkbox])` (0,2,1, 200px wide). Win on specificity (scope through `.swal2-html-container` or the dialog's container), never by load order. Bit four dialogs in the Oct 2026 mobile arc.
 - On a page loading `style.css`, dark mode's global `button` rule (0,10,2) outranks any class rule: a selected state (`.active`, `.on`) keeps its class and paints nothing, in dark only. Nine controls shipped that way, the new-appointment slot picker the last one found (2026-11-01). A new button with a selected state joins that rule's exclusion and `tests/darkButtonStates.test.js`; a page's own theme test proves nothing unless it runs with `style.css` loaded.
+- jsdom applies no `text-transform` / `letter-spacing`, and `textContent` never
+  shows them: a `<code>` hint inside workflows.html's upper-casing `.field label`
+  read `contact_id` in every jest test and CONTACT_ID in Chrome (AUTO_UI U1 review,
+  2026-11-30). A claim about inherited or overridden CSS is pinned on source in
+  jest AND proven once in headless Chromium with `getComputedStyle` (puppeteer-core
+  with the `findChrome()` of `scripts/mobile-survey/manualOrdinals.js`; the pane's
+  `<style>` blocks over one element on a `file://` page suffice).
 - Form labels and hints have one look each, set by CLASS, never inline font/colour: labels `.input-label` / `.yc-flabel` / the dialog label rules, hints `.sub-label` / `.yc-hint`. Where each is defined: AI_CONTEXT §12.
 - A `type="password"` input OUTSIDE a `<form>` hands the page to Chrome's
   password manager, which ignores `autocomplete="off"`: with no form it reads
