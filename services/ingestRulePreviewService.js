@@ -315,9 +315,15 @@ async function testTransform(db, channelName, body) {
 
   const out = { success: true, source, input: envelope, transform };
   if (tr.ok && v.paramsMappings) {
-    out.resolved_params = v.paramsMappings.map((pm, i) => ({
-      label:  (typeof pm.label === 'string' && pm.label) ? pm.label : `mapping #${i + 1}`,
-      params: actionDispatchers.resolveParamsMapping(pm.mapping, tr.output),
+    // {{setting.…}} values resolve like a real dispatch; a bad reference shows
+    // as that mapping's error instead of failing the whole preview.
+    out.resolved_params = await Promise.all(v.paramsMappings.map(async (pm, i) => {
+      const label = (typeof pm.label === 'string' && pm.label) ? pm.label : `mapping #${i + 1}`;
+      try {
+        return { label, params: await actionDispatchers.resolveParamsMappingWithSettings(db, pm.mapping, tr.output) };
+      } catch (err) {
+        return { label, params: actionDispatchers.resolveParamsMapping(pm.mapping, tr.output), error: err.message };
+      }
     }));
   }
   return { status: 200, body: out };

@@ -120,7 +120,7 @@ router.get('/api/contacts/:id', jwtOrApiKey, async (req, res) => {
 // re-validates (it is also called from the intake route and from workflows),
 // so this is a fast 400 rather than the authority.
 router.post('/api/contacts', jwtOrApiKey, async (req, res) => {
-  const { fname, lname, org_name } = req.body;
+  const { fname, org_name } = req.body;
   const kind = String(req.body.kind || 'person').trim().toLowerCase();
 
   if (kind !== 'person' && kind !== 'org') {
@@ -130,8 +130,9 @@ router.post('/api/contacts', jwtOrApiKey, async (req, res) => {
     if (!org_name || !String(org_name).trim()) {
       return res.status(400).json({ status: 'error', message: 'org_name is required when kind is "org"' });
     }
-  } else if (!fname || !lname) {
-    return res.status(400).json({ status: 'error', message: 'fname and lname are required' });
+  } else if (!fname) {
+    // lname may be blank: single-name contacts (2026-11-30).
+    return res.status(400).json({ status: 'error', message: 'fname is required' });
   }
 
   try {

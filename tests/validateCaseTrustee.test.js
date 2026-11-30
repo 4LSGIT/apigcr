@@ -83,8 +83,8 @@ const baseCase = (over = {}) => ({
   ...over,
 });
 
-function settingsLive(live = '1', roster = ROSTER) {
-  getSettings.mockResolvedValueOnce({ trustee_validation_live: live });
+function settingsLive(live = '1', roster = ROSTER, officeAlertsTo = '5, 6') {
+  getSettings.mockResolvedValueOnce({ trustee_validation_live: live, office_alerts_to: officeAlertsTo });
   loadTrusteeRoster.mockResolvedValueOnce(roster);
 }
 
@@ -222,7 +222,7 @@ describe('live mode (trustee_validation_live=1)', () => {
     });
   });
 
-  test('no match → alert task to alert_to (22), dedupe key stamped, NOTHING written to cases', async () => {
+  test('no match → alert task to the first office_alerts_to user, dedupe key stamped, NOTHING written to cases', async () => {
     settingsLive('1');
     taskService.createTask.mockResolvedValueOnce({ task_id: 901, action_token: 't', action_url: 'u' });
     const db = makeDb([
@@ -241,10 +241,35 @@ describe('live mode (trustee_validation_live=1)', () => {
     drained(db);
     expect(r.output).toMatchObject({ status: 'no_match', alert_task_id: 901, alert_deduped: false });
     const t = taskService.createTask.mock.calls[0][1];
-    expect(t).toMatchObject({ from: 0, to: 22, link_type: 'case', link_id: 'AB12CD34', source: 'trustee_validation' });
+    expect(t).toMatchObject({ from: 0, to: 5, link_type: 'case', link_id: 'AB12CD34', source: 'trustee_validation' });
+    expect(getSettings.mock.calls[0][1]).toEqual(['trustee_validation_live', 'office_alerts_to']);
     expect(t.title.length).toBeLessThanOrEqual(100);
     expect(t.desc.length).toBeLessThanOrEqual(1000);
     expect(t.desc).toMatch(/select the correct trustee in the Case Info form/);
+  });
+
+  test('an explicit alert_to wins over office_alerts_to', async () => {
+    settingsLive('1');
+    taskService.createTask.mockResolvedValueOnce({ task_id: 905 });
+    const db = makeDb([
+      caseStep(baseCase({ case_trustee: 'Jane Q. Nobody' })),
+      { match: /^SELECT task_id FROM tasks WHERE task_dedupe_key = \?/, rows: [] },
+      { match: /^UPDATE tasks SET task_dedupe_key = \? WHERE task_id = \?$/ },
+    ]);
+    await validate({ case_id: 'AB12CD34', alert_to: 9 }, db);
+    drained(db);
+    expect(taskService.createTask.mock.calls[0][1].to).toBe(9);
+  });
+
+  test('no alert_to and no office_alerts_to → the run fails before any task', async () => {
+    settingsLive('1', ROSTER, '');
+    const db = makeDb([
+      caseStep(baseCase({ case_trustee: 'Jane Q. Nobody' })),
+      { match: /^SELECT task_id FROM tasks WHERE task_dedupe_key = \?/, rows: [] },
+    ]);
+    await expect(validate({ case_id: 'AB12CD34' }, db)).rejects.toThrow(/no alert recipient/);
+    drained(db);
+    expect(taskService.createTask).not.toHaveBeenCalled();
   });
 
   test('re-run with the alert still open TOUCHES it — no second task (dedupe)', async () => {

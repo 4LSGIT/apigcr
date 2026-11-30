@@ -249,10 +249,14 @@ describe('spawnReminderTask — titles that already fit are untouched', () => {
     expect(insertedTitle(db)).toBe('Call the trustee');   // trimmed, not clamped
   });
 
-  test('missing reminder.to → null, no task, no db traffic (regression)', async () => {
+  test('missing reminder.to → null, no task, one alert (regression)', async () => {
     const db = makeDb();
     const taskId = await eventService.spawnReminderTask(db, evt('x'), { date: null }, 0);
     expect(taskId).toBeNull();
-    expect(db.query).not.toHaveBeenCalled();
+    // No task — but since 2026-11-30 a reminder that names nobody raises ONE
+    // alert (e.g. app_setting deadline_tasks_to blank), instead of a console line only.
+    expect(db.query).toHaveBeenCalledTimes(1);
+    expect(db.query.mock.calls[0][0]).toMatch(/INSERT INTO system_alerts/);
+    expect(db.query.mock.calls[0][1]).toEqual(expect.arrayContaining(['event_reminder_no_assignee', 'events', 70]));
   });
 });

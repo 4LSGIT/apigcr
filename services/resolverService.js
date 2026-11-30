@@ -33,6 +33,14 @@
 //                                  lib/firmConfig via lib/complianceFooter.firmValues:
 //                                  name, postal_address, phone, attorney_name,
 //                                  debt_relief_statement, ad_label
+//   {{setting.KEY}}              — an app_settings value, read once per resolve
+//   {{setting.KEY.email}}          through lib/settingRefs (get_setting's gate:
+//                                  exact key, never a secret). .id / .email /
+//                                  .phone / .name on user-type settings. A secret
+//                                  fails the resolve (errorType 'security', like a
+//                                  blocked column); an unknown key or bad field
+//                                  stays unresolved. refs.setting is ignored —
+//                                  never caller-supplied.
 //   Missing / unset keys leave the placeholder unresolved (soft-fail), same as
 //   missing columns — a |default: fills them. The compliance FOOTER is not a
 //   placeholder (escape:'html' would escape its markup): lib/complianceFooter.js.
@@ -91,7 +99,7 @@ const BLOCKED_COLUMNS = {
 };
 
 // Resolved from refs.<name> by the same dot-path walk, never by SQL (header).
-const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm']);
+const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm', 'setting']);
 
 // ─────────────────────────────────────────────────────────────
 // Placeholder scanner — depth-counting character scanner
@@ -420,6 +428,8 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   // time, not via SQL. We still need to know one is present so the "no SQL
   // tables referenced → short-circuit" gate doesn't bypass the resolve pass.
   let hasPseudo = false;
+  // {{setting.…}} paths ("KEY" / "KEY.FIELD"), loaded in one read below.
+  const settingPaths = new Set();
 
   // unknownTables: tables referenced in placeholders but not in ALLOWED_TABLES.
   // These are treated as soft unresolved (not hard errors) so the rest can still resolve.
@@ -444,6 +454,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     // still picks up the real-table ref for the default branch.
     if (PSEUDO_TABLES.includes(tableName)) {
       hasPseudo = true;
+      if (tableName === 'setting') settingPaths.add(columnName);
       for (const mod of parts.slice(1)) {
         if (mod.startsWith('default:')) {
           const inner = mod.slice(8).trim();
@@ -492,6 +503,20 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
 
   if (tableColumns.size === 0 && !hasPseudo) {
     return { status: 'success', text, unresolved: [] };
+  }
+
+  // {{setting.…}}: one read for every key referenced (a DB error propagates,
+  // like the row query below). A secret is a security failure — the same
+  // posture as a blocked column; any other bad reference stays unresolved.
+  let settingMap = null;
+  if (settingPaths.size) {
+    settingMap = await require('../lib/settingRefs').load(db, settingPaths);
+    const { valueFor } = require('../lib/settingRefs');
+    const secretErrors = [...new Set([...settingPaths]
+      .map((p) => valueFor(settingMap, p)).filter((r) => r.secret).map((r) => r.error))];
+    if (secretErrors.length) {
+      return { status: 'failed', text, unresolved: [], errors: secretErrors, errorType: 'security' };
+    }
   }
 
   // ── Step 2: Partition referenced tables into resolvable vs. unresolvable ──
@@ -654,7 +679,10 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     // placeholders were present in the text (SQL was skipped). In that case we
     // fall through to null here and let modifiers/defaults take over.
     let value;
-    if (PSEUDO_TABLES.includes(tableName)) {
+    if (tableName === 'setting') {
+      const r = require('../lib/settingRefs').valueFor(settingMap, columnName);
+      value = (!r.error && r.value !== '') ? r.value : null;
+    } else if (PSEUDO_TABLES.includes(tableName)) {
       const td = pseudoSource(tableName);
       const v  = td ? getNestedValue(td, columnName) : undefined;
       value = (v !== undefined && v !== null && v !== '') ? v : null;

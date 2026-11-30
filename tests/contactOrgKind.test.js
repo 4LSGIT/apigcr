@@ -156,14 +156,15 @@ describe('createContact — kind gate', () => {
     expect(db.inserts).toHaveLength(0);
   });
 
-  test('person: the existing fname+lname guard is unchanged', async () => {
-    const db = stubDb();
+  test('person: fname is required; a blank lname is allowed (single-name contacts, 2026-11-30)', async () => {
+    const db = stubDb({ row: { contact_id: NEW_ID, contact_name: 'Alexandria' } });
     await expect(
       contactService.createContact(db, { lname: 'Riley' }, { userId: 1 })
     ).rejects.toThrow(/requires fname/);
-    await expect(
-      contactService.createContact(db, { fname: 'Alexandria' }, { userId: 1 })
-    ).rejects.toThrow(/requires lname/);
+    await contactService.createContact(db, { fname: 'Alexandria' }, { userId: 1 });
+    const m = insertMap(db.inserts[0]);
+    expect(m.contact_fname).toBe('Alexandria');
+    expect(m.contact_lname).toBe('');
   });
 
   test('person: default kind is person and org_name goes in blank', async () => {
@@ -287,7 +288,7 @@ describe('updateContact — kind on the whitelist', () => {
     expect(updateMap(db.updates[0]).contact_kind).toBe('org');
   });
 
-  test('→ person with no fname/lname anywhere is REJECTED', async () => {
+  test('→ person with no fname anywhere is REJECTED', async () => {
     const db = stubDb({
       row: {
         contact_kind: 'org', contact_org_name: 'Acme LLC',
@@ -297,7 +298,7 @@ describe('updateContact — kind on the whitelist', () => {
 
     await expect(
       contactService.updateContact(db, ORG_ID, { contact_kind: 'person' }, { userId: 1 })
-    ).rejects.toThrow(/contact_fname and contact_lname are required/);
+    ).rejects.toThrow(/contact_fname is required/);
     expect(db.updates).toHaveLength(0);
   });
 

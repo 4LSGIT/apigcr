@@ -132,6 +132,7 @@ lib/safeCodeRunner.js
 lib/schemaDump.js
 lib/secretAtRest.js
 lib/sequenceEngine.js
+lib/settingRefs.js
 lib/settingsRegistry.js
 lib/shellLinks.js
 lib/signatureValidation.js
@@ -702,6 +703,7 @@ ref/migrations/2026-11-23_casey_v2_s4a_notes.sql
 ref/migrations/2026-11-23_casey_v2_s4a_notes_seed.md
 ref/migrations/2026-11-23_casey_v2_s4b_flag.sql
 ref/migrations/2026-11-30_casey_s6c_drop_v1_tables.sql
+ref/migrations/2026-11-30_contact_name_single_name.sql
 ref/migrations/2026-11-30_wf27_v10_spam_gate.json
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -935,6 +937,7 @@ scripts/commsPolish2PhoneReadState.js
 scripts/commsPolish2TasksEmailLink.js
 scripts/commsSummariesSkipReasonComment.js
 scripts/commsTranscribeS2Migrate.js
+scripts/contactSingleNameMigrate.js
 scripts/courtBacktest.js
 scripts/courtCitationTest.js
 scripts/courtReviewTest.js
@@ -1484,6 +1487,7 @@ tests/contactRoles.roleForms.test.js
 tests/contactRoles.slice456.test.js
 tests/contactRolesConfig.test.js
 tests/contactScalarValueDemote.test.js
+tests/contactSingleNameMigrate.mysql.test.js
 tests/contactSubrecordConcurrency.test.js
 tests/contactTransferShapes.test.js
 tests/contactUi.sync.test.js
@@ -1763,6 +1767,7 @@ tests/ingestRuleService.duplicate.test.js
 tests/ingestRuleService.transformFailure.test.js
 tests/ingestService.evaluatorFailure.test.js
 tests/intakeNameReview.mysql.test.js
+tests/intakeSingleName.test.js
 tests/internalFn.cancelCaseAppts.test.js
 tests/internalFn.enrollSkipIfEnrolled.test.js
 tests/internal_functions.meta.test.js
@@ -1992,6 +1997,7 @@ tests/sequences.routeOrder.test.js
 tests/sequences.stepValidation.test.js
 tests/sesEvents.parse.test.js
 tests/sessionKeysUi.test.js
+tests/settingRefs.test.js
 tests/settingsArcMigrate.test.js
 tests/settingsAutomationGuard.test.js
 tests/settingsInventory.test.js

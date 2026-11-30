@@ -1204,6 +1204,13 @@ async function createTask(db, {
   const badInput = (message) => Object.assign(new Error(message), { status: 400 });
   if (!title) throw badInput('createTask requires title');
   if (!to)    throw badInput('createTask requires to');
+  // tasks.task_to is an INT and sql_mode is not strict: anything that is not a
+  // user id would insert as 0 (the automations user) WITHOUT an error — e.g. a
+  // placeholder left unresolved ("{{setting.x.id}}", which a sequence step's
+  // soft resolver leaves in place) or "5, 6" from a list setting.
+  if (!/^\s*\d{1,10}\s*$/.test(String(to)) || Number(to) <= 0) {
+    throw badInput(`createTask: to must be a user id (got ${JSON.stringify(String(to)).slice(0, 60)})`);
+  }
   if (link_type != null && link_type !== '' && !TASK_LINK_TYPES.has(String(link_type))) {
     throw badInput(`createTask: link_type must be one of ${[...TASK_LINK_TYPES].join(', ')}`);
   }

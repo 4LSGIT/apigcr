@@ -9,13 +9,18 @@
 // resolution blanks them to '' and they cannot be seen afterwards — and an
 // unset variable (null → flagged) is distinguished from one explicitly set to
 // the empty string ('' → not flagged).
+//
+// {{setting.…}} references (lib/settingRefs.js) need a DB read, and this core
+// is synchronous: the caller loads them first (settingRefs.prefetch) and passes
+// the map as `settings`, or the load error as `settingsError` — surfaced as
+// preview.setting_ref_error, the same message a real run would fail the step on.
 
 const { resolvePlaceholders, resolveSingle } = require('../lib/workflow_engine');
 const internalFunctions = require('../lib/internal_functions');
 // The shared core. `config` must already be the parsed object form. Returns
 // { context, resolvedConfig, preview } — the route's live path keeps using
 // context/resolvedConfig; preview carries the dry-run fields.
-function buildStepPreview({ step, config, variables = {}, env = {} }) {
+function buildStepPreview({ step, config, variables = {}, env = {}, settings = null, settingsError = null }) {
   const context = {
     variables,
     this: {},
@@ -25,6 +30,7 @@ function buildStepPreview({ step, config, variables = {}, env = {} }) {
       now: new Date().toISOString(),
       ...env,
     },
+    settings,
   };
   const resolvedConfig = resolvePlaceholders(config, context);
   const preview = {
@@ -33,6 +39,7 @@ function buildStepPreview({ step, config, variables = {}, env = {} }) {
       [...JSON.stringify(config).matchAll(/\{\{([^{}]+)\}\}/g)].map((m) => m[1].trim())
     )].filter((k) => resolveSingle(k, context) == null).map((k) => `{{${k}}}`),
   };
+  if (settingsError) preview.setting_ref_error = settingsError.message || String(settingsError);
   if (step.type === 'internal_function') {
     const vErr = internalFunctions.__validateFunctionParams(config.function_name, resolvedConfig.params);
     if (vErr) preview.validation_error = vErr.error;

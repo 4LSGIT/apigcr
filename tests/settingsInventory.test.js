@@ -95,6 +95,12 @@ const SCAN_BLIND = {
   // Read only by an automation definition: the payment-failed workflow's
   // get_settings step (registered 2026-10-28; was an automation variable).
   payment_failed_cooldown_days: 'read by the payment-failed workflow, not by code',
+  // Read only by automation definitions through {{setting.KEY…}}
+  // (lib/settingRefs.js — keys come from the definitions, never from code;
+  // RG→SB routing arc, 2026-11-30).
+  deadline_tasks_to: 'read by the court deadline workflows + approaching-deadline rules ({{setting…}}), not by code',
+  lead_followup_assignee: 'read by the website-lead workflow ({{setting…}}), not by code',
+  appt_report_to: 'read by the Daily Appointment Report workflow ({{setting…}}), not by code',
 };
 
 /** (b) Registered, non-retired keys with no quoted literal anywhere, and why. */
@@ -102,6 +108,9 @@ const EXEMPT = {
   calendly_webhook_signing_key: 'no code reads it; its row was deleted 2026-10-28 (see SCAN_BLIND)',
   quo_api_key: 'no code reads it since services/quoService.js was deleted (2026-10-28); the phone driver uses its Connections credential',
   payment_failed_cooldown_days: 'read by the payment-failed workflow (get_settings), not by code',
+  deadline_tasks_to: 'read by automation definitions only ({{setting.deadline_tasks_to.id}}), not by code',
+  lead_followup_assignee: 'read by automation definitions only ({{setting.lead_followup_assignee.*}}), not by code',
+  appt_report_to: 'read by automation definitions only ({{setting.appt_report_to.*}}), not by code',
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

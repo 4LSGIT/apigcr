@@ -27,6 +27,10 @@ describe('createTask input refusals carry status 400', () => {
     [{ to: 5, title: 'x'.repeat(101) },                 'createTask: title exceeds 100 chars'],
     [{ to: 5, title: 't', desc: 'x'.repeat(1001) },     'createTask: desc exceeds 1000 chars'],
     [{ to: 5, title: 't', source: 'x'.repeat(51) },     'createTask: source exceeds 50 chars'],
+    // task_to is an INT under non-strict sql_mode: a non-id would insert as 0.
+    [{ to: '{{setting.deadline_tasks_to.id}}', title: 't' }, 'createTask: to must be a user id (got "{{setting.deadline_tasks_to.id}}")'],
+    [{ to: '5, 6', title: 't' },                       'createTask: to must be a user id (got "5, 6")'],
+    [{ to: -3, title: 't' },                           'createTask: to must be a user id (got "-3")'],
   ];
   test.each(cases)('%j', async (args, message) => {
     await expect(taskService.createTask(db, args)).rejects.toMatchObject({ message, status: 400 });

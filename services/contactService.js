@@ -2458,7 +2458,8 @@ async function getContact(db, contactId, include = '', { logLimit = DEFAULT_LOG_
  * `type` (contact_type), which is a dirty free-text role label and is left
  * alone. Two shapes:
  *
- *   kind 'person' — fname + lname required, as always. Unchanged.
+ *   kind 'person' — fname required; lname may be blank (single-name
+ *                   contacts, 2026-11-30 — the name triggers trim cleanly).
  *   kind 'org'    — org_name required; fname/mname/lname are FORCED blank so
  *                   the trigger's org branch is the only writer of the derived
  *                   names. pname is NOT forced: it is Preferred Name for a
@@ -2559,7 +2560,10 @@ async function createContact(db, {
     // relabels it "Date formed" and an org legitimately has one.
   } else {
     if (!fname) throw new Error('createContact requires fname');
-    if (!lname) throw new Error('createContact requires lname');
+    // lname may be blank (single-name contacts, 2026-11-30) — but never NULL:
+    // contact_lname is NOT NULL and a single-row INSERT of NULL errors even
+    // under this non-strict sql_mode.
+    if (lname == null) lname = '';
     orgName = '';
   }
 
@@ -2951,7 +2955,6 @@ async function updateContact(db, contactId, fields, { userId = 0, force = false,
       : String(shapeRow.contact_kind || 'person');
     const nextOrg = pick('contact_org_name', shapeRow.contact_org_name);
     const nextF   = pick('contact_fname',    shapeRow.contact_fname);
-    const nextL   = pick('contact_lname',    shapeRow.contact_lname);
 
     if (nextKind === 'org') {
       if (!nextOrg) {
@@ -2964,10 +2967,10 @@ async function updateContact(db, contactId, fields, { userId = 0, force = false,
       normalized.contact_mname = '';
       normalized.contact_lname = '';
     } else {
-      if (!nextF || !nextL) {
+      if (!nextF) {
         throw new Error(
-          'updateContact: contact_fname and contact_lname are required for a person contact ' +
-          '(supply them in the same patch, or they must already be set on the row)'
+          'updateContact: contact_fname is required for a person contact ' +
+          '(supply it in the same patch, or it must already be set on the row)'
         );
       }
       normalized.contact_org_name = '';

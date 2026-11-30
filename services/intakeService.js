@@ -508,8 +508,12 @@ async function intakeContact(db, body = {}, { forceContactId = null } = {}) {
     if (!nameForCreate) {
       return { outcome: 'invalid', message: 'Name is required to create a contact (provide name, or firstName + lastName)' };
     }
-    if (!nameForCreate.firstName || !nameForCreate.lastName) {
-      return { outcome: 'invalid', message: 'Both firstName and lastName are required to create a contact' };
+    // A first name is enough (single-name slice, 2026-11-30): website forms
+    // take "Sharron" — those leads used to be refused here and never became
+    // leads. The name triggers handle a blank last name cleanly since the
+    // 2026-11-30 trigger migration ("Sharron", not "Sharron " / ", Sharron").
+    if (!nameForCreate.firstName) {
+      return { outcome: 'invalid', message: 'A first name is required to create a contact' };
     }
   }
 

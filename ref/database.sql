@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-11-30T10:43:00.206Z
+-- Generated: 2026-11-30T23:23:48.449Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:05ca9c730310cf7244201543d6d6c8f4
+-- Fingerprint: sha256:ce36dc87541be612d7acfa4bc8f1dc1c
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1615,19 +1615,24 @@ DELIMITER $$
 CREATE TRIGGER `contact_name_insert` BEFORE INSERT ON `contacts` FOR EACH ROW SET
   NEW.contact_name = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
-      REPLACE(CONCAT_WS(' ',
+      TRIM(REPLACE(CONCAT_WS(' ',
         NEW.contact_fname,
         COALESCE(NEW.contact_mname, ''),
         COALESCE(NEW.contact_lname, '')
-      ), CONCAT(' ', ' '), ' ')),
+      ), CONCAT(' ', ' '), ' '))),
   NEW.contact_lfm_name = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
-      REPLACE(TRIM(CONCAT(
-        COALESCE(NEW.contact_lname, ''),
-        ', ',
-        NEW.contact_fname, ' ',
-        COALESCE(NEW.contact_mname, '')
-      )), CONCAT(' ', ' '), ' ')),
+      IF(TRIM(COALESCE(NEW.contact_lname, '')) = '',
+        TRIM(REPLACE(CONCAT(
+          COALESCE(NEW.contact_fname, ''), ' ',
+          COALESCE(NEW.contact_mname, '')
+        ), CONCAT(' ', ' '), ' ')),
+        REPLACE(TRIM(CONCAT(
+          COALESCE(NEW.contact_lname, ''),
+          ', ',
+          NEW.contact_fname, ' ',
+          COALESCE(NEW.contact_mname, '')
+        )), CONCAT(' ', ' '), ' '))),
   NEW.contact_rname = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
       REPLACE(TRIM(CONCAT_WS(' ',
@@ -1640,19 +1645,24 @@ DELIMITER $$
 CREATE TRIGGER `contact_name_update` BEFORE UPDATE ON `contacts` FOR EACH ROW SET
   NEW.contact_name = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
-      REPLACE(CONCAT_WS(' ',
+      TRIM(REPLACE(CONCAT_WS(' ',
         NEW.contact_fname,
         COALESCE(NEW.contact_mname, ''),
         COALESCE(NEW.contact_lname, '')
-      ), CONCAT(' ', ' '), ' ')),
+      ), CONCAT(' ', ' '), ' '))),
   NEW.contact_lfm_name = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
-      REPLACE(TRIM(CONCAT(
-        COALESCE(NEW.contact_lname, ''),
-        ', ',
-        NEW.contact_fname, ' ',
-        COALESCE(NEW.contact_mname, '')
-      )), CONCAT(' ', ' '), ' ')),
+      IF(TRIM(COALESCE(NEW.contact_lname, '')) = '',
+        TRIM(REPLACE(CONCAT(
+          COALESCE(NEW.contact_fname, ''), ' ',
+          COALESCE(NEW.contact_mname, '')
+        ), CONCAT(' ', ' '), ' ')),
+        REPLACE(TRIM(CONCAT(
+          COALESCE(NEW.contact_lname, ''),
+          ', ',
+          NEW.contact_fname, ' ',
+          COALESCE(NEW.contact_mname, '')
+        )), CONCAT(' ', ' '), ' '))),
   NEW.contact_rname = IF(NEW.contact_kind = 'org',
       TRIM(COALESCE(NEW.contact_org_name, '')),
       REPLACE(TRIM(CONCAT_WS(' ',

@@ -933,6 +933,22 @@ async function insertEventLog(db, event, actingUserId, action, extra = {}) {
 async function spawnReminderTask(db, event, reminder, actingUserId = 0) {
   if (!reminder || !reminder.to) {
     console.warn(`[EVENT SERVICE] spawnReminderTask: missing reminder.to for event ${event.event_id}`);
+    // A reminder WAS asked for (the caller passed one) but names nobody — e.g.
+    // a court workflow's {{setting.deadline_tasks_to.id}} with the setting blank
+    // or its user deactivated. The event stands (it is the primary record);
+    // the missing reminder must not be silent. Fire-and-forget, never throws.
+    if (reminder) {
+      try {
+        require('../lib/alerting').alert(db, {
+          source: 'app', kind: 'event_reminder_no_assignee', severity: 'error',
+          group_key: 'event_reminder_no_assignee',
+          title: 'Deadline reminder not created — no assignee',
+          message: `Event ${event.event_id} (${event.event_title || 'untitled'}) was created WITHOUT its reminder task: ` +
+                   'the reminder named no user. Check app_setting deadline_tasks_to (Config → Firm → Deadline reminders to).',
+          ref_table: 'events', ref_id: event.event_id,
+        }).catch(() => {});
+      } catch (_) { /* alerting must never break event creation */ }
+    }
     return null;
   }
   // tasks.task_title is varchar(100) and createTask now THROWS on overlong

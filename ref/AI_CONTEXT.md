@@ -1443,6 +1443,22 @@ attorney_name, debt_relief_statement, ad_label) from `refs.firm` when given,
 else `lib/complianceFooter.firmValues()` (firmConfig, in memory). Unset →
 unresolved, `|default:` fills. `scanExpressionRefs` still reports `send` /
 `firm` as table refs, so whitelist validators built on it refuse them.
+`setting.*` (fourth pseudo-table, 2026-11-30) — see App settings below.
+
+**App settings — `{{setting.KEY[.id|.email|.phone|.name]}}`** (`lib/settingRefs.js`,
+RG→SB routing arc). ONE syntax in all three automation resolvers: workflow
+steps (`workflow_engine.attachSettingRefs` — a bad ref fails the step before it
+runs, policy decides abort/continue, no retries), sequences (this resolver —
+unknown key soft/unresolved, secret = `errorType:'security'`), rule
+`params_mapping` (`actionDispatchers.resolveParamsMappingWithSettings` —
+whole-string value only; bad ref fails the action). Gate = `get_setting`'s:
+exact key spelling, never a secret. User fields only on registry type
+`user`/`user_csv`: `.id` = first ACTIVE user (`user_auth LIKE 'authorized%'`),
+others joined `, `. Staff routing in automations goes through these settings,
+never a hardcoded user id / address: `deadline_tasks_to`, `lead_followup_assignee`,
+`appt_report_to`, `default_task_assignee`, `office_alerts_to`.
+`taskService.createTask` refuses a `to` that is not a user id (task_to is INT
+under non-strict sql_mode — an unresolved token used to insert as 0).
 
 ## 9. CALENDAR SERVICE
 

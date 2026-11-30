@@ -1223,8 +1223,8 @@
         if (v.trim().length > 120) { show('org_name', 'Organization name must be 120 characters or fewer'); return false; }
       } else {
         const f = ((document.querySelector('[name="fname"]') || {}).value || '').trim();
-        const l = ((document.querySelector('[name="lname"]') || {}).value || '').trim();
-        if (!f || !l) { show(!f ? 'fname' : 'lname', 'First and last name are required'); return false; }
+        // A last name is optional — single-name contacts (2026-11-30).
+        if (!f) { show('fname', 'First name is required'); return false; }
       }
       return true;
     }

@@ -24,6 +24,16 @@ You can also format the value — **but only for `{{table.column}}` placeholders
 
 **Modifiers do not work on workflow variables.** `{{myVar|default:Hello}}` inside a workflow step does **not** fall back to "Hello". There is no `|default:` in the workflow engine; the whole thing including the `|` would be read as one variable name, which never matches, and resolve to an empty string. So saving a workflow step whose config holds any `{{…|…}}` token is **refused** (400, naming the tokens) on every step write — add, bulk, edit and patch. If you need a fallback in a workflow, set the variable earlier (a `set_vars` on a previous step, or `initData` on the trigger) so it is never missing. See "Two systems, one syntax" below — this trap has cost real production bugs.
 
+**Who gets it — read it from a setting, don't hardcode a person.** A step that assigns a task, emails or texts a staff member should name the routing setting, not a user id or address, so a staffing change is one edit in Config → Firm instead of a hunt through every automation:
+
+```
+{{setting.deadline_tasks_to.id}}        → 5        (create_task assigned_to)
+{{setting.office_alerts_to.email}}      → a@x.com, b@x.com
+{{setting.lead_followup_assignee.name}} → Shoshana Beitner
+```
+
+This works in workflow steps, sequence steps and rule actions alike — see [App settings](#app-settings--settingkey) below.
+
 When a `{{table.column}}` placeholder doesn't resolve (the contact doesn't exist, the field is empty, you typed the column wrong), it stays in the text as `{{contacts.contact_fname}}` so you can see what went wrong. A **workflow variable** that doesn't resolve behaves the opposite way: it disappears, leaving an empty string.
 
 ---
@@ -158,6 +168,26 @@ await apiSend("/resolve", "POST", {
 - Auto-populated by the sequence engine from `sequence_enrollments.trigger_data`
 - Cannot be queried via `GET /resolve/tables` (it's not a real table)
 
+### App settings — `{{setting.KEY}}`
+
+One reference, resolved by **all three** automation resolvers (`lib/settingRefs.js`, RG→SB routing arc 2026-11-30):
+
+| Where | Form | A bad reference… |
+|---|---|---|
+| Workflow step config (params, `set_vars`) | `{{setting.KEY}}` anywhere in a string | **fails the step before it runs** — the step's error policy decides abort vs continue; no retries (it is deterministic) |
+| Sequence step `action_config` | `{{setting.KEY}}`, modifiers allowed (`|default:` …) | unknown key / bad field: stays unresolved (the resolver's soft contract); a **secret** fails the resolve as a security error |
+| Rule action `params_mapping` (trigger, email-ingest, phone-ingest rules; hook targets of type internal_function) | the WHOLE value: `"assigned_to": "{{setting.deadline_tasks_to.id}}"` — embedded text is not expanded | fails the action with the message; the function is never called |
+
+Forms:
+
+- `{{setting.KEY}}` — the stored value, verbatim.
+- `{{setting.KEY.id}}` — **user / user-list settings only** (registry type `user` / `user_csv`): the FIRST active user in the value, in the setting's own order.
+- `{{setting.KEY.email}}`, `.phone`, `.name` — every active user's, joined with `, `.
+
+"Active" = `users.user_auth LIKE 'authorized%'`; inactive or unknown ids are skipped, so a setting naming nobody active resolves **empty** and the consuming function fails at its own boundary (`createTask` refuses a `to` that is not a user id — an unresolved token can no longer land as `task_to = 0`). One deliberate exception: `create_event`'s `reminder.to` — the event (the primary record) is still created, without its reminder task, and an `event_reminder_no_assignee` alert is raised.
+
+**The read gate is `get_setting`'s**: the key must exist spelled exactly (the column collation is case-insensitive; a different spelling is refused with a did-you-mean), and a secret — registered, or a row flagged `is_secret` — never resolves. Previews (the step tester's dry run, the rule editor's test-transform, the hooks test-transform, sequence previews) resolve settings the same way and show a bad reference as an error. The hook dry-run view (`hookService.buildDryRunPreview`) does not expand them.
+
 ### How sequences auto-build refs
 
 You don't pass `refs` directly when authoring sequences — `sequenceEngine.buildRefsForStep()` builds them from `enrollment.contact_id` and `trigger_data`:
@@ -222,6 +252,7 @@ For workflow steps, `resolveSingle` tries each placeholder key in this order and
 
 ```
 1. {{varName}}     → a workflow variable whose name is exactly the key
+1b.{{setting.K}}   → an app setting (see "App settings" above)
 2. {{a.b.c}}       → a dot / [n] path into the workflow variables
 3. {{this.x}}      → output of the just-executed step
 4. {{env.x}}       → executionId, stepNumber, now

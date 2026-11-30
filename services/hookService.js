@@ -726,6 +726,8 @@ async function buildDryRunPreview(target, hookTransformOutput) {
   }
 
   if (targetType === 'internal_function') {
+    // {{setting.…}} mapping values are NOT expanded in this dry-run view (no db
+    // here); delivery resolves them — lib/actionDispatchers.resolveParamsMappingWithSettings.
     const params = resolveParamsMapping(targetConfig.params_mapping || {}, targetOutput);
     return {
       target_type: 'internal_function',

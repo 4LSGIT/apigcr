@@ -3174,14 +3174,22 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // The dry-run core lives in services/stepPreviewService.js (A17.2 extracted
   // it for a Casey v1 read kind that went at Casey v2 S6d); the live path below
   // keeps using the context and resolvedConfig it returns. Response shape unchanged.
+  // {{setting.…}} references load here (async) — the preview core is sync.
+  let settings = null, settingsError = null;
+  try { settings = await require("../lib/settingRefs").prefetch(req.db, config); }
+  catch (err) { settingsError = err; }
   const { context, resolvedConfig, preview } =
-    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env });
+    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env, settings, settingsError });
 
   // ── Dry run: resolve-only preview. No executeJob call, no side effects
   // for any step type. Always 200 — validation problems are surfaced as
   // data, not errors, so the author still sees the resolved view.
   if (dry_run) {
     return res.json({ success: true, dry_run: true, ...preview });
+  }
+  // A real run would fail this step before it ran (workflow_engine.executeStep).
+  if (settingsError) {
+    return res.status(400).json({ error: settingsError.message, setting_ref_error: settingsError.message });
   }
 
   // ── Live run. The tester never honors retry backoff — a 3×30s policy

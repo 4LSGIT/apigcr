@@ -1059,7 +1059,14 @@ router.post('/api/hooks/test-transform', manageHooks, async (req, res) => {
     const result = { input, ...(pre ? { pre } : {}), transform };
 
     if (params_mapping) {
-      result.resolved_params = actionDispatchers.resolveParamsMapping(params_mapping, transform.output);
+      // {{setting.…}} values resolve like a real delivery; a bad reference is
+      // reported beside the params rather than failing the test.
+      try {
+        result.resolved_params = await actionDispatchers.resolveParamsMappingWithSettings(req.db, params_mapping, transform.output);
+      } catch (err) {
+        result.resolved_params = actionDispatchers.resolveParamsMapping(params_mapping, transform.output);
+        result.resolved_params_error = err.message;
+      }
     }
 
     res.json({ status: 'success', result });
