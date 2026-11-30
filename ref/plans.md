@@ -2661,9 +2661,13 @@ with the other two tabs".
   to test and publish). DONE 2026-11-30 for the three court date-shift steps
   (wf 23 → v2, 24 → v5, 25 → v8; each rule guarded with
   `regex:^(\d{4}-\d{2}-\d{2})$` so a partial capture stays blank as the code's
-  null did; Fred's call). NEXT, with T3's `add` / `in` / `lines` / `lookup`:
-  wf 27 s9 (rounds + 1), wf 38 s1 (the Clio command validator), wf 39 s2
-  (docs_missing → list + count), wf 42 s2 (template id → chapter table).
+  null did; Fred's call), and later that day, with T3's `add` / `in` / `lines`
+  / `lookup`, for wf 27 s9 → v9 (rounds + 1), wf 38 s1 → v2 (the Clio command
+  validator; the new step also sets `command_ok`), wf 39 s2 → v2 (docs_missing
+  → list + count; `docCount` is a NUMBER now where the code step's set_vars
+  mapping had stringified it — every reader coerces) and wf 42 s2 → v4
+  (template id → chapter). Each ran through test-step against the published
+  code on 4–5 sample shapes before its publish; 41 live code steps became 34.
   NOT expressible: wf 32 s6 and wf 37 s5 / s9 / s13 each fold SEVERAL inputs
   into one flag (`!contactId && first && last`; a scan of an array of custom
   fields by name) — the mapper reads one source per rule. They stay code
