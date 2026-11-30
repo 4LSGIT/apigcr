@@ -709,7 +709,13 @@ const WF = {
   showInactive: false,
   activeWfId: null, activeWf: null, steps: [],
   activeStepIdx: null,
-  draftRenumberWarned: {},   // once-per-workflow-per-session for the draft test-run guard tab: 'edit', editingNew: false, jsonMode: false,
+  draftRenumberWarned: {},   // once-per-workflow-per-session for the draft test-run guard
+  // Real properties again: S7.1 (2e60a49, 2026-08-18) appended the guard's
+  // comment onto the line above and swallowed these three into it, so WF.tab
+  // booted undefined and the FIRST step click after a page load rendered the
+  // tester under the lit Edit tab, until any tab was clicked (found 2026-11-30;
+  // tests/workflows.editorPane.test.js reads this literal).
+  tab: 'edit', editingNew: false, jsonMode: false,
   // Reorder slice — the selected step is anchored by its DB id, NOT by its
   // array index. Any reorder/insert/delete renumbers step_number and shuffles
   // indices, so an index-only selection silently ends up pointing at a
@@ -2053,13 +2059,27 @@ function wfSelectStep(idx) {
   WF.activeStepId  = WF.steps[idx]?.id ?? null;
   WF.editingNew = false;
   renderWfCanvas();
-  if (WF.tab === 'edit') wfRenderEditor(WF.steps[idx]);
+  // A step click while the Executions tab is up means "show me this step":
+  // the editor and tester bodies are display:none there, so rendering into
+  // them painted nothing and the panel read as unchanged. Switch to Edit
+  // first — wfSwitchEditorTab renders the selected step itself.
+  if (WF.tab === 'executions') wfSwitchEditorTab('edit');
+  else if (WF.tab === 'edit') wfRenderEditor(WF.steps[idx]);
   else wfRenderTester(WF.steps[idx]);
+  // A newly selected step starts at the top of its form. The previous step's
+  // scroll offset otherwise carried over, and a long form opened mid-way —
+  // at the same Error Policy block the last step ended on.
+  const body = document.getElementById('wf-editor-body');
+  if (body) body.scrollTop = 0;
 }
 
 function wfClearEditor() {
   WF.activeStepIdx = null;
   WF.activeStepId  = null;
+  // No step is being edited once the editor is cleared — including an unsaved
+  // new one abandoned by picking another workflow or deleting this one. Left
+  // set, the Test tab refused with "Save the new step first" over a placeholder.
+  WF.editingNew = false;
   document.getElementById('wf-editor-body').innerHTML = '<div class="editor-placeholder"><i class="fa-regular fa-hand-pointer"></i><p>Click a step to edit it.</p></div>';
   document.getElementById('wf-editor-foot').style.display = 'none';
 }
@@ -2069,6 +2089,14 @@ function wfClearEditor() {
 // ══════════════════════════════════════════════════════════════════
 
 function wfSwitchEditorTab(tab) {
+  // An unsaved new step cannot be tested — the tester runs WF.steps[idx], and
+  // the new step is not in it until it is saved — and wfStepSave refuses on the
+  // test tab. Switching used to leave the new-step form on screen under the
+  // Test tab with a Save button that did nothing. Keep the form, say why.
+  if (tab === 'test' && WF.editingNew) {
+    Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'Save the new step first, then test it', timer: 2200, showConfirmButton: false });
+    return;
+  }
   // Leaving executions → stop polling
   if (WF.tab === 'executions' && tab !== 'executions') {
     stopWfExecPolling();
@@ -2098,6 +2126,11 @@ function wfSwitchEditorTab(tab) {
   if (WF.activeStepIdx !== null) {
     if (tab === 'edit') wfRenderEditor(WF.steps[WF.activeStepIdx]);
     else                wfRenderTester(WF.steps[WF.activeStepIdx]);
+  } else if (WF.editingNew && tab === 'edit') {
+    // The unsaved new-step form is still in the body (nothing re-renders it,
+    // so what was typed survives); the Executions tab hid its foot — bring
+    // Save / Cancel back.
+    editorFoot.style.display = 'flex';
   }
 }
 
@@ -2831,10 +2864,11 @@ async function wfStepSave() {
         idx = WF.steps.findIndex(s => s.step_number === newStepNumber);
       }
       if (idx < 0 && WF.steps.length > 0) idx = WF.steps.length - 1;
-      if (idx >= 0) {
-        WF.activeStepIdx = idx;
-        renderWfCanvas();
-      }
+      // wfSelectStep, not a bare index write: it anchors activeStepId too (a
+      // later steps reload re-derives the index from the id — unanchored, the
+      // selection stayed on whatever step held that index after a renumber)
+      // and re-renders the editor from the server's copy of the step.
+      if (idx >= 0) wfSelectStep(idx);
     }
 
     Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Step saved', timer: 1800, showConfirmButton: false });
@@ -2852,12 +2886,18 @@ function wfStepCancel() {
 function wfStepNew() {
   if (!WF.activeWfId) return;
   WF.activeStepIdx = null;
+  WF.activeStepId  = null;
   WF.editingNew = true;
-  WF.tab = 'edit';
-  document.getElementById('wf-tab-edit').classList.add('active');
-  document.getElementById('wf-tab-test').classList.remove('active');
+  // Through the one tab switch: it stops the executions poll, lights only the
+  // Edit tab and swaps the Executions body for the editor body. Hand-toggling
+  // two classes here left the Executions list on screen with BOTH tabs lit
+  // when Add Step was clicked from that tab, and every step clicked after that
+  // rendered into the hidden editor (found live 2026-11-30). activeStepIdx is
+  // null, so the switch renders nothing; the new-step form follows.
+  wfSwitchEditorTab('edit');
   wfRenderEditor({ type: 'internal_function', config: { function_name: 'noop', params: {} }, error_policy: {} });
-  document.getElementById('wf-editor-foot').style.display = 'flex';
+  const body = document.getElementById('wf-editor-body');
+  if (body) body.scrollTop = 0;
 }
 
 // Description + capture-state strip under the canvas title. Called from

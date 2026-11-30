@@ -2096,6 +2096,7 @@ tests/workflowCancel.test.js
 tests/workflowEngine.cancelAndLoopGuard.test.js
 tests/workflows.codeStepGate.test.js
 tests/workflows.editor.roundtrip.test.js
+tests/workflows.editorPane.test.js
 tests/workflows.ensureDraft.test.js
 tests/workflows.expectedBase.test.js
 tests/workflows.flowgraph.test.js
