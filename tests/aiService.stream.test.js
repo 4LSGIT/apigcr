@@ -96,7 +96,7 @@ const ANSWER_OPTS = {
 };
 const ATTACH = [{ type: 'document', media_type: 'application/pdf', data_base64: 'JVBERi0xLjQK' }];
 const CASES = [
-  ['the answer call site as Casey builds it', ANSWER_OPTS],
+  ['the streaming call shape (Casey v1\'s answer site, deleted at S6 — v2 streams through converse; the option stays, S6d-2)', ANSWER_OPTS],
   ['attachments + effort', { promptKey: 'report_build', systemAppend: 'CTX', userInput: 'q', attachments: ATTACH, outputConfig: { effort: 'low' }, outputType: 'json' }],
   ['inline text call', { inlineSystem: 'Sys {{x}}', vars: { x: 'X' }, userInput: 'u', model: 'claude-opus-5' }],
 ];

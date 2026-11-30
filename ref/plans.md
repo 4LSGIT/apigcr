@@ -2735,27 +2735,39 @@ with the other two tabs".
   tables and the 24 retired `casey_*` settings rows archived to Fred's
   gitignored `local/archive/` — never the public repo — and dropped in one
   atomic statement; the sensitive tier names v2's chat tables and keeps v1's
-  two). (2) The `yc_report` ACCOUNT boundary was proven by v1's
-  `assistantContinuation.mysql` twin — port that proof to a v2 twin beside
-  `tests/caseySqlRead.mysql.test.js`. (3) Coverage the deleted end-to-end v1
-  suites carried for NATIVE routes — ported in S6: the atomic reorder
-  (`tests/checklistsItemsOrder.mysql.test.js`), the Idempotency-Key handling
-  of `POST /api/phone-lines/:id/sms` and `POST /api/mail/send`
-  (`tests/sendRoutes.idempotency.test.js`) and of `POST /workflows/:id/start`
-  (`tests/workflowsStart.idempotency.test.js`); NOT yet ported, so these
-  routes' own key handling (claim, replay, refusal releases, lost ack keeps)
-  has no route-level test today — every v2 card step sends a key, so each is
-  a double-apply protection worth a suite: `scheduled_jobs.create`,
-  `hooks.create`, `reports.create`, `workflows.bulk_create`,
-  `sequences.step_insert`, `email_ingest` / `phone_ingest.rules_create`
-  (`tests/requestIdempotency.test.js` covers the library only); `GET
-  /api/cases/:id/pipeline?requirements=1` is pinned only by
-  `tests/caseUi.stepsPanel.test.js`. (4) The opt-out acknowledgement on a
-  Casey card's send (v1's `ycOptoutAck` flow) has no v2 equivalent: a v2 send
-  card runs the route as the user and takes the route's own 409 — decide
-  whether the card should offer the acknowledgement. (5) `aiService.call`'s
-  `cacheSystemPrefix` has no live caller (v2 caches through `converse`);
-  drop it or find it one (S6d-2). (6) DONE at S6d-1 (2026-11-30): the dead code
+  two). (2) DONE at S6d-2 (2026-11-30): the `yc_report` ACCOUNT boundary,
+  proven by v1's deleted `assistantContinuation.mysql` twin, is proven again
+  for v2's `sql_read` by `tests/caseySqlRead.account.mysql.test.js` — a
+  throwaway MySQL user granted EXACTLY what `scripts/reportGrantUserProvision`'s
+  own `buildPlan` / `grantStatements` produce, the validator bypassed: the
+  engine refuses a denied column, a star over the table, a non-manifest
+  table and every write (`ER_COLUMNACCESS_DENIED_ERROR` /
+  `ER_TABLEACCESS_DENIED_ERROR`), information_schema as the account shows no
+  withheld column, and a statement the validator passes but the account cannot
+  run is a failed run row, not a leak. (3) DONE at S6d-2: the eight CREATE
+  routes' Idempotency-Key handling is route-tested in
+  `tests/createRoutes.idempotency.test.js` (`hooks.create`,
+  `scheduled_jobs.create`, `workflows.bulk_create`, `workflows.step_insert`,
+  `sequences.step_insert`, `reports.create`, `email_ingest.rules_create`,
+  `phone_ingest.rules_create`, plus the hook create with inline targets — one
+  table, every route: no key, replay with the scope and user on the claim and
+  no repeated side effect (the ingest audit once), the route's own pre-claim
+  refusal never claims, an in-claim refusal releases, a malformed or doubled
+  key is 400 — and a lost commit ack RELEASES the claim, pinned as a COST (the
+  entry below), beside S6's `sendRoutes` / `workflowsStart` suites; `GET
+  /api/cases/:id/pipeline?requirements=1` is still pinned only by
+  `tests/caseUi.stepsPanel.test.js`. (4) The opt-out
+  acknowledgement on a Casey card's send (v1's `ycOptoutAck` flow) has no v2
+  equivalent: a v2 send card runs the route as the user and takes the route's
+  own 409 — Fred's decision whether the card should offer the acknowledgement
+  (asked at S6d-2's close). (5) `aiService.call`'s `cacheSystemPrefix` has no
+  live caller (v2 caches through `converse`). S6d-2's decision: KEEP it, dormant
+  — it is correct, opt-in, pinned by `tests/aiService.promptCache.test.js` and
+  `tests/aiService.stream.test.js`, and woven into `call`'s cost accounting; deleting it buys nothing but risk, and
+  giving it a caller (the registry prompts `court_extract` / `report_build` /
+  `comms_summary` repeat a static prefix per call, so each is a real
+  cache-savings candidate) changes spend accounting — a measured decision for
+  its own slice, not a cleanup. (6) DONE at S6d-1 (2026-11-30): the dead code
   v1 left behind — `services/automationReadService.js` (1,166 lines) and its
   two suites, `stepPreviewService.previewRows`, `ingestRulePreviewService`'s
   previewRows family, `lib/internal_functions/db.js` `__QUERY_DB_RULES`, the
@@ -2780,6 +2792,24 @@ with the other two tabs".
   S6d-2: the seven CREATE routes' Idempotency-Key suites ((3) above), the
   `yc_report` boundary twin ((2)), `cacheSystemPrefix` ((5)), the opt-out
   acknowledgement decision ((4)).
+- **Idempotent CREATES double on a lost commit acknowledgement** (found by
+  S6d-2's suite, 2026-11-30; review r1 MUST-FIX on the docs). `withIdempotency`
+  releases a create's claim on ANY throw — the library assumes the transaction
+  rolled back. A COMMIT that succeeded but whose ack was lost (the connection
+  closed mid-ack) is the case that assumption misses: the hook / job / workflow
+  / rule exists, the route answered 500, the claim is gone, and a Casey card's
+  retry with the same `casey:<card>:<step>` key creates a SECOND one — the
+  double-apply the key exists to stop. Remedy to decide: creates whose write may
+  have committed — a route transaction, an autocommit INSERT on the pool
+  (`scheduled_jobs`), a service's own transaction (the hook, report and rule
+  creates) alike — pass a `releaseOnError` that keeps the claim on
+  commit-phase / transient errors (`PROTOCOL_CONNECTION_LOST`, `ECONNRESET`, a
+  closed state) the way `workflows.start` already keeps it after its INSERT —
+  the same key then reads 409 `in_flight` → `unknown` ("check the record, do
+  not retry") instead of writing twice. A pre-existing wrinkle beside it:
+  `startup/db.js`'s `pool.query` re-runs a pool statement once on
+  `PROTOCOL_CONNECTION_LOST`, so a lost ack on the `scheduled_jobs` INSERT can
+  double the job inside ONE request, key or no key (review r2). Small slice; Fred's call (asked at S6d-2's close).
   The phone / email services keep their `consentEvidence` option (the service
   test pins it; a future caller may want it) and a stray `casey_draft_id` on a
   contact write is now an unknown field (400), not a silently dropped marker.

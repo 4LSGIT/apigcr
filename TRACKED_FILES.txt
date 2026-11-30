@@ -1401,6 +1401,7 @@ tests/caseyReviewPage.test.js
 tests/caseyS6c.mysql.test.js
 tests/caseyS6cDropV1Tables.test.js
 tests/caseySensitivity.test.js
+tests/caseySqlRead.account.mysql.test.js
 tests/caseySqlRead.mysql.test.js
 tests/caseySqlRead.test.js
 tests/caseyTools.test.js
@@ -1492,6 +1493,7 @@ tests/courtexecutor.judgefill.test.js
 tests/courtexecutor.resuffix.test.js
 tests/courtexecutor.trusteeland.test.js
 tests/courtexecutor.update.test.js
+tests/createRoutes.idempotency.test.js
 tests/createTaskDedupe.test.js
 tests/csvSafe.test.js
 tests/ctaActions.routes.test.js
