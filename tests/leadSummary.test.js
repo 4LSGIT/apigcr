@@ -228,6 +228,21 @@ describe('the email', () => {
     expect(withOther).toMatch(/Needs a look/);
     expect(withOther).toContain('https://app.firm.test/?open=run~3');
   });
+
+  test('section order: Needs a look first, then Dropped as spam, then New leads; the subject counts it', () => {
+    const rows = [lead(1), drop(2), run(3, { lead_name: 'Odd', contact_action: 'invalid' })];
+    const { html, subject } = build(model(rows));
+    const at = (t) => html.indexOf('>' + t + ' <span');
+    expect(at('Needs a look')).toBeGreaterThan(-1);
+    expect(at('Needs a look')).toBeLessThan(at('Dropped as spam'));
+    expect(at('Dropped as spam')).toBeLessThan(at('New leads'));
+    expect(subject).toMatch(/: 1 needs a look, 1 lead, 1 dropped as spam - please check$/);
+    // nothing needing a look and no open button: no count, no nudge
+    expect(build(model([lead(1)])).subject).toMatch(/: 1 lead, 0 dropped as spam$/);
+    // a needs-a-look run alone still nudges
+    expect(build(model([run(4, { lead_name: 'Odd', contact_action: 'invalid' })])).subject)
+      .toMatch(/: 1 needs a look, 0 leads, 0 dropped as spam - please check$/);
+  });
 });
 
 // ═══ F: the function ═════════════════════════════════════════════════════════
