@@ -69,7 +69,7 @@ Of the 114: **17** are `uiHidden` (internal plumbing and the recurring sweepers,
 | connections | `refresh_expiring_oauth_credentials`, `rc_renew_subscriptions`, `gcontacts_sync_pending` |
 | general | `query_db`, `update_db`, `insert_db` |
 | ai | `query_ai`, `ai_match` |
-| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_activity_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
+| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_activity_summary`, `lead_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
 | dev | `set_test_var`*† |
 
 `court_extract` carries only a minimal `uiHidden` meta: its params are envelope dot-paths that exist only in the email-ingest pipeline, so it must never appear in the step editors.
@@ -77,7 +77,7 @@ Of the 114: **17** are `uiHidden` (internal plumbing and the recurring sweepers,
 
 ### The recurring-jobs roster
 
-Twenty-two of these functions run on a schedule, unattended (and `phone_outbound_sync` and `sms_consent_sync` run from their own recurring jobs too — read their schedules in Scheduled Jobs; `ref/PHONE_DELIVERY_DESIGN.md`, `ref/YISRAMAIL_DESIGN.md` §4.6). When one fails
+Twenty-three of these functions run on a schedule, unattended (and `phone_outbound_sync` and `sms_consent_sync` run from their own recurring jobs too — read their schedules in Scheduled Jobs; `ref/PHONE_DELIVERY_DESIGN.md`, `ref/YISRAMAIL_DESIGN.md` §4.6). When one fails
 overnight this is the table you want — what it does, when it runs, and where its
 entry is. Cron times are UTC.
 
@@ -105,6 +105,7 @@ entry is. Cron times are UTC.
 | `run_task_digest` | `0 13 * * *` | The daily task digest |
 | `run_event_digest` | `0 21 * * *` | The daily event digest |
 | `generate_firm_blocks` | `45 7 1 * *` | Monthly — regenerates firm identity blocks |
+| `lead_summary` | `0 13 * * 1` | Weekly (Monday) — the website-lead summary to *Lead summary recipients*: new leads with their case status, and every submission the AI screen dropped as spam with its re-entry button. Its job passes `workflow_id` (the website-lead workflow) and `days` (7 — match the cron) |
 
 Two of these are expected to look idle. `emit_calendar_approaching` emits
 nothing until a calendar type has offsets configured, and `sweep_calendar_missed`

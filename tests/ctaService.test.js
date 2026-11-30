@@ -123,7 +123,7 @@ const EXPECTED_ELIGIBLE = [
   'forward_as_email', 'forward_as_sms', 'gcal_create_event', 'gcal_delete_event',
   'gcal_get_event', 'gcal_update_event', 'gcontacts_sync_pending', 'generate_firm_blocks',
   'get_appointments', 'get_events', 'get_setting', 'get_settings', 'insert_db',
-  'intake_case', 'intake_contact', 'list_users', 'lookup_appointment', 'lookup_contact',
+  'intake_case', 'intake_contact', 'lead_summary', 'list_users', 'lookup_appointment', 'lookup_contact',
   'lookup_event', 'lookup_user', 'noop', 'parse_pdf', 'phone_log',
   'portal_callback_reminder', 'query_ai', 'query_db', 'rc_renew_subscriptions',
   'refresh_expiring_oauth_credentials', 'render_submission_pdf', 'report_email',

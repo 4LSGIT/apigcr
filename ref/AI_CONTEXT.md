@@ -28,6 +28,21 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Website-lead summary (`lead_summary`, 11-30):** `lib/internal_functions/leadSummary.js`
+  `{workflow_id, days, to?, from?, skip_if_empty?, dry_run?}` — the scheduled digest of
+  the website-lead workflow (wf 27): the leads it created with each case's live
+  `case_status`, the submissions its AI screen dropped as spam (each with its still-active
+  "Not spam - re-run intake" CTA button — the run's OWN mint only,
+  `cta_links.mint_source = 'workflow'`; a re-entered, used, expired or missing button says
+  why instead), and runs that stopped short (contact unresolved, still running, failed).
+  Everything else is read from the run's own variables / init_data. The verdict is
+  `spam_final` when the run set one (the wf 27 final-verdict step) else the model's
+  `ai_spam`; a `spam_override` re-entry is always a lead. Recipients: the job's `to`, else
+  `lead_summary_to` (Config → Firm → Routing, csv); none → throws so the failed-job sweep
+  sees it; one send per address. Code rather than a workflow because `cta_links` is never
+  query_db-readable. CTA-eligible (court_activity_summary's disposition). Born of three
+  real website leads dropped as spam in Oct–Nov 2026 whose re-entry buttons, mailed to one
+  inbox, were never clicked. Tests: `tests/leadSummary.test.js`, `tests/leadSummary.mysql.test.js`.
 - **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
   ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
   PENDING step on a gated send route (the SMS send, the mail hub's send /

@@ -42,7 +42,7 @@ first.
 |---|---|
 | **Firm identity** | Name, logo, phone, website, office email, mailing address, signing attorney — on generated documents and client-facing pages |
 | **Senders** | The automations address, the default sender, the firm's email domains, the default and staff text lines |
-| **Notifications & routing** | Where IT and system alerts go, the catch-all inbox, and who gets office alerts, billing tasks, appointment follow-ups, the events digest and the review notice for documents filed from Comms (*Emailed documents review*); the payment-failure drip cooldown |
+| **Notifications & routing** | Where IT and system alerts go, the catch-all inbox, and who gets office alerts, billing tasks, appointment follow-ups, the events digest, the website-lead summary (*Lead summary recipients*) and the review notice for documents filed from Comms (*Emailed documents review*); the payment-failure drip cooldown |
 | **Client self-service & booking** | What a client may do from their manage link (cancel, reschedule, rebook), the cutoff and horizon, the texts sent, and the Shabbos booking window |
 | **Document storage** | Where the firm's documents live (*Documents live in* — Dropbox today; the credential it connects with is under System → Integrations); the folder templates (a case folder per stage; optionally a folder per contact) and the "unsorted" folders for uploads, forms, generated and signed documents and unfiled court documents; what Comms' File attachments may file (below) |
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
