@@ -599,13 +599,9 @@ async function submitDraft(db, body, { auth } = {}) {
 
 module.exports = {
   submitDraft,
-  // A12.3 — Ask Casey's form.submit.v1 card discloses the SAME diff, patch
-  // target and workflow list this route applies (computeDiffAndPatch,
-  // resolveBase, resolvePatchTarget, wfListOf) — never a second copy:
-  computeDiffAndPatch,
-  resolveBase,
-  resolvePatchTarget,
-  wfListOf,
+  // (computeDiffAndPatch / resolveBase / resolvePatchTarget / wfListOf were
+  // exported for Casey v1's form.submit card; un-exported at Casey v2 S6d,
+  // 2026-11-30 — internal to submitDraft.)
   // exported for tests:
   pageValue,
 };

@@ -707,8 +707,8 @@ router.get('/api/email-ingest/sample-events', jwtOrApiKey, async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 
 router.post('/api/email-ingest/rules/test-match', jwtOrApiKey, async (req, res) => {
-  // Core extracted to services/ingestRulePreviewService.js (A20.1), shared
-  // with Casey's automation.preview_ingest_rule; this response is unchanged —
+  // Core extracted to services/ingestRulePreviewService.js (A20.1, for a Casey
+  // v1 read kind that went at Casey v2 S6d); this response is unchanged —
   // pinned against a pre-extraction golden by tests/ingestRulePreview.routes.test.js.
   try {
     if (ingestCodeGate.sendRefusal(res, ingestCodeGate.refuseIngestCodeWithoutCapability(
@@ -759,8 +759,8 @@ router.post('/api/email-ingest/rules/test-match', jwtOrApiKey, async (req, res) 
 // ─────────────────────────────────────────────────────────────
 
 router.post('/api/email-ingest/rules/test-transform', jwtOrApiKey, async (req, res) => {
-  // Core extracted to services/ingestRulePreviewService.js (A20.1), shared
-  // with Casey's automation.preview_ingest_rule; this response is unchanged —
+  // Core extracted to services/ingestRulePreviewService.js (A20.1, for a Casey
+  // v1 read kind that went at Casey v2 S6d); this response is unchanged —
   // pinned against a pre-extraction golden by tests/ingestRulePreview.routes.test.js.
   try {
     if (ingestCodeGate.sendRefusal(res, ingestCodeGate.refuseIngestCodeWithoutCapability(

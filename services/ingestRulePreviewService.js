@@ -1,33 +1,25 @@
 'use strict';
 // A20.1 — preview an ingest rule's match / transform against a message WITHOUT
-// side effects. One core serves two consumers:
+// side effects: the core of the four native dry-run endpoints, POST
+// /api/{email,phone}-ingest/rules/test-match and .../test-transform
+// (routes/api.emailIngest.js, routes/api.phoneIngest.js), whose responses are
+// UNCHANGED — pinned byte-for-byte, queries included, by
+// tests/ingestRulePreview.routes.test.js against a golden recorded before this
+// extraction. (The extraction's second consumer, Casey v1's
+// automation.preview_ingest_rule read kind, went at Casey v2 S6d-1, 2026-11-30.)
 //
-//   - the four native dry-run endpoints, POST /api/{email,phone}-ingest/rules/
-//     test-match and .../test-transform (routes/api.emailIngest.js,
-//     routes/api.phoneIngest.js), whose responses are UNCHANGED — pinned
-//     byte-for-byte, queries included, by tests/ingestRulePreview.routes.test.js
-//     against a golden recorded before this extraction;
-//   - Casey's automation.preview_ingest_rule read kind (previewRows below).
+// Everything evaluates through the PRODUCTION functions —
+// ruleService._evaluateMatch and ._runTransform — never evaluateRules, which is
+// the live path: it bumps match_count/last_matched_at (and with them the
+// rule's updated_at) and dispatches actions. Nothing here writes: no action
+// dispatch, no execution row, no metrics bump, no log write. The only
+// statements are the sample fetchers' SELECTs.
 //
-// Both evaluate through the PRODUCTION functions — ruleService._evaluateMatch
-// and ._runTransform — never evaluateRules, which is the live path: it bumps
-// match_count/last_matched_at (and with them the rule's updated_at) and
-// dispatches actions. Nothing here writes: no action dispatch, no execution
-// row, no metrics bump, no log write. The only statements are the sample
-// fetchers' SELECTs and the kind's rule/target SELECTs.
+// productionEnvelope (bottom) has NO reader today: it is the `body` derivation
+// evaluateRules applies and the native tester does not (ref/plans.md "The
+// native ingest tester skips evaluateRules' email body derivation") — kept for
+// that fix, which uses it in testMatch / testTransform and refreshes the golden.
 //
-// The kind is NARROWER than the native endpoints on purpose:
-//   - it previews a STORED rule only (by id). The native endpoints take an
-//     editor's unsaved match/transform body — including `code` mode — so a
-//     model-supplied body would be model-composed code. Code now runs in the
-//     QuickJS guest engine in the sandbox child (lib/guestCode.js), the same
-//     engine production uses, but widening the kind to unsaved bodies is a
-//     separate decision; a stored rule's code already runs on every inbound
-//     message, so previewing it widens nothing.
-//   - email envelopes are prepared the way evaluateRules prepares them
-//     (`body` = text || html), which the native tester does not do on
-//     full-fidelity rows (filed: ref/plans.md, A20 follow-ups). The route
-//     adapters keep the native behavior unchanged.
 
 const actionDispatchers = require('../lib/actionDispatchers');
 const guestCode = require('../lib/guestCode');
@@ -39,11 +31,6 @@ const CHANNELS = {
     name: 'email',
     ruleService: () => require('./emailIngestRuleService'),
     sampleService: () => require('./emailIngestSampleService'),
-    rules: 'email_ingest_rules',
-    actions: 'email_ingest_rule_actions',
-    executions: 'email_ingest_executions',
-    ruleKey: 'email_ingest_rule_id',
-    execKey: 'email_ingest_execution_id',
     async fetch(db, { execId, limit, since, until }) {
       const sample = this.sampleService();
       return execId !== undefined
@@ -67,11 +54,6 @@ const CHANNELS = {
     name: 'phone',
     ruleService: () => require('./phoneIngestRuleService'),
     sampleService: () => require('./phoneIngestSampleService'),
-    rules: 'phone_ingest_rules',
-    actions: 'phone_ingest_rule_actions',
-    executions: 'phone_ingest_executions',
-    ruleKey: 'phone_ingest_rule_id',
-    execKey: 'phone_ingest_execution_id',
     async fetch(db, { execId, limit, since, until }) {
       const sample = this.sampleService();
       return execId !== undefined
@@ -97,12 +79,6 @@ function channelOf(name) {
   const ch = CHANNELS[name];
   if (!ch) throw new Error(`unknown ingest channel: ${name}`);
   return ch;
-}
-
-function shapedError(status, message) {
-  const e = new Error(message);
-  e.status = status;
-  return e;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -236,17 +212,16 @@ function _validateTransformRequest(body) {
 // The shared core
 // ─────────────────────────────────────────────────────────────
 
-// Evaluate `rule` against each corpus row with the production matcher;
-// `prepare` (kind only) turns a fetched envelope into what evaluateRules sees.
+// Evaluate `rule` against each corpus row with the production matcher.
 // A code-mode rule's body is pre-run over the whole corpus in ONE sandbox
 // child (guestCode.batchRunner) and each row is then answered through the
 // production _evaluateMatch with that runner — one child instead of one per
 // row, same engine, same per-row semantics. The code is located exactly as
 // _evaluateMatch locates it; if that ever drifted, the runner simply runs the
 // uncovered call on its own (correct, only slower).
-async function _matchCorpus(ch, rule, rows, { prepare, observe } = {}) {
+async function _matchCorpus(ch, rule, rows) {
   const ruleService = ch.ruleService();
-  const envelopes = rows.map((r) => (prepare ? prepare(r) : r.envelope));
+  const envelopes = rows.map((r) => r.envelope);
   // A preview never runs in a production lane: a non-code rule (or a code
   // rule whose body _evaluateMatch locates differently) still evaluates
   // through the preview lane.
@@ -268,15 +243,7 @@ async function _matchCorpus(ch, rule, rows, { prepare, observe } = {}) {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const envelope = envelopes[i];
-    let matched;
-    let note = null;
-    if (observe) {
-      const seen = await observe((warn) => ruleService._evaluateMatch(rule, envelope, { warn, runCode }));
-      matched = seen.value;
-      note = seen.note;
-    } else {
-      matched = await ruleService._evaluateMatch(rule, envelope, { runCode });
-    }
+    const matched = await ruleService._evaluateMatch(rule, envelope, { runCode });
     const label = ch.shape(r);
     const shaped = {
       exec_id:  r.exec_id,
@@ -287,7 +254,6 @@ async function _matchCorpus(ch, rule, rows, { prepare, observe } = {}) {
       fidelity: r.fidelity,
       status:   r.status,
     };
-    if (observe) shaped.note = note;
     (matched ? matches : misses).push(shaped);
   }
   return { matches, misses };
@@ -358,49 +324,8 @@ async function testTransform(db, channelName, body) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Casey's automation.preview_ingest_rule
+// The production envelope (no reader today — see the header)
 // ─────────────────────────────────────────────────────────────
-
-const PREVIEW_WINDOW_MAX = 40;
-const OUTPUT_CELL_CHARS = 2500;
-const NOTE_CHARS = 300;
-
-function capJson(value, max) {
-  if (value === undefined) return null;
-  let s;
-  try { s = JSON.stringify(value); } catch (_) { s = String(value); }
-  if (s == null) return null;
-  return s.length > max ? `${s.slice(0, max)}… [truncated ${s.length} chars total]` : s;
-}
-
-function parseJson(value, fallback = null) {
-  if (value == null) return fallback;
-  if (typeof value === 'object') return value;
-  try { return JSON.parse(value); } catch (_) { return fallback; }
-}
-
-function hostOf(url) {
-  try { return new URL(String(url)).host || null; } catch (_) { return null; }
-}
-
-// The production matcher/transformer report WHY a rule did not match (or a
-// mapper warning) only through a warning — a throwing match is a silent
-// non-match in the stored record. `fn` receives a warn sink to hand the
-// production function (its `warn` option); the text is captured AND still
-// forwarded to console.warn, so the logs read exactly as they do for the
-// native tester. A sink, not a console.warn patch: the call is async now (the
-// guest engine), and a patched global would capture whatever else warned
-// while it waited.
-async function observeWarnings(fn) {
-  const seen = [];
-  const warn = (...args) => {
-    seen.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(' '));
-    console.warn(...args);
-  };
-  const value = await fn(warn);
-  const note = seen.length ? seen.join(' | ').replace(/\[(?:email|phone)IngestRule\]\s*/g, '').slice(0, NOTE_CHARS) : null;
-  return { value, note };
-}
 
 // What evaluateRules hands the matcher. Email only: evaluateRules derives
 // `body` = text || html || '' (the wire envelope carries no body). A
@@ -415,205 +340,9 @@ function productionEnvelope(channel, envelope, { fidelity, sample } = {}) {
   return { ...envelope, body: derived };
 }
 
-function messageSummary(channel, envelope) {
-  if (!envelope || typeof envelope !== 'object') return null;
-  if (channel === 'email') {
-    const from = envelope.from && typeof envelope.from === 'object' ? envelope.from.email : envelope.from;
-    const to = Array.isArray(envelope.to) ? envelope.to.map((t) => t && t.email).filter(Boolean).join(', ') : envelope.to;
-    return `from ${from || '?'} to ${to || '?'} — subject "${String(envelope.subject || '').slice(0, 160)}"`.slice(0, NOTE_CHARS);
-  }
-  const msg = envelope.message != null ? ` — "${String(envelope.message).replace(/\s+/g, ' ').slice(0, 120)}"` : '';
-  return `${envelope.type || 'event'} from ${envelope.from || '?'} to ${envelope.to || '?'}${msg}`.slice(0, NOTE_CHARS);
-}
-
-async function loadStoredRule(db, ch, ruleId) {
-  const [[rule]] = await db.query(
-    `SELECT id, name, active, position, match_mode, match_config, transform_mode, transform_config
-       FROM ${ch.rules} WHERE id = ?`, [ruleId]);
-  if (!rule) throw shapedError(404, `${ch.name} ingest rule ${ruleId} does not exist`);
-  const [actions] = await db.query(
-    `SELECT id, name, position, active, action_type, config
-       FROM ${ch.actions} WHERE rule_id = ? ORDER BY position ASC, id ASC`, [ruleId]);
-  return { rule, actions };
-}
-
-// One redacted line per action saying what it WOULD do with this output —
-// computed, never dispatched. Mirrors the dispatchers' own refusals.
-async function wouldFire(db, ch, rule, actions, output, { isTest }) {
-  const rows = [];
-  const cfgOf = (a) => parseJson(a.config, {}) || {};
-  const ids = (type, key) => [...new Set(actions.filter((a) => a.action_type === type)
-    .map((a) => Number(cfgOf(a)[key])).filter((n) => Number.isSafeInteger(n) && n > 0))];
-  const wfIds = ids('workflow', 'workflow_id');
-  const tplIds = ids('sequence', 'template_id');
-  const slugs = [...new Set(actions.filter((a) => a.action_type === 'hook').map((a) => String(cfgOf(a).slug || '')).filter(Boolean))];
-  const credIds = ids('http', 'credential_id');
-  const byId = async (sql, list) => (list.length
-    ? (await db.query(sql.replace('(?)', `(${list.map(() => '?').join(',')})`), list))[0] : []);
-  const workflows = new Map((await byId('SELECT id, name, active, current_version FROM workflows WHERE id IN (?)', wfIds)).map((r) => [Number(r.id), r]));
-  const templates = new Map((await byId('SELECT id, name, active FROM sequence_templates WHERE id IN (?)', tplIds)).map((r) => [Number(r.id), r]));
-  const hooks = new Map((await byId('SELECT slug, name, active FROM hooks WHERE slug IN (?)', slugs)).map((r) => [String(r.slug), r]));
-  const creds = new Map((await byId('SELECT id, name FROM credentials WHERE id IN (?)', credIds)).map((r) => [Number(r.id), String(r.name)]));
-
-  for (const a of actions) {
-    const cfg = cfgOf(a);
-    const row = {
-      row: 'would_fire_action', [ch.ruleKey]: Number(rule.id), rule_action_id: Number(a.id),
-      action_name: a.name || null, action_type: a.action_type, active: a.active ? 1 : 0,
-      would: null, resolved_params: null,
-    };
-    if (!a.active) {
-      row.would = 'nothing — this action is inactive and is never dispatched';
-    } else if (a.action_type === 'workflow') {
-      const wf = workflows.get(Number(cfg.workflow_id));
-      if (isTest) row.would = `nothing — a "-test-" replay envelope skips workflow actions (status skipped_test_envelope)`;
-      else if (!wf) row.would = `fail — workflow ${cfg.workflow_id} does not exist`;
-      else if (!wf.active) row.would = `be refused — workflow ${wf.id} "${wf.name}" is inactive`;
-      else if (!Number(wf.current_version)) row.would = `be refused — workflow ${wf.id} "${wf.name}" has never been published`;
-      else row.would = `start workflow ${wf.id} "${wf.name}" with the transform output as its init_data`;
-    } else if (a.action_type === 'sequence') {
-      const field = cfg.contact_id_field || 'contact_id';
-      const contactId = output == null ? undefined : actionDispatchers.getByPath(output, field);
-      const target = cfg.template_id != null && cfg.template_id !== ''
-        ? (() => { const t = templates.get(Number(cfg.template_id)); return t ? `template ${t.id} "${t.name}"${t.active ? '' : ' (inactive)'}` : `template ${cfg.template_id} (missing)`; })()
-        : `the active template of type "${cfg.template_type}"`;
-      row.would = (contactId == null || contactId === '')
-        ? `fail — the transform output has no contact id at "${field}" (sequence enrollment needs one)`
-        : `enroll contact ${String(contactId).slice(0, 40)} in ${target}`;
-    } else if (a.action_type === 'internal_function') {
-      row.would = `call internal function ${cfg.function_name || '(none)'} with the resolved params`;
-      row.resolved_params = capJson(actionDispatchers.resolveParamsMapping(cfg.params_mapping, output), 1200);
-    } else if (a.action_type === 'hook') {
-      const h = hooks.get(String(cfg.slug || ''));
-      row.would = !h ? `fail — hook "${cfg.slug}" does not exist`
-        : `re-enter hook "${h.name}" (${h.active ? 'active' : 'INACTIVE — it would refuse'}) with the output wrapped as body`;
-    } else if (a.action_type === 'http') {
-      // NEVER the URL or a header value — host, method and credential label only.
-      const cred = cfg.credential_id != null ? (creds.get(Number(cfg.credential_id)) || `credential #${cfg.credential_id}`) : 'no credential';
-      row.would = `send ${String(cfg.method || 'POST').toUpperCase()} to host ${hostOf(cfg.url) || '(unparseable)'} [URL redacted] using ${cred}`;
-    } else {
-      row.would = `fail — unknown action type ${a.action_type}`;
-    }
-    rows.push(row);
-  }
-  return rows;
-}
-
-/**
- * The read kind (Casey v1's typed read; v1 retired at Casey v2 S6, 2026-11-24 —
- * kept for the next caller). `step`: { channel, rule_id, execution_id? | sample? | window? }.
- * Returns evidence rows; writes nothing.
- */
-async function previewRows(db, { channel, rule_id, execution_id, sample, window } = {}) {
-  const ch = channelOf(channel);
-  const { rule, actions } = await loadStoredRule(db, ch, rule_id);
-  const ruleService = ch.ruleService();
-  const base = {
-    channel: ch.name, [ch.ruleKey]: Number(rule.id), rule_name: rule.name,
-    rule_active: rule.active ? 1 : 0, match_mode: rule.match_mode, transform_mode: rule.transform_mode,
-    dry_run: 1,
-  };
-  const inactiveNote = rule.active ? null
-    : 'the rule is INACTIVE: live ingest never evaluates it — this shows what it would do if it were active';
-
-  if (window) {
-    const limit = Math.max(1, Math.min(Number(window.limit) || 20, PREVIEW_WINDOW_MAX));
-    // Firm-local bounds (a date-only until = the end of that day), the same
-    // conversion the execution finder uses.
-    const { windowBound } = require('./automationReadService');
-    const corpus = await ch.fetch(db, { limit, since: windowBound(window.since, false), until: windowBound(window.until, true) });
-    const { matches, misses } = await _matchCorpus(ch, rule, corpus.rows, {
-      prepare: (r) => productionEnvelope(ch.name, r.envelope, { fidelity: r.fidelity }),
-      observe: observeWarnings,
-    });
-    const summary = {
-      row: 'preview_window', ...base, total: corpus.rows.length, matched_count: matches.length,
-      window_total: corpus.window_total !== undefined ? corpus.window_total : null,
-      truncated: corpus.window_total !== undefined ? (corpus.window_total > corpus.rows.length ? 1 : 0) : null,
-      unparseable_skipped: corpus.unparseable_skipped !== undefined ? corpus.unparseable_skipped : null,
-      note: [inactiveNote, 'match only — preview one execution id to see the transform output and the actions'].filter(Boolean).join('; '),
-      side_effects: 'none: no action dispatched, no execution row, no match_count bump',
-    };
-    const hits = matches.concat(misses).map((h) => ({
-      row: 'preview_hit', [ch.ruleKey]: Number(rule.id), [ch.execKey]: h.exec_id, ts: h.ts,
-      from: h.from, label: h.label, matched: h.matched ? 1 : 0, match_note: h.note,
-      fidelity: h.fidelity, status: h.status,
-    }));
-    return [summary, ...hits];
-  }
-
-  let envelope;
-  let source;
-  let isTest = false;
-  if (execution_id !== undefined) {
-    const corpus = await ch.fetch(db, { execId: execution_id });
-    if (corpus.not_found) throw shapedError(404, ch.notFoundMessage(corpus.not_found, execution_id, 'evaluate'));
-    const r = corpus.rows[0];
-    envelope = productionEnvelope(ch.name, r.envelope, { fidelity: r.fidelity });
-    source = { [ch.execKey]: r.exec_id, message_source: `${ch.name} execution #${r.exec_id}`, fidelity: r.fidelity, execution_status: r.status, ts: r.ts };
-    if (ch.name === 'email') {
-      // emailIngestService flags a GAS "-test-" replay by its message_id and
-      // the rule service then skips workflow actions; the fetcher does not
-      // carry the flag, so read the id (same marker, same test).
-      const [[m]] = await db.query(`SELECT message_id FROM ${ch.executions} WHERE id = ?`, [r.exec_id]);
-      isTest = !!(m && require('./emailIngestService').TEST_MESSAGE_ID_RE.test(String(m.message_id || '')));
-    }
-  } else {
-    // Fail closed: the validator guarantees exactly one source; a caller that
-    // lost it must not preview an empty message.
-    if (sample == null || typeof sample !== 'object' || Array.isArray(sample)) {
-      throw shapedError(422, 'preview needs exactly one message source: an execution id, a sample, or a window');
-    }
-    envelope = productionEnvelope(ch.name, sample, { sample: true });
-    source = { message_source: 'sample supplied in the question', fidelity: 'sample' };
-  }
-
-  const runCode = guestCode.laneRunner(guestCode.LANES.preview);   // a preview: never a production lane
-  const match = await observeWarnings((warn) => ruleService._evaluateMatch(rule, envelope, { warn, runCode }));
-  // Exactly the live order: the transform runs only for a matching rule —
-  // a stored code transform never runs on a message it would not see.
-  const transform = match.value
-    ? await observeWarnings((warn) => ruleService._runTransform(rule, envelope, { warn, runCode }))
-    : { value: null, note: null };
-  const tr = transform.value;
-  const activeActions = actions.filter((a) => a.active).length;
-  let fires;
-  if (!match.value) fires = 'no — the rule does not match this message';
-  else if (!tr.ok) fires = 'no — the rule MATCHES but its transform fails, so no action fires (a failed "transform" outcome is recorded)';
-  else if (!activeActions) fires = 'matched, but the rule has no active actions — only the match is recorded';
-  else fires = `yes — ${activeActions} active action(s) would be dispatched in position order, each isolated from the others' failures`;
-  if (!rule.active) fires = `${fires} [rule inactive: live ingest never evaluates it]`;
-
-  let transformOutput = null;
-  if (tr && tr.ok) {
-    transformOutput = (rule.transform_mode || 'passthrough') === 'passthrough'
-      ? 'passthrough — the actions receive the message envelope unchanged'
-      : capJson(tr.output, OUTPUT_CELL_CHARS);
-  }
-  const rows = [{
-    row: 'preview', ...base, ...source,
-    message_summary: messageSummary(ch.name, envelope),
-    is_test_replay: isTest ? 1 : 0,
-    matched: match.value ? 1 : 0,
-    match_note: match.note,
-    transform_ok: tr ? (tr.ok ? 1 : 0) : null,
-    transform_error: tr && !tr.ok ? String(tr.error || '').slice(0, NOTE_CHARS) : null,
-    transform_warnings: transform.note,
-    transform_output: transformOutput,
-    would_fire: fires,
-    note: inactiveNote,
-    side_effects: 'none: no action dispatched, no execution row, no match_count bump',
-  }];
-  if (match.value && tr && tr.ok) rows.push(...await wouldFire(db, ch, rule, actions, tr.output, { isTest }));
-  return rows;
-}
-
 module.exports = {
   testMatch,
   testTransform,
-  previewRows,
   productionEnvelope,
-  observeWarnings,
   CHANNELS,
-  PREVIEW_WINDOW_MAX,
 };

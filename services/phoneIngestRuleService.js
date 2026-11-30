@@ -155,7 +155,8 @@ async function listActiveRules(db) {
 // ASYNC: code mode awaits the guest. Every caller awaits — an un-awaited
 // promise is truthy, so a dropped await would make every rule match.
 // `warn` / `runCode` are the preview seams (ingestRulePreviewService): a
-// per-call warning sink, and guestCode.batchRunner (a whole corpus in one
+// per-call warning sink (no caller passes one since Casey v2 S6d-1 — the
+// console default runs), and guestCode.batchRunner (a whole corpus in one
 // child) or guestCode.laneRunner — either pins the PREVIEW lane over the
 // events lane named below. Production passes neither and runs in the events
 // lane, which hooks and previews cannot starve (lib/guestCode.js LANES).

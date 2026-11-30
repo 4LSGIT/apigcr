@@ -103,7 +103,7 @@ describe('automationManager — the record grammar', () => {
     w.eval(
       slice(MANAGER, 'const SUB_PAGES = [', '// ── Shell state') +
       `\nvar activeSubPageId = ${JSON.stringify(active)};\n` +
-      slice(MANAGER, 'const ASSISTANT_DESTINATION_BY_SUB', 'function notifyAssistantDestinationReady') +
+      slice(MANAGER, '// ── Record grammar (AUTO_UI S1', '// ── Workspace URL: this page') +   // RECORD_KINDS + parseRecordRest (Casey v2 S6d-1 removed the assistant bridge that used to follow)
       slice(MANAGER, 'function wsReportSubPage(', 'window.ycSubRecordChanged') +   // carries `const wsOpenRecordBySub = {}`
       assignedSrc(MANAGER, 'ycSubRecordChanged') + '\n' +
       fnSrc(MANAGER, 'wsBootSubPage') + '\n' +

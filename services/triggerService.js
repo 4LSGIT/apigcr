@@ -1924,7 +1924,6 @@ module.exports = {
   processEvent,
   evaluateDryRun,
   evaluateDraft,
-  listActiveRulesForEvent,
   listRules,
   getRule,
   createRule,

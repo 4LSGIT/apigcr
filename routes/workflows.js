@@ -3171,9 +3171,9 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
     try { errorPolicy = JSON.parse(errorPolicy); } catch { errorPolicy = { strategy: "ignore" }; }
   }
 
-  // The dry-run core is shared with Casey's automation.preview_step read kind
-  // (services/stepPreviewService.js); the live path below keeps using the
-  // context and resolvedConfig it returns. Response shape unchanged.
+  // The dry-run core lives in services/stepPreviewService.js (A17.2 extracted
+  // it for a Casey v1 read kind that went at Casey v2 S6d); the live path below
+  // keeps using the context and resolvedConfig it returns. Response shape unchanged.
   const { context, resolvedConfig, preview } =
     require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env });
 

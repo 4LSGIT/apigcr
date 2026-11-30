@@ -12,8 +12,8 @@
  *     update_case function), through caseService.judgeFillFromDocket;
  *   - intakeService.intakeCase — a case created with a full docket gets the
  *     judge name beside its twin.
- * The Ask Casey cards that predict updateCase call judgeFillFromDocket itself
- * (pinned in caseyDocket / caseyCaseFields / caseyFormSubmit).
+ * (Casey v1's cards called judgeFillFromDocket to predict the fill; they went
+ * at Casey v2 S6. It stays exported for this suite.)
  *
  * Contract:
  *   RULE      — fills only when the write carries case_number_full, the judge

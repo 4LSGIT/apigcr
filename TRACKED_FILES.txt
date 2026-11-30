@@ -1113,7 +1113,6 @@ services/aiMatchService.js
 services/aiService.js
 services/apptService.js
 services/assetService.js
-services/automationReadService.js
 services/availabilityService.js
 services/calendarService.js
 services/calendarTypeAdminService.js
@@ -1324,8 +1323,6 @@ tests/auditLogCredHeaderScrub.mysql.test.js
 tests/auditShape.mysql.test.js
 tests/auditShape.test.js
 tests/autoGrow.test.js
-tests/automationRead.test.js
-tests/automationReadIngest.mysql.test.js
 tests/automationRecordLinks.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js

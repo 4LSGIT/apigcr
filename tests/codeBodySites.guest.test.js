@@ -361,15 +361,4 @@ describe('previews: same engine as production, one child per corpus', () => {
       }
     } finally { ch.fetch = origFetch; spy.mockRestore(); }
   });
-
-  test('observeWarnings captures only its own call\'s warnings while concurrent calls warn', async () => {
-    const slow = preview.observeWarnings((warn) => emailRules._evaluateMatch(
-      ruleOf({ id: 41, name: 'slow', match_mode: 'code', match_config: { code: 'throw new Error("mine")' } }), emailEnvelope(), { warn }));
-    // Another evaluation warning on the console while `slow` is in flight.
-    await emailRules._evaluateMatch(ruleOf({ id: 42, name: 'other', match_mode: 'code', match_config: { code: 'throw new Error("not mine")' } }), emailEnvelope());
-    const seen = await slow;
-    expect(seen.value).toBe(false);
-    expect(seen.note).toMatch(/mine/);
-    expect(seen.note).not.toMatch(/not mine/);
-  });
 });

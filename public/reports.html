@@ -380,34 +380,27 @@ function init() {
 
   loadReports();
 
-  // A16 deep link (an applied Ask Casey report card, or any caller of the
-  // shell's 'reports.report' destination): a COLD pane takes the rest the
-  // shell held for it. Only `report~<digits>` is understood; anything else
-  // leaves the list as it is.
+  // A16 deep link (`report~<digits>` in the workspace URL's rest, held by the
+  // shell for a COLD pane). Only `report~<digits>` is understood; anything
+  // else leaves the list as it is.
   const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
   if (held != null) ycAssistantOpenDestination(held);
 }
 
-// ─── deep link: open one saved report (shell destination 'reports.report') ───
+// ─── deep link: open one saved report (`report~<digits>`) ─────────────────
 //
 // The grammar stays narrow: `report~<digits>` and nothing else — the id is
 // handed to openReport, which reads it through GET /api/reports/:id like a
 // click on its card, lands on the run panel and runs it (CSV lives there).
-// The shell's readiness wait ends when the report has been opened (or its
-// open failed with the usual dialog).
+// (Casey v1's shell navigation and its readiness handshake used this bridge
+// until Casey v2 S6d-1, 2026-11-30; nothing in the app builds `report~<id>`
+// now — it reaches here from a typed or pasted workspace URL, taken cold.)
 function ycAssistantOpenDestination(rest) {
   const m = /^report~(\d{1,10})$/.exec(String(rest == null ? "" : rest));
   if (!m) return false;
-  Promise.resolve(openReport(Number(m[1]))).catch(() => { /* openReport shows its own dialog */ }).then(() => {
-    try {
-      if (window.parent && typeof window.parent.ycAssistantChildReady === "function") {
-        window.parent.ycAssistantChildReady(window.frameElement, { destination: "reports.report" });
-      }
-    } catch (_) { /* shell navigated or an older build */ }
-  });
+  Promise.resolve(openReport(Number(m[1]))).catch(() => { /* openReport shows its own dialog */ });
   return true;
 }
-window.ycAssistantOpenDestination = ycAssistantOpenDestination;
 
 // ─── ownership / lock helpers (mirror services/reportService.js) ────────────
 

@@ -1029,17 +1029,17 @@ COMMENTs.)
   as-is, and a full-fidelity row's envelope is the wire object, which has no
   `body` — so a `body` condition tests false on exactly the rows where
   production matches it (pinned as found: `tests/ingestRulePreview.routes.test.js`
-  golden "body condition window", `tests/automationReadIngest.mysql.test.js`).
-  Casey's preview applies the derivation (`ingestRulePreviewService.
-  productionEnvelope`); the route adapters do not, to keep the golden. Fix: use
-  `productionEnvelope` in `testMatch` / `testTransform` too, and refresh the
-  golden.
+  golden "body condition window"). `ingestRulePreviewService.productionEnvelope`
+  holds the derivation — kept at Casey v2 S6d-1 (2026-11-30) for this fix, with
+  NO reader until it lands (Casey v1's preview kind was its reader); the route
+  adapters do not use it, to keep the golden. Fix: use `productionEnvelope` in
+  `testMatch` / `testTransform`, and refresh the golden.
 - **No route or screen reads the ingest rule change log** (A20 slice 1,
   2026-10-27). `{email,phone}_ingest_rule_changes` is written on every real
-  rule / action change; Ask Casey's `automation.definition` reads the latest
-  five as field-level `change` rows for every staff member (A20.2 — the rows
-  carry what the rule rows carry, minus the http redactions, and the rules are
-  readable by all staff), and Casey can prepare the reverse edit as a card.
+  rule / action change; Casey v1's `automation.definition` read the latest five
+  as field-level `change` rows (A20.2) until S6 — since Casey v2 S6d-1 nothing
+  reads them at all; a v2 reader would be `sql_read` over the tables, or an
+  editor panel.
   There is still no native read route: an editor "History" pane with a
   "restore this version" action would make the revert a click. Gate: RULED
   (Fred, 2026-10-27) — the log is readable by all staff, like the rules. No
@@ -2767,24 +2767,31 @@ with the other two tabs".
   card runs the route as the user and takes the route's own 409 — decide
   whether the card should offer the acknowledgement. (5) `aiService.call`'s
   `cacheSystemPrefix` has no live caller (v2 caches through `converse`);
-  drop it or find it one. (6) Dead code v1 left behind, for a cleanup slice
-  (S6d) once measured: `services/automationReadService.js` (1,166 lines, "the
-  automation read surface for Ask Casey" — its only require is
-  `ingestRulePreviewService`'s `windowBound`; the two ingest executions
-  services name it in a comment only), `stepPreviewService.previewRows`
-  and `ingestRulePreviewService.previewRows` (no caller),
-  `lib/internal_functions/db.js` `__QUERY_DB_RULES` (no reader), the shell's
-  `YC_ASSISTANT_DESTINATIONS` / `ycAssistantNavigate` / `ycAssistantChildReady`
-  family in `public/index.html` (only v1's applied cards navigated through it;
-  `tests/assistantSidebar.test.js` still pins ten cases — the
-  `workflows~<id>~execution` rest tokens DO serve URL deep links: since
-  AUTO_UI S1 (2026-11-30) the manager's `RECORD_KINDS` / `parseRecordRest`
-  grammar is what every pane's Copy link and F5 ride on, so only the SHELL's
-  `ycAssistantNavigate` family is a deletion candidate, never the manager's
-  parser),
-  and exports whose only outside caller was v1 (`formSubmitService`
-  resolveBase / computeDiffAndPatch / wfListOf, `versionDiff.extractBranchTargets`,
-  `triggerService.listActiveRulesForEvent`, `caseService.judgeFillFromDocket`).
+  drop it or find it one (S6d-2). (6) DONE at S6d-1 (2026-11-30): the dead code
+  v1 left behind — `services/automationReadService.js` (1,166 lines) and its
+  two suites, `stepPreviewService.previewRows`, `ingestRulePreviewService`'s
+  previewRows family, `lib/internal_functions/db.js` `__QUERY_DB_RULES`, the
+  shell's `YC_ASSISTANT_DESTINATIONS` / `ycAssistantNavigate` /
+  `ycAssistantChildReady` family, the child pages' readiness handshake, the
+  manager's warm bridge `ycAssistantOpenDestination` and its destination map
+  (nothing called them once the shell family went). The manager's URL record
+  grammar STAYS and is live, exactly as AUTO_UI's note said: since S1 (the
+  same day) every record-bearing pane REPORTS `<sub>~<id>[~<kind>]` into the
+  workspace URL (`parseRecordRest` / `RECORD_KINDS`, parsed cold at boot
+  through `ycSubTab.leaf.take()` → `wsBootSubPage` → `drainPendingFocus`), so
+  a reload or a pasted link reopens the record or run; reports.html's cold
+  `report~<id>` stays too (typed URLs only — nothing builds it). Also
+  un-exported: `formSubmitService` computeDiffAndPatch / resolveBase /
+  resolvePatchTarget / wfListOf, `triggerService.listActiveRulesForEvent`,
+  `versionDiff.extractBranchTargets`, the ingest executions services'
+  `_hydrateNames`. `ingestRulePreviewService` lost `observeWarnings` (its one
+  reader was a test of itself) and keeps `productionEnvelope`, with no reader,
+  for "The native ingest tester skips `evaluateRules`' email `body`
+  derivation" (this file, the A20 follow-ups). Kept exported:
+  `caseService.judgeFillFromDocket` (its own test calls it). Still open for
+  S6d-2: the seven CREATE routes' Idempotency-Key suites ((3) above), the
+  `yc_report` boundary twin ((2)), `cacheSystemPrefix` ((5)), the opt-out
+  acknowledgement decision ((4)).
   The phone / email services keep their `consentEvidence` option (the service
   test pins it; a future caller may want it) and a stray `casey_draft_id` on a
   contact write is now an unknown field (400), not a silently dropped marker.

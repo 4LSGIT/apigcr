@@ -1,14 +1,8 @@
 'use strict';
 // A17.2 — validate and preview an authored workflow step WITHOUT saving or
-// executing anything. One core serves two consumers:
-//
-//   - POST /workflows/test-step's dry_run branch (routes/workflows.js), whose
-//     response shape is unchanged;
-//   - Casey's automation.preview_step read kind, which can ONLY express a dry
-//     run — there is no field that selects live execution, by construction.
-//     (test-step's live mode stays excluded for Casey permanently: it runs a
-//     body-supplied step with nothing persisted, the shortest path to
-//     execution in the app.)
+// executing anything: POST /workflows/test-step's dry_run branch
+// (routes/workflows.js). (Casey v1's automation.preview_step read kind was
+// the second consumer until Casey v2 S6d, 2026-11-30 — deleted with v1.)
 //
 // Dry run resolves placeholders and validates params; it calls executeJob
 // never. Unresolved tokens are detected on the ORIGINAL config, because
@@ -18,17 +12,6 @@
 
 const { resolvePlaceholders, resolveSingle } = require('../lib/workflow_engine');
 const internalFunctions = require('../lib/internal_functions');
-const { refuseCodeStepWithoutCapability } = require('../lib/codeStepGate');
-const { refusePromotionalStep } = require('../lib/promotionalSendGate');
-
-const STEP_TYPES = new Set(['webhook', 'internal_function', 'custom_code']);
-
-function previewError(status, error) {
-  const e = new Error(error);
-  e.status = status;
-  return e;
-}
-
 // The shared core. `config` must already be the parsed object form. Returns
 // { context, resolvedConfig, preview } — the route's live path keeps using
 // context/resolvedConfig; preview carries the dry-run fields.
@@ -62,40 +45,4 @@ function buildStepPreview({ step, config, variables = {}, env = {} }) {
   return { context, resolvedConfig, preview };
 }
 
-const MAX_PREVIEW_JSON = 20000;
-
-// The read-kind entry: validates shape, applies the SAME capability gate as
-// the route (a staff session cannot preview a standard code step it could not
-// save), and returns evidence rows. Strips this.* phantom variables exactly
-// as the route does — step-output references are never legitimate inputs.
-function previewRows({ auth, step_type, config, variables = {} }) {
-  if (!STEP_TYPES.has(step_type)) throw previewError(422, `preview step_type must be one of: ${[...STEP_TYPES].join(', ')}`);
-  if (config == null || typeof config !== 'object' || Array.isArray(config)) {
-    throw previewError(422, 'preview config must be a JSON object');
-  }
-  if (JSON.stringify(config).length > MAX_PREVIEW_JSON) throw previewError(422, `preview config exceeds ${MAX_PREVIEW_JSON} characters of JSON`);
-  if (variables == null || typeof variables !== 'object' || Array.isArray(variables)) {
-    throw previewError(422, 'preview variables must be a JSON object');
-  }
-  const vars = {};
-  for (const [k, v] of Object.entries(variables)) {
-    if (k === 'this' || k.startsWith('this.')) continue;
-    vars[k] = v;
-  }
-  const refusal = refuseCodeStepWithoutCapability(auth, step_type, config);
-  if (refusal) throw previewError(refusal.status, refusal.error);
-  const promoRefusal = refusePromotionalStep(auth, step_type, config);
-  if (promoRefusal) throw previewError(promoRefusal.status, promoRefusal.error);
-  const { preview } = buildStepPreview({ step: { type: step_type }, config, variables: vars });
-  return [{
-    row: 'step_preview',
-    step_type,
-    dry_run: 1,
-    resolved_config: JSON.stringify(preview.resolved_config),
-    unresolved_placeholders: preview.unresolved_placeholders.join(' ') || null,
-    validation_error: preview.validation_error || null,
-    credential_note: preview.credential_note || null,
-  }];
-}
-
-module.exports = { buildStepPreview, previewRows };
+module.exports = { buildStepPreview };

@@ -522,7 +522,7 @@ body. Governing migrations in `ref/migrations/`.*
 - **aiService caches a registered prompt on request (cspeed, 10-28):**
   `aiService.call({cacheSystemPrefix:true})` — Casey v1's five stages were its
   callers (retired at S6, 2026-11-24; v2 caches through `converse`), so no live
-  caller today; `tests/aiService.promptCache.test.js` pins it on the registry's
+  caller today (S6d-2 decides: drop it or find it one); `tests/aiService.promptCache.test.js` pins it on the registry's
   own prompts. The registered prompt goes out as
   a cached system block (5-min TTL), the volatile remainder (currentContext
   timestamp, guards) after it. Landmines: any per-request text prepended or
@@ -956,8 +956,9 @@ NEFs never NAME the judge, so `courtExecutor` fills a BLANK `case_judge` + twin
 from the suffix before dispatch — `caseRoleResolver.judgeFromDocket`,
 change-logged/revertable; the Pabbly 341 UPDATE did this until 2026-10-12.
 `updateCase` does the same on any write carrying `case_number_full` onto a case
-with no judge — `caseService.judgeFillFromDocket`, which the Casey docket /
-case-fields / form-submit cards call to predict it — and `intakeCase` sets both
+with no judge — `caseService.judgeFillFromDocket` (exported for
+`tests/caseJudgeFill.test.js`; Casey v1's cards called it to predict the fill
+until S6) — and `intakeCase` sets both
 on create; a set judge is never changed. A REASSIGNMENT — a court email whose
 full docket differs from the stored one only in the suffix — moves
 `case_number_full` (guarded, change-logged and revertable; refused on a
@@ -1577,10 +1578,11 @@ a stage pane to the active page when it has a tile for the panel, else the
 first drill page that has. Leaves: case.html, contact.html, comms.html, and two drill-panel
 panes, automationManager.html + caseConfigManager.html (a gated sub-tab —
 Config's Firm or System — is taken at boot but opened only after its reveal, and only
-if the default is still showing). Ask Casey's semantic navigation (§33) reuses
-the same hand-down — `ycSubTab.host.hold(frame, rest)` then `ycLauncher.exec`,
-or the loaded pane's `ycAssistantOpenDestination(rest)` — never the URL;
-`reports.html` is a take-only leaf for it (`report~<id>`, never reports). A new pane: load ycSubTab.js; report from its one
+if the default is still showing). `reports.html` is a take-only leaf
+(`report~<id>`, never reports); the manager's `<sub>~<id>[~<kind>]` tokens are
+parsed at boot (`parseRecordRest`, AUTO_UI S1) and reported by every
+record-bearing pane — Casey v1's shell navigation built them through this
+hand-down until Casey v2 S6d-1 (2026-11-30); the URL is now their only producer. A new pane: load ycSubTab.js; report from its one
 switch; take once AFTER the content deciding which choices are visible;
 restore by clicking / calling its own switch; never throw on a token. Server:
 `lib/shellLinks.js` builds staff deep links by exact id; legacy `?case=` /
@@ -2636,7 +2638,6 @@ mode other than `conditions` (match) or `passthrough`/`mapper` (transform)
 counts as code, and a write's config shaped like code (a string, or an object
 with a `code` key) counts whatever the mode says; a PUT that leaves both code
 sides untouched passes. `duplicate` ignores its body and stays open. Casey's
-`automation.preview_ingest_rule` previews stored rules only; Casey's
 code-carrying rule cards go through this gate like any other caller (any
 staff user applies them). Staff were opened by Fred's ruling once the bodies
 ran in the guest (`ref/plans.md`). Engine limits and lanes: §26 "The shared engine". §28
@@ -2654,8 +2655,9 @@ action write routes take an optional `expected_base: {definition_updated_at}`
 checked under the rule's `FOR UPDATE` lock, AFTER the code gate (refusal →
 shape 400 → service). Native callers send none and are unchanged (golden:
 `tests/fixtures/ingestNativeGolden.json`). Casey's ingest-rule cards (A20.2 /
-A20.3, §0) send it on every edit, and `automation.definition` carries the
-stamp and the latest five change rows. §28 shares all of this.
+A20.3, §0) send it on every edit. (Casey v1's `automation.definition` read the
+stamp and the latest five change rows until S6; nothing reads them now —
+ref/plans.md.) §28 shares all of this.
 
 ### Attachments as automation material (email attachments S1, 2026-11)
 Bytes are never in the envelope (url null); the worker's envelope names its

@@ -497,37 +497,21 @@ function switchSubPage(id) {
   // Lazy-load: copy data-src → src on first activation
   const iframe = document.getElementById(`subpage-${id}`);
   if (iframe && iframe.dataset.src) {
-    iframe.addEventListener('load', () => notifyAssistantDestinationReady(id), { once: true });
     iframe.src = iframe.dataset.src;
     delete iframe.dataset.src;
-    // Record-focus still polls for its page-specific hook, but the semantic
-    // assistant bridge below has an explicit child-load ready signal.
+    // Record-focus polls for its page-specific hook (drainPendingFocus below).
     return;
   }
 
   // Subsequent activations: iframe is already loaded, call onShow now.
   callSubPageHook(id, 'onShow');
-  notifyAssistantDestinationReady(id);
 }
 
-// The sub-pages the assistant may land on, each mapped to its shell-side
-// destination id. The grammar stays narrow: a rest token is `<sub-page id>`
-// or `<sub-page id>~<digits>`; the id is only ever handed to the sub-page's
-// own onFocusRecord hook (the T4 deep-link machinery below) — no selectors,
-// DOM paths or arbitrary ids cross the assistant boundary.
-const ASSISTANT_DESTINATION_BY_SUB = Object.freeze({
-  courtReview: 'automations.court_review',
-  workflows: 'automations.workflow',
-  sequences: 'automations.sequence',
-  scheduledJobs: 'automations.job',
-  hooks: 'automations.hook',
-});
-
 // ── Record grammar (AUTO_UI S1, 2026-11-30) ────────────────────────────────
-// ONE vocabulary for the three things that name a record inside this manager:
-// a URL deep link (?open=firm:more~moreAutomations~hooks~41384~execution), the
-// assistant bridge below, and a pane's own report of what it shows
-// (ycSubRecordChanged). A rest is `<sub>` | `<sub>~<digits>` (the pane's
+// ONE vocabulary for the two things that name a record inside this manager:
+// a URL deep link (?open=firm:more~moreAutomations~hooks~41384~execution) and
+// a pane's own report of what it shows (ycSubRecordChanged). (Casey v1's shell
+// navigation was a third until Casey v2 S6d-1, 2026-11-30.) A rest is `<sub>` | `<sub>~<digits>` (the pane's
 // PRIMARY record: a workflow, a template, a job, a hook, a rule) |
 // `<sub>~<digits>~<secondary>` (a run: an execution, a delivery, an
 // enrollment). Closed vocabulary; anything else fails closed. A sub-page with
@@ -558,27 +542,6 @@ function parseRecordRest(rest) {
   if (parts[2] === undefined) return { pageId: page.id, id: Number(parts[1]), record: kinds.primary };
   if (!kinds.secondary.includes(parts[2])) return null;
   return { pageId: page.id, id: Number(parts[1]), record: parts[2] };
-}
-
-function notifyAssistantDestinationReady(id) {
-  const destination = ASSISTANT_DESTINATION_BY_SUB[id];
-  if (!destination) return;
-  try {
-    if (window.parent && typeof window.parent.ycAssistantChildReady === 'function') {
-      window.parent.ycAssistantChildReady(window.frameElement, { destination });
-    }
-  } catch (_) { /* shell navigated or an older build */ }
-}
-
-// The assistant bridge (Casey v1's applied cards navigated through it; kept
-// for the shell's ycAssistantNavigate) parses the SAME grammar and only
-// narrows it to the sub-pages that are assistant destinations.
-function ycAssistantOpenDestination(rest) {
-  const parsed = parseRecordRest(rest);
-  if (!parsed || !ASSISTANT_DESTINATION_BY_SUB[parsed.pageId]) return false;
-  if (parsed.id != null) focusSubPageRecord(parsed.pageId, { id: parsed.id, record: parsed.record });
-  else switchSubPage(parsed.pageId);
-  return true;
 }
 
 // ── Workspace URL: this page's sub-tab (S5c-a; record segment P13) ──────
@@ -646,8 +609,8 @@ function wsBootSubPage() {
   const page = SUB_PAGES.find(p => p.id === parts[0]);
   // A held `<sub>~<digits>[~<record>]` (a record deep link on a COLD manager:
   // a pasted link, F5 on an open run) queues the focus payload; the boot
-  // switch drains it through the same T4 machinery a warm navigation uses.
-  // Same grammar as the warm bridge — parseRecordRest is the one parser.
+  // switch drains it through the T4 machinery (drainPendingFocus).
+  // parseRecordRest is the one parser.
   const parsed = page ? parseRecordRest(held) : null;
   if (parsed && parsed.id != null) {
     pendingFocus[page.id] = { id: parsed.id, record: parsed.record };
@@ -768,7 +731,6 @@ window.fdToggleLineWidget      = fdToggleLineWidget;
 window.fdParamSourceDatalistHtml = fdParamSourceDatalistHtml;
 window.setTopbarButtons    = setTopbarButtons;
 window.focusSubPageRecord  = focusSubPageRecord;
-window.ycAssistantOpenDestination = ycAssistantOpenDestination;
 window.esc                 = esc; // useful for sub-pages that want to match helper output
 
 // ── Boot ───────────────────────────────────────────────────────

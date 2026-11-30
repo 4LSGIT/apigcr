@@ -5,8 +5,8 @@
  * A20.1 extracted the core of the four native dry-run endpoints
  *   POST /api/{email,phone}-ingest/rules/test-match
  *   POST /api/{email,phone}-ingest/rules/test-transform
- * into services/ingestRulePreviewService.js, shared with Casey's
- * automation.preview_ingest_rule kind. The routes' responses must be
+ * into services/ingestRulePreviewService.js (for Casey v1's
+ * automation.preview_ingest_rule kind, gone at Casey v2 S6d). The routes' responses must be
  * UNCHANGED, so this suite pins them byte-for-byte against a GOLDEN file
  * recorded from the routes as they stood BEFORE the extraction
  * (tests/fixtures/ingestRuleTestRoutes.golden.json, written with

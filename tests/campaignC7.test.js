@@ -147,7 +147,10 @@ describe('promotionalSendGate', () => {
     // The target UPDATE judges the MERGED stored+body target (round 3) — the
     // SELECT is the merge's anchor.
     expect(read('routes/api.hooks.js').match(/SELECT target_type, config FROM hook_targets WHERE id = \?/g)).toHaveLength(1);
-    expect(read('services/stepPreviewService.js').match(/refusePromotionalStep\(auth/g)).toHaveLength(1);
+    // Casey v1's dry-run preview kind (stepPreviewService.previewRows) was a
+    // writer-shaped caller until Casey v2 S6d-1 deleted it; the file no longer
+    // names the gate at all (a reappearance here is a new writer to count).
+    expect(read('services/stepPreviewService.js')).not.toMatch(/refusePromotional/);
     for (const rf of ['routes/api.emailIngest.js', 'routes/api.phoneIngest.js']) {
       expect(read(rf).match(/refusePromotionalIngestRule\(req\.auth/g)).toHaveLength(1);        // rules POST, inline actions
       expect(read(rf).match(/refusePromotionalIngestAction\(req\.auth/g)).toHaveLength(1);      // actions POST

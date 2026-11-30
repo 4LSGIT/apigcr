@@ -547,11 +547,6 @@ describe('every site names its lane (observed at runBodies, the one entry point)
       targets: [{ id: 9, name: 'tg', target_type: 'http', url: 'https://example.invalid/x', method: 'POST', conditions: null,
         transform_mode: 'code', transform_config: code('return { b: 2 };'), headers: null, body_mode: 'transform_output' }] };
     const hookDb = { query: async (sql) => (/^\s*INSERT/i.test(sql) ? [{ insertId: 1, affectedRows: 1 }] : [{ affectedRows: 1 }]) };
-    const phoneRuleDb = { query: async (sql) => {
-      if (/FROM phone_ingest_rules/.test(sql)) return [[{ id: 3, name: 'r', active: 1, position: 1, match_mode: 'code',
-        match_config: code('return true;'), transform_mode: 'code', transform_config: code('return { a: 1 };') }]];
-      return [[]];
-    } };
     const ch = preview.CHANNELS.phone;
     const origFetch = ch.fetch;
     ch.fetch = async () => ({ rows: [{ exec_id: 1, ts: '2026-10-26 12:00', status: 'logged', fidelity: 'full', envelope: phoneEvent() }], unparseable_skipped: 0 });
@@ -583,8 +578,6 @@ describe('every site names its lane (observed at runBodies, the one entry point)
         'hook dry run (filter + transform + target transform)': await lanes(() => hookService.executeHook({}, 't', hookInput(), { dryRun: true, hook })),
         'ingest testMatch (batched)': await lanes(() => preview.testMatch({}, 'phone', { match_mode: 'code', match_config: code('return true;') })),
         'ingest testTransform': await lanes(() => preview.testTransform({}, 'phone', { transform_mode: 'code', transform_config: code('return { a: 1 };'), input: phoneEvent() })),
-        'ingest previewRows (sample)': await lanes(() => preview.previewRows(phoneRuleDb, { channel: 'phone', rule_id: 3, sample: phoneEvent() })),
-        'ingest previewRows (window, batched)': await lanes(() => preview.previewRows(phoneRuleDb, { channel: 'phone', rule_id: 3, window: { limit: 5 } })),
       };
       expect(table).toEqual({
         'trigger processEvent (match + transform)': ['events'],
@@ -598,8 +591,6 @@ describe('every site names its lane (observed at runBodies, the one entry point)
         'hook dry run (filter + transform + target transform)': ['preview'],
         'ingest testMatch (batched)': ['preview'],
         'ingest testTransform': ['preview'],
-        'ingest previewRows (sample)': ['preview'],
-        'ingest previewRows (window, batched)': ['preview'],
       });
     } finally { ch.fetch = origFetch; spy.mockRestore(); }
   });
