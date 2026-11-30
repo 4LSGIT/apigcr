@@ -305,7 +305,7 @@
   // cap the TTL field (max attribute, an over-cap value pulled down, the hint
   // rewritten). Unticking restores the ordinary field.
   const CAPPED_WARNING = {
-    "sql.ro.sensitive": "This key will read call transcripts, AI prompts/replies and the audit logs.",
+    "sql.ro.sensitive": "This key will read call transcripts, AI prompts/replies, every user's Casey chats and the writes their cards sent, the consent ledger's recipient evidence, and the audit logs.",
     "casey.review": "This key will read EVERY user's Casey chats — their questions, Casey's answers, the tool calls — through the MCP server, without the superuser step-up.",
   };
   function onSensitiveChange(e) {

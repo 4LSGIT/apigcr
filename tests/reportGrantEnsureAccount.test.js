@@ -84,3 +84,12 @@ describe('grantsToRevokes (targeted, never global — Cloud SQL root cannot run 
     expect(() => grantsToRevokes(['GRANT `some_role` TO `yc_report`@`%`'], ACCT)).toThrow(/unexpected grant line/);
   });
 });
+
+describe('FORBIDDEN_TABLES — names that must never appear in the account\'s grants', () => {
+  const { FORBIDDEN_TABLES } = require('../scripts/reportGrantUserProvision');
+  const { SECRET_TABLES, SENSITIVE_TABLES } = require('../lib/sqlGuard');
+  test('is the two credential stores plus every Casey chat table of the SENSITIVE tier — v2\'s four and v1\'s two (S6c, 2026-11-30)', () => {
+    expect([...FORBIDDEN_TABLES]).toEqual([...SECRET_TABLES, ...SENSITIVE_TABLES.filter((x) => /^(casey|assistant)_/.test(x))]);
+    expect(FORBIDDEN_TABLES).toEqual(expect.arrayContaining(['casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages']));
+  });
+});

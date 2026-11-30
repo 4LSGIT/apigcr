@@ -2159,8 +2159,10 @@ named at mint. A miss is a 403 whose body names `missingScope`.
 `SECRET_TABLES` (`app_settings`, `email_ingest_sources`) — refused to every
 key (400). `SENSITIVE_TABLES` (`jwt_api_audit_log`, `ai_calls`,
 `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`,
-`admin_audit_log`, `readonly_query_log`, Ask Casey's `assistant_chats` /
-`assistant_chat_messages`, and the consent ledger `comm_consent_events` — its
+`admin_audit_log`, `readonly_query_log`, Casey's `casey_chats` /
+`casey_messages` / `casey_cards` / `casey_card_steps` (v1's `assistant_chats` /
+`assistant_chat_messages` stay listed after their S6c drop, 2026-11-30, so a
+restore is born covered), and the consent ledger `comm_consent_events` — its
 `evidence` holds recipients' IPs / user agents / notes since YisraMail P3) — a 403 naming `sql.ro.sensitive` unless the key
 holds it. The report-SQL validator (reports preview, Casey's `sql.read`)
 refuses both tiers outright (its deny word-scan, lib/reportSchema/validator). The `ai_spend` VIEW (ai_calls minus `error` / `request_excerpt` /
@@ -3427,10 +3429,12 @@ and the `casey_v2_enabled` successor switch — was deleted at Casey v2 S6
 (`ref/CASEY_V2_DESIGN.md` §9 S6; Fred's parity sign-off 2026-11-24). Casey v2
 is the only Casey: §0's "Casey v2" entries and the design doc describe it
 (the loop, the tool layer, cards and the ledger `casey_cards`, Casey Notes,
-the flag-for-review, the superuser review, the MCP server). What stays of v1:
-the three tables `assistant_chats`, `assistant_chat_messages`,
-`assistant_action_ledger` (nothing reads or writes them; the S6c drop after
-a soak), the `assistant_%` `consumer_ref` family in `ai_calls` (history, still
+the flag-for-review, the superuser review, the MCP server). What stays of v1
+(its three tables `assistant_chats`, `assistant_chat_messages`,
+`assistant_action_ledger` and the 24 retired `casey_*` settings rows were
+archived and dropped at S6c, 2026-11-30 — `scripts/caseyS6cDropV1Tables.js`;
+the archive is Fred's, outside the repo):
+the `assistant_%` `consumer_ref` family in `ai_calls` (history, still
 counted by the one monthly cap), `report_runs` rows with `report_key
 'assistant_chat'`, and the lessons folded into v2's rules
 (`lib/caseySqlRules.js` is v1's SQL rule set; `services/casey/knowledge.js`

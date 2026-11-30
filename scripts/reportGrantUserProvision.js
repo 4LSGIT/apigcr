@@ -24,8 +24,8 @@
  * allowlist, with the manifest's DENIED_COLUMNS (password/password_hash/reset_*,
  * the access tokens, the raw `custom` JSON bag) withheld at the column level.
  * Tables absent from the allowlist — app_settings, email_ingest_sources,
- * assistant_chats, assistant_chat_messages, the backup/junk tables, everything
- * — get no grant at all and become unreadable through this user.
+ * Casey's chat tables (FORBIDDEN_TABLES below), the backup/junk tables,
+ * everything — get no grant at all and become unreadable through this user.
  *
  * ── THIS IS A DRAFT ───────────────────────────────────────────────────────────
  * Fred provisions this by hand later; the executor that wrote it does NOT run
@@ -177,6 +177,14 @@ function grantsToRevokes(lines, account) {
   return out;
 }
 
+// Denied table names that must never appear in the account's grants: the two
+// credential stores and Casey's chat tables (every user's conversations and the
+// writes they sent — SENSITIVE in lib/sqlGuard.js; v1's assistant_chats /
+// assistant_chat_messages stay listed after their S6c drop, 2026-11-30, so a
+// restore is born covered). Pinned by tests/reportGrantEnsureAccount.test.js.
+const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'email_ingest_sources', 'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps',
+  'assistant_chats', 'assistant_chat_messages']);
+
 /**
  * @param {object} conn  mysql2 promise connection (admin)
  * @param {object} opts  { apply, db, userName, userHost, password, rotate }
@@ -262,8 +270,7 @@ async function run(conn, opts) {
   const text = lines.join('\n');
   const missing = plan.filter((p) => !new RegExp(`\\b${p.table}\\b`, 'i').test(text));
   // A denied table name must not appear anywhere in the grants.
-  const forbidden = ['app_settings', 'email_ingest_sources', 'assistant_chats', 'assistant_chat_messages']
-    .filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(text));
+  const forbidden = FORBIDDEN_TABLES.filter((t) => new RegExp(`\\b${t}\\b`, 'i').test(text));
 
   console.log('\nSHOW GRANTS:');
   for (const l of lines) console.log(`  ${l}`);
@@ -336,4 +343,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { buildPlan, grantStatements, grantsToRevokes, ensureAccount, run };
+module.exports = { buildPlan, grantStatements, grantsToRevokes, ensureAccount, run, FORBIDDEN_TABLES };

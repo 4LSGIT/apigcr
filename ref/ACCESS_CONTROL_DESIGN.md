@@ -522,12 +522,16 @@ him and the SU console.
 - `SENSITIVE_TABLES` (readable ONLY under the new scope):
   `jwt_api_audit_log`, `ai_calls`, `comms_transcripts`,
   `comms_no_transcribe`, `comms_summary_guides`, `admin_audit_log`,
-  `readonly_query_log`, `assistant_chats`, `assistant_chat_messages`.
+  `readonly_query_log`, `casey_chats`, `casey_messages`, `casey_cards`,
+  `casey_card_steps`, `comm_consent_events` (YisraMail P3), and v1's
+  `assistant_chats` / `assistant_chat_messages` — dropped at Casey v2 S6c
+  (2026-11-30) but kept listed so a restore from the archive is born covered.
   Content tables: client communications, AI prompts/replies, staff notes on
-  calls (comms archive S3c), console query texts, other sessions' SQL, and
-  (added with the validator-containment arc, 2026-10-21) Ask Casey chats —
-  each chat holds the verbatim evidence rows the assistant read plus its
-  answers, owner-scoped in the app but not on the RO endpoint. The report +
+  calls (comms archive S3c), console query texts, other sessions' SQL, the
+  consent ledger's recipient evidence, and Casey's chats (v1's from the
+  validator-containment arc, 2026-10-21; v2's four tables since S6c) — a chat holds the rows Casey read
+  plus its answers and the bodies of the writes it sent, owner-scoped in the
+  app but not on the RO endpoint. The report +
   assistant SQL validator also refuses every name in this tier (and SECRET)
   as a word anywhere in the statement — lib/reportSchema/validator.js sources
   the lists from here, never re-listing them.

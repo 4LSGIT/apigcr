@@ -20,8 +20,10 @@
 //      independently of the word-scan belt.
 //   3. the deny WORD-SCAN belt: every credential/content/backup table name is
 //      refused wherever it appears, in any join or subquery.
-//   4. the sqlGuard tier move: assistant_chats / assistant_chat_messages are
-//      SENSITIVE (readable only with sql.ro.sensitive).
+//   4. the sqlGuard tier: Casey's chat tables (casey_chats / casey_messages /
+//      casey_cards / casey_card_steps since S6c; v1's assistant_chats /
+//      assistant_chat_messages, kept listed after their drop) are SENSITIVE
+//      (readable only with sql.ro.sensitive).
 //
 // MUTATION MAP (each guard, break it → which block fails):
 //   • STAR_PATTERNS modifier run       → "star ban: SELECT-modifier stars"
@@ -29,7 +31,7 @@
 //   • DENY_WORD_SET belt               → "deny word-scan belt" + secret-join cases
 //   • extractTableRefs walk            → "structural allowlist (parser)"
 //   • backtick-preserving stripLiterals→ "backtick-quoted ... table"
-//   • sqlGuard SENSITIVE_TABLES add    → "sqlGuard: assistant chat tables"
+//   • sqlGuard SENSITIVE_TABLES add    → "sqlGuard: Casey chat tables"
 
 const { validateSql } = require('../lib/reportSchema/validator');
 const { deniedTable, isReadOnlyQuery, SECRET_TABLES, SENSITIVE_TABLES } = require('../lib/sqlGuard');
@@ -178,10 +180,10 @@ describe('deny word-scan belt', () => {
     jwt_audit: 'SELECT route FROM jwt_api_audit_log LIMIT 5',
     ai_calls: 'SELECT response FROM ai_calls LIMIT 5',
     comms_transcripts: 'SELECT body FROM comms_transcripts LIMIT 5',
-    assistant_chats: 'SELECT id FROM assistant_chats LIMIT 5',
-    assistant_chat_messages: 'SELECT body FROM assistant_chat_messages LIMIT 5',
-    assistant_messages_joined:
-      'SELECT c.case_id, m.body FROM cases c JOIN assistant_chat_messages m ON 1=1 LIMIT 5',
+    casey_chats: 'SELECT id FROM casey_chats LIMIT 5',
+    casey_messages: 'SELECT content FROM casey_messages LIMIT 5',
+    casey_messages_joined:
+      'SELECT c.case_id, m.content FROM cases c JOIN casey_messages m ON 1=1 LIMIT 5',
   };
   for (const [name, sql] of Object.entries(SHAPES)) {
     test(`refuses: ${name}`, () => {
@@ -205,12 +207,11 @@ describe('deny word-scan belt', () => {
     }
   });
 
-  test('the assistant chat tables are in the belt by name', () => {
+  test('the Casey chat tables are in the belt by name', () => {
     const names = new Set([...SECRET_TABLES, ...SENSITIVE_TABLES, ...DENIED_TABLES].map((s) => s.toLowerCase()));
     expect(names.has('app_settings')).toBe(true);
     expect(names.has('email_ingest_sources')).toBe(true);
-    expect(names.has('assistant_chats')).toBe(true);
-    expect(names.has('assistant_chat_messages')).toBe(true);
+    for (const t of ['casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages']) expect(names.has(t)).toBe(true);
   });
 });
 
@@ -247,10 +248,10 @@ describe('double-dash comment semantics', () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// 6. sqlGuard tier: assistant chat tables are SENSITIVE (need sql.ro.sensitive).
+// 6. sqlGuard tier: Casey's chat tables are SENSITIVE (need sql.ro.sensitive).
 // ───────────────────────────────────────────────────────────────────────────
-describe('sqlGuard: assistant chat tables', () => {
-  for (const t of ['assistant_chats', 'assistant_chat_messages']) {
+describe('sqlGuard: Casey chat tables', () => {
+  for (const t of ['casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages']) {
     test(`${t} is withheld from an ordinary key`, () => {
       const d = deniedTable(`SELECT * FROM ${t}`, { sensitive: false });
       expect(d).toEqual({ table: t, tier: 'sensitive' });

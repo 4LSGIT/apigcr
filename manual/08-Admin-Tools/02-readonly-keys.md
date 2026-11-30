@@ -54,7 +54,7 @@ It is safe by construction, in layers:
 | Tables | Who can read them |
 |---|---|
 | `app_settings`, `email_ingest_sources` — live credentials | **no key, ever** (400). Use the [DB Console](01-db-console.md). |
-| `jwt_api_audit_log`, `ai_calls`, `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`, `admin_audit_log`, `readonly_query_log`, `assistant_chats`, `assistant_chat_messages` — client communications, AI prompts and replies, Ask Casey conversations, audit trails, other sessions' SQL | only a key holding `sql.ro.sensitive`; any other key gets a 403 naming that scope |
+| `jwt_api_audit_log`, `ai_calls`, `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`, `admin_audit_log`, `readonly_query_log`, `casey_chats`, `casey_messages`, `casey_cards`, `casey_card_steps`, `comm_consent_events` (and v1's dropped `assistant_chats` / `assistant_chat_messages`, still listed) — client communications, AI prompts and replies, Casey conversations and the writes they sent, audit trails, other sessions' SQL, the consent ledger's recipient evidence | only a key holding `sql.ro.sensitive`; any other key gets a 403 naming that scope |
 | `ai_spend` — `ai_calls` without its error / prompt / reply text | every key: use it for AI spend and volume questions |
 
 A table name is matched anywhere in the statement, even inside a quoted

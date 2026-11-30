@@ -695,6 +695,7 @@ ref/migrations/2026-11-23_casey_v2_s3c_sent.sql
 ref/migrations/2026-11-23_casey_v2_s4a_notes.sql
 ref/migrations/2026-11-23_casey_v2_s4a_notes_seed.md
 ref/migrations/2026-11-23_casey_v2_s4b_flag.sql
+ref/migrations/2026-11-30_casey_s6c_drop_v1_tables.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -895,6 +896,7 @@ scripts/caseyP4Idempotency.js
 scripts/caseyP5Ledger.js
 scripts/caseyS4aAdminTile.snippet.js
 scripts/caseyS4bAdminTile.snippet.js
+scripts/caseyS6cDropV1Tables.js
 scripts/caseyV2ChatsMigrate.js
 scripts/caseyV2S3aMigrate.js
 scripts/caseyV2S3bMigrate.js
@@ -1396,6 +1398,8 @@ tests/caseyRedact.test.js
 tests/caseyReview.mysql.test.js
 tests/caseyReview.test.js
 tests/caseyReviewPage.test.js
+tests/caseyS6c.mysql.test.js
+tests/caseyS6cDropV1Tables.test.js
 tests/caseySensitivity.test.js
 tests/caseySqlRead.mysql.test.js
 tests/caseySqlRead.test.js

@@ -825,9 +825,9 @@ it:
 
 ## From the Ask Casey arc — P5 ledger follow-ups (2026-10-22)
 
-- **`assistant_action_ledger` is unused since S6** (v1 retired 2026-11-24): it
-  is dropped with the other two `assistant_*` tables at S6c. The
-  `request_idempotency` age sweep below stays open on its own.
+- **`assistant_action_ledger`** went with the other two `assistant_*` tables at
+  Casey v2 S6c (2026-11-30). The `request_idempotency` age sweep below stays
+  open on its own.
 ## From the Casey automation-authoring planning session (2026-10-22) — native-side
 
 (The slice plan is A17/A18 + P11-P13 in `ref/archive/ASK_CASEY_ACTIONS_PLAN.md`. These
@@ -2683,13 +2683,12 @@ edge; position-only loss, accepted.
   than substitute the literal. Under a `headers` map only credential-named
   entries are blanked; a header whose name merely contains "key" (an echoed
   `Idempotency-Key`) is blanked too — accepted.
-- **Casey v2 S6 follow-ups** (2026-11-24, v1 retired): (1) S6c — archive
-  (a dump to `ref/archive/` or a GCS object) and DROP `assistant_chats`,
-  `assistant_chat_messages`, `assistant_action_ledger` after a two-week soak,
-  with CLAUDE.md's column-drop gate (code sweep, schema objects, stored
-  definitions), as a node script CHECK / --apply; delete the 24 retired
-  `casey_*` rows from `app_settings` (the registry keeps them `retired`).
-  (2) The `yc_report` ACCOUNT boundary was proven by v1's
+- **Casey v2 S6 follow-ups** (2026-11-24, v1 retired): (1) S6c — DONE
+  2026-11-30 (`scripts/caseyS6cDropV1Tables.js`: the three `assistant_*`
+  tables and the 24 retired `casey_*` settings rows archived to Fred's
+  gitignored `local/archive/` — never the public repo — and dropped in one
+  atomic statement; the sensitive tier names v2's chat tables and keeps v1's
+  two). (2) The `yc_report` ACCOUNT boundary was proven by v1's
   `assistantContinuation.mysql` twin — port that proof to a v2 twin beside
   `tests/caseySqlRead.mysql.test.js`. (3) Coverage the deleted end-to-end v1
   suites carried for NATIVE routes — ported in S6: the atomic reorder
@@ -2759,8 +2758,8 @@ edge; position-only loss, accepted.
   (`POST /api/campaigns/test-send`, `POST /api/compose-docs-message`, the SU
   `POST /api/cta/:id/send` and `POST /api/phone-lines/admin/:id/test-sms`,
   design §8.6) — the ledger claim guards them meanwhile. v1's
-  ledger and `/api/assistant/actions/*` routes went at S6 (2026-11-24); its
-  three tables wait for the S6c drop. A card's step `result` is stored as the browser
+  ledger and `/api/assistant/actions/*` routes went at S6 (2026-11-24), its
+  three tables at S6c (2026-11-30). A card's step `result` is stored as the browser
   reported it (cut to 16 KB); the model gets it in the outcome message — a
   route whose answer carries a secret would reach the chat that way, so
   SECRET_RETURNING routes are never proposable (unchanged); review the list

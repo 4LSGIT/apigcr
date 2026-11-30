@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// HISTORIC: the table this created was archived and dropped at Casey v2 S6c
+// (2026-11-30, scripts/caseyS6cDropV1Tables.js) with the rest of v1. Kept as
+// the record of its run; do not run it.
 // One connection from .env. CHECK is read only; only Fred runs --apply.
 // Retain all rows, including unknown claims and old kind versions, until the
 // actor is deleted. Never prune on chat deletion: that would erase the fence.
