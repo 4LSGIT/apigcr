@@ -2627,6 +2627,65 @@ edge; position-only loss, accepted.
   still passes through redirectors (X's `t.co` becomes the referrer). Don't
   re-add it without a firm-curated allowlist.
 
+## From the AUTO_UI arc (automations UI review, 2026-11-30) — deferred
+
+Evidence that frames all four (RO SQL 2026-11-30): 47 published workflow
+versions, every one by IT — no other staff member has authored an automation;
+41 live `custom_code` workflow steps across 24 workflows (plus 7 trigger, 8
+hook and 2 ingest code bodies) — roughly a third date arithmetic (court
+deadlines: filed ± N days), a third webhook payload normalization / field
+extraction (Calendly, Jotform, RingCentral, Quo, Clio), a third email-HTML /
+task-text composition or a decision flag; the declarative mapper
+(`services/hookMapper.js` + `hookTransforms.js`, 23 transforms) runs 5 hooks
+and 7 email rules, 0 triggers. Landed: the editor-pane state fix (f8e2b0a) and
+S1, run links (above). Fred 2026-11-30: "the Executions tab has nothing to do
+with the other two tabs".
+
+- **S1b — server-minted run links.** Nothing mailed names a run yet: the
+  failure digest (`lib/alerting.js` `_scanWorkflows` stores `execution_id` in
+  the row's metadata and renders only title / message / refs), the HITL
+  `request_decision` mails (`lib/internal_functions/decisions.js` mints only
+  public `/d/` links). A `lib/deepLinks.js` helper producing
+  `<app_url>/?open=tabMore~moreAutomations~workflows~<id>~execution` — the
+  `tabMore` ALIAS head, not `firm:more`: the alias falls back to the panel tab
+  when the firm page is not effective for the reader (index.html
+  `WS_HUB_ALIAS`), the firm-page head lands on Home — then an "Open run" line
+  in the digest block for `workflow` rows and the hook / trigger / ingest
+  scans, and `[[execution_url]]` for decision templates. Staff-shell links
+  stay on `app_url` (never `publicUrl()`, firmConfig's own rule).
+- **Run viewers that select the owning record.** Only the workflow run's
+  modal selects its workflow (and only while no step editor is open); the hook
+  delivery and the enrollment modals open where the pane stands. Selecting
+  the hook / template behind them wants a dirty check on those editors first
+  (review r1 of S1).
+- **Move the Executions tab out of the step panel.** It is a WORKFLOW-level
+  list living in the STEP-level right panel (Edit Step / Test Step /
+  Executions), which is exactly how its state leaked into step selection
+  (the pane fix). Candidates: a canvas-head button opening the list as a
+  modal or a drawer over the canvas; or a fourth column. Decide with the
+  plain-English skin below, since both touch the same chrome.
+- **A `transform` internal function (the "transform step").** Runs
+  `executeMapper(rules, variables)` and returns `set_vars` — an internal
+  function, not a fourth `workflow_steps.type` (no migration, no engine
+  dispatch change, no new code gate; the Test tab previews it for free).
+  Entails: `date_add:N` / `date_sub:N`, `coalesce` and a conditional (`when`)
+  transform in `hookTransforms.js` (today's `date` only formats);
+  `hooks.html`'s mapper rule builder lifted into a shared module (the
+  `paramsMapping.js` pattern) and mounted in workflows.html + sequences.html;
+  a manual page. Converts about half the live code steps (the date shifts,
+  the flag / extract ones). The email-HTML composers do NOT fit a mapper and
+  belong in `send_email` + an email design; the multi-branch normalizers stay
+  code. Mapper runs in-process with Luxon, so firm-local dates are right
+  (the guest engine has no Intl — a real advantage of this route).
+- **A plain-English skin on the step editor** (before any second builder —
+  there is no non-technical author to build it for yet): step types as
+  "Call a URL / Built-in action / Code", param LABELS from `__meta`
+  descriptions (the raw param name as a code hint), humanized error
+  strategies, branch chips reading "step 4 — Send email" not "4", a
+  template gallery behind New Workflow (Duplicate exists). Casey is the
+  non-technical interface proper (an "add this step" card) — ASK_CASEY_2's
+  lane; message that session before any Casey work.
+
 ## From the Casey v2 arc — S0 review (2026-11-22)
 
 - **Mount-prefix read truncates a multi-segment prefix.** `scripts/updateRoutes.js`
@@ -2717,8 +2776,12 @@ edge; position-only loss, accepted.
   `lib/internal_functions/db.js` `__QUERY_DB_RULES` (no reader), the shell's
   `YC_ASSISTANT_DESTINATIONS` / `ycAssistantNavigate` / `ycAssistantChildReady`
   family in `public/index.html` (only v1's applied cards navigated through it;
-  `tests/assistantSidebar.test.js` still pins ten cases — check whether the
-  `workflows~<id>~execution` rest tokens serve URL deep links before deleting),
+  `tests/assistantSidebar.test.js` still pins ten cases — the
+  `workflows~<id>~execution` rest tokens DO serve URL deep links: since
+  AUTO_UI S1 (2026-11-30) the manager's `RECORD_KINDS` / `parseRecordRest`
+  grammar is what every pane's Copy link and F5 ride on, so only the SHELL's
+  `ycAssistantNavigate` family is a deletion candidate, never the manager's
+  parser),
   and exports whose only outside caller was v1 (`formSubmitService`
   resolveBase / computeDiffAndPatch / wfListOf, `versionDiff.extractBranchTargets`,
   `triggerService.listActiveRulesForEvent`, `caseService.judgeFillFromDocket`).

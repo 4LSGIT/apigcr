@@ -10,6 +10,7 @@
 <script src="/automation/matchBuilder.js"></script>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/automation/recordLink.js"></script>
 <style>
 /* ══════════════════════════════════════════════════════════════
    TRIGGERS SUB-PAGE (Trigger System T2)
@@ -252,6 +253,11 @@ function fmtTs(v) {
   let meta = null;                 // /api/triggers/meta payload
   let rules = [];                  // full rule list (actions nested)
   let rulesLoaded = false;
+  // Resolved once init has loaded (or failed to load) the rules. A COLD boot
+  // drains a `…~triggers~<id>` focus at script parse, before init's fetches
+  // answer; the rule branch of onFocusRecord waits on this (review r1, 2026-11-30).
+  let tgReadyResolve;
+  const tgReady = new Promise((r) => { tgReadyResolve = r; });
   let selectedId = null;           // selected rule id (null + editorOpen → new)
   let editor = null;               // live editor state (see openEditor)
   let activeTab = 'rules';
@@ -334,6 +340,7 @@ function fmtTs(v) {
       if (!c.isConfirmed) return;
     }
     selectedId = id;
+    if (window.ycRecordLink) ycRecordLink.report(id);   // the address bar names the rule (…~triggers~<id>)
     const rule = rules.find(r => r.id === id);
     renderRuleList();
     openEditor(rule);
@@ -1078,7 +1085,10 @@ function fmtTs(v) {
 
   window.tgLoadExecutions = async (reset = true, beforeId = null) => {
     const body = E('tg-exec-body');
-    if (reset) { execRows = []; body.innerHTML = '<div style="padding:20px;color:var(--text-muted)">Loading…</div>'; }
+    if (reset) {
+      execRows = []; body.innerHTML = '<div style="padding:20px;color:var(--text-muted)">Loading…</div>';
+      if (window.ycRecordLink) ycRecordLink.report(null);   // the detail box is gone with the list
+    }
     try {
       const ev = E('tg-exec-event').value;
       const st = E('tg-exec-status').value;
@@ -1120,10 +1130,12 @@ function fmtTs(v) {
     try {
       const data = await api(`/api/triggers/executions/${id}`);
       const ex = data.execution;
+      if (window.ycRecordLink) ycRecordLink.report(id, 'execution');   // the address bar names the run (recordLink.js)
       box.innerHTML = `
         <div class="tg-card">
           <div class="tg-card-title"><span>Execution #${ex.id} — ${esc(ex.event_type)}</span>
             <span>
+              ${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}
               <button class="tg-btn" onclick="tgTestEnvelope(${ex.id})"><i class="fa-solid fa-flask"></i> Test / dry run</button>
               <button class="tg-btn" onclick="tgPinEnvelope(${ex.id})"><i class="fa-solid fa-thumbtack"></i> Use in rule editor</button>
             </span>
@@ -1149,6 +1161,9 @@ function fmtTs(v) {
     E('tg-main').style.display = tab === 'rules' ? 'flex' : 'none';
     E('tg-exec-wrap').style.display = tab === 'executions' ? 'flex' : 'none';
     updateTopbar();
+    // The address bar names what this tab shows: the open rule, or (until a
+    // run is opened) nothing.
+    if (window.ycRecordLink) ycRecordLink.report(tab === 'rules' ? selectedId : null);
     if (tab === 'executions' && !opts.skipLoad) tgLoadExecutions(true);
   };
 
@@ -1174,6 +1189,7 @@ function fmtTs(v) {
       if (!c.isConfirmed) return;
     }
     selectedId = null;
+    if (window.ycRecordLink) ycRecordLink.report(null);
     renderRuleList();
     openEditor(null);
   };
@@ -1201,6 +1217,7 @@ function fmtTs(v) {
       if (data.status !== 'success') throw new Error(data.message || 'Save failed');
       Toast.fire({ icon: 'success', title: 'Saved' });
       selectedId = data.rule.id;
+      if (window.ycRecordLink) ycRecordLink.report(selectedId);   // a just-created rule has an id to name now
       await loadRules(true);
       openEditor(rules.find(r => r.id === selectedId));
     } catch (e) {
@@ -1215,6 +1232,7 @@ function fmtTs(v) {
       await api(`/api/triggers/rules/${editor.rule.id}`, 'DELETE');
       Toast.fire({ icon: 'success', title: 'Deleted' });
       editor = null; selectedId = null;
+      if (window.ycRecordLink) ycRecordLink.report(null);
       E('tg-detail').innerHTML = '<div class="tg-empty">Select a rule, or press <b>New Trigger Rule</b>.</div>';
       await loadRules(true);
       updateTopbar();
@@ -1232,6 +1250,16 @@ function fmtTs(v) {
   window.onFocusRecord = async (payload) => {
     const id = payload && payload.id;
     if (id == null) return;
+    // record:'rule' is a URL deep link to the rule ITSELF (…~triggers~<id>,
+    // S1); the bare shape stays the Activity execution viewer. A rule no
+    // longer in the list is dropped silently, as an unknown token is.
+    if (payload.record === 'rule') {
+      // Cold boot: the rules are not loaded yet — wait (bounded) for init.
+      await Promise.race([tgReady, new Promise((r) => setTimeout(r, 10000))]);
+      tgSwitchTab('rules');
+      if (rules.some(r => r.id === id)) tgSelectRule(id);
+      return;
+    }
     tgSwitchTab('executions', { skipLoad: true });
     await tgLoadExecutions(true);
     // If the list fetch failed, tgLoadExecutions rendered its error into the
@@ -1248,6 +1276,7 @@ function fmtTs(v) {
     } catch (e) {
       E('tg-rule-list').innerHTML = `<div style="padding:16px;color:var(--danger);font-size:12px">${esc(e.message)}</div>`;
     }
+    tgReadyResolve();   // a failed load still releases a waiting deep link (it then finds no rule)
     updateTopbar();
     if (typeof window.onShow === 'function') window.onShow();
   }

@@ -28,6 +28,30 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Automation runs have a link (AUTO_UI S1, 11-30; no section for the
+  manager's record grammar — `public/automationManager.html` RECORD_KINDS is
+  the authority):** one vocabulary per sub-page — a primary kind (workflow,
+  sequence, job, hook, rule) and the secondary kinds (execution, enrollment) —
+  drives a URL rest (`parseRecordRest`: `<sub>` | `<sub>~<id>` |
+  `<sub>~<id>~<kind>`, closed, fails closed), the assistant bridge (narrowed to
+  its destinations) and the panes' reports (`ycSubRecordChanged(frame, id,
+  record)` → `<id>` / `<id>~<kind>`; an unknown kind reports NONE). Pane side:
+  `public/automation/recordLink.js` — `report(id, record)` and a **Copy link**
+  button that copies the ADDRESS BAR minus `files` (the shell owns the grammar
+  and the head; a pane never builds the URL). Every run viewer reports on open
+  and un-reports on close — only the LAST-opened run does (sweetalert2 resolves
+  a replaced popup; per-viewer open tokens); workflows' modal first selects
+  the owning workflow — after waiting, bounded, for the list on a cold boot,
+  and never while a step editor is open — so its own report cannot land after
+  the run's; hooks / sequences open the run where the pane stands; triggers'
+  `rule` focus waits for the rules the same way; the ingest / trigger panes'
+  `onFocusRecord` take record `rule` to open the rule itself; the bare `{id}`
+  an Activity row sends keeps its T4 meaning (that pane's run viewer).
+  `…~hooks~41384~execution` is 4 segments — exactly the rest's cap
+  (`ycSubTab` MAX_DEPTH), so no fifth segment can ever join. Not yet: links
+  minted server-side (the failure digest, HITL mails) — `ref/plans.md`.
+  Tests: `tests/automationRecordLinks.test.js`, the round trip in
+  `tests/wsurlS5ca.test.js`, the bridge in `tests/assistantSidebar.test.js`.
 - **Booking embed — `?src=<tag>` attribution + auto-resize (11-25; booking
   landings have no section yet — manual 06-Client-Facing/04 is authoritative):**
   `GET /b/<slug>?src=<tag>` (a QUERY parameter — `book.html` takes the slug as
@@ -583,7 +607,8 @@ body. Governing migrations in `ref/migrations/`.*
 - **Workspace context names the open automation (P13, 10-24):** the
   workflows/sequences sub-pages report their open record through the
   Automations manager (`ycSubRecordChanged`) into the workspace URL
-  (`open=firm:more~moreAutomations~workflows~27`); Casey v1 derived and
+  (`open=firm:more~moreAutomations~workflows~27`; every record-bearing
+  sub-page and the open RUN since AUTO_UI S1, entry above); Casey v1 derived and
   verified `workspace.automation {kind, id, label}` from it (went at S6; v2
   carries the shell's context snapshot on the turn as data). Keyed on the REST under any drill head —
   a firm page `firm:<slug>` (More Features and Admin are `firm:more` /

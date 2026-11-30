@@ -9,6 +9,7 @@
   <script src="/automation/fnPicker.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
        SCHEDULED JOBS SUB-PAGE — self-contained styles.
@@ -1220,6 +1221,9 @@ async function sjHistoryMore() {
   }
 }
 
+// The job most recently opened in jobView: only the LAST-opened one clears the
+// report on close (sweetalert2 resolves a popup a newer Swal.fire replaced).
+let sjRunOpenToken = 0;
 async function jobView(id) {
   try {
     const data = await api(`/scheduled-jobs/${id}?history=true&history_limit=${SJ_HISTORY_PAGE}`);
@@ -1251,6 +1255,7 @@ async function jobView(id) {
       config = `<strong>Code${jobData.code_mode === 'safe' ? ' (safe mode)' : ''}:</strong> <pre style="background:var(--surface-2);padding:6px 8px;border-radius:4px;font-size:11px;margin:4px 0;max-height:120px;overflow:auto">${esc((jobData.code || '').slice(0, 500))}</pre>`;
 
     let body = `<div style="text-align:left;font-size:13px;line-height:1.7">
+      <div style="display:flex;justify-content:flex-end;margin:-6px 0 8px">${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}</div>
       <strong>Name:</strong> ${esc(data.name || '(unnamed)')}<br>
       ${data.description ? `<strong>Description:</strong> ${esc(data.description)}<br>` : ''}
       <strong>Type:</strong> ${esc(data.type)} · ${esc(jobType)}<br>
@@ -1285,12 +1290,15 @@ async function jobView(id) {
     SJ_VIEW.offset = SJ_VIEW.rows.length;
     SJ_VIEW.total  = typeof data.history_total === 'number' ? data.history_total : SJ_VIEW.rows.length;
 
-    Swal.fire({
+    const openToken = ++sjRunOpenToken;
+    if (window.ycRecordLink) ycRecordLink.report(id);   // the address bar names the job (recordLink.js)
+    await Swal.fire({
       title: `Job #${id}`,
       html: body,
       width: 720,
       didOpen: () => sjRenderHistory(),
     });
+    if (openToken === sjRunOpenToken && window.ycRecordLink) ycRecordLink.report(null);   // unless a newer view replaced this one
   } catch (e) {
     Swal.fire('Error', e.message, 'error');
   }

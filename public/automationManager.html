@@ -523,15 +523,40 @@ const ASSISTANT_DESTINATION_BY_SUB = Object.freeze({
   hooks: 'automations.hook',
 });
 
-function parseAssistantRest(rest) {
+// ── Record grammar (AUTO_UI S1, 2026-11-30) ────────────────────────────────
+// ONE vocabulary for the three things that name a record inside this manager:
+// a URL deep link (?open=firm:more~moreAutomations~hooks~41384~execution), the
+// assistant bridge below, and a pane's own report of what it shows
+// (ycSubRecordChanged). A rest is `<sub>` | `<sub>~<digits>` (the pane's
+// PRIMARY record: a workflow, a template, a job, a hook, a rule) |
+// `<sub>~<digits>~<secondary>` (a run: an execution, a delivery, an
+// enrollment). Closed vocabulary; anything else fails closed. A sub-page with
+// no entry (courtReview, activity) accepts only its bare id. The id is data,
+// only ever handed to the pane's onFocusRecord hook — never a selector.
+// Panes read the kind names: workflows~<id>~execution opens the execution
+// viewer, <sub>~<id> the primary record's own opener (the bare {id} payload
+// an Activity row sends keeps its T4 meaning: that pane's run viewer).
+const RECORD_KINDS = Object.freeze({
+  workflows:     Object.freeze({ primary: 'workflow', secondary: Object.freeze(['execution']) }),
+  sequences:     Object.freeze({ primary: 'sequence', secondary: Object.freeze(['enrollment']) }),
+  scheduledJobs: Object.freeze({ primary: 'job',      secondary: Object.freeze([]) }),
+  hooks:         Object.freeze({ primary: 'hook',     secondary: Object.freeze(['execution']) }),
+  triggers:      Object.freeze({ primary: 'rule',     secondary: Object.freeze(['execution']) }),
+  emailIngest:   Object.freeze({ primary: 'rule',     secondary: Object.freeze(['execution']) }),
+  phoneIngest:   Object.freeze({ primary: 'rule',     secondary: Object.freeze(['execution']) }),
+});
+
+function parseRecordRest(rest) {
   const parts = String(rest == null ? '' : rest).split('~');
   const page = SUB_PAGES.find(p => p.id === parts[0]);
-  if (!page || !ASSISTANT_DESTINATION_BY_SUB[page.id]) return null;
+  if (!page) return null;
   if (parts[1] === undefined) return { pageId: page.id, id: null };
+  const kinds = RECORD_KINDS[page.id];
+  if (!kinds) return null;
   if (!/^\d{1,10}$/.test(parts[1])) return null;
   if (parts.length > 3) return null;
-  if (parts[2] === undefined) return { pageId: page.id, id: Number(parts[1]) };
-  if (!(ASSISTANT_SECONDARY_RECORDS[page.id] || []).includes(parts[2])) return null;
+  if (parts[2] === undefined) return { pageId: page.id, id: Number(parts[1]), record: kinds.primary };
+  if (!kinds.secondary.includes(parts[2])) return null;
   return { pageId: page.id, id: Number(parts[1]), record: parts[2] };
 }
 
@@ -545,32 +570,14 @@ function notifyAssistantDestinationReady(id) {
   } catch (_) { /* shell navigated or an older build */ }
 }
 
-// Narrow semantic bridge for an already-loaded manager.
-// An assistant deep link targets the sub-page's PRIMARY record (a workflow, a
-// job, a hook) — NOT an execution. The T4 Activity links keep the bare {id}
-// payload and the panes' execution-viewer default; the `record` field is what
-// routes an id to the pane's own record opener instead. Found live
-// (2026-10-22): the applied workflow-56 card opened execution #56.
-const ASSISTANT_RECORD_BY_SUB = Object.freeze({
-  workflows: 'workflow', sequences: 'sequence', scheduledJobs: 'job', hooks: 'hook',
-});
-// A17.7: a third segment may name a SECONDARY record kind the sub-page opens
-// with its own opener — `workflows~<id>~execution` is an applied
-// workflow-start card's run, routed to the pane's execution viewer, and
-// `sequences~<id>~enrollment` (A18.4b) an applied sequence-enroll card's
-// enrollment, routed to the sequences pane's enrollment viewer. Closed
-// vocabulary (mirrors the shell's `records` lists); anything else fails closed.
-const ASSISTANT_SECONDARY_RECORDS = Object.freeze({
-  workflows: Object.freeze(['execution']),
-  sequences: Object.freeze(['enrollment']),
-});
-
+// The assistant bridge (Casey v1's applied cards navigated through it; kept
+// for the shell's ycAssistantNavigate) parses the SAME grammar and only
+// narrows it to the sub-pages that are assistant destinations.
 function ycAssistantOpenDestination(rest) {
-  const parsed = parseAssistantRest(rest);
-  if (!parsed) return false;
-  if (parsed.id != null) {
-    focusSubPageRecord(parsed.pageId, { id: parsed.id, record: parsed.record || ASSISTANT_RECORD_BY_SUB[parsed.pageId] });
-  } else switchSubPage(parsed.pageId);
+  const parsed = parseRecordRest(rest);
+  if (!parsed || !ASSISTANT_DESTINATION_BY_SUB[parsed.pageId]) return false;
+  if (parsed.id != null) focusSubPageRecord(parsed.pageId, { id: parsed.id, record: parsed.record });
+  else switchSubPage(parsed.pageId);
   return true;
 }
 
@@ -581,11 +588,14 @@ function ycAssistantOpenDestination(rest) {
 // and a token is only ever COMPARED to SUB_PAGES ids, never put in a
 // selector. Since P13 the workflows/sequences sub-pages ALSO own one
 // trailing segment: the open record's surrogate id, reported upward through
-// ycSubRecordChanged below — ?open=tabMore~moreAutomations~workflows~27.
-// That makes "explain this workflow" answerable (the assistant's workspace
-// context carries the id, server-verified) and makes a reload reopen the
-// record (wsBootSubPage already drains `<sub>~<digits>` into the T4 focus
-// machinery). Digits only, compared and forwarded — never a selector.
+// ycSubRecordChanged below — ?open=tabMore~moreAutomations~workflows~27 —
+// and since S1 (2026-11-30) every record-bearing sub-page does, a run
+// included: …~hooks~41384~execution. That makes "explain this workflow"
+// answerable (the assistant's workspace context carries the id,
+// server-verified), makes a reload reopen the record (wsBootSubPage drains
+// `<sub>~<digits>[~<kind>]` into the T4 focus machinery), and makes the
+// address bar a link to the run on screen (recordLink.js copies it). Digits
+// and RECORD_KINDS names only, compared and forwarded — never a selector.
 //   REPORT   switchSubPage, the one switch, reports every switch; the
 //            default sub-tab with no open record reports '' (empty =
 //            default); a sub-tab with an open record reports `<sub>~<id>`.
@@ -598,23 +608,33 @@ function wsReportSubPage(id) {
   ycSubTab.leaf.report(id === SUB_PAGES[0].id ? '' : id);
 }
 
-// The sub-pages that own a record segment (P13). Scope is deliberate:
-// workflows and sequences are what Casey can read and explain (P12);
-// jobs/hooks/triggers can join when their read kinds exist.
-const WS_RECORD_SUBS = Object.freeze({ workflows: true, sequences: true });
+// The open record of each sub-page, as the tail the URL carries: `<id>` for
+// the primary record, `<id>~<kind>` for a run (RECORD_KINDS above). Every
+// sub-page with an entry there owns a record segment (P13 gave it to
+// workflows and sequences; S1 to the rest, so a run has a link).
 const wsOpenRecordBySub = {};
 
 // Called by a sub-page (child iframe) whenever its open record changes —
 // selectWorkflow / selectSeqTemplate on open or switch, the delete path on
-// clear. recordId is a positive surrogate id or null; anything else is
-// treated as null. Re-reports only when the sub-page is the visible one;
-// a background sub-page's state is picked up by its next switch-in.
-window.ycSubRecordChanged = function (frameEl, recordId) {
+// clear, a run viewer on open (record = its secondary kind) and on close
+// (back to the primary, or null). recordId is a positive surrogate id or
+// null; anything else is treated as null. `record` omitted or the primary
+// kind → `<id>`; a secondary kind → `<id>~<kind>`; an unknown kind is not a
+// record this manager knows, so it reports NONE rather than a wrong one.
+// Re-reports only when the sub-page is the visible one; a background
+// sub-page's state is picked up by its next switch-in.
+window.ycSubRecordChanged = function (frameEl, recordId, record) {
   const page = SUB_PAGES.find(p => document.getElementById(`subpage-${p.id}`) === frameEl);
-  if (!page || !WS_RECORD_SUBS[page.id]) return;
+  const kinds = page ? RECORD_KINDS[page.id] : null;
+  if (!kinds) return;
   const id = (recordId != null && /^\d{1,10}$/.test(String(recordId))) ? String(recordId) : null;
-  if (wsOpenRecordBySub[page.id] === id) return;
-  wsOpenRecordBySub[page.id] = id;
+  let tail = null;
+  if (id) {
+    if (record == null || record === kinds.primary) tail = id;
+    else if (kinds.secondary.includes(record)) tail = `${id}~${record}`;
+  }
+  if (wsOpenRecordBySub[page.id] === tail) return;
+  wsOpenRecordBySub[page.id] = tail;
   if (page.id === activeSubPageId) wsReportSubPage(page.id);
 };
 
@@ -624,13 +644,13 @@ function wsBootSubPage() {
   const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
   const parts = String(held == null ? '' : held).split('~');
   const page = SUB_PAGES.find(p => p.id === parts[0]);
-  // A held `<sub>~<digits>[~<record>]` (an assistant record deep link on a
-  // COLD manager) queues the focus payload; the boot switch drains it through
-  // the same T4 machinery a warm navigation uses. Same grammar as the warm
-  // bridge — parseAssistantRest is the one parser.
-  const parsed = page ? parseAssistantRest(held) : null;
+  // A held `<sub>~<digits>[~<record>]` (a record deep link on a COLD manager:
+  // a pasted link, F5 on an open run) queues the focus payload; the boot
+  // switch drains it through the same T4 machinery a warm navigation uses.
+  // Same grammar as the warm bridge — parseRecordRest is the one parser.
+  const parsed = page ? parseRecordRest(held) : null;
   if (parsed && parsed.id != null) {
-    pendingFocus[page.id] = { id: parsed.id, record: parsed.record || ASSISTANT_RECORD_BY_SUB[page.id] };
+    pendingFocus[page.id] = { id: parsed.id, record: parsed.record };
   }
   return page ? page.id : SUB_PAGES[0].id;
 }

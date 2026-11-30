@@ -18,6 +18,7 @@
   <script src="/automation/matchBuilder.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
        EMAIL INGEST SUB-PAGE — self-contained styles.
@@ -1496,6 +1497,7 @@ window.eiToggleSidebar = eiToggleSidebar;
     closeEditor();
     activeTab = tab;
     selectedId = null;
+    if (window.ycRecordLink) ycRecordLink.report(null);   // nothing open on the new tab yet
     const isExec = tab === 'executions';
 
     // Toggle the two layouts
@@ -1809,6 +1811,7 @@ window.eiToggleSidebar = eiToggleSidebar;
     } catch (e) { /* keep cached */ }
     if (!row) { Toast.fire({ icon:'error', title:'Rule not found' }); return; }
     selectedId = id;
+    if (window.ycRecordLink) ycRecordLink.report(id);   // the address bar names the rule (…~emailIngest~<id>)
     editorState = { isNew: false, editorOpen: true, isDirty: false };
     renderRuleList();
     renderRuleDetail(row);
@@ -3124,6 +3127,7 @@ window.eiToggleSidebar = eiToggleSidebar;
 
   async function selectExecution(id) {
     cache.executions.selId = id;
+    if (window.ycRecordLink) ycRecordLink.report(id, 'execution');   // the address bar names the run (recordLink.js)
     renderExecutionTable();
     openDrawer(`Execution #${id}`, `<div class="text-muted"><i class="fa-solid fa-spinner spin"></i> Loading…</div>`);
     try {
@@ -3131,6 +3135,7 @@ window.eiToggleSidebar = eiToggleSidebar;
       const exec = (data && data.execution) ? data.execution : (data || {});
       const linked = (data && data.linked) ? data.linked : {};
       renderExecutionDrawer(exec, linked);
+      E('ei-drawer-body').insertAdjacentHTML('afterbegin', `<div style="display:flex;justify-content:flex-end;margin:-6px 0 8px">${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}</div>`);
     } catch (e) {
       E('ei-drawer-body').innerHTML = `<div class="ei-placeholder-banner" style="background:var(--danger-soft);border-color:var(--danger);color:var(--danger)"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(e.message)}</div>`;
     }
@@ -3176,6 +3181,7 @@ window.eiToggleSidebar = eiToggleSidebar;
     E('ei-drawer').classList.remove('open');
     E('ei-drawer-backdrop').classList.remove('open');
     cache.executions.selId = null;
+    if (window.ycRecordLink && activeTab === 'executions') ycRecordLink.report(null);
     if (activeTab === 'executions') renderExecutionTable();
   }
   window.eiCloseDrawer = eiCloseDrawer;
@@ -3414,6 +3420,7 @@ window.eiToggleSidebar = eiToggleSidebar;
       Toast.fire({ icon: 'success', title: 'Deleted' });
       closeEditor();
       selectedId = null;
+      if (window.ycRecordLink) ycRecordLink.report(null);
       cache.rules.loaded = false;
       await loadRules(true);
       clearDetail();
@@ -3438,6 +3445,7 @@ window.eiToggleSidebar = eiToggleSidebar;
       Toast.fire({ icon: 'success', title: 'Deleted' });
       closeEditor();
       selectedId = null;
+      if (window.ycRecordLink) ycRecordLink.report(null);
       cache.suppressions.loaded = false;
       await loadSuppressions(true);
       clearDetail();
@@ -3453,6 +3461,7 @@ window.eiToggleSidebar = eiToggleSidebar;
       if ((activeTab === 'suppressions' || activeTab === 'rules') && !(await confirmDiscardIfDirty())) return;
       closeEditor();
       cache[activeTab].loaded = false; selectedId = null; clearDetail();
+      if (window.ycRecordLink) ycRecordLink.report(null);
     }
     await loadActiveTab(true);
     updateTopbarButtons();
@@ -3466,6 +3475,7 @@ window.eiToggleSidebar = eiToggleSidebar;
     if (activeTab === 'suppressions') {
       if (!(await confirmDiscardIfDirty())) return;
       selectedId = null;
+      if (window.ycRecordLink) ycRecordLink.report(null);
       editorState = { isNew: true, editorOpen: true, isDirty: false };
       renderSuppressionList();
       showDetail();
@@ -3483,6 +3493,7 @@ window.eiToggleSidebar = eiToggleSidebar;
     if (activeTab === 'rules') {
       if (!(await confirmDiscardIfDirty())) return;
       selectedId = null;
+      if (window.ycRecordLink) ycRecordLink.report(null);
       editorState = { isNew: true, editorOpen: true, isDirty: false };
       renderRuleList();
       showDetail();
@@ -3519,6 +3530,18 @@ window.eiToggleSidebar = eiToggleSidebar;
   window.onFocusRecord = async (payload) => {
     const id = payload && payload.id;
     if (id == null) return;
+    // record:'rule' is a URL deep link to the rule ITSELF (…~emailIngest~<id>, S1);
+    // the bare shape stays the Activity execution viewer. Same T-2 posture:
+    // a kept dirty editor refuses the switch, and the link is dropped.
+    if (payload.record === 'rule') {
+      await eiSwitchTab('rules');
+      if (activeTab !== 'rules') {
+        Toast.fire({ icon: 'info', title: 'Finish or discard your edits to open that rule' });
+        return;
+      }
+      selectRule(id);
+      return;
+    }
     await eiSwitchTab('executions');
     if (activeTab !== 'executions') {
       // T-2: the user declined the discard prompt, so the switch was

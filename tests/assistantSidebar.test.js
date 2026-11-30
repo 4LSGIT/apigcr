@@ -166,7 +166,7 @@ describe('Automations → Court Review semantic navigation proof', () => {
   test('the manager reports child load readiness and exposes only its narrow bridge', () => {
     expect(MANAGER).toContain("iframe.addEventListener('load', () => notifyAssistantDestinationReady(id), { once: true })");
     expect(MANAGER).toContain('ASSISTANT_DESTINATION_BY_SUB');
-    expect(MANAGER).toContain('const parsed = parseAssistantRest(rest);');
+    expect(MANAGER).toContain('const parsed = parseRecordRest(rest);');
     expect(MANAGER).toContain('window.ycAssistantOpenDestination = ycAssistantOpenDestination');
   });
 
@@ -177,8 +177,9 @@ describe('Automations → Court Review semantic navigation proof', () => {
     const map = MANAGER.slice(MANAGER.indexOf('const ASSISTANT_DESTINATION_BY_SUB'), MANAGER.indexOf('function notifyAssistantDestinationReady'));
     w.focusCalls = [];
     w.switchCalls = [];
-    const recordMap = MANAGER.slice(MANAGER.indexOf('const ASSISTANT_RECORD_BY_SUB'), MANAGER.indexOf('function ycAssistantOpenDestination'));
-    w.eval(`${subPages}\n${map}\n${recordMap}\n${fnSrc(MANAGER, 'ycAssistantOpenDestination')}\n` +
+    // `map` carries RECORD_KINDS + parseRecordRest too (AUTO_UI S1: the one
+    // grammar; the bridge narrows it to ASSISTANT_DESTINATION_BY_SUB).
+    w.eval(`${subPages}\n${map}\n${fnSrc(MANAGER, 'ycAssistantOpenDestination')}\n` +
       'function focusSubPageRecord(id, payload) { focusCalls.push([id, payload]); return true; }\n' +
       'function switchSubPage(id) { switchCalls.push(id); }\n' +
       'window.open_ = ycAssistantOpenDestination;');
@@ -201,17 +202,21 @@ describe('Automations → Court Review semantic navigation proof', () => {
     expect(w.open_('workflows~77~execution')).toBe(true);
     expect(w.focusCalls[2]).toEqual(['workflows', { id: 77, record: 'execution' }]);
     expect(w.open_('workflows~77~evil')).toBe(false);
-    expect(w.open_('hooks~77~execution')).toBe(false);
+    // AUTO_UI S1: a hook delivery has a URL form too (RECORD_KINDS.hooks.secondary)
+    expect(w.open_('hooks~77~execution')).toBe(true);
+    expect(w.focusCalls[3]).toEqual(['hooks', { id: 77, record: 'execution' }]);
     expect(w.open_('workflows~77~execution~x')).toBe(false);
-    expect(w.focusCalls).toHaveLength(3);
+    expect(w.focusCalls).toHaveLength(4);
     // A18.4b: `enrollment` is the sequences pane's own secondary kind (an
     // applied enroll card) — and only that pane's.
     expect(w.open_('sequences~812~enrollment')).toBe(true);
-    expect(w.focusCalls[3]).toEqual(['sequences', { id: 812, record: 'enrollment' }]);
+    expect(w.focusCalls[4]).toEqual(['sequences', { id: 812, record: 'enrollment' }]);
     expect(w.open_('sequences~812~execution')).toBe(false);
     expect(w.open_('workflows~812~enrollment')).toBe(false);
     expect(w.open_('hooks~812~enrollment')).toBe(false);
-    expect(w.focusCalls).toHaveLength(4);
+    // triggers is a record-bearing pane but not an assistant destination: the bridge stays narrow
+    expect(w.open_('triggers~5')).toBe(false);
+    expect(w.focusCalls).toHaveLength(5);
     dom.window.close();
   });
 
@@ -220,8 +225,7 @@ describe('Automations → Court Review semantic navigation proof', () => {
     const w = dom.window;
     const subPages = MANAGER.slice(MANAGER.indexOf('const SUB_PAGES = ['), MANAGER.indexOf('// ── Shell state'));
     const map = MANAGER.slice(MANAGER.indexOf('const ASSISTANT_DESTINATION_BY_SUB'), MANAGER.indexOf('function notifyAssistantDestinationReady'));
-    const recordMap = MANAGER.slice(MANAGER.indexOf('const ASSISTANT_RECORD_BY_SUB'), MANAGER.indexOf('function ycAssistantOpenDestination'));
-    w.eval(`${subPages}\n${map}\n${recordMap}\nvar pendingFocus = {}; var held = null;\n` +
+    w.eval(`${subPages}\n${map}\nvar pendingFocus = {}; var held = null;\n` +
       'var ycSubTab = { leaf: { take: () => held } };\n' + fnSrc(MANAGER, 'wsBootSubPage') +
       '\nwindow.boot_ = (rest) => { held = rest; pendingFocus = {}; const page = wsBootSubPage(); return [page, pendingFocus]; };');
     expect(w.boot_('workflows~77~execution')).toEqual(['workflows', { workflows: { id: 77, record: 'execution' } }]);

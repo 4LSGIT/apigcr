@@ -12,6 +12,7 @@
   <script src="/js/ycPager.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
        WORKFLOWS SUB-PAGE — self-contained styles.
@@ -783,6 +784,17 @@ const WF_PLACEHOLDER_RE = /\{\{[^}]+\}\}/;
 // Tracks whether the shell has us on-screen. Polling gate.
 let subPageActive = false;
 let wfLoaded = false;
+// Resolved once init has the workflow list — or has failed to get it. A COLD
+// boot (a pasted link, F5 on an open run) hands the pane its run at script
+// parse, and the run's one fetch beats init's two round trips; the run viewer
+// waits on this before it looks the owning workflow up (review r1, 2026-11-30).
+let wfReadyResolve;
+const wfReady = new Promise((r) => { wfReadyResolve = r; });
+// The run most recently opened in the viewer. sweetalert2 resolves a popup's
+// promise when a NEWER Swal.fire replaces it, so an older run's continuation
+// would otherwise un-report after the newer run's report and name the
+// workflow while that run is on screen. Only the last-opened run un-reports.
+let wfRunOpenToken = 0;
 
 // ── FUNCTIONS list — sub-page-local fetch, same pattern as hooks.html ──
 // FUNCTIONS.meta is a map of name → __meta (see lib/internal_functions.js).
@@ -4158,6 +4170,24 @@ async function viewWorkflowExecution(id) {
     const ex = data.execution;
     const history = data.history || [];
 
+    // The run belongs to a workflow: show THAT workflow behind the modal (an
+    // Activity row or a pasted link opens runs of workflows that are not the
+    // open one), then report the run so the address bar names it — and in
+    // that order: selectWorkflow reports the workflow on its way and must not
+    // land after the run's report. Two guards: on a cold boot wait (bounded)
+    // for the workflow list, or the owner is never in it; and never while a
+    // step editor is open — selectWorkflow clears it with no dirty check, and
+    // an Activity row used to open the modal over an unsaved form. A workflow
+    // not in the list (deleted) is left alone; the modal still shows the run.
+    if (!wfLoaded) await Promise.race([wfReady, new Promise((r) => setTimeout(r, 10000))]);
+    const ownerId = Number(ex.workflow_id);
+    const editorIdle = WF.activeStepIdx === null && !WF.editingNew;
+    if (ownerId && ownerId !== WF.activeWfId && editorIdle && WF.workflows.some(w => w.id === ownerId)) {
+      await selectWorkflow(ownerId);
+    }
+    const openToken = ++wfRunOpenToken;
+    if (window.ycRecordLink) ycRecordLink.report(id, 'execution');
+
     const rawStatus = String(ex.status || '').toLowerCase();
     const displayStatus = (rawStatus.startsWith('completed') && history.some(h => h.status === 'failed'))
       ? 'completed_with_errors'
@@ -4244,6 +4274,7 @@ async function viewWorkflowExecution(id) {
       width: 980,
       html: `
         <div style="text-align:left;font-size:12px;max-height:65vh;overflow:auto">
+          <div style="display:flex;justify-content:flex-end;margin:-6px 0 8px">${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}</div>
           ${resumeBtnBlock}
           <p><b>Workflow:</b> ${esc(ex.workflow_name || '—')} (id ${ex.workflow_id})</p>
           <p style="margin-top:6px"><b>Status:</b> ${wfExecStatusBadge(displayStatus)}</p>
@@ -4291,6 +4322,9 @@ async function viewWorkflowExecution(id) {
       denyButtonColor: 'var(--accent)',
       reverseButtons: true,   // [Re-run] [Cancel execution] [Close]
     });
+    // The run is closed: the address bar names the workflow again — unless a
+    // newer run replaced this modal (wfRunOpenToken above).
+    if (openToken === wfRunOpenToken) wfReportOpenRecord();
 
     if (res.isConfirmed && isCancellable) {
       cancelWorkflowExecution(id, ex.workflow_name || '');
@@ -4299,8 +4333,9 @@ async function viewWorkflowExecution(id) {
       // snapshot: variables = init_data + step mutations; re-running with them
       // would double-apply step effects). Resume-with-variables is Slice 4.
       if (Swal.isVisible()) Swal.close();
-      // Defensive: drill-down is only reachable from the selected workflow's
-      // Executions tab, so these should always match — but guard anyway.
+      // A run opened from Activity or a link may belong to a workflow other
+      // than the open one (the viewer selects the owner only while no step
+      // editor is open) — Re-run needs the owner open, so guard.
       if (WF.activeWfId !== ex.workflow_id) {
         Swal.fire({ toast: true, position: 'top-end', icon: 'error', title: 'Execution belongs to a different workflow', timer: 2500, showConfirmButton: false });
         return;
@@ -4367,8 +4402,8 @@ async function wfResumeExecution(id) {
     const ex = data.execution;
     const history = data.history || [];
 
-    // Guard like Re-run does: drill-down is only reachable from the selected
-    // workflow's Executions tab, so these should always match.
+    // Guard like Re-run does: a run opened from Activity or a link may belong
+    // to a workflow other than the open one; Resume needs the owner open.
     if (WF.activeWfId !== ex.workflow_id) {
       Swal.fire({ toast: true, position: 'top-end', icon: 'error', title: 'Execution belongs to a different workflow', timer: 2500, showConfirmButton: false });
       return;
@@ -4925,9 +4960,13 @@ async function init() {
   // selected, and the user may select a step before loadWorkflows completes.
   // CREDENTIALS loaded in parallel — only used when a webhook step editor
   // is opened, so it's fine if it lands a moment after FUNCTIONS.
-  await Promise.all([loadFunctions(), loadCredentials()]);
-  await loadWorkflows();
-  wfLoaded = true;
+  try {
+    await Promise.all([loadFunctions(), loadCredentials()]);
+    await loadWorkflows();
+    wfLoaded = true;
+  } finally {
+    wfReadyResolve();   // a failed boot still releases the run viewer's wait
+  }
 }
 
 function declareTopbar() {

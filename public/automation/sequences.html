@@ -12,6 +12,7 @@
   <script src="/js/ycPager.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
        SEQUENCES SUB-PAGE — self-contained styles.
@@ -4464,6 +4465,9 @@ function renderSeqEnrollPager(visibleCount) {
   });
 }
 
+// The enrollment most recently opened in the viewer: only the LAST-opened one
+// un-reports on close (sweetalert2 resolves a popup a newer Swal.fire replaced).
+let seqRunOpenToken = 0;
 async function viewSequenceEnrollment(id) {
   try {
     // ?log=false — we don't need the legacy joined step-log; ?history=true
@@ -4471,6 +4475,8 @@ async function viewSequenceEnrollment(id) {
     const data = await api(`/sequences/enrollments/${id}?history=true&log=false`);
     const en      = data.enrollment;
     const history = data.history || [];
+    const openToken = ++seqRunOpenToken;
+    if (window.ycRecordLink) ycRecordLink.report(id, 'enrollment');   // the address bar names the enrollment (recordLink.js)
 
     const triggerObj = parseJson(en.trigger_data);
 
@@ -4548,6 +4554,7 @@ async function viewSequenceEnrollment(id) {
       width: 820,
       html: `
         <div style="text-align:left;font-size:12px;max-height:65vh;overflow:auto">
+          <div style="display:flex;justify-content:flex-end;margin:-6px 0 8px">${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}</div>
           <p><b>Status:</b> ${seqEnrollStatusBadge(en.status)}</p>
           <p style="margin-top:6px"><b>Template:</b> ${esc(en.template_name || '—')}${en.template_type ? ` (${esc(en.template_type)})` : ''}</p>
           <p style="margin-top:6px"><b>Contact:</b> #${en.contact_id}</p>
@@ -4597,6 +4604,7 @@ async function viewSequenceEnrollment(id) {
         });
       },
     });
+    if (openToken === seqRunOpenToken) seqReportOpenRecord();   // closed: the template again — unless a newer run replaced this modal
 
     if (result.isConfirmed && isActive) {
       handleSequenceCancel(id, en.template_name || '');

@@ -10,6 +10,7 @@
   <script src="/automation/paramsMapping.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
        HOOKS SUB-PAGE — self-contained styles.
@@ -723,6 +724,10 @@ window.togglePanelLeft = togglePanelLeft;
   let showInactive = false;
   let activeHookId = null;
   let activeHook = null;
+  // The run most recently opened in viewExecution. sweetalert2 resolves a
+  // replaced popup's promise, so only the LAST-opened run un-reports (an older
+  // one's close must not name the hook while a newer run is on screen).
+  let hookRunOpenToken = 0;
   let credentials = [];
   let meta = {};
   let mapperRules = [];
@@ -839,6 +844,7 @@ window.togglePanelLeft = togglePanelLeft;
       const data = await api(`/api/hooks/${id}`);
       activeHook = data.hook;
       activeHookId = id;
+      if (window.ycRecordLink) ycRecordLink.report(id);   // the address bar names the hook (…~hooks~<id>)
       targets = activeHook.targets || [];
       renderHookList();
       populateEditor();
@@ -861,6 +867,7 @@ window.togglePanelLeft = togglePanelLeft;
     wrap.style.display = 'none';
     activeHookId = null;
     activeHook = null;
+    if (window.ycRecordLink) ycRecordLink.report(null);
     stopCapturePolling();
     updateTopbarButtons();
   }
@@ -2697,11 +2704,14 @@ window.togglePanelLeft = togglePanelLeft;
     try {
       const data = await api(`/api/hooks/executions/${id}`);
       const ex = data.execution;
-      Swal.fire({
+      const openToken = ++hookRunOpenToken;
+      if (window.ycRecordLink) ycRecordLink.report(id, 'execution');   // the address bar names the run (recordLink.js)
+      await Swal.fire({
         title: `Execution #${id}`,
         width: 700,
         html: `
           <div style="text-align:left;font-size:12px;max-height:60vh;overflow:auto">
+            <div style="display:flex;justify-content:flex-end;margin:-6px 0 8px">${window.ycRecordLink ? ycRecordLink.buttonHtml() : ''}</div>
             <p><b>Status:</b> <span class="hook-status-badge hook-status-${ex.status}">${ex.status}</span></p>
             <p style="margin-top:8px"><b>Filter passed:</b> ${ex.filter_passed === null ? '—' : ex.filter_passed ? 'Yes' : 'No'}</p>
             ${ex.error ? `<p style="margin-top:8px;color:var(--danger)"><b>Error:</b> ${esc(ex.error)}</p>` : ''}
@@ -2731,6 +2741,8 @@ window.togglePanelLeft = togglePanelLeft;
           </div>
         `,
       });
+      // closed: back to the open hook, or none — unless a newer run replaced this modal
+      if (openToken === hookRunOpenToken && window.ycRecordLink) ycRecordLink.report(activeHookId);
     } catch (e) {
       Toast.fire({ icon: 'error', title: e.message });
     }
@@ -3089,6 +3101,7 @@ async function runLiveTest() {
     if (!hooksLoaded) await hooksInit();
 
     activeHookId = null;
+    if (window.ycRecordLink) ycRecordLink.report(null);   // a new, unsaved hook has no id to name
     activeHook = { name: '', slug: '', description: '', active: 1, auth_type: 'none', filter_mode: 'none', transform_mode: 'passthrough', targets: [] };
     targets = [];
     mapperRules = [];

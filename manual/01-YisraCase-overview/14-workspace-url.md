@@ -17,6 +17,8 @@ YisraCase keeps your workspace in the browser's address bar. Refreshing the page
 | A panel that is on no page, open on a tab of its own (opened from All or Ctrl+K) | It reopens on that tab |
 | One of your **firm's pages** on screen, with or without a panel open on it | The page reopens, and the panel on it |
 | A tab inside **Automations** (Workflows, Triggers, Activity, …) or **YisraCase Config** (Pipelines, Custom Fields, Firm, …) | The panel reopens on that tab |
+| An automation record open inside **Automations** — a workflow, a sequence template, a hook, a trigger or ingest rule, a scheduled job | It is selected again |
+| A **run** you were looking at in Automations — a workflow execution, a hook delivery, a trigger or email/phone execution, a sequence enrollment | Its detail opens again (a workflow run on its workflow) |
 
 The address bar updates as you work, so it is always current — there is nothing to save.
 
@@ -40,6 +42,10 @@ The address bar updates as you work, so it is always current — there is nothin
 Copy the address bar and send it to a colleague: it opens the same files and tabs for them (subject to their own access).
 
 The link carries **record numbers only** — never a client's name or anything you typed — so it is safe to paste into an email or a chat.
+
+### A link to one automation run
+
+Every run detail in **Automations** — an execution's modal under Workflows, a delivery under Hooks, a trigger execution, an email or phone execution's drawer, a sequence enrollment, a job's view — has a **Copy link** button. It copies the address bar as it stands with that run open, minus your own open case and contact files, so the colleague lands on the run and nothing else. Opening a workflow run's link also selects its workflow behind the detail, unless you have a step open for editing; the other panes open the run's detail where you are. A run that no longer exists shows the pane's own "not found" message.
 
 ---
 

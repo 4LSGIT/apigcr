@@ -364,6 +364,31 @@ describe('the real shell + the real panes: drill → sub-tab → URL → restore
     expect(s.lastOpen()).toBe('firm:more~moreAutomations');
   });
 
+  test('a pane reporting the run it shows puts `<sub>~<id>~<kind>` in the URL; closing it drops the tail (AUTO_UI S1)', async () => {
+    const s = realShell();
+    s.w.enableWorkspaceUrlSync();
+    s.w.openMainTab(MORE);
+    s.showPanel('automationsDiv');
+    const a = s.pane('autoFrame');
+    tabBtn(a, 'hooks').dispatchEvent(new a.MouseEvent('click', { bubbles: true }));
+    await s.flush();
+    expect(s.lastOpen()).toBe('firm:more~moreAutomations~hooks');
+    // what recordLink.js does from inside the hooks pane: parent.ycSubRecordChanged(frameElement, id, kind)
+    const hooksFrame = a.document.getElementById('subpage-hooks');
+    a.ycSubRecordChanged(hooksFrame, 41384, 'execution');
+    await s.flush();
+    expect(s.lastOpen()).toBe('firm:more~moreAutomations~hooks~41384~execution');   // 4 segments: within the rest's cap
+    a.ycSubRecordChanged(hooksFrame, 22);              // the modal closed: back to the open hook
+    await s.flush();
+    expect(s.lastOpen()).toBe('firm:more~moreAutomations~hooks~22');
+    a.ycSubRecordChanged(hooksFrame, null);
+    await s.flush();
+    expect(s.lastOpen()).toBe('firm:more~moreAutomations~hooks');
+    // a cold boot of the run's URL hands the pane the run payload
+    const t = s.w.wsOpenTarget('firm:more~moreAutomations~hooks~41384~execution');
+    expect({ ...t }).toEqual({ tab: MORE, rest: 'moreAutomations~hooks~41384~execution' });
+  });
+
   test('switching panels and back keeps each pane\'s sub-tab, and the URL follows the open one', async () => {
     const s = realShell();
     s.w.enableWorkspaceUrlSync();
