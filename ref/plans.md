@@ -2638,8 +2638,8 @@ extraction (Calendly, Jotform, RingCentral, Quo, Clio), a third email-HTML /
 task-text composition or a decision flag; the declarative mapper
 (`services/hookMapper.js` + `hookTransforms.js`, 23 transforms) runs 5 hooks
 and 7 email rules, 0 triggers. Landed: the editor-pane state fix (f8e2b0a),
-S1, run links (above), S1b, the server-minted links (`lib/deepLinks.js`), and T1,
-the `transform` internal function. Fred 2026-11-30: "the Executions tab has nothing to do
+S1, run links (above), S1b, the server-minted links (`lib/deepLinks.js`), T1,
+the `transform` internal function, and T2a, the shared rule builder. Fred 2026-11-30: "the Executions tab has nothing to do
 with the other two tabs".
 
 - **Run viewers that select the owning record.** Only the workflow run's
@@ -2653,24 +2653,23 @@ with the other two tabs".
   (the pane fix). Candidates: a canvas-head button opening the list as a
   modal or a drawer over the canvas; or a fourth column. Decide with the
   plain-English skin below, since both touch the same chrome.
-- **Transform step, T2 — the rule builder in the step editor.** T1 landed the
-  `transform` internal function (manual 03/05); its `rules` param is the
-  editor's generic JSON textarea. T2: lift `public/automation/hooks.html`'s
-  mapper rule builder (renderMapperRules / collectMapperRules /
-  syncMapperRulesFromDom) into a shared module on the `paramsMapping.js`
-  pattern, mount it under `rules` in workflows.html (sequences.html has no
-  variables, so no `transform` there), a transform picker fed by
-  `listTransforms()`, and a per-rule live preview against the Test tab's
-  variables. Two things the lift must carry: hooks.html's collectMapperRules
-  DROPS a rule's `default` key on every save (it harvests from / template /
-  value / to / transforms only), so lifted as-is it would strip `default` from
-  transform rules — add the field; and the rule SHAPE (a `to`, exactly one
-  source, known transform names) is checked only when the step runs (the
-  registry validates param types, not rule contents) — the builder should
-  check it at edit time. Then the migration of the live code steps it can replace: the
-  three court date-shift steps first (wf 23 s2, 24 s6, 25 s3 — a `transform`
-  step with `date_add`), the flag / extract steps next; the email-HTML
-  composers stay code or move to `send_email` + an email design.
+- **Transform step, T2b — migrate the live code steps the rules can replace.**
+  T2a landed the shared rule builder (`public/automation/mapperRules.js`) in
+  the step editor. The migration edits live workflow DEFINITIONS, so it ships
+  as a self-checking apiSend snippet Fred runs (asserts each step's current
+  code by hash, PUTs the `transform` step, re-reads, leaves the draft for Fred
+  to test and publish): the three court date-shift steps first (wf 23 s2
+  `sched_deadline / sched_reminder = filed + 14 / + 12`; wf 24 s6 the 341 −14
+  / −16, conf −7 / −9, 341 +0 / +180; wf 25 s3 the 341 ± and d21 / d28 / d30),
+  then the flag / extract steps (wf 37 s5 / s9 / s13, wf 32 s6, wf 42 s2, wf
+  38 s1). The email-HTML composers (wf 27 s1 / s45, 30, 31, 32 s9 / s15, 37
+  s16 / s31, 48, 49, 51, 52, 54) stay code or move to `send_email` + an email
+  design.
+- **The ingest panes' third mapper builder.** emailIngest.html and
+  phoneIngest.html carry their own `.mr-*` rule editor (the second copy T2
+  did not lift — different markup, dirty-tracking and action-param plumbing).
+  Lift onto `ycMapperRules` when either pane is next touched; the `default`
+  gap applies there too.
 - **A plain-English skin on the step editor** (before any second builder —
   there is no non-technical author to build it for yet): step types as
   "Call a URL / Built-in action / Code", param LABELS from `__meta`

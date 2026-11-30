@@ -288,6 +288,7 @@ public/automation/emailIngest.html
 public/automation/esignTplPanel.js
 public/automation/fnPicker.js
 public/automation/hooks.html
+public/automation/mapperRules.js
 public/automation/matchBuilder.js
 public/automation/paramWidgets.js
 public/automation/paramsMapping.js
@@ -1868,6 +1869,7 @@ tests/manageSelfService.policy.test.js
 tests/manualReadmeCoverage.test.js
 tests/manualSearch.test.js
 tests/manualsRoute.test.js
+tests/mapperRules.test.js
 tests/mascotSkins.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpServer.test.js

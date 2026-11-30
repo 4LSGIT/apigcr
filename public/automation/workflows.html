@@ -9,6 +9,7 @@
   <script src="/automation/fnPicker.js"></script>
   <script src="/automation/esignTplPanel.js"></script>
   <script src="/automation/paramWidgets.js"></script>
+  <script src="/automation/mapperRules.js"></script>
   <script src="/js/ycPager.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
@@ -2364,6 +2365,12 @@ function wfRenderInternalFnBody(fnName, params) {
         spec.name === 'template_id') {
       html += `<div id="e-etpl-panel" style="display:none"></div>`;
     }
+    // AUTO_UI T2 — the shared mapper rule builder mounts ABOVE the `rules` JSON
+    // of a transform step (/automation/mapperRules.js); the textarea stays the
+    // gathered source of truth, the cards a second view of it.
+    if (fnName === 'transform' && spec.name === 'rules') {
+      html = `<div id="e-rules-panel"></div>` + html;
+    }
     return html;
   }).join('');
 
@@ -2378,8 +2385,44 @@ function wfRenderInternalFnBody(fnName, params) {
   // for why both may safely target the same panel div.
   if (fnName === 'esign_send_from_template') setTimeout(wfWireEsignTplPanel, 0);
   if (fnName === 'document_generate_from_template') setTimeout(wfWireDocTplPanel, 0);
+  if (fnName === 'transform') setTimeout(wfWireRulesPanel, 0);   // AUTO_UI T2
 
   return `<div id="e-fn-body-inner" data-mode="${current || ''}">${desc}${modeBar}${fieldsHtml}</div>`;
+}
+
+// ── transform step: the shared mapper rule builder over `rules` (AUTO_UI T2) ──
+// One instance per page (the container id is fixed; innerHTML replacement
+// recreates the div each render, and render() paints into whatever div holds
+// the id now). The transform names come from GET /api/hooks/meta — fetched
+// once; a 403 (no hooks.manage) or a failure leaves the picker out and the
+// transforms textarea free text, nothing else changes. The template hint is
+// the workflow's: a template here is engine-filled text, not a mapper path.
+let WF_RULES = null;
+let WF_TRANSFORM_NAMES = null;     // null = not loaded / unavailable
+let WF_TRANSFORM_NAMES_ASKED = false;
+function wfWireRulesPanel() {
+  const panel = document.getElementById('e-rules-panel');
+  const ta = document.getElementById('e-pf-rules');
+  if (!panel || !ta || typeof window.ycMapperRules !== 'object') return;
+  if (!WF_RULES) {
+    WF_RULES = ycMapperRules.create({
+      container: 'e-rules-panel',
+      transforms: () => WF_TRANSFORM_NAMES,
+      templateHint: 'text with {{workflow placeholders}}',
+      textarea: 'e-pf-rules',
+    });
+  }
+  WF_RULES.pullFromTextarea();   // paint the cards from the stored rules
+  if (!WF_TRANSFORM_NAMES_ASKED) {
+    WF_TRANSFORM_NAMES_ASKED = true;
+    api('/api/hooks/meta').then((m) => {
+      if (m && Array.isArray(m.transforms) && m.transforms.length) {
+        WF_TRANSFORM_NAMES = m.transforms;
+        // the picker appears on the next paint — repaint if the panel is still up
+        if (document.getElementById('e-rules-panel')) WF_RULES.pullFromTextarea();
+      }
+    }).catch(() => {});
+  }
 }
 
 function wfRenderParamField(spec, value, visible) {

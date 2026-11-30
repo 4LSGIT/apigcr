@@ -215,7 +215,7 @@ Three rule types:
 | `value` | literal | Hardcoded constant — string, number, bool, null, object, array |
 | `template` | string with `{{body.x}}` placeholders | Build a string from input paths |
 
-`default:` on any rule provides a fallback when the source resolves to undefined or null.
+`default:` on any rule provides a fallback when the source resolves to undefined or null. The Transform tab shows it as a **Default** field on Path rules and keeps it on save; on a Template or Static rule it can only be written in JSON (the builder does not carry it there).
 
 ### Targets — four types
 

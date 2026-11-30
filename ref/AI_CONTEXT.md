@@ -63,6 +63,23 @@ body. Governing migrations in `ref/migrations/`.*
   write that may have been applied is handed back. Found
   by `tests/createRoutes.idempotency.test.js` at S6d-2 (a Casey card's retry
   could double a hook / job / workflow / rule).
+- **Mapper rule builder, one module (AUTO_UI T2, 11-30):**
+  `public/automation/mapperRules.js` (`ycMapperRules.create({ container,
+  transforms, templateHint, textarea?, onChange? })`, instances addressed by
+  container id from inline handlers as `ycMapperRules.at(id).remove(i)`)
+  replaces hooks.html's own renderMapperRules / collectMapperRules /
+  syncMapperRulesFromDom / add / remove / ruleTypeChanged (thin wrappers keep
+  hooks' `mapperRules` buffer semantics and window exports) and mounts under
+  the `rules` param of a `transform` step in workflows.html (`#e-rules-panel`,
+  two-way sync with the `e-pf-rules` JSON textarea — the textarea stays the
+  gathered source of truth, the esignTplPanel contract). Carries `default`
+  (hooks' collect dropped it on every save — why the manual's documented
+  fallback never reached a saved rule), a transform picker fed by
+  `GET /api/hooks/meta` (manageHooks; a 403 degrades to free text), and the
+  rule-shape notes (missing `to`, empty source, duplicate `to`, unknown
+  transform) the server only reports at run time. emailIngest / phoneIngest
+  still carry their own `.mr-*` copy — plans.md. Tests:
+  `tests/mapperRules.test.js`.
 - **`transform` internal function (AUTO_UI T1, 11-30):** `lib/internal_functions/
   variables.js` — runs `services/hookMapper.js` `executeMapper(rules, input)`
   (the engine behind hook / ingest-rule mapper transforms) inside a workflow
@@ -87,9 +104,7 @@ body. Governing migrations in `ref/migrations/`.*
   shipped and no code honoured (null / undefined only; no live rule carried
   the key). Denied to CTA plans
   (`CTA_FN_DENYLIST` — plumbing). Not a fourth `workflow_steps.type`: no
-  migration, no dispatch change, no code gate; the Test tab previews it. T2
-  (`ref/plans.md`) lifts hooks.html's rule builder into a shared module for
-  the step editor; until then `rules` is the editor's JSON textarea.
+  migration, no dispatch change, no code gate; the Test tab previews it. T2 (entry above) mounts the shared rule builder over `rules` in the editor.
   Tests: `tests/transformFn.test.js`.
 - **Automation runs have a link (AUTO_UI S1, 11-30; no section for the
   manager's record grammar — `public/automationManager.html` RECORD_KINDS is

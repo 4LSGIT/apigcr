@@ -10,6 +10,7 @@
   <script src="/automation/paramsMapping.js"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/themeSync.js"></script>
+  <script src="/automation/mapperRules.js"></script>
   <script src="/automation/recordLink.js"></script>
   <style>
     /* ══════════════════════════════════════════════
@@ -251,32 +252,8 @@
       border-color: var(--info); color: var(--info); background: var(--accent-soft);
     }
 
-    /* Rule builder (mapper rules) */
-    .rule-row {
-      display: flex; gap: 8px; align-items: flex-start;
-      margin-bottom: 8px; flex-wrap: wrap;
-    }
-    .rule-row input,
-    .rule-row select {
-      padding: 6px 8px; font-size: 12px;
-      border: 1px solid var(--border); border-radius: 4px;
-    }
-    .rule-row .rule-from { flex: 2; min-width: 120px; }
-    .rule-row .rule-to   { flex: 2; min-width: 120px; }
-    /* Transforms editor — a <textarea>, ONE DESCRIPTOR PER LINE.
-       The delimiter is the newline, not a comma: a comma made regex quantifiers
-       ({4,8}) and `split:,:0` inexpressible. wrap=off + white-space:pre keeps one
-       visual line == one descriptor, so a long regex can't LOOK like it wrapped
-       onto a second descriptor.
-       NOTE: this field is a SIBLING of .rule-row, not a child — the rule that used
-       to live here (`.rule-row .rule-transforms`) therefore never matched anything. */
-    .rule-transforms {
-      display: block; width: 100%; padding: 6px 8px; font-size: 12px;
-      border: 1px solid var(--border); border-radius: 4px;
-      background: var(--surface); color: var(--text); line-height: 1.5;
-      min-height: 44px; resize: vertical; white-space: pre; overflow-x: auto;
-    }
-    .rule-transforms:focus { outline: none; border-color: var(--info); }
+    /* Rule builder (mapper rules): /automation/mapperRules.js injects its own .mrb-* styles (AUTO_UI T2).
+       .rule-remove stays: the Filter tab's condition builder (buildConditionGroupEl / buildConditionLeafEl) uses it. */
     .rule-remove {
       background: none; border: none; color: var(--text-muted);
       cursor: pointer; padding: 6px; font-size: 13px;
@@ -1209,109 +1186,42 @@ window.togglePanelLeft = togglePanelLeft;
     if (m === 'mapper') renderMapperRules();
   }
 
-  function renderMapperRules() {
-    const el = E('mapper-rules');
-    if (!mapperRules.length) {
-      el.innerHTML = '<div class="text-sm text-muted" style="text-align:center;padding:12px">No mapping rules. Add one below.</div>';
-      return;
+  // ── The mapper rule builder is the shared module /automation/mapperRules.js
+  // (AUTO_UI T2, 2026-11-30): this pane had its own renderMapperRules /
+  // collectMapperRules / syncMapperRulesFromDom / add / remove / ruleTypeChanged,
+  // and the transform step needed the same cards. These wrappers keep this
+  // pane's contract: `mapperRules` is the buffer loaded from the hook and
+  // handed to Save; the cards render FROM it and Save harvests the live DOM
+  // through collectMapperRules(). The module owns the in-between (a typed-then-
+  // Add edit survives, as syncMapperRulesFromDom guaranteed here), the transform
+  // picker (meta.transforms) and the rule-shape notes — and it KEEPS `default`,
+  // which the old collect dropped on every save.
+  let mapperBuilder = null;
+  function mapperBuilderInst() {
+    if (!mapperBuilder) {
+      mapperBuilder = ycMapperRules.create({
+        container: 'mapper-rules',
+        transforms: () => (meta && Array.isArray(meta.transforms) ? meta.transforms : null),
+        templateHint: '{{path|transform}} text',
+        toHint: 'contact_name',
+      });
     }
-    el.innerHTML = mapperRules.map((r, i) => `
-      <div class="card" data-idx="${i}">
-        <div class="rule-row">
-          <select class="rule-type" style="width:100px" onchange="ruleTypeChanged(${i}, this.value)">
-            <option value="from" ${r.from !== undefined ? 'selected' : ''}>Path</option>
-            <option value="template" ${r.template !== undefined ? 'selected' : ''}>Template</option>
-            <option value="value" ${r.value !== undefined ? 'selected' : ''}>Static</option>
-          </select>
-          <input class="rule-from" placeholder="${r.template !== undefined ? '{{path|transform}} text' : r.value !== undefined ? 'static value' : 'body.payload.name'}"
-                 value="${esc(r.from ?? r.template ?? (r.value !== undefined ? String(r.value) : ''))}"
-                 data-field="${r.from !== undefined ? 'from' : r.template !== undefined ? 'template' : 'value'}">
-          <span style="color:var(--text-muted);font-size:16px;padding:4px">→</span>
-          <input class="rule-to" placeholder="contact_name" value="${esc(r.to || '')}">
-          <button class="rule-remove" onclick="removeMapperRule(${i})" title="Remove"><i class="fa-solid fa-times"></i></button>
-        </div>
-        ${r.from !== undefined ? `
-        <div style="margin-top:6px">
-          <textarea class="rule-transforms mono" rows="3" wrap="off" spellcheck="false"
-                    placeholder="one transform per line&#10;trim&#10;regex:(\\d{4,8})">${esc((r.transforms || []).join('\n'))}</textarea>
-          <div class="hint">One transform per line. With <code>regex:</code> always use a capture group — <code>regex:(\\d{6})</code></div>
-        </div>` : ''}
-      </div>
-    `).join('');
+    return mapperBuilder;
   }
-
-  // Harvest the live DOM back into the `mapperRules` buffer WITHOUT re-rendering.
-  //
-  // MUST run before any handler that mutates the buffer and then re-renders
-  // (add / remove / type-change). Between renders, a row's in-progress edits
-  // live ONLY in the DOM — the buffer is not touched until Save calls
-  // collectMapperRules(). Without this sync, typing into row 0's transforms
-  // textarea and then clicking "Add Mapping Rule" re-rendered from the STALE
-  // buffer and silently discarded what you just typed.
-  //
-  // phoneIngest.html / emailIngest.html have had this since their mapper
-  // editors were built (their handlers all open with syncMapperRulesFromDom()).
-  // hooks never got it. The harvest logic is identical to collectMapperRules —
-  // same shapes, same keys — so this delegates rather than duplicating it.
-  //
-  // Guard: #mapper-rules is a STATIC div in the markup, so it exists even when
-  // transform_mode !== 'mapper' and renderMapperRules() has never run. Harvesting
-  // an unrendered container would return [] and WIPE a buffer loaded from the
-  // hook. renderMapperRules() always writes at least one child (the cards, or
-  // the "No mapping rules" placeholder), so "zero children" reliably means
-  // "never rendered" → no-op.
+  function renderMapperRules() { mapperBuilderInst().render(mapperRules); }
+  // Harvest WITHOUT re-rendering — a never-rendered container is not a wipe
+  // (#mapper-rules is static markup; the module's isRendered() is the guard).
   function syncMapperRulesFromDom() {
-    const el = E('mapper-rules');
-    if (!el || !el.firstElementChild) return;   // missing or never rendered → no-op, not a wipe
-    mapperRules = collectMapperRules();
+    const b = mapperBuilderInst();
+    if (b.isRendered()) mapperRules = b.collect();
   }
-
-  function addMapperRule() { syncMapperRulesFromDom(); mapperRules.push({ from: '', to: '' }); renderMapperRules(); }
-  function removeMapperRule(i) { syncMapperRulesFromDom(); mapperRules.splice(i, 1); renderMapperRules(); }
-
-  function ruleTypeChanged(i, type) {
-    // Sync BEFORE reading `.to`, so a just-typed destination survives the type
-    // switch (and so sibling rows' edits survive the re-render). Ordering
-    // mirrors phoneIngest.html's .mr-type change handler exactly: the <select>
-    // has already committed its new value when onchange fires, so this row's
-    // source gets harvested under the NEW key and is then discarded by the
-    // reset below — which is the intended behavior (switching type clears the
-    // source field). Only `to` is meant to carry across.
-    syncMapperRulesFromDom();
-    const to = mapperRules[i].to;
-    if (type === 'from') mapperRules[i] = { from: '', to, transforms: [] };
-    else if (type === 'template') mapperRules[i] = { template: '', to };
-    else mapperRules[i] = { value: '', to };
-    renderMapperRules();
-  }
-
-  function collectMapperRules() {
-    const cards = E('mapper-rules').querySelectorAll('.card');
-    return Array.from(cards).map(card => {
-      const type = card.querySelector('.rule-type').value;
-      const source = card.querySelector('.rule-from').value;
-      const to = card.querySelector('.rule-to').value;
-      const rule = { to };
-      if (type === 'from') {
-        rule.from = source;
-        // LANDMINE: this used to select by TAG NAME — `input.mono`. The field is now a
-        // <textarea>, so that selector returns null, the guard below skips, and every
-        // save would SILENTLY DELETE the rule's transforms. Select on the class.
-        const tfInput = card.querySelector('.rule-transforms');
-        // NEWLINE-delimited, one descriptor per line. Do NOT also accept commas as a
-        // fallback — that reintroduces the bug this replaced: the comma split
-        // `regex:(\d{4,8})` into two broken halves and threw "Unknown transform".
-        if (tfInput && tfInput.value.trim()) {
-          rule.transforms = tfInput.value.split('\n').map(s => s.trim()).filter(Boolean);
-        }
-      } else if (type === 'template') {
-        rule.template = source;
-      } else {
-        rule.value = source;
-      }
-      return rule;
-    });
-  }
+  // The module mutates what is PAINTED; an unpainted container (the old
+  // functions pushed onto the buffer itself) is painted from the buffer first.
+  function ensurePainted() { if (!mapperBuilderInst().isRendered()) renderMapperRules(); }
+  function addMapperRule() { ensurePainted(); mapperBuilderInst().add(); mapperRules = mapperBuilderInst().collect(); }
+  function removeMapperRule(i) { ensurePainted(); mapperBuilderInst().remove(i); mapperRules = mapperBuilderInst().collect(); }
+  function ruleTypeChanged(i, type) { ensurePainted(); mapperBuilderInst().setType(i, type); mapperRules = mapperBuilderInst().collect(); }
+  function collectMapperRules() { return mapperBuilderInst().collect(); }
 
   // ══════════════════════════════════════════════════════════════════
   // TARGETS TAB

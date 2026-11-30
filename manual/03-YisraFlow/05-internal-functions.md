@@ -339,6 +339,16 @@ Each top-level `to` becomes a variable (`{{docs_deadline}}`); a nested `to`
 such as `contact.name` makes `contact` an object. `{{this.output.x}}` reads
 the same result in the step's own `set_vars`.
 
+**In the editor**, the `rules` field has a rule builder above its JSON: one
+card per rule — Path / Template / Static, the source, the variable name, and
+for a Path rule the transforms (one per line, with a picker of every transform
+the server knows) and a default. The cards and the JSON are two views of the
+same rules; edit either. A card notes what you would otherwise only find out
+when the step runs — a missing variable name, an empty path, a transform the
+server does not know (the step fails), two rules writing the same variable
+(the later one wins) — so you hear it before Save. A Static value or a
+Default keeps its type (a number stays a number) until you edit that field.
+
 **Transforms** — a chain is an array of `name` or `name:arg:arg` strings:
 `lowercase`, `uppercase`, `capitalize`, `cap_first`, `trim`, `slug`,
 `between:START:END`, `before:X`, `after:X`, `regex:PATTERN` (first capture
