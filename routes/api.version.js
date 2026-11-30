@@ -37,6 +37,7 @@ router.get("/api/version", async (req, res) => {
     minBuild, // 0 = no floor (normal)
     minBuildIso: minBuild ? new Date(minBuild).toISOString() : null,
     revision: appBuild.revision, // K_REVISION on Cloud Run, else null
+    commit: appBuild.commit, // git SHA the image was built from (APP_COMMIT); null when unknown
     startedAt: appBuild.startedAt, // this instance's boot time (NOT the build id)
     now: new Date().toISOString(),
   });

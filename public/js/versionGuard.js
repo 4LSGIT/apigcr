@@ -97,9 +97,11 @@
  *                                            banner blames you for changes you
  *                                            didn't make.
  *   VersionGuard.info()                    → current state
- *   VersionGuard.versionText()             → the build label in the sidebar
- *                                            ("b26.0808.1434"), derived from the
- *                                            deploy stamp — nothing hand-typed
+ *   VersionGuard.versionText()             → the build label in the sidebar:
+ *                                            the live git commit ("ba5b2c8"), or
+ *                                            the deploy date ("b26.0808.1434")
+ *                                            when the commit is unknown —
+ *                                            nothing hand-typed
  *   VersionGuard.simulate('soft'|'hard')   → fake a server update; no deploy, no DB
  *   VersionGuard.simulate(false)           → stop faking
  *   VersionGuard.graceMs = 20000           → shorten the countdown to watch it land
@@ -156,6 +158,7 @@
   // ── State ───────────────────────────────────────────────────────────────────
   var bootBuild = null;
   var bootMtime = 0;
+  var bootCommit = null; // full git SHA from /api/version, or null
   var mode = null; // null | 'soft' | 'hard'
   var checking = false;
   var lastCheck = 0;
@@ -192,24 +195,29 @@
   /**
    * The sidebar used to carry a hand-typed "Ver b0.50" that nobody ever
    * remembered to bump, so it lied about which build was on screen — exactly the
-   * question you need answered on a support call. We already know: bootMtime is
-   * the deploy stamp this tab booted on, straight off /api/version, at no extra
-   * network cost.
+   * question you need answered on a support call. We already know, straight off
+   * /api/version, at no extra network cost:
    *
-   *   b26.0808.1434   =  build of 2026-08-08, 14:34 LOCAL
+   *   ba5b2c8         =  the git commit the live image was built from (its
+   *                      first 7 characters, what `git log --oneline` prints),
+   *                      so "is my landing live?" is a glance, not a guess
+   *   b26.0808.1434   =  build of 2026-08-08, 14:34 LOCAL — the fallback when
+   *                      the server doesn't know its commit (a local docker
+   *                      build without the build arg, an older server)
    *
-   * Local, not UTC, on purpose: it is read out loud by someone comparing it to
-   * "when did you deploy?", not parsed. The tooltip carries the authoritative
-   * build id (K_REVISION in production) and the full timestamp.
+   * The date is local, not UTC, on purpose: it is read out loud by someone
+   * comparing it to "when did you deploy?", not parsed. The tooltip carries the
+   * authoritative build id (K_REVISION in production), the full commit and the
+   * full timestamp.
    *
    * Not a semver — deliberately. Nothing here is hand-maintained, so a number
    * that pretends to encode intent would be the same lie in a new format. This
    * says only what it knows: which deploy you are running.
    *
    * Paints every [data-app-version] element; the attribute's value, if any, is
-   * used as a prefix (data-app-version="Ver" → "Ver b26.0808.1434"). Elements
-   * keep their hard-coded text until /api/version answers, so an offline boot
-   * shows something stale rather than something blank.
+   * used as a prefix (data-app-version="Ver" → "Ver ba5b2c8"). Elements keep
+   * their hard-coded text until /api/version answers, so an offline boot shows
+   * something stale rather than something blank.
    */
   function two(n) {
     return (n < 10 ? "0" : "") + n;
@@ -229,11 +237,20 @@
     );
   }
 
+  /** The sidebar label: the short commit, else the build-date label, else null. */
+  function versionLabel() {
+    if (bootCommit) return bootCommit.slice(0, 7);
+    return bootMtime ? buildLabel(bootMtime) : null;
+  }
+
   function paintVersion() {
-    if (!bootMtime) return; // nothing to say — leave the fallback text alone
-    var label = buildLabel(bootMtime);
+    var label = versionLabel();
+    if (!label) return; // nothing to say — leave the fallback text alone
     var title =
-      "Build " + (bootBuild || "?") + "\n" + new Date(bootMtime).toLocaleString();
+      "Build " +
+      (bootBuild || "?") +
+      (bootCommit ? "\nCommit " + bootCommit : "") +
+      (bootMtime ? "\n" + new Date(bootMtime).toLocaleString() : "");
     var els;
     try {
       els = document.querySelectorAll("[data-app-version]");
@@ -1015,11 +1032,12 @@
         if (!bootBuild) {
           bootBuild = v.build;
           bootMtime = v.mtime || 0;
+          bootCommit = typeof v.commit === "string" && v.commit ? v.commit : null;
           log(
             "booted on build",
             bootBuild,
-            "(mtime " + bootMtime + ")",
-            bootMtime ? "— " + buildLabel(bootMtime) : ""
+            "(mtime " + bootMtime + ", commit " + (bootCommit || "unknown") + ")",
+            versionLabel() ? "— " + versionLabel() : ""
           );
           paintVersion();
           return null;
@@ -1084,9 +1102,10 @@
     check(true);
   };
 
-  /** The label this tab is running, e.g. "b26.0808.1434". null until first fetch. */
+  /** The label this tab is running, e.g. "ba5b2c8" (or "b26.0808.1434" when the
+   *  server doesn't know its commit). null until first fetch. */
   VG.versionText = function () {
-    return bootMtime ? buildLabel(bootMtime) : null;
+    return versionLabel();
   };
 
   /** Re-stamp [data-app-version] — call it if you render chrome after boot. */
@@ -1209,6 +1228,7 @@
     return {
       bootBuild: bootBuild,
       bootMtime: bootMtime,
+      bootCommit: bootCommit,
       mode: mode,
       reloadsIn: deadline ? Math.max(0, deadline - Date.now()) : null,
       finalReloadIn: finalDeadline

@@ -72,7 +72,7 @@ app.use((req, res, next) => {
   appBuild.refreshMinBuild(db);
   next();
 });
-console.log(`app build: ${appBuild.build} (mtime ${appBuild.mtime})`);
+console.log(`app build: ${appBuild.build} (mtime ${appBuild.mtime}, commit ${appBuild.commit || "unknown"})`);
 
 // Maintenance gate — inert unless MAINTENANCE_MODE=1. When on, everything gets
 // a 503 except POST /hooks/:slug, which still runs so webhooks can be captured

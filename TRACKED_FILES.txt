@@ -1314,6 +1314,7 @@ tests/apiCta.routes.test.js
 tests/apiCta.send.test.js
 tests/apiTools.routes.test.js
 tests/apikeys.k1.test.js
+tests/appBuildCommit.test.js
 tests/appSettingsGate.test.js
 tests/appSettingsRegistry.test.js
 tests/applyFeSetting.test.js

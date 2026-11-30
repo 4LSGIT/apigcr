@@ -151,7 +151,7 @@ test('whoami: the key, its scopes and tools, the build', async () => {
   expect(d.tools).toContain('readonly_sql');
   expect(d.tools).not.toContain('alert_it');
   const appBuild = require('../lib/appBuild');
-  expect(d.build).toEqual({ build: appBuild.build, revision: appBuild.revision, started_at: appBuild.startedAt });   // in-process
+  expect(d.build).toEqual({ build: appBuild.build, revision: appBuild.revision, commit: appBuild.commit, started_at: appBuild.startedAt });   // in-process
   expect(hits.filter((p) => p === '/api/version')).toEqual([]);   // no loopback to the public route with the key header (review r1)
   expect(isUntrusted(r)).toBe(false);
 });

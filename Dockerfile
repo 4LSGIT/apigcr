@@ -13,6 +13,14 @@ COPY package*.json ./
 # tree, skips resolution, and makes the docker layer cache key honest.
 RUN npm ci --omit=dev
 COPY . .
+# The commit this image was built from. cloudbuild.yaml passes Cloud Build's
+# $COMMIT_SHA as this build arg; lib/appBuild.js reads APP_COMMIT, so
+# /api/version, the MCP whoami tool and the sidebar's "Ver ba5b2c8" name the
+# exact commit that is live. ARG must precede the ENV that expands it, or the
+# ENV expands to "". Empty on a build without the arg (a local docker build):
+# the app then falls back to the build date.
+ARG COMMIT_SHA=
+ENV APP_COMMIT=$COMMIT_SHA
 ENV NODE_ENV=production
 EXPOSE 8080
 # --enable-experimental-regexp-engine: CTA clicker-input patterns run on V8's

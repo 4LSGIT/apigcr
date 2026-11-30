@@ -18,6 +18,8 @@ steps:
     args:
       - build
       - --cache-from=$_IMAGE:cache
+      # Baked into the image as APP_COMMIT (Dockerfile) → /api/version `commit`.
+      - --build-arg=COMMIT_SHA=$COMMIT_SHA
       - -t=$_IMAGE:$COMMIT_SHA
       - -t=$_IMAGE:cache
       - .
