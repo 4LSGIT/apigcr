@@ -647,8 +647,10 @@ anyone who may send from at least one box.
   this route, run by your click under your own send access — the content is
   shown open on the card with a warning, and the 10-recipient limit, the
   opt-out rules and the case-link behaviour above all apply (Ask Casey
-  chapter) — an opted-out recipient asks you first, exactly as Send does, and
-  the card records your acknowledgement.
+  chapter). Email sent from here is never held up by an opt-out (see
+  *Opted-out recipients* below); a **text** to an opted-out number — the
+  Phone lines section — is named on the card before you approve, asks you
+  first exactly as Send does, and the card records your acknowledgement.
 - **Daily limit.** Each sending account (one Google account, or one SMTP
   login) may send a set number of emails in any 24 hours — counting
   automation emails through the same account, and attempts the provider

@@ -449,7 +449,7 @@ async function runTurn(db, {
           // The turn ends on the card: the browser takes over (Approve runs the
           // steps as the user; Decline / Resume bring the outcome back as the next
           // user message). Nothing more is asked of the model now.
-          const card = cards.present(await cards.getCard(db, newCardId, userId));
+          const card = await cards.presentFor(db, await cards.getCard(db, newCardId, userId));   // S6d-5: with the opt-out hints
           send({ type: 'card', card });
           return finish(row, '', { card_id: newCardId });
         }

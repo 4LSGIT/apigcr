@@ -635,6 +635,29 @@ test('S3b Decline: the note field appears, the decline posts the trimmed note, t
   expect(e9.querySelector('.state').textContent).toBe('A step is in an unknown state.');
 });
 
+test('S6d-5 render: a pending step carrying optout shows the route\'s words up front with "Approve asks before sending."; a settled step carrying one does not; a step without one shows nothing', async () => {
+  // the contact's name comes from intake: markup in it must render as TEXT (review r1)
+  const MSG = 'Pat <img src=x onerror="window.__xss=1"> One (313) 555-0001 (contact #1) has opted out of texts. Send anyway only if they asked for this message (an opted-out client can still get a reply they requested).';
+  const card = CARD({ status: 'proposed', steps: [
+    STEP({ optout: { message: MSG } }),
+    STEP({ step_no: 2, status: 'applied', http_status: 200, optout: { message: MSG }, idempotency_key: 'casey:5:2' }),
+    STEP({ step_no: 3, idempotency_key: 'casey:5:3' }),
+    STEP({ step_no: 4, status: 'failed', http_status: 409, result: { message: 'no' }, optout: { message: MSG }, idempotency_key: 'casey:5:4' }),
+    STEP({ step_no: 5, status: 'declined', optout: { message: MSG }, idempotency_key: 'casey:5:5' }),
+    STEP({ step_no: 6, status: 'skipped', optout: { message: MSG }, idempotency_key: 'casey:5:6' }),
+    STEP({ step_no: 7, status: 'claimed', optout: { message: MSG }, idempotency_key: 'casey:5:7' }),   // rendered as unknown
+  ] });
+  const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card } });
+  p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+  const steps = [...p.d.querySelectorAll('.card .cstep')];
+  expect(steps.map((st) => (st.querySelector('.optout') || {}).textContent || null)).toEqual([` ${MSG} Approve asks before sending.`, null, null, null, null, null, null]);
+  expect(steps[0].querySelector('.optout img')).toBeNull();
+  expect(steps[0].querySelector('.optout').innerHTML).toContain('&lt;img src=x onerror=');
+  expect(p.w.__xss).toBeUndefined();
+  expect(steps[0].querySelector('.optout i').className).toBe('fa-solid fa-triangle-exclamation');
+  expect([...p.d.querySelectorAll('.card .actions button')].map((b) => b.textContent)).toEqual(['Approve', 'Decline']);   // the hint changes nothing about the buttons
+});
+
 test('S6d-4 render: an applied step whose body_sent gained acknowledge_optout:true reads "opt-out acknowledged"; not a failed one, not one whose proposed body already had the key', async () => {
   const card = CARD({ status: 'resumed', steps: [
     STEP({ status: 'applied', http_status: 201, body_sent: '{"title":"Call","n":1,"acknowledge_optout":true}' }),

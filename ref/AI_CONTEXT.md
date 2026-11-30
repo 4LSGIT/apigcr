@@ -28,6 +28,21 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
+  ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
+  PENDING step on a gated send route (the SMS send, the mail hub's send /
+  schedule, the CTA send by `body.channel`) the owner's card reads
+  (`services/casey/cards.js` `presentFor`: the turn's `card` line and
+  `GET /api/casey/cards/:id`) ask the SAME gate the route asks at Approve
+  (`optoutService.optoutGate`, the destination read from the stored body as the
+  route reads it, `acknowledged` = the body's own flag) and attach the refusal
+  as `step.optout = { message }` — the route's 409 text, so the card, the
+  confirm and a declined step read one set of words. Computed on read, never
+  stored; a settled step carries none; any failure → no hint and a warn line
+  (the hint is a courtesy, the route stays the gate); the review read
+  (`listForChat`) stays `present()`. `public/casey.html` renders it under the
+  step's purpose line with "Approve asks before sending." Tests:
+  `tests/caseyOptoutHint.test.js` (the real gate over the consent fake).
 - **Casey's send cards honour the opt-out confirm (Casey v2 S6d-4, 11-30; §33
   / ref/CASEY_V2_DESIGN.md §9 S6d-4):** `public/casey.html`'s card runner sends
   every step through `public/js/optoutAck.js` (`ycOptoutAck.send`) — the first
@@ -46,9 +61,8 @@ body. Governing migrations in `ref/migrations/`.*
   refuses a send body that already carries `acknowledge_optout` — the flag is
   the user's to give at run time, never the model's to pre-set. Ruling 17
   (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md`, 2026-10-27, "casey is like the
-  user") holds in its confirm half; its "shows the opt-out up front" half is
-  NOT met — the card learns of the opt-out only when the route answers 409
-  (Fred's "for now"; `ref/plans.md`).
+  user") holds in its confirm half here; its "shows the opt-out up front"
+  half is S6d-5 (next entry).
 - **A create's idempotency claim survives a lost commit acknowledgement
   (Casey v2 S6d-3, 11-30; lib/requestIdempotency.js's header is the
   authority):** `withIdempotency`'s default release rule is

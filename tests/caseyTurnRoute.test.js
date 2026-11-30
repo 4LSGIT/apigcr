@@ -65,9 +65,16 @@ const aiRows = [];
 const { makeNotesDb } = require('./helpers/caseyNotesDb');
 const notesDb = makeNotesDb([]);   // S4a: an in-memory casey_notes behind the stub (the loop's read and the notes routes' writes)
 const mockNotes = { get rows() { return notesDb.rows; } };
+const OPTOUT_WORLD = {   // S6d-5: the consent world the opt-out hint reads (tests/helpers/optoutFake.js answers optoutService's lookups by statement identity)
+  contacts: [{ contact_id: 1, contact_name: 'Pat One' }],
+  phones: [{ id: 11, contact_id: 1, phone: '3135550001', sms_optout: 1, end_date: null }, { id: 13, contact_id: 1, phone: '3135550003', sms_optout: 0, end_date: null }],
+  emails: [], states: [], topics: [],
+};
+const { answerOptout } = require('./helpers/optoutFake');
 const dbStub = {
   withTransaction: notesDb.withTransaction,
   query: async (sql, params) => {
+    const o = answerOptout(sql, params, OPTOUT_WORLD); if (o) return o;
     if (/FROM credentials/i.test(sql)) return [[CRED_ROW]];
     if (/casey_notes/i.test(sql)) return notesDb.answer(sql, params);   // S4a: the firm's notes
     if (/INSERT INTO ai_calls/i.test(sql)) { aiRows.push(params); return [{ insertId: aiRows.length }]; }
@@ -229,6 +236,25 @@ test('S6d-4 settle route: acknowledged_optout must be a boolean when present (40
       expect(spy.mock.calls.at(-1)[5]).toMatchObject({ status: 'applied', httpStatus: 201, acknowledgedOptout: forwarded });
     }
   } finally { spy.mockRestore(); }
+});
+
+test('S6d-5 GET /api/casey/cards/:id: a pending SMS step to an opted-out recipient carries optout.message — the route\'s own refusal text, computed on read; an opted-in recipient and a task step carry none; a settled step none', async () => {
+  const id = await cards.createCard(null, { chatId: 1, userId: 7, toolUseId: 't', tier: 2, summary: 'Text Pat', steps: [   // user 7 = the staff token
+    { method: 'POST', path: '/api/phone-lines/2/sms', body: '{"to":"3135550001","message":"hi"}', tier: 2, purpose: 'p' },
+    { method: 'POST', path: '/api/phone-lines/2/sms', body: '{"to":"3135550003","message":"hi"}', tier: 2, purpose: 'p' },
+    { method: 'POST', path: '/api/tasks', body: '{"title":"Call Pat","to":"3135550001"}', tier: 1, purpose: 'p' },
+  ] });
+  const r = await call('GET', `/api/casey/cards/${id}`, { token: staff, elevate: false });
+  expect(r.status).toBe(200);
+  expect(r.body.card.steps.map((s) => s.optout ? s.optout.message : null)).toEqual([
+    expect.stringMatching(/^Pat One \(313\) 555-0001 \(contact #1\) has opted out of texts\. Send anyway only if they asked for this message/), null, null]);
+  expect(r.body.card.steps[0].content.kind).toBe('sms');   // present() still ran
+  // once the step is settled the hint is gone (the outcome speaks)
+  const { claim_token } = await cards.claimStep(null, id, 7, 1);
+  await cards.settleStep(null, id, 7, 1, claim_token, { status: 'failed', httpStatus: 409, result: { message: 'opted out' } });
+  const r2 = await call('GET', `/api/casey/cards/${id}`, { token: staff, elevate: false });
+  expect(r2.body.card.steps[0]).not.toHaveProperty('optout');
+  expect(r2.body.card.steps[0].status).toBe('failed');
 });
 
 test('plain JSON refusals before the stream: 400, 404, 409, 429', async () => {

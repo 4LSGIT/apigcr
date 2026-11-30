@@ -349,8 +349,19 @@ function present(card) {
   return { ...card, steps: (card.steps || []).map((s) => ({ ...s, content: contentFor(s) })) };
 }
 
+/**
+ * The OWNER's view of a card: present() plus the S6d-5 opt-out hint on each pending send step whose
+ * recipient has opted out (lib/caseyOptoutHint — computed on read from the same gate the route asks at
+ * Approve, never stored). The turn's `card` line and GET /api/casey/cards/:id use this; the review read
+ * (listForChat) stays present(): it shows what was stored, not a live lookup.
+ */
+async function presentFor(db, card) {
+  const { withOptoutHints } = require('../../lib/caseyOptoutHint'); // lazy require (convention)
+  return withOptoutHints(db, present(card));
+}
+
 module.exports = {
   ackedBody, ackPath,
   RESULT_MAX, SUMMARY_MAX, PURPOSE_MAX, NOTE_MAX, MAX_STEPS, OPEN, IMPLICIT_DECLINE_NOTE,
-  idemKey, resultText, storedResult, createCard, getCard, listForChat, openCard, unresolvedCard, claimStep, settleStep, declineCard, resumeCard, revertResume, resolveForTurn, outcomeText, present,
+  idemKey, resultText, storedResult, createCard, getCard, listForChat, openCard, unresolvedCard, claimStep, settleStep, declineCard, resumeCard, revertResume, resolveForTurn, outcomeText, present, presentFor,
 };

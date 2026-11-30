@@ -2768,11 +2768,19 @@ with the other two tabs".
   body plus `acknowledge_optout:true` under the same key, Cancel fails the step
   with the route's 409 — and the settle records the acknowledgement
   (`acknowledged_optout`; the ledger's `body_sent` gains the flag server-side,
-  Casey's outcome text names it). NOT done — ruling 17's other half
+  Casey's outcome text names it). Ruling 17's other half
   (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md` item 17: "the send card shows the
-  opt-out up front"): the v2 card learns of the opt-out only when the route
-  answers 409 at Approve. A proposal-time pre-check (the card stating "this
-  recipient opted out of SMS" before Approve, as v1's card did) is Fred's call.
+  opt-out up front") DONE at S6d-5 (2026-11-30; Fred: "whatever you think"):
+  `lib/caseyOptoutHint.js` — the owner's card reads ask the route's own gate
+  for each pending send step and the card names the opt-out before Approve.
+  FILED from the S6d-4 smoke, not fixed: `routes/api.phoneComms.js` maps
+  EVERY provider failure of the SMS send to 502 (`send_failed`), a provider's
+  own 400 included ("invalid `to` phone number" — definitely not sent), so a
+  Casey card reads it as ambiguous (the S3b rule: a 502 may have sent) and
+  leaves the step claimed / unknown; the fix is a non-ambiguous status (422 /
+  400) for a provider 4xx that names the request, which every caller of the
+  route would then see — a small slice with a blast-radius check on the Comms
+  pages and `public/js/optoutAck.js`.
   (5) `aiService.call`'s `cacheSystemPrefix` has no
   live caller (v2 caches through `converse`). S6d-2's decision: KEEP it, dormant
   — it is correct, opt-in, pinned by `tests/aiService.promptCache.test.js` and

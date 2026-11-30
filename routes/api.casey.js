@@ -292,7 +292,7 @@ router.get('/api/casey/cards/:id', ...staff, async (req, res) => {
     const id = chatIdParam(req.params.id);
     const card = id === null ? null : await cards.getCard(req.db, id, req.auth.userId);
     if (!card) return res.status(404).json({ status: 'error', message: 'No such card' });
-    res.json({ status: 'success', card: cards.present(card) });
+    res.json({ status: 'success', card: await cards.presentFor(req.db, card) });   // S6d-5: with the opt-out hints
   } catch (err) {
     console.error('[api.casey] card read error:', err);
     res.status(500).json({ status: 'error', message: 'Card read failed' });

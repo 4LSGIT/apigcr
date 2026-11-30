@@ -103,6 +103,7 @@
   .card .cstep.applied .st { color: var(--ok); } .card .cstep.failed .st, .card .cstep.unknown .st { color: var(--danger); }
   .card .cstep .m { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
   .card .cstep .why { color: var(--text-muted); font-size: 12px; margin-left: 20px; overflow-wrap: anywhere; }
+  .card .cstep .optout { color: var(--warn-text, var(--warn)); font-size: 12px; margin-left: 20px; overflow-wrap: anywhere; }
   .card .cstep .outcome { font-size: 12px; margin-left: 20px; overflow-wrap: anywhere; }
   .card .cstep.failed .outcome, .card .cstep.unknown .outcome { color: var(--danger); }
   .card .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 4px 0 0 20px; font-size: 12px; max-width: 100%; }
@@ -342,7 +343,7 @@ function renderCardInto(el, card) {
       ? `${fields}<details><summary>Request JSON (what is sent, byte for byte)</summary>${json}</details>`
       : `<details><summary>Details</summary>${fields}${json}</details>`;
     const out = stepOutcome({ ...s, status });
-    return `<div class="cstep ${status}" data-step="${s.step_no}"><div class="line"><span class="st"><i class="${STEP_ICON[status] || STEP_ICON.pending}"></i></span><span class="m">${card.steps.length > 1 ? `${s.step_no}. ` : ''}${esc(s.method)} ${esc(s.path)}</span></div><div class="why">${esc(s.purpose)}</div>${details}${out ? `<div class="outcome">${esc(out)}</div>` : ''}</div>`;
+    return `<div class="cstep ${status}" data-step="${s.step_no}"><div class="line"><span class="st"><i class="${STEP_ICON[status] || STEP_ICON.pending}"></i></span><span class="m">${card.steps.length > 1 ? `${s.step_no}. ` : ''}${esc(s.method)} ${esc(s.path)}</span></div><div class="why">${esc(s.purpose)}</div>${s.optout && status === 'pending' ? `<div class="optout"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(s.optout.message)} Approve asks before sending.</div>` : ''}${details}${out ? `<div class="outcome">${esc(out)}</div>` : ''}</div>`;
   }).join('');
   const badge = card.tier === 3 ? '<span class="badge su"><i class="fa-solid fa-user-shield"></i> Superuser action</span>' : card.tier === 2 ? '<span class="badge">Sensitive</span>' : '<span class="badge">Write</span>';
   const warn = card.tier >= 2 ? `<div class="warn"><i class="fa-solid fa-triangle-exclamation"></i> ${card.tier === 3 ? 'A superuser route: your password may be asked for. ' : ''}Check the exact content below before approving — the summary is Casey's wording; the content is what is sent.</div>` : '';

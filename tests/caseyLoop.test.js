@@ -82,7 +82,14 @@ const mockNotes = { rows: [] };   // S4a: casey_notes current rows ({ scope, ver
 const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }), allowed_urls: null, access_token: null, oauth_status: null, verbose: 0 };
 const aiRows = [];
 const reportRows = [];   // S4b: issue_reports INSERT params (flag_for_review through the real route)
+const OPTOUT_WORLD = {   // S6d-5: the consent world the opt-out hint reads (tests/helpers/optoutFake.js answers optoutService's lookups by statement identity)
+  contacts: [{ contact_id: 1, contact_name: 'Pat One' }],
+  phones: [{ id: 11, contact_id: 1, phone: '3135550001', sms_optout: 1, end_date: null }, { id: 13, contact_id: 1, phone: '3135550003', sms_optout: 0, end_date: null }],
+  emails: [], states: [], topics: [],
+};
+const { answerOptout } = require('./helpers/optoutFake');
 const db = { query: jest.fn(async (sql, params) => {
+  const o = answerOptout(sql, params, OPTOUT_WORLD); if (o) return o;   // S6d-5: the card line's opt-out hint
   if (/FROM app_settings/i.test(sql)) return [spendState.cap == null ? [] : [{ key: 'assistant_ai_monthly_cap_cents', value: spendState.cap }]];
   if (/SUM\(cost_cents\)/i.test(sql)) return [[{ c: spendState.spent }]];
   if (/FROM credentials/i.test(sql)) return [[CRED_ROW]];                          // the seam test's REAL converse
@@ -101,6 +108,8 @@ probe.get('/api/_casey_loop/echo', jwtOrApiKey, (req, res) => res.json({ user: r
 // S3b: a staff WRITE the catalog classifies as proposable (staff, T1) — api_write's target; it must never be called by the loop.
 const writeHits = [];
 probe.post('/api/_casey_loop/write', jwtOrApiKey, (req, res) => { writeHits.push(req.body); res.json({ ok: true }); });
+// S6d-5: a SEND path in the catalog (lib/caseySensitivity SEND_PATHS → the opt-out hint on the card line); the loop never calls it either
+probe.post('/api/phone-lines/:id/sms', jwtOrApiKey, (req, res) => { writeHits.push(req.body); res.json({ ok: true }); });
 beforeAll(async () => {
   app = express();
   app.set('trust proxy', 1);
@@ -829,6 +838,19 @@ const IMPLICIT_HEAD = 'NOT ACTED ON: the user sent another message instead of ap
 describe('S3b cards', () => {
   const W = (id, extra = {}) => TU(id, 'api_write', { summary: 'Write it', steps: [{ method: 'POST', path: '/api/_casey_loop/write', body: { title: 'T', n: 1 }, purpose: 'the write' }], ...extra });
   const outcomeOf = (reqs, i) => reqs[i].messages[reqs[i].messages.length - 1].content;
+
+  test('S6d-5: the turn\'s card line carries the opt-out hint on a pending SMS step to an opted-out recipient (computed on read by the real gate), none on an opted-in one', async () => {
+    const converse = model([reply([T('Texting Pat.'), TU('t2', 'api_write', { summary: 'Text Pat', steps: [
+      { method: 'POST', path: '/api/phone-lines/2/sms', body: { to: '3135550001', message: 'hi' }, purpose: 'the user asked' },
+      { method: 'POST', path: '/api/phone-lines/2/sms', body: { to: '3135550003', message: 'hi' }, purpose: 'the user asked' },
+    ] })], 'tool_use')]);
+    const { events, res } = await turn({ converse, text: 'Text Pat' });
+    expect(res.ok).toBe(true);
+    const card = events.find((e) => e.type === 'card').card;
+    expect(card.steps.map((s) => s.optout ? s.optout.message : null)).toEqual([
+      expect.stringMatching(/^Pat One \(313\) 555-0001 \(contact #1\) has opted out of texts\./), null]);
+    expect(card.steps[0].content.kind).toBe('sms');
+  });
 
   test('a round with api_write: the other tools run, the round is stored whole, a `card` line and a final with card_id and no text end the turn — nothing is sent to the route, no further model call', async () => {
     const converse = model([reply([TH('plan'), T('I will create it.'), TU('t1', 'whoami', {}), W('t2')], 'tool_use')]);

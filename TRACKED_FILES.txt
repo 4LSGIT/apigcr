@@ -33,6 +33,7 @@ lib/caseCaption.js
 lib/caseId.js
 lib/caseRoleResolver.js
 lib/caseyCardContent.js
+lib/caseyOptoutHint.js
 lib/caseyPrompt.js
 lib/caseyRedact.js
 lib/caseySensitivity.js
@@ -1394,6 +1395,7 @@ tests/caseyMailTriage.panes.test.js
 tests/caseyNotes.mysql.test.js
 tests/caseyNotes.test.js
 tests/caseyNotesPage.test.js
+tests/caseyOptoutHint.test.js
 tests/caseyPage.test.js
 tests/caseyPrompt.test.js
 tests/caseyRedact.test.js
