@@ -507,7 +507,7 @@ router.post('/api/mail/send/schedule', ...guard, async function scheduleMail(req
     if (sendLimited(`u${uid}`)) {
       return res.status(429).json({ status: 'error', message: 'Too many sends from you in a few minutes — wait a little and try again.' });
     }
-    // A create, not a send: the default release rule (a failed insert wrote nothing).
+    // A create, not a send: the default release rule (a failed insert wrote nothing — unless the connection was lost after it went out; then the claim is kept, lib/requestIdempotency.js CREATES).
     const { value: out, replayed } = await idempotentRequest(req, 'mail.schedule',
       () => sched.scheduleSend(req.db, uid, body, { sendAt, acknowledgedOptout: parsed.acknowledge_optout }));
     if (replayed) return res.json({ status: 'success', ...out, replayed: true });

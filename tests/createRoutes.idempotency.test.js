@@ -38,13 +38,14 @@
  *              transaction) releases it — the key is reusable by a corrected
  *              retry; a refusal BEFORE the claim (the route's own gate: a 400
  *              on the body, a 403 for a caller it turns away) never claims at all;
- *   throw      a failure after the write (a lost commit acknowledgement) also
- *              RELEASES the claim — the CREATE rule of lib/requestIdempotency.js
- *              (a create that throws is ASSUMED to have written nothing), unlike
- *              a SEND, which keeps its claim (tests/sendRoutes.idempotency).
- *              Pinned here as a COST, not a feature: the write happened, the
- *              claim is gone, and the retry a card makes with the same key
- *              creates a second row. The remedy is a plans.md follow-up;
+ *   throw      a connection loss after the write went out (a lost commit
+ *              acknowledgement: PROTOCOL_CONNECTION_LOST and kin) KEEPS the
+ *              claim (S6d-3, lib/requestIdempotency.js CREATES): the row may
+ *              exist, so the same key reads 409 in_flight — never a second
+ *              create — and a NEW key is the way to retry after checking the
+ *              record. (Until S6d-3 the claim was released here and a card's
+ *              retry could double the create — found by this suite at S6d-2.)
+ *              Every OTHER failure still releases (the in-claim refusal case);
  *   replay     a replayed request runs NO side effect of the first: the
  *              ingest routes' admin audit is written once, not twice;
  *   malformed  a key outside the 8–100 safe characters is 400 with no write
@@ -471,20 +472,22 @@ describe.each(ROUTES)('$name — optional Idempotency-Key', (route) => {
     });
   }
 
-  test('a failure AFTER the write (a lost commit acknowledgement) releases the claim — the CREATE rule, unlike a send: a retry can double the create', async () => {
+  test('a connection loss AFTER the write went out (a lost commit acknowledgement) KEEPS the claim: the same key is 409 in_flight, never a second create (S6d-3)', async () => {
     const db = world(route);
     if (typeof route.lostAck === 'function') route.lostAck(db.state); else db.state.loseCommitAck = true;
-    {
-      const r = await send(db, router, route.req, { 'Idempotency-Key': KEY });
-      expect(r.status).toBe(500);
-      expect(route.writes(db.state)).toBe(1);
-      expect(db.state.claims).toEqual([]);                      // released: the library assumes the transaction rolled back
-      db.state.loseCommitAck = false;
-      const again = await send(db, router, route.req, { 'Idempotency-Key': KEY });
-      expect(again.status).toBe(route.expectedStatus);
-      expect(again.body.replayed).toBeUndefined();
-      expect(route.writes(db.state)).toBe(2);                   // the documented COST of the create rule: a lost ack can double a create (plans.md follow-up)
-    }
+    const r = await send(db, router, route.req, { 'Idempotency-Key': KEY });
+    expect(r.status).toBe(500);
+    expect(route.writes(db.state)).toBe(1);
+    expect(db.state.claims).toEqual([{ id: 1, user_id: 6, scope: route.scope, idem_key: KEY, status: 'in_flight', result: null }]);   // KEPT: the row may exist
+    db.state.loseCommitAck = false;
+    const again = await send(db, router, route.req, { 'Idempotency-Key': KEY });
+    expect(again.status).toBe(409);
+    expect(again.body).toEqual({ status: 'error', message: expect.stringMatching(/still being applied/), idempotency: { outcome: 'in_flight' } });
+    expect(route.writes(db.state)).toBe(1);                     // never a second create under that key
+    // a NEW key, after checking the record, creates
+    const fresh = await send(db, router, route.req, { 'Idempotency-Key': KEY + ':after-check' });
+    expect(fresh.status).toBe(route.expectedStatus);
+    expect(route.writes(db.state)).toBe(2);
   });
 
   test('a malformed key is 400 with no write and no claim; a doubled header too', async () => {

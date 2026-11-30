@@ -34,7 +34,11 @@
  *   unknown     a claim left in_flight past the staleness window is 409
  *               outcome 'unknown' — never taken over, never re-run.
  *   failure     a failed fn releases the claim (the key is reusable) and the
- *               route's own error is what surfaces.
+ *               route's own error is what surfaces — UNLESS the failure is a
+ *               connection loss that may have followed an applied write
+ *               (lib/dbTransientRetry isAmbiguousWriteError): then the claim is
+ *               KEPT and the key reads 409 in_flight → unknown, as a send's
+ *               (S6d-3, 2026-11-30).
  *   bookkeeping a settle that fails does not fail the committed operation.
  */
 
@@ -293,11 +297,51 @@ describe('withIdempotency', () => {
     } finally { spy.mockRestore(); }
   });
 
-  test('no release rule = the create behaviour: any failure releases', async () => {
+  test('no release rule = the create behaviour: a refusal, a 503 the service raised, a plain error all release', async () => {
     const pool = makePool();
-    const boom = jest.fn().mockRejectedValue(Object.assign(new Error('db down'), { status: 503 }));
-    await expect(withIdempotency(pool, { userId: USER, scope: 'tasks.create', key: 'create-key-503' }, boom)).rejects.toThrow('db down');
+    for (const [key, err] of [
+      ['create-key-503', Object.assign(new Error('db down'), { status: 503 })],
+      ['create-key-dup', Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' })],
+      ['create-key-raw', new Error('contact_id is required')],
+    ]) {
+      const boom = jest.fn().mockRejectedValue(err);
+      await expect(withIdempotency(pool, { userId: USER, scope: 'tasks.create', key }, boom)).rejects.toThrow(err.message);
+    }
     expect(pool.rows).toEqual([]);
+  });
+
+  // S6d-3: a connection loss AFTER the statement went out may have left the row
+  // committed; releasing would let the same key create a second one.
+  test('the create rule keeps the claim on an AMBIGUOUS write (a connection-loss code): the same key is 409 in_flight, then unknown — never a second create', async () => {
+    const { releaseUnlessAmbiguous, isAmbiguousWriteError } = idem;
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const pool = makePool();
+      for (const code of ['PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'PROTOCOL_SEQUENCE_TIMEOUT']) {
+        const key = `create-lost-${code}`;
+        const lost = jest.fn().mockRejectedValue(Object.assign(new Error('Connection lost: The server closed the connection.'), { code }));
+        await expect(withIdempotency(pool, { userId: USER, scope: 'hooks.create', key }, lost)).rejects.toThrow('Connection lost');
+        const row = pool.rows.find((r) => r.idem_key === key);
+        expect([code, row && row.status]).toEqual([code, 'in_flight']);           // claim KEPT
+        const again = jest.fn().mockResolvedValue({ id: 2 });
+        await expect(withIdempotency(pool, { userId: USER, scope: 'hooks.create', key }, again))
+          .rejects.toMatchObject({ status: 409, idempotency: { outcome: 'in_flight' } });
+        expect(again).not.toHaveBeenCalled();                                        // never a second create
+      }
+      pool.backdate(IN_FLIGHT_STALE_SECONDS + 5);
+      await expect(withIdempotency(pool, { userId: USER, scope: 'hooks.create', key: 'create-lost-EPIPE' }, jest.fn()))
+        .rejects.toMatchObject({ idempotency: { outcome: 'unknown' } });
+      // the codeless closed-state error was never sent: it RELEASES like any other failure
+      const closed = Object.assign(new Error("Can't add new command when connection is in closed state"), { fatal: true });
+      await expect(withIdempotency(pool, { userId: USER, scope: 'hooks.create', key: 'create-closed-state' }, jest.fn().mockRejectedValue(closed))).rejects.toBe(closed);
+      expect(pool.rows.some((r) => r.idem_key === 'create-closed-state')).toBe(false);
+      // the rule itself
+      expect(releaseUnlessAmbiguous(Object.assign(new Error('x'), { code: 'ECONNRESET' }))).toBe(false);
+      expect(releaseUnlessAmbiguous(Object.assign(new Error('x'), { status: 503 }))).toBe(true);
+      expect(releaseUnlessAmbiguous(new Error('x'))).toBe(true);
+      expect(releaseUnlessAmbiguous(null)).toBe(true);
+      expect(isAmbiguousWriteError(closed)).toBe(false);
+    } finally { spy.mockRestore(); }
   });
 
   test('a settle that fails does not fail the committed operation', async () => {

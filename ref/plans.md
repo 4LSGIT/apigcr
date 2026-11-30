@@ -2798,27 +2798,31 @@ with the other two tabs".
   S6d-2: the seven CREATE routes' Idempotency-Key suites ((3) above), the
   `yc_report` boundary twin ((2)), `cacheSystemPrefix` ((5)), the opt-out
   acknowledgement decision ((4)).
-- **Idempotent CREATES double on a lost commit acknowledgement** (found by
-  S6d-2's suite, 2026-11-30; review r1 MUST-FIX on the docs). `withIdempotency`
-  releases a create's claim on ANY throw — the library assumes the transaction
-  rolled back. A COMMIT that succeeded but whose ack was lost (the connection
-  closed mid-ack) is the case that assumption misses: the hook / job / workflow
-  / rule exists, the route answered 500, the claim is gone, and a Casey card's
-  retry with the same `casey:<card>:<step>` key creates a SECOND one — the
-  double-apply the key exists to stop. Remedy to decide: creates whose write may
-  have committed — a route transaction, an autocommit INSERT on the pool
-  (`scheduled_jobs`), a service's own transaction (the hook, report and rule
-  creates) alike — pass a `releaseOnError` that keeps the claim on
-  commit-phase / transient errors (`PROTOCOL_CONNECTION_LOST`, `ECONNRESET`, a
-  closed state) the way `workflows.start` already keeps it after its INSERT —
-  the same key then reads 409 `in_flight` → `unknown` ("check the record, do
-  not retry") instead of writing twice. A pre-existing wrinkle beside it:
-  `startup/db.js`'s `pool.query` re-runs a pool statement once on
-  `PROTOCOL_CONNECTION_LOST`, so a lost ack on the `scheduled_jobs` INSERT can
-  double the job inside ONE request, key or no key (review r2). Small slice; Fred's call (asked at S6d-2's close).
   The phone / email services keep their `consentEvidence` option (the service
   test pins it; a future caller may want it) and a stray `casey_draft_id` on a
   contact write is now an unknown field (400), not a silently dropped marker.
+- **Idempotent CREATES double on a lost commit acknowledgement — DONE at Casey
+  v2 S6d-3 (2026-11-30; found by S6d-2's suite, Fred's "ok")**, both halves:
+  (1) `lib/requestIdempotency.js`'s DEFAULT release rule is now
+  `releaseUnlessAmbiguous` — a create's claim is KEPT when the failure is a
+  connection-loss code (`PROTOCOL_CONNECTION_LOST`, `ECONNRESET`, `EPIPE`,
+  `ETIMEDOUT`, `PROTOCOL_SEQUENCE_TIMEOUT`: `lib/dbTransientRetry.js`
+  `isAmbiguousWriteError`), so a Casey card's same-key retry reads 409
+  `in_flight` → `unknown` instead of creating twice; every other failure (a
+  4xx refusal, a 503 the service raised, a duplicate key, the never-sent
+  closed-state error, a connect-phase timeout) still releases. Every wired
+  create got it at once (fifteen scopes, `mail.schedule` included), the sends
+  keep their stricter rule. (2) `startup/db.js`'s
+  pool no longer re-runs a WRITE after a coded dead-socket error — only a read,
+  or a statement that was never sent: a closed connection, a connect-phase
+  timeout (`retryDecision`) — the availability cost (such a write now answers
+  500 where it healed itself) is the decision, fail-closed — so a
+  `scheduled_jobs` INSERT whose ack was lost no longer doubles inside one
+  request either. Pinned: `tests/dbTransientRetry.test.js` (the module, for
+  real, plus a source pin on the pool wrapper), `tests/dbPoolRetry.behaviour.test.js`
+  (the wrapper over a fake mysql2), `tests/requestIdempotency.test.js`,
+  `tests/createRoutes.idempotency.test.js` (the lost-ack case on every row now
+  asserts the kept claim and the 409).
 - **Casey v2 S5b — the MCP staff identity** (2026-11-23): S5a serves session
   keys only. The design's §4.9 server for STAFF (api_get / api_write with the
   client's approval, flag_for_review, sql_read on the report pool) waits for a

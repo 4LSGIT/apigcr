@@ -28,6 +28,20 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **A create's idempotency claim survives a lost commit acknowledgement
+  (Casey v2 S6d-3, 11-30; lib/requestIdempotency.js's header is the
+  authority):** `withIdempotency`'s default release rule is
+  `releaseUnlessAmbiguous` — a throwing create releases UNLESS the error is a
+  connection-loss code on an OPEN connection (`lib/dbTransientRetry.js`
+  `isAmbiguousWriteError`: PROTOCOL_CONNECTION_LOST / ECONNRESET / EPIPE /
+  ETIMEDOUT / PROTOCOL_SEQUENCE_TIMEOUT — never a statement that was never
+  sent: a closed connection, a connect-phase failure), when the row may exist
+  and the claim is KEPT: the same key reads 409 `in_flight` → `unknown`, a new
+  key creates. And `startup/db.js`'s pool re-runs a dead-socket statement once
+  ONLY when it was never sent or the statement is a read (`retryDecision`) — a
+  write that may have been applied is handed back. Found
+  by `tests/createRoutes.idempotency.test.js` at S6d-2 (a Casey card's retry
+  could double a hook / job / workflow / rule).
 - **`transform` internal function (AUTO_UI T1, 11-30):** `lib/internal_functions/
   variables.js` — runs `services/hookMapper.js` `executeMapper(rules, input)`
   (the engine behind hook / ingest-rule mapper transforms) inside a workflow
@@ -61,8 +75,9 @@ body. Governing migrations in `ref/migrations/`.*
   the authority):** one vocabulary per sub-page — a primary kind (workflow,
   sequence, job, hook, rule) and the secondary kinds (execution, enrollment) —
   drives a URL rest (`parseRecordRest`: `<sub>` | `<sub>~<id>` |
-  `<sub>~<id>~<kind>`, closed, fails closed), the assistant bridge (narrowed to
-  its destinations) and the panes' reports (`ycSubRecordChanged(frame, id,
+  `<sub>~<id>~<kind>`, closed, fails closed) and the panes' reports (the
+  assistant bridge that also parsed it went with Casey v1's shell navigation at
+  Casey v2 S6d-1, the same day) (`ycSubRecordChanged(frame, id,
   record)` → `<id>` / `<id>~<kind>`; an unknown kind reports NONE). Pane side:
   `public/automation/recordLink.js` — `report(id, record)` and a **Copy link**
   button that copies the ADDRESS BAR minus `files` (the shell owns the grammar

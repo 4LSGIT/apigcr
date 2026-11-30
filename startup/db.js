@@ -40,8 +40,12 @@ const mysql = require("mysql2");
 // wake-up after a long quiet stretch every free socket is already dead no
 // matter what the client config says; the transient-retry wrapper below is the
 // guard for that path (dead sockets self-evict on their 'close' events as soon
-// as the event loop resumes). The sweeper eliminates the race during active
-// traffic — which is where the observed failure occurred.
+// as the event loop resumes) — for READS and for statements the closed socket
+// never sent. A WRITE that meets a coded socket error is handed back as a 500
+// since S6d-3 (2026-11-30): it may have been applied, and a re-run would apply
+// it twice. That availability cost is the decision (the idempotency claim then
+// fails closed, lib/requestIdempotency.js). The sweeper eliminates the race
+// during active traffic — which is where the observed failure occurred.
 const CONNECTION_LIMIT = 10;
 const MAX_IDLE         = 8;       // MUST be < CONNECTION_LIMIT — arms the sweeper
 const IDLE_TIMEOUT_MS  = 30_000;  // MUST be well under server wait_timeout (sized for 60s; see above)
@@ -97,59 +101,41 @@ pool.on("error", err => {
 });
 
 // --- transient-retry wrapper ---
-// Exactly one retry for the narrow "dead socket handed out by pool" race.
-// Not a general retry loop — we don't want to mask real bugs.
-const TRANSIENT = new Set([
-  "EPIPE", "ECONNRESET", "ETIMEDOUT",
-  "PROTOCOL_CONNECTION_LOST", "PROTOCOL_SEQUENCE_TIMEOUT",
-]);
-
-/**
- * The set above is keyed on err.code — and ONE of mysql2's dead-socket errors
- * does not have one.
- *
- * When the pool hands out a connection whose socket the server already tore
- * down, mysql2 routes the query into Connection._addCommandClosedState
- * (lib/base/connection.js), which throws a BARE Error:
- *
- *     const err = new Error("Can't add new command when connection is in closed state");
- *     err.fatal = true;                      // ← and NO err.code
- *
- * so `TRANSIENT.has(err.code)` is `TRANSIENT.has(undefined)` — false — and the
- * retry above silently does not apply. Observed 2026-08-26 killing a
- * documents_sync job after 132s: the first workload in this app that leaves
- * the pool idle across long external API calls, which is exactly the shape
- * that walked into the 60s wait_timeout of the server it ran against then.
- *
- * RETRYING THIS IS UNAMBIGUOUSLY SAFE — safer than the codeless-socket cases
- * already in the set. _addCommandClosedState fires when the connection is
- * ALREADY closed, so the command was never written to a socket and the server
- * never saw it. There is no "did it half-apply?" question. (ECONNRESET, by
- * contrast, can strike after a write, and we already retry that.)
- *
- * Matched on `fatal === true` AND the message, not the message alone, so an
- * application error that happens to contain the phrase cannot smuggle itself
- * into the retry path.
- */
-function isTransient(err) {
-  if (!err) return false;
-  if (TRANSIENT.has(err.code)) return true;
-  return err.fatal === true && /closed state/.test(String(err.message || ""));
-}
+// Exactly one retry for the narrow "dead socket handed out by pool" race, and
+// ONLY when re-running cannot double a write: the predicate and the decision
+// live in lib/dbTransientRetry.js (unit-tested there — this module opens a
+// real pool at load, so nothing in it is). A statement rejected because the
+// connection was ALREADY closed never reached the server and is always
+// re-run; a coded socket error (EPIPE / ECONNRESET / ETIMEDOUT /
+// PROTOCOL_CONNECTION_LOST / PROTOCOL_SEQUENCE_TIMEOUT) can follow a write the
+// server applied, so after one of those only a READ is re-run — a write is
+// handed back to the caller as the error (Casey v2 S6d-3, 2026-11-30: an
+// INSERT whose acknowledgement was lost used to run twice here, and the
+// idempotency claim guarding it was released on the same error). Not a
+// general retry loop — we don't want to mask real bugs.
+const { retryDecision } = require("../lib/dbTransientRetry");
 
 const promisePool = pool.promise();
 const rawQuery   = promisePool.query.bind(promisePool);
 const rawExecute = promisePool.execute.bind(promisePool);
 
+function retryOnce(raw, args, err) {
+  const d = retryDecision(err, args[0]);
+  if (d.retry) {
+    console.warn(`[db] transient ${err.code || "closed-state"} (${d.reason}) — retrying once`);
+    return raw(...args);
+  }
+  if (d.reason === "ambiguous-write") {
+    console.warn(`[db] transient ${err.code} on a write — NOT retried (the statement may have been applied); the caller decides`);
+  }
+  throw err;
+}
+
 promisePool.query = async function (...args) {
   try {
     return await rawQuery(...args);
   } catch (err) {
-    if (isTransient(err)) {
-      console.warn(`[db] transient ${err.code || "closed-state"} — retrying once`);
-      return await rawQuery(...args);
-    }
-    throw err;
+    return retryOnce(rawQuery, args, err);
   }
 };
 
@@ -157,11 +143,7 @@ promisePool.execute = async function (...args) {
   try {
     return await rawExecute(...args);
   } catch (err) {
-    if (isTransient(err)) {
-      console.warn(`[db] transient ${err.code || "closed-state"} — retrying once`);
-      return await rawExecute(...args);
-    }
-    throw err;
+    return retryOnce(rawExecute, args, err);
   }
 };
 

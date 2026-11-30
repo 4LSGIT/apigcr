@@ -88,6 +88,12 @@ const EXEMPT = {
     'queue means "this attempt succeeds" by design. Every test asserts the ' +
     'attempt count (calls), so a drifted queue fails it either way. The span ' +
     'runs on a connection stub that answers every query with no rows.',
+  'withTransaction.retryGate.test.js':
+    'script.begin.shift() / script.commit.shift() are FAILURE-INJECTION queues ' +
+    'for a fake connection\'s beginTransaction / commit — the error that call ' +
+    'throws, not DB rows: an empty queue means "this call succeeds" by design ' +
+    '(S6d-3). Every test asserts how many times fn ran and which error ' +
+    'surfaced, so a drifted queue fails it either way; the fake runs no query.',
 };
 
 /** `.shift()` called on something that looks like a script array. */

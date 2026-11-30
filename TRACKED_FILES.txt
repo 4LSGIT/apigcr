@@ -49,6 +49,7 @@ lib/ctaLinks.js
 lib/customCodeHarden.js
 lib/customCodeRunner.js
 lib/dbTarget.js
+lib/dbTransientRetry.js
 lib/deepLinks.js
 lib/domainEventDrain.js
 lib/domainEvents.js
@@ -1512,6 +1513,7 @@ tests/customView.rowExpand.test.js
 tests/darkButtonStates.test.js
 tests/dbConsoleSplitSql.test.js
 tests/dbPoolIdleRecycling.test.js
+tests/dbPoolRetry.behaviour.test.js
 tests/dbReportPool.test.js
 tests/dbTarget.test.js
 tests/dbTransientRetry.test.js
@@ -2101,6 +2103,7 @@ tests/videoService.mysql.test.js
 tests/videoTracker.test.js
 tests/videoViews.route.test.js
 tests/vocabWriteGates.test.js
+tests/withTransaction.retryGate.test.js
 tests/workflowCancel.test.js
 tests/workflowEngine.cancelAndLoopGuard.test.js
 tests/workflows.codeStepGate.test.js
