@@ -106,8 +106,13 @@ const FN_NAMES = [
   '_wfWireGeom', '_wfWirePath', '_wfCardAnchorY', '_wfAssignLanes',
   'wfDrawWires', 'wfToggleEndWires', 'wfHotWire', 'wfWatchWires',
   'renderWfCanvas', 'wfStepCardHTML',
+  'wfStepHeadline',   // U1: the card headline / chip names
 ];
-const SOURCES = FN_NAMES.map(n => extractFn(SCRIPT, n)).join('\n\n');
+// U1: the card reads the badge wording table; lifted with the functions (the
+// skin's other two tables are the editor's and are not needed here).
+const BADGES_SRC = (SCRIPT.match(/const WF_STRATEGY_BADGES = Object\.freeze\(\{[\s\S]*?\}\);/) || [''])[0];
+if (!BADGES_SRC) throw new Error('WF_STRATEGY_BADGES not found in workflows.html');
+const SOURCES = [BADGES_SRC].concat(FN_NAMES.map(n => extractFn(SCRIPT, n))).join('\n\n');
 
 function mkStep(n, fnName, params, extra) {
   return Object.assign({
@@ -298,8 +303,11 @@ describe('renderWfCanvas', () => {
     const h = makeHarness(steps());
     h.call('renderWfCanvas');
     const card = h.document.querySelectorAll('.step-card')[1];
-    const chips = [...card.querySelectorAll('.step-targets .tg-chip')].map(c => c.textContent.trim());
+    // label + number; the chip also names its target since U1 (tested in workflows.plainEnglish)
+    const chipEls = [...card.querySelectorAll('.step-targets .tg-chip')];
+    const chips = chipEls.map(c => `${c.querySelector('.tg-lab').textContent} ${c.querySelector('b').textContent}`);
     expect(chips).toEqual(['if yes 4', 'if no 5']);
+    chipEls.forEach(c => expect(c.querySelector('.tg-name')).not.toBeNull());
   });
 
   test('selecting a step marks the cards it jumps to', () => {
@@ -456,8 +464,9 @@ describe('jump wires', () => {
       h.WF.activeStepId = h.WF.steps[2].id;
       h.call('renderWfCanvas');
       expect(h.document.querySelector('.flow-wires')).toBeNull();
-      expect(h.document.querySelectorAll('.step-card')[2].querySelector('.tg-chip').textContent.trim())
-        .toBe('jump to 3');
+      const selfChip = h.document.querySelectorAll('.step-card')[2].querySelector('.tg-chip');
+      expect(`${selfChip.querySelector('.tg-lab').textContent} ${selfChip.querySelector('b').textContent}`).toBe('jump to 3');
+      expect(selfChip.querySelector('.tg-name').textContent).toBe('set_next');   // its own headline (raw here: the harness has no ycHumanize)
     });
 
     test('redrawing replaces the layer instead of stacking layers', () => {

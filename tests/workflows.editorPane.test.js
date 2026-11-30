@@ -89,7 +89,13 @@ function extractWfLiteral(src) {
 }
 const WF_LITERAL = extractWfLiteral(SCRIPT);
 
+// U1 (plain-English skin): the renderers read the label tables and the step
+// headline helper — lifted with them so the shipped code runs as shipped.
+const U1_TABLES = ['WF_STEP_TYPE_LABELS', 'WF_STRATEGY_LABELS', 'WF_STRATEGY_BADGES']
+  .map((n) => (SCRIPT.match(new RegExp(`const ${n} = Object\\.freeze\\(\\{[\\s\\S]*?\\}\\);`)) || [''])[0])
+  .map((src, i) => { if (!src) throw new Error('U1 table missing: ' + i); return src; }).join('\n');
 const SOURCES = [
+  U1_TABLES, extractFn(SCRIPT, 'trimUrl'), extractFn(SCRIPT, 'wfStepHeadline'),
   extractFn(SCRIPT, 'esc'),
   extractFn(SCRIPT, 'parseJson'),
   extractFn(SCRIPT, 'wfSelectStep'),
@@ -140,7 +146,7 @@ function makeHarness(opts = {}) {
 
   const ctx = vm.createContext({
     document: d,
-    window,
+    window, URL,
     console,
     WF,
     Swal: { fire: (...a) => { calls.swal.push(a[0]); return Promise.resolve(); } },

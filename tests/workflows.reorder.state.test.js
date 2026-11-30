@@ -53,7 +53,13 @@ function extractFn(src, name) {
 const HTML = fs.readFileSync(HTML_PATH, 'utf8');
 const SCRIPT = HTML.match(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/)[1];
 
+// U1 (plain-English skin): the renderers read the label tables and the step
+// headline helper — lifted with them so the shipped code runs as shipped.
+const U1_TABLES = ['WF_STEP_TYPE_LABELS', 'WF_STRATEGY_LABELS', 'WF_STRATEGY_BADGES']
+  .map((n) => (SCRIPT.match(new RegExp(`const ${n} = Object\\.freeze\\(\\{[\\s\\S]*?\\}\\);`)) || [''])[0])
+  .map((src, i) => { if (!src) throw new Error('U1 table missing: ' + i); return src; }).join('\n');
 const SOURCES = [
+  U1_TABLES, extractFn(SCRIPT, 'trimUrl'), extractFn(SCRIPT, 'wfStepHeadline'),
   extractFn(SCRIPT, 'esc'),
   extractFn(SCRIPT, 'parseJson'),
   extractFn(SCRIPT, 'wfVarRowHTML'),
@@ -88,7 +94,7 @@ function makeHarness(steps) {
 
   const ctx = vm.createContext({
     document: window.document,
-    window,
+    window, URL,
     WF,
     // wfSyncActiveStep calls this when the anchored step is gone.
     wfClearEditor: () => { clearEditorCalls.push(1); },

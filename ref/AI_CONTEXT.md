@@ -77,6 +77,22 @@ body. Governing migrations in `ref/migrations/`.*
   write that may have been applied is handed back. Found
   by `tests/createRoutes.idempotency.test.js` at S6d-2 (a Casey card's retry
   could double a hook / job / workflow / rule).
+- **Plain-English skin on the workflow step editor (AUTO_UI U1, 11-30):**
+  WORDS ONLY — every stored value, option value, element id and the gather are
+  unchanged. `public/automation/fnPicker.js` `ycHumanize(name)` (shared; the
+  firm's acronyms upper-cased: SMS, MMS, ID, URL, PDF, AI, DB, CTA, …) and in
+  workflows.html the tables `WF_STEP_TYPE_LABELS` ("Call a URL (webhook)",
+  "Built-in action", "Code (JavaScript)"), `WF_STRATEGY_LABELS` (the "If this
+  step fails" select: ignore / stop / retry-then-continue / retry-then-stop) and
+  `WF_STRATEGY_BADGES` (the card badge; the raw strategy in its title);
+  `wfStepHeadline(step)` = the label, else the action in words — the card
+  headline (raw function name on the sub line), the tester's "Testing:" line
+  and the `names` map `renderWfCanvas` hands the "goes to" chips so a chip
+  reads "then 4 Send email", never a bare number. Param labels are the
+  humanized name + `<code class="pname">` with the raw name. sequences.html
+  still speaks the registry's dialect — `ref/plans.md`. Tests:
+  `tests/workflows.plainEnglish.test.js`; the flowgraph / editorPane /
+  reorder harnesses lift the tables and the helper with the functions.
 - **Mapper rule builder, one module (AUTO_UI T2, 11-30):**
   `public/automation/mapperRules.js` (`ycMapperRules.create({ container,
   transforms, templateHint, textarea?, onChange? })`, instances addressed by

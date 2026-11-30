@@ -4,12 +4,12 @@
 
 When a step fails — the SMS provider returned a 500, the webhook timed out, the contact lookup found nothing — you have four options for what should happen next:
 
-| Strategy | What it does |
-|---|---|
-| `ignore` *(default)* | Log the failure and continue to the next step. The workflow finishes as `completed_with_errors` instead of `completed`. |
-| `retry_then_ignore` | Try again up to N times with backoff. If still failing, log and continue. |
-| `abort` | Stop the whole workflow / cancel the whole sequence enrollment. |
-| `retry_then_abort` | Retry first; if it's still failing, abort. |
+| Strategy | In the step editor ("If this step fails") | What it does |
+|---|---|---|
+| `ignore` *(default)* | Ignore the error and continue | Log the failure and continue to the next step. The workflow finishes as `completed_with_errors` instead of `completed`. |
+| `retry_then_ignore` | Retry, then continue | Try again up to N times with backoff. If still failing, log and continue. |
+| `abort` | Stop the workflow | Stop the whole workflow / cancel the whole sequence enrollment. |
+| `retry_then_abort` | Retry, then stop | Retry first; if it's still failing, abort. |
 
 Pick by asking: "if this step fails, does the rest still make sense?"
 - "Send the welcome SMS" — not critical, the next step (tag the contact) still makes sense → `ignore` or `retry_then_ignore`

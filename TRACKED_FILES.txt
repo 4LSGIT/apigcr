@@ -2117,6 +2117,7 @@ tests/workflows.editorPane.test.js
 tests/workflows.ensureDraft.test.js
 tests/workflows.expectedBase.test.js
 tests/workflows.flowgraph.test.js
+tests/workflows.plainEnglish.test.js
 tests/workflows.reorder.state.test.js
 tests/workflowsStart.idempotency.test.js
 tests/wsurlS0Injection.test.js

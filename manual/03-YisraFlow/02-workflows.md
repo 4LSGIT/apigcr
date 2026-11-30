@@ -14,7 +14,7 @@ You'd reach for a workflow when:
 
 You wouldn't reach for one when a simple sequence (drip with auto-cancel) or a one-time scheduled job would do.
 
-**In `automationManager.html` → Workflows tab**, you'll see the list of workflow templates on the left. Click one to see its steps. Each step is a row with a type (`webhook`, `internal_function`, `custom_code`), a config, and an error policy. Edit, save, test from the Test tab against sample input.
+**In `automationManager.html` → Workflows tab**, you'll see the list of workflow templates on the left. Click one to see its steps. Each step is a card with a type — **Call a URL (webhook)**, **Built-in action** or **Code (JavaScript)**, stored as `webhook`, `internal_function`, `custom_code` — a config, and an error policy ("If this step fails": ignore and continue, stop the workflow, retry then continue, retry then stop — stored as `ignore`, `abort`, `retry_then_ignore`, `retry_then_abort`). A card's headline is its label or its action in words ("Send email"), with the function's registry name beneath; a "goes to" chip names the step it jumps to. Field labels read as words with the registry name as a small code hint — that hint is the name the docs, `{{placeholders}}` and the JSON view use. Edit, save, test from the Test tab against sample input.
 
 A **workflow execution** is one specific *run* of a workflow. The template is the recipe; the execution is the meal you cooked. Each execution has its own variable store, its own step history, and its own status (`active`, `delayed`, `completed`, `failed`, etc.).
 

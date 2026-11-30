@@ -2680,14 +2680,19 @@ with the other two tabs".
   did not lift — different markup, dirty-tracking and action-param plumbing).
   Lift onto `ycMapperRules` when either pane is next touched; the `default`
   gap applies there too.
-- **A plain-English skin on the step editor** (before any second builder —
-  there is no non-technical author to build it for yet): step types as
-  "Call a URL / Built-in action / Code", param LABELS from `__meta`
-  descriptions (the raw param name as a code hint), humanized error
-  strategies, branch chips reading "step 4 — Send email" not "4", a
-  template gallery behind New Workflow (Duplicate exists). Casey is the
-  non-technical interface proper (an "add this step" card) — ASK_CASEY_2's
-  lane; message that session before any Casey work.
+- **The plain-English skin, the rest of it.** U1 (2026-11-30) did the
+  workflow step editor: step types, the "If this step fails" labels, card
+  headlines in words, param labels with the raw name as a hint, chips naming
+  their target. Still to do: sequences.html's step editor (the same tables and
+  `ycHumanize` — its `seqRenderParamField` / card renderer are the mirror of
+  workflows'); the function PICKER's option text (shared `fnPicker.js` — seven
+  pages; the options read the raw registry names today, "send_email");
+  humanizing the Explain view's function names; the inbound "jumped to from"
+  chips (number + edge label today — the outbound chips name their target);
+  a template gallery behind New Workflow (Duplicate exists). Set aside: labels
+  from `__meta` descriptions — they are sentences, not labels; the words are
+  derived from the name. Casey remains the non-technical interface
+  proper (an "add this step" card) — ASK_CASEY_2's lane.
 
 ## From the Casey v2 arc — S0 review (2026-11-22)
 

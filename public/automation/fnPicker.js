@@ -80,3 +80,26 @@ window.buildFnOptions = function buildFnOptions(fnList, metaMap, currentFn, opts
     `</optgroup>`
   ).join('');
 };
+
+// ─────────────────────────────────────────────────────────────
+// ycHumanize — a registry name as words (AUTO_UI U1, 2026-11-30).
+// `send_email` → "Send email", `query_db` → "Query DB", `contact_id` →
+// "Contact ID". Display only: every value a page stores or compares stays
+// the raw name. Shared here so the step editors (workflows.html first;
+// sequences.html next, plans.md) say the same words. The acronym list is the
+// firm's vocabulary — a token in it is upper-cased wherever it appears.
+// ─────────────────────────────────────────────────────────────
+(function () {
+  const ACRONYMS = new Set(['sms', 'mms', 'id', 'url', 'pdf', 'ai', 'db', 'cta', 'html', 'json', 'api', 'gcal', 'ssn', 'ein', 'otp', 'jwt', 'csv', 'ip', 'uid', 'dbkq', 'nef', 'ch7', 'ch13']);
+  window.ycHumanize = function ycHumanize(name) {
+    if (name == null) return '';
+    const words = String(name).trim().split(/[_\s]+/).filter(Boolean);
+    if (!words.length) return '';
+    return words.map((w, i) => {
+      const lower = w.toLowerCase();
+      if (ACRONYMS.has(lower)) return lower.toUpperCase();
+      if (lower.endsWith('s') && ACRONYMS.has(lower.slice(0, -1))) return lower.slice(0, -1).toUpperCase() + 's';   // ids → IDs, urls → URLs
+      return i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+    }).join(' ');
+  };
+})();

@@ -280,6 +280,10 @@
       max-width: 100%; white-space: nowrap;
     }
     .tg-chip .tg-lab { color: var(--text-muted); }
+    /* U1: the target step's name on a chip — one line, clipped, never widens the card */
+    .tg-chip .tg-name { opacity: .75; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+    /* U1: the raw param name beside its plain-English label */
+    .field label code.pname { font-size: 10px; font-weight: 400; color: var(--text-muted); margin-left: 6px; text-transform: none; letter-spacing: normal; }   /* .field label upper-cases — the raw name is case-sensitive ({{placeholders}}, the JSON view) */
     .tg-chip b { font-weight: 700; }
     button.tg-chip { cursor: pointer; font-family: inherit; }
     button.tg-chip:hover { border-color: var(--cat-purple); }
@@ -1734,14 +1738,17 @@ function wfEdgesFallThrough(edges, step) {
 // was deleted out from under the config reads as broken instead of valid.
 // `hot` — only the SELECTED card's chips drive the wire layer on hover;
 // other cards' chips name the same step numbers but not the drawn wires.
-function _wfEdgeChip(e, known, hot) {
+function _wfEdgeChip(e, known, hot, names) {
   const lab   = `<span class="tg-lab">${esc(e.label)}</span>`;
+  // the target step's headline beside its number (U1) — a number alone says
+  // nothing to a reader who did not author the branch
+  const name  = (names && names.get && names.get(e.step)) ? ` <span class="tg-name">${esc(names.get(e.step))}</span>` : '';
   const title = t => ` title="${esc(t)}"`;
   const hint  = e.hint ? ` — ${e.hint}` : '';
   switch (e.kind) {
     case 'step':
       return known.has(e.step)
-        ? `<button type="button" class="tg-chip tg-step" data-goto="${e.step}"${title(`Go to step ${e.step}${hint}`)} onclick="event.stopPropagation();wfGotoStepNum(${e.step})"${hot ? ` onmouseenter="wfHotWire('out:${e.step}')" onmouseleave="wfHotWire(null)"` : ''}>${lab} <b>${e.step}</b></button>`
+        ? `<button type="button" class="tg-chip tg-step" data-goto="${e.step}"${title(`Go to step ${e.step}${hint}`)} onclick="event.stopPropagation();wfGotoStepNum(${e.step})"${hot ? ` onmouseenter="wfHotWire('out:${e.step}')" onmouseleave="wfHotWire(null)"` : ''}>${lab} <b>${e.step}</b>${name}</button>`
         : `<span class="tg-chip tg-bad"${title(`Step ${e.step} no longer exists${hint}`)}>${lab} <b>${e.step}</b> <i class="fa-solid fa-triangle-exclamation"></i></span>`;
     case 'end':
       return `<span class="tg-chip tg-end"${title(`Ends the workflow normally${hint}`)}${hot ? ` onmouseenter="wfHotWire('end')" onmouseleave="wfHotWire(null)"` : ''}>${lab} <b>end</b></span>`;
@@ -1960,6 +1967,7 @@ function renderWfCanvas() {
   // target highlight.
   const edgesByIdx = WF.steps.map(wfStepEdges);
   const known      = new Set(WF.steps.map(s => Number(s.step_number)));
+  const names      = new Map(WF.steps.map(s => [Number(s.step_number), wfStepHeadline(s)]));   // U1: chips name their target
   const active     = WF.activeStepIdx;
 
   // Selection context: which steps the active step jumps to (and under what
@@ -1990,7 +1998,7 @@ function renderWfCanvas() {
         ? `<div class="step-connector" title="Step ${prev.step_number} continues to step ${step.step_number}"><i class="fa-solid fa-arrow-down"></i></div>`
         : `<div class="step-connector is-cut" title="Step ${prev.step_number} always jumps — it never continues to step ${step.step_number}"><span class="cut-rule"></span></div>`);
     }
-    items.push(wfStepCardHTML(step, idx, edgesByIdx[idx], { known, targets, inbound }));
+    items.push(wfStepCardHTML(step, idx, edgesByIdx[idx], { known, targets, inbound, names }));
   });
   const last = WF.steps[WF.steps.length - 1];
   items.push(`<div class="step-connector${wfEdgesFallThrough(edgesByIdx[edgesByIdx.length - 1], last) ? '' : ' is-cut'}"><i class="fa-solid fa-arrow-down" style="opacity:0.25"></i></div>`);
@@ -2001,20 +2009,54 @@ function renderWfCanvas() {
   wfWatchWires();
 }
 
+// ── Plain-English skin (AUTO_UI U1, 2026-11-30) ─────────────────────────────
+// Words only. Every stored value — step.type, config.function_name, the
+// error_policy strategy, param names, option values — is unchanged; these
+// tables and ycHumanize (/automation/fnPicker.js) decide what a person reads.
+const WF_STEP_TYPE_LABELS = Object.freeze({
+  webhook: 'Call a URL (webhook)',
+  internal_function: 'Built-in action',
+  custom_code: 'Code (JavaScript)',
+});
+const WF_STRATEGY_LABELS = Object.freeze({
+  ignore: 'Ignore the error and continue',
+  abort: 'Stop the workflow',
+  retry_then_ignore: 'Retry, then continue',
+  retry_then_abort: 'Retry, then stop',
+});
+// the card badge — short, since the card is narrow
+const WF_STRATEGY_BADGES = Object.freeze({
+  abort: 'stops on error',
+  retry_then_ignore: 'retries, then continues',
+  retry_then_abort: 'retries, then stops',
+});
+
+// The one-line name of a step: its label, else its action in words.
+function wfStepHeadline(step) {
+  const cfg = (step && step.config) || {};
+  if (step && step.label) return step.label;
+  if (step.type === 'internal_function') return (window.ycHumanize ? ycHumanize(cfg.function_name) : cfg.function_name) || 'Built-in action';
+  if (step.type === 'webhook') return cfg.url ? trimUrl(cfg.url) : 'Call a URL';
+  if (step.type === 'custom_code') return cfg.code_mode === 'safe' ? 'Code (safe)' : 'Code';
+  return step.type || '';
+}
+
 function wfStepCardHTML(step, idx, edges, ctx) {
   const cfg = step.config || {};
   const isActive = WF.activeStepIdx === idx;
   const typeIcons = { webhook: 'fa-globe', internal_function: 'fa-bolt', custom_code: 'fa-code' };
-  let main = step.type, sub = '';
-  if (step.type === 'internal_function') { main = cfg.function_name || 'function'; sub = cfg.params?.to || cfg.params?.url || ''; }
-  else if (step.type === 'webhook')      { main = cfg.url ? trimUrl(cfg.url) : 'Webhook'; sub = cfg.method || 'GET'; }
-  else if (step.type === 'custom_code')  { main = cfg.code_mode === 'safe' ? 'Custom Code (safe)' : 'Custom Code'; sub = (cfg.code || '').slice(0, 40); }
+  // The headline is the action in words (wfStepHeadline); the sub line keeps
+  // the technical detail — the raw function name, the method, the code's start.
+  let main = wfStepHeadline({ ...step, label: null }), sub = '';
+  if (step.type === 'internal_function') { sub = [cfg.function_name, cfg.params?.to || cfg.params?.url || ''].filter(Boolean).join(' · '); }
+  else if (step.type === 'webhook')      { sub = cfg.method || 'GET'; }
+  else if (step.type === 'custom_code')  { sub = (cfg.code || '').slice(0, 40); }
   // Label/note slice — an authored label wins the headline; the derived
   // heuristic drops to the sub line so the technical detail stays visible.
   if (step.label) { sub = main + (sub ? ` · ${sub}` : ''); main = step.label; }
   const ep = step.error_policy || {};
   const badges = [];
-  if (ep.strategy && ep.strategy !== 'ignore') badges.push(`<span class="badge ${ep.strategy.includes('abort') ? 'badge-abort' : 'badge-retry'}">${ep.strategy}</span>`);
+  if (ep.strategy && ep.strategy !== 'ignore') badges.push(`<span class="badge ${ep.strategy.includes('abort') ? 'badge-abort' : 'badge-retry'}" title="${esc(ep.strategy)}">${esc(WF_STRATEGY_BADGES[ep.strategy] || ep.strategy)}</span>`);
   if (['set_next', 'evaluate_condition'].includes(cfg.function_name)) badges.push(`<span class="badge badge-branch"><i class="fa-solid fa-code-branch"></i> branch</span>`);
   if (['wait_for', 'schedule_resume', 'wait_until_time'].includes(cfg.function_name)) badges.push(`<span class="badge badge-delay"><i class="fa-regular fa-clock"></i> delay</span>`);
   // Inbound marker: this card is one of the SELECTED step's jump targets.
@@ -2026,7 +2068,7 @@ function wfStepCardHTML(step, idx, edges, ctx) {
   // is exactly the flow the flat list hides. The inbound row is selection-only.
   const flowRows = [];
   if (edges.length) {
-    flowRows.push(`<div class="step-targets"><span class="tg-lead">goes to</span>${edges.map(e => _wfEdgeChip(e, ctx.known, isActive)).join('')}</div>`);
+    flowRows.push(`<div class="step-targets"><span class="tg-lead">goes to</span>${edges.map(e => _wfEdgeChip(e, ctx.known, isActive, ctx.names)).join('')}</div>`);
   }
   if (isActive && ctx.inbound.length) {
     flowRows.push(`<div class="step-targets"><span class="tg-lead">jumped to from</span>${ctx.inbound.map(s =>
@@ -2179,16 +2221,16 @@ function wfRenderEditor(step) {
     <div class="field">
       <label>Step Type</label>
       <select id="e-type" onchange="wfOnTypeChange()">
-        <option value="webhook"           ${step.type === 'webhook'           ? 'selected' : ''}>Webhook</option>
-        <option value="internal_function" ${step.type === 'internal_function' ? 'selected' : ''}>Internal Function</option>
-        <option value="custom_code"       ${step.type === 'custom_code'       ? 'selected' : ''}>Custom Code</option>
+        <option value="webhook"           ${step.type === 'webhook'           ? 'selected' : ''}>${WF_STEP_TYPE_LABELS.webhook}</option>
+        <option value="internal_function" ${step.type === 'internal_function' ? 'selected' : ''}>${WF_STEP_TYPE_LABELS.internal_function}</option>
+        <option value="custom_code"       ${step.type === 'custom_code'       ? 'selected' : ''}>${WF_STEP_TYPE_LABELS.custom_code}</option>
       </select>
     </div>
     <div id="e-config-area">${wfRenderConfigFields(step.type, cfg)}</div>
     <div class="section-divider">Error Policy</div>
     <div class="field-row">
-      <div class="field"><label>Strategy</label>
-        <select id="e-ep-strategy">${strategies.map(s => `<option value="${s}" ${ep.strategy === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <div class="field"><label>If this step fails</label>
+        <select id="e-ep-strategy">${strategies.map(s => `<option value="${s}" ${ep.strategy === s ? 'selected' : ''}>${WF_STRATEGY_LABELS[s] || s}</option>`).join('')}</select>
       </div>
       <div class="field"><label>Max Retries</label>
         <input id="e-ep-retries" type="number" min="0" max="10" value="${ep.max_retries ?? 0}">
@@ -2434,7 +2476,10 @@ function wfRenderParamField(spec, value, visible) {
   // rather than throwing mid-render.
   const usePw = typeof window.pwHandles === 'function' && window.pwHandles(spec);
   const togHtml = usePw ? window.pwToggleHtml(id, value) : '';
-  const labelHtml = `<label>${esc(spec.name)}${spec.required ? ' <span style="color:var(--danger)">*</span>' : ''}${togHtml}</label>`;
+  // Words first, the raw name as a code hint (U1): the hint is what the docs,
+  // {{placeholders}} and the JSON view call the field.
+  const human = window.ycHumanize ? ycHumanize(spec.name) : spec.name;
+  const labelHtml = `<label>${esc(human)}${spec.required ? ' <span style="color:var(--danger)">*</span>' : ''} <code class="pname">${esc(spec.name)}</code>${togHtml}</label>`;
   // nullTerminates params accept a blank field as an explicit null ("end the
   // workflow") — gather writes the null rather than deleting the key. Say so,
   // or a blank required field reads as an unfinished step. Typing `end` does
@@ -3854,7 +3899,7 @@ function wfRenderTester(step) {
 
   const varRowsHtml = rows.map(r => wfVarRowHTML(r.key, r.value)).join('');
   document.getElementById('wf-editor-body').innerHTML = `
-    <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Testing: <strong style="color:var(--text)">${esc(step.label || cfg.function_name || cfg.url || step.type)}</strong></div>
+    <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Testing: <strong style="color:var(--text)">${esc(wfStepHeadline(step))}</strong></div>
     <div class="section-divider">Variables</div>
     <div id="wf-var-rows">${varRowsHtml}</div>
     <button class="add-var-btn" onclick="wfAddVarRow()"><i class="fa-solid fa-plus"></i> Add variable</button>
