@@ -43,6 +43,14 @@ body. Governing migrations in `ref/migrations/`.*
   query_db-readable. CTA-eligible (court_activity_summary's disposition). Born of three
   real website leads dropped as spam in Oct–Nov 2026 whose re-entry buttons, mailed to one
   inbox, were never clicked. Tests: `tests/leadSummary.test.js`, `tests/leadSummary.mysql.test.js`.
+- **wf 27 spam gate v10 (11-30, definition — `ref/migrations/2026-11-30_wf27_v10_spam_gate.json`):**
+  the model proposes, step 45 decides. Step 1 classes the remote IP server-side
+  (`lead_ip_kind`: relay = Apple iCloud Private Relay blocks, abuse = the fake-client
+  campaign's ranges) and the raw IP no longer reaches the model; step 44 (Sonnet 4.6)
+  returns `category` with its verdict; step 45 sets `spam_final` — yes only for a
+  non-client category or a known abuse range, no only for a clean client inquiry,
+  suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
+  submissions before publish (0/48 real dropped, 41/41 spam dropped).
 - **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
   ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
   PENDING step on a gated send route (the SMS send, the mail hub's send /
