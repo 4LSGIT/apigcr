@@ -86,7 +86,11 @@ recurring job, and is exposed as the `run_error_sweep`
 
 - **Phase A** scans the automation failure tables — watermarked — into
   `system_alerts`.
-- **Phase B** emails **one** grouped digest of undigested rows.
+- **Phase B** emails **one** grouped digest of undigested rows. Each group
+  block carries **Open the run in YisraCase** — the failed execution,
+  delivery, enrollment or job, opened in the Automations pane — when its
+  latest row names one. A critical alert's immediate email carries the same
+  link.
 
 Phase A also runs four **state checks**. These are for things that are broken
 without any row saying "failed". Each opens one alert while the condition

@@ -38,7 +38,8 @@
 jest.mock('../services/emailService', () => ({ sendEmail: jest.fn(async () => ({})) }));
 jest.mock('../lib/firmConfig', () => ({
   publicUrl: jest.fn(() => 'https://4lsg.com'),
-  cfg: jest.fn(() => 'auto@4lsg.com'),
+  // app_url feeds the digest's run links (lib/deepLinks.js, AUTO_UI S1b); every other key is the sender
+  cfg: jest.fn((k) => (k === 'app_url' ? 'https://app.4lsg.com' : 'auto@4lsg.com')),
   // the real key map — lib/settingsRegistry's load-time alsoWrite check reads it
   REGISTRY: jest.requireActual('../lib/firmConfig').REGISTRY,
 }));
@@ -53,13 +54,14 @@ const T2 = new Date('2026-10-09T11:40:00.000Z');
 const GROUP_A = 'route_500:/api/mail/mailboxes';
 const GROUP_B = 'route_500:/api/mail/messages';
 
-function undigestedRow(id, group_key, created_at) {
+function undigestedRow(id, group_key, created_at, extra = {}) {
   return {
     id, source: 'app', kind: 'route_500', group_key, severity: 'error',
     title: `500 on GET ${group_key.slice('route_500:'.length)}`,
     message: '{"status":"error","message":"Mail request failed"}',
-    ref_table: null, ref_id: null, created_at,
+    ref_table: null, ref_id: null, context: null, created_at,
     first_seen: created_at, last_alerted_at: null, occurrence_count: 1,
+    ...extra,
   };
 }
 
@@ -277,6 +279,7 @@ describe('critical immediate email buttons', () => {
     const { subject, html } = emailService.sendEmail.mock.calls[0][1];
     expect(subject).toMatch(/CRITICAL/);
     expect(html).toContain(`https://4lsg.com/c/${m.token}/ack`);
+    expect(html).not.toContain('Open the run in YisraCase');   // an oauth row names no run
     expect(html).toContain(`https://4lsg.com/c/${m.token}/resolve`);
     expect(html).toContain('Acknowledge/Resolve act on this alert');
     // the delivered row is stamped digested, as before
@@ -315,5 +318,92 @@ describe('critical immediate email buttons', () => {
     expect(db.ctaInserts).toHaveLength(0);
     expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
     expect(emailService.sendEmail.mock.calls[0][1].html).not.toContain('/c/');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUTO_UI S1b — each group block links the LATEST row's run in the staff shell
+// (lib/deepLinks.js). The ids come from the row's context (the scanners' JSON,
+// which mysql2 hands back parsed or as a string) or, for the state checks, the
+// row's own ref. A row that names no run gets no line — never a dead link.
+describe('digest blocks link the run (AUTO_UI S1b)', () => {
+  const LINK = 'https://app.4lsg.com/?open=tabMore~moreAutomations~';
+
+  async function digestHtml(rows) {
+    const db = makeDb({ undigested: rows, suRows: [] });
+    await alerting.runErrorSweep(db, {});
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+    return emailService.sendEmail.mock.calls[0][1].html;
+  }
+
+  test('the Phase B query selects the context column the links are read from (the stub db ignores column lists)', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'alerting.js'), 'utf8');
+    expect(src).toMatch(/a\.ref_table, a\.ref_id, a\.context, a\.created_at,\s*\n\s*st\.first_seen/);
+  });
+
+  test('a workflow step failure links its execution — parsed context, and a JSON string alike', async () => {
+    const html = await digestHtml([
+      undigestedRow(1, 'workflow:47', T1, { source: 'workflow', kind: 'step_failed', ref_table: 'workflow_execution_steps', ref_id: 5,
+        context: { workflow_id: 47, execution_id: 11299, step_number: 3 } }),
+      undigestedRow(2, 'workflow:48', T2, { source: 'workflow', kind: 'step_failed', ref_table: 'workflow_execution_steps', ref_id: 6,
+        context: JSON.stringify({ workflow_id: 48, execution_id: 11300 }) }),
+    ]);
+    expect(html).toContain(`href="${LINK}workflows~11299~execution"`);
+    expect(html).toContain(`href="${LINK}workflows~11300~execution"`);
+    expect(html.match(/Open the run in YisraCase/g)).toHaveLength(2);
+  });
+
+  test('the latest row of a group decides the link', async () => {
+    const html = await digestHtml([
+      undigestedRow(1, 'workflow:47', T1, { source: 'workflow', kind: 'step_failed', context: { execution_id: 100 } }),
+      undigestedRow(2, 'workflow:47', T2, { source: 'workflow', kind: 'step_failed', context: { execution_id: 101 } }),
+    ]);
+    expect(html).toContain(`${LINK}workflows~101~execution`);
+    expect(html).not.toContain(`${LINK}workflows~100~execution`);
+  });
+
+  test('every scanner source resolves to its pane: jobs, enrollments, hook deliveries, ingest executions, the stuck checks', async () => {
+    const html = await digestHtml([
+      undigestedRow(1, 'job:3', T1, { source: 'scheduled_job', kind: 'job_failed', ref_table: 'job_results', ref_id: 900, context: { job_id: 3, attempt: 2 } }),
+      undigestedRow(2, 'sequence:20', T1, { source: 'sequence', kind: 'step_failed', ref_table: 'sequence_step_log', ref_id: 77, context: { template_id: 20, enrollment_id: 812 } }),
+      undigestedRow(3, 'hook:22', T1, { source: 'hook', kind: 'delivery_failed', ref_table: 'hook_executions', ref_id: 41384, context: { hook_id: 22 } }),
+      undigestedRow(4, 'email_ingest:rule:15', T1, { source: 'email_ingest', kind: 'action_failed', ref_table: 'email_ingest_executions', ref_id: 7, context: { execution_id: 7 } }),
+      undigestedRow(5, 'phone_ingest:rule:4', T1, { source: 'phone_ingest', kind: 'action_failed', ref_table: 'phone_ingest_executions', ref_id: 4529, context: { execution_id: 4529 } }),
+      undigestedRow(6, 'workflow_stuck:51', T1, { source: 'workflow', kind: 'execution_stuck', ref_table: 'workflow_executions', ref_id: 11301, context: { status: 'processing' } }),
+      undigestedRow(7, 'sequence_stuck:813', T1, { source: 'sequence', kind: 'enrollment_stuck', ref_table: 'sequence_enrollments', ref_id: 813, context: null }),
+    ]);
+    for (const rest of ['scheduledJobs~3', 'sequences~812~enrollment', 'hooks~41384~execution', 'emailIngest~7~execution',
+      'phoneIngest~4529~execution', 'workflows~11301~execution', 'sequences~813~enrollment']) {
+      expect(html).toContain(`href="${LINK}${rest}"`);
+    }
+  });
+
+  test('a row that names no run carries no link line: app/route rows, oauth, a bad id, an unknown source', async () => {
+    const html = await digestHtml([
+      undigestedRow(1, GROUP_A, T1),
+      undigestedRow(2, 'oauth:9', T1, { source: 'oauth', kind: 'refresh_failed', ref_table: 'credentials', ref_id: 9, context: {} }),
+      undigestedRow(3, 'workflow:49', T1, { source: 'workflow', kind: 'step_failed', ref_table: 'workflow_execution_steps', ref_id: 8, context: { execution_id: 'DROP TABLE' } }),
+      undigestedRow(4, 'hook:23', T1, { source: 'hook', kind: 'delivery_failed', ref_table: 'hooks', ref_id: 23, context: {} }),
+      undigestedRow(5, 'campaign:1', T1, { source: 'campaign', kind: 'send_failed', ref_table: 'campaign_results', ref_id: 1, context: { campaign_id: 1 } }),
+    ]);
+    expect(html).not.toContain('Open the run in YisraCase');
+    expect(html).not.toContain('?open=');
+    expect(html).toContain(GROUP_A);   // the blocks themselves are intact
+  });
+});
+
+
+describe('the critical immediate email links the run (AUTO_UI S1b)', () => {
+  test('a runaway-loop page carries the execution link; it is stamped digested, so the digest could never add it', async () => {
+    const db = makeDb({ suRows: [] });
+    await alerting.alert(db, {
+      source: 'workflow', kind: 'runaway_loop', group_key: 'workflow:27', severity: 'critical',
+      title: 'Workflow 27 looped 480 times', message: 'loop guard tripped',
+      ref_table: 'workflow_executions', ref_id: 11302, context: { execution_id: 11302, workflow_id: 27 },
+    });
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
+    const { html } = emailService.sendEmail.mock.calls[0][1];
+    expect(html).toContain('href="https://app.4lsg.com/?open=tabMore~moreAutomations~workflows~11302~execution"');
+    expect(html).toContain('Open the run in YisraCase');
   });
 });

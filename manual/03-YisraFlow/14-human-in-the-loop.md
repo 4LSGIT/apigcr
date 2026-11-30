@@ -98,6 +98,11 @@ Custom `email_subject` / `email_html` / `sms_text` use **square-bracket** tokens
 - `[[options_html]]` — styled button block (email only)
 - `[[options_text]]` — `Label: url` lines (SMS / plain text)
 - `[[expires_at]]` — deadline in firm time
+- `[[execution_url]]` — the paused workflow **run** in YisraCase (the
+  Automations pane, run detail open). Empty for a `contact` recipient whatever
+  the template says — a client has no YisraCase login; resolved for `user` and
+  `raw`. With `recipient_kind` `user`, the default email and the paired task
+  carry this link on their own.
 
 Normal `{{variables}}` still resolve first via the engine pipeline, so both can
 appear in the same template.

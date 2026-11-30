@@ -48,8 +48,18 @@ body. Governing migrations in `ref/migrations/`.*
   `onFocusRecord` take record `rule` to open the rule itself; the bare `{id}`
   an Activity row sends keeps its T4 meaning (that pane's run viewer).
   `…~hooks~41384~execution` is 4 segments — exactly the rest's cap
-  (`ycSubTab` MAX_DEPTH), so no fifth segment can ever join. Not yet: links
-  minted server-side (the failure digest, HITL mails) — `ref/plans.md`.
+  (`ycSubTab` MAX_DEPTH), so no fifth segment can ever join. Server-minted
+  (S1b, 11-30): `lib/deepLinks.js` `automationLink(kind, id)` — a closed
+  table mirroring RECORD_KINDS (pinned against it by `tests/deepLinks.test.js`),
+  base `cfg('app_url')` (the staff shell, never `publicUrl()`), head `tabMore`
+  — the hub ALIAS, which falls back to the panel tab for a reader without the
+  firm's More page where `firm:more` lands on Home; null for a bad id, and
+  the caller omits the line. Readers: the failure digest's group blocks and
+  the critical immediate email ("Open the run in YisraCase", from the row's
+  `context` ids / its ref), and `request_decision` — the `[[execution_url]]`
+  token ('' for a `contact` recipient, whatever the template says), plus a
+  staff-only line in the default email and the paired task (`recipient_kind`
+  'user').
   Tests: `tests/automationRecordLinks.test.js`, the round trip in
   `tests/wsurlS5ca.test.js`, the bridge in `tests/assistantSidebar.test.js`.
 - **Booking embed — `?src=<tag>` attribution + auto-resize (11-25; booking

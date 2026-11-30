@@ -49,6 +49,7 @@ lib/ctaLinks.js
 lib/customCodeHarden.js
 lib/customCodeRunner.js
 lib/dbTarget.js
+lib/deepLinks.js
 lib/domainEventDrain.js
 lib/domainEvents.js
 lib/emailDesignRules.js
@@ -1515,6 +1516,8 @@ tests/dbTransientRetry.test.js
 tests/dbkqV12Polish.test.js
 tests/dbmigrateParity.test.js
 tests/decisionResume.order.test.js
+tests/decisionsExecutionUrl.test.js
+tests/deepLinks.test.js
 tests/docReqUploadComplete.test.js
 tests/docsIntakeLog.test.js
 tests/documentGenerateFn.test.js

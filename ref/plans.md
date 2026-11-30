@@ -2637,22 +2637,10 @@ deadlines: filed ± N days), a third webhook payload normalization / field
 extraction (Calendly, Jotform, RingCentral, Quo, Clio), a third email-HTML /
 task-text composition or a decision flag; the declarative mapper
 (`services/hookMapper.js` + `hookTransforms.js`, 23 transforms) runs 5 hooks
-and 7 email rules, 0 triggers. Landed: the editor-pane state fix (f8e2b0a) and
-S1, run links (above). Fred 2026-11-30: "the Executions tab has nothing to do
+and 7 email rules, 0 triggers. Landed: the editor-pane state fix (f8e2b0a),
+S1, run links (above), and S1b, the server-minted links (`lib/deepLinks.js`). Fred 2026-11-30: "the Executions tab has nothing to do
 with the other two tabs".
 
-- **S1b — server-minted run links.** Nothing mailed names a run yet: the
-  failure digest (`lib/alerting.js` `_scanWorkflows` stores `execution_id` in
-  the row's metadata and renders only title / message / refs), the HITL
-  `request_decision` mails (`lib/internal_functions/decisions.js` mints only
-  public `/d/` links). A `lib/deepLinks.js` helper producing
-  `<app_url>/?open=tabMore~moreAutomations~workflows~<id>~execution` — the
-  `tabMore` ALIAS head, not `firm:more`: the alias falls back to the panel tab
-  when the firm page is not effective for the reader (index.html
-  `WS_HUB_ALIAS`), the firm-page head lands on Home — then an "Open run" line
-  in the digest block for `workflow` rows and the hook / trigger / ingest
-  scans, and `[[execution_url]]` for decision templates. Staff-shell links
-  stay on `app_url` (never `publicUrl()`, firmConfig's own rule).
 - **Run viewers that select the owning record.** Only the workflow run's
   modal selects its workflow (and only while no step editor is open); the hook
   delivery and the enrollment modals open where the pane stands. Selecting
