@@ -65,11 +65,14 @@ function make(actual) {
       if (earlierNotApplied) return { outcome: 'out_of_order', step: shown };
       return { outcome: 'closed', step: shown };
     },
-    async settleStep(db, cardId, userId, stepNo, claimToken, { status, httpStatus, result }) {
+    async settleStep(db, cardId, userId, stepNo, claimToken, { status, httpStatus, result, acknowledgedOptout = false }) {
       if (!['applied', 'failed'].includes(status)) throw new Error('settle status must be applied or failed');
       const c = mine(cardId, userId); if (!c) return false;
       const s = c.steps.find((x) => x.step_no === Number(stepNo));
       if (!s || s.status !== 'claimed' || s.claim_token !== String(claimToken || '')) return false;
+      if (acknowledgedOptout === true && require('../../lib/caseySensitivity').isSendPath(actual.ackPath(s.path_sent, s.path))) {   // S6d-4, as the real store: a SEND step only
+        const a = actual.ackedBody(s.body_sent != null ? s.body_sent : s.body); if (a != null) s.body_sent = a;
+      }
       s.status = status; s.http_status = Number.isInteger(httpStatus) ? httpStatus : null; s.result = actual.storedResult(result); s.settled_at = 'now';   // the real store's own function (review S1: the helper must not re-implement the guard)
       return true;
     },

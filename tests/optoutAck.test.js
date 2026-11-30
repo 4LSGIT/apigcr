@@ -58,6 +58,7 @@ describe('ycOptoutAck.send', () => {
     w.confirm = () => false;
     const err = await w.ycOptoutAck.send(api, '/p', 'POST', { m: 1 }).then(() => null, (e) => e);
     expect(err).toMatchObject({ optoutDeclined: true, message: 'Cancelled — nothing was sent (the recipient has opted out).' });
+    expect(err.refusal).toMatchObject({ status: 409, body: { code: 'opted_out' } });   // S6d-4: a ledger records what was refused
     expect(n).toBe(1);
   });
 
@@ -85,6 +86,15 @@ describe('every staff send surface goes through the helper — Ask Casey\'s card
       expect([file, count(s, /sendApi\((?:'\/api\/mail\/send'|`\/api\/phone-lines\/\$\{[^}]+\}\/sms`)/g)]).toEqual([file, n]);
       expect([file, count(s, /\bapi\((?:'\/api\/mail\/send'|`\/api\/phone-lines\/\$\{[^}]+\}\/sms`)/g)]).toEqual([file, 0]);
     }
+  });
+
+  test('Casey\'s pane (S6d-4): the card runner sends every step through ycOptoutAck.send — the first attempt the stored string byte for byte, only the acknowledged resend re-serialised — and settles the acknowledgement', () => {
+    const s = read('public/casey.html');
+    expect(s.includes('<script src="/js/optoutAck.js"></script>')).toBe(true);
+    expect(count(s, /window\.ycOptoutAck\.send\(/g)).toBe(1);
+    expect(s).toContain("b === bodyObj ? sendBody : JSON.stringify(b)");
+    expect(s).toContain('if (acknowledged) settle.acknowledged_optout = true;');
+    expect(s).toContain('if (err && err.optoutDeclined && err.refusal) err = err.refusal;');
   });
 
   test('the contact Communicate tab and both sending forms: every /internal/*/send goes through optoutSend', () => {

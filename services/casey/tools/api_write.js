@@ -121,6 +121,11 @@ function checkStep(ctx, cat, s, n) {
     if (proto) throw new ToolError('BAD_BODY', `${at}: ${proto} is not an allowed key`);
     const bodyRefs = refShapes(s.body);
     checkRefs(bodyRefs, n, at);   // S3c: `$N.field` is resolved at claim from the earlier step's stored result
+    // Ruling 17 (ref/archive/ASK_CASEY_ACTIONS_PLAN.md; S6d-4): the opt-out acknowledgement is the user's to give, at run time,
+    // through the pane's confirm — a proposed send that carried it would never show that confirm.
+    if (isSend && Object.prototype.hasOwnProperty.call(s.body, 'acknowledge_optout')) {
+      throw new ToolError('BAD_BODY', `${at}: acknowledge_optout is the user's to give — leave it out; a send to an opted-out recipient asks them when the step runs`);
+    }
     if (bodyRefs.length && isSend) throw new ToolError('BAD_REF', `${at}: a send takes no reference in its body (the user must see the content they approve) — write the recipients and text out, or propose the send after the earlier card's outcome`, { step: n });
     body = JSON.stringify(s.body);
     if (Buffer.byteLength(body, 'utf8') > BODY_MAX) throw new ToolError('BAD_BODY', `${at}: body is larger than ${BODY_MAX} bytes`);

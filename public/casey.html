@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/js/optoutAck.js"></script>
 <style>
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -316,7 +317,8 @@ function keepGoingButton(d) {
 // shown under Details is the step's stored body text — the very string apiSend sends.
 const STEP_ICON = { pending: 'fa-regular fa-circle', claimed: 'fa-solid fa-circle-notch fa-spin', applied: 'fa-solid fa-check', failed: 'fa-solid fa-xmark', declined: 'fa-solid fa-minus', skipped: 'fa-solid fa-minus', unknown: 'fa-solid fa-question' };
 function stepOutcome(s) {
-  if (s.status === 'applied') return `applied${s.http_status ? ` (HTTP ${s.http_status})` : ''}`;
+  const ackedFlag = (x) => /"acknowledge_optout":true/.test(String(x || ''));
+  if (s.status === 'applied') return `applied${s.http_status ? ` (HTTP ${s.http_status})` : ''}${ackedFlag(s.body_sent) && !ackedFlag(s.body) ? ' — opt-out acknowledged' : ''}`;
   if (s.status === 'failed') { const r = s.result && typeof s.result === 'object' ? (s.result.message || s.result.error) : s.result; return `failed${s.http_status ? ` (HTTP ${s.http_status})` : ''}${r ? ` — ${typeof r === 'string' ? r : JSON.stringify(r)}` : ''}`; }
   if (s.status === 'claimed' || s.status === 'unknown') return 'unknown — the request was sent but no answer was recorded; check the record before repeating it';
   if (s.status === 'skipped') return 'not run';
@@ -416,10 +418,24 @@ async function runCard(el, card) {
       const row = el.querySelector(`.cstep[data-step="${s.step_no}"]`); if (row) { row.className = 'cstep claimed'; row.querySelector('.st').innerHTML = `<i class="${STEP_ICON.claimed}"></i>`; }
       const step = claim.step;
       let settle = null;
+      let acknowledged = false;   // set by the opt-out bridge below when the user confirmed and the acked body was resent
       try {
         // responseType 'response' gives the route's real status (a 201 is a 201); apiSend hands back null for a 204 before that point.
         const sendPath = step.path_sent || step.path, sendBody = step.body_sent != null ? step.body_sent : step.body;   // S3c: a $N.field reference was filled in by the server at claim
-        const res = await P.apiSend(sendPath, step.method, sendBody == null ? null : sendBody, { 'Idempotency-Key': step.idempotency_key }, { responseType: 'response' });
+        // S6d-4: a send to an opted-out recipient is refused 409 `opted_out` until the body carries
+        // acknowledge_optout:true — the same confirm every staff compose surface shows (public/js/optoutAck.js;
+        // ruling 17, ref/archive/ASK_CASEY_ACTIONS_PLAN.md: "casey is like the user"). The FIRST attempt sends the stored
+        // STRING byte for byte; only the acknowledged resend is re-serialised (the stored body plus the one flag), under
+        // the same Idempotency-Key — the gate answers before the route's claim, so no claim was taken. The settle records
+        // the acknowledgement whether the resend was applied or failed (a model-proposed body can never carry the flag:
+        // api_write refuses it).
+        let bodyObj = null; try { bodyObj = sendBody == null ? null : JSON.parse(sendBody); } catch (_) { bodyObj = null; }
+        const viaHelper = !!(window.ycOptoutAck && bodyObj && typeof bodyObj === 'object' && !Array.isArray(bodyObj));
+        const headers = { 'Idempotency-Key': step.idempotency_key };
+        const bridge = (p, m, b, h) => P.apiSend(p, m, b === bodyObj ? sendBody : JSON.stringify(b), h, { responseType: 'response' });
+        const res = viaHelper
+          ? await window.ycOptoutAck.send((p, m, b, h) => { if (b !== bodyObj) acknowledged = true; return bridge(p, m, b, h); }, sendPath, step.method, bodyObj, headers)
+          : await P.apiSend(sendPath, step.method, sendBody == null ? null : sendBody, headers, { responseType: 'response' });
         if (res === null) settle = { status: 'applied', http_status: 204, result: null };
         else { let text = ''; try { text = await res.text(); } catch (_) {} let result = null; try { result = text ? JSON.parse(text) : null; } catch (_) { result = text; } settle = { status: 'applied', http_status: res.status, result }; }
         // The sync bus (public/js/yc-sync.js): apiSend's 'response' path returns BEFORE the shell's own sniff, so a card's
@@ -427,12 +443,15 @@ async function runCard(el, card) {
         // with the route's WHOLE answer (the trim below is for the ledger only).
         try { if (P.YC && typeof P.YC._sniff === 'function') P.YC._sniff(step.method, step.path, settle.result); } catch (_) {}
         settle.result = trimForLedger(settle.result);   // the ledger keeps 16 KB and the settle refuses 256 KB: shrink STRUCTURALLY, so the server's redaction still sees every key
+        if (acknowledged) settle.acknowledged_optout = true;   // the ledger's body_sent gains the flag server-side; Casey is told the send was acknowledged
       } catch (err) {
+        // S6d-4: the user declined the opt-out confirm — nothing was resent; the step fails with the route's own 409.
+        if (err && err.optoutDeclined && err.refusal) err = err.refusal;
         // Only an answer FROM THE ROUTE is a failure: a 4xx, or a 500 it wrote itself. No status at all (the
         // connection dropped, a timeout, a blocked redirect) or a 502/503/504 from the edge means the request
         // may have landed — the step stays claimed and reads as UNKNOWN; nothing re-sends it (review B1).
         const st = err && err.status;
-        if (Number.isInteger(st) && ((st >= 400 && st < 500) || st === 500)) settle = { status: 'failed', http_status: st, result: trimForLedger((err && err.body !== undefined) ? err.body : { message: (err && err.message) || 'request failed' }) };
+        if (Number.isInteger(st) && ((st >= 400 && st < 500) || st === 500)) settle = { status: 'failed', http_status: st, ...(acknowledged ? { acknowledged_optout: true } : {}), result: trimForLedger((err && err.body !== undefined) ? err.body : { message: (err && err.message) || 'request failed' }) };
         else note(`Step ${s.step_no}: no answer came back (${(err && err.message) || 'request failed'}). It may or may not have been applied — it is recorded as unknown; check the record before asking again.`);
         stop = true;
       }

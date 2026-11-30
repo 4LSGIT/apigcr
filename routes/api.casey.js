@@ -21,7 +21,7 @@
 //
 //   GET  /api/casey/cards/:id                 → { status, card } (mine; steps with their content blocks)
 //   POST /api/casey/cards/:id/claim {step}    → { status, outcome:'claimed', claim_token, step } | outcome 'applied' | 'unknown' | 'closed' | 'out_of_order'
-//   POST /api/casey/cards/:id/settle {step, claim_token, status:'applied'|'failed', http_status, result}
+//   POST /api/casey/cards/:id/settle {step, claim_token, status:'applied'|'failed', http_status, result, acknowledged_optout?}
 //                                             → { status, settled:true } (404 when the token / state does not match)
 //   POST /api/casey/cards/:id/decline {note?} → { status, declined:true } (409 unless the card is still proposed)
 //   POST /api/casey/turn/resume {chat_id, card_id, context?}
@@ -334,7 +334,10 @@ router.post('/api/casey/cards/:id/settle', ...staff, async (req, res) => {
       return res.status(413).json({ status: 'error', message: `result is larger than ${SETTLE_RESULT_MAX} bytes; send its first part` });
     }
     const httpStatus = Number.isInteger(b.http_status) && b.http_status >= 100 && b.http_status <= 599 ? b.http_status : null;
-    const settled = await cards.settleStep(req.db, id, req.auth.userId, step, b.claim_token, { status: b.status, httpStatus, result: b.result });
+    // S6d-4: the page resent a refused send with the opt-out acknowledged (public/js/optoutAck.js) — the ledger records it.
+    if (b.acknowledged_optout !== undefined && typeof b.acknowledged_optout !== 'boolean') return res.status(400).json({ status: 'error', message: 'acknowledged_optout must be a boolean' });
+    const settled = await cards.settleStep(req.db, id, req.auth.userId, step, b.claim_token,
+      { status: b.status, httpStatus, result: b.result, acknowledgedOptout: b.acknowledged_optout === true });
     if (!settled) return res.status(404).json({ status: 'error', message: 'No claimed step matches that token' });
     res.json({ status: 'success', settled: true });
   } catch (err) {

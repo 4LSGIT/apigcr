@@ -41,6 +41,8 @@ async function pane({ url = 'https://app.test/casey.html', review = null, report
   const dom = new JSDOM(HTML.replace('<script src="/themeSync.js"></script>', ''), { runScripts: 'outside-only', url, pretendToBeVisual: true });
   const w = dom.window;
   const calls = [];
+  // outside-only JSDOM loads no <script src>: the shared opt-out helper the pane includes (S6d-4) is evaluated here, as the browser would
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'optoutAck.js'), 'utf8'));
   w.TextDecoder = TextDecoder; w.TextEncoder = TextEncoder; w.ReadableStream = ReadableStream;
   w.__parent = {
     apiSend: async (p, method = 'GET', body, headers, opts) => {
@@ -534,6 +536,71 @@ test('S3b Approve: claim → the route called through apiSend with the stored bo
   expect(p.d.querySelector('.msg.assistant.md').textContent).toMatch(/^Task 77 is created\./);
 });
 
+test('S6d-4 opt-out: a send step refused 409 opted_out asks the user (the shared confirm); OK resends the SAME body plus acknowledge_optout:true under the SAME key and settles acknowledged; Cancel settles the step failed with the route\'s 409 and resends nothing', async () => {
+  // a NON-canonical stored body: the first attempt must send these exact bytes (a parse/stringify round trip would not)
+  const STORED = '{ "to": "3135550001",  "message": "hi" }';
+  const smsStep = () => STEP({ path: '/api/phone-lines/3/sms', body: STORED, tier: 2, purpose: 'text the client', content: { kind: 'sms', fields: [] } });
+  const refusal = { status: 'error', code: 'opted_out', message: 'Pat has opted out of texts. Send anyway only if they asked for this message.' };
+  for (const accept of [true, false]) {
+    const card = CARD({ steps: [smsStep()] });   // a fresh step per pane: the claim stub mutates it
+    const sends = [];
+    const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card }, resume: answer('Sent.'),
+      routes: { '/api/phone-lines/3/sms': (method, body, headers) => {
+        sends.push({ method, body, headers });
+        const b = JSON.parse(body);
+        if (b.acknowledge_optout !== true) return { __throw: { status: 409, body: refusal, message: refusal.message } };
+        return { __status: 201, body: { status: 'success', id: 'AC-1' } };
+      } } });
+    const asked = [];
+    p.w.confirm = function (text) { asked.push(text); return accept; };   // the shared helper's window.confirm
+    p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+    const el = p.d.querySelector('.card');
+    [...el.querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click();
+    await wait(400);
+    expect(asked).toEqual(['Pat has opted out of texts. Send anyway only if they asked for this message.\n\nSend anyway?']);
+    const settle = p.calls.find((c) => /settle/.test(c.p)).body;
+    if (accept) {
+      // first the stored STRING byte for byte (spacing and all), then the same body plus the flag — same Idempotency-Key
+      // (the opt-out gate answers before the route's idempotency claim, so no claim was taken by the refusal)
+      expect(sends).toEqual([
+        { method: 'POST', body: STORED, headers: { 'Idempotency-Key': 'casey:5:1' } },
+        { method: 'POST', body: '{"to":"3135550001","message":"hi","acknowledge_optout":true}', headers: { 'Idempotency-Key': 'casey:5:1' } },
+      ]);
+      expect(settle).toEqual({ step: 1, claim_token: 'tok-1', status: 'applied', http_status: 201, result: { status: 'success', id: 'AC-1' }, acknowledged_optout: true });
+      expect(el.querySelector('.cstep').className).toBe('cstep applied');
+    } else {
+      expect(sends).toHaveLength(1);                                                         // nothing resent
+      expect(settle).toEqual({ step: 1, claim_token: 'tok-1', status: 'failed', http_status: 409, result: refusal });
+      expect(el.querySelector('.cstep').className).toBe('cstep failed');
+      expect(el.querySelector('.cstep .outcome').textContent).toBe('failed (HTTP 409) — Pat has opted out of texts. Send anyway only if they asked for this message.');
+    }
+    expect(el.dataset.status).toBe('resumed');
+  }
+  // the acknowledged resend itself failing (the limiter after the gate): settled failed WITH the acknowledgement — the ledger shows what was sent
+  {
+    const card = CARD({ steps: [smsStep()] });
+    let n = 0;
+    const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card }, resume: answer('Not sent.'),
+      routes: { '/api/phone-lines/3/sms': () => (++n === 1 ? { __throw: { status: 409, body: refusal, message: refusal.message } } : { __throw: { status: 429, body: { status: 'error', message: 'Too many texts this hour' } } }) } });
+    p.w.confirm = function () { return true; };
+    p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+    [...p.d.querySelector('.card').querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click();
+    await wait(400);
+    expect(n).toBe(2);
+    expect(p.calls.find((c) => /settle/.test(c.p)).body).toEqual({ step: 1, claim_token: 'tok-1', status: 'failed', http_status: 429, acknowledged_optout: true, result: { status: 'error', message: 'Too many texts this hour' } });
+  }
+  // a 409 that is NOT an opt-out never asks and is a plain failure (unchanged)
+  const card2 = CARD({ steps: [STEP({ path: '/api/events', body: '{"when":"x"}' })] });
+  const p2 = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card2), cardsApi: { 5: card2 }, resume: answer('ok'),
+    routes: { '/api/events': () => ({ __throw: { status: 409, body: { status: 'error', message: 'Overlaps' } } }) } });
+  let asked2 = 0; p2.w.confirm = () => { asked2++; return true; };
+  p2.E('text').value = 'go'; p2.E('send').click(); await wait(250);
+  [...p2.d.querySelector('.card').querySelectorAll('.actions button')].find((b) => b.textContent === 'Approve').click();
+  await wait(400);
+  expect(asked2).toBe(0);
+  expect(p2.calls.find((c) => /settle/.test(c.p)).body).toMatchObject({ status: 'failed', http_status: 409 });
+});
+
 test('S3b Decline: the note field appears, the decline posts the trimmed note, then the resume; Cancel restores the buttons; an unknown claim (a step already claimed elsewhere) stops the run and shows as unknown', async () => {
   const card = CARD();
   const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card }, resume: answer('Ok, I will not.') });
@@ -566,6 +633,18 @@ test('S3b Decline: the note field appears, the decline posts the trimmed note, t
   expect(e9.querySelector('.outcome').textContent).toMatch(/^unknown — the request was sent but no answer was recorded/);
   expect([...e9.querySelectorAll('.actions button')].map((b) => b.textContent)).toEqual(['Tell Casey']);   // nothing to continue: only the report
   expect(e9.querySelector('.state').textContent).toBe('A step is in an unknown state.');
+});
+
+test('S6d-4 render: an applied step whose body_sent gained acknowledge_optout:true reads "opt-out acknowledged"; not a failed one, not one whose proposed body already had the key', async () => {
+  const card = CARD({ status: 'resumed', steps: [
+    STEP({ status: 'applied', http_status: 201, body_sent: '{"title":"Call","n":1,"acknowledge_optout":true}' }),
+    STEP({ step_no: 2, status: 'failed', http_status: 429, result: { message: 'Too many' }, body_sent: '{"title":"Call","n":1,"acknowledge_optout":true}', idempotency_key: 'casey:5:2' }),
+    STEP({ step_no: 3, status: 'applied', http_status: 201, body: '{"acknowledge_optout":true}', body_sent: '{"acknowledge_optout":true}', idempotency_key: 'casey:5:3' }),
+  ] });
+  const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card } });
+  p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+  expect([...p.d.querySelectorAll('.card .cstep .outcome')].map((o) => o.textContent)).toEqual([
+    'applied (HTTP 201) — opt-out acknowledged', 'failed (HTTP 429) — Too many', 'applied (HTTP 201)']);
 });
 
 test('S3b a stored transcript: the results row\'s card_id fetches the card live (proposed → buttons; approved with pending steps → Continue / Stop here); the outcome block of a resume turn is a trail note, not the user\'s bubble; a plain Send while a card is proposed marks it declined', async () => {

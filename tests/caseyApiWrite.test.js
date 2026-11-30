@@ -148,6 +148,20 @@ describe('refusals — nothing stored, nothing run', () => {
     expect(apiWrite.refShapes({ a: 'price is $5', b: '$1.x' })).toEqual([{ at: 'body.b', text: '$1.x', ref: { step: 1, path: ['x'], text: '$1.x' } }]);   // a dollar amount is not a reference
     await refused(STAFF, { summary: 's', steps: [step({ body: { pad: 'x'.repeat(apiWrite.BODY_MAX) } })] }, 'BAD_BODY', /larger than/);
   });
+
+  test('S6d-4 / ruling 17: a SEND body may not carry acknowledge_optout — the acknowledgement is the user\'s, given at run time through the confirm; a non-send body may carry the key (a plain field there)', async () => {
+    for (const [path, body] of [
+      ['/api/mail/send', { to: ['x@x.test'], subject: 's', body_text: 'b', acknowledge_optout: true }],
+      ['/api/mail/send', { to: ['x@x.test'], subject: 's', body_text: 'b', acknowledge_optout: false }],
+      ['/api/phone-lines/3/sms', { to: '3135550001', message: 'hi', acknowledge_optout: true }],
+    ]) {
+      await refused(STAFF, { summary: 's', steps: [step({ path, body })] }, 'BAD_BODY', /acknowledge_optout is the user's to give — leave it out/);
+    }
+    // a non-send body carrying the key is a plain field: stored (the describe's afterEach wants an empty store, so clear what this one stored)
+    const ok = await run(STAFF, { summary: 's', steps: [step({ body: { title: 't', acknowledge_optout: true } })] });
+    expect(ok.ok).toBe(true);
+    expect(cards._store.cards.size).toBe(1); cards._store.reset();
+  });
 });
 
 describe('S3c references', () => {

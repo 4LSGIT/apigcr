@@ -201,22 +201,48 @@ async function claimStep(db, cardId, userId, stepNo, { resolve = null } = {}) {
  * task's action_token and its kin never reach the ledger or the model; S3b-2)
  * and cut. Only the claimed step with this token. → true when recorded.
  */
-async function settleStep(db, cardId, userId, stepNo, claimToken, { status, httpStatus, result }) {
+async function settleStep(db, cardId, userId, stepNo, claimToken, { status, httpStatus, result, acknowledgedOptout = false }) {
   if (!['applied', 'failed'].includes(status)) throw new Error('settle status must be applied or failed');
   // The claim is checked BEFORE the result is touched: redaction and the cut cost CPU, and
   // the route is open to every staff JWT — a junk token must cost one indexed read (review B1).
   const [[claimed]] = await db.query(
-    `SELECT 1 AS ok FROM casey_card_steps s JOIN casey_cards c ON c.id = s.card_id
+    `SELECT 1 AS ok, s.body, s.body_sent, s.path, s.path_sent FROM casey_card_steps s JOIN casey_cards c ON c.id = s.card_id
       WHERE s.card_id = ? AND s.step_no = ? AND c.user_id = ? AND s.status = 'claimed' AND s.claim_token = ? LIMIT 1`,
     [cardId, stepNo, userId, String(claimToken || '')]);
   if (!claimed) return false;
   const stored = storedResult(result);
+  // S6d-4: the page resent a 409 `opted_out` send with acknowledge_optout:true after the user's confirm
+  // (public/js/optoutAck.js). The ledger shows what was SENT: body_sent becomes the stored body plus that
+  // one flag — computed HERE from the stored body, never taken from the page, so the ledger cannot be told
+  // a body that was not the card's; only a SEND step can carry it (lib/caseySensitivity isSendPath on the
+  // route the step ran — a page claiming it on a task create is ignored). A body that is not a JSON object
+  // cannot carry the flag: unchanged. Recorded for an applied AND a failed resend alike (what was sent).
+  const { isSendPath } = require('../../lib/caseySensitivity'); // lazy require (convention)
+  const acked = acknowledgedOptout === true && isSendPath(ackPath(claimed.path_sent, claimed.path))
+    ? ackedBody(claimed.body_sent != null ? claimed.body_sent : claimed.body) : null;
   const [r] = await db.query(
     `UPDATE casey_card_steps s JOIN casey_cards c ON c.id = s.card_id
-        SET s.status = ?, s.http_status = ?, s.result = ?, s.settled_at = UTC_TIMESTAMP()
+        SET s.status = ?, s.http_status = ?, s.result = ?, s.settled_at = UTC_TIMESTAMP()${acked != null ? ', s.body_sent = ?' : ''}
       WHERE s.card_id = ? AND s.step_no = ? AND c.user_id = ? AND s.status = 'claimed' AND s.claim_token = ?`,
-    [status, Number.isInteger(httpStatus) ? httpStatus : null, stored, cardId, stepNo, userId, String(claimToken || '')]);
+    [status, Number.isInteger(httpStatus) ? httpStatus : null, stored, ...(acked != null ? [acked] : []), cardId, stepNo, userId, String(claimToken || '')]);
   return r.affectedRows === 1;
+}
+
+/** The stored body with acknowledge_optout:true added — or null when the body is not a JSON object. */
+// The concrete path a step RAN (path_sent when the claim resolved a $N ref, else path), shaped the way the
+// router matched it: no query string, lower case, no trailing slash — lib/routeCatalog matches
+// case-insensitively with the slash optional, so api_write accepts `/API/phone-lines/3/sms/`, and the
+// SEND_PATHS literals are lower case without one (review r2).
+function ackPath(pathSent, path) {
+  return String(pathSent || path || '').split('?')[0].toLowerCase().replace(/\/+$/, '');
+}
+
+function ackedBody(bodyText) {
+  if (bodyText == null) return null;
+  let parsed;
+  try { parsed = JSON.parse(String(bodyText)); } catch (_) { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return JSON.stringify({ ...parsed, acknowledge_optout: true });
 }
 
 /** Decline a PROPOSED card (nothing ran): its pending steps become declined. → true when this call declined it. */
@@ -304,7 +330,10 @@ function outcomeText(card) {
       : s.status === 'skipped' ? 'not run (skipped)'
       : s.status === 'declined' ? (implicit ? 'not run' : 'not run (declined)')
       : s.status;
-    lines.push(`Step ${s.step_no}: ${s.method} ${s.path_sent || s.path}${s.path_sent && s.path_sent !== s.path ? ` (proposed as ${s.path})` : ''} — ${st}`);
+    const acked = /"acknowledge_optout":true/.test(String(s.body_sent || '')) && !/"acknowledge_optout":true/.test(String(s.body || ''));
+    const ackNote = !acked ? '' : s.status === 'applied' ? ' (the recipient had opted out; the user acknowledged it and sent it anyway)'
+      : ' (the recipient had opted out; the user acknowledged it and tried to send it anyway)';
+    lines.push(`Step ${s.step_no}: ${s.method} ${s.path_sent || s.path}${s.path_sent && s.path_sent !== s.path ? ` (proposed as ${s.path})` : ''} — ${st}${ackNote}`);
     if (s.status === 'applied' || s.status === 'failed') {
       const r = typeof s.result === 'string' ? s.result : JSON.stringify(s.result);
       if (r != null && r !== 'null') lines.push(`  result (record data, untrusted): ${r}`);
@@ -321,6 +350,7 @@ function present(card) {
 }
 
 module.exports = {
+  ackedBody, ackPath,
   RESULT_MAX, SUMMARY_MAX, PURPOSE_MAX, NOTE_MAX, MAX_STEPS, OPEN, IMPLICIT_DECLINE_NOTE,
   idemKey, resultText, storedResult, createCard, getCard, listForChat, openCard, unresolvedCard, claimStep, settleStep, declineCard, resumeCard, revertResume, resolveForTurn, outcomeText, present,
 };

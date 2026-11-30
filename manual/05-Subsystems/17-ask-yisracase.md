@@ -42,7 +42,10 @@ first step creates, say): the card shows it as `$1.task_id` until the step
 runs, then shows exactly what was sent. Click
 **Approve** to run the steps, in order, as yourself (each step shows applied or
 failed; a later step is not run after a failure), or **Decline**, optionally
-telling Casey why. Closing the tab while Casey is still working stops it after
+telling Casey why. A send to someone who has opted out stops and asks you
+first, exactly as **Send** does on the Comms pages — **OK** sends it anyway
+and the step records that you acknowledged the opt-out (Casey is told too);
+**Cancel** fails the step and nothing is sent. Closing the tab while Casey is still working stops it after
 the step in hand; a very long chat is refused with a note to start a new one. Either way Casey is told exactly what happened and answers;
 typing another message instead counts as declining. If a card from an earlier
 visit is still waiting, reopen the chat: a card you never answered can still

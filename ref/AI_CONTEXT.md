@@ -28,6 +28,27 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Casey's send cards honour the opt-out confirm (Casey v2 S6d-4, 11-30; §33
+  / ref/CASEY_V2_DESIGN.md §9 S6d-4):** `public/casey.html`'s card runner sends
+  every step through `public/js/optoutAck.js` (`ycOptoutAck.send`) — the first
+  attempt the stored body STRING byte for byte, a 409 `opted_out` the shared
+  confirm, OK ONE resend of the stored body plus `acknowledge_optout:true` under
+  the same `Idempotency-Key` (the gate answers BEFORE the idempotency claim, so
+  none was taken and the key is reusable), Cancel the step
+  failed with the route's 409 (`declined.refusal`). The settle carries
+  `acknowledged_optout:true`; `services/casey/cards.js` `settleStep` then sets
+  `body_sent` to the STORED body plus the flag (computed server-side, never
+  taken from the page — `ackedBody`), the pane's outcome reads "opt-out
+  acknowledged", and `outcomeText` tells the model "the recipient had opted
+  out; the user acknowledged it and sent anyway" (a failed resend is recorded
+  too — "tried to send it anyway"). The ledger acks SEND steps only
+  (`isSendPath`), and the validator (`services/casey/tools/api_write.js`)
+  refuses a send body that already carries `acknowledge_optout` — the flag is
+  the user's to give at run time, never the model's to pre-set. Ruling 17
+  (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md`, 2026-10-27, "casey is like the
+  user") holds in its confirm half; its "shows the opt-out up front" half is
+  NOT met — the card learns of the opt-out only when the route answers 409
+  (Fred's "for now"; `ref/plans.md`).
 - **A create's idempotency claim survives a lost commit acknowledgement
   (Casey v2 S6d-3, 11-30; lib/requestIdempotency.js's header is the
   authority):** `withIdempotency`'s default release rule is

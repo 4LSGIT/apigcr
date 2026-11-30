@@ -214,6 +214,23 @@ test('Stop route: 400 / 404 / not running / running; scoped to the caller', asyn
   expect(await call('POST', '/api/casey/turn/stop', { token: su, elevate: false, body: { chat_id: 5 } })).toMatchObject({ status: 404 });   // not the SU's chat
 });
 
+test('S6d-4 settle route: acknowledged_optout must be a boolean when present (400 before the store is asked); a boolean rides to settleStep', async () => {
+  const base = { step: 1, claim_token: 'tok', status: 'applied', http_status: 201, result: null };
+  expect(await call('POST', '/api/casey/cards/1/settle', { token: staff, elevate: false, body: { ...base, acknowledged_optout: 'yes' } }))
+    .toMatchObject({ status: 400, body: { status: 'error', message: 'acknowledged_optout must be a boolean' } });
+  expect(await call('POST', '/api/casey/cards/1/settle', { token: staff, elevate: false, body: { ...base, acknowledged_optout: 1 } })).toMatchObject({ status: 400 });
+  // a boolean (or none) passes the gate; with no claimed step for that token the store answers 404 as before
+  const spy = jest.spyOn(cards, 'settleStep');
+  try {
+    for (const [body, forwarded] of [[{ ...base, acknowledged_optout: true }, true], [{ ...base, acknowledged_optout: false }, false], [base, false]]) {
+      expect(await call('POST', '/api/casey/cards/1/settle', { token: staff, elevate: false, body })).toMatchObject({ status: 404 });
+      // what reaches the store is exactly what the page said — never true by default (review r2: a route forwarding
+      // true always would stamp "the user acknowledged it" on every send step's ledger)
+      expect(spy.mock.calls.at(-1)[5]).toMatchObject({ status: 'applied', httpStatus: 201, acknowledgedOptout: forwarded });
+    }
+  } finally { spy.mockRestore(); }
+});
+
 test('plain JSON refusals before the stream: 400, 404, 409, 429', async () => {
   expect(await turn({})).toMatchObject({ status: 400, body: { status: 'error', message: 'text is required' } });
   expect(await turn({ text: 7 })).toMatchObject({ status: 400 });

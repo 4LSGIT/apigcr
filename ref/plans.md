@@ -2762,11 +2762,19 @@ with the other two tabs".
   key is 400 — and a lost commit ack RELEASES the claim, pinned as a COST (the
   entry below), beside S6's `sendRoutes` / `workflowsStart` suites; `GET
   /api/cases/:id/pipeline?requirements=1` is still pinned only by
-  `tests/caseUi.stepsPanel.test.js`. (4) The opt-out
-  acknowledgement on a Casey card's send (v1's `ycOptoutAck` flow) has no v2
-  equivalent: a v2 send card runs the route as the user and takes the route's
-  own 409 — Fred's decision whether the card should offer the acknowledgement
-  (asked at S6d-2's close). (5) `aiService.call`'s `cacheSystemPrefix` has no
+  `tests/caseUi.stepsPanel.test.js`. (4) DONE at
+  S6d-4 (2026-11-30; Fred: "like v1, for now at least"): the pane runs every
+  card step through the shared `public/js/optoutAck.js` — a 409 `opted_out`
+  becomes the same confirm every compose surface shows, OK resends the stored
+  body plus `acknowledge_optout:true` under the same key, Cancel fails the step
+  with the route's 409 — and the settle records the acknowledgement
+  (`acknowledged_optout`; the ledger's `body_sent` gains the flag server-side,
+  Casey's outcome text names it). NOT done — ruling 17's other half
+  (`ref/archive/ASK_CASEY_ACTIONS_PLAN.md` item 17: "the send card shows the
+  opt-out up front"): the v2 card learns of the opt-out only when the route
+  answers 409 at Approve. A proposal-time pre-check (the card stating "this
+  recipient opted out of SMS" before Approve, as v1's card did) is Fred's call.
+  (5) `aiService.call`'s `cacheSystemPrefix` has no
   live caller (v2 caches through `converse`). S6d-2's decision: KEEP it, dormant
   — it is correct, opt-in, pinned by `tests/aiService.promptCache.test.js` and
   `tests/aiService.stream.test.js`, and woven into `call`'s cost accounting; deleting it buys nothing but risk, and

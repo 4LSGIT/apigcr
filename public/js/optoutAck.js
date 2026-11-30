@@ -9,9 +9,10 @@
 //
 // The server owns the rule (services/optoutService.js): a caller that never
 // goes through here simply does not send to an opted-out recipient, so
-// forgetting this helper fails safe. Ask Casey's send card uses it too
-// (ruling 17, 2026-10-27: "casey is like the user") — its card shows the
-// opt-out up front, and this confirm is the user's explicit acknowledgement.
+// forgetting this helper fails safe. Casey's send card uses it too (ruling 17,
+// 2026-10-27: "casey is like the user"; Casey v2 S6d-4, 2026-11-30: the pane
+// runs every card step through it) — this confirm is the user's explicit
+// acknowledgement, and the card's ledger records the acknowledged send.
 //
 //   ycOptoutAck.send(apiSend, path, method, body[, headers[, opts]])
 //     → whatever apiSend resolves to. `opts.confirm(text)` replaces
@@ -39,6 +40,7 @@
       if (!ask(confirmText(err.body))) {
         var declined = new Error('Cancelled — nothing was sent (the recipient has opted out).');
         declined.optoutDeclined = true;
+        declined.refusal = err;   // the route's 409 (status, body) — a ledger records what was refused (Casey v2 S6d-4)
         throw declined;
       }
       var acked = Object.assign({}, body, { acknowledge_optout: true });
