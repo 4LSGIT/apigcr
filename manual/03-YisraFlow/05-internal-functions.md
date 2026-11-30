@@ -41,13 +41,13 @@ Each function carries a `__meta` block — a JSON description of its params (nam
 
 **112 callable functions**, grouped by `__meta` category. Counts in this chapter go stale the moment somebody adds a file, so treat `GET /workflows/functions` as the live source of truth — it serves the registry's own metadata. The meta test (`tests/internal_functions.meta.test.js`) derives its coverage from the registry itself, so a new function without a `__meta` block fails the build rather than appearing here silently.
 
-Of the 112: **17** are `uiHidden` (internal plumbing and the recurring sweepers, marked † below), leaving 95 in the workflow picker; **17** are `workflowOnly` (marked *), 15 of them visible, so the sequence picker offers 80.
+Of the 114: **17** are `uiHidden` (internal plumbing and the recurring sweepers, marked † below), leaving 97 in the workflow picker; **19** are `workflowOnly` (marked *), 17 of them visible, so the sequence picker offers 80.
 
 | Category | Functions |
 |---|---|
 | control | `set_next`*, `evaluate_condition`*, `foreach`*, `request_decision`*, `decision_timeout_cleanup`*† |
 | composition | `start_workflow`*, `cancel_workflow_execution`, `create_cta`* |
-| variables | `noop`, `set_var`, `format_string`* |
+| variables | `noop`, `set_var`, `format_string`*, `transform`* |
 | timing | `schedule_resume`*, `wait_for`*, `wait_until_time`*, `business_deadline` |
 | communication | `send_sms`, `send_email`, `send_mms` |
 | forwarding | `forward_as_email`†, `forward_as_sms`† |
@@ -306,6 +306,67 @@ Store a (resolved) template string as a variable. Placeholders in `template` are
 | `output_var` | string | yes | Variable name to store the result in. |
 
 Sequences should use the universal resolver via `action_config` (placeholders are resolved automatically before the action runs).
+
+#### `transform` *(workflow only)*
+
+Shape data **without code**: run mapper rules — the same declarative rules a
+hook or an email/phone rule can use for its transform — over an input object
+and store each result as a variable. Replaces a code step that only shifts a
+date, pulls a field out of a webhook payload, or computes a flag.
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `input` | object | no (placeholderAllowed) | What the rules read. Placeholders are resolved first, so `"{{body}}"` hands a whole variable in, or build one: `{"filed": "{{file_date}}"}`. Default `{}`. |
+| `rules` | array | yes | Mapper rules, in order. Each has `to` (the variable to set) and one of `from` (a dot-path into `input`, e.g. `payload.invitee.email`, `questions.0.answer`), `value` (a literal) or `template` (text with workflow `{{placeholders}}` — filled by the engine before the step runs, like every other param); optional `transforms` (a chain, applied in order) and `default`. |
+| `output_var` | string | no | Store the whole result under this one variable instead of one variable per top-level `to`. |
+
+```json
+{
+  "function_name": "transform",
+  "params": {
+    "input": { "filed": "{{file_date}}", "m341": "{{m341_date}}" },
+    "rules": [
+      { "to": "docs_deadline", "from": "m341",  "transforms": ["date_add:-14"] },
+      { "to": "docs_reminder", "from": "m341",  "transforms": ["date_add:-16"] },
+      { "to": "filed_display", "from": "filed", "transforms": ["date:MM/dd/yyyy"] },
+      { "to": "isSpam",        "from": "verdict", "transforms": ["eq:spam"] }
+    ]
+  }
+}
+```
+
+Each top-level `to` becomes a variable (`{{docs_deadline}}`); a nested `to`
+such as `contact.name` makes `contact` an object. `{{this.output.x}}` reads
+the same result in the step's own `set_vars`.
+
+**Transforms** — a chain is an array of `name` or `name:arg:arg` strings:
+`lowercase`, `uppercase`, `capitalize`, `cap_first`, `trim`, `slug`,
+`between:START:END`, `before:X`, `after:X`, `regex:PATTERN` (first capture
+group, else the match), `split:SEP[:INDEX]`, `replace:FIND:WITH`,
+`prefix:X`, `suffix:X`, `join:SEP`, `at:INDEX`, `digits_only`, `phone`,
+`date:FORMAT` (Luxon tokens — `yyyy-LL-dd`, `MM/dd/yyyy`, `h:mm a`),
+`tz:ZONE`, `number`, `boolean`, `default:X`, `required`, and the ones built
+for this step: `date_add:N[:unit]` (days by default; `weeks`, `months`,
+`years`, `hours`, `minutes`; negative to go back — a date-only input such as
+`12/15/2026` or `2026-12-15` comes back date-only, `yyyy-LL-dd`, shifted as a
+calendar day), `eq:X`, `ne:X`, `empty`, `not_empty`, `length` (booleans and
+counts for a later `evaluate_condition`). Dates are read as ISO, SQL,
+RFC 2822, HTTP or the US `M/d/yyyy` shape the court notices carry.
+
+**A `template` is workflow text, not a mapper template.** Its `{{…}}` are
+the step's own placeholders — variables, `{{this.x}}`, `{{env.now}}` — filled
+by the engine before the function runs, exactly as in `input`; a mapper-style
+path into `input` (`{{payload.event}}`) is not a variable and blanks to
+nothing. The finished text is stored as written: it is never read as a
+template again, so text that arrived in a variable (a webhook body, an email)
+cannot smuggle a `{{…|regex:…}}` of its own. And `{{name|modifier}}` written
+in the step is refused at save (workflow placeholders have no modifiers) —
+put the transforms on a `from` rule's `transforms` chain instead.
+
+**A rule that throws fails the step** — `required` on a missing field, an
+unknown transform, a bad regex — with the rule named, and `error_policy`
+decides what happens next. Nothing partial is stored (a hook's partial
+delivery does not apply here).
 
 ---
 

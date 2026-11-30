@@ -2638,7 +2638,8 @@ extraction (Calendly, Jotform, RingCentral, Quo, Clio), a third email-HTML /
 task-text composition or a decision flag; the declarative mapper
 (`services/hookMapper.js` + `hookTransforms.js`, 23 transforms) runs 5 hooks
 and 7 email rules, 0 triggers. Landed: the editor-pane state fix (f8e2b0a),
-S1, run links (above), and S1b, the server-minted links (`lib/deepLinks.js`). Fred 2026-11-30: "the Executions tab has nothing to do
+S1, run links (above), S1b, the server-minted links (`lib/deepLinks.js`), and T1,
+the `transform` internal function. Fred 2026-11-30: "the Executions tab has nothing to do
 with the other two tabs".
 
 - **Run viewers that select the owning record.** Only the workflow run's
@@ -2652,19 +2653,24 @@ with the other two tabs".
   (the pane fix). Candidates: a canvas-head button opening the list as a
   modal or a drawer over the canvas; or a fourth column. Decide with the
   plain-English skin below, since both touch the same chrome.
-- **A `transform` internal function (the "transform step").** Runs
-  `executeMapper(rules, variables)` and returns `set_vars` — an internal
-  function, not a fourth `workflow_steps.type` (no migration, no engine
-  dispatch change, no new code gate; the Test tab previews it for free).
-  Entails: `date_add:N` / `date_sub:N`, `coalesce` and a conditional (`when`)
-  transform in `hookTransforms.js` (today's `date` only formats);
-  `hooks.html`'s mapper rule builder lifted into a shared module (the
-  `paramsMapping.js` pattern) and mounted in workflows.html + sequences.html;
-  a manual page. Converts about half the live code steps (the date shifts,
-  the flag / extract ones). The email-HTML composers do NOT fit a mapper and
-  belong in `send_email` + an email design; the multi-branch normalizers stay
-  code. Mapper runs in-process with Luxon, so firm-local dates are right
-  (the guest engine has no Intl — a real advantage of this route).
+- **Transform step, T2 — the rule builder in the step editor.** T1 landed the
+  `transform` internal function (manual 03/05); its `rules` param is the
+  editor's generic JSON textarea. T2: lift `public/automation/hooks.html`'s
+  mapper rule builder (renderMapperRules / collectMapperRules /
+  syncMapperRulesFromDom) into a shared module on the `paramsMapping.js`
+  pattern, mount it under `rules` in workflows.html (sequences.html has no
+  variables, so no `transform` there), a transform picker fed by
+  `listTransforms()`, and a per-rule live preview against the Test tab's
+  variables. Two things the lift must carry: hooks.html's collectMapperRules
+  DROPS a rule's `default` key on every save (it harvests from / template /
+  value / to / transforms only), so lifted as-is it would strip `default` from
+  transform rules — add the field; and the rule SHAPE (a `to`, exactly one
+  source, known transform names) is checked only when the step runs (the
+  registry validates param types, not rule contents) — the builder should
+  check it at edit time. Then the migration of the live code steps it can replace: the
+  three court date-shift steps first (wf 23 s2, 24 s6, 25 s3 — a `transform`
+  step with `date_add`), the flag / extract steps next; the email-HTML
+  composers stay code or move to `send_email` + an email design.
 - **A plain-English skin on the step editor** (before any second builder —
   there is no non-technical author to build it for yet): step types as
   "Call a URL / Built-in action / Code", param LABELS from `__meta`

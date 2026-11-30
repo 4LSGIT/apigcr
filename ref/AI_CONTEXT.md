@@ -28,6 +28,34 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **`transform` internal function (AUTO_UI T1, 11-30):** `lib/internal_functions/
+  variables.js` — runs `services/hookMapper.js` `executeMapper(rules, input)`
+  (the engine behind hook / ingest-rule mapper transforms) inside a workflow
+  step and returns the output as `set_vars` (one variable per top-level `to`,
+  or all under `output_var`); `output` carries it for `{{this.output.x}}`.
+  Any rule error FAILS the step with the rule named (no partial result —
+  hooks' partial-delivery posture does not apply). `input` is an object param
+  with `placeholderAllowed` (a whole `{{body}}` survives the engine's
+  single-placeholder fast path). A `template` rule is WORKFLOW text: the
+  engine fills its `{{…}}` (variables, this, env) before the function, which
+  then hands it to the mapper as a `value` LITERAL — never re-read as a mapper
+  template, or a sender-controlled variable value could carry
+  `{{x|regex:…}}` into `new RegExp` in-process (review r1); `{{x|t}}` written
+  in a step config is refused at save (`findModifierPlaceholders`), so
+  transforms go on a `from` rule's chain.
+  `services/hookTransforms.js` gained `date_add:N[:unit]` (date-only in →
+  `yyyy-LL-dd` out, shifted as a UTC calendar day; datetime in → ISO out),
+  `eq:X`, `ne:X`, `empty`, `not_empty`, `length`, and ONE parser widening
+  shared by `date:` / `tz:` / `date_add:` — the US `M/d/yyyy` shape (no live
+  mapper rule used a date transform; checked), and `executeRule` gained the
+  rule-level `default:` the hooks manual had documented since the mapper
+  shipped and no code honoured (null / undefined only; no live rule carried
+  the key). Denied to CTA plans
+  (`CTA_FN_DENYLIST` — plumbing). Not a fourth `workflow_steps.type`: no
+  migration, no dispatch change, no code gate; the Test tab previews it. T2
+  (`ref/plans.md`) lifts hooks.html's rule builder into a shared module for
+  the step editor; until then `rules` is the editor's JSON textarea.
+  Tests: `tests/transformFn.test.js`.
 - **Automation runs have a link (AUTO_UI S1, 11-30; no section for the
   manager's record grammar — `public/automationManager.html` RECORD_KINDS is
   the authority):** one vocabulary per sub-page — a primary kind (workflow,

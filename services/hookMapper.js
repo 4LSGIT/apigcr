@@ -201,6 +201,13 @@ function executeRule(rule, input) {
     throw new Error(`Mapping rule for "${rule.to}" has no source (from, template, or value)`);
   }
 
+  // Rule-level fallback. manual/03-YisraFlow/09-yisrahook.md has documented
+  // "`default:` on any rule provides a fallback when the source resolves to
+  // undefined or null" since the mapper shipped, and no code honoured it
+  // (found by AUTO_UI T1's tests, 2026-11-30; no live rule carried the key).
+  // Null and undefined only — '' is a value the source produced.
+  if (rule.default !== undefined && value == null) value = rule.default;
+
   return { key: rule.to, value };
 }
 

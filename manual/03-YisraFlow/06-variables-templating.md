@@ -230,6 +230,11 @@ For workflow steps, `resolveSingle` tries each placeholder key in this order and
 
 There is no step 5: the universal resolver is never consulted (see "Two systems, one syntax" above), so a `{{table.col}}` placeholder only resolves if a variable path happens to match it, and a `|modifier` makes the key match nothing.
 
+To reshape a value — shift a date, pull a field out of a payload, compute a
+flag — without a code step, use the [`transform` function](05-internal-functions.md#transform-workflow-only):
+its rules carry the transforms (`date_add:14`, `regex:…`, `phone`, `eq:yes`),
+and each rule's result becomes a variable.
+
 ### Using the resolver via API
 
 ```

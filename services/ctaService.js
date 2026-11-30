@@ -107,6 +107,9 @@ function registry() {
  *   set_test_var              dev-only (S2 ruling): no business on a public link.
  */
 const CTA_FN_DENYLIST = Object.freeze([
+  // AUTO_UI T1: a transform step only shapes variables for the steps after it
+  // — a public link's plan has no variables to shape (plumbing, §4).
+  'transform',
   'wait_until_time',
   'cta_expiry_sweep',
   'decision_timeout_cleanup',

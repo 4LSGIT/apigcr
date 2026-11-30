@@ -131,14 +131,28 @@ transforms.phone = (v) => {
   return v;
 };
 
+// One date parser for date / tz / date_add. ISO, SQL, RFC 2822 and HTTP as
+// before, plus the US calendar shape the court notices carry ("12/15/2026",
+// "3/1/26") — the ONE widening (AUTO_UI T1, 2026-11-30): before it, a court
+// date fed to `date:` passed through unformatted. No live mapper rule used a
+// date transform when it landed (checked: the five mapper hooks and the seven
+// mapper email rules run regex / trim only). `opts` are luxon's (zone).
+const DATE_ONLY_RE = /^\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/;
+function _parseDateTime(v, opts) {
+  const s = String(v).trim();
+  let dt = DateTime.fromISO(s, opts);
+  if (!dt.isValid) dt = DateTime.fromSQL(s, opts);
+  if (!dt.isValid) dt = DateTime.fromRFC2822(s, opts);
+  if (!dt.isValid) dt = DateTime.fromHTTP(s, opts);
+  if (!dt.isValid) dt = DateTime.fromFormat(s, 'M/d/yyyy', opts);
+  if (!dt.isValid) dt = DateTime.fromFormat(s, 'M/d/yy', opts);
+  return dt;
+}
+
 transforms.date = (v, format) => {
   if (!v || !format) return v;
   try {
-    // Try ISO first, then common formats
-    let dt = DateTime.fromISO(String(v));
-    if (!dt.isValid) dt = DateTime.fromSQL(String(v));
-    if (!dt.isValid) dt = DateTime.fromRFC2822(String(v));
-    if (!dt.isValid) dt = DateTime.fromHTTP(String(v));
+    const dt = _parseDateTime(v);
     if (!dt.isValid) return v;
     return dt.toFormat(format);
   } catch {
@@ -149,14 +163,69 @@ transforms.date = (v, format) => {
 transforms.tz = (v, zone) => {
   if (!v || !zone) return v;
   try {
-    let dt = DateTime.fromISO(String(v), { zone: 'utc' });
-    if (!dt.isValid) dt = DateTime.fromSQL(String(v), { zone: 'utc' });
-    if (!dt.isValid) dt = DateTime.fromRFC2822(String(v));
+    const dt = _parseDateTime(v, { zone: 'utc' });
     if (!dt.isValid) return v;
     return dt.setZone(zone).toISO();
   } catch {
     return v;
   }
+};
+
+// ── Date arithmetic (AUTO_UI T1) ──
+//
+// date_add:N[:unit] — shift a date by N units (negative to go back). unit:
+// days (default) | weeks | months | years | hours | minutes, singular accepted.
+// A DATE-ONLY input ("2026-12-15", "12/15/2026") is shifted as a calendar day
+// in UTC and comes back date-only, "yyyy-LL-dd" — never a datetime, and never
+// a day off across a DST change (the live court workflows shift filed / 341
+// dates this way). A datetime input comes back as an ISO datetime in the zone
+// it carried. Anything unparseable, or a non-numeric N, passes through
+// unchanged like the other date transforms — and so does a bare number or
+// year ("12", "2026"), which luxon's lenient ISO parser would otherwise read
+// as today at noon or Jan 1: only a date-only shape or a datetime (a 4-digit
+// year AND a clock time) is shifted.
+const DATE_UNITS = Object.freeze({
+  minute: 'minutes', minutes: 'minutes', hour: 'hours', hours: 'hours',
+  day: 'days', days: 'days', week: 'weeks', weeks: 'weeks',
+  month: 'months', months: 'months', year: 'years', years: 'years',
+});
+transforms.date_add = (v, n, unit) => {
+  if (v == null || v === '') return v;
+  const amount = Number(n);
+  if (!Number.isFinite(amount)) return v;
+  const u = DATE_UNITS[String(unit ?? 'days').toLowerCase()];
+  if (!u) return v;
+  try {
+    // setZone: a datetime keeps the offset it carried ("…Z", "…-05:00") rather
+    // than being moved into the server's zone; one without an offset is read
+    // in the server's zone (UTC in production).
+    const str = String(v);
+    const dateOnly = DATE_ONLY_RE.test(str);
+    if (!dateOnly && !(/\d{4}/.test(str) && /\d{1,2}:\d{2}/.test(str))) return v;
+    const dt = _parseDateTime(v, dateOnly ? { zone: 'utc' } : { setZone: true });
+    if (!dt.isValid) return v;
+    const shifted = dt.plus({ [u]: amount });
+    return dateOnly ? shifted.toFormat('yyyy-LL-dd') : shifted.toISO();
+  } catch {
+    return v;
+  }
+};
+
+// ── Tests → booleans / counts (AUTO_UI T1) ──
+//
+// For a decision flag a later evaluate_condition branches on: the live code
+// steps compute "needEmailLookup = !matches && email" and the like.
+// eq / ne compare as strings (a number param arrives as a string descriptor
+// arg); null and undefined compare as ''.
+transforms.eq = (v, other) => String(v == null ? '' : v) === String(other == null ? '' : other);
+transforms.ne = (v, other) => String(v == null ? '' : v) !== String(other == null ? '' : other);
+transforms.empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0)
+  || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0);
+transforms.not_empty = (v) => !transforms.empty(v);
+transforms.length = (v) => {
+  if (typeof v === 'string' || Array.isArray(v)) return v.length;
+  if (v && typeof v === 'object') return Object.keys(v).length;
+  return 0;   // numbers, booleans, null: nothing with a length
 };
 
 transforms.number = (v) => {
