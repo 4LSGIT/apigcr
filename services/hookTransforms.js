@@ -228,9 +228,68 @@ transforms.length = (v) => {
   return 0;   // numbers, booleans, null: nothing with a length
 };
 
-transforms.number = (v) => {
-  const n = Number(v);
-  return isNaN(n) ? v : n;
+// ── Arithmetic, membership, lines, lookup (AUTO_UI T3, 2026-11-30) ──
+//
+// What the last code steps a transform step can replace needed: a counter
+// (wf 27: rounds + 1), a validator against a fixed list (wf 38: the Clio
+// command), a newline-separated TEXT column split into a list (wf 39:
+// docs_missing), and a small lookup table (wf 42: template id → chapter).
+//
+// add:N        — v + N for a number or a numeric string; anything else — '',
+//                blanks, null, booleans, arrays, text — passes through (chain
+//                `number:0` first to coerce an unset counter to a start).
+// in:A:B:C     — v itself when String(v) is one of the args, else '' (so a
+//                following `required` fails the step on a value outside the
+//                list — the validator pattern). Args carry spaces as written;
+//                a literal ':' is '\:' (the descriptor parser's escape).
+// lines        — a string → the array of its non-empty trimmed lines
+//                (CRLF or LF). An array passes through; anything else → [].
+// lookup:K=V:K2=V2 — the V whose K equals String(v), else ''. Pairs split at
+//                the FIRST '=' (a value may contain '='); a key or value with
+//                a ':' writes it '\:'. No default: chain `default:X` after.
+transforms.add = (v, n) => {
+  const numeric = typeof v === 'number' ? Number.isFinite(v)
+    : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+  const b = Number(n);
+  if (!numeric || typeof n !== 'string' && typeof n !== 'number' || String(n).trim() === '' || !Number.isFinite(b)) return v;
+  return Number(v) + b;
+};
+
+transforms.in = (v, ...list) => (list.some((x) => String(x) === String(v == null ? '' : v)) ? v : '');
+
+transforms.lines = (v) => {
+  if (Array.isArray(v)) return v;
+  if (typeof v !== 'string') return [];
+  return v.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+};
+
+transforms.lookup = (v, ...pairs) => {
+  const key = String(v == null ? '' : v);
+  for (const p of pairs) {
+    const i = String(p).indexOf('=');
+    if (i < 0) continue;
+    if (String(p).slice(0, i) === key) return String(p).slice(i + 1);
+  }
+  return '';
+};
+
+// number[:FALLBACK] — a number, or the input untouched when it is not numeric;
+// with FALLBACK (AUTO_UI T3), that fallback instead for anything that is not a
+// number or a numeric string — '', blanks, null, undefined, text, booleans,
+// arrays — so "number:0" makes a counter start at 0 from an unset variable. No
+// arg, or an EMPTY arg ("number:"), is the behaviour every live rule had
+// (Number(v) when it is not NaN — Number('') and Number(null) are 0 there).
+transforms.number = (v, fallback) => {
+  const hasFallback = fallback !== undefined && fallback !== '';
+  if (!hasFallback) {
+    const n = Number(v);
+    return isNaN(n) ? v : n;
+  }
+  const numeric = typeof v === 'number' ? Number.isFinite(v)
+    : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+  if (numeric) return Number(v);
+  const f = Number(fallback);
+  return isNaN(f) ? v : f;
 };
 
 transforms.boolean = (v) => {
@@ -334,8 +393,11 @@ function parseTransformDescriptor(descriptor) {
  */
 function applyTransform(descriptor, value) {
   const { name, args } = parseTransformDescriptor(descriptor);
-  const fn = transforms[name];
-  if (!fn) throw new Error(`Unknown transform: "${name}"`);
+  // Own names only: `transforms` is a plain object, so "constructor" or
+  // "toString" would otherwise resolve through Object.prototype and RUN
+  // (review of AUTO_UI T3, 2026-11-30 — latent since the kernel shipped).
+  const fn = Object.prototype.hasOwnProperty.call(transforms, name) ? transforms[name] : null;
+  if (typeof fn !== 'function') throw new Error(`Unknown transform: "${name}"`);
   return fn(value, ...args);
 }
 

@@ -1746,6 +1746,7 @@ tests/hookSpool.test.js
 tests/hookSpoolReplay.mysql.test.js
 tests/hookTransformFailure.mysql.test.js
 tests/hookTransformFailure.test.js
+tests/hookTransforms.additions.test.js
 tests/hookTransforms.test.js
 tests/hooksGate.test.js
 tests/hooksSlugGenerate.test.js

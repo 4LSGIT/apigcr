@@ -360,7 +360,11 @@ for this step: `date_add:N[:unit]` (days by default; `weeks`, `months`,
 `years`, `hours`, `minutes`; negative to go back — a date-only input such as
 `12/15/2026` or `2026-12-15` comes back date-only, `yyyy-LL-dd`, shifted as a
 calendar day), `eq:X`, `ne:X`, `empty`, `not_empty`, `length` (booleans and
-counts for a later `evaluate_condition`). Dates are read as ISO, SQL,
+counts for a later `evaluate_condition`), `add:N` (a counter: chain `number:0`,
+`add:1` — `number:FALLBACK` reads anything that is not a number, blanks and unset values included, as that number), `in:A:B:C` (the value when it is one of the list, else
+empty — followed by `required`, a validator that fails the step), `lines` (a
+newline-separated text to a list), `lookup:K=V:K2=V2` (a small table: the V
+whose K matches, else empty; `default:X` after it for a fallback). Dates are read as ISO, SQL,
 RFC 2822, HTTP or the US `M/d/yyyy` shape the court notices carry.
 
 **A `template` is workflow text, not a mapper template.** Its `{{…}}` are

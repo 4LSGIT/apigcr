@@ -111,7 +111,10 @@ body. Governing migrations in `ref/migrations/`.*
   transforms go on a `from` rule's chain.
   `services/hookTransforms.js` gained `date_add:N[:unit]` (date-only in →
   `yyyy-LL-dd` out, shifted as a UTC calendar day; datetime in → ISO out),
-  `eq:X`, `ne:X`, `empty`, `not_empty`, `length`, and ONE parser widening
+  `eq:X`, `ne:X`, `empty`, `not_empty`, `length` (T1), `add:N`, `in:A:B`,
+  `lines`, `lookup:K=V:K2=V2` (T3 — what the remaining replaceable code steps
+  needed: a counter, a fixed-list validator, a text-to-list split, a table),
+  and ONE parser widening
   shared by `date:` / `tz:` / `date_add:` — the US `M/d/yyyy` shape (no live
   mapper rule used a date transform; checked), and `executeRule` gained the
   rule-level `default:` the hooks manual had documented since the mapper

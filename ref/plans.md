@@ -2658,12 +2658,18 @@ with the other two tabs".
   the step editor. The migration edits live workflow DEFINITIONS, so it ships
   as a self-checking apiSend snippet Fred runs (asserts each step's current
   code by hash, PUTs the `transform` step, re-reads, leaves the draft for Fred
-  to test and publish): the three court date-shift steps first (wf 23 s2
-  `sched_deadline / sched_reminder = filed + 14 / + 12`; wf 24 s6 the 341 −14
-  / −16, conf −7 / −9, 341 +0 / +180; wf 25 s3 the 341 ± and d21 / d28 / d30),
-  then the flag / extract steps (wf 37 s5 / s9 / s13, wf 32 s6, wf 42 s2, wf
-  38 s1). The email-HTML composers (wf 27 s1 / s45, 30, 31, 32 s9 / s15, 37
-  s16 / s31, 48, 49, 51, 52, 54) stay code or move to `send_email` + an email
+  to test and publish). DONE 2026-11-30 for the three court date-shift steps
+  (wf 23 → v2, 24 → v5, 25 → v8; each rule guarded with
+  `regex:^(\d{4}-\d{2}-\d{2})$` so a partial capture stays blank as the code's
+  null did; Fred's call). NEXT, with T3's `add` / `in` / `lines` / `lookup`:
+  wf 27 s9 (rounds + 1), wf 38 s1 (the Clio command validator), wf 39 s2
+  (docs_missing → list + count), wf 42 s2 (template id → chapter table).
+  NOT expressible: wf 32 s6 and wf 37 s5 / s9 / s13 each fold SEVERAL inputs
+  into one flag (`!contactId && first && last`; a scan of an array of custom
+  fields by name) — the mapper reads one source per rule. They stay code
+  (5–10 lines each, safe mode) unless a multi-source `when` rule is designed.
+  The email-HTML composers (wf 27 s1 / s45, 30, 31, 32 s9 / s15, 37 s16 /
+  s31, 48, 49, 51, 52, 54) stay code or move to `send_email` + an email
   design.
 - **The ingest panes' third mapper builder.** emailIngest.html and
   phoneIngest.html carry their own `.mr-*` rule editor (the second copy T2
