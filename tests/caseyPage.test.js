@@ -121,6 +121,48 @@ test('boot: the chip shows the model, the chat list fills, the composer is live;
   expect(offline.E('log').textContent).not.toMatch(/Failed to fetch/);
 });
 
+test('S7: a message_it call draws no trail step in the user\'s chat — live and on replay — and is not counted; the reviewer sees it', async () => {
+  const CTX = '[context — refreshed each turn]\nNow: x';
+  const p = await pane({ turn: () => ndjson([
+    { type: 'chat', id: 9, title: 'q', model: 'claude-sonnet-5-5', effort: 'medium', created: true },
+    { type: 'tool_call', id: 'a', name: 'sql_read', input: { sql: 'SELECT 1 LIMIT 1' } },
+    { type: 'tool_call', id: 'b', name: 'message_it', input: { message: 'the sms route 502s' } },
+    { type: 'tool_result', id: 'b', name: 'message_it', ok: true, code: null, bytes: 30, ms: 40, truncated: false },
+    { type: 'tool_result', id: 'a', name: 'sql_read', ok: true, code: null, bytes: 30, ms: 25, truncated: false },
+    { type: 'final', body: { chat_id: 9, text: 'One.', calls: 2, tool_calls: [{ id: 'a', name: 'sql_read', ok: true }, { id: 'b', name: 'message_it', ok: true }], cost_cents: 0.1, ms: 100, limited: false, stopped: false } },
+  ]), chats: [{ id: 9, title: 'q' }] });
+  p.E('text').value = 'How many?'; p.E('send').click();
+  await new Promise((r) => setTimeout(r, 200));
+  const live = [...p.d.querySelectorAll('.trail .step')];
+  expect(live.map((s) => s.querySelector('button').textContent.split(' ')[0])).toEqual(['sql_read']);
+  expect(p.d.querySelector('.trail').textContent).not.toContain('message_it');
+  expect(p.E('log').textContent).not.toContain('the sms route 502s');   // the log, not body: the page's own script source names the tool
+  expect(p.E('log').textContent).toContain('1 tool call');   // r2: the live meta counts shown calls, as the replay does
+  expect(p.E('log').textContent).not.toContain('2 tool calls');
+  // replay of the stored rows: the tool_use and its tool_result draw nothing, the count says one call
+  const messages = [
+    { seq: 1, role: 'user', content: [T(CTX), T('How many?')] },
+    { seq: 2, role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'sql_read', input: { sql: 'SELECT 1 LIMIT 1' } }, { type: 'tool_use', id: 'tu2', name: 'message_it', input: { message: 'the sms route 502s' } }] },
+    { seq: 3, role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: JSON.stringify({ ok: true, tool: 'sql_read', bytes: 40, ms: 12 }) }, { type: 'tool_result', tool_use_id: 'tu2', content: JSON.stringify({ ok: true, tool: 'message_it', data: { report_id: 51, emailed: true, message: 'sent to IT' }, ms: 40 }) }] },
+    { seq: 4, role: 'assistant', content: [T('One.')], meta: { cost_cents: 0.1 } },
+  ];
+  const r = await pane({ chats: [{ id: 2, title: 'q' }], transcripts: { 2: { status: 'success', chat: { id: 2, title: 'q', model: 'claude-sonnet-5-5' }, messages } } });
+  r.E('chatPick').value = '2'; r.E('chatPick').dispatchEvent(new r.w.Event('change'));
+  await r.tick();
+  const steps = [...r.d.querySelectorAll('.trail .step')];
+  expect(steps.map((s) => s.querySelector('button').textContent.split(' ')[0])).toEqual(['sql_read']);
+  expect(r.E('log').textContent).not.toContain('message_it');
+  expect(r.E('log').textContent).not.toContain('the sms route 502s');
+  expect(r.E('log').textContent).toContain('1 tool call');
+  // the reviewer (Admin → Casey Chats) sees the call and its result
+  const v = await pane({ url: 'https://app.test/casey.html?review=2', review: { status: 'success', chat: { id: 2, user_id: 7, user_name: 'Rena', title: 'q', model: 'claude-sonnet-5-5', effort: 'medium', prompt_version: 'v2.6-x', created_at: '2026-12-01T10:00:00.000Z' }, messages, cards: {}, flags: [] } });
+  for (let i = 0; i < 4; i++) await v.tick();
+  const rsteps = [...v.d.querySelectorAll('.trail .step')];
+  expect(rsteps.map((s) => s.querySelector('button').textContent.split(' ')[0])).toEqual(['sql_read', 'message_it']);
+  expect(v.E('log').textContent).toContain('the sms route 502s');
+  expect(v.E('log').textContent).toContain('2 tool calls');
+});
+
 test('a stored transcript renders: the context block hidden, tool_use + tool_result paired into trail rows, markdown answers with the cost', async () => {
   const transcripts = { 7: { status: 'success', chat: { id: 7, title: 'Overdue tasks', model: 'claude-opus-5-5' }, messages: [
     { seq: 1, role: 'user', content: [T('[context — refreshed each turn]\nNow: x\nActing as: IT\nPage: (none)'), T('Which tasks are overdue?')] },
@@ -1042,7 +1084,7 @@ test('S4b review mode (?review=<id>&seq=<n>): no boot, no composer or chat contr
       { seq: 11, role: 'assistant', content: [T('No.')], meta: { cost_cents: 0.2 } },
     ],
     cards: { 4: { id: 4, chat_id: 23, user_id: 7, tier: 1, summary: 'Create the task', status: 'resumed', steps: [{ step_no: 1, method: 'POST', path: '/api/tasks', body: '{"title":"x"}', tier: 1, purpose: 'p', status: 'applied', http_status: 201, content: { kind: 'generic', fields: [{ label: 'title', value: 'x' }] } }] } },
-    flags: [{ id: 41, user_name: 'Rena', note: 'wrong task', created_at: '2026-11-23T11:00:00.000Z', resolved_at: null, seq: 7, by: 'user' }, { id: 42, user_name: 'Rena', note: 'by casey', created_at: '2026-11-23T11:05:00.000Z', resolved_at: '2026-11-23T12:00:00.000Z', seq: null, by: 'casey' }],
+    flags: [{ id: 41, user_name: 'Rena', note: 'wrong task', created_at: '2026-11-23T11:00:00.000Z', resolved_at: null, seq: 7, by: 'user' }, { id: 42, user_name: 'Rena', note: 'by casey', created_at: '2026-11-23T11:05:00.000Z', resolved_at: '2026-11-23T12:00:00.000Z', seq: null, by: 'casey' }, { id: 43, kind: 'from_casey', user_name: 'Rena', note: 'the <b>sms</b> route 502s', created_at: '2026-11-23T11:06:00.000Z', resolved_at: null, seq: null, by: 'casey' }],   // S7: Casey's own message to IT
   };
   const p = await pane({ url: 'https://app.test/casey.html?review=23&seq=5', review });
   p.w.HTMLElement.prototype.scrollIntoView = p.w.HTMLElement.prototype.scrollIntoView || function () {};
@@ -1056,6 +1098,8 @@ test('S4b review mode (?review=<id>&seq=<n>): no boot, no composer or chat contr
   expect(banner).toMatch(/Reviewing chat 23 of Rena · claude-opus-5-5 \/ high · prompt v2.5-abc/);
   expect(banner).toMatch(/report #41 by Rena on message 7: wrong task/);
   expect(banner).toMatch(/report #42 by Rena \(via Casey\) \(resolved\): by casey/);   // the filer's name always: `by` is client-supplied
+  expect(banner).toMatch(/message to IT #43 from Casey \(in Rena's chat\): the <b>sms<\/b> route 502s/);   // S7: not "by Rena" — the owner's chat, Casey's words, escaped
+  expect(p.E('review').innerHTML).toContain('the &lt;b&gt;sms&lt;/b&gt; route 502s');
   const card = p.d.querySelector('.card');
   expect(card.textContent).toMatch(/Create the task/);
   expect(card.querySelectorAll('.actions button')).toHaveLength(0);   // resumed: nothing to click

@@ -19,8 +19,8 @@
 // the route's validation, limits, readonly_query_log / audit rows and
 // refusals are the tool's. The route's JSON comes back as text; its 4xx is an
 // isError result with the route's message, never a thrown JSON-RPC error.
-// Never offered to a key: api_get, api_write, flag_for_review, sql_read — they
-// act AS A PERSON (S5b, the staff identity).
+// Never offered to a key: api_get, api_write, flag_for_review, message_it,
+// sql_read — they act AS A PERSON (S5b, the staff identity).
 'use strict';
 
 const { keyAllows } = require('../../lib/capabilities');

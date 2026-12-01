@@ -66,17 +66,24 @@ const FROM_ADDR   = () => cfg('email_automations') || 'automations@4lsg.com';
 const ADMIN_EMAIL = () => cfg('email_it') || 'IT@4lsg.com';
 const APP_URL     = () => (cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
 
-const VALID_KINDS = ['problem', 'idea', 'question', 'casey'];   // casey: Casey v2 S4b — a Casey answer flagged for review (the page's flag button or Casey's flag_for_review tool)
+const VALID_KINDS = ['problem', 'idea', 'question', 'casey', 'from_casey'];   // casey: Casey v2 S4b — a Casey answer flagged for review (the page's flag button or Casey's flag_for_review tool); from_casey: Casey v2 S7 — a message Casey itself sends IT (its message_it tool), not shown in the user's chat
+const CASEY_KINDS = ['casey', 'from_casey'];   // both name their chat (context.casey.chat_id) and link to Admin → Casey Chats
 
 const KIND_META = {
   problem:  { emoji: '🐛', label: 'Problem',  color: '#dc2626', bg: '#fef2f2' },
   idea:     { emoji: '💡', label: 'Idea',     color: '#b45309', bg: '#fffbeb' },
   question: { emoji: '❓', label: 'Question', color: '#0369a1', bg: '#f0f9ff' },
   casey:    { emoji: '🐾', label: 'Casey report', color: '#7c3aed', bg: '#f5f3ff' },
+  from_casey: { emoji: '📨', label: 'Message from Casey', color: '#6d28d9', bg: '#f5f3ff' },
 };
 // A Casey report may come without words (the flag alone says "look at this");
 // every other kind needs the reporter's note.
 const CASEY_DEFAULT_NOTE = 'Flagged for review (no note).';
+
+// A from_casey report (S7) is Casey writing to IT, never shown in the user's chat:
+// no reply outcome exists for it (services/issueReportService.js OUTCOMES), so the email
+// offers none — IT answers with a Casey Note or a code change and resolves it in the inbox.
+const FROM_CASEY_NO_REPLY = 'Casey wrote this; it was never shown in the user\'s chat, so there is no reply. Answer with a Casey Note (Admin → Casey Notes) or a code change, then resolve it in the Support Inbox.';
 
 // Caps. sql_mode has no STRICT_TRANS_TABLES (see ref/SCHEMA_CONVENTIONS.md),
 // so an over-length write would TRUNCATE SILENTLY rather than error. Every
@@ -191,9 +198,11 @@ function renderActions(id, kind, hasEmail) {
     + `font-size:13px;text-decoration:none;${primary
       ? 'background:#1d4ed8;color:#ffffff;border:1px solid #1d4ed8'
       : 'background:#ffffff;color:#1d4ed8;border:1px solid #93c5fd'}">${esc(label)}</a>`;
-  const replies = hasEmail
-    ? issueReportService.outcomesFor(kind).map((o) => btn(inboxLink(id, o.key), `Reply: ${o.label}`, false)).join('')
-    : '<div style="font-size:12px;color:#b45309;margin:0 0 6px">The filer has no email address on file — no reply can be sent.</div>';
+  const replies = kind === 'from_casey'
+    ? `<div style="font-size:12px;color:#6d28d9;margin:0 0 6px">${esc(FROM_CASEY_NO_REPLY)}</div>`
+    : hasEmail
+      ? issueReportService.outcomesFor(kind).map((o) => btn(inboxLink(id, o.key), `Reply: ${o.label}`, false)).join('')
+      : '<div style="font-size:12px;color:#b45309;margin:0 0 6px">The filer has no email address on file — no reply can be sent.</div>';
   return `<div style="margin:0 0 18px">
             ${replies}${btn(inboxLink(id, null), 'Open in Support Inbox', true)}
             <div style="font-size:11px;color:#9ca3af">Each button opens the report in YisraCase; nothing is sent until you press Send there.</div>
@@ -214,8 +223,12 @@ function buildEmail({ id, kind, note, userLabel, userEmail, pageUrl, context }) 
   const viewport = dig(ctx, 'browser.viewport');
   const screen   = dig(ctx, 'browser.screen');
 
+  // S7: a from_casey report is Casey's, written in the user's chat — the user is the chat's owner, not the sender
+  const fromCasey = kind === 'from_casey';
+  const who = fromCasey ? `${meta.label} (${userLabel}'s chat)` : `${meta.label} from ${userLabel}`;
   const facts = [
-    ['From',         userLabel + (userEmail ? ` <${userEmail}>` : '')],
+    ['From',         fromCasey ? `Casey, in ${userLabel}'s chat` : userLabel + (userEmail ? ` <${userEmail}>` : '')],
+    ['Chat owner',   fromCasey ? userLabel + (userEmail ? ` <${userEmail}>` : '') : null],
     ['Type',         meta.label],
     ['Active view',  activeView],
     ['Open files',   openFiles],
@@ -234,7 +247,7 @@ function buildEmail({ id, kind, note, userLabel, userEmail, pageUrl, context }) 
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:720px;color:#111827">
       <h2 style="margin:0 0 4px;font-size:19px;color:${meta.color}">
-        ${meta.emoji} ${esc(meta.label)} from ${esc(userLabel)}
+        ${meta.emoji} ${esc(who)}
       </h2>
       <p style="margin:0 0 16px;font-size:12px;color:#9ca3af">Report #${Number(id)} · YisraCase</p>
 
@@ -251,13 +264,13 @@ function buildEmail({ id, kind, note, userLabel, userEmail, pageUrl, context }) 
       <pre style="margin:0;padding:12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;font-size:11px;color:#4b5563;overflow:auto;white-space:pre-wrap;word-break:break-word">${esc(ctxJson)}</pre>
 
       <p style="margin:18px 0 0;font-size:12px;color:#9ca3af">
-        ${kind === 'casey' ? `Flagged from a Casey answer${ctx.casey && ctx.casey.by === 'casey' ? ' by Casey itself (flag_for_review), on the user\'s behalf' : ''} in the YisraCase shell (${esc(APP_URL())}); read the chat in Admin → Casey Chats.` : `Sent by the Help &amp; Support button in the YisraCase shell (${esc(APP_URL())}).
+        ${fromCasey ? `Written by Casey itself (message_it — a model's words, from what it saw in its chat with ${esc(userLabel)}; read the chat before acting on them) in the YisraCase shell (${esc(APP_URL())}); the chat does not show it to the user. Read the chat in Admin → Casey Chats.` : kind === 'casey' ? `Flagged from a Casey answer${ctx.casey && ctx.casey.by === 'casey' ? ' by Casey itself (flag_for_review), on the user\'s behalf' : ''} in the YisraCase shell (${esc(APP_URL())}); read the chat in Admin → Casey Chats.` : ctx.via === 'casey' ? `Sent through Casey — a card the user approved in their own words — in the YisraCase shell (${esc(APP_URL())}).` : `Sent by the Help &amp; Support button in the YisraCase shell (${esc(APP_URL())}).
         The reporter saw none of the technical detail above — only their own message.`}
       </p>
     </div>`;
 
   const text = [
-    `${meta.label} from ${userLabel}${userEmail ? ` <${userEmail}>` : ''}`,
+    fromCasey ? who : `${who}${userEmail ? ` <${userEmail}>` : ''}`,
     `Report #${id}`,
     '',
     note,
@@ -271,7 +284,7 @@ function buildEmail({ id, kind, note, userLabel, userEmail, pageUrl, context }) 
     ctxJson,
   ].join('\n');
 
-  const subject = `[YisraCase] ${meta.emoji} ${meta.label} from ${userLabel}: ${clamp(note.replace(/\s+/g, ' '), 70)}`;
+  const subject = `[YisraCase] ${meta.emoji} ${who}: ${clamp(note.replace(/\s+/g, ' '), 70)}`;
 
   return { subject, html, text };
 }
@@ -283,26 +296,33 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
     const db  = req.db;
     const uid = req.auth?.userId != null ? Number(req.auth.userId) : null;
 
-    const rlKey = Number.isInteger(uid) ? `u:${uid}` : `ip:${getClientIp(req)}`;
+    const kind = VALID_KINDS.includes(req.body?.kind) ? req.body.kind : 'problem';
+    // S7: Casey's own messages (from_casey) count on their own key, so a chatty Casey never
+    // locks the user out of the Help & Support button, nor the user Casey (the tool is once per turn anyway).
+    const rlKey = Number.isInteger(uid) ? `${kind === 'from_casey' ? 'c' : 'u'}:${uid}` : `ip:${getClientIp(req)}`;
     if (limited(rlKey)) {
       return res.status(429).json({ error: 'Too many reports in a short window — give it a few minutes.' });
     }
 
-    const kind = VALID_KINDS.includes(req.body?.kind) ? req.body.kind : 'problem';
     let note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
     if (!note && kind === 'casey') note = CASEY_DEFAULT_NOTE;
     if (!note) return res.status(400).json({ error: 'note is required' });
-    if (kind === 'casey') {
+    if (CASEY_KINDS.includes(kind)) {
       const c = req.body?.context && req.body.context.casey;
       const chatId = c && typeof c === 'object' && !Array.isArray(c) && (typeof c.chat_id === 'number' || typeof c.chat_id === 'string') ? Number(c.chat_id) : NaN;
-      if (!(Number.isInteger(chatId) && chatId > 0)) return res.status(400).json({ error: 'a casey report names its chat: context.casey.chat_id' });
+      if (!(Number.isInteger(chatId) && chatId > 0)) return res.status(400).json({ error: `a ${kind} report names its chat: context.casey.chat_id` });
       c.chat_id = chatId;   // stored as the number the review joins on (a string "5", "5.0" or " 5" would never match)
+      // S7: the chat must be the caller's OWN. A report that says "Casey wrote this" (or a flag) against someone else's
+      // chat is refused — x-casey-via proves nothing (client-settable); ownership does. The email's "Chat owner" is then
+      // true by construction. The pane's flag control exists only outside review mode, so it only ever flags the owner's chat.
+      const [own] = Number.isInteger(uid) ? await db.query('SELECT 1 AS ok FROM casey_chats WHERE id = ? AND user_id = ? LIMIT 1', [chatId, uid]) : [[]];
+      if (!Array.isArray(own) || !own.length) return res.status(400).json({ error: `a ${kind} report names a chat of your own: chat ${chatId} is not yours` });
       if (c.seq != null) c.seq = Number.isInteger(Number(c.seq)) && Number(c.seq) > 0 ? Number(c.seq) : null;
     }
     const noteClamped = clamp(note, NOTE_MAX);
     const pageUrl     = clamp(req.body?.page_url, URL_MAX);
     const contextJson = packContext(req.body?.context);
-    if (kind === 'casey' && !/"chat_id"/.test(contextJson || '')) return res.status(400).json({ error: 'a casey report\'s context is too large to keep its chat' });   // packContext drops an oversized context (24 KB) for its marker: a casey report must keep the chat it names
+    if (CASEY_KINDS.includes(kind) && !/"chat_id"/.test(contextJson || '')) return res.status(400).json({ error: `a ${kind} report's context is too large to keep its chat` });   // packContext drops an oversized context (24 KB) for its marker: a casey report must keep the chat it names
 
     // Attribution. The users row is the authority for the display name; fall
     // back to the JWT username, then to a stable "#id" so a report is never
@@ -422,6 +442,7 @@ router.get('/api/issue-reports', jwtOrApiKey, requireAdmin, async (req, res) => 
          SUM(resolved_at IS NULL AND kind = 'idea')        AS open_idea,
          SUM(resolved_at IS NULL AND kind = 'question')    AS open_question,
          SUM(resolved_at IS NULL AND kind = 'casey')       AS open_casey,
+         SUM(resolved_at IS NULL AND kind = 'from_casey')  AS open_from_casey,
          SUM(resolved_at >= NOW() - INTERVAL 7 DAY)        AS resolved_7d,
          SUM(emailed_at IS NULL)                           AS never_emailed
        FROM issue_reports`

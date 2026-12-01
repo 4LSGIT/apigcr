@@ -95,6 +95,7 @@ const db = { query: jest.fn(async (sql, params) => {
   if (/FROM credentials/i.test(sql)) return [[CRED_ROW]];                          // the seam test's REAL converse
   if (/FROM casey_notes/i.test(sql)) return [mockNotes.rows];                      // S4a: the firm's notes, read once per turn (services/casey/notes.current)
   if (/SELECT user_name, email FROM users/i.test(sql)) return [[{ user_name: 'IT', email: 'it@example.test' }]];   // S4b: the report route's attribution
+  if (/FROM casey_chats WHERE id = \? AND user_id = \? LIMIT 1/i.test(sql)) { const c = mockStore.chats.get(Number(params[0])); return [c && Number(c.user_id) === Number(params[1]) ? [{ ok: 1 }] : []]; }   // S7: the report route's ownership check, answered from the mock store
   if (/INSERT INTO issue_reports/i.test(sql)) { reportRows.push(params); return [{ insertId: 400 + reportRows.length }]; }
   if (/UPDATE issue_reports SET emailed_at/i.test(sql)) return [{ affectedRows: 1 }];
   if (/INSERT INTO ai_calls/i.test(sql)) { aiRows.push(params); return [{ insertId: aiRows.length }]; }
@@ -187,6 +188,44 @@ describe('S4b: flag_for_review through the real report route', () => {
     await turn({ converse: c2, chatId: 1 });
     expect(reportRows).toHaveLength(2);
     expect(JSON.parse(reportRows[1][5]).casey.tool_use_id).toBe('t3');
+  });
+});
+
+describe('S7: message_it through the real report route; the user\'s message to IT is a card', () => {
+  beforeEach(() => { reportRows.length = 0; });
+  test('the model messages IT: one report of kind from_casey filed AS THE USER, the message verbatim, the chat, the model and the prompt_version; a flag in the same turn files too (its own holder); a second message files nothing', async () => {
+    const converse = model([
+      reply([TU('t1', 'message_it', { message: 'POST /api/phone-lines/3/sms answers 502 for a provider 400' }), TU('t2', 'flag_for_review', { note: 'and this chat' }), TU('t3', 'message_it', { message: 'again' })], 'tool_use'),
+      reply([T('Noted.')]),
+    ]);
+    const { events, res } = await turn({ converse, text: 'Text Pat at 9999999998' });
+    expect(res.ok).toBe(true);
+    const results = events.filter((e) => e.type === 'tool_result');
+    expect(results.map((e) => [e.name, e.ok]).sort()).toEqual([['flag_for_review', true], ['message_it', true], ['message_it', true]]);   // a round runs in parallel: completion order is not fixed
+    expect(reportRows.map((r) => r[2]).sort()).toEqual(['casey', 'from_casey']);
+    const [userId, userName, kind, note, pageUrl, contextJson] = reportRows.find((r) => r[2] === 'from_casey');
+    expect([userId, userName, kind, note, pageUrl]).toEqual([6, 'IT', 'from_casey', 'POST /api/phone-lines/3/sms answers 502 for a provider 400', null]);   // the user's identity, Casey's words, no prefix
+    expect(JSON.parse(contextJson)).toEqual({ casey: { chat_id: 1, seq: null, model: 'claude-sonnet-5-5', prompt_version: sig(), by: 'casey', tool_use_id: 't1' } });
+    const blocks = stored(1)[2].content;   // the stored results follow the tool_use order
+    const [m1, f, m2] = blocks.map((b) => JSON.parse(b.content).data);
+    expect(m1).toMatchObject({ emailed: true, message: 'sent to IT' });
+    expect(f).toMatchObject({ emailed: true, message: 'filed for review' });
+    expect([m1.report_id, f.report_id].sort()).toEqual([401, 402]);
+    expect(m2).toEqual({ report_id: m1.report_id, already: true, message: 'this turn already messaged IT — nothing more was sent' });
+  });
+  test('the USER\'s message to IT is a T1 card on POST /api/issue-reports (proposable in this catalog), filed by nobody until approved', async () => {
+    const converse = model([
+      reply([TU('t1', 'api_write', { summary: 'Tell IT about the export', steps: [{ method: 'POST', path: '/api/issue-reports', body: { kind: 'problem', note: 'The export button does nothing on the tasks tab.', context: { via: 'casey' } }, purpose: 'the user\'s report to IT' }] })], 'tool_use'),
+    ]);
+    const { events, res } = await turn({ converse, text: 'Tell IT the export button does nothing' });
+    expect(res.ok).toBe(true);
+    const w = events.find((e) => e.type === 'tool_result' && e.name === 'api_write');
+    expect(w.ok).toBe(true);
+    const block = stored(1)[2].content.find((b) => b.type === 'tool_result');
+    expect(JSON.parse(block.content).data).toMatchObject({ card_id: 1, status: 'proposed', tier: 'T1', steps: [{ step: 1, method: 'POST', path: '/api/issue-reports', tier: 'T1', route: '/api/issue-reports' }] });
+    expect(cards._store.cards.get(1)).toMatchObject({ status: 'proposed', tier: 1 });
+    expect(JSON.parse(cards._store.cards.get(1).steps[0].body)).toEqual({ kind: 'problem', note: 'The export button does nothing on the tasks tab.', context: { via: 'casey' } });   // the prompt's body shape: the route's footer then says it came through Casey
+    expect(reportRows).toHaveLength(0);   // nothing filed: the card waits for the user's Approve
   });
 });
 

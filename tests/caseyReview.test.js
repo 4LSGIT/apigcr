@@ -45,7 +45,7 @@ const dbStub = {
     if (/FROM casey_messages WHERE chat_id = \? ORDER BY seq/.test(s)) return [MESSAGES[Number(params[0])] || []];
     if (/FROM casey_cards WHERE chat_id = \? ORDER BY id/.test(s)) return [Number(params[0]) === 23 ? [{ id: 4, chat_id: 23, user_id: 7, tool_use_id: 'a', tier: 1, summary: 'Create the task', status: 'resumed', decline_note: null, resumed_at: null, created_at: new Date() }] : []];
     if (/FROM casey_card_steps WHERE card_id = \?/.test(s)) return [[{ id: 9, card_id: 4, step_no: 1, method: 'POST', path: '/api/tasks', body: '{"title":"x"}', path_sent: null, body_sent: null, tier: 1, purpose: 'p', status: 'applied', claim_token: 'secret', http_status: 201, result: '{"id":77}', idempotency_key: 'k', claimed_at: null, settled_at: null }]];
-    if (/FROM issue_reports WHERE kind = 'casey'/.test(s)) return [Number(params[0]) === 23 ? [{ id: 41, user_name: 'Rena', note: 'wrong task', created_at: new Date(), resolved_at: null, seq: 2, flagged_by: 'user' }] : []];
+    if (/FROM issue_reports WHERE kind IN \('casey', 'from_casey'\)/.test(s)) return [Number(params[0]) === 23 ? [{ id: 41, kind: 'casey', user_name: 'Rena', note: 'wrong task', created_at: new Date(), resolved_at: null, seq: 2, flagged_by: 'user' }] : []];   // S7: both Casey kinds
     throw new Error('unexpected sql: ' + s);
   },
 };
@@ -120,7 +120,7 @@ test('one chat: the owner, every stored block (thinking kept), the cards present
   expect(r.body.cards['4'].steps[0]).toMatchObject({ step_no: 1, method: 'POST', path: '/api/tasks', status: 'applied', http_status: 201 });
   expect(r.body.cards['4'].steps[0].content).toBeDefined();
   expect(JSON.stringify(r.body)).not.toContain('secret');   // the claim token never leaves the store
-  expect(r.body.flags).toEqual([expect.objectContaining({ id: 41, user_name: 'Rena', note: 'wrong task', seq: 2, by: 'user' })]);
+  expect(r.body.flags).toEqual([expect.objectContaining({ id: 41, kind: 'casey', user_name: 'Rena', note: 'wrong task', seq: 2, by: 'user' })]);
   expect((await call('/api/casey/review/22')).body).toMatchObject({ messages: [], cards: {}, flags: [] });
   expect((await call('/api/casey/review/999')).status).toBe(404);
   expect((await call('/api/casey/review/abc')).status).toBe(404);

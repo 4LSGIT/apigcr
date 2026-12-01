@@ -16,6 +16,10 @@ default and lets them resolve, reopen, or **respond to the sender**.
 
 A fourth kind, **Casey**, comes from the flag under a Casey answer (or from Casey itself, when it is stuck): the report names the chat and the message. Its detail row carries **Open chat N at message M**, which opens the conversation in Admin → Casey Chats (superuser, with the step-up). Read it there, fix the cause (a Casey Note, or the app), then respond from here as for any report; the outcomes for this kind are Fixed with a Casey Note, Fixed in the app, Casey was right, and Other. The note may be empty — the flag alone was the report.
 
+### Messages from Casey
+
+A fifth kind, **From Casey**, is Casey writing to IT on its own: something it noticed that the user cannot fix — a route that fails or answers wrongly, data that contradicts itself, a feature a user needed that the app lacks, one of its own notes gone stale. Casey sends it at once, without a card and without telling the user (the call does not appear in their chat); the report is filed under the user whose chat it was (the **From** column), the email is headed *Message from Casey (their chat)*, and the detail row's **Open chat N** opens the conversation. There is nothing to reply to — the message was never shown in the user's chat — so the row has no **Respond to sender**: answer Casey with a Casey Note or a change in the app, then **Resolve**. (A user who wants IT told something asks Casey, which proposes a card they approve; that files an ordinary Problem / Idea / Question under their name, replies and all.)
+
 ### Responding to the sender
 
 Expand a report and press **Respond to sender**. Pick an outcome, add a message
@@ -38,6 +42,10 @@ The outcomes depend on what kind of report it is:
 | Problem | Fixed · Can't reproduce · Working as designed · Already implemented · Other |
 | Idea | Done · Added to the list · Already implemented · Won't do · Other |
 | Question | Answered |
+
+A **From Casey** report has no outcomes: nobody filed it but Casey, and the
+user's chat never showed it. **Respond to sender** is not offered for it; resolve it once
+Casey has its note or the fix is live.
 
 **Other** and **Answered** have no standard text. Your message *is* the reply,
 so they need one. The dialog shows the standard text before you send.

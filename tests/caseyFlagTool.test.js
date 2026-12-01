@@ -67,8 +67,13 @@ test('without a chat (the SU test route) nothing is filed: a dry run; a blank no
 });
 
 test('refusals: no Authorization → NO_AUTH; a 429 / 400 / non-JSON answer → FLAG_FAILED naming the status; a hung route → TIMEOUT; the turn is not marked', async () => {
-  const noAuth = await tools.runTool('flag_for_review', ctx({ fetch: okFetch(), headers: {} }), { note: 'x' });
+  const cNo = ctx({ fetch: okFetch(), headers: {} });
+  const noAuth = await tools.runTool('flag_for_review', cNo, { note: 'x' });
   expect(noAuth).toMatchObject({ ok: false, error: { code: 'NO_AUTH' } });
+  // S7 review r1: NO_AUTH is checked BEFORE the turn holder is claimed (as in S4b) — a second call must answer, never hang on an unsettled holder
+  const second = await Promise.race([tools.runTool('flag_for_review', cNo, { note: 'y' }), new Promise((r) => setTimeout(() => r('HUNG'), 500))]);
+  expect(second).toMatchObject({ ok: false, error: { code: 'NO_AUTH' } });
+  expect([cNo.turn.flagging, cNo.turn.flagged]).toEqual([null, null]);
   for (const [status, body] of [[429, JSON.stringify({ error: 'Too many reports in a short window' })], [400, JSON.stringify({ error: 'a casey report names its chat' })], [200, 'not json'], [200, JSON.stringify({ id: 9 })]]) {   // a 200 with an id is not the route's 201: not filed
     const c = ctx({ fetch: jest.fn(async () => ({ status, text: async () => body })) });
     const r = await tools.runTool('flag_for_review', c, { note: 'x' });

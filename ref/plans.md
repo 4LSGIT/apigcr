@@ -2855,7 +2855,7 @@ with the other two tabs".
   asserts the kept claim and the 409).
 - **Casey v2 S5b — the MCP staff identity** (2026-11-23): S5a serves session
   keys only. The design's §4.9 server for STAFF (api_get / api_write with the
-  client's approval, flag_for_review, sql_read on the report pool) waits for a
+  client's approval, flag_for_review, message_it, sql_read on the report pool) waits for a
   user-bound credential — the access arc's user-bound key, or OAuth once the
   MCP auth spec is checked. Also: `tasks.own` as an MCP tool on request; key
   hygiene from the S5a glance (revoke `gpt`, `temp`, `fil2-session`; scope

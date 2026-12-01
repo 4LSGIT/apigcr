@@ -170,7 +170,7 @@ async function listForReview(db, { user = null, q = '', flagged = false, before 
   const needle = String(q || '').trim();
   if (needle) { where.push("c.title LIKE ? ESCAPE '\\\\'"); params.push('%' + needle.replace(/[\\%_]/g, (ch) => '\\' + ch) + '%'); }
   if (before) { where.push('c.updated_at < ?'); params.push(before); }
-  const flagsSub = `(SELECT COUNT(*) FROM issue_reports r WHERE r.kind = 'casey' AND JSON_UNQUOTE(JSON_EXTRACT(r.context, '$.casey.chat_id')) = CAST(c.id AS CHAR))`;
+  const flagsSub = `(SELECT COUNT(*) FROM issue_reports r WHERE r.kind IN ('casey', 'from_casey') AND JSON_UNQUOTE(JSON_EXTRACT(r.context, '$.casey.chat_id')) = CAST(c.id AS CHAR))`;   // S7: Casey's own messages to IT name the chat too
   if (flagged) where.push(`${flagsSub} > 0`);
   const [rows] = await db.query(
     `SELECT c.id, c.user_id, u.user_name, c.title, c.model, c.effort, c.prompt_version, c.created_at, c.updated_at,
@@ -190,13 +190,13 @@ async function getForReview(db, id) {
   return c ? { ...c, id: Number(c.id), user_id: Number(c.user_id) } : null;
 }
 
-/** The casey reports that name this chat: [{ id, seq, note, user_name, created_at, resolved_at, by }]. */
+/** The casey reports that name this chat — flags and, since S7, Casey's own messages to IT: [{ id, kind, seq, note, user_name, created_at, resolved_at, by }]. */
 async function flagsForReview(db, chatId) {
   const [rows] = await db.query(
-    `SELECT id, user_name, note, created_at, resolved_at,
+    `SELECT id, kind, user_name, note, created_at, resolved_at,
             JSON_EXTRACT(context, '$.casey.seq') AS seq, JSON_UNQUOTE(JSON_EXTRACT(context, '$.casey.by')) AS flagged_by
-       FROM issue_reports WHERE kind = 'casey' AND JSON_UNQUOTE(JSON_EXTRACT(context, '$.casey.chat_id')) = CAST(? AS CHAR) ORDER BY id`, [chatId]);
-  return rows.map((r) => ({ id: Number(r.id), user_name: r.user_name, note: r.note, created_at: r.created_at, resolved_at: r.resolved_at, seq: r.seq == null ? null : Number(r.seq), by: r.flagged_by || 'user' }));   // `by` is a reserved word: aliased flagged_by in SQL
+       FROM issue_reports WHERE kind IN ('casey', 'from_casey') AND JSON_UNQUOTE(JSON_EXTRACT(context, '$.casey.chat_id')) = CAST(? AS CHAR) ORDER BY id`, [chatId]);
+  return rows.map((r) => ({ id: Number(r.id), kind: r.kind, user_name: r.user_name, note: r.note, created_at: r.created_at, resolved_at: r.resolved_at, seq: r.seq == null ? null : Number(r.seq), by: r.flagged_by || 'user' }));   // `by` is a reserved word: aliased flagged_by in SQL
 }
 
 module.exports = {

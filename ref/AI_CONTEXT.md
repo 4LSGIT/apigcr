@@ -79,6 +79,22 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
+- **Casey messages IT on its own; the user messages IT through Casey (Casey v2
+  S7, 12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S7):** `services/casey/tools/message_it.js`
+  (the ninth tool) files an issue report of kind `from_casey` through the real
+  `POST /api/issue-reports` over loopback as the user (`issueReportPost.js`,
+  shared with `flag_for_review`) — the Support Inbox and the IT email, NO card,
+  the user not told (the pane hides the step outside review: `HIDDEN_TOOLS`),
+  once per turn on its own holder; both Casey kinds must name a chat of the
+  CALLER's own (`casey_chats` id + user_id, else 400). `from_casey` has no reply
+  outcomes (`issueReportService.OUTCOMES`; `respond()` refuses the row: it is Casey's,
+  never shown in the user's chat — answer Casey with a Casey Note or code, then resolve); its own
+  rate-limit key (`c:<uid>`); the email headed *Message from Casey (<user>'s
+  chat)*. The USER's message to IT is an ordinary T1 `api_write` card on
+  `POST /api/issue-reports` under their name — the prompt (v2.6) names both
+  paths. Migration `ref/migrations/2026-12-01_casey_s7_from_casey_kind.sql`
+  (`scripts/caseyS7FromCaseyKind.js`), SQL → backend. The review banner and
+  `chats.flagsForReview` carry both Casey kinds with `kind`.
 - **A send card names the opt-out BEFORE Approve (Casey v2 S6d-5, 11-30; §33 /
   ref/CASEY_V2_DESIGN.md §9 S6d-5):** `lib/caseyOptoutHint.js` — for each
   PENDING step on a gated send route (the SMS send, the mail hub's send /
@@ -278,7 +294,9 @@ body. Governing migrations in `ref/migrations/`.*
   required). The pane's flag control under every stored answer, and the
   `flag_for_review` tool (one per turn, filed through the real route over
   loopback as the user) file it; the Support Inbox shows a Casey card and an
-  "Open chat" link. RULING (Fred): a superuser may read ANY chat — `GET
+  "Open chat" link. S7 (12-01) adds `from_casey` — Casey's own message to IT via
+  `message_it`, same route, no card, hidden from the user's chat, no reply outcomes (§0).
+  RULING (Fred): a superuser may read ANY chat — `GET
   /api/casey/review[/:id]` behind the SU casey guard (elevation); Admin → Casey Chats (`public/caseyReview.html`) lists every
   user's chats and hosts the pane in review mode (`casey.html?review=<id>`).
   The S2 "private to its user, superusers included" rule is over; the manual

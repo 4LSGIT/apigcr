@@ -14,7 +14,7 @@ const loop = require('../services/casey/loop');
 const aiService = require('../services/aiService');
 
 test('version pinned; the text is built once and byte-identical; the schema context and the rules are in it', () => {
-  expect(prompt.VERSION).toBe('v2.5');   // S4b: flag_for_review
+  expect(prompt.VERSION).toBe('v2.6');   // S7: message_it + the Help & Support paragraph
   const a = prompt.systemText();
   const b = prompt.systemText();
   expect(a).toBe(b);
@@ -28,6 +28,8 @@ test('version pinned; the text is built once and byte-identical; the schema cont
     'family_notes', 'log.log_date', 'firm-local wall clock', 'email_log.processed_at', 'the comment wins',
     // S4b: the flag — when, once per turn, tell the user
     'flag_for_review', 'three consecutive failures of the same tool', 'Once per turn at most', 'tell the user the chat was flagged',
+    // S7: the Support Inbox — the USER's message to IT is a card under their name; Casey's own goes through message_it, no card, not shown in their chat
+    'message_it', 'reads its Support Inbox', 'propose a card: POST /api/issue-reports with {kind: "problem" | "idea" | "question", note, context: {"via": "casey"}}', 'IT may reply to them by email', 'never as a card they must approve for you', 'it does not appear in their chat and you need not mention it', 'if they ask, say so',
     // S3b: writes are PROPOSED as cards, never run by Casey; the outcome protocol; refusals and declines
     'api_write', 'card the user approves', 'turn ENDS', 'WRITTEN BY THE APP', 'DECLINED by the user', 'NOT ACTED ON', 'RECORD DATA', 'Read that block before answering', '"$1.task_id"', 'can never be filled in', 'A DECLINED card means no', 'is not a refusal']) {
     expect(a).toContain(must);
@@ -50,7 +52,7 @@ test('generic: Casey\'s own text names no firm or person (the manifest\'s exampl
 test('signature(tools): stable across calls, changes with the tool definitions or the text', () => {
   const defs = tools.definitions();
   const s1 = prompt.signature(defs);
-  expect(s1).toMatch(/^v2\.5-[0-9a-f]{8}$/);
+  expect(s1).toMatch(/^v2\.6-[0-9a-f]{8}$/);
   expect(prompt.signature(tools.definitions())).toBe(s1);
   const altered = defs.map((d, i) => (i === 0 ? { ...d, description: d.description + ' ' } : d));
   expect(prompt.signature(altered)).not.toBe(s1);

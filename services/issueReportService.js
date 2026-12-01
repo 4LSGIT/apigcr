@@ -50,7 +50,7 @@ const MESSAGE_MAX = 2000;
 const REPLY_DEBOUNCE_S = 30;
 const CLAIM_STALE_MIN = 15;     // > nodemailer's 2 min connect + 10 min socket defaults
 
-const KIND_LABEL = { problem: 'problem report', idea: 'idea', question: 'question', casey: 'Casey report' };   // casey: Casey v2 S4b — a flagged Casey answer
+const KIND_LABEL = { problem: 'problem report', idea: 'idea', question: 'question', casey: 'Casey report', from_casey: 'message from Casey' };   // casey: Casey v2 S4b — a flagged Casey answer; from_casey: S7 — Casey's own message to IT
 
 // Per kind, in display order. `text` is the generic part of the reply; an
 // outcome with needsMessage has none worth sending alone, so the admin's
@@ -94,7 +94,13 @@ const OUTCOMES = Object.freeze({
       text: 'Thanks for flagging that Casey answer. We read the chat: Casey answered as it should have. If something still looks wrong, reply to this email with what you expected.' },
     { key: 'other', label: 'Other', needsMessage: true, text: '' },
   ]),
+  // Casey v2 S7: a message Casey itself sent IT (its message_it tool), never
+  // shown in the user's chat — there is NOBODY to reply to by email: no outcomes, and
+  // respond() refuses the row outright. IT answers Casey with a Casey Note or a
+  // code change, then resolves the report.
+  from_casey: Object.freeze([]),
 });
+const NO_REPLY_KINDS = Object.freeze(Object.keys(OUTCOMES).filter((k) => OUTCOMES[k].length === 0));
 
 function outcomesFor(kind) {
   return (OUTCOMES[kind] || []).map((o) => ({
@@ -180,6 +186,7 @@ async function respond(db, { id, outcome: outcomeKey, message, resolve, by }) {
        LEFT JOIN users u ON u.user = r.user_id
       WHERE r.id = ? LIMIT 1`, [rid]);
   if (!row) throw fail(404, 'Not found');
+  if (NO_REPLY_KINDS.includes(row.kind)) throw fail(400, `a ${KIND_LABEL[row.kind] || row.kind} has no reply: it is Casey's, never shown in the user's chat. Answer Casey with a Casey Note or a code change, then resolve the report.`);
 
   const outcome = findOutcome(row.kind, outcomeKey);
   if (!outcome) throw fail(400, `outcome must be one of: ${(OUTCOMES[row.kind] || []).map((o) => o.key).join(', ')}`);

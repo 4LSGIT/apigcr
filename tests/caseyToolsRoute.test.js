@@ -50,7 +50,7 @@ test('GET /api/casey/tools: SU + elevation only; lists the six definitions and t
   expect(r.status).toBe(200);
   expect(r.body.status).toBe('success');
   expect(r.body).not.toHaveProperty('enabled');   // S6: no switch
-  expect(r.body.tools.map((t) => t.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review']);   // S4b: flag_for_review
+  expect(r.body.tools.map((t) => t.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it']);   // S4b: flag_for_review; S7: message_it
   expect(Object.keys(r.body.tools[0])).toEqual(['name', 'description', 'input_schema']);
 });
 

@@ -42,10 +42,12 @@ function loadYcSubTab() {
 // ── 1. the service's pure parts ──────────────────────────────────────────────
 
 describe('issueReportService — outcomes and the reply email', () => {
-  test('every report kind has outcomes; keys fit the column and are unique per kind', () => {
-    expect(Object.keys(S.OUTCOMES).sort()).toEqual(['casey', 'idea', 'problem', 'question']);   // = api.issueReports VALID_KINDS (casey: Casey v2 S4b)
+  test('every report kind has outcomes but from_casey (nobody to reply to); keys fit the column and are unique per kind', () => {
+    expect(Object.keys(S.OUTCOMES).sort()).toEqual(['casey', 'from_casey', 'idea', 'problem', 'question']);   // = api.issueReports VALID_KINDS (casey: Casey v2 S4b; from_casey: S7)
+    expect(S.OUTCOMES.from_casey).toEqual([]);   // S7: Casey wrote it, never shown in the user's chat — no email reply exists
     for (const [kind, outs] of Object.entries(S.OUTCOMES)) {
       const keys = outs.map((o) => o.key);
+      if (kind !== 'from_casey') expect(keys.length).toBeGreaterThan(0);
       expect(new Set(keys).size).toBe(keys.length);
       for (const o of outs) {
         expect(o.key).toMatch(/^[a-z_]{1,24}$/);                     // issue_reports.resolution varchar(24)
@@ -107,6 +109,17 @@ describe('issueReportService.respond — a reply that went out is never reported
     expect(out).toEqual({ ok: true, resolved: resolve, to: 'a@example.test' });
     expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
   });
+  test('S7: a from_casey row is refused outright (400, says what to do instead) — before any claim, with any outcome, even with the user\'s address on file', async () => {
+    const fc = { query: jest.fn(async (sql) => {
+      if (/FROM issue_reports r/.test(String(sql))) return [[{ id: 10, kind: 'from_casey', note: 'n', user_id: 5, created_at: null, user_email: 'a@example.test', user_fname: 'A' }], []];
+      throw new Error('must not write: ' + sql);
+    }) };
+    for (const outcome of ['fixed', 'noted', 'other', undefined]) {
+      await expect(S.respond(fc, { id: 10, outcome, message: 'hi', resolve: true, by: 'IT' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/message from Casey has no reply.*Casey Note/) });
+    }
+    expect(fc.query).toHaveBeenCalledTimes(4);   // the row read only
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
 });
 
 // ── 2. the route ─────────────────────────────────────────────────────────────
@@ -117,13 +130,14 @@ describe('api.issueReports — the notification buttons and the respond gate', (
   afterAll(() => { process.env.JWT_SECRET = OLD; });
   beforeEach(() => { emailService.sendEmail.mockReset(); emailService.sendEmail.mockResolvedValue({}); });
 
-  function appWith(userRow) {
+  function appWith(userRow, { chatOwner = true } = {}) {
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
       req.db = { query: async (sql) => {
         const s = String(sql);
         if (/SELECT user_name, email FROM users/.test(s)) return [[userRow].filter(Boolean), []];
+        if (/FROM casey_chats WHERE id = \? AND user_id = \? LIMIT 1/.test(s)) return [chatOwner === false ? [] : [{ ok: 1 }], []];   // S7: the chat is the caller's own (chatOwner false: nobody's)
         if (/INSERT INTO issue_reports/.test(s)) return [{ insertId: 41 }, []];
         return [{ affectedRows: 1 }, []];
       } };
@@ -174,11 +188,12 @@ describe('api.issueReports — the notification buttons and the respond gate', (
     const blankOther = await call(app, 'POST', '/api/issue-reports', { kind: 'problem', note: '  ', context: { casey: { chat_id: 23 } } }, ['staff'], U);
     expect(blankOther.status).toBe(400);   // only a casey report may come without words
     for (const bad of [[23], true, { n: 23 }, '0', -1, 'abc']) expect([bad, (await call(app, 'POST', '/api/issue-reports', { kind: 'casey', note: 'n', context: { casey: { chat_id: bad } } }, ['staff'], 902)).status]).toEqual([bad, 400]);
-    // a numeric string is stored as the NUMBER the review joins on
-    const stored = [];
-    const appRec = (() => { const a = express(); a.use(express.json()); a.use((req, _res, next) => { req.db = { query: async (sql, params) => { const s = String(sql); if (/SELECT user_name, email FROM users/.test(s)) return [[{ user_name: 'S', email: null }], []]; if (/INSERT INTO issue_reports/.test(s)) { stored.push(params); return [{ insertId: 42 }, []]; } return [{ affectedRows: 1 }, []]; } }; next(); }); a.use(require('../routes/api.issueReports')); return a; })();
+    // a numeric string is stored as the NUMBER the review joins on; the ownership check (S7) asks for the chat AS THAT NUMBER and the caller
+    const stored = []; const owned = [];
+    const appRec = (() => { const a = express(); a.use(express.json()); a.use((req, _res, next) => { req.db = { query: async (sql, params) => { const s = String(sql); if (/SELECT user_name, email FROM users/.test(s)) return [[{ user_name: 'S', email: null }], []]; if (/FROM casey_chats WHERE id = \? AND user_id = \? LIMIT 1/.test(s)) { owned.push(params); return [[{ ok: 1 }], []]; } if (/INSERT INTO issue_reports/.test(s)) { stored.push(params); return [{ insertId: 42 }, []]; } return [{ affectedRows: 1 }, []]; } }; next(); }); a.use(require('../routes/api.issueReports')); return a; })();
     expect((await call(appRec, 'POST', '/api/issue-reports', { kind: 'casey', note: 'n', context: { casey: { chat_id: ' 5 ', seq: '3' } } }, ['staff'], 903)).status).toBe(201);
     expect(JSON.parse(stored[0][5]).casey).toEqual({ chat_id: 5, seq: 3 });
+    expect(owned).toEqual([[5, 903]]);   // S7: chat 5, user 903 — the number, the caller
     // a crafted context too large to keep (24 KB: packContext drops it for a marker) cannot file a casey report that names no chat
     expect((await call(appRec, 'POST', '/api/issue-reports', { kind: 'casey', note: 'n', context: { casey: { chat_id: 5 }, pad: 'x'.repeat(30000) } }, ['staff'], 904)).status).toBe(400);
     expect(stored).toHaveLength(1);
@@ -192,6 +207,55 @@ describe('api.issueReports — the notification buttons and the respond gate', (
     const base = 'https://app.4lsg.com/?open=tabPanel~adminSupportInbox~r41';
     expect(links.map(([label]) => label)).toEqual(['Reply: Fixed with a Casey Note', 'Reply: Fixed in the app', 'Reply: Casey was right', 'Reply: Other', 'Open in Support Inbox']);
     expect(links[0][1]).toBe(`${base}~noted`);
+  });
+
+  test('S7 a from_casey report (Casey\'s own message to IT): its chat is required and so is the message; the email is headed as Casey\'s in the user\'s chat, offers NO reply (says why) and only "Open"; its own rate-limit key', async () => {
+    const app = appWith({ user_name: 'Shoshana', email: 's@example.test' });
+    const U = 911;
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: 'n', context: { casey: {} } }, ['staff'], U))).toMatchObject({ status: 400, body: { error: expect.stringMatching(/from_casey report names its chat: context\.casey\.chat_id/) } });
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: '  ', context: { casey: { chat_id: 23 } } }, ['staff'], U)).status).toBe(400);   // no default note: a blank message is nothing to tell IT
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: 'n', context: { casey: { chat_id: 5 }, pad: 'x'.repeat(30000) } }, ['staff'], U)).status).toBe(400);   // too large to keep its chat
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+    const r = await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: 'POST /api/phone-lines/3/sms answers 502 for a provider 400', context: { casey: { chat_id: 23, seq: null, model: 'claude-opus-5-5', prompt_version: 'v2.6-x', by: 'casey', tool_use_id: 'tu1' } } }, ['staff'], U);
+    expect(r).toMatchObject({ status: 201, body: { id: 41, emailed: true } });
+    const mail = sentMail();
+    expect(mail.subject).toBe("[YisraCase] 📨 Message from Casey (Shoshana's chat): POST /api/phone-lines/3/sms answers 502 for a provider 400");
+    expect(mail.html).toContain("Message from Casey (Shoshana&#39;s chat)".replace('&#39;', "'"));
+    expect(mail.html).toContain('Casey, in Shoshana&#39;s chat'.replace('&#39;', "'"));
+    expect(mail.html).toContain('Chat owner');
+    expect(mail.html).toContain('s@example.test');
+    expect(mail.html).toContain('it was never shown in the user\'s chat, so there is no reply. Answer with a Casey Note');
+    expect(mail.html).toContain('Written by Casey itself (message_it — a model\'s words');
+    expect(mail.html).toContain('read the chat before acting on them');
+    expect(mail.html).not.toContain('Reply:');
+    expect(hrefs(mail.html)).toEqual([['Open in Support Inbox', 'https://app.4lsg.com/?open=tabPanel~adminSupportInbox~r41']]);
+    expect(mail.text.split('\n')[0]).toBe("Message from Casey (Shoshana's chat)");
+    expect(mail.text).toContain('From: Casey, in Shoshana\'s chat');
+    // the limiter: Casey's messages count on their own key (c:<uid>), the user's reports on theirs (u:<uid>) — the five above (3 refused + 1 filed + the oversized one) and six more fill Casey's; the user's button still works, and Casey's eleventh is 429
+    for (let i = 0; i < 6; i++) expect((await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: `m${i}`, context: { casey: { chat_id: 23 } } }, ['staff'], U)).status).toBe(201);
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'from_casey', note: 'eleventh', context: { casey: { chat_id: 23 } } }, ['staff'], U)).status).toBe(429);
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'problem', note: 'the user\'s own report still files' }, ['staff'], U)).status).toBe(201);
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'casey', note: 'and a flag', context: { casey: { chat_id: 23 } } }, ['staff'], U)).status).toBe(201);   // a flag is the user's budget, not Casey's message budget
+  });
+
+  test('S7 both Casey kinds name a chat of the CALLER\'s own: another user\'s chat (or no row) is 400 and nothing is filed or emailed (a uid-less caller takes the same 400 by construction — `[[]]` — not driven here: the internal-key path loads firmConfig)', async () => {
+    const app = appWith({ user_name: 'Mallory', email: 'm@example.test' }, { chatOwner: false });
+    for (const kind of ['casey', 'from_casey']) {
+      const r = await call(app, 'POST', '/api/issue-reports', { kind, note: 'spoof', context: { casey: { chat_id: 23 } } }, ['staff'], 921);
+      expect([kind, r.status, r.body.error]).toEqual([kind, 400, `a ${kind} report names a chat of your own: chat 23 is not yours`]);
+    }
+    expect(emailService.sendEmail).not.toHaveBeenCalled();
+    expect((await call(app, 'POST', '/api/issue-reports', { kind: 'problem', note: 'but my own report files' }, ['staff'], 921)).status).toBe(201);   // no chat to own
+  });
+
+  test('S7 the USER\'s message through Casey: an ordinary kind with context.via casey — the email footer says it came through Casey (a card the user approved), replies as usual', async () => {
+    const r = await call(appWith({ user_name: 'Shoshana', email: 's@example.test' }), 'POST', '/api/issue-reports', { kind: 'idea', note: 'Export the tasks tab to CSV', context: { via: 'casey' } }, ['staff'], 931);
+    expect(r).toMatchObject({ status: 201, body: { id: 41, emailed: true } });
+    const mail = sentMail();
+    expect(mail.subject).toMatch(/Idea from Shoshana: Export the tasks tab to CSV/);
+    expect(mail.html).toContain('Sent through Casey — a card the user approved in their own words');
+    expect(mail.html).not.toContain('Help &amp; Support button');
+    expect(hrefs(mail.html).map(([label]) => label)).toEqual(['Reply: Done', 'Reply: Added to the list', 'Reply: Already implemented', "Reply: Won't do", 'Reply: Other', 'Open in Support Inbox']);
   });
 
   test('a filer with no email gets no reply buttons — the email says why', async () => {
@@ -242,7 +306,7 @@ function bootPane({ held = null, full = {}, respond = { ok: true, resolved: true
       sent.push({ url, method, body });
       if (method === 'GET' && url.startsWith('/api/issue-reports?')) {
         return { rows: [row], total: 1, limit: 50, offset: 0,
-          counts: { open_total: 1, open_problem: 1, open_idea: 0, open_question: 0, resolved_7d: 0, never_emailed: 0, ...(row.kind === 'casey' ? { open_casey: 1 } : {}) } };
+          counts: { open_total: 1, open_problem: 1, open_idea: 0, open_question: 0, resolved_7d: 0, never_emailed: 0, ...(row.kind === 'casey' || row.kind === 'from_casey' ? { [`open_${row.kind}`]: 1 } : {}) } };
       }
       if (method === 'GET' && /^\/api\/issue-reports\/\d+$/.test(url)) {
         return { row: { ...row, context: full.context === undefined ? null : full.context }, reply_to: replyTo, outcomes: S.outcomesFor(row.kind) };
@@ -283,6 +347,28 @@ describe('issueReports.html — a Casey report (S4b)', () => {
     await settle();
     expect(plain.d.querySelector('tr.detail a.btn-link')).toBeNull();
     expect(plain.d.getElementById('cCasey').textContent).toBe('–');
+  });
+});
+
+describe('issueReports.html — a message from Casey (S7)', () => {
+  test('the From Casey card and filter exist and count it; the detail links the chat, says it is Casey\'s own message, offers no Respond button; the email\'s r<id>~<outcome> link opens no dialog', async () => {
+    const ctx = JSON.stringify({ casey: { chat_id: 23, seq: null, model: 'claude-opus-5-5', prompt_version: 'v2.6-x', by: 'casey', tool_use_id: 'tu1' } });
+    const { d } = bootPane({ held: 'r14~noted', full: { kind: 'from_casey', note: 'the sms route 502s', context: ctx } });
+    await settle();
+    expect(d.getElementById('cFromCasey').textContent).toBe('1');
+    expect(d.getElementById('cCasey').textContent).toBe('–');
+    expect(d.querySelector('.card.fromc').dataset.kind).toBe('from_casey');
+    expect([...d.querySelectorAll('#fKind option')].map((o) => o.value)).toEqual(['', 'problem', 'idea', 'question', 'casey', 'from_casey']);
+    expect(d.querySelector('td .badge.from_casey')).not.toBeNull();
+    const a = d.querySelector('tr.detail a.btn-link');
+    expect(a.getAttribute('href')).toBe('/?open=tabPanel~adminCaseyChats~c23');
+    expect(a.textContent).toBe('Open chat 23 →');
+    expect(d.querySelector('tr.detail .detail-grid').textContent).toContain('chat 23 — a message from Casey itself (message_it); not shown in the user\'s chat · claude-opus-5-5');
+    const actions = d.querySelector('tr.detail .row-actions:last-of-type');
+    expect(actions.textContent).toContain('No reply: Casey wrote this; it was never shown in the user\'s chat');
+    expect([...actions.querySelectorAll('button')].map((b) => b.textContent.trim())).toEqual(['Resolve', 'Copy context JSON']);
+    expect(d.getElementById('rdBack')).toBeNull();   // the deep link's ~noted: no dialog for a kind with no outcomes
+    expect(d.getElementById('statusBar').textContent).toMatch(/from_casey report has no reply — resolve it instead/);
   });
 });
 

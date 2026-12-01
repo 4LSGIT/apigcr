@@ -15,7 +15,7 @@ assistant uses the full-width sidebar sheet.
 
 Casey answers by looking things up as you — it runs
 searches, reads records through the app's own routes and reads the app's code
-and manual — and shows every step it took as a trail above the answer (click a
+and manual — and shows the steps it took for you as a trail above the answer (click a
 step for the exact query or request). Pick an earlier chat from the list at the
 top, start a new one with **+**, delete one with the bin. Starting a new
 chat, the dropdown at the top picks the model it will run on, each with a
@@ -58,5 +58,7 @@ recorded — check the record before asking for it again.
 ### Flagging an answer, and who can read your chats
 
 Under every answer there is a small **Flag for review**. Use it when Casey got something wrong, refused something it should have done, or just left you unsure: type a line about what went wrong if you like, or send the flag alone. It files a Casey report in the Support Inbox, where IT reads the whole chat and fixes the cause — usually by writing Casey a note so it handles the case right from then on. Casey may also flag a chat itself when it is stuck; it tells you when it does.
+
+Casey also writes to IT on its own. When it notices something you cannot fix — a page or route that fails or answers wrongly, data that contradicts itself, something you needed that the app cannot do, a note of its own that has gone stale — it sends IT a message straight to the Support Inbox, with a link to the chat, without asking you and without saying so — the call does not appear in your chat (ask, and it will tell you). Nothing of yours is sent that IT could not already read in Admin → Casey Chats. And if *you* want IT told something — a problem you hit, a feature you want, a question — just ask Casey: it proposes a card with your message, you approve it, and the report is filed under your name so IT can reply to you by email, exactly as the Help & Support button would.
 
 A superuser can open any Casey chat — yours included — in Admin → Casey Chats, flagged or not. That is how flagged answers get fixed and how misuse is caught. Casey is a work tool: do not put in it what you would not put in a work email.

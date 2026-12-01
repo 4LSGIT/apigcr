@@ -709,6 +709,7 @@ ref/migrations/2026-11-23_casey_v2_s4b_flag.sql
 ref/migrations/2026-11-30_casey_s6c_drop_v1_tables.sql
 ref/migrations/2026-11-30_contact_name_single_name.sql
 ref/migrations/2026-11-30_wf27_v10_spam_gate.json
+ref/migrations/2026-12-01_casey_s7_from_casey_kind.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -911,6 +912,7 @@ scripts/caseyP5Ledger.js
 scripts/caseyS4aAdminTile.snippet.js
 scripts/caseyS4bAdminTile.snippet.js
 scripts/caseyS6cDropV1Tables.js
+scripts/caseyS7FromCaseyKind.js
 scripts/caseyV2ChatsMigrate.js
 scripts/caseyV2S3aMigrate.js
 scripts/caseyV2S3bMigrate.js
@@ -1148,7 +1150,9 @@ services/casey/tools/api_write.js
 services/casey/tools/flag_for_review.js
 services/casey/tools/index.js
 services/casey/tools/index_error.js
+services/casey/tools/issueReportPost.js
 services/casey/tools/lookup_routes.js
+services/casey/tools/message_it.js
 services/casey/tools/read_source.js
 services/casey/tools/search_docs.js
 services/casey/tools/sql_read.js
@@ -1405,6 +1409,7 @@ tests/caseyFlagTool.test.js
 tests/caseyKnowledge.settingRefs.test.js
 tests/caseyLoop.test.js
 tests/caseyMailTriage.panes.test.js
+tests/caseyMessageItTool.test.js
 tests/caseyNotes.mysql.test.js
 tests/caseyNotes.test.js
 tests/caseyNotesPage.test.js
