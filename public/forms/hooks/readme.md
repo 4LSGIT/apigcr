@@ -47,6 +47,12 @@ pattern — the util stays a repo file either way.
   setRadioIfEmpty, checkgroup toggles, frame-chain api). NOT a hooks file;
   never named by a template's `hooks` key. **Keep** — definition `code` loads
   it too.
+- `vehicle_value.js` — the vehicle value (KBB) wizard: a per-row "Look up"
+  button on a vehicles repeater that walks plate/VIN → vehicle → mileage → ZIP
+  → condition → KBB → values and writes the row. NOT a hooks file either: the
+  `issn` template's `code` loads it (loadHook) and calls
+  `ycVehicleValue.wire(form, container)`; the hand-built `forms/issn.html`
+  loads it with a script tag. **Keep.**
 
 ## Removed 2026-08-03 (Slice 2.6 migration)
 

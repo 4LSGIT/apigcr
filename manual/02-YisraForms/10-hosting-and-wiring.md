@@ -169,7 +169,7 @@ The same form can be hosted in different pages:
 | `forms/contact-form.html` | `contact.html` | `?contact_id=${clientID}` |
 | `forms/render.html` (the 341 notes template) | `case.html` | `?form_key=341_notes&case_id=${caseId}` |
 | `forms/casedetails.html` | `case.html` | `?case_id=${caseId}` |
-| `forms/issn.html` | `case.html` | `?case_id=${caseId}` |
+| `forms/render.html` (the `issn` template, since 2026-12-01; `forms/issn.html` is the retired hand-built page, kept one release as a fallback) | `case.html` | `?form_key=issn&case_id=${caseId}` |
 
 The form doesn't know or care who its parent is — it just needs `P.apiSend()` to exist (and optionally `P.firmData` / `P.entityData`).
 

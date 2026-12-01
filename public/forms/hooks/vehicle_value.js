@@ -361,6 +361,7 @@
   function wire(form, container) {
     if (!form || !form.el || !container || container.__vvWired) return;
     container.__vvWired = true;
+    vvCss();   // the row button is styled from the start, not only once a popup has opened
     container.querySelectorAll('.yc-repeater-item').forEach(function (it) { vvAddBtn(form, it); });
     new MutationObserver(function (muts) {
       muts.forEach(function (m) {
