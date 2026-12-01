@@ -3175,11 +3175,13 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // it for a Casey v1 read kind that went at Casey v2 S6d); the live path below
   // keeps using the context and resolvedConfig it returns. Response shape unchanged.
   // {{setting.…}} references load here (async) — the preview core is sync.
-  let settings = null, settingsError = null;
-  try { settings = await require("../lib/settingRefs").prefetch(req.db, config); }
-  catch (err) { settingsError = err; }
+  // …and so do {{user(PATH).FIELD}} lookups: the engine's own loader, run on
+  // the same variables the preview resolves against.
+  const refCtx = { variables, this: {}, env: { executionId: 'test', stepNumber: 1, ...env } };
+  await require("../lib/workflow_engine").attachSettingRefs(refCtx, config, req.db);
+  const settings = refCtx.settings, settingsError = refCtx.settingsError || null;
   const { context, resolvedConfig, preview } =
-    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env, settings, settingsError });
+    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env, settings, users: refCtx.users, settingsError });
 
   // ── Dry run: resolve-only preview. No executeJob call, no side effects
   // for any step type. Always 200 — validation problems are surfaced as

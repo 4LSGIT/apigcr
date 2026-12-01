@@ -192,6 +192,23 @@ Forms:
 
 **Single pass, everywhere.** Tokens are found in the text the automation's author wrote and replaced once; a substituted value is never scanned again. Data that arrives from outside — an inbound email's subject, a form field — containing `{{setting.x}}` is delivered as that literal text. Inside hook templates, `setting.` is reserved: `{{setting.x}}` reads the setting, not an event field named `setting`.
 
+### Staff lookups — `{{user(PATH).FIELD}}`
+
+When the user id is in the data rather than in a setting — an appointment's provider, a task's assignee — look the person up in place (`lib/userRefs.js`, 2026-12-01):
+
+```
+{{user(apptWith).email}}                 workflow variable holding a user id
+{{user(appt.appt_with).phone}}           event field, in a rule / hook mapping
+{{user(setting.office_alerts_to).name}}  same as {{setting.office_alerts_to.name}}
+```
+
+- **Where:** workflow steps, and rule / hook `params_mapping` templates (`|transforms` allowed there). Not sequences — use `{{users.*}}`, which already follows the appointment's provider — and not http targets or scheduled jobs.
+- PATH is one thing the resolver can already read; there is no nesting of `{{ }}`. Its value is a user id or a comma-separated list of ids.
+- FIELD is `id` (the first active user), `email`, `phone` or `name` (every active user's, joined with `, `). Active = `user_auth LIKE 'authorized%'`.
+- PATH empty or naming nobody active → the token is **empty**, and the consumer fails at its own boundary. PATH holding something that is not an id, an unknown FIELD, or a malformed token → the step / action **fails** with the message.
+- In a workflow step, PATH cannot be `this.*` (the step's own result does not exist when its references load) — store it with `set_vars` and use the variable in a later step.
+- This replaces a `get_setting` → `lookup_user` pair of steps.
+
 ### How sequences auto-build refs
 
 You don't pass `refs` directly when authoring sequences — `sequenceEngine.buildRefsForStep()` builds them from `enrollment.contact_id` and `trigger_data`:

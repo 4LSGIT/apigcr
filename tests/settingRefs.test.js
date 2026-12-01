@@ -207,6 +207,36 @@ describe('workflow engine', () => {
     expect(W.exec.variables).toEqual({ after: 'ran' });
   });
 
+  test('{{user(PATH).FIELD}}: a variable, a csv, a setting; inactive skipped; empty → empty', async () => {
+    const { W, db } = world([
+      setVar('a', '{{user(apptWith).email}}', { config: { set_vars: {
+        b: '{{user(team).name}}', c: '{{user(setting.office_alerts_to).id}}',
+        d: 'Hi {{user( apptWith ).name}} / {{user(gone).email}}|{{user(nobody).id}}|' } } }),
+    ]);
+    W.exec.variables = { apptWith: 6, team: '22, 5,6', gone: 22 };
+    await advanceWorkflow(EXEC_ID, db);
+    expect(W.history.map((h) => [h.status, h.error])).toEqual([['success', null]]);
+    expect(W.exec.variables).toMatchObject({ a: 'it@x.test', b: 'Shoshana B, Fred R', c: '5', d: 'Hi Fred R / ||' });
+    expect(db.counts.users).toBe(2);               // settings' users + one query for every user() token
+  });
+
+  test('{{user(…)}} errors fail the step before it runs: not an id, bad field, malformed, this.*', async () => {
+    for (const [value, re] of [
+      ['{{user(who).email}}', /who holds "Stuart", not a user id/],
+      ['{{user(apptWith).fax}}', /unknown field "\.fax"/],
+      ['{{user(apptWith)}}', /malformed user lookup/],
+      ['{{user(this.output.id).email}}', /cannot look up a user from its own result/],
+      ['{{user(setting.internal_api_key).email}}', /secret/],
+    ]) {
+      const { W, db } = world([setVar('x', value, { error_policy: { strategy: 'abort' } })]);
+      W.exec.variables = { who: 'Stuart', apptWith: 6 };
+      await advanceWorkflow(EXEC_ID, db);
+      expect(W.history[0].status).toBe('failed');
+      expect(W.history[0].error).toMatch(re);
+      expect(W.exec.variables).not.toHaveProperty('x');
+    }
+  });
+
   test('a context with no attached settings resolves exactly as before', async () => {
     const ctx = { variables: { setting: { x: 'from-var' } }, this: {}, env: {} };
     expect(resolvePlaceholders('{{setting.x}}', ctx)).toBe('from-var');
@@ -352,6 +382,17 @@ describe('rule params_mapping templates (resolveParamsMappingWithSettings)', () 
     expect(db.counts.settings).toBe(0);
   });
 
+  test('a token whose transform holds braces (regex quantifier) is still validated and resolved', async () => {
+    const ok = await ad.resolveParamsMappingWithSettings(fakeDb(), { d: '{{setting.email_it|regex:(\\w{2})}}' }, out);
+    expect(ok).toEqual({ d: 'it' });
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { d: 'x {{setting.internal_api_key|regex:(\\w{3})}}' }, out))
+      .rejects.toThrow(/secret/);
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { d: '{{setting.nope|regex:a{1}}}' }, out))
+      .rejects.toThrow(/no setting named "nope"/);
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { d: '{{setting.email it}}' }, out))
+      .rejects.toThrow(/malformed/);
+  });
+
   test('a bad reference inside a template throws with the param name', async () => {
     await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { to: 'x {{setting.my_token|lowercase}}' }, out))
       .rejects.toThrow(/params_mapping\.to \{\{setting\.my_token\}\}: .*secret/);
@@ -432,3 +473,34 @@ describe('sync resolveParamsMapping (previews) and quoted literals', () => {
     expect(withS).toEqual({ s: 'Re: Clerk', lit: 'Hello {{from}}', x: 'it@x.test' });
   });
 });
+
+describe('{{user(PATH).FIELD}} in rule params_mapping templates', () => {
+  const ad = require('../lib/actionDispatchers');
+  const ev = { appt: { appt_with: 6 }, staff: [5, 22], note: 'x', assignees: '5,6' };
+
+  test('event fields, array index, a setting PATH, |transforms; one users query', async () => {
+    const db = fakeDb();
+    const p = await ad.resolveParamsMappingWithSettings(db, {
+      to: '{{user(appt.appt_with).email}}, {{user(setting.office_alerts_to).email}}',
+      who: '{{user(staff.0).name|uppercase}}',
+      assigned_to: '{{user(assignees).id}}',
+      gone: '{{user(staff.1).email}}',
+      none: 'x{{user(missing.path).phone}}y',
+    }, ev);
+    expect(p).toEqual({ to: 'it@x.test, sb@x.test, it@x.test', who: 'SHOSHANA B', assigned_to: '5', gone: '', none: 'xy' });
+    expect(db.counts.settings).toBe(1);
+  });
+
+  test('a PATH that is not a user id, a bad field and a secret setting PATH fail the mapping', async () => {
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { to: '{{user(note).email}}' }, ev)).rejects.toThrow(/params_mapping \{\{user\(note\)\.email\}\}: note holds "x", not a user id/);
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { to: '{{user(appt.appt_with).fax}}' }, ev)).rejects.toThrow(/unknown field/);
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { to: '{{user(setting.my_token).email}}' }, ev)).rejects.toThrow(/secret/);
+  });
+
+  test('a mapping with no user() token runs no users query; {{user.name}} stays an ordinary path', async () => {
+    const db = fakeDb();
+    expect(await ad.resolveParamsMappingWithSettings(db, { n: 'Hi {{user.name}}' }, { user: { name: 'Ann' } })).toEqual({ n: 'Hi Ann' });
+    expect(db.counts.users).toBe(0);
+  });
+});
+

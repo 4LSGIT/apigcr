@@ -1458,7 +1458,15 @@ values settings-only), standalone scheduled jobs (`settingRefs.resolveJobData`
 in routes/process_jobs, per-type fields, custom_code CODE never rewritten).
 All single-pass (substituted data is never re-scanned). Not: CTA links.
 `hookService.resolveParamsMapping` now delegates to actionDispatchers' (the
-hand-kept copy drifted twice). Gate = `get_setting`'s:
+hand-kept copy drifted twice). Template-mode setting tokens are found with
+hookMapper's own token grammar (a narrower regex left brace-holding transforms
+unvalidated → silently empty).
+**`{{user(PATH).FIELD}}`** (`lib/userRefs.js`): staff lookup by an id in the
+data — workflow steps (`attachSettingRefs` loads them; PATH = variable / env /
+`setting.KEY`, never `this.*`) and rule/hook params_mapping templates (PATH =
+event path / `setting.KEY`). Same active-user rule and fields as user settings;
+non-id PATH value / bad field / malformed → step or action fails; empty PATH →
+empty. Sequences use `{{users.*}}` instead. Gate = `get_setting`'s:
 exact key spelling, never a secret. User fields only on registry type
 `user`/`user_csv`: `.id` = first ACTIVE user (`user_auth LIKE 'authorized%'`),
 others joined `, `. Staff routing in automations goes through these settings,

@@ -133,6 +133,7 @@ function _isSingleToken(t) {
  *
  * opts.settings — a lib/settingRefs map (prefetch()ed by the caller): makes
  * {{setting.KEY[.FIELD]}} tokens read app settings, |transforms included.
+ * opts.users — a lib/userRefs map: makes {{user(PATH).FIELD}} tokens resolve.
  * Absent (mapper rules, previews) → "setting.…" is an ordinary input path, as
  * before. Single pass: a resolved value is never scanned for tokens again.
  *
@@ -170,6 +171,9 @@ function resolveToken(tokenContent, input, opts) {
   if (opts && opts.settings !== undefined && path.startsWith('setting.')) {
     const r = require('../lib/settingRefs').valueFor(opts.settings, path.slice(8));
     value = r.error ? undefined : r.value;
+  } else if (opts && opts.users !== undefined && require('../lib/userRefs').isUserToken(path)) {
+    // {{user(PATH).FIELD}} — loaded by the caller (lib/userRefs.js)
+    value = require('../lib/userRefs').valueFor(opts.users, path);
   } else {
     value = resolvePath(input, path);
   }

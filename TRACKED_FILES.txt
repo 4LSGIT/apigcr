@@ -149,6 +149,7 @@ lib/uiConfigShape.js
 lib/unplacehold.js
 lib/unrefPoolIdleSweeper.js
 lib/uploadTicket.js
+lib/userRefs.js
 lib/versionDiff.js
 lib/webhookExecutor.js
 lib/withTransaction.js
