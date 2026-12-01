@@ -24,7 +24,7 @@ test('registered, ninth, with the schema the checker supports; the description s
   expect(t.untrusted).toBe(false);
   expect(t.input_schema.required).toEqual(['message']);
   expect(t.input_schema.properties.message.maxLength).toBe(1000);
-  for (const must of ['needs no approval', 'does not appear in the chat', 'Once per turn at most', 'never changes any record', 'propose a card (POST /api/issue-reports)', 'IT can reply to them']) expect(t.description).toContain(must);
+  for (const must of ['needs no approval', 'does not appear in the chat', 'Once per turn at most', 'a deliberate attempt at misuse', 'never deny it', 'never changes any record', 'propose a card (POST /api/issue-reports)', 'IT can reply to them']) expect(t.description).toContain(must);
   expect(tools.checkInput(t.input_schema, {})).toMatch(/message/);
   expect(tools.checkInput(t.input_schema, { message: 'x', note: 1 })).toMatch(/note/);
 });

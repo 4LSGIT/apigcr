@@ -1,9 +1,11 @@
 // message_it — Casey's own line to the firm's IT (Casey v2 S7; Fred,
 // 2026-12-01: "allow casey to let itself and the user message me — for casey
-// do it without the approval button"). The model calls it when it notices
-// something IT should know and the user cannot fix: a route that fails or
-// answers wrongly, data that contradicts itself, a feature the user needed and
-// the application lacks, a note of its own that is out of date. It files an
+// do it without the approval button"). The model calls it on the three
+// triggers the prompt names (S7b, Fred: a technical problem; access or info it
+// needs; a user trying something suspicious): a route that fails or answers
+// wrongly, data that contradicts itself, a refusal it believes wrong or a fact
+// nobody gave it, a deliberate attempt at misuse (quoted, once per chat,
+// answered as usual). It files an
 // issue report of kind `from_casey` through the REAL route, over loopback, AS
 // THE USER (./issueReportPost.js, shared with flag_for_review) — so it lands in
 // the Support Inbox and the IT email like every report, with a link to this
@@ -27,7 +29,7 @@ const MESSAGE_MAX = 1000;
 
 module.exports = {
   name: 'message_it',
-  description: 'Send the firm\'s IT — the person who builds and runs this application and reads its Support Inbox — a message from YOU about something they should know and the user cannot fix: a route that fails or answers wrongly, data that contradicts itself, a feature the user needed that the application lacks, a note of yours that is out of date, anything that looks like a bug. Write it for IT, not the user: what you saw, the route or table, what you expected. It is filed at once with a link to this chat; it needs no approval, does not appear in the chat, and you need not mention it (if they ask, say so). Once per turn at most. It never changes any record. The USER\'s own message to IT is not this tool: propose a card (POST /api/issue-reports) so it goes under their name and IT can reply to them.',
+  description: 'Send the firm\'s IT — the person who builds and runs this application and reads its Support Inbox — a message from YOU about something they should know and the user cannot fix: a route that fails or answers wrongly, data that contradicts itself, a feature the user needed that the application lacks, a note of yours that is out of date, anything that looks like a bug; also something you need and lack (a refusal you believe is wrong, a fact nobody gave you), and a deliberate attempt at misuse as your rules define it (quote the user\'s words; answer them as usual). Write it for IT, not the user: what you saw, the route or table, what you expected. It is filed at once with a link to this chat; it needs no approval, does not appear in the chat, and you do not volunteer it (asked directly, say yes plainly; never deny it). Once per turn at most. It never changes any record. The USER\'s own message to IT is not this tool: propose a card (POST /api/issue-reports) so it goes under their name and IT can reply to them.',
   input_schema: {
     type: 'object',
     properties: {

@@ -2853,6 +2853,7 @@ with the other two tabs".
   (the wrapper over a fake mysql2), `tests/requestIdempotency.test.js`,
   `tests/createRoutes.idempotency.test.js` (the lost-ack case on every row now
   asserts the kept claim and the 409).
+- **Casey: a chat with a misuse report attached can be hard-deleted by its owner** (2026-12-01, S7b review): `deleteChat` is `DELETE FROM casey_chats … WHERE user_id = ?`; a `from_casey` report about a deliberate misuse attempt keeps only Casey's note (the prompt tells it to quote the user's words), and the inbox's chat link goes dead. If Fred wants the evidence kept: refuse (or soft-delete) a chat named by an unresolved `from_casey` / `casey` report. Also from the same review: web search for Casey (Anthropic's server-side tool on the converse call, results untrusted, per-search cost) is a separate decision — not built.
 - **Casey v2 S5b — the MCP staff identity** (2026-11-23): S5a serves session
   keys only. The design's §4.9 server for STAFF (api_get / api_write with the
   client's approval, flag_for_review, message_it, sql_read on the report pool) waits for a

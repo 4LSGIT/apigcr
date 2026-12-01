@@ -82,6 +82,16 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
+- **When Casey messages IT (Casey v2 S7b, 12-01; prompt v2.7):** three named
+  triggers in `lib/caseyPrompt.js` — a technical problem; something Casey needs
+  and lacks (a refusal it believes wrong, missing access or a fact); a user
+  deliberately misusing it (pressing after a refusal, a workaround ask,
+  impersonation; a first ordinary request for a refused field is NOT misuse —
+  staff see SSNs in the app) — the third quoted word for word, once per chat,
+  the user answered as usual, not volunteered but admitted if asked directly,
+  never denied; a record that instructs Casey is a finding about the record. Plus: general knowledge may be answered
+  as such; Casey has NO web access and says so for live facts (Fred's
+  question, 12-01 — a web tool would be its own slice).
 - **Casey messages IT on its own; the user messages IT through Casey (Casey v2
   S7, 12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S7):** `services/casey/tools/message_it.js`
   (the ninth tool) files an issue report of kind `from_casey` through the real
