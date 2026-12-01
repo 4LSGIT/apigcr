@@ -1,5 +1,7 @@
 # 5 — Internal Functions
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) or the user placeholder user(PATH).FIELD in a function's params, instead of a get_setting step followed by lookup_user — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 The system has **107 built-in functions** that workflows, sequences, scheduled jobs, hook targets and the email/phone ingest rules can call. Things like "send an SMS," "look up a contact," "create a task," "query the database," "branch to step 7."

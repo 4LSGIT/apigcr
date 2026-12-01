@@ -386,7 +386,11 @@ body. Governing migrations in `ref/migrations/`.*
   (loopback as the user, catalog-gated by `routeCatalog.findRoute` + `autoGet`,
   JSON only, Authorization forwarded, elevation not), `lookup_routes` (judged
   for the caller), `read_source` (real-path confined to six dirs),
-  `search_docs`; `runTool` wraps every result in one envelope. Exposed only to
+  `search_docs` (`services/casey/knowledge.js` ranking, 2026-12-01: snake_case
+  words survive indexing (`office_alerts_to` is one term), filler words are
+  dropped from the query, and one term's body count is capped at 6 so a long
+  chapter repeating a common word cannot outrank the chapter about the
+  subject); `runTool` wraps every result in one envelope. Exposed only to
   SU through `POST /api/casey/tools/:name` (the switch retired at S6).
   A new tool = a file there + its row in `tests/caseyTools.test.js`'s name list.
   Design §9 S1.
@@ -1499,7 +1503,12 @@ exact key spelling, never a secret. User fields only on registry type
 `user`/`user_csv`: `.id` = first ACTIVE user (`user_auth LIKE 'authorized%'`),
 others joined `, `. Staff routing in automations goes through these settings,
 never a hardcoded user id / address: `deadline_tasks_to`, `lead_followup_assignee`,
-`appt_report_to`, `default_task_assignee`, `office_alerts_to`.
+`appt_report_to`, `default_task_assignee`, `office_alerts_to`, `it_tasks_to`
+(automation-only: the technical owner's tasks), `court_summary_to` (csv; also
+`court_activity_summary`'s default before `email_default_to`).
+Staff-facing rules: `manual/03-YisraFlow/17-settings-and-staff-in-automations.md`
+(each automation chapter opens with a pointer to it; `lib/caseyPrompt.js` names
+both placeholders and the chapter).
 `taskService.createTask` refuses a `to` that is not a user id (task_to is INT
 under non-strict sql_mode — an unresolved token used to insert as 0).
 

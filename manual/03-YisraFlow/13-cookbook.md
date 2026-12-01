@@ -1,5 +1,7 @@
 # 13 — Cookbook
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) or the user placeholder user(PATH).FIELD — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 This chapter is the patterns-and-pitfalls catalog for YisraFlow. Chapters 1–12 explain *what* each engine is and *how* it works; this one is *what to reach for when* and *what trips people up*.

@@ -1,5 +1,7 @@
 # 4 — Scheduled Jobs
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) in a job's params, webhook url, headers and body — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 A **scheduled job** is a single fire-and-forget action set for a specific time, or a recurring action on a cron schedule. There's no chaining, no contact context, no "if this then that" — just one thing happens at one time.

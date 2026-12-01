@@ -1,5 +1,7 @@
 # 9 — YisraHook
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) in a target's params mapping (any value containing double curly braces is a template), body template, url and headers — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 YisraHook is the firm's built-in webhook receiver. When an external service — Calendly, JotForm, a payment processor, a Pabbly bridge — needs to *trigger* something inside YisraCase, you build a hook for it.

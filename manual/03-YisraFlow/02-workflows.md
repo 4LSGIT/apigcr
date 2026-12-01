@@ -1,5 +1,7 @@
 # 2 — Workflow Engine
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) or the user placeholder user(PATH).FIELD — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 > **Versioning (2026-08):** edits land on a *draft*; live runs keep using the last *published* version until you Publish, and every execution is pinned to the version it started on. This changes the lifecycle described below in ways chapter [16-versioning.md](16-versioning.md) covers fully — read it alongside this chapter.
 
 ## For operators

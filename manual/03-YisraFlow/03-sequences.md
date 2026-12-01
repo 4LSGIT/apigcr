@@ -1,5 +1,7 @@
 # 3 — Sequence Engine
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings), or users.default_email / users.default_phone for the appointment's provider — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 > **Versioning (2026-08):** template edits (steps *and* the template-level condition) land on a *draft*; enrollment uses the last *published* version, and every enrollment is pinned to it. Never-published templates can't enroll. See chapter [16-versioning.md](16-versioning.md).
 
 ## For operators

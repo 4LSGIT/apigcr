@@ -31,15 +31,28 @@ function docs() {
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[#>*_`|~-]/g, ' ')
+      // An underscore INSIDE a word is part of an identifier (params_mapping,
+      // office_alerts_to): queries keep it (termsOf), so the text must too —
+      // stripping it made every snake_case name in the manual unfindable.
+      .replace(/[#>*`|~-]/g, ' ')
+      .replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, ' ')
       .replace(/\s+/g, ' ').trim();
     return { rel, title, text, lower: `${title} ${text}`.toLowerCase() };
   });
   return cache;
 }
 
+// Filler words carry no topic: counted as substrings ("in", "to", "an") they
+// matched thousands of times in the longest chapters and decided every search.
+const STOP = new Set(('a an and are as at be by can do does for from get gets has have how i if in is it its me my of on or ' +
+  'our so that the their them then there this to us use using was we what when where which who why will with without you your').split(' '));
+
+const TERM_CAP = 6;
+
 function termsOf(query) {
-  return [...new Set(String(query || '').toLowerCase().match(/[a-z0-9_]{2,}/g) || [])].slice(0, 10);
+  const all = [...new Set(String(query || '').toLowerCase().match(/[a-z0-9_]{2,}/g) || [])];
+  const kept = all.filter((t) => !STOP.has(t));
+  return (kept.length ? kept : all).slice(0, 10);    // a query of only filler words still searches
 }
 
 function excerpt(doc, terms) {
@@ -58,11 +71,16 @@ function search(query, limit = 5) {
   const terms = termsOf(query);
   if (!terms.length) return [];
   return docs().map((doc) => {
+    // Coverage beats volume: each term counts at most TERM_CAP times in the
+    // body, so a chapter that speaks to every word of the question outranks a
+    // very long one that repeats a single word (raw counts let the largest
+    // chapter win every search — 2026-12-01).
     let score = 0;
     for (const term of terms) {
       if (doc.title.toLowerCase().includes(term)) score += 8;
-      let at = 0;
-      while ((at = doc.lower.indexOf(term, at)) >= 0) { score += 1; at += term.length; }
+      let at = 0, n = 0;
+      while (n < TERM_CAP && (at = doc.lower.indexOf(term, at)) >= 0) { n += 1; at += term.length; }
+      score += n;
     }
     return { doc, score };
   }).filter((x) => x.score > 0)

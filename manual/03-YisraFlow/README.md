@@ -39,6 +39,7 @@ If you've never used the system before, read these in order:
 | 14 | [14-human-in-the-loop.md](14-human-in-the-loop.md) | `request_decision` — pausing a workflow to ask a person, resuming with their answer, deadline defaults |
 | 15 | [15-triggers.md](15-triggers.md) | Trigger System — domain events, the event catalog, match/transform rulings, actions, testing and replay |
 | 16 | [16-versioning.md](16-versioning.md) | Definition versioning — draft/publish lifecycle, the content-vs-structural classifier, in-flight migration, pinned execution |
+| 17 | [17-settings-and-staff-in-automations.md](17-settings-and-staff-in-automations.md) | Naming staff through settings instead of hardcoding them — the setting and user placeholders, where each works, templates in rule and hook mappings, the staff settings in use |
 
 Each chapter opens with a short **For operators** section — plain-English summary of what it does and how to use the UI — followed by **Technical reference** for everyone else.
 

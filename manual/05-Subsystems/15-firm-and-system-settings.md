@@ -12,6 +12,14 @@ anyway.
 by the settings registry in code (`lib/settingsRegistry.js`), with every
 change kept in `app_settings_versions`.
 
+> **Automations read these settings directly.** A workflow, sequence, rule, hook
+> or scheduled job names a person or an address by setting key, with the setting
+> placeholder (setting.KEY, plus .id, .email, .phone or .name for a staff
+> setting). Changing who a routing setting names here changes every automation
+> that uses it; nothing has to be edited in the automation. A secret setting can
+> never be read that way. See
+> [Settings and staff in automations](../03-YisraFlow/17-settings-and-staff-in-automations.md).
+
 ## One editor per setting
 
 Every setting has exactly one place where it is changed:

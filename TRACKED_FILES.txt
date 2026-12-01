@@ -205,6 +205,7 @@ manual/03-YisraFlow/13-cookbook.md
 manual/03-YisraFlow/14-human-in-the-loop.md
 manual/03-YisraFlow/15-triggers.md
 manual/03-YisraFlow/16-versioning.md
+manual/03-YisraFlow/17-settings-and-staff-in-automations.md
 manual/03-YisraFlow/README.md
 manual/04-Integrations/01-connections.md
 manual/04-Integrations/02-connections-live-test.md
@@ -1401,6 +1402,7 @@ tests/caseyCards.mysql.test.js
 tests/caseyCardsSettle.test.js
 tests/caseyChats.mysql.test.js
 tests/caseyFlagTool.test.js
+tests/caseyKnowledge.settingRefs.test.js
 tests/caseyLoop.test.js
 tests/caseyMailTriage.panes.test.js
 tests/caseyNotes.mysql.test.js

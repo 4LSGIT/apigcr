@@ -1,5 +1,7 @@
 # 10 — Email & Phone Ingest
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) in a rule action's params mapping: any value containing double curly braces is a template that mixes event fields, settings and text, so a rule can email staff with no lookup — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 Every email the firm sends or receives, and every call and text that touches a

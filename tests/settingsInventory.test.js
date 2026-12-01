@@ -101,6 +101,7 @@ const SCAN_BLIND = {
   deadline_tasks_to: 'read by the court deadline workflows + approaching-deadline rules ({{setting…}}), not by code',
   lead_followup_assignee: 'read by the website-lead workflow ({{setting…}}), not by code',
   appt_report_to: 'read by the Daily Appointment Report workflow ({{setting…}}), not by code',
+  it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
 };
 
 /** (b) Registered, non-retired keys with no quoted literal anywhere, and why. */
@@ -111,6 +112,7 @@ const EXEMPT = {
   deadline_tasks_to: 'read by automation definitions only ({{setting.deadline_tasks_to.id}}), not by code',
   lead_followup_assignee: 'read by automation definitions only ({{setting.lead_followup_assignee.*}}), not by code',
   appt_report_to: 'read by automation definitions only ({{setting.appt_report_to.*}}), not by code',
+  it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

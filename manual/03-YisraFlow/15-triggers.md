@@ -1,5 +1,7 @@
 # 15 — Trigger System
 
+> **Staff recipients and assignees come from settings, never a hardcoded person.** Use the setting placeholder (setting.KEY, with .id, .email, .phone or .name for staff settings) or the user placeholder user(PATH).FIELD in an action's params mapping: any value containing double curly braces is a template — see [chapter 17](17-settings-and-staff-in-automations.md).
+
 ## For operators
 
 Every other subsystem in YisraFlow waits to be *told* to run: a hook receives a webhook, a scheduled job hits its time, someone starts a workflow. The Trigger System is the one that watches YisraCase itself. When an appointment is marked attended, a contact's phone number changes, a checklist finishes, an e-sign comes back signed — the system announces it, and any rule you've written for that announcement fires.
