@@ -64,6 +64,7 @@ YisraCase is organized into tabs down the left sidebar, in this order.
 | **Log** | The activity log across records — see [Activity log](06-activity-log.md) |
 | **Bills** | Billing records *(placeholder; full feature in progress)* |
 | **Pipeline Board** | Where every case sits by stage and lane — see [Pipelines](13-pipelines.md) |
+| **Leads** | Everyone who reached the firm lately — website submissions (the ones screened out as spam included), bookings, and cases opened by hand — see [Leads](18-leads.md) |
 | **Admin** | Firm administration. Hidden unless your account has the authorization for it |
 | **More Features** | Everything else, including **Settings** (your own account, password, signature, and who can reach which mailbox and phone line — also one click on "Hi, *your name*!" at the top) — see below |
 | **All** | Every feature you have, in one searchable list — see *Finding any feature* below |

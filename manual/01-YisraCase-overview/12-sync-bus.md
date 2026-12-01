@@ -76,6 +76,7 @@ Matched endpoints (read `MATCHERS` in yc-sync.js for the always-current list —
 | entityCommunications.html (a case's / contact's Comms tab) | `comms:case:<own case>`, `mail:*` (field `case_id`) | re-reads its feed (debounced); `mail:` only when it shows that message under another case — so its own case-tag write is skipped; parked while hidden, refreshed on return |
 | documents.html (the global Documents page and the per-case / per-contact Documents widget) | `document:*`; the scoped widget also `doclink:*` | `document:` values merge into a row on screen and repaint it with no GET (a status that moves the row out of the list, or a `yc_refetch`, re-queries); a `doclink:` marker for its own target — or, under Include related, any target in the last response's `related_targets` — refetches the list (debounced; skipped within 1.5 s of its own link write) |
 | pipelineBoard | `case:*` | full board refetch (query view — membership is server-computed), scroll preserved |
+| leads.html (the Leads tab) | `case:*` | full list refetch (query view), debounced, only while visible; coming back to a list older than two minutes reloads it too — a new submission is not a case write, so the bus cannot announce it |
 | calendar | `appt:*`, `event:*` | FullCalendar `refetchEvents()` |
 
 **Forms** (hand-built and template `render.html` alike) never subscribe — their parent pushes merged `entityData` into non-dirty `ycForm`s via `refresh()`. Snapshot/preview renders are structurally excluded (grandchildren, entity-load off, locked).

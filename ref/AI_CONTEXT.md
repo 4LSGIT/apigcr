@@ -28,6 +28,27 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Leads page (12-01):** `public/leads.html` (`#tabLeads`, registry item `leads`) over
+  `GET /api/leads?days=N` / `POST /api/leads/reenter` (`routes/api.leads.js`,
+  `services/leadsService.js`; all staff). One row per person from TWO sources, neither a
+  firm constant: runs of the workflows in `lead_workflow_ids` (Config → Firm → Routing,
+  csv), classified by `leadSummary`'s own `classifyRuns` — the page and the email cannot
+  disagree — and cases whose FIRST `case_stage_log` row on the active `role='intake'`
+  template falls in the window (HAVING on the MIN: a case moved again inside the window
+  is not a new lead). A lead run and its case are one row keyed by case id; a dropped run
+  already re-entered is not listed. THE LEAD-WORKFLOW CONTRACT is the variable set
+  `classifyRun` reads: `lead_name` / `lead_email` / `lead_phone`, `lead_case_id`,
+  `spam_final` (else `ai_spam`), `spam_override` (init_data or variables) on a re-entry.
+  Status: dropped · needs_look (a run with no case) · closed > converted
+  (`pipeline_phase='case'`) > offramp > booked (a Scheduled appt ahead) > open. Channel is
+  DERIVED (web_form = came through a lead workflow; booking = an appt on the case carries
+  `appt_source`; else other) until a channel field exists. `reenterLead`: an ACTIVE
+  workflow-minted CTA is claimed through `ctaService.respond` (`via:'app'`, so the emailed
+  button dies with it); expired / never minted → `start_workflow` with the run's own
+  init_data + `spam_override: 1`; used / disabled / cancelled → 409, never overridden.
+  Stage moves use `POST /api/cases/:id/pipeline/advance` — no second stage writer.
+  Operator chapter: `manual/01-YisraCase-overview/18-leads.md`. Tests:
+  `tests/leadsService.test.js`, `tests/leadsService.mysql.test.js`, `tests/leadsUi.test.js`.
 - **Website-lead summary (`lead_summary`, 11-30):** `lib/internal_functions/leadSummary.js`
   `{workflow_id, days, to?, from?, skip_if_empty?, dry_run?}` — the scheduled digest of
   the website-lead workflow (wf 27): the leads it created with each case's live

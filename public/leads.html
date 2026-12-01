@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leads</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <!-- Diagnostics ring buffer. Loaded BEFORE scripts.js so it also catches
+       errors thrown by scripts.js itself. See public/js/diag.js. -->
+  <script src="/js/diag.js"></script>
+  <script src="/js/yc-sync.js"></script>
+  <script src="/scripts.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/themeSync.js"></script>
+  <link rel="stylesheet" type="text/css" href="/style.css">
+  <style>
+    /* ld- = leads. Scoped page styles on top of style.css; tokens from
+       /theme.css, /themeSync.js follows the shell. */
+    html, body { height: 100%; }
+    body { margin: 0; padding: 12px; background: var(--page-bg); color: var(--text); display: flex; flex-direction: column; box-sizing: border-box; }
+    .ld-title { margin: 0 0 8px; text-align: center; flex: 0 0 auto; }
+    .ld-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; flex: 0 0 auto; }
+    .ld-top label { font-size: 13px; white-space: nowrap; }
+    .ld-top select, .ld-top input[type="text"] {
+      padding: 6px 8px; font-size: 13px; max-width: 100%; box-sizing: border-box;
+      background: var(--surface); color: var(--text);
+      border: 1px solid var(--border-strong); border-radius: 4px;
+    }
+    .ld-top input[type="text"] { width: 240px; }
+    .ld-spacer { flex: 1; }
+    .ld-refreshed { font-size: 11px; color: var(--text-muted); }
+
+    /* Status filter: radios, not buttons — style.css's dark-mode global
+       `button` rule out-ranks a class selected state (CLAUDE.md), and a
+       radio group is what this is. The input is visually hidden, not
+       display:none, so the group stays keyboard-reachable. */
+    .ld-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; flex: 0 0 auto; }
+    .ld-chip { cursor: pointer; }
+    .ld-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+    .ld-chip span {
+      display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: 12px;
+      border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2);
+    }
+    .ld-chip input:checked + span { background: var(--neutral-fill); color: var(--fill-text); border-color: var(--neutral-fill); }
+    .ld-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .ld-chip b { font-weight: 600; margin-left: 4px; }
+
+    .ld-note { font-size: 12px; color: var(--warn-on-soft); background: var(--warn-soft); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; flex: 0 0 auto; }
+    #ld-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+    #ld-load { text-align: center; padding: 30px; }
+    #ld-msg { color: var(--text-muted); padding: 20px; text-align: center; }
+
+    /* One row per person. Six tracks on a wide pane; two below 900px; one
+       below 560px. min-width:0 on every cell so a long email or an unbroken
+       message wraps instead of widening the row. */
+    .ld-row {
+      display: grid; gap: 4px 14px; align-items: start;
+      grid-template-columns: 76px minmax(0, 1.4fr) minmax(0, 2fr) minmax(0, 1.1fr) minmax(0, 1.1fr) auto;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 9px 12px; margin-bottom: 7px; font-size: 13px;
+    }
+    .ld-row > div { min-width: 0; overflow-wrap: anywhere; }
+    .ld-row.ld-s-dropped { border-left: 4px solid var(--danger); }
+    .ld-row.ld-s-needs_look { border-left: 4px solid var(--warn); }
+    .ld-when { color: var(--text-2); font-size: 12px; }
+    .ld-when small { display: block; color: var(--text-muted); font-size: 11px; }
+    .ld-name { font-weight: bold; }
+    .ld-noname { color: var(--text-muted); font-weight: normal; font-style: italic; }
+    .ld-sub { font-size: 12px; color: var(--text-2); }
+    .ld-sub a { color: inherit; }
+    .ld-muted { color: var(--text-muted); font-size: 12px; }
+    .ld-msg { margin-top: 3px; white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    .ld-msg.open { display: block; }
+    /* A link, not a <button>: style.css's dark-mode global `button` rule would box it. */
+    .ld-more { font-size: 11px; color: var(--accent); cursor: pointer; text-decoration: none; }
+    .ld-why { margin-top: 3px; font-size: 12px; color: var(--text-2); font-style: italic; }
+    /* The screen's reasons run long; two lines until the row is opened. */
+    .ld-why.ld-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    .ld-why.ld-clamp.open { display: block; }
+    .ld-badge { display: inline-block; font-size: 11px; border-radius: 3px; padding: 1px 7px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+    .ld-b-dropped { background: var(--danger-soft); color: var(--danger-on-soft); }
+    .ld-b-needs_look, .ld-b-flag { background: var(--warn-soft); color: var(--warn-on-soft); }
+    .ld-b-booked, .ld-b-converted { background: var(--ok-soft); color: var(--ok-on-soft); }
+    .ld-b-open { background: var(--accent-soft); color: var(--accent-on-soft); }
+    .ld-acts { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
+    .ld-acts button { font-size: 12px; padding: 4px 9px; white-space: nowrap; }
+    @media (max-width: 900px) {
+      .ld-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .ld-row > .ld-what { grid-column: 1 / -1; }
+      .ld-acts { flex-direction: row; justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+    }
+    @media (max-width: 560px) {
+      .ld-row { grid-template-columns: minmax(0, 1fr); }
+      .ld-top input[type="text"] { width: 100%; }
+    }
+    /* Inside the Swal html container; scoped through it so style.css's global
+       input rule (0,2,1) cannot out-rank these (CLAUDE.md dialog-CSS note). */
+    .swal2-html-container .ld-mv-row { margin: 8px 0; text-align: left; }
+    .swal2-html-container .ld-mv-row label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
+    .swal2-html-container .ld-mv-row select,
+    .swal2-html-container .ld-mv-row input { width: 100%; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+<!-- ═══════════════════════════════════════════════════════════
+  LEADS (2026-12-01) — everyone who reached the firm in a rolling window, one
+  row each, whether or not they became a case. The live twin of the
+  lead-summary email. Iframed by index.html as #tabLeads (lazy data-src); a
+  direct child of the shell, so window.top is index.html: apiSend for auth,
+  the yc-file-link listener in scripts.js for opening files.
+
+  Data: GET /api/leads?days=N (services/leadsService.js — the two sources and
+  the merge are documented there). The server answers the whole window; the
+  status chips, the channel select and the search box filter that answer in
+  the browser, so switching one costs no request. Only the window does.
+
+  Actions:
+    Not spam   (a dropped row)  POST /api/leads/reenter { execution_id }
+    Move…      (a case row)     POST /api/cases/:id/pipeline/advance — the
+                                 board's own endpoint; no second stage writer
+    name / case number           open the contact / case file
+
+  A QUERY VIEW, like the board: a case:* bus message means "refetch", never a
+  cell patch, and only while somebody is looking (visibility fence).
+═══════════════════════════════════════════════════════════════ -->
+
+<h1 class="ld-title"><i class="fa-solid fa-user-clock"></i> Leads <i class="fa-solid fa-user-clock"></i></h1>
+
+<div class="ld-top">
+  <label>Window:
+    <select id="ld-days" onchange="loadLeads()">
+      <option value="7">last 7 days</option>
+      <option value="30" selected>last 30 days</option>
+      <option value="90">last 90 days</option>
+    </select>
+  </label>
+  <label>Channel:
+    <select id="ld-channel" onchange="renderLeads()">
+      <option value="">all</option>
+      <option value="web_form">Web form</option>
+      <option value="booking">Booking</option>
+      <option value="other">Other</option>
+    </select>
+  </label>
+  <input type="text" id="ld-q" placeholder="Search name, email, phone, message…" oninput="renderLeads()">
+  <div class="ld-spacer"></div>
+  <span class="ld-refreshed" id="ld-refreshed"></span>
+  <button onclick="loadLeads()"><i class="fa-solid fa-rotate"></i> Refresh</button>
+</div>
+
+<div class="ld-chips" id="ld-chips" role="radiogroup" aria-label="Status"></div>
+<div id="ld-notes"></div>
+
+<div id="ld-load"><i class="fa-solid fa-spinner fa-spin-pulse fa-2x"></i></div>
+<div id="ld-msg" style="display:none"></div>
+<div id="ld-list" style="display:none"></div>
+
+<script>
+let leads = null;        // latest GET /api/leads payload
+let statusFilter = '';   // '' = all
+let busy = false;        // one write at a time
+const openMsgs = new Set();   // row keys whose message is expanded (survives a re-render)
+
+// Sync-bus reader state (the board's shape: stamp, stale flag, debounce).
+let lastLoad = 0;
+let stale = false;
+let deb = null;
+const FRESH_MS = 1500;
+
+const api = (...args) => window.top.apiSend(...args);
+
+const STATUS = [
+  ['',           'All',          'all'],
+  ['needs_look', 'Needs a look', 'needs_look'],
+  ['dropped',    'Dropped as spam', 'dropped'],
+  ['open',       'New',          'open'],
+  ['booked',     'Booked',       'booked'],
+  ['offramp',    'Off-ramp',     'offramp'],
+  ['converted',  'Converted',    'converted'],
+  ['closed',     'Closed',       'closed'],
+];
+const STATUS_LABEL = Object.fromEntries(STATUS.map(([k, l]) => [k, l]));
+const CHANNEL_LABEL = { web_form: 'Web form', booking: 'Booking', other: 'Other' };
+const FLAG_LABEL = { suspicious: 'Screen: suspicious', unscreened: 'Not screened', reentered: 'Re-entered after a spam drop' };
+
+// MUST stay below `const api` (the board's TDZ note: the shell is already up
+// when this lazy frame is created, so loadLeads() runs synchronously here).
+(function waitForShell() {
+  try {
+    if (window.top && typeof window.top.apiSend === 'function') return loadLeads();
+  } catch (_) { }
+  setTimeout(waitForShell, 100);
+})();
+
+function showMsg(text) {
+  E('ld-load').style.display = 'none';
+  E('ld-list').style.display = 'none';
+  E('ld-msg').style.display = '';
+  E('ld-msg').textContent = text;
+}
+
+async function loadLeads() {
+  E('ld-load').style.display = '';
+  try {
+    lastLoad = Date.now();   // before the await — the echo guard reads it
+    leads = await api('/api/leads', 'GET', { days: E('ld-days').value });
+    renderLeads();
+    E('ld-refreshed').innerText = 'Updated ' +
+      new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  } catch (err) {
+    // Every outcome re-renders: an error must not leave the last good list
+    // on screen under a fresh "Updated" stamp.
+    leads = null;
+    E('ld-chips').innerHTML = '';
+    E('ld-notes').innerHTML = '';
+    showMsg('Error loading leads: ' + err.message);
+  }
+  E('ld-load').style.display = 'none';
+}
+
+// ── Formatting ──
+function fmtWhen(isoStr) {
+  if (!isoStr) return { date: '—', time: '' };
+  const d = new Date(isoStr);
+  const tz = (leads && leads.firm_tz) || undefined;
+  return {
+    date: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz }),
+    time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }),
+  };
+}
+// appts.appt_date is firm-local NAIVE ('YYYY-MM-DD HH:mm:ss') — formatted from
+// its own digits, never through Date (which would read it in the viewer's zone).
+function fmtNaive(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(s || '');
+  if (!m) return s || '';
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m[2]) - 1];
+  const h = Number(m[4]);
+  return `${mon} ${Number(m[3])}, ${h % 12 || 12}:${m[5]} ${h < 12 ? 'AM' : 'PM'}`;
+}
+function fmtPhone(p) {
+  const d = String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : String(p || '');
+}
+
+function visibleRows() {
+  if (!leads) return [];
+  const ch = E('ld-channel').value;
+  const q = E('ld-q').value.trim().toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  return leads.rows.filter((r) => {
+    if (statusFilter && r.status !== statusFilter) return false;
+    if (ch && r.channel !== ch) return false;
+    if (!q) return true;
+    const hay = [r.name, r.email, r.message, r.channel_detail, r.case && r.case.display,
+      r.case && r.case.case_status, r.stage && r.stage.label].filter(Boolean).join(' ').toLowerCase();
+    if (hay.includes(q)) return true;
+    return qDigits.length >= 3 && String(r.phone || '').replace(/\D/g, '').includes(qDigits);
+  });
+}
+
+// ── Render — full rebuild from `leads` and the three client-side filters ──
+function renderLeads() {
+  if (!leads) return;
+  E('ld-msg').style.display = 'none';
+
+  const c = leads.counts || {};
+  E('ld-chips').innerHTML = STATUS.map(([key, label, countKey]) =>
+    `<label class="ld-chip"><input type="radio" name="ld-status" value="${escAttr(key)}"` +
+    `${statusFilter === key ? ' checked' : ''} onchange="setStatus(this.value)">` +
+    `<span>${escText(label)}<b>${Number(c[countKey] || 0)}</b></span></label>`
+  ).join('');
+
+  const notes = [];
+  if (leads.setup && !leads.setup.lead_workflows) {
+    notes.push('No lead workflows are configured, so website submissions (and the ones screened out as spam) are not shown. Set them in YisraCase Config → Firm → Notifications & routing → Lead workflows.');
+  }
+  if (leads.setup && !leads.setup.intake_template) {
+    notes.push('There is no active intake pipeline, so only lead-workflow submissions are shown.');
+  }
+  if (leads.truncated) notes.push('This window holds more than the page loads at once — the list is cut. Pick a shorter window.');
+  E('ld-notes').innerHTML = notes.map((n) => `<div class="ld-note">${escText(n)}</div>`).join('');
+
+  const rows = visibleRows();
+  const host = E('ld-list');
+  const top = host.scrollTop;
+  host.style.display = '';
+  host.innerHTML = rows.length
+    ? rows.map(rowHtml).join('')
+    : `<div class="ld-muted" style="text-align:center;padding:24px">${
+        leads.rows.length ? 'Nothing matches these filters.' : 'Nobody in this window.'}</div>`;
+  host.scrollTop = top;
+}
+
+function setStatus(v) { statusFilter = v; renderLeads(); }
+
+function rowHtml(r) {
+  const when = fmtWhen(r.at);
+  const nameText = r.name || '';
+  const name = r.contact
+    ? fileLinkHtml(nameText || r.contact.name || 'Contact', 'client', r.contact.id, nameText || r.contact.name || '')
+    : (nameText ? escText(nameText) : '<span class="ld-noname">no name</span>');
+  const reach = [
+    r.email ? `<a href="mailto:${escAttr(r.email)}">${escText(r.email)}</a>` : '',
+    r.phone ? `<a href="tel:${escAttr(String(r.phone).replace(/[^\d+]/g, ''))}">${escText(fmtPhone(r.phone))}</a>` : '',
+  ].filter(Boolean).join('<br>');
+
+  const s = r.screening;
+  const flag = s && s.flag ? `<span class="ld-badge ld-b-flag">${escText(FLAG_LABEL[s.flag] || s.flag)}</span> ` : '';
+  const why = (r.status === 'dropped' || (s && s.flag === 'suspicious')) && s && s.reasons
+    ? `<div class="ld-why ld-clamp${openMsgs.has(r.key) ? ' open' : ''}">AI screen: ${escText(s.reasons)}</div>` : '';
+  const open = openMsgs.has(r.key);
+  const long = (r.message && (r.message.length > 220 || r.message.split('\n').length > 3)) || (why && s.reasons.length > 160);
+  const msg = r.message ? `<div class="ld-msg${open ? ' open' : ''}">${escText(r.message)}</div>` : '';
+  const more = long ? `<a href="#" class="ld-more" data-act="more" data-key="${escAttr(r.key)}">${open ? 'less' : 'more'}</a>` : '';
+  const note = r.note ? `<div class="ld-why">${escText(r.note)}</div>` : '';
+
+  const stage = r.stage
+    ? `<div class="ld-sub">${escText(r.stage.label)}` +
+      (leads.template && r.stage.template_id !== leads.template.id && r.stage.template_name ? ` <span class="ld-muted">(${escText(r.stage.template_name)})</span>` : '') +
+      ` <span class="ld-muted">· ${Number(r.stage.days)}d</span></div>`
+    : '';
+  // case_status usually mirrors the stage label (advanceStage writes it): shown only when it differs.
+  const kase = r.case
+    ? `<div class="ld-sub">${fileLinkHtml(r.case.display, 'case', r.case.case_id, nameText || r.case.display)}` +
+      (r.case.case_status && !(r.stage && r.stage.label === r.case.case_status) ? ` <span class="ld-muted">${escText(r.case.case_status)}</span>` : '') + '</div>'
+    : '';
+
+  // A PAST appointment still marked Scheduled never had its outcome recorded — say so.
+  const appt = (a, lead) => (a
+    ? `<div class="ld-sub">${lead}${escText(a.type)} · ${escText(fmtNaive(a.date))}` +
+      (lead && a.status ? ` <span class="ld-muted">(${escText(a.status === 'Scheduled' ? 'no outcome recorded' : a.status)})</span>` : '') + '</div>'
+    : '');
+  const appts = appt(r.next_appt, '') + appt(r.last_appt, '<span class="ld-muted">Last: </span>') ||
+    '<span class="ld-muted">No appointment</span>';
+
+  const acts = [];
+  if (r.reentry && r.reentry.can) {
+    acts.push(`<button type="button" data-act="reenter" data-key="${escAttr(r.key)}" title="Run this submission through intake as a real lead"><i class="fa-solid fa-user-check"></i> Not spam</button>`);
+  } else if (r.reentry) {
+    acts.push(`<span class="ld-muted">Re-entry link ${escText(r.reentry.state)}</span>`);
+  }
+  if (r.case) acts.push(`<button type="button" data-act="move" data-key="${escAttr(r.key)}"><i class="fa-solid fa-arrow-right-arrow-left"></i> Move…</button>`);
+
+  return `<div class="ld-row ld-s-${escAttr(r.status)}" data-key="${escAttr(r.key)}">` +
+    `<div class="ld-when">${escText(when.date)}<small>${escText(when.time)}</small></div>` +
+    `<div class="ld-who"><div class="ld-name">${name}</div><div class="ld-sub">${reach}</div></div>` +
+    `<div class="ld-what"><span class="ld-badge">${escText(CHANNEL_LABEL[r.channel] || r.channel)}</span> ${flag}` +
+      (r.channel_detail ? `<span class="ld-muted">${escText(r.channel_detail)}</span>` : '') + msg + why + more + note + '</div>' +
+    `<div class="ld-state"><span class="ld-badge ld-b-${escAttr(r.status)}">${escText(STATUS_LABEL[r.status] || r.status)}</span>${stage}${kase}</div>` +
+    `<div class="ld-appt">${appts}</div>` +
+    `<div class="ld-acts">${acts.join('')}</div>` +
+    '</div>';
+}
+
+// One delegated listener for the row buttons (no inline handlers carrying a
+// row key through an attribute).
+E('ld-list').addEventListener('click', (e) => {
+  const b = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!b || !leads) return;
+  const r = leads.rows.find((x) => x.key === b.dataset.key);
+  if (!r) return;
+  e.preventDefault();
+  if (b.dataset.act === 'more') {
+    if (openMsgs.has(r.key)) openMsgs.delete(r.key); else openMsgs.add(r.key);
+    renderLeads();
+  } else if (b.dataset.act === 'reenter') {
+    reenter(r);
+  } else if (b.dataset.act === 'move') {
+    movePrompt(r);
+  }
+});
+
+// ── Not spam ──
+async function reenter(r) {
+  if (busy) return;
+  const who = r.name || r.email || fmtPhone(r.phone) || 'this submission';
+  const ok = await Swal.fire({
+    title: 'Not spam?',
+    html: `<p>Run <b>${escText(who)}</b> through intake as a real lead?</p>` +
+      '<p class="ld-muted">The contact, the lead case and the follow-up are created as for any website lead. The button in the spam alert email stops working.</p>',
+    icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, re-enter', cancelButtonText: 'Cancel',
+  });
+  if (!ok.isConfirmed) return;
+  busy = true;
+  try {
+    await api('/api/leads/reenter', 'POST', { execution_id: r.reentry.execution_id });
+    Toast.fire({ icon: 'success', title: 'Re-entered — the lead appears here within a minute' });
+    await loadLeads();
+  } catch (err) {
+    const code = err.body && err.body.code;
+    if (code === 'already_reentered') {
+      Toast.fire({ icon: 'info', title: 'Already re-entered' });
+      await loadLeads();
+    } else {
+      Toast.fire({ icon: 'error', title: 'Could not re-enter', text: err.message });
+    }
+  }
+  busy = false;
+}
+
+// ── Move… — the stages of the pipeline the case is on now ──
+async function movePrompt(r) {
+  if (busy) return;
+  const tplId = (r.stage && r.stage.template_id) || (leads.template && leads.template.id);
+  const stages = (leads.stages && leads.stages[tplId]) || [];
+  if (!stages.length) { Toast.fire({ icon: 'info', title: 'This case is not on a pipeline with stages' }); return; }
+  const cur = r.stage ? r.stage.key : '';
+  const opt = (s) => `<option value="${escAttr(s.stage_key)}"${s.stage_key === cur ? ' disabled' : ''}>${escText(s.label)}${s.stage_key === cur ? ' (current)' : ''}</option>`;
+  const main = stages.filter((s) => s.lane !== 'offramp');
+  const off = stages.filter((s) => s.lane === 'offramp');
+  const who = r.name || (r.case && r.case.display) || '';
+  const res = await Swal.fire({
+    title: 'Move to stage',
+    html: `<p><b>${escText(who)}</b></p>` +
+      '<div class="ld-mv-row"><label for="ldMvStage">Stage</label><select id="ldMvStage"><option value="">Select a stage</option>' +
+      main.map(opt).join('') + (off.length ? `<optgroup label="Off-ramps">${off.map(opt).join('')}</optgroup>` : '') + '</select></div>' +
+      '<div class="ld-mv-row"><label for="ldMvNote">Note (optional)</label><input id="ldMvNote" type="text" maxlength="255"></div>',
+    showCancelButton: true, confirmButtonText: 'Move', cancelButtonText: 'Cancel',
+    preConfirm: () => {
+      const stage = document.getElementById('ldMvStage').value;
+      if (!stage) { Swal.showValidationMessage('Pick a stage'); return false; }
+      const note = document.getElementById('ldMvNote').value.trim();
+      return note ? { stage, note } : { stage };
+    },
+  });
+  if (!res.isConfirmed || !res.value) return;
+  busy = true;
+  try {
+    const out = await api(`/api/cases/${encodeURIComponent(r.case.case_id)}/pipeline/advance`, 'POST', res.value);
+    Toast.fire(out && out.noop ? { icon: 'info', title: 'Already at this stage' } : { icon: 'success', title: 'Moved' });
+    await loadLeads();
+  } catch (err) {
+    Toast.fire(err.status === 409 ? { icon: 'error', title: 'Busy, try again' } : { icon: 'error', title: 'Error', text: err.message });
+  }
+  busy = false;
+}
+
+/* ── Sync bus — READER ONLY (never emits; loadLeads is a GET). A query view:
+   which rows exist and what state they are in is the server's answer, so a
+   case:* message means refetch. Fenced by visibility (nobody refetches a
+   hidden tab; the stale flag catches it up) and by the echo guard (this
+   page's own write already reloaded). ── */
+function leadsVisible() {
+  const fe = window.frameElement;
+  if (document.hidden) return false;
+  return !fe || fe.getBoundingClientRect().width > 0;
+}
+YC.on('case:*', '*', () => {
+  if (!leads) return;
+  if (!leadsVisible()) { stale = true; return; }
+  if (Date.now() - lastLoad < FRESH_MS) return;
+  clearTimeout(deb);
+  deb = setTimeout(loadLeads, 300);
+});
+/* A new submission is not a case:* write (a dropped one never becomes a case
+   at all), so the bus cannot announce it: coming back to a list older than
+   STALE_MS reloads it too. */
+const STALE_MS = 2 * 60 * 1000;
+function refreshIfStale() {
+  if (!leads || !leadsVisible()) return;
+  if (!stale && Date.now() - lastLoad < STALE_MS) return;
+  stale = false;
+  loadLeads();
+}
+window.ycBecameVisible = refreshIfStale;
+document.addEventListener('visibilitychange', refreshIfStale);
+</script>
+</body>
+</html>

@@ -3575,6 +3575,12 @@
     <iframe data-src="/pipelineBoard.html"></iframe>
   </div>
 
+  <!-- Leads (2026-12-01) — public/leads.html over GET /api/leads. Same lazy
+       data-src as tabPipeline. -->
+  <div id="tabLeads" class="tab-main">
+    <iframe data-src="/leads.html" title="Leads"></iframe>
+  </div>
+
   <!-- Comms hub — promoted from its Admin pilot tile (mailbox arc S2,
        2026-10-11). Same lazy data-src as tabPipeline; the pane fills the tab
        (it was an 80vh panel in Admin). What it shows is decided by mailbox
@@ -9606,7 +9612,7 @@ async function initAuth() {
         const names = {
           tabHome: 'Home', tabCases: 'Cases', tabContacts: 'Contacts', tabAppts: 'Appointments',
           tabCalendar: 'Calendar', tabTasks: 'Tasks', tabComms: 'Comms',
-          tabLogs: 'Log', tabBills: 'Bills', tabPipeline: 'Pipeline Board', tabMore: 'More Features',
+          tabLogs: 'Log', tabBills: 'Bills', tabPipeline: 'Pipeline Board', tabLeads: 'Leads', tabMore: 'More Features',
           tabSettings: 'Settings', tabAdmin: 'Admin', tabAll: 'All features',
         };
         displayLabel = names[active.tab] || 'Current workspace';

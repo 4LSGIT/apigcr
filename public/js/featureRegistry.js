@@ -161,6 +161,13 @@ window.FEATURE_REGISTRY = {
     label: 'Pipeline Board', icon: 'table-columns',
     onclick: "openMainTab('tabPipeline')", tab: 'tabPipeline',
   },
+  // Leads (2026-12-01): everyone who reached the firm in a rolling window —
+  // lead-workflow runs (dropped and stopped-short ones included) plus every
+  // case that entered the intake pipeline. public/leads.html, lazy iframe.
+  leads: {
+    label: 'Leads', icon: 'user-clock',
+    onclick: "openMainTab('tabLeads')", tab: 'tabLeads',
+  },
   // A dialog, not a tab: no data-tab.
   newClient: {
     label: 'New Client', icon: 'user-plus',
@@ -444,7 +451,7 @@ window.DEFAULT_LAYOUTS = {
   home: [
     { item: 'cases' }, { item: 'contacts' }, { item: 'appts' },
     { break: true },
-    { item: 'bills' }, { item: 'pipeline' },
+    { item: 'bills' }, { item: 'pipeline' }, { item: 'leads' },
     { break: true },
     { item: 'tasks' }, { item: 'newClient' }, { item: 'log' },
     { break: true },
@@ -462,7 +469,7 @@ window.DEFAULT_LAYOUTS = {
     { item: 'calendar' }, { item: 'tasks' },
     { item: 'comms' }, { item: 'log' }, { item: 'bills' },
     { label: 'Actions' },
-    { item: 'pipeline' }, { item: 'newClient' },
+    { item: 'pipeline' }, { item: 'leads' }, { item: 'newClient' },
     { label: 'Settings' },
     // Admin and More Features: the firm pages firm:admin / firm:more since
     // launcher-nits C4, placed here by the firm's own layout.

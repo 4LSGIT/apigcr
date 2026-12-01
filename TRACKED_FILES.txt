@@ -171,6 +171,7 @@ manual/01-YisraCase-overview/14-workspace-url.md
 manual/01-YisraCase-overview/15-your-launcher.md
 manual/01-YisraCase-overview/16-communications-tab.md
 manual/01-YisraCase-overview/17-text-opt-outs.md
+manual/01-YisraCase-overview/18-leads.md
 manual/01-YisraCase-overview/README.md
 manual/02-YisraForms/01-overview.md
 manual/02-YisraForms/02-creating-a-form.md
@@ -408,6 +409,7 @@ public/js/ycNoTranscribe.js
 public/js/ycPager.js
 public/js/ycSettingRows.js
 public/js/ycSubTab.js
+public/leads.html
 public/mailboxAdmin.html
 public/manage.html
 public/manuals.html
@@ -791,6 +793,7 @@ routes/api.issueReports.js
 routes/api.jwt.js
 routes/api.keyRenewalRequests.js
 routes/api.keyTasks.js
+routes/api.leads.js
 routes/api.log.js
 routes/api.mail.js
 routes/api.mailboxes.js
@@ -1237,6 +1240,7 @@ services/ingestRuleChangeLog.js
 services/ingestRulePreviewService.js
 services/intakeService.js
 services/issueReportService.js
+services/leadsService.js
 services/logService.js
 services/mailEventService.js
 services/mailbox/imapTransport.js
@@ -1816,6 +1820,9 @@ tests/launcherS6c5.test.js
 tests/launcherS6c5editor.test.js
 tests/leadSummary.mysql.test.js
 tests/leadSummary.test.js
+tests/leadsService.mysql.test.js
+tests/leadsService.test.js
+tests/leadsUi.test.js
 tests/likeEscapeSites.test.js
 tests/listColsModal.r1.test.js
 tests/listColumns.s3b.test.js

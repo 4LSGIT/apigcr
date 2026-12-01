@@ -157,7 +157,7 @@ describe('the registry data', () => {
     expect(home.filter((e) => e.item === 'calendar')).toHaveLength(1);
     // the sidebar's Actions section lost its slot, nothing took it
     const sb = LAY.sidebar, a = sb.findIndex((e) => e.label === 'Actions'), z = sb.findIndex((e) => e.label === 'Settings');
-    expect(sb.slice(a + 1, z)).toEqual([{ item: 'pipeline' }, { item: 'newClient' }]);
+    expect(sb.slice(a + 1, z)).toEqual([{ item: 'pipeline' }, { item: 'leads' }, { item: 'newClient' }]);
     // and the page has no custom tab, tile or row left
     for (const id of ['tabCustom', 'tabCustomFrame', 'sbCustom', 'tabCustomButton']) expect(expandedShellHtml()).not.toContain(`id="${id}"`);
     expect(RAW).not.toMatch(/applyCustomTab|user_custom_tab|customTabVar/);

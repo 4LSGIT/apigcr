@@ -176,7 +176,7 @@ describe('the effective registry (pure)', () => {
     expect([g.cases, g.bills, g['firm:payroll'], g['firm:memo'], g['firm:loose'], g['firm:more'], g.log, g.helpSupport])
       .toEqual(['Clients', 'Actions', 'Actions', 'More Features', 'Firm', 'Settings', 'Home', 'More actions']);
     // in the firm's order within a section: Billing, then Payroll, after the shipped Actions items
-    expect(ids(eff.filter((e) => e.group === 'Actions'))).toEqual(['pipeline', 'newClient', 'bills', 'firm:payroll']);
+    expect(ids(eff.filter((e) => e.group === 'Actions'))).toEqual(['pipeline', 'leads', 'newClient', 'bills', 'firm:payroll']);
     // a firm item keeps its action wherever it groups
     expect(eff.find((e) => e.id === 'firm:payroll').action).toEqual(PAY.action);
     // a USER's layout changes nothing: All reads the same for everyone
