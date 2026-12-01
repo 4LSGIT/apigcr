@@ -2577,6 +2577,43 @@ function ycApptTypePick(sel, ids) {
    exists the dialog holds it as "Use", so a retry after a failed case/appt
    step never creates a second contact.
    ────────────────────────────────────────────────────────────────────────── */
+/* ── Lead channel on the entry dialogs (New Client, New Case) ──────────────
+   How the lead reached the firm, picked as staff enter them. Only when the
+   firm has a channel field configured (app_settings lead_channel_field —
+   GET /api/leads/channel-field answers { field: null } otherwise, and the row
+   stays hidden). The value is saved AFTER the case exists, through
+   POST /api/leads/channel, which FILLS: a "case found" keeps the channel it
+   already has. A failed save never fails the dialog — the case is made, and
+   the channel can be set on the case's Overview.
+     ycLeadChannel.fill(rowEl, selectEl)   populate + reveal the dialog's row
+     ycLeadChannel.save(caseId, selectEl)  no-op without a case or a choice  */
+const ycLeadChannel = {
+  _p: null,
+  load() {
+    if (!this._p) {
+      this._p = P.apiSend('/api/leads/channel-field', 'GET')
+        .then((d) => (d && d.field) || null)
+        .catch(() => { this._p = null; return null; });   // not cached: the next dialog asks again
+    }
+    return this._p;
+  },
+  async fill(row, sel) {
+    const f = await this.load();
+    if (!f || !row || !sel || !row.isConnected) return;
+    sel.innerHTML = '<option value="">Not set</option>' + (f.options || []).map((o) =>
+      '<option value="' + escAttr(o.value) + '">' + escText(o.label) + '</option>').join('');
+    const lab = row.querySelector('label');
+    if (lab) lab.textContent = f.label || 'Channel';
+    row.style.display = '';
+  },
+  async save(caseId, sel) {
+    const v = sel ? sel.value : '';
+    if (caseId == null || !v) return null;
+    try { return await P.apiSend('/api/leads/channel', 'POST', { case_id: caseId, value: v }); }
+    catch (err) { console.warn('[lead channel] not saved:', err.message); return null; }
+  },
+};
+
 function newContact(prefill = {}, onSuccess = null) {
   const hasPhoneStart = Object.prototype.hasOwnProperty.call(prefill, 'phone_start_date')
                         && prefill.phone_start_date != null;
@@ -2708,7 +2745,11 @@ function newContact(prefill = {}, onSuccess = null) {
            <select id="NCSubtype" style="width:200px;"></select><br>
          </span>
          <label class="input-label"></label>
-         <span class="sub-label">Optional, select type to open a case.</span><br>`}
+         <span class="sub-label">Optional, select type to open a case.</span><br>
+         <span id="NCChannelRow" style="display:none;">
+           <label class="input-label" for="NCChannel">Channel</label>
+           <select id="NCChannel" style="width:200px;"></select><br>
+         </span>`}
          ${contactOnly ? '' : apptBlockHtml}</div>
          `,
     showCancelButton: true,
@@ -2757,6 +2798,7 @@ function newContact(prefill = {}, onSuccess = null) {
       syncNCType();
       if (prefill.case_subtype && E("NCSubtype")) E("NCSubtype").value = prefill.case_subtype;
       if (E("NCType")) E("NCType").addEventListener('change', syncNCType);
+      ycLeadChannel.fill(E("NCChannelRow"), E("NCChannel"));
 
       // The case_type the registry scopes the appt-type picker by. Resolves
       // 'Other' EXACTLY as _ncInlineSubmit does — non-empty override wins,
@@ -2974,6 +3016,8 @@ function newContact(prefill = {}, onSuccess = null) {
         const caseBody = { contact_id: contactResult.id, case_type: caseType };
         if (caseSubtype) caseBody.case_subtype = caseSubtype;
         caseResult = await P.apiSend("/api/intake/case", "POST", caseBody);
+        // The channel applies to the case (a contact alone has none).
+        await ycLeadChannel.save(caseResult && caseResult.id, E("NCChannel"));
       }
 
       // 3) appt (optional) — attach the created case if there is one
@@ -4458,6 +4502,10 @@ function NewCaseForm(prefill = {}, onSuccess = null) {
       <div class="ncf-field">
         <input type="text" id="ncf-other-type" placeholder="Enter case type" style="display:none;">
       </div>
+      <div class="ncf-field" id="ncf-channel-wrap" style="display:none;">
+        <label for="ncf-channel">Channel</label>
+        <select id="ncf-channel"></select>
+      </div>
 
       <div class="ncf-section-label">Docket (optional)</div>
       <div class="ncf-docket-row">
@@ -4482,6 +4530,7 @@ function NewCaseForm(prefill = {}, onSuccess = null) {
 
     didOpen: () => {
       const confirmBtn = Swal.getConfirmButton();
+      ycLeadChannel.fill(E('ncf-channel-wrap'), E('ncf-channel'));
       // Enable confirm only once a contact is selected. If we have a prefill
       // contact, start enabled and seed the picker's input with the name.
       if (confirmBtn) confirmBtn.disabled = (selectedContactId == null);
@@ -4626,6 +4675,7 @@ function NewCaseForm(prefill = {}, onSuccess = null) {
 
       try {
         const data = await P.apiSend('/api/intake/case', 'POST', body);
+        await ycLeadChannel.save(data && data.id, E('ncf-channel'));
         return { data };
       } catch (err) {
         // apiSend throws ApiError with err.status + err.body (parsed JSON).

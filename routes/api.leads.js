@@ -15,6 +15,13 @@
  *   link_disabled, ...), so the page can refresh instead of alarming on a
  *   race it lost to the emailed button.
  *
+ * GET  /api/leads/channel-field     → { status, field: { key, label, options } | null }
+ * POST /api/leads/channel           body { case_id, value }
+ *   → { status, stamped, channel } — FILL-ONLY: a case that already holds a
+ *   channel keeps it and answers stamped:false. The New Client and New Case
+ *   dialogs call both (the channel select, shown only when a field is
+ *   configured).
+ *
  * Stage moves from the page go through the existing
  * POST /api/cases/:id/pipeline/advance — no second writer.
  *
@@ -57,6 +64,24 @@ router.post('/api/leads/reenter', jwtOrApiKey, async (req, res) => {
     res.json({ status: 'success', ...out });
   } catch (err) {
     fail(res, 'reenter', err);
+  }
+});
+
+router.get('/api/leads/channel-field', jwtOrApiKey, async (req, res) => {
+  try {
+    res.json({ status: 'success', ...(await svc.getChannelField(req.db)) });
+  } catch (err) {
+    fail(res, 'channelField', err);
+  }
+});
+
+router.post('/api/leads/channel', jwtOrApiKey, async (req, res) => {
+  try {
+    const { case_id: caseId, value } = req.body || {};
+    const out = await svc.setChannel(req.db, caseId, value, { userId: userId(req) });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    fail(res, 'setChannel', err);
   }
 });
 

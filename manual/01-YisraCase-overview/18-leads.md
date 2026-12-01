@@ -55,8 +55,17 @@ case's Overview tab. A value on the case always wins.
 
 A case with no value (and every row when no field is configured) shows a
 derived channel: **Web form** if a lead workflow brought them, **Booking** if
-an appointment on the case came through a booking page, otherwise **Other**.
-*Other* on a lead nobody recorded a channel for is the prompt to record one.
+an appointment on the case came through a booking page (or that page's own
+name when the field has an option for it — *Calendly*), otherwise
+**Staff-entered** — somebody opened the case in YisraCase (New Client, New
+Case, the appointment form). *Staff-entered* says how the record was made,
+not how the person reached the firm: it is the prompt to set the channel.
+
+**Setting it as you enter the lead.** When a channel field is configured,
+the **New Client** and **New Case** dialogs show it as a select under the
+case type. Pick Phone call, Walk-in, Referral… and the case is created with
+it. Left at *Not set*, nothing is recorded. The dialog only fills: if it
+lands on a case that already has a channel, that channel stays.
 
 Because the field is an ordinary custom field it can also be a column and a
 filter on the Cases tab, and it is available to reports — the Leads page only
@@ -99,9 +108,12 @@ the lead-summary email read: `lead_name` / `lead_email` / `lead_phone`,
 
 ## For developers
 
-`GET /api/leads?days=N`, `POST /api/leads/reenter` — `routes/api.leads.js`,
+`GET /api/leads?days=N`, `POST /api/leads/reenter`,
+`GET /api/leads/channel-field`, `POST /api/leads/channel` (fill-only; the
+entry dialogs' select, `ycLeadChannel` in `public/scripts.js`) — `routes/api.leads.js`,
 `services/leadsService.js` (the two sources, the merge and the statuses are
 documented at the top), `public/leads.html`. Classification is
 `lib/internal_functions/leadSummary.js`'s own, so the page and the email
 cannot disagree. Tests: `tests/leadsService.test.js`,
-`tests/leadsService.mysql.test.js`, `tests/leadsUi.test.js`.
+`tests/leadsService.mysql.test.js`, `tests/leadsUi.test.js`,
+`tests/leadChannelDialogs.test.js`.

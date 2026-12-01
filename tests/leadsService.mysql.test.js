@@ -183,7 +183,13 @@ suite('leadsService.getLeads on the real engine', () => {
       const out = await svc.getLeads(pool, { days: 30 });
       return { field: out.channel_field, channels: out.channels, by: Object.fromEntries(out.rows.map((r) => [r.key, [r.channel, r.channel_label]])) };
     };
-    const derived = { field: null, channels: [{ value: 'other', label: 'Other' }], by: { 'case:PHON0001': ['other', 'Other'], 'case:HAND0001': ['other', 'Other'] } };
+    // The schema file follows the live DB, so `cases` may already carry this
+    // firm's channel column: drop it to stand at "def created, column not yet".
+    const hasCol = async () => (await pool.query(
+      "SELECT COUNT(*) n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cases' AND COLUMN_NAME = 'cf_intake_channel'"))[0][0].n > 0;
+    const shipped = await hasCol();
+    if (shipped) await pool.query('ALTER TABLE cases DROP COLUMN `cf_intake_channel`');
+    const derived = { field: null, channels: [{ value: 'staff_entered', label: 'Staff-entered' }], by: { 'case:PHON0001': ['staff_entered', 'Staff-entered'], 'case:HAND0001': ['staff_entered', 'Staff-entered'] } };
 
     expect(await read()).toEqual(derived);                                   // no setting
     await pool.query("INSERT INTO app_settings (`key`, `value`) VALUES ('lead_channel_field', 'cf_intake_channel')");
@@ -197,8 +203,8 @@ suite('leadsService.getLeads on the real engine', () => {
     await pool.query("ALTER TABLE cases ADD COLUMN `cf_intake_channel` varchar(255) GENERATED ALWAYS AS (json_value(`custom`, '$.cf_intake_channel' returning char(255))) VIRTUAL");
     try {
       expect(await read()).toEqual({ field: { key: 'cf_intake_channel', label: 'Intake channel' },
-        channels: [{ value: 'phone', label: 'Phone call' }, { value: 'other', label: 'Other' }],
-        by: { 'case:PHON0001': ['phone', 'Phone call'], 'case:HAND0001': ['other', 'Other'] } });
+        channels: [{ value: 'phone', label: 'Phone call' }, { value: 'staff_entered', label: 'Staff-entered' }],
+        by: { 'case:PHON0001': ['phone', 'Phone call'], 'case:HAND0001': ['staff_entered', 'Staff-entered'] } });
 
       await pool.query('UPDATE field_defs SET active = 0');                 // retired
       expect(await read()).toEqual(derived);
@@ -210,7 +216,7 @@ suite('leadsService.getLeads on the real engine', () => {
         expect(await read()).toEqual(derived);
       }
     } finally {
-      await pool.query('ALTER TABLE cases DROP COLUMN `cf_intake_channel`');
+      if (!shipped && await hasCol()) await pool.query('ALTER TABLE cases DROP COLUMN `cf_intake_channel`');
     }
   });
 

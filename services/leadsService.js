@@ -33,10 +33,16 @@
 //            walk-in. When the case holds a value, that IS the channel.
 //   derived  when it holds none (or no field is configured): web_form if a
 //            lead workflow brought them, booking if an appointment on the
-//            case carries a booking source, else other.
+//            case carries a booking source (that source's own name when it
+//            is one of the field's options — 'calendly'), else staff_entered.
 // The field's own option labels name the channels; the three derived keys
-// read "Web form" / "Booking" / "Other" unless an option of that value says
-// otherwise.
+// read "Web form" / "Booking" / "Staff-entered" unless an option of that
+// value says otherwise.
+//
+// getChannelField / setChannel serve the New Client and New Case dialogs:
+// staff pick the channel as they enter the lead. setChannel FILLS — a case
+// that already holds a channel keeps it (the dialogs also land on existing
+// cases: "case found").
 //
 // reenterLead is the page's "Not spam" button: the same single-use CTA the
 // spam alert email carries (claimed here, so the emailed button dies with
@@ -56,7 +62,11 @@ const MESSAGE_MAX = 1200;
 const REENTRY_LOOKBACK_DAYS = 400;   // a CTA lives <= 365 d; nothing older is re-enterable here
 
 const CF_KEY_RE = /^cf_[a-z][a-z0-9_]{1,56}$/;   // field_defs.field_key's shape — it lands inside backticks
-const DERIVED_CHANNELS = [['web_form', 'Web form'], ['booking', 'Booking'], ['other', 'Other']];
+// The third derived key: a case on the intake pipeline that no lead workflow
+// brought and no booking page booked was opened by staff in the app (New
+// Client, New Case, the appointment form). That is HOW IT WAS RECORDED, not
+// how the person reached the firm — the label says the channel is still to set.
+const DERIVED_CHANNELS = [['web_form', 'Web form'], ['booking', 'Booking'], ['staff_entered', 'Staff-entered']];
 
 const nz = (s) => (s == null ? '' : String(s)).trim();
 
@@ -158,6 +168,16 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
   const labels = new Map(DERIVED_CHANNELS);
   for (const o of channelOptions) if (o && nz(o.value)) labels.set(String(o.value), nz(o.label) || String(o.value));
   const labelOf = (v) => labels.get(v) || v;
+  // Derived booking: an appointment on the case carries a booking source. When
+  // that source is itself one of the field's options (appt_source 'calendly',
+  // option 'calendly') the row reads as that channel — the same value the
+  // booking workflow stamps — otherwise the generic 'booking'.
+  const optionValues = new Set(channelOptions.map((o) => String(o.value)));
+  const bookingChannel = (list) => {
+    const sources = list.map((a) => nz(a.source)).filter(Boolean);
+    if (!sources.length) return null;
+    return sources.find((s) => optionValues.has(s)) || 'booking';
+  };
 
   const caseRow = (caseId) => {
     let r = byCase.get(caseId);
@@ -174,7 +194,7 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
       email: kase ? nz(kase.contact_email) : '',
       phone: kase ? nz(kase.contact_phone) : '',
       // stored wins; `channel_stored` keeps a lead run below from overriding it
-      channel: (kase && nz(kase.channel_value)) || (list.some((a) => nz(a.source)) ? 'booking' : 'other'),
+      channel: (kase && nz(kase.channel_value)) || bookingChannel(list) || 'staff_entered',
       channel_stored: !!(kase && nz(kase.channel_value)),
       channel_detail: '',
       message: '',
@@ -354,7 +374,8 @@ async function channelField(db) {
   const def = await fieldDefService.getByKey(db, 'case', key);
   if (!def) return none;
   const options = (Array.isArray(def.options) ? def.options : [])
-    .filter((o) => o && o.value != null).map((o) => ({ value: String(o.value), label: nz(o.label) || String(o.value) }));
+    .filter((o) => o && o.value != null)
+    .map((o) => ({ value: String(o.value), label: nz(o.label) || String(o.value), active: o.active !== false }));
   return { key, label: def.label, options };
 }
 
@@ -574,9 +595,42 @@ async function reenterLead(db, executionId, { userId = null, ip = null } = {}) {
   return { via: 'direct', execution_id: id, started: res && res.output ? res.output.workflow_execution_id : null };
 }
 
+/** GET /api/leads/channel-field → { field: { key, label, options } | null }. */
+async function getChannelField(db) {
+  const ch = await channelField(db);
+  // A RETIRED option still labels the rows that hold it (getLeads), but is not offered for new entries.
+  const offered = ch.options.filter((o) => o.active).map((o) => ({ value: o.value, label: o.label }));
+  return { field: ch.key ? { key: ch.key, label: ch.label, options: offered } : null };
+}
+
+/**
+ * POST /api/leads/channel — fill the configured channel field on a case.
+ * → { stamped: true, channel } | { stamped: false, channel: <what it holds> }
+ * Throws { status, code }: 400 bad_input · 409 no_channel_field ·
+ * 404 not_found · 400 from the field's own validation (an unknown option).
+ */
+async function setChannel(db, caseId, value, { userId = null } = {}) {
+  const id = nz(caseId);
+  const v = nz(value);
+  if (!id || !v) throw httpError(400, 'case_id and value are required', 'bad_input');
+  const ch = await channelField(db);
+  if (!ch.key) throw httpError(409, 'No lead channel field is configured', 'no_channel_field');
+  // SELECT * (update_case's stamp precedent): the virtual column rides it, and
+  // a def whose column has not materialized reads undefined = empty.
+  const [rows] = await db.query('SELECT * FROM cases WHERE case_id = ?', [id]);
+  if (!rows.length) throw httpError(404, `Case ${id} not found`, 'not_found');
+  const cur = nz(rows[0][ch.key]);
+  if (cur) return { stamped: false, channel: cur };
+  const caseService = require('./caseService');   // lazy: keeps the pure exports loadable alone
+  await caseService.updateCase(db, id, { [ch.key]: v }, { userId, source: 'manual' });
+  return { stamped: true, channel: v };
+}
+
 module.exports = {
   getLeads,
   reenterLead,
+  getChannelField,
+  setChannel,
   // pure / test handles
   buildLeadRows,
   pickAppts,

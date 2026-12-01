@@ -18,6 +18,8 @@ jest.mock('../services/ctaService', () => ({
 jest.mock('../lib/internal_functions', () => ({
   start_workflow: jest.fn(),
 }));
+jest.mock('../services/caseService', () => ({ updateCase: jest.fn(async () => ({ updated_fields: ['cf_intake_channel'] })) }));
+jest.mock('../services/fieldDefService', () => ({ getByKey: jest.fn() }));
 
 const ctaService = require('../services/ctaService');
 const registry = require('../lib/internal_functions');
@@ -79,7 +81,7 @@ describe('A. buildLeadRows', () => {
     });
     expect(rows.map((r) => [r.key, r.channel, r.status])).toEqual([
       ['case:BOOK0001', 'booking', 'booked'],
-      ['case:HAND0001', 'other', 'open'],
+      ['case:HAND0001', 'staff_entered', 'open'],
     ]);
     expect(rows[0].next_appt).toEqual({ type: 'ISS', date: '2026-12-03 14:00:00', status: 'Scheduled' });
     expect(rows[0].message).toBe('');
@@ -163,12 +165,27 @@ describe('A. buildLeadRows', () => {
       'case:PHON0001': ['phone', 'Phone call', true],           // stored beats the booking source on its appointment
       'case:BOOK0001': ['booking', 'Booking', false],           // blank stored value → derived
       'case:ODD00001': ['carrier_pigeon', 'carrier_pigeon', true],   // a value no option names is its own label
-      'case:HAND0001': ['other', 'Other', false],
+      'case:HAND0001': ['staff_entered', 'Staff-entered', false],
       'run:52': ['web_form', 'Website', false],
     });
     // the filter's choices: only what is on the list — options first, in their order, then derived, then the rest
     expect(channels).toEqual([{ value: 'phone', label: 'Phone call' }, { value: 'web_form', label: 'Website' }, { value: 'referral', label: 'Referral' },
-      { value: 'booking', label: 'Booking' }, { value: 'other', label: 'Other' }, { value: 'carrier_pigeon', label: 'carrier_pigeon' }]);
+      { value: 'booking', label: 'Booking' }, { value: 'staff_entered', label: 'Staff-entered' }, { value: 'carrier_pigeon', label: 'carrier_pigeon' }]);
+  });
+
+  test('derived booking takes the appointment source\'s own name when the field has an option of that value', () => {
+    const base = {
+      entrants: new Map([['CALY0001', new Date('2026-11-25T10:00:00Z')], ['VIEW0001', new Date('2026-11-24T10:00:00Z')]]),
+      cases: new Map([['CALY0001', kase('CALY0001')], ['VIEW0001', kase('VIEW0001')]]),
+      appts: new Map([['CALY0001', [{ type_label: 'ISS', status: 'Attended', date: '2026-11-26 14:00:00', source: null },
+        { type_label: 'ISS', status: 'Scheduled', date: '2026-12-03 14:00:00', source: 'calendly' }]],
+      ['VIEW0001', [{ type_label: 'ISS', status: 'Scheduled', date: '2026-12-03 14:00:00', source: 'consult-page' }]]]),
+      now: NOW, nowLocal: NOW_LOCAL,
+    };
+    const ch = (o) => Object.fromEntries(svc.buildLeadRows({ ...base, channelOptions: o }).rows.map((r) => [r.key, [r.channel, r.channel_label]]));
+    expect(ch([{ value: 'calendly', label: 'Calendly' }, { value: 'phone', label: 'Phone call' }])).toEqual({
+      'case:CALY0001': ['calendly', 'Calendly'], 'case:VIEW0001': ['booking', 'Booking'] });
+    expect(ch([])).toEqual({ 'case:CALY0001': ['booking', 'Booking'], 'case:VIEW0001': ['booking', 'Booking'] });
   });
 
   test('newest first; a run whose case is gone still shows, and says so', () => {
@@ -214,6 +231,53 @@ describe('B. pure pieces', () => {
     expect(svc.parseWorkflowIds(' 27, 31 ,27, x, -2, 0, 4.5,')).toEqual([27, 31]);
     expect(svc.parseWorkflowIds(null)).toEqual([]);
     expect([undefined, '7', '0', 'x', '500', 90].map(svc.clampDays)).toEqual([30, 7, 30, 30, 90, 90]);
+  });
+});
+
+describe('D. the entry dialogs\' channel: getChannelField / setChannel', () => {
+  const caseService = require('../services/caseService');
+  const fieldDefService = require('../services/fieldDefService');
+  const DEF = { field_key: 'cf_intake_channel', label: 'Intake channel', active: 1,
+    options: [{ value: 'phone', label: 'Phone call', active: true }, { value: 'fax', label: 'Fax', active: false }] };
+  const db = ({ setting = 'cf_intake_channel', row = { case_id: 'AAAA1111', cf_intake_channel: null } } = {}) => ({
+    query: jest.fn(async (sql) => {
+      if (/FROM app_settings/.test(sql)) return [setting == null ? [] : [{ value: setting }]];
+      if (/FROM cases WHERE case_id/.test(sql)) return [row ? [row] : []];
+      throw new Error('unexpected sql: ' + sql);
+    }),
+  });
+  const code = async (p) => { try { await p; } catch (e) { return [e.status, e.code]; } return 'resolved'; };
+  beforeEach(() => { caseService.updateCase.mockClear(); fieldDefService.getByKey.mockReset(); fieldDefService.getByKey.mockResolvedValue(DEF); });
+
+  test('getChannelField: the configured active field with its ACTIVE options (a retired one is not offered), else null', async () => {
+    expect(await svc.getChannelField(db())).toEqual({ field: { key: 'cf_intake_channel', label: 'Intake channel', options: [{ value: 'phone', label: 'Phone call' }] } });
+    expect(await svc.getChannelField(db({ setting: null }))).toEqual({ field: null });
+    fieldDefService.getByKey.mockResolvedValue(null);
+    expect(await svc.getChannelField(db())).toEqual({ field: null });
+  });
+
+  test('setChannel fills an empty channel as the acting user, and never overwrites one', async () => {
+    const d = db();
+    expect(await svc.setChannel(d, 'AAAA1111', ' phone ', { userId: 5 })).toEqual({ stamped: true, channel: 'phone' });
+    expect(caseService.updateCase).toHaveBeenCalledWith(d, 'AAAA1111', { cf_intake_channel: 'phone' }, { userId: 5, source: 'manual' });
+
+    caseService.updateCase.mockClear();
+    const held = db({ row: { case_id: 'AAAA1111', cf_intake_channel: 'web_form' } });
+    expect(await svc.setChannel(held, 'AAAA1111', 'phone', { userId: 5 })).toEqual({ stamped: false, channel: 'web_form' });
+    expect(caseService.updateCase).not.toHaveBeenCalled();
+    // a blank stored value is empty
+    expect((await svc.setChannel(db({ row: { case_id: 'AAAA1111', cf_intake_channel: '  ' } }), 'AAAA1111', 'phone')).stamped).toBe(true);
+  });
+
+  test('refusals: missing input, no field configured, unknown case; the field\'s own validation error passes through', async () => {
+    expect(await code(svc.setChannel(db(), '', 'phone'))).toEqual([400, 'bad_input']);
+    expect(await code(svc.setChannel(db(), 'AAAA1111', ' '))).toEqual([400, 'bad_input']);
+    expect(await code(svc.setChannel(db({ setting: null }), 'AAAA1111', 'phone'))).toEqual([409, 'no_channel_field']);
+    expect(await code(svc.setChannel(db({ row: null }), 'NOPE0000', 'phone'))).toEqual([404, 'not_found']);
+    const bad = Object.assign(new Error('"pigeon" is not one of its options'), { status: 400 });
+    caseService.updateCase.mockRejectedValueOnce(bad);
+    await expect(svc.setChannel(db(), 'AAAA1111', 'pigeon')).rejects.toBe(bad);
+    expect(caseService.updateCase).toHaveBeenCalledTimes(1);
   });
 });
 

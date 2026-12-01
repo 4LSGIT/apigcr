@@ -1826,6 +1826,7 @@ tests/launcherS6c3.test.js
 tests/launcherS6c4.test.js
 tests/launcherS6c5.test.js
 tests/launcherS6c5editor.test.js
+tests/leadChannelDialogs.test.js
 tests/leadSummary.mysql.test.js
 tests/leadSummary.test.js
 tests/leadsService.mysql.test.js

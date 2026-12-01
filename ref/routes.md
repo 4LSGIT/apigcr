@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-01T01:06:00.340Z_  
-_882 routes total — DELETE: 73, GET: 364, PATCH: 60, POST: 340, PUT: 42, _ALL: 3_
+_Generated 2026-12-01T09:18:52.922Z_  
+_884 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 341, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -463,6 +463,8 @@ _882 routes total — DELETE: 73, GET: 364, PATCH: 60, POST: 340, PUT: 42, _ALL:
 | PATCH | `/api/key-tasks/:id(\d+)/delete` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
 | PATCH | `/api/key-tasks/:id(\d+)/reopen` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
 | GET | `/api/leads` | `jwtOrApiKey` | — |
+| POST | `/api/leads/channel` | `jwtOrApiKey` | — |
+| GET | `/api/leads/channel-field` | `jwtOrApiKey` | — |
 | POST | `/api/leads/reenter` | `jwtOrApiKey` | — |
 | GET | `/api/log` | `jwtOrApiKey` | — |
 | POST | `/api/log` | `jwtOrApiKey` | — |
@@ -1162,4 +1164,4 @@ _882 routes total — DELETE: 73, GET: 364, PATCH: 60, POST: 340, PUT: 42, _ALL:
 
 ---
 
-_882 routes total — DELETE: 73, GET: 364, PATCH: 60, POST: 340, PUT: 42, _ALL: 3_
+_884 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 341, PUT: 42, _ALL: 3_
