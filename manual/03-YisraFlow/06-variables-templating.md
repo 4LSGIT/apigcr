@@ -32,7 +32,7 @@ You can also format the value — **but only for `{{table.column}}` placeholders
 {{setting.lead_followup_assignee.name}} → Shoshana Beitner
 ```
 
-This works in workflow steps, sequence steps and rule actions alike — see [App settings](#app-settings--settingkey) below.
+This works in workflow steps, sequence steps, rule and hook actions, http targets and scheduled jobs — see [App settings](#app-settings--settingkey) below.
 
 When a `{{table.column}}` placeholder doesn't resolve (the contact doesn't exist, the field is empty, you typed the column wrong), it stays in the text as `{{contacts.contact_fname}}` so you can see what went wrong. A **workflow variable** that doesn't resolve behaves the opposite way: it disappears, leaving an empty string.
 
@@ -170,13 +170,15 @@ await apiSend("/resolve", "POST", {
 
 ### App settings — `{{setting.KEY}}`
 
-One reference, resolved by **all three** automation resolvers (`lib/settingRefs.js`, RG→SB routing arc 2026-11-30):
+One reference syntax everywhere automations run (`lib/settingRefs.js`; RG→SB routing arc 2026-11-30, widened 2026-12-01):
 
 | Where | Form | A bad reference… |
 |---|---|---|
 | Workflow step config (params, `set_vars`) | `{{setting.KEY}}` anywhere in a string | **fails the step before it runs** — the step's error policy decides abort vs continue; no retries (it is deterministic) |
-| Sequence step `action_config` | `{{setting.KEY}}`, modifiers allowed (`|default:` …) | unknown key / bad field: stays unresolved (the resolver's soft contract); a **secret** fails the resolve as a security error |
-| Rule action `params_mapping` (trigger, email-ingest, phone-ingest rules; hook targets of type internal_function) | the WHOLE value: `"assigned_to": "{{setting.deadline_tasks_to.id}}"` — embedded text is not expanded | fails the action with the message; the function is never called |
+| Sequence step `action_config` | `{{setting.KEY}}`, modifiers allowed (`\|default:` …) | unknown key / bad field: stays unresolved (the resolver's soft contract); a **secret** fails the resolve as a security error |
+| Rule / hook `params_mapping` (trigger, email-ingest, phone-ingest rules; hook targets of type internal_function) | any value containing `{{…}}` is a **template** in the hook template language — event fields and settings, `\|transforms` allowed: `"to": "{{setting.office_alerts_to.email}}, stuart@4lsg.com"`, `"subject": "Court e-file: {{subject\|trim}}"`. One token alone keeps its raw value (an array stays an array). `'quoted literals'` stay literal | fails the action with the message; the function is never called |
+| http targets (rule / hook actions of type http) | body template: as above; url and header values: `{{setting.…}}` only | fails the delivery before anything is sent |
+| Standalone scheduled jobs (`webhook` url/headers/body, `internal_function` params, `custom_code` input — never its code) | `{{setting.…}}` only, filled right before the job runs; the stored job is not rewritten | fails the job (its own retry / backoff) |
 
 Forms:
 
@@ -186,7 +188,9 @@ Forms:
 
 "Active" = `users.user_auth LIKE 'authorized%'`; inactive or unknown ids are skipped, so a setting naming nobody active resolves **empty** and the consuming function fails at its own boundary (`createTask` refuses a `to` that is not a user id — an unresolved token can no longer land as `task_to = 0`). One deliberate exception: `create_event`'s `reminder.to` — the event (the primary record) is still created, without its reminder task, and an `event_reminder_no_assignee` alert is raised.
 
-**The read gate is `get_setting`'s**: the key must exist spelled exactly (the column collation is case-insensitive; a different spelling is refused with a did-you-mean), and a secret — registered, or a row flagged `is_secret` — never resolves. Previews (the step tester's dry run, the rule editor's test-transform, the hooks test-transform, sequence previews) resolve settings the same way and show a bad reference as an error. The hook dry-run view (`hookService.buildDryRunPreview`) does not expand them.
+**The read gate is `get_setting`'s**: the key must exist spelled exactly (the column collation is case-insensitive; a different spelling is refused with a did-you-mean), and a secret — registered, or a row flagged `is_secret` — never resolves. Previews (the step tester's dry run, the rule editor's test-transform, the hooks test-transform, sequence previews) resolve settings the same way and show a bad reference as an error. The hook dry-run view (`hookService.buildDryRunPreview`) resolves templates' event fields but not settings. **Not covered:** CTA links.
+
+**Single pass, everywhere.** Tokens are found in the text the automation's author wrote and replaced once; a substituted value is never scanned again. Data that arrives from outside — an inbound email's subject, a form field — containing `{{setting.x}}` is delivered as that literal text. Inside hook templates, `setting.` is reserved: `{{setting.x}}` reads the setting, not an event field named `setting`.
 
 ### How sequences auto-build refs
 

@@ -1446,12 +1446,19 @@ unresolved, `|default:` fills. `scanExpressionRefs` still reports `send` /
 `setting.*` (fourth pseudo-table, 2026-11-30) — see App settings below.
 
 **App settings — `{{setting.KEY[.id|.email|.phone|.name]}}`** (`lib/settingRefs.js`,
-RG→SB routing arc). ONE syntax in all three automation resolvers: workflow
-steps (`workflow_engine.attachSettingRefs` — a bad ref fails the step before it
-runs, policy decides abort/continue, no retries), sequences (this resolver —
-unknown key soft/unresolved, secret = `errorType:'security'`), rule
-`params_mapping` (`actionDispatchers.resolveParamsMappingWithSettings` —
-whole-string value only; bad ref fails the action). Gate = `get_setting`'s:
+RG→SB routing arc). ONE syntax everywhere: workflow steps
+(`workflow_engine.attachSettingRefs` — a bad ref fails the step before it runs,
+policy decides abort/continue, no retries), sequences (this resolver — unknown
+key soft/unresolved, secret = `errorType:'security'`), rule/hook
+`params_mapping` (`actionDispatchers.resolveParamsMappingWithSettings` — since
+2026-12-01 any value containing `{{` (not a 'quoted literal') is a hookMapper
+template: event fields + settings + |transforms, single token keeps type; bad
+ref fails the action), http targets (body template as above; url + header
+values settings-only), standalone scheduled jobs (`settingRefs.resolveJobData`
+in routes/process_jobs, per-type fields, custom_code CODE never rewritten).
+All single-pass (substituted data is never re-scanned). Not: CTA links.
+`hookService.resolveParamsMapping` now delegates to actionDispatchers' (the
+hand-kept copy drifted twice). Gate = `get_setting`'s:
 exact key spelling, never a secret. User fields only on registry type
 `user`/`user_csv`: `.id` = first ACTIVE user (`user_auth LIKE 'authorized%'`),
 others joined `, `. Staff routing in automations goes through these settings,

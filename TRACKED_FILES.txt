@@ -1947,6 +1947,7 @@ tests/portalNextSteps.test.js
 tests/prefillFieldsUi.test.js
 tests/processAlertMeta.test.js
 tests/processJobs.longJobConnection.test.js
+tests/processJobs.settingRefs.test.js
 tests/processJobs.targeted.test.js
 tests/publicOriginLinks.test.js
 tests/queryAiLoadOrder.test.js

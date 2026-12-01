@@ -624,7 +624,20 @@ async function runJobPass(db, { jobId = null, batchSize = 10 } = {}) {
       // the side effect was never rollback-able anyway. Failure semantics are
       // unchanged: a record-time failure still fails the job and retries it on
       // a later poll, exactly as the { retries: 0 } note below describes.
-      const rawOutput = await executeJob(job, db);
+      // {{setting.…}} references in a standalone webhook / internal_function /
+      // custom_code job's data (lib/settingRefs.resolveJobData, 2026-12-01).
+      // Here and NOT in executeJob: workflow / sequence steps reach executeJob
+      // already resolved. A bad reference throws into the catch below — the job
+      // fails through its own retry/backoff path, with the message.
+      let jobToRun = job;
+      let parsedData = null;
+      try { parsedData = typeof job.data === 'string' ? JSON.parse(job.data) : job.data; }
+      catch (_) { /* malformed data: executeJob reports it ("Invalid job.data JSON") */ }
+      if (parsedData) {
+        const resolvedData = await require('../lib/settingRefs').resolveJobData(db, parsedData);
+        if (resolvedData !== parsedData) jobToRun = { ...job, data: resolvedData };
+      }
+      const rawOutput = await executeJob(jobToRun, db);
 
       // DEFERRAL (C1 — lib/job_executor deferJob, campaign sends + pump): back
       // to pending at retryAt; attempts / execution_count untouched, no

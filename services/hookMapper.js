@@ -131,19 +131,25 @@ function _isSingleToken(t) {
  * stored, with no error. Token content still may NOT contain "{{" or "}}".
  * [\s\S] (not .) keeps the newline tolerance the old [^}]+ had.
  *
+ * opts.settings — a lib/settingRefs map (prefetch()ed by the caller): makes
+ * {{setting.KEY[.FIELD]}} tokens read app settings, |transforms included.
+ * Absent (mapper rules, previews) → "setting.…" is an ordinary input path, as
+ * before. Single pass: a resolved value is never scanned for tokens again.
+ *
  * @param {string} template - e.g. "{{body.name|capitalize}} ({{body.email|lowercase}})"
  * @param {object} input    - the source object
+ * @param {{settings?: Map}} [opts]
  * @returns {*}
  */
-function resolveTemplate(template, input) {
+function resolveTemplate(template, input, opts) {
   // Whole string is one token → return the raw resolved value (preserve type)
   if (_isSingleToken(template)) {
-    return resolveToken(template.slice(2, -2), input);
+    return resolveToken(template.slice(2, -2), input, opts);
   }
 
   // Multiple tokens or mixed text — result is always a string
   return template.replace(/\{\{([\s\S]+?)\}\}/g, (_, tokenContent) => {
-    const resolved = resolveToken(tokenContent, input);
+    const resolved = resolveToken(tokenContent, input, opts);
     return resolved == null ? '' : String(resolved);
   });
 }
@@ -155,12 +161,18 @@ function resolveTemplate(template, input) {
  * @param {object} input
  * @returns {*}
  */
-function resolveToken(tokenContent, input) {
+function resolveToken(tokenContent, input, opts) {
   const parts = tokenContent.split('|');
   const path = parts[0].trim();
   const transformDescriptors = parts.slice(1).map((t) => t.trim());
 
-  let value = resolvePath(input, path);
+  let value;
+  if (opts && opts.settings !== undefined && path.startsWith('setting.')) {
+    const r = require('../lib/settingRefs').valueFor(opts.settings, path.slice(8));
+    value = r.error ? undefined : r.value;
+  } else {
+    value = resolvePath(input, path);
+  }
 
   // Apply inline transforms
   if (transformDescriptors.length) {
@@ -259,19 +271,20 @@ function executeMapper(rules, input) {
  *
  * @param {string} template     - the body template string
  * @param {object} transformOutput - the data to resolve against
+ * @param {{settings?: Map}} [opts] - see resolveTemplate
  * @returns {string}
  */
-function resolveBodyTemplate(template, transformOutput) {
+function resolveBodyTemplate(template, transformOutput, opts) {
   if (!template || typeof template !== 'string') return JSON.stringify(transformOutput);
 
   // Try to handle as JSON template
   try {
     const parsed = JSON.parse(template);
-    const resolved = resolveObjectTemplates(parsed, transformOutput);
+    const resolved = resolveObjectTemplates(parsed, transformOutput, opts);
     return JSON.stringify(resolved);
   } catch {
     // Not JSON — resolve as plain text template
-    return resolveTemplate(template, transformOutput);
+    return resolveTemplate(template, transformOutput, opts);
   }
 }
 
@@ -281,17 +294,17 @@ function resolveBodyTemplate(template, transformOutput) {
  * @param {object} data
  * @returns {*}
  */
-function resolveObjectTemplates(val, data) {
+function resolveObjectTemplates(val, data, opts) {
   if (typeof val === 'string') {
-    return resolveTemplate(val, data);
+    return resolveTemplate(val, data, opts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => resolveObjectTemplates(item, data));
+    return val.map((item) => resolveObjectTemplates(item, data, opts));
   }
   if (val && typeof val === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      out[k] = resolveObjectTemplates(v, data);
+      out[k] = resolveObjectTemplates(v, data, opts);
     }
     return out;
   }

@@ -255,7 +255,7 @@ describe('sequence resolver (services/resolverService)', () => {
 describe('rule params_mapping (lib/actionDispatchers)', () => {
   const ad = require('../lib/actionDispatchers');
 
-  test('a whole-string reference resolves; paths, literals and embedded text are unchanged', async () => {
+  test('a whole-string reference resolves; paths and literals unchanged; embedded text is a template (2026-12-01)', async () => {
     const db = fakeDb();
     const params = await ad.resolveParamsMappingWithSettings(db, {
       assigned_to: '{{setting.default_task_assignee.id}}',
@@ -264,7 +264,7 @@ describe('rule params_mapping (lib/actionDispatchers)', () => {
       assigned_by: 0,
       note: 'see {{setting.email_it}}',
     }, { title: 'T' });
-    expect(params).toEqual({ assigned_to: '5', title: 'T', source: 'calendar_approaching', assigned_by: 0, note: undefined });
+    expect(params).toEqual({ assigned_to: '5', title: 'T', source: 'calendar_approaching', assigned_by: 0, note: 'see it@x.test' });
   });
 
   test('no reference → no query, same as resolveParamsMapping', async () => {
@@ -293,5 +293,142 @@ describe('rule params_mapping (lib/actionDispatchers)', () => {
     expect(log.status).toBe('success');
     expect(spy.mock.calls[0][0]).toEqual({ name: 'x', value: '5' });
     spy.mockRestore();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2026-12-01: templates in rule params_mapping, http targets, scheduled jobs
+// ─────────────────────────────────────────────────────────────────────────────
+describe('hookMapper templates with settings', () => {
+  const { resolveTemplate, resolveBodyTemplate } = require('../services/hookMapper');
+
+  test('{{setting.…}} with |transforms; single token keeps its value; mixed text is a string', async () => {
+    const map = await settingRefs.load(fakeDb(), ['office_alerts_to.name', 'default_task_assignee.id']);
+    const opts = { settings: map };
+    expect(resolveTemplate('{{setting.office_alerts_to.name|uppercase}}', {}, opts)).toBe('SHOSHANA B, FRED R');
+    expect(resolveTemplate('{{setting.default_task_assignee.id}}', {}, opts)).toBe('5');
+    expect(resolveTemplate('To {{setting.office_alerts_to.name}} re {{name}}', { name: 'Ann' }, opts)).toBe('To Shoshana B, Fred R re Ann');
+    expect(resolveBodyTemplate('{"a":"{{setting.default_task_assignee.id}}","n":"{{name}}"}', { name: 'Ann' }, opts)).toBe('{"a":"5","n":"Ann"}');
+  });
+
+  test('without settings, setting.* is an ordinary input path (mapper rules unchanged)', () => {
+    expect(resolveTemplate('{{setting.x}}', { setting: { x: 'from-input' } })).toBe('from-input');
+  });
+});
+
+describe('rule params_mapping templates (resolveParamsMappingWithSettings)', () => {
+  const ad = require('../lib/actionDispatchers');
+  const out = { subject: '  Order entered  ', items: [1, 2], from: 'Clerk', note: '{{setting.default_task_assignee.id}}' };
+
+  test('settings + event fields in one value; single token keeps type; other values unchanged', async () => {
+    const db = fakeDb();
+    const p = await ad.resolveParamsMappingWithSettings(db, {
+      to: '{{setting.office_alerts_to.email}}, stuart@x.test',
+      subject: 'Court e-file: {{subject|trim}} (from {{from}})',
+      items: '{{items}}',
+      title: 'subject',
+      source: "'court_efile'",
+      n: 3,
+    }, out);
+    expect(p).toEqual({
+      to: 'sb@x.test, it@x.test, stuart@x.test',
+      subject: 'Court e-file: Order entered (from Clerk)',
+      items: [1, 2],
+      title: '  Order entered  ',
+      source: 'court_efile',
+      n: 3,
+    });
+    expect(db.counts.settings).toBe(1);
+  });
+
+  test('SINGLE PASS: event text that looks like a setting reference is delivered literally', async () => {
+    const p = await ad.resolveParamsMappingWithSettings(fakeDb(), { body: 'Note: {{note}}', raw: '{{note}}' }, out);
+    expect(p).toEqual({ body: 'Note: {{setting.default_task_assignee.id}}', raw: '{{setting.default_task_assignee.id}}' });
+  });
+
+  test('a template with only event fields reads no settings', async () => {
+    const db = fakeDb();
+    expect(await ad.resolveParamsMappingWithSettings(db, { s: 'Re: {{from}}' }, out)).toEqual({ s: 'Re: Clerk' });
+    expect(db.counts.settings).toBe(0);
+  });
+
+  test('a bad reference inside a template throws with the param name', async () => {
+    await expect(ad.resolveParamsMappingWithSettings(fakeDb(), { to: 'x {{setting.my_token|lowercase}}' }, out))
+      .rejects.toThrow(/params_mapping\.to \{\{setting\.my_token\}\}: .*secret/);
+  });
+});
+
+describe('http targets (deliverHttp)', () => {
+  const ad = require('../lib/actionDispatchers');
+  let fetchSpy;
+  beforeEach(() => {
+    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, status: 200, text: async () => 'ok' });
+  });
+  afterEach(() => fetchSpy.mockRestore());
+
+  test('url, header values and body template read settings', async () => {
+    const target = {
+      id: 9, method: 'POST', url: 'https://hooks.x.test/{{setting.default_task_assignee.id}}',
+      headers: JSON.stringify({ 'X-Notify': '{{setting.office_alerts_to.email}}' }),
+      body_mode: 'template', body_template: '{"to":"{{setting.email_it}}","who":"{{name}}"}',
+    };
+    const log = await ad.dispatchHttp(target, { name: 'Ann' }, fakeDb());
+    expect(log.status).toBe('success');
+    const [url, opts] = fetchSpy.mock.calls[0];
+    expect(url).toBe('https://hooks.x.test/5');
+    expect(opts.headers['X-Notify']).toBe('sb@x.test, it@x.test');
+    expect(JSON.parse(opts.body)).toEqual({ to: 'it@x.test', who: 'Ann' });
+    expect(log.request_url).toBe('https://hooks.x.test/5');
+  });
+
+  test('a bad reference fails the delivery before anything is sent', async () => {
+    const log = await ad.dispatchHttp({ id: 9, url: 'https://x.test/{{setting.internal_api_key}}', headers: '{}' }, {}, fakeDb());
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(log).toMatchObject({ status: 'failed', error: expect.stringMatching(/Setting reference failed: .*secret/) });
+  });
+
+  test('no reference → no settings query, request as before', async () => {
+    const db = fakeDb();
+    await ad.dispatchHttp({ id: 9, url: 'https://x.test/a', headers: '{}', body_mode: 'template', body_template: '{"n":"{{name}}"}' }, { name: 'Ann' }, db);
+    expect(db.counts.settings).toBe(0);
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body)).toEqual({ n: 'Ann' });
+  });
+});
+
+describe('scheduled jobs (resolveJobData)', () => {
+  test('per type: internal_function params, webhook url/headers/body, custom_code input (never its code)', async () => {
+    const db = fakeDb();
+    const fnJob = { type: 'internal_function', function_name: 'send_email', params: { to: '{{setting.office_alerts_to.email}}' } };
+    expect(await settingRefs.resolveJobData(db, fnJob)).toEqual({ ...fnJob, params: { to: 'sb@x.test, it@x.test' } });
+    const hook = { type: 'webhook', url: 'https://x.test/{{setting.default_task_assignee.id}}', headers: { a: '{{setting.email_it}}' }, body: { b: 'x {{setting.myvar}}' } };
+    expect(await settingRefs.resolveJobData(db, hook)).toEqual({ type: 'webhook', url: 'https://x.test/5', headers: { a: 'it@x.test' }, body: { b: 'x say "hi"' } });
+    const code = { type: 'custom_code', code: 'return "{{setting.email_it}}"', input: { to: '{{setting.email_it}}' } };
+    expect(await settingRefs.resolveJobData(db, code)).toEqual({ ...code, input: { to: 'it@x.test' } });
+  });
+
+  test('other types and reference-free jobs come back as the same object, no query', async () => {
+    const db = fakeDb();
+    const a = { type: 'task_due_reminder', task_id: 1, x: '{{setting.email_it}}' };
+    const b = { type: 'internal_function', function_name: 'x', params: { y: 1 } };
+    expect(await settingRefs.resolveJobData(db, a)).toBe(a);
+    expect(await settingRefs.resolveJobData(db, b)).toBe(b);
+    expect(db.counts.settings).toBe(0);
+  });
+
+  test('a bad reference throws', async () => {
+    await expect(settingRefs.resolveJobData(fakeDb(), { type: 'internal_function', params: { to: '{{setting.nope}}' } }))
+      .rejects.toThrow('{{setting.nope}}: no setting named "nope"');
+  });
+});
+
+
+describe('sync resolveParamsMapping (previews) and quoted literals', () => {
+  const ad = require('../lib/actionDispatchers');
+  test('templates resolve event fields synchronously; a quoted literal with {{ stays literal; hookService delegates', async () => {
+    const m = { s: 'Re: {{from}}', lit: "'Hello {{from}}'", x: '{{setting.email_it}}' };
+    expect(ad.resolveParamsMapping(m, { from: 'Clerk' })).toEqual({ s: 'Re: Clerk', lit: 'Hello {{from}}', x: undefined });
+    expect(require('../services/hookService').resolveParamsMapping(m, { from: 'Clerk' })).toEqual(ad.resolveParamsMapping(m, { from: 'Clerk' }));
+    const withS = await ad.resolveParamsMappingWithSettings(fakeDb(), m, { from: 'Clerk' });
+    expect(withS).toEqual({ s: 'Re: Clerk', lit: 'Hello {{from}}', x: 'it@x.test' });
   });
 });

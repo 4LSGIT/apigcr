@@ -512,31 +512,14 @@ function getByPath(obj, path) {
  * Array-index syntax ("items[0].name") is NOT supported — use a transform
  * rule or a code transform to pull array elements into flat fields first.
  *
- * PARITY NOTE: the '$' rule was added to lib/actionDispatchers' copy in
- * Slice 9A but never backfilled here, so buildDryRunPreview (this file's
- * only caller) misrendered '$' mappings as undefined while live delivery
- * sent the whole object. Backfilled verbatim — the two copies are identical
- * again; keep them that way.
+ * PARITY NOTE: this used to be a hand-kept copy of lib/actionDispatchers'
+ * resolver, and it drifted twice (the '$' rule in Slice 9A; {{…}} templates
+ * 2026-12-01) — buildDryRunPreview, its only caller, then showed undefined
+ * where delivery sent a value. It now DELEGATES, so the two cannot differ.
+ * (Lazy require: actionDispatchers loads hookService-adjacent modules.)
  */
 function resolveParamsMapping(paramsMapping, targetOutput) {
-  const params = {};
-  for (const [paramName, source] of Object.entries(paramsMapping || {})) {
-    if (typeof source === 'string' && source.length >= 2
-        && source.startsWith("'") && source.endsWith("'")) {
-      // Literal — strip surrounding single quotes
-      params[paramName] = source.slice(1, -1);
-    } else if (source === '$') {
-      // Whole-object token (Slice 9A) — the full targetOutput itself
-      params[paramName] = targetOutput;
-    } else if (typeof source === 'string') {
-      // Dot-path lookup on targetOutput
-      params[paramName] = getByPath(targetOutput, source);
-    } else {
-      // Non-string: use as-is (number, bool, object, null)
-      params[paramName] = source;
-    }
-  }
-  return params;
+  return require('../lib/actionDispatchers').resolveParamsMapping(paramsMapping, targetOutput);
 }
 
 
@@ -726,8 +709,9 @@ async function buildDryRunPreview(target, hookTransformOutput) {
   }
 
   if (targetType === 'internal_function') {
-    // {{setting.…}} mapping values are NOT expanded in this dry-run view (no db
-    // here); delivery resolves them — lib/actionDispatchers.resolveParamsMappingWithSettings.
+    // {{…}} templates resolve event fields here; {{setting.…}} tokens do NOT
+    // (no db in this dry-run view) — delivery resolves them
+    // (lib/actionDispatchers.resolveParamsMappingWithSettings).
     const params = resolveParamsMapping(targetConfig.params_mapping || {}, targetOutput);
     return {
       target_type: 'internal_function',
