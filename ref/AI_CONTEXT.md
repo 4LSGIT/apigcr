@@ -40,15 +40,22 @@ body. Governing migrations in `ref/migrations/`.*
   `classifyRun` reads: `lead_name` / `lead_email` / `lead_phone`, `lead_case_id`,
   `spam_final` (else `ai_spam`), `spam_override` (init_data or variables) on a re-entry.
   Status: dropped · needs_look (a run with no case) · closed > converted
-  (`pipeline_phase='case'`) > offramp > booked (a Scheduled appt ahead) > open. Channel is
-  DERIVED (web_form = came through a lead workflow; booking = an appt on the case carries
-  `appt_source`; else other) until a channel field exists. `reenterLead`: an ACTIVE
+  (`pipeline_phase='case'`) > offramp > booked (a Scheduled appt ahead) > open. CHANNEL:
+  the case custom field named by `lead_channel_field` (an ACTIVE `field_defs` case key,
+  read through its virtual column; its options are the labels) wins when the case holds a
+  value; else DERIVED (web_form = came through a lead workflow; booking = an appt on the
+  case carries `appt_source`; else other). A def whose column has not materialized
+  (ER 1054), a retired def or a non-`cf_` key → derived, never a 500. Writers are the
+  workflows, fill-only: `intake_case`'s `stamp` param (update_case with every key in
+  `only_if_empty`; never fails the step — `stamp_error` in the output) and `update_case`'s
+  `only_if_empty`; staff set it on the case for phone / walk-in leads. `reenterLead`: an ACTIVE
   workflow-minted CTA is claimed through `ctaService.respond` (`via:'app'`, so the emailed
   button dies with it); expired / never minted → `start_workflow` with the run's own
   init_data + `spam_override: 1`; used / disabled / cancelled → 409, never overridden.
   Stage moves use `POST /api/cases/:id/pipeline/advance` — no second stage writer.
   Operator chapter: `manual/01-YisraCase-overview/18-leads.md`. Tests:
-  `tests/leadsService.test.js`, `tests/leadsService.mysql.test.js`, `tests/leadsUi.test.js`.
+  `tests/leadsService.test.js`, `tests/leadsService.mysql.test.js`, `tests/leadsUi.test.js`,
+  `tests/intakeCaseStamp.test.js`.
 - **Website-lead summary (`lead_summary`, 11-30):** `lib/internal_functions/leadSummary.js`
   `{workflow_id, days, to?, from?, skip_if_empty?, dry_run?}` — the scheduled digest of
   the website-lead workflow (wf 27): the leads it created with each case's live

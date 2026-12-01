@@ -54,24 +54,25 @@ function payload() {
       { stage_key: 'consult_booked', label: 'Consult booked', lane: 'main', terminal: false },
       { stage_key: 'dead_lead', label: 'Dead lead', lane: 'offramp', terminal: true },
     ] },
+    channels: [{ value: 'web_form', label: 'Web form' }, { value: 'phone', label: 'Phone <call>' }],
     counts: { all: 3, dropped: 1, needs_look: 0, open: 1, booked: 1, offramp: 0, converted: 0, closed: 0 },
     rows: [
       { key: 'case:WEB00001', at: '2026-11-30T15:00:00.000Z', name: 'Ann <b>Lee</b>', email: 'ann@x.test', phone: '3135550100',
-        channel: 'web_form', channel_detail: 'MDBL', message: 'Need help <script>alert(1)</script>', status: 'open', note: '',
+        channel: 'web_form', channel_label: 'Web form', channel_detail: 'MDBL', message: 'Need help <script>alert(1)</script>', status: 'open', note: '',
         screening: { verdict: 'suspicious', flag: 'suspicious', category: 'client_inquiry', capped: false, reasons: 'odd "link"' },
         case: { case_id: 'WEB00001', display: 'WEB00001', case_stage: 'Open', case_status: 'Lead', case_type: 'Bankruptcy' },
         contact: { id: 11, name: 'Ann Lee' },
         stage: { key: 'lead', label: 'Lead', lane: 'main', terminal: false, template_id: 1, template_name: 'Intake', days: 1 },
         next_appt: null, last_appt: null, runs: [{ id: 101 }], reentry: null },
       { key: 'case:BOOK0001', at: '2026-11-28T15:00:00.000Z', name: 'Bob Booker', email: '', phone: '',
-        channel: 'booking', channel_detail: '', message: '', status: 'booked', note: '', screening: null,
+        channel: 'phone', channel_label: 'Phone <call>', channel_detail: '', message: '', status: 'booked', note: '', screening: null,
         case: { case_id: 'BOOK0001', display: '26-12345', case_stage: 'Open', case_status: 'Booked', case_type: 'Bankruptcy' },
         contact: { id: 12, name: 'Bob Booker' },
         stage: { key: 'consult_booked', label: 'Consult booked', lane: 'main', terminal: false, template_id: 1, template_name: 'Intake', days: 3 },
         next_appt: { type: 'ISS', date: '2026-12-03 14:30:00', status: 'Scheduled' },
         last_appt: { type: 'Call', date: '2026-11-20 09:05:00', status: 'No Show' }, runs: [], reentry: null },
       { key: 'run:102', at: '2026-11-27T15:00:00.000Z', name: 'Vendor Guy', email: 'v@spam.test', phone: '',
-        channel: 'web_form', channel_detail: 'LSG', message: 'Buy our SEO', status: 'dropped', note: '',
+        channel: 'web_form', channel_label: 'Web form', channel_detail: 'LSG', message: 'Buy our SEO', status: 'dropped', note: '',
         screening: { verdict: 'yes', flag: null, category: 'vendor_pitch', capped: false, reasons: 'vendor pitch' },
         case: null, contact: null, stage: null, next_appt: null, last_appt: null, runs: [{ id: 102 }],
         reentry: { execution_id: 102, state: 'active', can: true } },
@@ -174,8 +175,12 @@ test('chips, channel and search filter the loaded window without a request; the 
   expect($('.ld-chip input[value="dropped"]').checked).toBe(true);   // survives the re-render
   const all = $('.ld-chip input[value=""]'); all.checked = true; fire(window, all, 'change');
 
-  $('#ld-channel').value = 'booking'; fire(window, $('#ld-channel'), 'change');
+  // the choices are the server's, labels escaped
+  expect([...$('#ld-channel').options].map((o) => [o.value, o.textContent])).toEqual([['', 'all'], ['web_form', 'Web form'], ['phone', 'Phone <call>']]);
+  $('#ld-channel').value = 'phone'; fire(window, $('#ld-channel'), 'change');
   expect(keys()).toEqual(['case:BOOK0001']);
+  expect($('#ld-channel').value).toBe('phone');                      // survives the re-render
+  expect($('.ld-row .ld-what .ld-badge').textContent).toBe('Phone <call>');
   $('#ld-channel').value = ''; fire(window, $('#ld-channel'), 'change');
 
   $('#ld-q').value = 'seo'; fire(window, $('#ld-q'), 'input');

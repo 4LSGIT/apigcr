@@ -25,6 +25,19 @@
 // that somebody already re-entered is not shown — the re-entry run carries
 // the person from then on.
 //
+// Channel — how they reached the firm. Two layers:
+//   stored   the case custom field named by app_settings lead_channel_field
+//            (a select such as cf_intake_channel: web_form / booking / phone /
+//            …). Lead workflows fill it (intake_case's `stamp`, update_case's
+//            only_if_empty); staff set it by hand for a phone call or a
+//            walk-in. When the case holds a value, that IS the channel.
+//   derived  when it holds none (or no field is configured): web_form if a
+//            lead workflow brought them, booking if an appointment on the
+//            case carries a booking source, else other.
+// The field's own option labels name the channels; the three derived keys
+// read "Web form" / "Booking" / "Other" unless an option of that value says
+// otherwise.
+//
 // reenterLead is the page's "Not spam" button: the same single-use CTA the
 // spam alert email carries (claimed here, so the emailed button dies with
 // it), or — when that link has expired or was never minted — a direct start
@@ -41,6 +54,9 @@ const RUN_CAP = 500;          // leadSummary's ROW_CAP: a window this full is an
 const ENTRANT_CAP = 1000;
 const MESSAGE_MAX = 1200;
 const REENTRY_LOOKBACK_DAYS = 400;   // a CTA lives <= 365 d; nothing older is re-enterable here
+
+const CF_KEY_RE = /^cf_[a-z][a-z0-9_]{1,56}$/;   // field_defs.field_key's shape — it lands inside backticks
+const DERIVED_CHANNELS = [['web_form', 'Web form'], ['booking', 'Booking'], ['other', 'Other']];
 
 const nz = (s) => (s == null ? '' : String(s)).trim();
 
@@ -132,10 +148,16 @@ function statusOf({ kase, stage, next }) {
  * → { rows (newest first), counts }
  */
 function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), stages = new Map(),
-  appts = new Map(), ctas = new Map(), workflows = new Map(), now = new Date(), nowLocal }) {
+  appts = new Map(), ctas = new Map(), workflows = new Map(), channelOptions = [], now = new Date(), nowLocal }) {
   const local = nowLocal || DateTime.fromJSDate(now).toUTC().toFormat('yyyy-LL-dd HH:mm:ss');
   const byCase = new Map();
   const rows = [];
+  // value → label: the three derived keys, overridden and extended by the
+  // channel field's own options. A stored value no option names (a text
+  // field, a retired option) is its own label.
+  const labels = new Map(DERIVED_CHANNELS);
+  for (const o of channelOptions) if (o && nz(o.value)) labels.set(String(o.value), nz(o.label) || String(o.value));
+  const labelOf = (v) => labels.get(v) || v;
 
   const caseRow = (caseId) => {
     let r = byCase.get(caseId);
@@ -151,7 +173,9 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
       name: kase ? nz(kase.contact_name) : '',
       email: kase ? nz(kase.contact_email) : '',
       phone: kase ? nz(kase.contact_phone) : '',
-      channel: list.some((a) => nz(a.source)) ? 'booking' : 'other',
+      // stored wins; `channel_stored` keeps a lead run below from overriding it
+      channel: (kase && nz(kase.channel_value)) || (list.some((a) => nz(a.source)) ? 'booking' : 'other'),
+      channel_stored: !!(kase && nz(kase.channel_value)),
       channel_detail: '',
       message: '',
       screening: null,
@@ -193,7 +217,7 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
       const r = caseRow(it.caseId);
       const first = r.runs.length === 0;
       r.runs.push(run);
-      r.channel = 'web_form';
+      if (!r.channel_stored) r.channel = 'web_form';
       if (first) {
         r.channel_detail = detail || nz(workflows.get(it.workflow_id));
         r.message = it.message.slice(0, MESSAGE_MAX);
@@ -217,6 +241,7 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
       at: iso(it.at),
       name: it.name, email: it.email, phone: it.phone,
       channel: 'web_form',
+      channel_stored: false,
       channel_detail: detail || nz(workflows.get(it.workflow_id)),
       message: it.message.slice(0, MESSAGE_MAX),
       screening,
@@ -233,12 +258,17 @@ function buildLeadRows({ items = [], entrants = new Map(), cases = new Map(), st
     });
   }
 
-  for (const r of rows) if (!r.at) r.at = null;
+  for (const r of rows) r.channel_label = labelOf(r.channel);
   rows.sort((a, b) => ms(b.at) - ms(a.at) || (a.key < b.key ? 1 : -1));
 
   const counts = { all: rows.length, dropped: 0, needs_look: 0, open: 0, booked: 0, offramp: 0, converted: 0, closed: 0 };
   for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
-  return { rows, counts };
+  // The filter's choices: every channel on the list, the field's options
+  // first in their own order, then the derived keys, then anything else.
+  const present = new Set(rows.map((r) => r.channel));
+  const order = [...channelOptions.map((o) => String(o.value)), ...DERIVED_CHANNELS.map(([v]) => v), ...present];
+  const channels = [...new Set(order)].filter((v) => present.has(v)).map((v) => ({ value: v, label: labelOf(v) }));
+  return { rows, counts, channels };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -270,10 +300,13 @@ const ENTRANTS_SQL = `
    LIMIT ${ENTRANT_CAP + 1}`;
 
 // Primary contact = getBoard's MIN-subquery precedent.
-const CASES_SQL = `
+// `channelKey` is a field_defs.field_key (CF_KEY_RE-checked by the caller) —
+// the S3 virtual column of that name; never client input.
+const casesSql = (channelKey) => `
   SELECT c.case_id,
          COALESCE(NULLIF(c.case_number_full, ''), NULLIF(c.case_number, ''), c.case_id) AS case_display,
-         c.case_stage, c.case_status, c.case_type, c.case_subtype, c.pipeline_phase,
+         c.case_stage, c.case_status, c.case_type, c.case_subtype, c.pipeline_phase,${
+  channelKey ? `\n         c.\`${channelKey}\` AS channel_value,` : ''}
          pc.contact_id, pc.contact_name, pc.contact_phone, pc.contact_email
     FROM cases c
     LEFT JOIN (
@@ -307,6 +340,23 @@ const CTA_SQL = `
   SELECT id, source_execution_id, token, status, uses_count, expires_at, options
     FROM cta_links
    WHERE mint_source = 'workflow' AND source_execution_id IN (?)`;
+
+/**
+ * app_settings lead_channel_field → { key, label, options } when it names an
+ * ACTIVE case custom field, else { key: null, options: [] } (not set, a typo,
+ * a retired field: the page falls back to derived channels, it never throws).
+ */
+async function channelField(db) {
+  const none = { key: null, label: null, options: [] };
+  const key = nz(await getSetting(db, 'lead_channel_field'));
+  if (!key || !CF_KEY_RE.test(key)) return none;
+  const fieldDefService = require('./fieldDefService');   // lazy: keeps the pure exports loadable alone
+  const def = await fieldDefService.getByKey(db, 'case', key);
+  if (!def) return none;
+  const options = (Array.isArray(def.options) ? def.options : [])
+    .filter((o) => o && o.value != null).map((o) => ({ value: String(o.value), label: nz(o.label) || String(o.value) }));
+  return { key, label: def.label, options };
+}
 
 /** Newest mint per execution (leadSummary's rule). */
 function ctaMap(rows) {
@@ -372,6 +422,8 @@ async function getLeads(db, { days, now = new Date() } = {}) {
     items.sort((a, b) => a.id - b.id);
   }
 
+  const channel = await channelField(db);
+
   const entrants = new Map();
   if (intake) {
     const [rawE] = await db.query(ENTRANTS_SQL, [intake.id, win]);
@@ -385,7 +437,16 @@ async function getLeads(db, { days, now = new Date() } = {}) {
   const stages = new Map();
   const appts = new Map();
   if (caseIds.length) {
-    const [caseRows] = await db.query(CASES_SQL, [caseIds, caseIds]);
+    let caseRows;
+    try {
+      [caseRows] = await db.query(casesSql(channel.key), [caseIds, caseIds]);
+    } catch (err) {
+      // The def is active but its virtual column has not materialized (the
+      // reconcile is post-commit) — the list must not 500 over a label.
+      if (err.code !== 'ER_BAD_FIELD_ERROR' || !channel.key) throw err;
+      console.warn(`[leads] channel field "${channel.key}" has no column on cases yet — showing derived channels`);
+      [caseRows] = await db.query(casesSql(null), [caseIds, caseIds]);
+    }
     for (const c of caseRows) cases.set(String(c.case_id), c);
     const [latest] = await db.query(LATEST_SQL, [caseIds]);
     for (const l of latest) {
@@ -420,14 +481,17 @@ async function getLeads(db, { days, now = new Date() } = {}) {
     ctas = ctaMap(ctaRows);
   }
 
-  const { rows, counts } = buildLeadRows({ items, entrants, cases, stages, appts, ctas, workflows, now, nowLocal });
+  const { rows, counts, channels } = buildLeadRows({
+    items, entrants, cases, stages, appts, ctas, workflows, channelOptions: channel.options, now, nowLocal,
+  });
   return {
     days: win,
     firm_tz: firmTz,
     template: intake ? { id: Number(intake.id), name: intake.name } : null,
     stages: stagesByTemplate,
     workflows: [...workflows].map(([id, name]) => ({ id, name })),
-    rows, counts, truncated,
+    rows, counts, channels, truncated,
+    channel_field: channel.key ? { key: channel.key, label: channel.label } : null,
     setup: { intake_template: !!intake, lead_workflows: workflowIds.length > 0 },
   };
 }

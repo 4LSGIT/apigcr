@@ -16,6 +16,10 @@
 //   - appt_date arrives as the firm-local naive string it was stored as
 //   - cta_links: the run's own workflow mint, parsed, decides the button
 //   - no setting / no intake template → the setup flags, no throw
+//   - lead_channel_field: an ACTIVE case custom field's virtual column is the
+//     channel, its options the labels; an active def whose column never
+//     materialized (ER 1054) falls back to derived channels, no 500; a
+//     retired def, a key that is not a cf_ key and an unknown key are ignored
 //
 // Run:  YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/yc_leads_test npx jest tests/leadsService.mysql.test.js
 'use strict';
@@ -24,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
 const svc = require('../services/leadsService');
+const fieldDefService = require('../services/fieldDefService');
 
 const URL_ = process.env.YC_TEST_MYSQL_URL;
 const suite = URL_ ? describe : describe.skip;
@@ -31,7 +36,7 @@ const suite = URL_ ? describe : describe.skip;
 // Production's sql_mode (ref/INFRA_GCP.md §7): no STRICT_TRANS_TABLES.
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['workflow_executions', 'workflows', 'cases', 'case_relate', 'contacts', 'case_stage_log',
-  'pipeline_templates', 'pipeline_stages', 'appts', 'calendar_item_types', 'cta_links', 'app_settings'];
+  'pipeline_templates', 'pipeline_stages', 'appts', 'calendar_item_types', 'cta_links', 'app_settings', 'field_defs'];
 
 function createTableDdl(table) {
   const lines = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8').split('\n');
@@ -61,6 +66,7 @@ suite('leadsService.getLeads on the real engine', () => {
   });
   beforeEach(async () => {
     for (const t of TABLES) await pool.query(`DELETE FROM \`${t}\``);
+    fieldDefService.bump();   // the def cache is per process
   });
 
   const insertRun = (id, wf, ageSql, vars, init = {}) => pool.query(
@@ -162,6 +168,50 @@ suite('leadsService.getLeads on the real engine', () => {
     expect(out).toMatchObject({ days: 30, template: null, rows: [], workflows: [],
       setup: { intake_template: false, lead_workflows: false } });
     expect(out.counts.all).toBe(0);
+  });
+
+  test('lead_channel_field: the stored value is the channel; a missing column, a retired def and a bad key fall back to derived', async () => {
+    await world();
+    await addCase('PHON0001'); await logStage('PHON0001', 1, 'lead', '2 DAY');
+    await addCase('HAND0001'); await logStage('HAND0001', 1, 'lead', '3 DAY');
+    await pool.query(`UPDATE cases SET custom = JSON_OBJECT('cf_intake_channel', 'phone') WHERE case_id = 'PHON0001'`);
+    await pool.query(`INSERT INTO field_defs (id, entity, field_key, label, field_type, options, active) VALUES
+      (1, 'case', 'cf_intake_channel', 'Intake channel', 'select', ?, 1)`,
+    [JSON.stringify([{ value: 'web_form', label: 'Website' }, { value: 'phone', label: 'Phone call' }])]);
+    const read = async () => {
+      fieldDefService.bump();
+      const out = await svc.getLeads(pool, { days: 30 });
+      return { field: out.channel_field, channels: out.channels, by: Object.fromEntries(out.rows.map((r) => [r.key, [r.channel, r.channel_label]])) };
+    };
+    const derived = { field: null, channels: [{ value: 'other', label: 'Other' }], by: { 'case:PHON0001': ['other', 'Other'], 'case:HAND0001': ['other', 'Other'] } };
+
+    expect(await read()).toEqual(derived);                                   // no setting
+    await pool.query("INSERT INTO app_settings (`key`, `value`) VALUES ('lead_channel_field', 'cf_intake_channel')");
+
+    // the def is active but the virtual column does not exist yet → derived, and the page still answers
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await read()).toEqual({ ...derived, field: { key: 'cf_intake_channel', label: 'Intake channel' } });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/cf_intake_channel.*no column/));
+    warn.mockRestore();
+
+    await pool.query("ALTER TABLE cases ADD COLUMN `cf_intake_channel` varchar(255) GENERATED ALWAYS AS (json_value(`custom`, '$.cf_intake_channel' returning char(255))) VIRTUAL");
+    try {
+      expect(await read()).toEqual({ field: { key: 'cf_intake_channel', label: 'Intake channel' },
+        channels: [{ value: 'phone', label: 'Phone call' }, { value: 'other', label: 'Other' }],
+        by: { 'case:PHON0001': ['phone', 'Phone call'], 'case:HAND0001': ['other', 'Other'] } });
+
+      await pool.query('UPDATE field_defs SET active = 0');                 // retired
+      expect(await read()).toEqual(derived);
+      await pool.query('UPDATE field_defs SET active = 1');
+      // a hand-written def row whose key is a REAL column: the key shape, not the registry, keeps it out of the SELECT
+      await pool.query("INSERT INTO field_defs (id, entity, field_key, label, field_type, active) VALUES (2, 'case', 'case_status', 'Sneaky', 'text', 1)");
+      for (const bad of ['case_status', 'cf_nope', 'cf_x`; DROP TABLE cases; --']) {
+        await pool.query("UPDATE app_settings SET `value` = ? WHERE `key` = 'lead_channel_field'", [bad]);
+        expect(await read()).toEqual(derived);
+      }
+    } finally {
+      await pool.query('ALTER TABLE cases DROP COLUMN `cf_intake_channel`');
+    }
   });
 
   test('a run whose lead case entered intake before the window still shows, enriched from the case', async () => {

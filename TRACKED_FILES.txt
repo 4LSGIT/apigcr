@@ -1772,6 +1772,7 @@ tests/ingestRulePreview.routes.test.js
 tests/ingestRuleService.duplicate.test.js
 tests/ingestRuleService.transformFailure.test.js
 tests/ingestService.evaluatorFailure.test.js
+tests/intakeCaseStamp.test.js
 tests/intakeNameReview.mysql.test.js
 tests/intakeSingleName.test.js
 tests/internalFn.cancelCaseAppts.test.js

@@ -138,9 +138,6 @@
   <label>Channel:
     <select id="ld-channel" onchange="renderLeads()">
       <option value="">all</option>
-      <option value="web_form">Web form</option>
-      <option value="booking">Booking</option>
-      <option value="other">Other</option>
     </select>
   </label>
   <input type="text" id="ld-q" placeholder="Search name, email, phone, message…" oninput="renderLeads()">
@@ -181,7 +178,6 @@ const STATUS = [
   ['closed',     'Closed',       'closed'],
 ];
 const STATUS_LABEL = Object.fromEntries(STATUS.map(([k, l]) => [k, l]));
-const CHANNEL_LABEL = { web_form: 'Web form', booking: 'Booking', other: 'Other' };
 const FLAG_LABEL = { suspicious: 'Screen: suspicious', unscreened: 'Not screened', reentered: 'Re-entered after a spam drop' };
 
 // MUST stay below `const api` (the board's TDZ note: the shell is already up
@@ -252,7 +248,7 @@ function visibleRows() {
     if (statusFilter && r.status !== statusFilter) return false;
     if (ch && r.channel !== ch) return false;
     if (!q) return true;
-    const hay = [r.name, r.email, r.message, r.channel_detail, r.case && r.case.display,
+    const hay = [r.name, r.email, r.message, r.channel_label, r.channel_detail, r.case && r.case.display,
       r.case && r.case.case_status, r.stage && r.stage.label].filter(Boolean).join(' ').toLowerCase();
     if (hay.includes(q)) return true;
     return qDigits.length >= 3 && String(r.phone || '').replace(/\D/g, '').includes(qDigits);
@@ -270,6 +266,15 @@ function renderLeads() {
     `${statusFilter === key ? ' checked' : ''} onchange="setStatus(this.value)">` +
     `<span>${escText(label)}<b>${Number(c[countKey] || 0)}</b></span></label>`
   ).join('');
+
+  // The channel choices are the server's: the firm's channel field's options
+  // and the derived ones, whichever are on this list. A selection the new
+  // list no longer offers falls back to "all".
+  const chSel = E('ld-channel');
+  const chWas = chSel.value;
+  chSel.innerHTML = '<option value="">all</option>' + (leads.channels || []).map((ch) =>
+    `<option value="${escAttr(ch.value)}">${escText(ch.label)}</option>`).join('');
+  chSel.value = (leads.channels || []).some((ch) => ch.value === chWas) ? chWas : '';
 
   const notes = [];
   if (leads.setup && !leads.setup.lead_workflows) {
@@ -345,7 +350,7 @@ function rowHtml(r) {
   return `<div class="ld-row ld-s-${escAttr(r.status)}" data-key="${escAttr(r.key)}">` +
     `<div class="ld-when">${escText(when.date)}<small>${escText(when.time)}</small></div>` +
     `<div class="ld-who"><div class="ld-name">${name}</div><div class="ld-sub">${reach}</div></div>` +
-    `<div class="ld-what"><span class="ld-badge">${escText(CHANNEL_LABEL[r.channel] || r.channel)}</span> ${flag}` +
+    `<div class="ld-what"><span class="ld-badge">${escText(r.channel_label || r.channel)}</span> ${flag}` +
       (r.channel_detail ? `<span class="ld-muted">${escText(r.channel_detail)}</span>` : '') + msg + why + more + note + '</div>' +
     `<div class="ld-state"><span class="ld-badge ld-b-${escAttr(r.status)}">${escText(STATUS_LABEL[r.status] || r.status)}</span>${stage}${kase}</div>` +
     `<div class="ld-appt">${appts}</div>` +

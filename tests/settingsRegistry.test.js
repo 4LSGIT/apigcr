@@ -159,6 +159,7 @@ describe('classification snapshot', () => {
     "internal_api_key_prev": "secret console console ui string",
     "landing_hosts": "system system platform console csv",
     "landing_redirect": "system system platform console bool",
+    "lead_channel_field": "firm firm routing ui string",
     "lead_summary_to": "firm firm routing ui csv",
     "lead_workflow_ids": "firm firm routing ui csv",
     "mail_send_daily_budget": "system system platform ui json",

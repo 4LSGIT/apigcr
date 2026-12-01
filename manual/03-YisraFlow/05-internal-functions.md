@@ -1372,6 +1372,7 @@ Find, reuse, or create a case for a contact — the case half of `POST /api/inta
 | `case_type` | string | optional (placeholderAllowed) | Matter type from the existing vocabulary; blank allowed. |
 | `case_subtype` | string | optional (placeholderAllowed) | e.g. `"Chapter 7"`, ≤ 40 chars. |
 | `reuse` | enum | optional, default `intake` | `intake` / `same_type` / `never`. |
+| `stamp` | object | optional | Case fields to **fill** on the resolved case (created, found or reused): `update_case`'s whitelist plus the case's active custom fields (`cf_…`). Fill-only — a field the case already holds is left alone, so a returning lead keeps its first value. Never fails the step: a refused stamp comes back as `stamp_error`, and `stamped` lists what was written. Example: `{"cf_intake_channel": "web_form"}` — how a lead workflow records the channel the [Leads](../01-YisraCase-overview/18-leads.md) page shows. |
 
 ### Events (both engines)
 

@@ -138,6 +138,39 @@ describe('A. buildLeadRows', () => {
     expect(rows[0].at).toBe('2026-11-10T00:00:00.000Z');
   });
 
+  test('channel: a value stored on the case wins over the derived one and takes the field option\'s label', () => {
+    const items = classify([
+      run({ lead_name: 'Web', lead_email: 'w@x.test', lead_case_id: 'WEBS0001', spam_final: 'no' }, {}, { id: 50 }),
+      run({ lead_name: 'Ref', lead_email: 'r@x.test', lead_case_id: 'REFS0001', spam_final: 'no' }, {}, { id: 51 }),
+      run({ lead_name: 'Drop', lead_email: 'd@x.test', spam_final: 'yes' }, {}, { id: 52 }),
+    ]);
+    const { rows, channels } = svc.buildLeadRows({
+      items,
+      entrants: new Map([['PHON0001', new Date('2026-11-25T10:00:00Z')], ['BOOK0001', new Date('2026-11-24T10:00:00Z')],
+        ['ODD00001', new Date('2026-11-23T10:00:00Z')], ['HAND0001', new Date('2026-11-22T10:00:00Z')]]),
+      cases: new Map([['WEBS0001', kase('WEBS0001')], ['REFS0001', kase('REFS0001', { channel_value: 'referral' })],
+        ['PHON0001', kase('PHON0001', { channel_value: 'phone' })], ['BOOK0001', kase('BOOK0001', { channel_value: ' ' })],
+        ['ODD00001', kase('ODD00001', { channel_value: 'carrier_pigeon' })], ['HAND0001', kase('HAND0001')]]),
+      appts: new Map([['BOOK0001', [{ type_label: 'ISS', status: 'Scheduled', date: '2026-12-03 14:00:00', source: 'calendly' }],
+        ['PHON0001', [{ type_label: 'ISS', status: 'Scheduled', date: '2026-12-03 14:00:00', source: 'calendly' }]]]]),
+      channelOptions: [{ value: 'phone', label: 'Phone call' }, { value: 'web_form', label: 'Website' }, { value: 'referral', label: 'Referral' }, { value: 'walk_in', label: 'Walk-in' }],
+      now: NOW, nowLocal: NOW_LOCAL,
+    });
+    const ch = Object.fromEntries(rows.map((r) => [r.key, [r.channel, r.channel_label, r.channel_stored]]));
+    expect(ch).toEqual({
+      'case:WEBS0001': ['web_form', 'Website', false],          // derived, labelled by the option of that value
+      'case:REFS0001': ['referral', 'Referral', true],          // came by web form, staff recorded a referral: stored wins
+      'case:PHON0001': ['phone', 'Phone call', true],           // stored beats the booking source on its appointment
+      'case:BOOK0001': ['booking', 'Booking', false],           // blank stored value → derived
+      'case:ODD00001': ['carrier_pigeon', 'carrier_pigeon', true],   // a value no option names is its own label
+      'case:HAND0001': ['other', 'Other', false],
+      'run:52': ['web_form', 'Website', false],
+    });
+    // the filter's choices: only what is on the list — options first, in their order, then derived, then the rest
+    expect(channels).toEqual([{ value: 'phone', label: 'Phone call' }, { value: 'web_form', label: 'Website' }, { value: 'referral', label: 'Referral' },
+      { value: 'booking', label: 'Booking' }, { value: 'other', label: 'Other' }, { value: 'carrier_pigeon', label: 'carrier_pigeon' }]);
+  });
+
   test('newest first; a run whose case is gone still shows, and says so', () => {
     const items = classify([run({ lead_name: 'Gone', lead_email: 'g@x.test', lead_case_id: 'GONE0001' }, {}, { id: 40, at: new Date('2026-11-05T00:00:00Z') })]);
     const { rows } = svc.buildLeadRows({

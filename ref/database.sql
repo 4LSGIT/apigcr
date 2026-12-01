@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-11-30T23:23:48.449Z
+-- Generated: 2026-12-01T01:43:04.901Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:ce36dc87541be612d7acfa4bc8f1dc1c
+-- Fingerprint: sha256:986bf3d0dea2a3386144cfe3bf627da6
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2604,7 +2604,7 @@ CREATE TABLE `issue_reports` (
   `id` bigint NOT NULL,
   `user_id` int DEFAULT NULL,
   `user_name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `kind` enum('problem','idea','question','casey') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'problem' COMMENT 'What the reporter filed: problem / idea / question from the Help & Support button; `casey` (Casey v2 S4b) from the flag on a Casey answer or Casey''s own flag_for_review tool — its context.casey {chat_id, seq, model, prompt_version, by} names the chat, which a superuser reads in Admin → Casey Chats.',
+  `kind` enum('problem','idea','question','casey','from_casey') COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'problem' COMMENT 'What the reporter filed: problem / idea / question from the Help & Support button; `casey` (Casey v2 S4b) from the flag on a Casey answer or Casey''s own flag_for_review tool; `from_casey` (Casey v2 S7) a message Casey itself sent the firm''s IT through its message_it tool — not shown in the user''s chat (the pane hides the step outside review), and it has no reply outcomes (the answer is a Casey Note or a code change). Both Casey kinds carry context.casey {chat_id, seq, model, prompt_version, by} naming the chat, which a superuser reads in Admin → Casey Chats.',
   `note` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `page_url` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `context` json DEFAULT NULL,

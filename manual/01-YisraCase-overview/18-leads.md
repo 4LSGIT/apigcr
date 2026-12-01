@@ -22,9 +22,9 @@ somebody already re-entered is not listed twice — the lead it became is.
 
 - **When** they first reached the firm (firm time).
 - **Who** — name, email, phone. The name opens the contact.
-- **Channel** — *Web form*, *Booking* (they booked through a booking page) or
-  *Other*, with the site and form where known, and the message they wrote. A
-  long message or screening reason opens with **more**.
+- **Channel** — how they reached the firm (see *Channel* below), with the site
+  and form where known, and the message they wrote. A long message or
+  screening reason opens with **more**.
 - **Status**, the pipeline stage and how many days the case has sat there, and
   the case number (opens the case).
 - **Appointments** — the next one scheduled and the last one past. A past
@@ -43,6 +43,24 @@ somebody already re-entered is not listed twice — the lead it became is.
 A lead the screen let through with doubts carries a **Screen: suspicious**
 tag and the reasons; one that came back from a spam drop reads **Re-entered
 after a spam drop**.
+
+## Channel
+
+The channel is read from the case's **channel field** when the firm has one —
+a custom field on the case (a select such as *Intake channel*: Web form,
+Booking, Phone, Walk-in, Referral…), named in *Lead channel field* under
+YisraCase Config → Firm → Notifications & routing. Lead workflows fill it
+when they create the case; for a phone call or a walk-in, set it on the
+case's Overview tab. A value on the case always wins.
+
+A case with no value (and every row when no field is configured) shows a
+derived channel: **Web form** if a lead workflow brought them, **Booking** if
+an appointment on the case came through a booking page, otherwise **Other**.
+*Other* on a lead nobody recorded a channel for is the prompt to record one.
+
+Because the field is an ordinary custom field it can also be a column and a
+filter on the Cases tab, and it is available to reports — the Leads page only
+looks back 90 days.
 
 ## Filters
 
@@ -65,8 +83,14 @@ purpose in Admin → Action links; re-enable it there.
 - **Lead workflows** — YisraCase Config → Firm → Notifications & routing: the
   ids of the workflows whose runs are leads, comma-separated. Left blank, the
   page shows pipeline entrants only and says so.
+- **Lead channel field** — same section: the key of the case custom field
+  that holds the channel (for example `cf_intake_channel`). Optional.
 - The **intake pipeline** is the active template with the intake role
   ([Pipelines](13-pipelines.md)).
+
+A workflow fills the channel with `intake_case`'s `stamp` parameter
+(`{"cf_intake_channel": "web_form"}`) or an `update_case` step naming the
+field in `only_if_empty` — both fill, neither overwrites.
 
 A workflow qualifies as a lead workflow by setting the variables the page and
 the lead-summary email read: `lead_name` / `lead_email` / `lead_phone`,
