@@ -64,6 +64,19 @@ reach and within about 60 seconds on the others — so a key you've just
 brought back from expiry may still be refused for up to a minute.
 The internal key is never scoped.
 
+### A key can revoke itself
+
+Whoever holds an external key can kill it without a superuser:
+`POST /api/keys/self/revoke` with the key in `x-api-key` (optionally
+`{"reason": "…"}`). Use it when a key was minted for one job and the job is
+done, or the moment a key may have leaked. It works whatever the key's
+scopes — a key scoped to a single route can still revoke itself — and it is
+the only thing a key can do to itself: scopes and expiry stay superuser
+edits. The key's creator is emailed every time, and the revoke is in the
+audit log as `self_revoked` with no user (a key acted, not a person).
+Revocation is final; mint a new key if one is still needed. The internal key
+cannot be revoked this way — it is rotated, below.
+
 ### Rotating the internal key
 
 Rotation moves the current key to a *previous* slot and makes a fresh one
@@ -133,6 +146,7 @@ Superuser only, audited.
 | `/api/api-keys` | POST | `{label}` → mint. **Raw key returned once** |
 | `/api/api-keys/:id/revoke` | POST | Immediate on this instance, ≤60s on others via cache TTL |
 | `/api/api-keys/rotate-internal` | POST | Rotate the app-to-self key |
+| `/api/keys/self/revoke` | POST | **Key-authed, not superuser**: the calling key revokes itself (`x-api-key` or `X-Readonly-Api-Key`; `{reason?}`). Same propagation as a superuser revoke. `routes/api.keySelfRevoke.js` |
 | `/api/api-keys/:id/log` | GET | Usage for one external key |
 | `/api/api-keys/internal/log` | GET | Usage for the internal key |
 | `/api/api-keys/rejected` | GET | App-wide 401s where no credential resolved |

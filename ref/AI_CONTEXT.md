@@ -28,6 +28,19 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **A key revokes itself (12-01):** `POST /api/keys/self/revoke {reason?}`
+  (`routes/api.keySelfRevoke.js`) — `x-api-key` (an `api_keys` row) or
+  `X-Readonly-Api-Key` (a session key). Possession is the whole proof; revoking only
+  removes authority. OWN AUTH (`selfKeyAuth`, authMeta kind `key`), never `jwtOrApiKey`:
+  route scopes and session scopes do NOT gate it (a key asking about itself reaches no
+  surface). The ONLY self-management a key has — no self-renew / rescope. 409 for the
+  internal key (rotated, not revoked); 401 unknown / revoked / expired; 400 two keys.
+  Conditional UPDATE (`revoked_at IS NULL`) → a repeat under another instance's ≤60 s
+  cache answers `already:true` with no second audit row or email. A session key's
+  children die with it (lib/auth.readonly). One `admin_audit_log` row `self_revoked`
+  (tool `api_keys` / `readonlyKeys`, user_id NULL) + one email to `created_by` — never
+  decides the revoke (`notified:false`). Tests: `tests/keySelfRevoke.test.js`,
+  `tests/keySelfRevoke.mysql.test.js`. Manual: 08-Admin-Tools 02 + 05.
 - **Leads page (12-01):** `public/leads.html` (`#tabLeads`, registry item `leads`) over
   `GET /api/leads?days=N` / `POST /api/leads/reenter` (`routes/api.leads.js`,
   `services/leadsService.js`; all staff). One row per person from TWO sources, neither a
@@ -3345,6 +3358,10 @@ transaction with the request row FOR UPDATE — a double click renews once;
 `/deny`; `GET …/renewal-requests` lists with each key's caps. The secret never
 changes: the session retries with the same key. The ordinary expired 401
 carries a `renewal` hint for root keys.
+
+**Self-revoke.** Any live session key (root or child, any scopes) kills itself with
+`POST /api/keys/self/revoke {reason?}` — §0 "A key revokes itself". A session that has
+finished the job its key was minted for should call it.
 
 **Session-key tasks (D3, design §5.10) — the first app-table write.**
 `tasks.own` (explicit; never a child's) → `/api/key-tasks` (POST, GET,

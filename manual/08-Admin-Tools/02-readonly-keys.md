@@ -251,6 +251,15 @@ What to know:
 - **Revoke** a key at any time (it's marked revoked and stops working
   immediately) — do this the moment a key is no longer needed or might be
   exposed.
+- **A key can revoke itself.** The holder — a session that has finished its
+  job, or anyone who suspects the key leaked — calls
+  `POST /api/keys/self/revoke` with the key in `X-Readonly-Api-Key` and,
+  optionally, `{"reason": "…"}`. The key is dead from that call on; a manager
+  key's children die with it; a child revokes only itself. No scope is
+  needed, and it is the one thing a key may do to itself — it cannot renew or
+  widen itself. You (the key's creator) get an email each time: expected, it
+  is a receipt; unexpected, somebody else held the key — read its usage log.
+  An expired key cannot do this (it is already dead).
 - **Per-key usage log** — see when and how a key has been used (`?limit`/
   `?offset`).
 - **Change a key's scopes** with the row's **scopes** button: the same

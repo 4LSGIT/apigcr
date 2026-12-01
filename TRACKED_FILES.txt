@@ -794,6 +794,7 @@ routes/api.intake.petition.js
 routes/api.issueReports.js
 routes/api.jwt.js
 routes/api.keyRenewalRequests.js
+routes/api.keySelfRevoke.js
 routes/api.keyTasks.js
 routes/api.leads.js
 routes/api.log.js
@@ -1800,6 +1801,8 @@ tests/keyRenewalRequests.mysql.test.js
 tests/keyRenewalRequests.test.js
 tests/keyScopes.mysql.test.js
 tests/keyScopes.test.js
+tests/keySelfRevoke.mysql.test.js
+tests/keySelfRevoke.test.js
 tests/keyTasks.mysql.test.js
 tests/keyTasks.test.js
 tests/keyWhoami.mysql.test.js
