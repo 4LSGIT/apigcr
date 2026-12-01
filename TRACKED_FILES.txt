@@ -361,6 +361,7 @@ public/forms/casedetails.html
 public/forms/contact-form.html
 public/forms/hooks/_yc_hook_util.js
 public/forms/hooks/readme.md
+public/forms/hooks/vehicle_value.js
 public/forms/issn.html
 public/forms/liveHost.html
 public/forms/render.html

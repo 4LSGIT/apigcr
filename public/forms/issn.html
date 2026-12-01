@@ -610,6 +610,7 @@
         <label class="yc-label">Ownership</label>
         <select name="ownership" class="vehicle-ownership"><option value="">—</option><option>Own</option><option>Lease</option><option>None</option><option>Other</option></select>
       </div>
+      <div class="yc-field yc-fixed-sm"><label class="yc-label">Year</label><input type="text" name="vehicle_year"></div>
       <div class="yc-field"><label class="yc-label">Make / Model</label><input type="text" name="make_model"></div>
       <div class="yc-field"><label class="yc-label">VIN / License Plate</label><input type="text" name="vin_plate"></div>
       <div class="yc-field yc-fixed-sm"><label class="yc-label">Mileage</label><input type="text" name="mileage"></div>
@@ -631,6 +632,7 @@
       </div>
     </div>
     <div class="yc-row">
+      <div class="yc-field"><label class="yc-label">Value Basis</label><input type="text" name="value_basis"></div>
       <div class="yc-field"><label class="yc-label">Notes</label><input type="text" name="vehicle_note"></div>
       <button type="button" class="yc-repeater-remove" title="Remove">✕</button>
     </div>
@@ -653,6 +655,7 @@
      discarded, adopted or submitted for this record in another frame. -->
 <script src="/js/yc-sync.js"></script>
 <script src="/js/yc-forms.js"></script>
+<script src="/forms/hooks/vehicle_value.js"></script>
 <script>
   const P = window.parent;
 
@@ -688,7 +691,7 @@
 
     const form = new YCForm({
       formKey:       'issn',
-      schemaVersion: 1,
+      schemaVersion: 2,   // 2026-12-01: + vehicle_year, value_basis (vehicle value wizard)
       linkType:      'case',
       linkId:        caseId,
       container:     '#issnForm',
@@ -807,9 +810,9 @@
           container: '#vehiclesRepeater',
           template:  '#vehicleTemplate',
           fields: {
-            ownership: { type: 'select' }, make_model: { type: 'text' },
+            ownership: { type: 'select' }, vehicle_year: { type: 'text' }, make_model: { type: 'text' },
             vin_plate: { type: 'text' }, mileage: { type: 'text' },
-            value_kbb: { type: 'text' }, monthly_pmt: { type: 'text' },
+            value_kbb: { type: 'text' }, value_basis: { type: 'text' }, monthly_pmt: { type: 'text' },
             total_owed: { type: 'text' }, lease_end_date: { type: 'date' },
             r4_preference: { type: 'select' }, r4_status: { type: 'select' },
             vehicle_note: { type: 'text' }
@@ -1040,6 +1043,9 @@
         });
         // Apply on load
         vehiclesContainer.querySelectorAll('.yc-repeater-item').forEach(applyVehicleOwnership);
+
+        // Vehicle value wizard: per-row "Look up" button (shared hook file)
+        if (window.ycVehicleValue) window.ycVehicleValue.wire(form, vehiclesContainer);
       }
 
       // ── Custom conditional: Dependents checkbox ──
