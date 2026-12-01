@@ -36,7 +36,20 @@ for a change — create a task, send a message, update a record — it proposes 
 ordinary write the details sit under **Details**; for a sensitive one (a send,
 a delete) the content is shown open with a warning, and a superuser action is
 labelled as such (your password may be asked for, as on the admin pages).
-Read the content, not just the summary — the content is what is sent. A
+Read the content, not just the summary — the content is what is sent. Under
+each step the card names the case, contact, user, mailbox or phone line its
+ids point at — "Contact 4351 is Heath D. Schmidt", "Case MKKHP4AX is In re
+…" — including the case or contact a note or task is filed to; looked up
+when the card is shown; an id with no record reads "no such contact" in red:
+do not approve that. (Other ids — an appointment, a document — stay as
+numbers.) A step that enrolls someone in a sequence or starts a workflow
+shows **what the sequence sends** (each step, when it would fire, the text
+for this contact — in full, or marked as cut when very long — or the steps of
+the workflow as authored) so you approve the message, not a template number;
+if that preview could not be built, the card says so in red rather than
+hiding it. Because an enroll or start sends, Casey proposes it on its own
+card, after the contact exists — never "create the contact and enroll it" in
+one. A
 later step may use something an earlier step produced (the id of a record the
 first step creates, say): the card shows it as `$1.task_id` until the step
 runs, then shows exactly what was sent. Click

@@ -60,3 +60,17 @@ test('S3c: a `$N.field` reference in a body reads as "filled from step N\'s answ
   const c = contentFor({ method: 'PATCH', path: '/api/tasks/$1.task_id', body: '{"title":"$1.title","note":"costs $5","id":"$1.rows.0.id"}' });
   expect(c.fields).toEqual([{ label: 'title', value: "$1.title — filled from step 1's answer (title) when it runs; not known yet" }, { label: 'note', value: 'costs $5' }, { label: 'id', value: "$1.rows.0.id — filled from step 1's answer (rows.0.id) when it runs; not known yet" }]);
 });
+
+test('S8: an enroll / start body — friendly labels for the known keys (kind stays fields; the preview says what the template sends); nothing hidden', () => {
+  const e = contentFor({ method: 'POST', path: '/sequences/enroll', body: JSON.stringify({ contact_id: 4351, template_id: 16, trigger_data: { appt_id: 7 }, extra: 1 }) });
+  expect(e.kind).toBe('fields');
+  expect(e.fields).toEqual([{ label: 'Contact', value: '4351' }, { label: 'Sequence template', value: '16' }, { label: 'Trigger data', value: '{"appt_id":7}' }, { label: 'extra', value: '1' }]);
+  expect(labels(contentFor({ method: 'POST', path: '/sequences/enroll', body: JSON.stringify({ template_type: 'no_show', contact_id: 1 }) }))).toEqual(['Contact', 'Sequence type (the engine picks the template)']);
+  const w = contentFor({ method: 'POST', path: '/workflows/4/start?use_draft=1', body: JSON.stringify({ init_data: { a: 1 }, contact_id: 4351, use_draft: true }) });
+  expect(w.fields).toEqual([{ label: 'Contact', value: '4351' }, { label: 'Start data', value: '{"a":1}' }, { label: 'Run the DRAFT version', value: 'true' }]);
+  expect(labels(contentFor({ method: 'POST', path: '/workflows/4/start', body: JSON.stringify({ first_name: 'A', phone: '1' }) }))).toEqual(['first_name', 'phone']);   // a flat body: every key is start data, under its own name
+  expect(labels(contentFor({ method: 'POST', path: '/workflows/4/start', body: JSON.stringify({ contact_id: 4351, use_draft: true }) }))).toEqual(['contact_id', 'use_draft']);   // flat: start data too — not the execution's contact, not a draft switch (review r1)
+  expect(labels(contentFor({ method: 'POST', path: '/Workflows/4/Start/?use_draft=1', body: JSON.stringify({ initData: { a: 1 } }) }))).toEqual(['Start data']);   // a trailing slash before the query, any case
+  expect(labels(contentFor({ method: 'POST', path: '/sequences/enroll/?x=1', body: JSON.stringify({ contact_id: 1, template_id: 2 }) }))).toEqual(['Contact', 'Sequence template']);
+  expect(labels(contentFor({ method: 'POST', path: '/sequences/enrollments/5/cancel', body: JSON.stringify({ contact_id: 1 }) }))).toEqual(['contact_id']);   // not an enroll
+});

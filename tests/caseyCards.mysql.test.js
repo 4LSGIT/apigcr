@@ -199,6 +199,11 @@ suite('casey cards — real engine', () => {
     expect(c2.outcome).toBe('claimed');
     expect(await cards.settleStep(pool, id, 6, 2, c2.claim_token, { status: 'failed', httpStatus: 409, result: { status: 'error', message: 'opted out' } })).toBe(true);
     expect(await cards.claimStep(pool, id, 6, 3)).toMatchObject({ outcome: 'out_of_order' });   // step 2 failed: nothing further
+    // S8: resume is ONE transaction — a connection that dies on the steps statement leaves the card as it was.
+    const dying = (re) => ({ ...pool, withTransaction: (fn, opts) => withTransaction({ getConnection: async () => { const c = await pool.getConnection(); const q = c.query.bind(c); c.query = (sql, p) => (re.test(sql) ? Promise.reject(new Error('socket died mid-transaction')) : q(sql, p)); return c; } }, fn, { retries: 0, ...opts }) });
+    await expect(cards.resumeCard(dying(/casey_card_steps SET status = 'skipped'/), id, 6)).rejects.toThrow(/socket died/);
+    expect((await cards.getCard(pool, id, 6)).status).toBe('approved');                       // rolled back: not resumed
+    expect((await cards.getCard(pool, id, 6)).steps.map((s) => s.status)).toEqual(['applied', 'failed', 'pending']);
     // Decline is for a PROPOSED card only; resume closes it, pending → skipped.
     expect(await cards.declineCard(pool, id, 6, 'late')).toBe(false);
     const resumed = await cards.resumeCard(pool, id, 6);
@@ -227,6 +232,11 @@ suite('casey cards — real engine', () => {
     // Explicit decline with a note; resume reports it.
     let id = await mk(chatA, 6);
     expect(await cards.declineCard(pool, id, 7, 'x')).toBe(false);
+    // S8: decline is ONE transaction — a connection that dies on the steps statement leaves the card proposed, steps pending
+    // (before S8 two bare statements could leave pending steps under a declined card).
+    const dying = (re) => ({ ...pool, withTransaction: (fn, opts) => withTransaction({ getConnection: async () => { const c = await pool.getConnection(); const q = c.query.bind(c); c.query = (sql, p) => (re.test(sql) ? Promise.reject(new Error('socket died mid-transaction')) : q(sql, p)); return c; } }, fn, { retries: 0, ...opts }) });
+    await expect(cards.declineCard(dying(/casey_card_steps SET status = 'declined'/), id, 6, 'lost')).rejects.toThrow(/socket died/);
+    expect(await cards.getCard(pool, id, 6)).toMatchObject({ status: 'proposed', decline_note: null, steps: [{ status: 'pending' }, { status: 'pending' }] });
     expect(await cards.declineCard(pool, id, 6, '  wrong client  ')).toBe(true);
     expect(await cards.declineCard(pool, id, 6, 'again')).toBe(false);
     let card = await cards.getCard(pool, id, 6);
@@ -247,12 +257,17 @@ suite('casey cards — real engine', () => {
     expect(cards.outcomeText(resolved)).toBe(`[Card ${id} — NOT ACTED ON: the user sent another message instead of approving or declining it. Nothing was sent or changed. Their message follows — it may answer the card; if it says yes, propose it again.]\nStep 1: POST /a — not run\nStep 2: POST /b — not run`);
     expect(await cards.revertResume(pool, id, 6, prev)).toBe(true);
     expect(await cards.getCard(pool, id, 6)).toMatchObject({ status: 'proposed', decline_note: null, resumed_at: null, steps: [{ status: 'pending' }, { status: 'pending' }] });
-    // N-c: the implicit decline LOSES to a claim that lands between the read and the decline (interposed on the pool's
-    // query): prev reports the card as it then was — approved, not the stale proposed — so a rollback restores that.
+    // N-c: the implicit decline LOSES to a claim that lands between the read and the decline (interposed on the decline's
+    // transaction CONNECTION — S8 moved the two statements into one transaction, so the pool's own query never sees them):
+    // prev reports the card as it then was — approved, not the stale proposed — so a rollback restores that.
     {
       const raced = await mk(chatA, 6);
-      const realQuery = pool.query.bind(pool); let once = true;
-      pool.query = async (sql, p) => { if (once && /SET status = 'declined'/.test(String(sql))) { once = false; expect((await cards.claimStep(pool, raced, 6, 1)).outcome).toBe('claimed'); } return realQuery(sql, p); };
+      const realGet = pool.getConnection.bind(pool); let once = true;
+      pool.getConnection = async () => {
+        const c = await realGet(); const q = c.query.bind(c);
+        c.query = async (sql, p) => { if (once && /SET status = 'declined'/.test(String(sql))) { once = false; expect((await cards.claimStep(pool, raced, 6, 1)).outcome).toBe('claimed'); } return q(sql, p); };
+        return c;
+      };
       try {
         const out = await cards.resolveForTurn(pool, chatA, 6);
         expect(out.prev).toEqual({ status: 'approved', implicit: false });
@@ -260,7 +275,8 @@ suite('casey cards — real engine', () => {
         expect(await cards.revertResume(pool, raced, 6, out.prev)).toBe(true);
         expect(await cards.getCard(pool, raced, 6)).toMatchObject({ status: 'approved', steps: [{ status: 'claimed' }, { status: 'pending' }] });   // never back to proposed with a claimed step
         expect((await cards.resumeCard(pool, raced, 6)).status).toBe('resumed');
-      } finally { pool.query = realQuery; }
+      } finally { pool.getConnection = realGet; }
+      expect(once).toBe(false);   // the race was injected (the hook saw the decline statement)
     }
     // Implicit on an APPROVED card: stands as it is; a claimed-unsettled step reads as UNKNOWN in the outcome.
     const c = await cards.claimStep(pool, id, 6, 1);

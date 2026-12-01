@@ -171,9 +171,10 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
     expect(S.SEND_PATHS.map(r => r.source)).toEqual([
       '^\\/api\\/mail\\/send(\\/|$)', '^\\/api\\/phone-lines\\/[^/]+\\/sms$', '^\\/api\\/phone-lines\\/admin\\/[^/]+\\/test-sms$', '^\\/api\\/esign\\/send(-from-template)?$',
       '^\\/api\\/campaigns\\/test-send$', '^\\/api\\/cta\\/[^/]+\\/send$', '^\\/internal\\/(sms|mms|email)\\/send$',
+      '^\\/sequences\\/enroll$', '^\\/workflows\\/[^/]+\\/start$',   // S8: an enroll / start messages clients through its steps — a send's rules (no $N reference, no acknowledge_optout)
     ]);
-    for (const p of ['/api/mail/send', '/api/mail/send/schedule', '/api/phone-lines/:id/sms', '/api/esign/send-from-template', '/api/campaigns/test-send', '/api/cta/:id/send']) expect([p, S.isSendPath(p)]).toEqual([p, true]);
-    for (const p of ['/api/tasks', '/api/compose-docs-message', '/api/phone-lines/:id/calls', '/api/mail/messages/:id']) expect([p, S.isSendPath(p)]).toEqual([p, false]);
+    for (const p of ['/api/mail/send', '/api/mail/send/schedule', '/api/phone-lines/:id/sms', '/api/esign/send-from-template', '/api/campaigns/test-send', '/api/cta/:id/send', '/sequences/enroll', '/workflows/:id/start']) expect([p, S.isSendPath(p)]).toEqual([p, true]);
+    for (const p of ['/api/tasks', '/api/compose-docs-message', '/api/phone-lines/:id/calls', '/api/mail/messages/:id', '/sequences/enrollments/:id/cancel', '/sequences/preview', '/workflows/:id/publish', '/workflows']) expect([p, S.isSendPath(p)]).toEqual([p, false]);
   });
   test('never auto GET', () => {
     expect(S.NEVER_AUTO_GET.map(r => r.source)).toEqual([

@@ -700,6 +700,50 @@ test('S6d-5 render: a pending step carrying optout shows the route\'s words up f
   expect([...p.d.querySelectorAll('.card .actions button')].map((b) => b.textContent)).toEqual(['Approve', 'Decline']);   // the hint changes nothing about the buttons
 });
 
+test('S8 render: a step\'s `names` are shown on every tier OUTSIDE Details ("Contact 4351 is Heath D. Schmidt"), a null name in red as "no such …", as TEXT; a pending enroll step\'s `preview` lists what the sequence sends (title, numbered steps with time / text / skip, the note); a preview `error` is shown in red; a settled step shows neither', async () => {
+  const names = [{ kind: 'contact', label: 'Contact', id: 4351, name: 'Heath <b>D.</b> Schmidt', from: 'contact_id' }, { kind: 'case', label: 'Case', id: 'NOPE1234', name: null, from: 'case_id' }];
+  const preview = { kind: 'sequence', title: 'No Show — Fallback (template #16, v2)', lines: [
+    { n: 1, when: 'Wed Dec 2, 9:05 AM', what: 'text to 2485550100: Hi Heath <img src=x onerror="window.__xss2=1">', skip: null },
+    { n: 3, when: null, what: 'update_case (case_id)', skip: 'step condition failed' },
+  ], note: 'Times are from now.', error: null };
+  const card = CARD({ status: 'proposed', tier: 2, steps: [
+    STEP({ path: '/sequences/enroll', tier: 2, body: '{"contact_id":4351,"template_id":16}', content: { kind: 'fields', fields: [{ label: 'Contact', value: '4351' }, { label: 'Sequence template', value: '16' }] }, names, preview }),
+    STEP({ step_no: 2, path: '/workflows/4/start', tier: 2, idempotency_key: 'casey:5:2', preview: { kind: 'workflow', title: 'Intake (workflow #4)', lines: [], note: null, error: 'no workflow #4' } }),
+    STEP({ step_no: 3, status: 'applied', http_status: 201, idempotency_key: 'casey:5:3', names, preview }),
+    STEP({ step_no: 4, idempotency_key: 'casey:5:4' }),
+  ] });
+  const p = await pane({ chats: [{ id: 8, title: 'q' }], turn: cardTurn(card), cardsApi: { 5: card } });
+  p.E('text').value = 'go'; p.E('send').click(); await wait(250);
+  const steps = [...p.d.querySelectorAll('.card .cstep')];
+  // names: outside details, every step carrying them (pending or applied), text not markup
+  expect(steps[0].querySelector(':scope > .names')).not.toBeNull();
+  expect([...steps[0].querySelectorAll('.names > div')].map((d) => d.textContent)).toEqual(['Contact 4351 is Heath <b>D.</b> Schmidt', ' Case NOPE1234 — no such case']);
+  expect(steps[0].querySelector('.names b b')).toBeNull();
+  expect(steps[0].querySelector('.names .missing').className).toBe('missing');
+  expect(steps[0].querySelector('.names .missing i').className).toBe('fa-solid fa-triangle-exclamation');
+  expect(steps[2].querySelector('.names')).not.toBeNull();
+  expect(steps[1].querySelector('.names')).toBeNull();
+  expect(steps[3].querySelector('.names')).toBeNull();
+  expect(steps[0].querySelector('details')).not.toBeNull();   // the Request JSON stays beside it
+  // the preview: a pending step only; title, numbered lines, when / skip spans, the note; markup in the engine's text is text
+  const pv = steps[0].querySelector(':scope > .preview');
+  expect(pv.className).toBe('preview');
+  expect(pv.querySelector('.ptitle').textContent).toBe('What this sequence sends: No Show — Fallback (template #16, v2)');
+  expect([...pv.querySelectorAll('ol > li')].map((l) => [l.getAttribute('value'), l.textContent])).toEqual([
+    ['1', 'Wed Dec 2, 9:05 AM — text to 2485550100: Hi Heath <img src=x onerror="window.__xss2=1">'],
+    ['3', 'update_case (case_id) (would skip: step condition failed)'],
+  ]);
+  expect(pv.querySelector('li img')).toBeNull();
+  expect(p.w.__xss2).toBeUndefined();
+  expect(pv.querySelector('.pnote').textContent).toBe('Times are from now.');
+  const perr = steps[1].querySelector(':scope > .preview');
+  expect(perr.className).toBe('preview err');
+  expect(perr.textContent).toBe(' No preview of what this workflow does (Intake (workflow #4)): no workflow #4');
+  expect(steps[2].querySelector('.preview')).toBeNull();   // applied: the ledger says what ran
+  expect(steps[3].querySelector('.preview')).toBeNull();
+  expect([...p.d.querySelectorAll('.card .actions button')].map((b) => b.textContent)).toEqual(['Approve', 'Decline']);
+});
+
 test('S6d-4 render: an applied step whose body_sent gained acknowledge_optout:true reads "opt-out acknowledged"; not a failed one, not one whose proposed body already had the key', async () => {
   const card = CARD({ status: 'resumed', steps: [
     STEP({ status: 'applied', http_status: 201, body_sent: '{"title":"Call","n":1,"acknowledge_optout":true}' }),

@@ -33,6 +33,8 @@ lib/caseCaption.js
 lib/caseId.js
 lib/caseRoleResolver.js
 lib/caseyCardContent.js
+lib/caseyCardNames.js
+lib/caseyCardPreview.js
 lib/caseyOptoutHint.js
 lib/caseyPrompt.js
 lib/caseyRedact.js
@@ -1403,6 +1405,9 @@ tests/casesJudgeTrusteeColumns.test.js
 tests/caseyApiGet.test.js
 tests/caseyApiWrite.test.js
 tests/caseyCardContent.test.js
+tests/caseyCardNames.mysql.test.js
+tests/caseyCardNames.test.js
+tests/caseyCardPreview.test.js
 tests/caseyCardRefs.test.js
 tests/caseyCards.mysql.test.js
 tests/caseyCardsSettle.test.js

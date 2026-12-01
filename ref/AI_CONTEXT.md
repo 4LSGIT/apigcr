@@ -95,6 +95,27 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
+- **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
+  12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
+  `names` to every step of the OWNER's card read (`cards.presentFor` — never the
+  review read) for `case_id` / `contact_id` / `appt_with` / `mailbox_id` /
+  `line_id` and kin, the polymorphic pairs a note / task / document / form is
+  filed with (`link_type`+`link_id`, `about_type`+`about_id`,
+  `task_link_type`+`task_link_id`; case / contact), the tasks route's `to`,
+  and the path's `:id` under `/api/cases|contacts|users|mailboxes|phone-lines`
+  — one `IN` query per kind, name columns only, the case id matched general_ci
+  as the route does, `name: null` = no such row (red on the page). A
+  sequence enroll and a workflow start are SENDS (`lib/caseySensitivity.js`
+  SEND_PATHS: no `$N` reference, no `acknowledge_optout`) and carry a `preview`
+  (`lib/caseyCardPreview.js`): the engine's own dry run
+  (`previewEnrollmentSteps`, version `published`) for an enroll by id, the
+  candidates for one by type (the type row checked first, untrimmed), the
+  version's steps as authored for a start; the route's refusals (no such /
+  inactive / unpublished) and a preview failure or a timeout (8 s per step,
+  12 s per card; env `CASEY_PREVIEW_TIMEOUT_MS` / `CASEY_CARD_PREVIEW_BUDGET_MS`) are shown,
+  never hidden; the text in full to 2000 chars with a marked cut. "Create the
+  contact, then enroll it" is two cards (a send takes no `$N`). `declineCard`
+  / `resumeCard` / `revertResume` run in one transaction.
 - **When Casey messages IT (Casey v2 S7b, 12-01; prompt v2.7):** three named
   triggers in `lib/caseyPrompt.js` — a technical problem; something Casey needs
   and lacks (a refusal it believes wrong, missing access or a fact); a user

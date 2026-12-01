@@ -247,13 +247,18 @@ function ackedBody(bodyText) {
 
 /** Decline a PROPOSED card (nothing ran): its pending steps become declined. → true when this call declined it. */
 async function declineCard(db, cardId, userId, note) {
-  const [r] = await db.query(
-    `UPDATE casey_cards SET status = 'declined', decline_note = ? WHERE id = ? AND user_id = ? AND status = 'proposed'
-        AND NOT EXISTS (SELECT 1 FROM casey_card_steps WHERE card_id = ? AND status <> 'pending')`,   // a claim in flight wins over a decline (S5)
-    [cut(note, NOTE_MAX) || null, cardId, userId, cardId]);
-  if (r.affectedRows !== 1) return false;
-  await db.query(`UPDATE casey_card_steps SET status = 'declined' WHERE card_id = ? AND status = 'pending'`, [cardId]);
-  return true;
+  // S8: the card and its steps change in ONE transaction (pure DB: retries stay on) — two bare statements left
+  // pending steps under a declined card when the process died between them (harmless only because every claim
+  // re-checks the card's status; the ledger still lied). resumeCard and revertResume likewise.
+  return db.withTransaction(async (conn) => {
+    const [r] = await conn.query(
+      `UPDATE casey_cards SET status = 'declined', decline_note = ? WHERE id = ? AND user_id = ? AND status = 'proposed'
+          AND NOT EXISTS (SELECT 1 FROM casey_card_steps WHERE card_id = ? AND status <> 'pending')`,   // a claim in flight wins over a decline (S5)
+      [cut(note, NOTE_MAX) || null, cardId, userId, cardId]);
+    if (r.affectedRows !== 1) return false;
+    await conn.query(`UPDATE casey_card_steps SET status = 'declined' WHERE card_id = ? AND status = 'pending'`, [cardId]);
+    return true;
+  });
 }
 
 /**
@@ -263,12 +268,15 @@ async function declineCard(db, cardId, userId, note) {
  * → the card as of now, or null when it was not resumable.
  */
 async function resumeCard(db, cardId, userId) {
-  const [r] = await db.query(
-    `UPDATE casey_cards SET status = 'resumed', resumed_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND status IN ('approved','declined')`,
-    [cardId, userId]);
-  if (r.affectedRows !== 1) return null;
-  await db.query(`UPDATE casey_card_steps SET status = 'skipped' WHERE card_id = ? AND status = 'pending'`, [cardId]);
-  return getCard(db, cardId, userId);
+  const done = await db.withTransaction(async (conn) => {   // S8: one transaction (see declineCard)
+    const [r] = await conn.query(
+      `UPDATE casey_cards SET status = 'resumed', resumed_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND status IN ('approved','declined')`,
+      [cardId, userId]);
+    if (r.affectedRows !== 1) return false;
+    await conn.query(`UPDATE casey_card_steps SET status = 'skipped' WHERE card_id = ? AND status = 'pending'`, [cardId]);
+    return true;
+  });
+  return done ? getCard(db, cardId, userId) : null;
 }
 
 /**
@@ -281,12 +289,14 @@ async function resumeCard(db, cardId, userId) {
 async function revertResume(db, cardId, userId, prev) {
   const implicit = !!(prev && prev.implicit);
   const status = implicit ? 'proposed' : (prev && prev.status) || 'approved';
-  const [r] = await db.query(
-    `UPDATE casey_cards SET status = ?, resumed_at = NULL${implicit ? ', decline_note = NULL' : ''} WHERE id = ? AND user_id = ? AND status = 'resumed'`,
-    [status, cardId, userId]);
-  if (r.affectedRows !== 1) return false;
-  await db.query(`UPDATE casey_card_steps SET status = 'pending' WHERE card_id = ? AND status IN ('skipped'${implicit ? ",'declined'" : ''})`, [cardId]);
-  return true;
+  return db.withTransaction(async (conn) => {   // S8: one transaction (see declineCard)
+    const [r] = await conn.query(
+      `UPDATE casey_cards SET status = ?, resumed_at = NULL${implicit ? ', decline_note = NULL' : ''} WHERE id = ? AND user_id = ? AND status = 'resumed'`,
+      [status, cardId, userId]);
+    if (r.affectedRows !== 1) return false;
+    await conn.query(`UPDATE casey_card_steps SET status = 'pending' WHERE card_id = ? AND status IN ('skipped'${implicit ? ",'declined'" : ''})`, [cardId]);
+    return true;
+  });
 }
 
 /**
@@ -350,14 +360,19 @@ function present(card) {
 }
 
 /**
- * The OWNER's view of a card: present() plus the S6d-5 opt-out hint on each pending send step whose
- * recipient has opted out (lib/caseyOptoutHint — computed on read from the same gate the route asks at
- * Approve, never stored). The turn's `card` line and GET /api/casey/cards/:id use this; the review read
- * (listForChat) stays present(): it shows what was stored, not a live lookup.
+ * The OWNER's view of a card: present() plus three things computed on read, never stored — the S6d-5
+ * opt-out hint on each pending send step whose recipient has opted out (lib/caseyOptoutHint — the same
+ * gate the route asks at Approve), the S8 names of the records each step's ids point at
+ * (lib/caseyCardNames — `names`), and the S8 preview of what a sequence enroll / workflow start step
+ * sends (lib/caseyCardPreview — `preview`, pending steps of an open card). The turn's `card` line and
+ * GET /api/casey/cards/:id use this; the review read (listForChat) stays present(): it shows what was
+ * stored, not a live lookup.
  */
 async function presentFor(db, card) {
   const { withOptoutHints } = require('../../lib/caseyOptoutHint'); // lazy require (convention)
-  return withOptoutHints(db, present(card));
+  const { withNames } = require('../../lib/caseyCardNames');         // lazy require (convention) — S8: who each id is
+  const { withPreviews } = require('../../lib/caseyCardPreview');    // lazy require (convention) — S8: what an enroll / start sends
+  return withPreviews(db, await withNames(db, await withOptoutHints(db, present(card))));
 }
 
 module.exports = {

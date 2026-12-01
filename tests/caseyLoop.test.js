@@ -90,6 +90,7 @@ const OPTOUT_WORLD = {   // S6d-5: the consent world the opt-out hint reads (tes
 const { answerOptout } = require('./helpers/optoutFake');
 const db = { query: jest.fn(async (sql, params) => {
   const o = answerOptout(sql, params, OPTOUT_WORLD); if (o) return o;   // S6d-5: the card line's opt-out hint
+  if (/FROM phone_lines WHERE id IN/i.test(sql)) return [[{ id: 2, phone_number: '2489654574', display_name: 'Shoshana' }].filter((r) => params.map(Number).includes(r.id))];   // S8: the card line's names (lib/caseyCardNames)
   if (/FROM app_settings/i.test(sql)) return [spendState.cap == null ? [] : [{ key: 'assistant_ai_monthly_cap_cents', value: spendState.cap }]];
   if (/SUM\(cost_cents\)/i.test(sql)) return [[{ c: spendState.spent }]];
   if (/FROM credentials/i.test(sql)) return [[CRED_ROW]];                          // the seam test's REAL converse
@@ -889,6 +890,7 @@ describe('S3b cards', () => {
     expect(card.steps.map((s) => s.optout ? s.optout.message : null)).toEqual([
       expect.stringMatching(/^Pat One \(313\) 555-0001 \(contact #1\) has opted out of texts\./), null]);
     expect(card.steps[0].content.kind).toBe('sms');
+    expect(card.steps.map((s) => s.names)).toEqual([[{ kind: 'line', label: 'Phone line', id: 2, name: 'Shoshana (248) 965-4574', from: 'path' }], [{ kind: 'line', label: 'Phone line', id: 2, name: 'Shoshana (248) 965-4574', from: 'path' }]]);   // S8: the line the text goes out on, by name
   });
 
   test('a round with api_write: the other tools run, the round is stored whole, a `card` line and a final with card_id and no text end the turn — nothing is sent to the route, no further model call', async () => {
