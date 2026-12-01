@@ -215,7 +215,7 @@
    * says only what it knows: which deploy you are running.
    *
    * Paints every [data-app-version] element; the attribute's value, if any, is
-   * used as a prefix (data-app-version="Ver" → "Ver ba5b2c8"). Elements keep
+   * used as a prefix (data-app-version="build" → "build ba5b2c8"). Elements keep
    * their hard-coded text until /api/version answers, so an offline boot shows
    * something stale rather than something blank.
    */
