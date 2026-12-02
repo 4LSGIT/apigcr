@@ -261,6 +261,11 @@
     <div class="sf-section-title"><input type="checkbox" id="chkPaymentOptions"> Send Payment Options</div>
   </div>
 
+  <!-- ═══ CLIENT FEEDBACK SURVEY ═══ -->
+  <div class="sf-section">
+    <div class="sf-section-title"><input type="checkbox" id="chkFeedback"> Client Feedback Survey</div>
+  </div>
+
   <!-- ═══ OTHER MESSAGE ═══ -->
   <div class="sf-section">
     <div class="sf-section-title"><input type="checkbox" id="chkOther"> Other Message</div>
@@ -466,6 +471,36 @@ const PAYMENT_OPTIONS_HTML =
   <li>Cash App: Send to $stuartsandweiss</li>
 </ul>
 <p>Thank You</p>`;
+
+// ── Client Feedback Survey (YisraForm `feedback`, 2026-12-02) ───────────────
+// The YisraForm port of the Jotform staff used to text by hand
+// (app.4lsg.com/feedback → Jotform 231151773843153). The link is the branded
+// host page on the client-facing origin (firmData.publicUrl — the landing
+// host; app.4lsg.com when it is unset) and carries THIS case as `case_id`, so
+// the answers land on the case, the drawing contact prefills from its Primary,
+// and the office notice names the case. Both param names are load-bearing:
+//   f       — the /p/form host page's form-key param
+//   case_id — the ONLY credential /api/ext/forms reads
+// The form is badLink:"degrade", so a wrong spelling fails SILENTLY: it
+// renders anonymously and the submission lands unlinked in the Form Inbox.
+// tests/sendingform.feedback.test.js pins the link in both sending forms.
+const FEEDBACK_FORM_KEY = 'feedback';
+function feedbackLink() {
+  const origin = String((P.firmData && P.firmData.publicUrl) || 'https://app.4lsg.com').replace(/\/+$/, '');
+  return `${origin}/p/form?f=${FEEDBACK_FORM_KEY}&case_id=${encodeURIComponent(caseId || '')}`;
+}
+function feedbackText(fname) {
+  return `Hi${fname ? ' ' + fname : ''}! Can we ask you to please fill out the following feedback form so we can improve our services? As a thank you, you will be entered into a raffle for an Amazon gift card.\n${feedbackLink()}\nThanks!`;
+}
+function feedbackHtml(fname) {
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const link = esc(feedbackLink());
+  return `<p>Hi${fname ? ' ' + esc(fname) : ''}!</p>`
+    + '<p>Can we ask you to please fill out the following feedback form so we can improve our services? '
+    + 'As a thank you, you will be entered into a raffle for an Amazon gift card.</p>'
+    + `<p><a href="${link}">Open the feedback form</a></p>`
+    + '<p>Thanks!</p>';
+}
 
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -962,6 +997,7 @@ function collectActions() {
   if (document.getElementById('chkDocsNeeded').checked) actions.push({ type: 'docs_needed', ...collectDocsPayload() });
   if (document.getElementById('chkAllan').checked) actions.push({ type: 'allan_anchill' });
   if (document.getElementById('chkPaymentOptions').checked) actions.push({ type: 'payment_options' });
+  if (document.getElementById('chkFeedback').checked) actions.push({ type: 'feedback' });
   if (document.getElementById('chkContracts').checked) {
     const items = Array.from(document.querySelectorAll('.contract-item:checked')).map(cb => {
       const tid = Number(cb.value);
@@ -1058,6 +1094,12 @@ async function preview() {
     }
     if (action.type === 'payment_options') {
       lines.push('── PAYMENT OPTIONS ──\n' + PAYMENT_OPTIONS_TEXT);
+    }
+    if (action.type === 'feedback') {
+      lines.push('── CLIENT FEEDBACK SURVEY ──\n'
+        + feedbackText(recipients[0] ? recipients[0].fname : '')
+        + '\n[Each recipient gets their own greeting; the link carries this case, so the answers land on it]'
+        + '\n[Email version sends the same link inside an anchor]');
     }
     if (action.type === 'questionnaire') {
       lines.push('── DETAILED BK QUESTIONNAIRE ──\n'
@@ -1315,6 +1357,14 @@ async function send() {
         for (const r of recipients) {
           if (smsOn && r.phone) { await optoutSend('/internal/sms/send', 'POST', { from: smsFrom, to: r.phone, message: PAYMENT_OPTIONS_TEXT }); successes.push(`Payment Options SMS → ${r.name}`); }
           if (emailOn && r.email) { await optoutSend('/internal/email/send', 'POST', withSig({ from: emailFrom, to: r.email, subject: 'Payment Options', html: PAYMENT_OPTIONS_HTML, text: PAYMENT_OPTIONS_TEXT })); successes.push(`Payment Options Email → ${r.name}`); }
+        }
+      }
+
+      // ── CLIENT FEEDBACK SURVEY ──
+      if (action.type === 'feedback') {
+        for (const r of recipients) {
+          if (smsOn && r.phone) { await optoutSend('/internal/sms/send', 'POST', { from: smsFrom, to: r.phone, message: feedbackText(r.fname) }); successes.push(`Feedback Survey SMS → ${r.name}`); }
+          if (emailOn && r.email) { await optoutSend('/internal/email/send', 'POST', withSig({ from: emailFrom, to: r.email, subject: 'We would love your feedback', html: feedbackHtml(r.fname), text: feedbackText(r.fname) })); successes.push(`Feedback Survey Email → ${r.name}`); }
         }
       }
 

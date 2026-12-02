@@ -44,6 +44,7 @@ Each is a checkbox section. Checking it enables that action on send. Multiple ca
 | Documents Needed | Composed bullet list (split into chunks if >600 chars) | HTML list with doc items |
 | Allan Anchill | Canned message with phone number | Same message |
 | Detailed BK Questionnaire | Link to questionnaire | Link to questionnaire |
+| Client Feedback Survey | Greeting + link to the feedback form, tied to this case | Same, link inside an anchor |
 | Other Message | Free text textarea | Subject + Quill rich text editor |
 | Contract | Placeholder — not yet wired | — |
 
@@ -148,6 +149,7 @@ Migration: `migrations/sending_form_setup.sql`
 5. **Allan Anchill** → SMS + email with canned message
 6. **Questionnaire** → SMS + email with link; optionally enrolls in reminder sequence via `/internal/sequence/enroll`
 7. **Other** → SMS from textarea + email from Quill editor
+8. **Client Feedback Survey** (both sending forms) → SMS + email per recipient, greeting by first name, with the link `<landing host>/p/form?f=feedback&case_id=<case>` — the YisraForm `feedback` ([Client Feedback Survey](../06-Client-Facing/08-feedback-survey.md)). The `case_id` is what links the answers to the case; nothing is enrolled or scheduled
 
 SMS sends are logged automatically by the SMS service. Emails are logged by the email service. The Documents Needed checklist upsert creates trackable items that appear on the public `docReq.html` page at `/api/public/docs/:caseId` — clients can check off items as they upload docs.
 

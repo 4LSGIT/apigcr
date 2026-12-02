@@ -174,6 +174,10 @@ router.get('/api/ext/forms/:form_key', async (req, res) => {
     // exactly what validateDefinition admitted (message string ≤2000,
     // edit/new booleans). badLink remains server-only.
     const ps = tpl.definition.external && tpl.definition.external.postSubmit;
+    const pickOne = (c) => (c && typeof c === 'object' && !Array.isArray(c))
+      ? { field: c.field, op: c.op, ...(c.value !== undefined ? { value: c.value } : {}) }
+      : c;
+    const pickConditions = (slot) => (Array.isArray(slot) ? slot.map(pickOne) : pickOne(slot));
     const postSubmit = ps && typeof ps === 'object'
       ? {
           ...(typeof ps.message === 'string' ? { message: ps.message } : {}),
@@ -185,6 +189,16 @@ router.get('/api/ext/forms/:form_key', async (req, res) => {
           // ?b= back-link).
           ...(typeof ps.redirect === 'string' && ps.redirect ? { redirect: ps.redirect } : {}),
           ...(ps.redirectBack === true ? { redirectBack: true } : {}),
+          // 2026-12-02: the conditional redirect (feedback survey → Google
+          // only on a yes). Same normalized shape as showWhen, target-checked
+          // by validateDefinition; re-picked to the three condition keys so
+          // nothing else in the stored object rides the public wire. Only
+          // beside a redirect — on its own it decides nothing. Leaving it out
+          // of this projection would make every conditional redirect fire
+          // UNCONDITIONALLY (the renderer would see a bare redirect).
+          ...(ps.redirectWhen != null && typeof ps.redirect === 'string' && ps.redirect
+            ? { redirectWhen: pickConditions(ps.redirectWhen) }
+            : {}),
         }
       : null;
 

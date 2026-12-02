@@ -240,6 +240,7 @@ manual/06-Client-Facing/04-booking-and-scheduling.md
 manual/06-Client-Facing/05-document-requests.md
 manual/06-Client-Facing/06-landing-pages.md
 manual/06-Client-Facing/07-email-unsubscribe.md
+manual/06-Client-Facing/08-feedback-survey.md
 manual/06-Client-Facing/README.md
 manual/07-ESign/01-overview.md
 manual/07-ESign/02-templates.md
@@ -713,6 +714,9 @@ ref/migrations/2026-11-30_casey_s6c_drop_v1_tables.sql
 ref/migrations/2026-11-30_contact_name_single_name.sql
 ref/migrations/2026-11-30_wf27_v10_spam_gate.json
 ref/migrations/2026-12-01_casey_s7_from_casey_kind.sql
+ref/migrations/2026-12-02_feedback_notify_to.sql
+ref/migrations/2026-12-02_feedback_notify_workflow.json
+ref/migrations/2026-12-02_feedback_template.json
 ref/migrations/2026-12-02_issn_template_v4.json
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1633,6 +1637,7 @@ tests/extforms.d1drafts.test.js
 tests/extforms.x2.test.js
 tests/f_route.x21.test.js
 tests/featureRegistry.test.js
+tests/feedbackSurvey.template.test.js
 tests/fieldDefs.cfg1.test.js
 tests/fieldDefs.s1.test.js
 tests/filePlacementService.test.js
@@ -1682,6 +1687,7 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/formBuilder.redirectWhen.test.js
 tests/formBuilderSimpleHandoff.test.js
 tests/formBuilder_phaseA.test.js
 tests/formBuilder_phaseB.test.js
@@ -1693,6 +1699,7 @@ tests/formRender.content.test.js
 tests/formRender.d2hCardNav.test.js
 tests/formRender.d4inputPolish.test.js
 tests/formRender.radioColumns.test.js
+tests/formRender.redirectWhen.test.js
 tests/formRender.showWhenAny.test.js
 tests/formRender.slice2.test.js
 tests/formRender.slice25A.test.js
@@ -2013,6 +2020,7 @@ tests/secretAtRest.test.js
 tests/secretScan.test.js
 tests/secretsAtRest.mysql.test.js
 tests/sendRoutes.idempotency.test.js
+tests/sendingform.feedback.test.js
 tests/sendingformBk.dbkqLink.test.js
 tests/sendingformBk.firstPaymentDates.test.js
 tests/sensitiveTier.mysql.test.js

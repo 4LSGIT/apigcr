@@ -1827,6 +1827,10 @@ function refsTo(name) {
       });
     });
   });
+  // external.postSubmit.redirectWhen (2026-12-02): the after-submit redirect's
+  // condition references fields exactly like a showWhen does.
+  const ps = MODEL.external && MODEL.external.postSubmit;
+  if (ps && typeof ps === 'object') scan(ps, 'redirectWhen', 'the after-submit redirect');
   return out;
 }
 
@@ -3152,7 +3156,7 @@ function insSettings(ins) {
         }, {
           textarea: true, placeholder: 'Thank you! Your response has been submitted.',
           validate: raw => raw.length > 2000 ? 'must be at most 2000 characters' : null,
-          help: 'Shown on the terminal panel. Empty = the default text. Ignored when a redirect is set.'
+          help: 'Shown on the terminal panel. Empty = the default text. Ignored when a redirect is set — unless "Redirect only when" is set and the answers do not match, which shows this panel instead.'
         }),
         pCheck('Show "Edit response" button (edit)', PS.edit === true, v => {
           if (v) PS.edit = true; else delete PS.edit;
@@ -3164,7 +3168,10 @@ function insSettings(ins) {
         }),
         pText('Redirect after submit (redirect)', typeof PS.redirect === 'string' ? PS.redirect : '', v => {
           if (v === '' && PS.redirectBack === true) delete PS.redirectBack;   // pair rule
+          const dropWhen = v === '' && PS.redirectWhen != null;               // pair rule (server: redirectWhen requires redirect)
+          if (dropWhen) delete PS.redirectWhen;
           setOrDel(PS, 'redirect', v); touched();
+          if (dropWhen) renderSettings();
         }, {
           mono: true, placeholder: '/p/thank-you',
           validate: raw => {
@@ -3175,7 +3182,7 @@ function insSettings(ins) {
             try { if (new URL(raw).protocol === 'https:') return null; } catch (_) {}
             return 'must be a same-origin path ("/…") or an absolute https:// URL';
           },
-          help: 'When set, the renderer navigates here instead of showing the panel — Message/Edit/New above are ignored. Landing pages (/p/…) are the intended target.'
+          help: 'When set, the renderer navigates here instead of showing the panel — Message/Edit/New above are ignored (unless "Redirect only when" below is set and does not match). Landing pages (/p/…) or an https:// page such as a review site.'
         }),
         pCheck('Append back-link for an Edit button (redirectBack → ?b=…)', PS.redirectBack === true, v => {
           if (v && !isPathShape(PS.redirect)) {
@@ -3187,6 +3194,14 @@ function insSettings(ins) {
           touched();
         }, { help: 'Appends the submitted form\'s URL as ?b=… so the landing page can offer "Edit your response". Same-origin path redirects only — the link is the client\'s credential.' })
       );
+      // redirectWhen (2026-12-02): redirect only when the submitted answers
+      // match — the shared condition editor writing PS.redirectWhen in the
+      // same object-or-AND-array shape as showWhen. Offered once a redirect
+      // exists; a leftover condition with no redirect stays listed so it can
+      // be removed (the server refuses redirectWhen without redirect).
+      if ((typeof PS.redirect === 'string' && PS.redirect) || PS.redirectWhen != null) {
+        kids.push(condGroup(PS, 'redirectWhen', 'Redirect only when', { rerender: renderSettings }));
+      }
     }
 
     // ── appearance (X-appearance, 2026-08-16): the EXTERNAL-SAFE styling
@@ -3561,25 +3576,33 @@ function insRow(ins, row) {
 //    fields only — unchanged. ────────────────────────────────────────────────
 function swGroup(node) { return condGroup(node, 'showWhen', 'Visibility'); }
 
-function condGroup(node, key, title) {
+function condGroup(node, key, title, opts) {
+  // opts.rerender: what to redraw after an edit. The inspector by default; the
+  // Settings tab passes renderSettings (postSubmit.redirectWhen lives there —
+  // renderInspector would leave that panel stale).
+  const redraw  = (opts && typeof opts.rerender === 'function') ? opts.rerender : renderInspector;
   const kids = [];
   const targets = topLevelNames(node);   // top-level field names only, excluding the node itself
   const types   = topLevelFieldTypes();
   const isReq   = key === 'requiredWhen';
+  const isRedir = key === 'redirectWhen';   // external.postSubmit (2026-12-02)
   const slot    = node[key];
   const conds   = slot == null ? [] : (Array.isArray(slot) ? slot : [slot]);
 
-  const addLabel = isReq ? '+ Add required-when condition' : '+ Add condition';
+  const addLabel = isReq ? '+ Add required-when condition'
+                 : isRedir ? '+ Add redirect condition' : '+ Add condition';
   const helpAdd  = isReq
     ? 'Make this field required only while a condition holds. Prefer this over plain Required for fields inside conditional sections — a hidden required field blocks Save invisibly.'
-    : 'Show this only when another field has a given value.';
+    : isRedir
+      ? 'Redirect only when the submitted answers match; otherwise the thank-you panel shows. A hidden answer keeps its value — add the condition that hides it too (e.g. rating is 4 or 5).'
+      : 'Show this only when another field has a given value.';
 
   if (!conds.length) {
     if (targets.length) {
       kids.push(el('div', { class: 'prop' }, [
         el('button', { class: 'ghost small', text: addLabel, onclick: () => {
           node[key] = { field: targets[0], op: 'eq', value: '' };
-          touched(); renderInspector();
+          touched(); redraw();
         }}),
       ]));
       kids.push(el('div', { class: 'help', text: helpAdd }));
@@ -3598,7 +3621,7 @@ function condGroup(node, key, title) {
     // user can see (and fix) the dangling reference rather than it silently changing.
     const choices = targets.includes(sw.field) ? targets : [sw.field].concat(targets);
 
-    kids.push(pSelect('When field', sw.field, choices, v => { sw.field = v; touched(); renderInspector(); },
+    kids.push(pSelect('When field', sw.field, choices, v => { sw.field = v; touched(); redraw(); },
       targets.includes(sw.field) ? null : { help: '⚠ current target no longer exists — pick a valid field' }));
 
     // includes is offered only for checkgroup targets (or kept listed when
@@ -3613,7 +3636,7 @@ function condGroup(node, key, title) {
         if (v === 'notEmpty') delete sw.value;
         else if ((v === 'in' || v === 'includes') && !Array.isArray(sw.value)) sw.value = sw.value ? [String(sw.value)] : [];
         else if ((v === 'eq' || v === 'neq') && Array.isArray(sw.value)) sw.value = sw.value[0] || '';
-        touched(); renderInspector();
+        touched(); redraw();
       },
       sw.op === 'includes' && !targetIsCg
         ? { help: '⚠ includes requires a checkgroup target — save will be rejected' } : null));
@@ -3634,7 +3657,7 @@ function condGroup(node, key, title) {
     kids.push(el('div', { class: 'prop' }, [
       el('button', { class: 'ghost small', text: conds.length > 1 ? 'Remove this condition' : 'Remove condition', onclick: () => {
         removeCondRef({ node, key, cond: sw });
-        touched(); renderInspector();
+        touched(); redraw();
       }}),
     ]));
   });
@@ -3644,7 +3667,7 @@ function condGroup(node, key, title) {
       el('button', { class: 'ghost small', text: '+ AND condition', onclick: () => {
         const cur = node[key];
         node[key] = (Array.isArray(cur) ? cur : [cur]).concat([{ field: targets[0], op: 'eq', value: '' }]);
-        touched(); renderInspector();
+        touched(); redraw();
       }}),
     ]));
     if (conds.length > 1) {

@@ -1898,6 +1898,28 @@
       window.ycrNavigate(url);
     }
 
+    // Conditional redirect (2026-12-02, the feedback-survey port — Jotform's
+    // "send happy clients to the Google review page"): postSubmit.redirectWhen
+    // is a showWhen-shaped condition, or an array = AND, deciding whether the
+    // redirect fires. Absent → the redirect always fires (X3.3, unchanged).
+    // No match → the thank-you panel, so message/edit/new are the
+    // non-matching branch. Evaluated over collect() — the values just
+    // submitted — through the SAME evalCondition requiredWhen uses, so the
+    // operators cannot drift from the conditional engine. collect() keeps a
+    // condition-HIDDEN field's value (an answer given, then hidden by a later
+    // change), so a condition must carry the guard that hides its target: the
+    // feedback survey ANDs "rating is 4 or 5" beside "google_review = YES".
+    // Fails closed: a collect() that throws means no redirect.
+    function redirectWhenHolds() {
+      var rw = EXT.postSubmit.redirectWhen;
+      if (rw == null) return true;
+      var conds = Array.isArray(rw) ? rw : [rw];
+      if (!conds.length) return false;
+      var all;
+      try { all = form_.collect(); } catch (e) { return false; }
+      return conds.every(function (c) { return evalCondition(c, all); });
+    }
+
     // Navigation seam: same-origin frame chain → navigate the TOP page (the
     // /p/form host leaves with us — no landing page nested inside the form
     // chrome). Cross-origin embed → navigate ourselves: deterministic (a
@@ -1920,7 +1942,8 @@
         catch (e) { console.warn('[render] ycHooks.onSave failed:', e); }
       }
       if (EXT && EXT.postSubmit) {
-        if (typeof EXT.postSubmit.redirect === 'string' && EXT.postSubmit.redirect) {
+        if (typeof EXT.postSubmit.redirect === 'string' && EXT.postSubmit.redirect &&
+            redirectWhenHolds()) {
           doPostSubmitRedirect();
         } else {
           showPostSubmitPanel();
@@ -2735,7 +2758,8 @@
               ? body.draft : null;
             // postSubmit (X3/X3.3): validated server-side (message string
             // ≤2000, edit/new/redirectBack booleans, redirect path-or-https
-            // ≤2000), rendered via textContent only below; redirect
+            // ≤2000, redirectWhen a target-checked condition), rendered via
+            // textContent only below; redirect
             // navigates instead of the panel.
             EXT.postSubmit = (body.postSubmit && typeof body.postSubmit === 'object')
               ? body.postSubmit : null;

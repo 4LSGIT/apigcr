@@ -676,6 +676,21 @@ function validateDefinition(def) {
     }
   }
 
+  // external.postSubmit.redirectWhen (2026-12-02, the feedback-survey port):
+  // the conditional redirect's condition joins pass B below, so it gets the
+  // SAME target rules as every showWhen — an existing top-level field, never
+  // an embed or content block, includes → checkgroup. Noted here because the
+  // external block (shape, exact keys, the redirect pairing) is validated
+  // further down, after pass B has run; guard only enough not to trip on a
+  // malformed external/postSubmit, which that block then rejects properly.
+  {
+    const ext = def.external;
+    const ps  = (ext && typeof ext === 'object' && !Array.isArray(ext)) ? ext.postSubmit : null;
+    if (ps && typeof ps === 'object' && !Array.isArray(ps)) {
+      noteConditionSlot(ps.redirectWhen, 'external.postSubmit', 'redirectWhen');
+    }
+  }
+
   // Second pass B: every condition's field must reference an existing TOP-LEVEL
   // field; the includes op additionally requires a checkgroup target.
   for (const ref of condRefs) {
@@ -891,14 +906,23 @@ function validateDefinition(def) {
     // must never ride to an off-origin target's logs/analytics. (`b` is
     // reserved in URL_PARAM_RESERVED for the same reason a form can itself
     // be a redirect target.) Enforced here AND re-guarded in the renderer.
+    //
+    // redirectWhen (2026-12-02, the feedback-survey port — Jotform's
+    // "redirect to Google only when the client says yes"): a condition, or an
+    // array = AND, in exactly the showWhen shape, evaluated by the renderer
+    // over the submitted values (collect()). Match → redirect; no match → the
+    // panel, so message/edit/new DO apply when redirectWhen is set (they are
+    // the non-matching branch). Requires `redirect` — it only ever decides
+    // WHEN the redirect fires. Condition targets are checked in pass B above.
     if (def.external.postSubmit !== undefined && def.external.postSubmit !== null) {
       const ps = def.external.postSubmit;
       if (typeof ps !== 'object' || Array.isArray(ps)) {
         throw badRequest('external.postSubmit must be an object');
       }
       for (const k of Object.keys(ps)) {
-        if (k !== 'message' && k !== 'edit' && k !== 'new' && k !== 'redirect' && k !== 'redirectBack') {
-          throw badRequest(`external.postSubmit has unknown key "${k}" (allowed: message, edit, new, redirect, redirectBack)`);
+        if (k !== 'message' && k !== 'edit' && k !== 'new' && k !== 'redirect' && k !== 'redirectBack'
+            && k !== 'redirectWhen') {
+          throw badRequest(`external.postSubmit has unknown key "${k}" (allowed: message, edit, new, redirect, redirectBack, redirectWhen)`);
         }
       }
       if (ps.message !== undefined && (typeof ps.message !== 'string' || ps.message.length > 2000)) {
@@ -929,6 +953,10 @@ function validateDefinition(def) {
       }
       if (ps.redirectBack !== undefined && typeof ps.redirectBack !== 'boolean') {
         throw badRequest('external.postSubmit.redirectBack must be a boolean');
+      }
+      if (ps.redirectWhen !== undefined && ps.redirectWhen !== null
+          && (typeof ps.redirect !== 'string' || !ps.redirect)) {
+        throw badRequest('external.postSubmit.redirectWhen requires redirect — it only decides WHEN the redirect fires');
       }
       if (ps.redirectBack === true) {
         const r = ps.redirect;

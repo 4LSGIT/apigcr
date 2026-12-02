@@ -102,6 +102,7 @@ const SCAN_BLIND = {
   lead_followup_assignee: 'read by the website-lead workflow ({{setting…}}), not by code',
   appt_report_to: 'read by the Daily Appointment Report workflow ({{setting…}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
+  feedback_notify_to: 'read by the Client Feedback Survey notify workflow ({{setting…}}), not by code',
 };
 
 /** (b) Registered, non-retired keys with no quoted literal anywhere, and why. */
@@ -113,6 +114,7 @@ const EXEMPT = {
   lead_followup_assignee: 'read by automation definitions only ({{setting.lead_followup_assignee.*}}), not by code',
   appt_report_to: 'read by automation definitions only ({{setting.appt_report_to.*}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
+  feedback_notify_to: 'read by automation definitions only ({{setting.feedback_notify_to.email}}), not by code',
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

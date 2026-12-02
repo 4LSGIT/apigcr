@@ -1,0 +1,460 @@
+{
+  "_record": "Client Feedback Survey — YisraForm port of Jotform 231151773843153 (\"Customer Feedback Survey\", app.4lsg.com/feedback). form_key \"feedback\", link_type case, visibility public, badLink degrade (the generic link keeps working; such submissions land in the Form Inbox). One card per Jotform page; Jotform's page-hide rules became section showWhen; its URL condition (google review = YES → Google) became external.postSubmit.redirectWhen, guarded by the rating so a hidden stale YES never redirects. The published definition = this \"definition\" plus onSubmit.workflows = [{ id: <the \"Client Feedback Survey — notify\" workflow id>, initData: {} }], composed by the setup console script (the id is assigned when the workflow is created). Pinned by tests/feedbackSurvey.template.test.js.",
+  "form_key": "feedback",
+  "title": "Client Feedback Survey",
+  "link_type": "case",
+  "visibility": "public",
+  "jotform_source": {
+    "form_id": "231151773843153",
+    "redirect": "https://g.page/r/CfuwmmgqcZIdEB0/review (Jotform) — the port uses https://g.page/r/CfuwmmgqcZIdEBM/review (Fred, 2026-12-02)"
+  },
+  "definition": {
+    "layout": "card",
+    "toggle": false,
+    "autosave": true,
+    "saveLabel": "Submit",
+    "warningText": " ",
+    "external": {
+      "badLink": "degrade",
+      "postSubmit": {
+        "message": "Thank you for your feedback! We appreciate you taking the time to help us improve.",
+        "redirect": "https://g.page/r/CfuwmmgqcZIdEBM/review",
+        "redirectWhen": [
+          {
+            "field": "google_review",
+            "op": "eq",
+            "value": "YES"
+          },
+          {
+            "field": "rating",
+            "op": "in",
+            "value": [
+              "4",
+              "5"
+            ]
+          }
+        ]
+      }
+    },
+    "sections": [
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "intro",
+                "type": "content",
+                "label": "Please tell us how we did!",
+                "text": "Your feedback helps us improve our services. Please take this short survey and provide us with suggestions as to how we can improve and provide a better client experience.\n\nBy completing this form (including optional contact information) we will automatically enter you into a drawing for an Amazon Gift Card. Thank you for your time!"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "service_type",
+                "type": "checkgroup",
+                "label": "What type of service did we perform for you?",
+                "required": true,
+                "columns": 1,
+                "allowOther": true,
+                "options": [
+                  "Bankruptcy",
+                  "Criminal Defense (including DUI)",
+                  "Traffic Ticket Defense",
+                  "Civil Litigation",
+                  "Landlord-Tenant"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "has_suggestions",
+                "type": "radio",
+                "label": "Do you have any suggestions as to how we could improve our service to our clients?",
+                "required": true,
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": {
+          "field": "has_suggestions",
+          "op": "eq",
+          "value": "YES"
+        },
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "suggestions",
+                "type": "textarea",
+                "label": "Please let us know how we could improve our service:",
+                "rows": 4
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "would_recommend",
+                "type": "radio",
+                "label": "If your friend or relative needs legal assistance, would you recommend our firm?",
+                "required": true,
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": {
+          "field": "would_recommend",
+          "op": "eq",
+          "value": "YES"
+        },
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "knows_someone",
+                "type": "radio",
+                "label": "Do you know anyone that currently needs legal assistance?",
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Who should we reach out to?",
+        "subtitle": "Their name and how to reach them.",
+        "showWhen": [
+          {
+            "field": "would_recommend",
+            "op": "eq",
+            "value": "YES"
+          },
+          {
+            "field": "knows_someone",
+            "op": "eq",
+            "value": "YES"
+          }
+        ],
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "referral_name",
+                "type": "text",
+                "label": "Name"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "referral_phone",
+                "type": "text",
+                "label": "Phone Number",
+                "mask": "phone"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "referral_email",
+                "type": "text",
+                "label": "Email",
+                "email": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": {
+          "field": "would_recommend",
+          "op": "eq",
+          "value": "NO"
+        },
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "change_mind",
+                "type": "radio",
+                "label": "Is there anything we can do to get you to change your mind?",
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": [
+          {
+            "field": "would_recommend",
+            "op": "eq",
+            "value": "NO"
+          },
+          {
+            "field": "change_mind",
+            "op": "eq",
+            "value": "YES"
+          }
+        ],
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "improve_how",
+                "type": "textarea",
+                "label": "Please let us know how we could improve our service.",
+                "rows": 4
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "rating",
+                "type": "radio",
+                "label": "On a scale of 1 to 5, how would you rate our service?",
+                "sublabel": "1 is Terrible, 5 is Outstanding",
+                "required": true,
+                "columns": 1,
+                "options": [
+                  {
+                    "value": "1",
+                    "label": "1 — Terrible"
+                  },
+                  "2",
+                  "3",
+                  "4",
+                  {
+                    "value": "5",
+                    "label": "5 — Outstanding"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": {
+          "field": "rating",
+          "op": "in",
+          "value": [
+            "1",
+            "2",
+            "3"
+          ]
+        },
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "call_back",
+                "type": "radio",
+                "label": "Would you like us to call you to discuss how we can improve our service?",
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "showWhen": {
+          "field": "rating",
+          "op": "in",
+          "value": [
+            "4",
+            "5"
+          ]
+        },
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "google_review",
+                "type": "radio",
+                "label": "Would you be willing to give us a positive review on Google?",
+                "options": [
+                  "YES",
+                  "NO"
+                ],
+                "columns": 1
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "google_note",
+                "type": "content",
+                "text": "You will be redirected to our Google Reviews page after pressing submit at the end of the survey.",
+                "showWhen": {
+                  "field": "google_review",
+                  "op": "eq",
+                  "value": "YES"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "rows": [
+          {
+            "fields": [
+              {
+                "name": "drawing_note",
+                "type": "content",
+                "text": "Please leave your contact information below if you would like to be entered into a drawing for an Amazon Gift Card!",
+                "showWhenAny": [
+                  {
+                    "field": "call_back",
+                    "op": "neq",
+                    "value": "YES"
+                  },
+                  {
+                    "field": "rating",
+                    "op": "in",
+                    "value": [
+                      "4",
+                      "5"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "callback_note",
+                "type": "content",
+                "text": "Please leave your contact information below so we can reach out to you and to enter you into a drawing for an Amazon gift card.",
+                "showWhen": [
+                  {
+                    "field": "call_back",
+                    "op": "eq",
+                    "value": "YES"
+                  },
+                  {
+                    "field": "rating",
+                    "op": "in",
+                    "value": [
+                      "1",
+                      "2",
+                      "3"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "name",
+                "type": "text",
+                "label": "Name",
+                "prefill": "$load.contact_name"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "phone",
+                "type": "text",
+                "label": "Phone Number",
+                "mask": "phone",
+                "prefill": "$load.contact_phone"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "email",
+                "type": "text",
+                "label": "Email",
+                "email": true,
+                "prefill": "$load.contact_email"
+              }
+            ]
+          },
+          {
+            "fields": [
+              {
+                "name": "google_note_final",
+                "type": "content",
+                "text": "You will be redirected to our Google Reviews page after pressing submit.",
+                "showWhen": [
+                  {
+                    "field": "google_review",
+                    "op": "eq",
+                    "value": "YES"
+                  },
+                  {
+                    "field": "rating",
+                    "op": "in",
+                    "value": [
+                      "4",
+                      "5"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

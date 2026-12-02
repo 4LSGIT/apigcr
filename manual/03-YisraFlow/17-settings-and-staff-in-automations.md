@@ -55,6 +55,7 @@ These are in Config, under Firm, in the routing section. Automations read them; 
 | lead_followup_assignee | Website-lead follow-up: spam-drop alerts, hand-offs and escalations |
 | billing_tasks_to | Billing tasks and payment notices |
 | appt_report_to | The daily appointment report (blank turns the report off) |
+| feedback_notify_to | The email for each Client Feedback Survey submission |
 | it_tasks_to | Tasks about a broken automation or a record the automation could not use |
 | email_attachments_reviewer | Reviews documents that arrive by email |
 | intake_review_assignee | Reviews intake matches that need a person |

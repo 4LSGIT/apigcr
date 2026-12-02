@@ -1569,7 +1569,8 @@ exact key spelling, never a secret. User fields only on registry type
 others joined `, `. Staff routing in automations goes through these settings,
 never a hardcoded user id / address: `deadline_tasks_to`, `lead_followup_assignee`,
 `appt_report_to`, `default_task_assignee`, `office_alerts_to`, `it_tasks_to`
-(automation-only: the technical owner's tasks), `court_summary_to` (csv; also
+(automation-only: the technical owner's tasks), `feedback_notify_to`
+(user_csv; the Client Feedback Survey notify workflow), `court_summary_to` (csv; also
 `court_activity_summary`'s default before `email_default_to`).
 Staff-facing rules: `manual/03-YisraFlow/17-settings-and-staff-in-automations.md`
 (each automation chapter opens with a pointer to it; `lib/caseyPrompt.js` names

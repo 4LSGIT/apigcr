@@ -196,6 +196,7 @@ a terminal state.
 | `new` | boolean | Show a button reloading for a fresh submission |
 | `redirect` | string ≤ 2000 | **(X3.3)** Navigate here after submit instead of showing the panel — `message`/`edit`/`new` are ignored when set. A same-origin path (`/p/thank-you`) or an absolute `https://` URL. Landing pages are the intended target |
 | `redirectBack` | boolean | **(X3.3)** Append the submitted form's URL as `?b=…` so the landing page can render its own "Edit your response" link. **Same-origin-path redirects only** — the back URL carries the case credential and is never sent off-origin (publish rejects the combination) |
+| `redirectWhen` | condition or condition[] | **(2026-12-02)** Redirect only when the submitted answers match — same shape as `showWhen` (an array means AND; same operators, same field-target rules). No match → the thank-you panel, so `message`/`edit`/`new` are the non-matching branch. Requires `redirect` |
 
 ```json
 "postSubmit": {
@@ -203,6 +204,29 @@ a terminal state.
   "redirectBack": true
 }
 ```
+
+**Conditional redirect.** The Client Feedback Survey sends a client to the
+firm's Google review page only when they rated 4–5 and said yes to a review;
+everyone else gets the thank-you panel:
+
+```json
+"postSubmit": {
+  "message": "Thank you for your feedback!",
+  "redirect": "https://g.page/r/…/review",
+  "redirectWhen": [
+    { "field": "google_review", "op": "eq", "value": "YES" },
+    { "field": "rating", "op": "in", "value": ["4", "5"] }
+  ]
+}
+```
+
+The renderer evaluates the condition over the submitted values with the same
+evaluator `requiredWhen` uses. A submission still carries an answer that a
+later change hid — a "YES" given before the rating was lowered — so a
+condition must carry the guard that hides its target (here the rating). It is
+editable in the builder under **Redirect only when**, shown once a redirect is
+set; renaming or deleting a field it names cascades into it like any
+`showWhen`.
 
 The back URL is the **top frame's** URL when the frame chain is same-origin —
 a visitor who filled the form inside the branded `/p/form` host gets the branded

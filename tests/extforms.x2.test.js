@@ -485,6 +485,32 @@ describe('routes/api.ext.forms.js (live router)', () => {
     expect(body.postSubmit).toEqual({ message: 'x' });
   });
 
+  test('redirectWhen (2026-12-02): rides beside its redirect, re-picked to {field, op, value}; dropped without a redirect', async () => {
+    // AND array: each condition re-picked — a stray key inside one never
+    // reaches the public wire; a notEmpty condition stays value-less.
+    fixture = { template: tplRow({ definition: { ...publicDef,
+      external: { badLink: 'degrade', postSubmit: { message: 'm', redirect: 'https://g.page/r/x/review',
+        redirectWhen: [{ field: 'reason', op: 'eq', value: 'YES', sneaky: 1 },
+                       { field: 'contact_pref', op: 'notEmpty' }] } } } }) };
+    let body = await (await GET('/api/ext/forms/intake_test')).json();
+    expect(body.postSubmit).toEqual({ message: 'm', redirect: 'https://g.page/r/x/review',
+      redirectWhen: [{ field: 'reason', op: 'eq', value: 'YES' }, { field: 'contact_pref', op: 'notEmpty' }] });
+
+    // A single condition stays a single object.
+    fixture = { template: tplRow({ definition: { ...publicDef,
+      external: { badLink: 'degrade', postSubmit: { redirect: '/p/t',
+        redirectWhen: { field: 'contact_pref', op: 'in', value: ['Phone'] } } } } }) };
+    body = await (await GET('/api/ext/forms/intake_test')).json();
+    expect(body.postSubmit).toEqual({ redirect: '/p/t', redirectWhen: { field: 'contact_pref', op: 'in', value: ['Phone'] } });
+
+    // No redirect → no redirectWhen on the wire (it decides nothing alone).
+    fixture = { template: tplRow({ definition: { ...publicDef,
+      external: { badLink: 'degrade', postSubmit: { message: 'x', redirect: '',
+        redirectWhen: { field: 'contact_pref', op: 'eq', value: 'Phone' } } } } }) };
+    body = await (await GET('/api/ext/forms/intake_test')).json();
+    expect(body.postSubmit).toEqual({ message: 'x' });
+  });
+
   test('submit linked: server-resolved linkage, submitted_by NULL, workflow from THE DEFINITION (body ids ignored)', async () => {
     fixture = { template: tplRow(), caseRow: { case_id: 'abc12345' }, primary: null };
     const res = await POST('/api/ext/forms/intake_test/submit',

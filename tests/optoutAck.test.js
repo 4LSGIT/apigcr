@@ -98,7 +98,7 @@ describe('every staff send surface goes through the helper — Ask Casey\'s card
   });
 
   test('the contact Communicate tab and both sending forms: every /internal/*/send goes through optoutSend', () => {
-    for (const [file, n] of [['public/communicate.html', 3], ['public/sendingform.html', 6], ['public/sendingform-bk.html', 21]]) {
+    for (const [file, n] of [['public/communicate.html', 3], ['public/sendingform.html', 8], ['public/sendingform-bk.html', 23]]) {
       const s = read(file);
       expect([file, s.includes('<script src="/js/optoutAck.js"></script>')]).toEqual([file, true]);
       expect([file, count(s, /optoutSend\('\/internal\/(sms|mms|email)\/send'/g)]).toEqual([file, n]);
