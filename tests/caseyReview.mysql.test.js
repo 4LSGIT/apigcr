@@ -119,13 +119,13 @@ suite('casey review — real engine', () => {
     await chats.appendMessage(pool, a, 'user', [{ type: 'text', text: 'q' }], null);
     await chats.appendMessage(pool, a, 'assistant', [{ type: 'thinking', thinking: 'hm', signature: 'S' }, { type: 'text', text: 'A.' }], { cost_cents: 0.5 });
     await chats.appendMessage(pool, b, 'user', [{ type: 'text', text: 'q2' }], null);
-    await q("INSERT INTO ai_calls (consumer_ref, cost_cents) VALUES (?, 1.25), (?, 0.75), (?, 9)", [`assistant_v2:u6:c${a}`, `assistant_v2:u6:c${a}`, `assistant_v2:u7:c${b}`]);
+    await q("INSERT INTO ai_calls (consumer_ref, cost_cents) VALUES (?, 1.25), (?, 0.75), (?, 9), (?, 0.5), (?, 4)", [`assistant_v2:u6:c${a}`, `assistant_v2:u6:c${a}`, `assistant_v2:u7:c${b}`, `assistant_v2:u6:c${a}:web`, `assistant_v2:u6:c${a}:webx`]);   // S9: the web lookup's own ref counts; a stray suffix does not
     await q("INSERT INTO issue_reports (user_id, user_name, kind, note, context) VALUES (6, 'IT', 'casey', 'wrong count', ?), (7, 'Rena', 'casey', 'by casey', ?), (7, 'Rena', 'problem', 'unrelated', ?), (6, 'IT', 'from_casey', 'the sms route 502s', ?)",
       [JSON.stringify({ casey: { chat_id: a, seq: 2, by: 'user' } }), JSON.stringify({ casey: { chat_id: a, seq: null, by: 'casey' } }), JSON.stringify({ casey: { chat_id: b } }), JSON.stringify({ casey: { chat_id: a, seq: null, by: 'casey', tool_use_id: 't1' } })]);   // the third is kind problem: never a flag; the fourth (S7) is Casey's own message — counted and listed
     const cardId = await cards.createCard(pool, { chatId: b, userId: 7, toolUseId: 'tu1', tier: 1, summary: 'Create a task', steps: [{ method: 'POST', path: '/api/tasks', body: '{"title":"x"}', tier: 1, purpose: 'p' }] });
 
     const all = await chats.listForReview(pool, {});
-    expect(all.map((r) => [r.id, r.user_name, r.message_count, r.cost_cents, r.flags])).toEqual([[c, 'Rena', 0, 0, 0], [b, 'Rena', 1, 9, 0], [a, 'IT', 2, 2, 3]]);   // newest activity first; the problem report is not a flag; Casey's message is (S7)
+    expect(all.map((r) => [r.id, r.user_name, r.message_count, r.cost_cents, r.flags])).toEqual([[c, 'Rena', 0, 0, 0], [b, 'Rena', 1, 9, 0], [a, 'IT', 2, 2.5, 3]]);   // newest activity first; the problem report is not a flag; Casey's message is (S7)
     expect(typeof all[0].id).toBe('number');
     expect((await chats.listForReview(pool, { user: 7 })).map((r) => r.id)).toEqual([c, b]);
     expect((await chats.listForReview(pool, { flagged: true })).map((r) => r.id)).toEqual([a]);

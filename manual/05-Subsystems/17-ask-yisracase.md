@@ -29,6 +29,8 @@ limit before finishing. The **current view** chip tells Casey which case,
 contact or tab you are looking at ("this case" means that one); remove it to
 ask in general.
 
+**The web, when your firm allows it.** Casey works from the firm's records. If your administrator has turned on *Casey web lookup* (Config → System → casey), Casey can also ask one plain question of the public web — a court's or trustee's address or fee, a rule's current text, a company's registered agent, what is publicly known about a person or business you name, a live fact — and the step shows the pages it read as links under it. The question is checked before it leaves: a Social Security or EIN number, a nine-digit number or a card number is refused, while a client's name, case number, phone or address may go in when the question is about them. Treat what comes back as web content with its sources, not as the firm's answer. Each lookup costs a few cents (a cent per search plus the pages read) and counts against the firm's monthly Casey limit. When the lookup is off, Casey says it cannot look things up.
+
 **Changes are cards.** Casey never changes anything by itself. When you ask
 for a change — create a task, send a message, update a record — it proposes a
 **card**: a one-line summary in Casey's words, then each step it wants to run

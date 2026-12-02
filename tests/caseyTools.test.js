@@ -54,9 +54,9 @@ describe('registry', () => {
     if (p.type === 'object' && p.properties) for (const [k, q] of Object.entries(p.properties)) { expect(k).toMatch(/^[a-z_]+$/); supported(q, `${at}.${k}`); }
     if (p.type === 'array') { expect(p.items).toBeDefined(); supported(p.items, `${at}[]`); }
   }
-  test('nine tools, each with a name, description and an object schema the checker supports', () => {
+  test('ten tools, each with a name, description and an object schema the checker supports', () => {
     const defs = tools.definitions();
-    expect(defs.map(d => d.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it']);   // S4b: flag_for_review; S7: message_it
+    expect(defs.map(d => d.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it', 'web_lookup']);   // S4b: flag_for_review; S7: message_it; S9: web_lookup
     for (const d of defs) {
       expect(typeof d.description).toBe('string');
       expect(d.description.length).toBeGreaterThan(40);

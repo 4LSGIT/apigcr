@@ -224,7 +224,7 @@ describe('lib/caseyPrompt with notes', () => {
     expect(a).not.toBe(prompt.signature(defs, { global: 'B', families: {} }));
     expect(a).not.toBe(prompt.signature(defs));
     expect(prompt.signature(defs)).toBe(prompt.signature(defs, { global: '' }));
-    expect(a).toMatch(/^v2\.7-[0-9a-f]{8}$/);   // S7b
+    expect(a).toMatch(/^v2\.8-[0-9a-f]{8}$/);   // S9
   });
   test('the prompt tells the model about a hit\'s note', () => {
     expect(prompt._TEXT).toMatch(/A result may carry `family_notes`/);

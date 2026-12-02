@@ -1190,3 +1190,52 @@ test('S4b the flag records the OPEN chat\'s prompt_version and model (from the o
   p.E('newChat').click(); await p.tick();
   expect(p.d.querySelector('.flagbar')).toBeNull();   // a new chat has no answers to flag
 });
+
+test('S9 render: a web_lookup result lists its sources under the step as links (http(s) only, escaped, once) — live and on replay; other steps show none', async () => {
+  const CTX = '[context — refreshed each turn]\nNow: x';
+  const sources = [{ title: 'Contact Us <b>bold</b>', url: 'https://www.mieb.uscourts.gov/contact' }, { title: 'odd', url: 'javascript:alert(1)' }];
+  const p = await pane({ turn: () => ndjson([
+    { type: 'chat', id: 9, title: 'q', model: 'claude-sonnet-5-5', effort: 'medium', created: true },
+    { type: 'tool_call', id: 'a', name: 'web_lookup', input: { question: 'Where is the clerk?' } },
+    { type: 'tool_call', id: 'b', name: 'whoami', input: {} },
+    { type: 'tool_result', id: 'a', name: 'web_lookup', ok: true, code: null, bytes: 300, ms: 2100, truncated: false, sources },
+    { type: 'tool_result', id: 'b', name: 'whoami', ok: true, code: null, bytes: 30, ms: 3, truncated: false },
+    { type: 'final', body: { chat_id: 9, text: 'At 211 W. Fort.', calls: 2, tool_calls: [{ id: 'a', name: 'web_lookup', ok: true, sources }, { id: 'b', name: 'whoami', ok: true }], cost_cents: 1.3, ms: 2200, limited: false, stopped: false } },
+  ]), chats: [{ id: 9, title: 'q' }] });
+  p.E('text').value = 'Where?'; p.E('send').click();
+  await new Promise((r) => setTimeout(r, 200));
+  const src = p.d.querySelectorAll('.trail .sources');
+  expect(src).toHaveLength(1);
+  expect(src[0].dataset.id).toBe('a');
+  const a = src[0].querySelectorAll('a');
+  expect(a).toHaveLength(1);   // the javascript: url is text, not a link
+  expect(a[0].getAttribute('href')).toBe('https://www.mieb.uscourts.gov/contact');
+  expect(a[0].getAttribute('target')).toBe('_blank');
+  expect(a[0].getAttribute('rel')).toBe('noopener noreferrer');
+  expect(a[0].textContent).toBe('Contact Us <b>bold</b>');
+  expect(src[0].querySelector('b')).toBeNull();
+  expect(src[0].textContent).toBe('Sources: Contact Us <b>bold</b> · odd');
+  // a second result for the same step (a repaint) adds no second list
+  p.w.trailStep(p.d.querySelector('.trail'), { id: 'a', name: 'web_lookup', input: undefined, ok: true, ms: 2100, status: 'done', sources });
+  expect(p.d.querySelectorAll('.trail .sources')).toHaveLength(1);
+  // replay from the stored envelope
+  const messages = [
+    { seq: 1, role: 'user', content: [T(CTX), T('Where?')] },
+    { seq: 2, role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'web_lookup', input: { question: 'Where is the clerk?' } }, { type: 'tool_use', id: 'tu2', name: 'whoami', input: {} }] },
+    { seq: 3, role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'tu1', content: JSON.stringify({ ok: true, tool: 'web_lookup', untrusted: true, data: { answer: 'x', sources: [{ title: 'Contact Us', url: 'https://www.mieb.uscourts.gov/contact', cited: true }], searches: 1 }, ms: 2100 }) },
+      { type: 'tool_result', tool_use_id: 'tu2', content: JSON.stringify({ ok: true, tool: 'whoami', data: {}, ms: 3 }) },
+    ], meta: { tool_calls: [], cost_cents: 1.26 } },   // r1: the side call's own cost on the results row
+    { seq: 4, role: 'assistant', content: [T('At 211 W. Fort.')], meta: { cost_cents: 1.3 } },
+  ];
+  const r = await pane({ chats: [{ id: 2, title: 'q' }], transcripts: { 2: { status: 'success', chat: { id: 2, title: 'q', model: 'claude-sonnet-5-5' }, messages } } });
+  r.E('chatPick').value = '2'; r.E('chatPick').dispatchEvent(new r.w.Event('change'));
+  await r.tick();
+  const rs = r.d.querySelectorAll('.trail .sources');
+  expect(rs).toHaveLength(1);
+  expect(rs[0].dataset.id).toBe('tu1');
+  expect(rs[0].querySelector('a').getAttribute('href')).toBe('https://www.mieb.uscourts.gov/contact');
+  expect(rs[0].textContent).toBe('Sources: Contact Us');
+  expect([...r.d.querySelectorAll('.trail .step')].map((s) => s.querySelector('button').textContent.split(' ')[0])).toEqual(['web_lookup', 'whoami']);
+  expect(r.d.querySelector('.msg.assistant .meta').textContent).toBe('2 tool calls · 2.6¢');   // 1.26 + 1.3: the results row's cost counts
+});

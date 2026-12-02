@@ -163,6 +163,10 @@ function modelMenu() {
   const notes = settingModelNotes();
   return settingModels().map((id) => { const base = MODEL_LABELS[id] || { label: id, hint: '' }; return { id, label: base.label, hint: notes[id] || base.hint, default: id === def }; });
 }
+/** S9: the firm's casey_web_lookup switch — on unless the row is '0' (Casey flag polarity; seeded '0' at S9 so it starts dark). */
+function settingWebLookup() {
+  return require('../../lib/firmConfig').cfg('casey_web_lookup') !== '0'; // lazy require (convention)
+}
 function settingEffort() {
   const v = require('../../lib/firmConfig').cfg('casey_v2_effort'); // lazy require (convention)
   return EFFORTS.includes(v) ? v : DEFAULT_EFFORT;
@@ -258,7 +262,8 @@ async function runTurn(db, {
   if (model != null && chatId != null) throw spend.httpError(400, 'model applies to a new chat only; an open chat keeps the model it was created on');
   if (model != null && !settingModels().includes(model)) throw spend.httpError(400, 'That model is not on the menu');
 
-  const defs = tools.definitions();
+  // S9: web_lookup is offered only while the firm has it on — the tool list is part of the signature, so a flip drops open chats' stored thinking once (by design).
+  const defs = tools.definitions().filter((d) => d.name !== 'web_lookup' || settingWebLookup());
   // S4a: the firm's notes (services/casey/notes.js), read once per turn: the
   // global note is part of the system text and of the signature (an edit is a
   // prompt change), the family notes ride with lookup_routes hits (ctx.notes).
@@ -428,7 +433,8 @@ async function runTurn(db, {
             ? { ok: false, tool: b.name, error: { code: 'BAD_INPUT', message: 'the tool call\'s input did not arrive whole' }, ms: 0 }
             : (b.name === 'api_write' && b !== firstWrite) ? ONE_CARD_RESULT(firstWrite.id)
             : await tools.runTool(b.name, { ...toolCtx, card: { chatId: chat.id, toolUseId: b.id } }, b.input);
-          const summary = { id: b.id, name: b.name, ok: env.ok, code: env.ok ? null : (env.error && env.error.code) || null, bytes: env.bytes ?? null, ms: env.ms, truncated: !!env.truncated };
+          const summary = { id: b.id, name: b.name, ok: env.ok, code: env.ok ? null : (env.error && env.error.code) || null, bytes: env.bytes ?? null, ms: env.ms, truncated: !!env.truncated,
+            ...(b.name === 'web_lookup' && env.ok && env.data && Array.isArray(env.data.sources) ? { sources: env.data.sources.map((s) => ({ title: s.title, url: s.url })) } : {}) };   // S9: the pages a web lookup read, shown under the step
           send({ type: 'tool_result', ...summary });          // as each finishes
           return { block: toolResultBlock(b.id, env), summary, env };
         }));
@@ -443,6 +449,9 @@ async function runTurn(db, {
           budgetSpent = true; limited = true;   // whatever the model answers next, it answered under the budget note
           if (!newCardId) { content.push({ type: 'text', text: BUDGET_NOTE(calls, elapsedS()) }); umeta.budget_note = true; }   // a card ends the turn anyway; the outcome message is the next prompt
         }
+        // S9: a web lookup is a model call of its own (consumer_ref …:web) — its cost joins the turn's figure and the results row's meta, so the pane and the review add it up.
+        const webCost = results.reduce((s, x) => s + (x.summary.name === 'web_lookup' && x.env.ok && x.env.data ? Number(x.env.data.cost_cents) || 0 : 0), 0);
+        if (webCost) { cost += webCost; umeta.cost_cents = Math.round(webCost * 10000) / 10000; }
         const row = await store('user', content, umeta);
         messages.push({ role: 'user', content });
         if (newCardId) {

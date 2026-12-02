@@ -175,7 +175,7 @@ async function listForReview(db, { user = null, q = '', flagged = false, before 
   const [rows] = await db.query(
     `SELECT c.id, c.user_id, u.user_name, c.title, c.model, c.effort, c.prompt_version, c.created_at, c.updated_at,
             (SELECT COUNT(*) FROM casey_messages m WHERE m.chat_id = c.id) AS message_count,
-            (SELECT COALESCE(SUM(a.cost_cents), 0) FROM ai_calls a WHERE a.consumer_ref = CONCAT('assistant_v2:u', c.user_id, ':c', c.id)) AS cost_cents,
+            (SELECT COALESCE(SUM(a.cost_cents), 0) FROM ai_calls a WHERE a.consumer_ref IN (CONCAT('assistant_v2:u', c.user_id, ':c', c.id), CONCAT('assistant_v2:u', c.user_id, ':c', c.id, ':web'))) AS cost_cents,
             ${flagsSub} AS flags
        FROM casey_chats c LEFT JOIN users u ON u.user = c.user_id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}

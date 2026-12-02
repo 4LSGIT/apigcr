@@ -83,7 +83,7 @@
 // Absent → byte-identical to before.
 //
 // converse() (Casey v2, ref/CASEY_V2_DESIGN.md §4.6): the second primitive,
-// beside call() — a MESSAGE ARRAY with TOOLS, always streamed, one ai_calls
+// beside call() — a MESSAGE ARRAY with TOOLS, streamed unless `stream:false` (S9), one ai_calls
 // row per request, the assistant blocks returned verbatim for storage and
 // replay. Its contract is in its JSDoc below; call() is unchanged by it.
 //
@@ -155,6 +155,7 @@ const DEFAULT_PRICING_MODEL = 'claude-sonnet-4-6';
 const CACHE_READ_MULTIPLIER  = 0.1;
 const CACHE_WRITE_MULTIPLIER = 1.25;
 const CACHE_CONTROL = { type: 'ephemeral' };
+const WEB_SEARCH_CENTS = 1;   // S9: Anthropic's web_search server tool, $10 per 1,000 searches (usage.server_tool_use.web_search_requests), on top of the tokens
 
 // Storage caps. request_excerpt is a TEXT column (~64KB) but we keep it short;
 // response is MEDIUMTEXT (~16MB) but we cap defensively.
@@ -992,7 +993,8 @@ function withLastBlockCached(messages) {
  *
  * The body, in this key order: model, max_tokens, system (one text block with
  * cache_control — or the caller's own block array, passed as is), tools (the
- * caller's definitions; cache_control added to a COPY of the last one), messages
+ * caller's definitions; cache_control added to a COPY of the last CUSTOM one — a
+ * `type`d server tool is passed as given, S9), messages
  * (as given, except that the LAST block of the LAST message is sent as a COPY
  * carrying cache_control — the multi-turn breakpoint, so each round of a tool
  * loop re-reads the history from the cache instead of re-sending it; three
@@ -1019,6 +1021,9 @@ function withLastBlockCached(messages) {
  * @param {Function} [opts.onEvent]   readMessageStream's block events, as they arrive
  * @param {boolean} [opts.logContent=true] false → the ai_calls row keeps no text
  *                                    (lengths only), as the comms and Ask Casey rows do
+ * @param {boolean} [opts.stream=true] false (S9) → no `stream` key, the whole JSON
+ *   envelope read with resp.json(): server-tool blocks and citations come back
+ *   verbatim, which the SSE parser (text / thinking / tool_use) does not carry
  * @param {string} [opts.thinkingDisplay] 'summarized' | 'omitted' → thinking.display
  *                                    (absent → the API default, omitted: thinking
  *                                    blocks stream with an empty text). A per-ROUTE
@@ -1049,6 +1054,7 @@ async function converse(db, {
   onEvent,
   logContent = true,
   thinkingDisplay,
+  stream = true,   // S9: false = one JSON answer (no SSE) — the whole envelope, server-tool blocks and citations included, which the stream parser does not carry
 } = {}) {
   const omit = (v) => `[omitted: ${String(v == null ? '' : (typeof v === 'string' ? v : JSON.stringify(v))).length} chars]`;
   const logText = (v) => (logContent ? v : omit(v));
@@ -1063,6 +1069,7 @@ async function converse(db, {
   else if (!Number.isInteger(max_tokens) || max_tokens < 1) bad = 'max_tokens must be a positive integer';
   else if (system != null && typeof system !== 'string' && !Array.isArray(system)) bad = 'system must be a string or a block array';
   else if (thinkingDisplay != null && !THINKING_DISPLAYS.has(thinkingDisplay)) bad = `thinkingDisplay must be one of ${[...THINKING_DISPLAYS].join(', ')}`;
+  else if (typeof stream !== 'boolean') bad = 'stream must be a boolean';
   if (bad) {
     const callId = await logCall(db, { ...base, status: 'error', error: `bad_request: ${bad}` });
     return { ok: false, error: 'bad_request', detail: bad, callId };
@@ -1078,12 +1085,16 @@ async function converse(db, {
   if (typeof system === 'string' && system) body.system = [{ type: 'text', text: system, cache_control: { ...CACHE_CONTROL } }];
   else if (Array.isArray(system) && system.length) body.system = system;
   if (tools.length) {
-    body.tools = tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: { ...CACHE_CONTROL } } : t));
+    // cache_control on a COPY of the last CUSTOM tool (one with an input_schema). A server tool (S9: web_search, a `type`d
+    // definition with no schema) is passed as given — it is not ours to mark, and a list of server tools alone carries no breakpoint.
+    let lastCustom = -1;
+    for (let i = tools.length - 1; i >= 0; i--) if (tools[i] && tools[i].input_schema) { lastCustom = i; break; }
+    body.tools = tools.map((t, i) => (i === lastCustom ? { ...t, cache_control: { ...CACHE_CONTROL } } : t));
   }
   body.messages = withLastBlockCached(messages);
   body.thinking = thinkingDisplay ? { type: 'adaptive', display: thinkingDisplay } : { type: 'adaptive' };
   body.output_config = { effort };
-  body.stream = true;
+  if (stream) body.stream = true;   // the last key; absent on a non-streaming call
 
   // The logged request excerpt: the LAST user message's text blocks (a
   // tool_result message is summarised by count) — never the system prompt,
@@ -1113,11 +1124,11 @@ async function converse(db, {
     const resp = await fetch(ANTHROPIC_URL, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
     let envelope = null;
     let streamFailure = null;
-    if (resp.ok && resp.body && typeof resp.body.getReader === 'function') {
+    if (stream && resp.ok && resp.body && typeof resp.body.getReader === 'function') {
       const read = await readMessageStream(resp, () => {}, onEvent);
       if (read.failure) streamFailure = read; else envelope = read.envelope;
     } else {
-      envelope = await resp.json().catch(() => null);
+      envelope = await resp.json().catch(() => null);   // a non-2xx, or a non-streaming call (S9): the whole JSON envelope
     }
     const latency = Date.now() - startedAt;
 
@@ -1140,21 +1151,26 @@ async function converse(db, {
     const inTok = u.input_tokens ?? null;
     const outTok = u.output_tokens ?? null;
     const cacheUsage = { cache_read_input_tokens: Number(u.cache_read_input_tokens) || 0, cache_creation_input_tokens: Number(u.cache_creation_input_tokens) || 0 };
-    const cost = (inTok != null || outTok != null) ? computeCostCents(inTok, outTok, model, cacheUsage) : null;
+    // S9: a server-tool call bills its searches on top of the tokens — a lookup with no usable token count still costs its searches.
+    const searches = u.server_tool_use && typeof u.server_tool_use === 'object' ? (Number(u.server_tool_use.web_search_requests) || 0) : 0;
+    const tokenCost = (inTok != null || outTok != null) ? computeCostCents(inTok, outTok, model, cacheUsage) : null;
+    const cost = tokenCost == null ? (searches ? searches * WEB_SEARCH_CENTS : null) : tokenCost + searches * WEB_SEARCH_CENTS;
     const loggedInTok = (Number(inTok) || 0) + cacheUsage.cache_read_input_tokens + cacheUsage.cache_creation_input_tokens;
     const cacheLine = `[prompt_cache: read=${cacheUsage.cache_read_input_tokens} write=${cacheUsage.cache_creation_input_tokens} uncached=${inTok ?? 0}]`;
     const text = envelope.content.filter((b) => b && b.type === 'text').map((b) => b.text).join('');
     const toolLines = envelope.content.filter((b) => b && b.type === 'tool_use').map((b) => `[tool_use ${b.name} ${b.id}]`);
+    // S9: the query a server tool ran is part of the record (ai_calls is a sensitive table) — what left the firm, for review.
+    const serverLines = envelope.content.filter((b) => b && b.type === 'server_tool_use').map((b) => `[server_tool_use ${b.name} ${JSON.stringify(b.input && b.input.query != null ? b.input.query : b.input)}]`);
     console.log(`[aiService] ${promptKey || 'converse'} ${model} ${cacheLine} out=${outTok ?? 0} stop=${envelope.stop_reason}`
-      + ` tools=${toolLines.length} cost=${cost == null ? 'null' : cost.toFixed(4)}c latency=${latency}ms`);
+      + ` tools=${toolLines.length}${searches ? ` searches=${searches}` : ''} cost=${cost == null ? 'null' : cost.toFixed(4)}c latency=${latency}ms`);
     const callId = await logCall(db, {
       ...base, status: 'ok', input_tokens: loggedInTok, output_tokens: outTok, cost_cents: cost, latency_ms: latency,
       request_excerpt: `${cacheLine}\n${logText(excerpt)}`,
-      response: logText([text, ...toolLines].filter(Boolean).join('\n')),
+      response: logText([text, ...toolLines, ...serverLines].filter(Boolean).join('\n')),
     });
     return {
       ok: true, content: envelope.content, stop_reason: envelope.stop_reason ?? null,
-      usage: { input_tokens: inTok, output_tokens: outTok, ...cacheUsage },
+      usage: { input_tokens: inTok, output_tokens: outTok, ...cacheUsage, ...(searches ? { server_tool_use: { web_search_requests: searches } } : {}) },
       cost_cents: cost, callId, latency_ms: latency, partial: envelope.partial || [],
     };
   } catch (err) {
@@ -1168,4 +1184,4 @@ async function converse(db, {
   }
 }
 
-module.exports = { call, converse, computeCostCents, systemField, MODEL_PRICING };
+module.exports = { call, converse, computeCostCents, systemField, MODEL_PRICING, WEB_SEARCH_CENTS };

@@ -69,6 +69,8 @@
   .trail .step.ok .st { color: var(--ok); } .trail .step.err .st { color: var(--danger); } .trail .step.run .st { color: var(--text-muted); }
   .trail .note { font-style: italic; }
   .trail .step .ms { flex: 0 0 auto; }
+  .trail .sources { margin: 0 0 4px 20px; font-size: 11px; line-height: 1.5; word-break: break-word; }   /* S9: the pages a web lookup read */
+  .trail .sources a { color: var(--link, inherit); }
   .trail pre { margin: 2px 0 6px 20px; font-size: 11px; max-height: 240px; overflow: auto; background: var(--hover); border-radius: 6px; padding: 6px; white-space: pre-wrap; word-break: break-all; }
   .trail .think { font-style: italic; }
   .meta { font-size: 11px; color: var(--text-muted); margin-top: 6px; }
@@ -246,7 +248,7 @@ function isContextBlock(text) { return typeof text === 'string' && text.startsWi
 // hides the step, nothing else does.
 const HIDDEN_TOOLS = ['message_it'];
 function shownStep(name) { return !!REVIEW || !HIDDEN_TOOLS.includes(name); }
-function trailStep(trail, { id, name, input, ok, code, ms, status }) {
+function trailStep(trail, { id, name, input, ok, code, ms, status, sources }) {
   let step = Array.from(trail.querySelectorAll('.step')).find((s) => s.dataset.id === String(id)) || null;
   if (!step) {
     step = document.createElement('div'); step.className = 'step run'; step.dataset.id = id;
@@ -260,6 +262,18 @@ function trailStep(trail, { id, name, input, ok, code, ms, status }) {
     step.className = `step ${ok ? 'ok' : 'err'}`;
     step.querySelector('.st').innerHTML = ok ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-solid fa-xmark"></i>';
     step.querySelector('.ms').textContent = (ok ? '' : (code || 'failed') + ' · ') + fmtMs(ms);
+    // S9: a web_lookup result names the pages it read — shown once, under the step, as links the user can open (http(s) only, text escaped).
+    if (Array.isArray(sources) && sources.length && ![...trail.querySelectorAll('.sources')].some((s) => s.dataset.id === String(id))) {
+      const div = document.createElement('div'); div.className = 'sources'; div.dataset.id = String(id);
+      const links = sources.slice(0, 12).map((s) => {
+        const url = s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url) ? s.url : null;
+        const text = esc(String((s && s.title) || url || '').slice(0, 200));
+        return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+      }).filter(Boolean);
+      div.innerHTML = `Sources: ${links.join(' · ')}`;
+      const pre = step.nextElementSibling && step.nextElementSibling.tagName === 'PRE' ? step.nextElementSibling : step;
+      pre.insertAdjacentElement('afterend', div);
+    }
   }
   scrollDown();
 }
@@ -547,6 +561,7 @@ function renderTranscript(messages) {
       const firstText = blocks.findIndex((b) => b.type === 'text');
       const ctxIdx = firstText >= 0 && isContextBlock(blocks[firstText].text) ? firstText : -1;
       const isTurn = ctxIdx >= 0 || !blocks.some((b) => b.type === 'tool_result');
+      if (!isTurn && m.meta && m.meta.cost_cents) turnCost += Number(m.meta.cost_cents) || 0;   // S9: a results row carries a web lookup's own cost
       let outcomeShown = false;
       blocks.forEach((b, i) => {
         if (b.type === 'tool_result') {
@@ -554,7 +569,7 @@ function renderTranscript(messages) {
           const name = p ? p.name : (env && env.tool) || '?';
           if (!shownStep(name)) return;   // S7: a hidden tool's result draws no step either
           const t = stepTrail.get(b.tool_use_id) || trail || (trail = newTrail());
-          trailStep(t, { id: b.tool_use_id, name, input: p ? p.input : {}, ok: env ? !!env.ok : !b.is_error, code: env && env.error && env.error.code, ms: env && env.ms, status: 'done' });
+          trailStep(t, { id: b.tool_use_id, name, input: p ? p.input : {}, ok: env ? !!env.ok : !b.is_error, code: env && env.error && env.error.code, ms: env && env.ms, status: 'done', sources: env && env.ok && env.data && Array.isArray(env.data.sources) ? env.data.sources : undefined });   // S9: the stored envelope carries the web lookup's sources
           if (REVIEW) trailResult(t, b.tool_use_id, b.content);   // the review shows what the model got back
         } else if (i === ctxIdx) {
           if (REVIEW) { const t = trail || (trail = newTrail()); trailDetails(t, 'context block (written by the app)', b.text); }   // never shown to the user; shown to the reviewer
@@ -688,7 +703,7 @@ async function streamTurn(body, { resume = false, cardEl = null } = {}) {
     const onLine = (ev) => {
       if (ev.type === 'chat') { lastPromptVersion = ev.prompt_version || null; chatModel = ev.model || null; if (!chatId) { chatId = ev.id; E('delChat').hidden = false; E('title').textContent = ev.title; } setChip(ev.model); showModelControl(); turnClaimed = true; if (!resume) closedHere.push(...closeOpenCards()); if (stopPending) { stopPending = false; stopTurn(); } }   // the server resolved any open card before this line (a proposed one is declined implicitly): paint it now, not before the turn was accepted
       else if (ev.type === 'tool_call') { if (shownStep(ev.name)) trailStep(trail, { id: ev.id, name: ev.name, input: ev.input, status: 'run' }); }   // S7: message_it draws nothing here
-      else if (ev.type === 'tool_result') { if (shownStep(ev.name)) trailStep(trail, { id: ev.id, name: ev.name, input: undefined, ok: ev.ok, code: ev.code, ms: ev.ms, status: 'done' }); }
+      else if (ev.type === 'tool_result') { if (shownStep(ev.name)) trailStep(trail, { id: ev.id, name: ev.name, input: undefined, ok: ev.ok, code: ev.code, ms: ev.ms, status: 'done', sources: ev.sources }); }   // S9: a web_lookup carries its sources
       else if (ev.type === 'thinking') { if (ev.text) trailThink(trail, ev.text); }
       else if (ev.type === 'delta') { if (!answer) answer = addAssistant('', { streaming: true }); answerText += ev.text; answer.textContent = answerText; scrollDown(); }
       else if (ev.type === 'reset') { answerText = ''; if (answer) answer.textContent = ''; }

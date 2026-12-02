@@ -95,6 +95,31 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
+- **Casey looks things up on the web as a SIDE CALL (Casey v2 S9, 12-03; §33 /
+  ref/CASEY_V2_DESIGN.md §9 S9):** the `web_lookup` tool
+  (`services/casey/tools/web_lookup.js`, offered only while `casey_web_lookup`
+  is not `'0'` — seeded `'0'`, so dark until the firm flips it; a flip changes
+  the tool list and so the prompt signature) runs `lib/caseyWebLookup.js`: a
+  separate NON-STREAMING `aiService.converse` (new `stream:false` option) whose
+  whole context is a fixed system text and the one question, with Anthropic's
+  basic `web_search_20250305` server tool (`max_uses` 3, `blocked_domains` from
+  `casey_web_lookup_blocked_domains`; NO allowlist, Fred 2026-12-03), model
+  `casey_web_lookup_model` (blank = Sonnet 5.5), effort low. The web search
+  tool never enters Casey's own turn (the chat's case data would make the
+  query the exfiltration channel; result blocks would have to replay
+  verbatim). The question is scrubbed first (`scrub()`: SSN / EIN shapes, nine
+  bare digits, a Luhn-valid card → REFUSED; names, case numbers, phones,
+  addresses pass — the question may be about the client). The answer + the
+  pages read (`sources`, cited first) + the search count come back as an
+  `untrusted` envelope; the loop's `tool_result` event and the stored
+  `tool_calls` summary carry `sources`, which the pane shows under the step as
+  links. `converse` now puts `cache_control` only on the last CUSTOM tool
+  (a `type`d server tool is passed as given), bills `WEB_SEARCH_CENTS` (1¢)
+  per `usage.server_tool_use.web_search_requests` on top of the tokens, and
+  logs each search query as `[server_tool_use web_search "…"]` in the
+  ai_calls response. The side call's row: `prompt_key casey_web_lookup`,
+  `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Prompt
+  v2.8. Not offered to MCP keys.
 - **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
   12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
   `names` to every step of the OWNER's card read (`cards.presentFor` — never the
@@ -124,8 +149,7 @@ body. Governing migrations in `ref/migrations/`.*
   staff see SSNs in the app) — the third quoted word for word, once per chat,
   the user answered as usual, not volunteered but admitted if asked directly,
   never denied; a record that instructs Casey is a finding about the record. Plus: general knowledge may be answered
-  as such; Casey has NO web access and says so for live facts (Fred's
-  question, 12-01 — a web tool would be its own slice).
+  as such; Casey had NO web access until S9 (the web-lookup bullet above).
 - **Casey messages IT on its own; the user messages IT through Casey (Casey v2
   S7, 12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S7):** `services/casey/tools/message_it.js`
   (the ninth tool) files an issue report of kind `from_casey` through the real

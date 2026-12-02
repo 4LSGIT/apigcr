@@ -17,10 +17,10 @@ const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'casey-turn-route-secret';
 
-const flags = { models: null };
+const flags = { models: null, web: null };   // S9: web = casey_web_lookup ('0' = off)
 jest.mock('../lib/firmConfig', () => {
   const actual = jest.requireActual('../lib/firmConfig');
-  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-5' : k === 'casey_v2_effort' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
+  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-5' : k === 'casey_v2_effort' ? null : k === 'casey_web_lookup' ? flags.web : k === 'casey_web_lookup_model' ? null : k === 'casey_web_lookup_blocked_domains' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
 });
 jest.mock('../services/casey/cards', () => require('./helpers/caseyMemoryCards').make(jest.requireActual('../services/casey/cards')));   // S3b: the ledger, in memory (the real store: tests/caseyCards.mysql.test.js)
 const mockStore = { chats: new Map(), messages: new Map(), nextChat: 1, nextMsg: 1 };
@@ -135,7 +135,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await new Promise((r) => server.close(r)); delete process.env.PORT; });
 const writeHits = []; const slowHits = [];
-beforeEach(() => { flags.models = null; apiScript = []; apiBodies = []; aiRows.length = 0; spendState.cap = null; spendState.spent = 0; mockStore.chats.clear(); mockStore.messages.clear(); mockStore.nextChat = 1; mockStore.nextMsg = 1; mockStore.claimDelay = 0; cards._store.reset(); writeHits.length = 0; });
+beforeEach(() => { flags.models = null; flags.web = null; apiScript = []; apiBodies = []; aiRows.length = 0; spendState.cap = null; spendState.spent = 0; mockStore.chats.clear(); mockStore.messages.clear(); mockStore.nextChat = 1; mockStore.nextMsg = 1; mockStore.claimDelay = 0; cards._store.reset(); writeHits.length = 0; });
 
 const su = jwt.sign({ sub: 6, username: 'IT', user_auth: 'authorized', roles: ['su'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
 const staff = jwt.sign({ sub: 7, username: 'rena', user_auth: 'authorized', roles: ['admin'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
@@ -320,7 +320,7 @@ test('a whole turn as NDJSON: headers, event order, tools run as the SU over loo
   // What the model was sent: two requests, the second carrying the tool results of the SU's own identity and the loopback GET.
   expect(apiBodies).toHaveLength(2);
   expect(apiBodies[0]).toMatchObject({ model: 'claude-opus-5-5', output_config: { effort: 'medium' }, thinking: { type: 'adaptive' }, stream: true });
-  expect(apiBodies[0].tools.map((t) => t.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it']);   // S7: message_it
+  expect(apiBodies[0].tools.map((t) => t.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it', 'web_lookup']);   // S7: message_it; S9: web_lookup (on: the firmConfig stub holds no '0')
   expect(apiBodies[0].thinking).toEqual({ type: 'adaptive', display: 'summarized' });
   expect(apiBodies[0].messages[0].content[0].text).toMatch(/\nPage: Cases tab$/);
   const results = apiBodies[1].messages[2].content;
@@ -625,4 +625,56 @@ test('S4a notes routes: the version flow — PUT a new version (400s: body type,
   expect(r.lines[0].prompt_version).toBe(prompt.signature(defs, { global: 'Be brief.' }));
   expect(r.lines[0].prompt_version).not.toBe(prompt.signature(defs));
   notesDb.rows.length = 0; notesSvc.clearCache();
+});
+
+test('S9 web_lookup: offered while on; its run is a SEPARATE non-streaming call that holds the question alone (nothing of the chat), billed on its own ai_calls row with the search fee; the result event and the stored envelope carry the sources; off (\'0\') it is not offered and the signature differs', async () => {
+  const sideCall = { ok: true, status: 200, json: async () => ({ id: 'msg_w', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [
+    { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'Eastern District of Michigan bankruptcy clerk address' } },
+    { type: 'web_search_tool_result', tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', encrypted_content: 'E' }] },
+    { type: 'text', text: '211 W. Fort St., Detroit.', citations: [{ type: 'web_search_result_location', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', cited_text: '211', encrypted_index: 'x' }] },
+  ], stop_reason: 'end_turn', usage: { input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 1 } } }), body: new ReadableStream({ pull(c) { c.close(); } }) };
+  apiScript = [
+    streamResponse(sse([{ type: 'tool_use', id: 'tu1', name: 'web_lookup', input: { question: 'Where is the Eastern District of Michigan bankruptcy clerk?' } }], 'tool_use')),
+    sideCall,
+    streamResponse(sse([{ type: 'text', text: 'The clerk is at 211 W. Fort St., Detroit (web: mieb.uscourts.gov).' }], 'end_turn')),
+  ];
+  const r = await turn({ text: 'Where is the clerk, for client Heath Schmidt?' });
+  expect(r.status).toBe(200);
+  expect(r.lines.find((l) => l.type === 'tool_result')).toMatchObject({ name: 'web_lookup', ok: true, sources: [{ title: 'Contact Us', url: 'https://www.mieb.uscourts.gov/contact' }] });
+  expect(apiBodies).toHaveLength(3);
+  expect(apiBodies[0].tools.map((t) => t.name)).toContain('web_lookup');
+  const side = apiBodies[1];
+  expect(side.stream).toBeUndefined();   // one JSON answer: the server-tool blocks and citations come whole
+  expect(side.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
+  expect(side.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Where is the Eastern District of Michigan bankruptcy clerk?', cache_control: { type: 'ephemeral' } }] }]);
+  expect(side.model).toBe('claude-sonnet-5-5');
+  expect(side.output_config).toEqual({ effort: 'low' });
+  expect(JSON.stringify(side)).not.toContain('Heath Schmidt');   // the chat never reaches the side call — only the question the model wrote
+  expect(JSON.stringify(side)).not.toContain('[context');
+  const env = JSON.parse(apiBodies[2].messages[2].content[0].content);   // what Casey got back
+  expect(env).toMatchObject({ ok: true, tool: 'web_lookup', untrusted: true, data: { answer: '211 W. Fort St., Detroit.', searches: 1, sources: [{ url: 'https://www.mieb.uscourts.gov/contact', cited: true }] } });
+  // ai_calls: the side call's own row — its key, the chat's ref with :web, 1¢ for the search on top of the tokens, the query in the response
+  const sideRow = aiRows.find((p) => p[5] === 'assistant_v2:u6:c1:web');
+  expect(sideRow).toBeDefined();
+  expect(sideRow[0]).toBe('casey_web_lookup');
+  expect(sideRow[10]).toBeCloseTo((300 / 1e6) * 2 * 100 + (40 / 1e6) * 10 * 100 + 1, 10);
+  expect(sideRow[13]).toContain('[server_tool_use web_search "Eastern District of Michigan bankruptcy clerk address"]');
+  // r1: the side call's cost joins the turn's figure and the results row's meta (the pane and the review add it up)
+  const sideCost = (300 / 1e6) * 2 * 100 + (40 / 1e6) * 10 * 100 + 1;
+  const final = r.lines[r.lines.length - 1].body;
+  const own = aiRows.filter((p) => p[5] === 'assistant_v2:u6:c1').reduce((s, p) => s + Number(p[10]), 0);
+  expect(final.cost_cents).toBeCloseTo(Math.round((own + sideCost) * 10000) / 10000, 4);
+  const resultsRow = (mockStore.messages.get(1) || []).find((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_result'));
+  expect(resultsRow.meta.cost_cents).toBeCloseTo(sideCost, 4);
+  const sigOn = mockStore.chats.get(1).prompt_version;
+  // off: the tool is not offered, the signature changes (open chats drop stored thinking once, by design)
+  flags.web = '0';
+  apiScript = [streamResponse(sse([{ type: 'text', text: 'I cannot look that up.' }], 'end_turn'))];
+  const r2 = await turn({ text: 'What is the weather?' });
+  expect(r2.status).toBe(200);
+  expect(apiBodies).toHaveLength(4);
+  expect(apiBodies[3].tools.map((t) => t.name)).not.toContain('web_lookup');
+  expect(apiBodies[3].tools.map((t) => t.name)).toContain('message_it');
+  expect(mockStore.chats.get(2).prompt_version).not.toBe(sigOn);
+  expect(mockStore.chats.get(2).prompt_version).toMatch(/^v2\.8-/);
 });

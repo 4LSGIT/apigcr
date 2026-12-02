@@ -345,3 +345,63 @@ describe('computeCostCents: per-model cache-read rates', () => {
     expect(aiService.MODEL_PRICING['claude-fable-5-1']).toEqual({ in: 10, out: 50, cacheRead: 0.025 });
   });
 });
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('S9: a non-streaming call with a server tool (lib/caseyWebLookup)', () => {
+  const WEB = { type: 'web_search_20250305', name: 'web_search', max_uses: 3 };
+  const ENV = { id: 'msg_w', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [
+    { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'clerk address' } },
+    { type: 'web_search_tool_result', tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', encrypted_content: 'E', page_age: null }] },
+    { type: 'text', text: '211 W. Fort.', citations: [{ type: 'web_search_result_location', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', cited_text: '211', encrypted_index: 'x' }] },
+  ], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 2 } } };
+  // A JSON answer that ALSO has a readable body: stream:false must read json(), never the stream.
+  const jsonResponse = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, body: new ReadableStream({ pull(c) { c.close(); } }) });
+
+  test('stream:false — no stream key; the JSON envelope read whole with server-tool blocks and citations verbatim; the custom tool keeps the breakpoint, the server tool is passed as given; two searches billed at WEB_SEARCH_CENTS each on top of the tokens; usage.server_tool_use; the query in the response log', async () => {
+    const db = makeDb();
+    stubFetch(jsonResponse(ENV));
+    const r = await aiService.converse(db, { ...OPTS, model: 'claude-sonnet-5-5', tools: [TOOLS[0], WEB], stream: false, consumerRef: 'assistant_v2:u6:c1:web', promptKey: 'casey_web_lookup', promptVersion: 'web-1' });
+    const body = calls[0].body;
+    expect(Object.keys(body)).toEqual(['model', 'max_tokens', 'system', 'tools', 'messages', 'thinking', 'output_config']);
+    expect(body.tools).toEqual([{ ...TOOLS[0], cache_control: { type: 'ephemeral' } }, WEB]);
+    expect(r.ok).toBe(true);
+    expect(r.content).toEqual(ENV.content);
+    expect(r.stop_reason).toBe('end_turn');
+    expect(r.partial).toEqual([]);
+    expect(r.usage).toEqual({ input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 2 } });
+    expect(aiService.WEB_SEARCH_CENTS).toBe(1);   // $10 per 1,000 searches
+    const expected = (300 / 1e6) * 2 * 100 + (40 / 1e6) * 10 * 100 + 2 * aiService.WEB_SEARCH_CENTS;
+    expect(r.cost_cents).toBeCloseTo(expected, 10);
+    const row = db.rows[0];
+    expect(row[COL.cost_cents]).toBeCloseTo(expected, 10);
+    expect(row[COL.prompt_key]).toBe('casey_web_lookup');
+    expect(row[COL.consumer_ref]).toBe('assistant_v2:u6:c1:web');
+    expect(row[COL.response]).toBe('211 W. Fort.\n[server_tool_use web_search "clerk address"]');
+  });
+  test('a server-tool list alone carries no breakpoint; usage without server_tool_use adds no key and no fee; a non-boolean stream is bad_request before any call; a non-2xx JSON on a non-streaming call is api_error with its status', async () => {
+    let db = makeDb();
+    stubFetch(jsonResponse({ ...ENV, usage: { input_tokens: 300, output_tokens: 40 } }));
+    let r = await aiService.converse(db, { ...OPTS, model: 'claude-sonnet-5-5', tools: [WEB], stream: false });
+    expect(calls[0].body.tools).toEqual([WEB]);
+    expect(r.usage).toEqual({ input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+    expect(r.cost_cents).toBeCloseTo((300 / 1e6) * 2 * 100 + (40 / 1e6) * 10 * 100, 10);
+    db = makeDb();
+    stubFetch(jsonResponse(ENV));
+    r = await aiService.converse(db, { ...OPTS, stream: 'no' });
+    expect(r).toMatchObject({ ok: false, error: 'bad_request', detail: 'stream must be a boolean' });
+    expect(global.fetch).not.toHaveBeenCalled();
+    db = makeDb();
+    stubFetch(jsonResponse({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }, 529));
+    r = await aiService.converse(db, { ...OPTS, tools: [WEB], stream: false });
+    expect(r).toMatchObject({ ok: false, error: 'api_error', status: 529, api: { type: 'overloaded_error', message: 'Overloaded' } });
+  });
+  test('the streamed path is unchanged by the option: stream defaults to true and the body says so', async () => {
+    const db = makeDb();
+    stubFetch(streamResponse(toolTurn()));
+    const r = await aiService.converse(db, OPTS);
+    expect(calls[0].body.stream).toBe(true);
+    expect(r.ok).toBe(true);
+    expect(r.usage.server_tool_use).toBeUndefined();
+  });
+});
