@@ -51,8 +51,11 @@ pattern — the util stays a repo file either way.
   button on a vehicles repeater that walks plate/VIN → vehicle → mileage → ZIP
   → condition → KBB → values and writes the row. NOT a hooks file either: the
   `issn` template's `code` loads it (loadHook) and calls
-  `ycVehicleValue.wire(form, container)`; the hand-built `forms/issn.html`
-  loads it with a script tag. **Keep.**
+  `ycVehicleValue.wire(form, container, opts)`; the hand-built
+  `forms/issn.html` loads it with a script tag. It is form-agnostic: `opts`
+  names the row fields, the form's ZIP/state fields, the default plate state
+  and the valuation site (see the file header) — keep form- or firm-specific
+  values in the calling form, never in this file. **Keep.**
 
 ## Removed 2026-08-03 (Slice 2.6 migration)
 

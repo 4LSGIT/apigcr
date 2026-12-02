@@ -1045,7 +1045,7 @@
         vehiclesContainer.querySelectorAll('.yc-repeater-item').forEach(applyVehicleOwnership);
 
         // Vehicle value wizard: per-row "Look up" button (shared hook file)
-        if (window.ycVehicleValue) window.ycVehicleValue.wire(form, vehiclesContainer);
+        if (window.ycVehicleValue) window.ycVehicleValue.wire(form, vehiclesContainer, { defaultState: 'MI' });
       }
 
       // ── Custom conditional: Dependents checkbox ──

@@ -1984,7 +1984,7 @@ function applyCaseType(c) {
       E("ISSNinfo").src = `https://jotform.com/edit/${c.case_ISSN_form}`;//back compatibility
     } else {
       // Templated form since 2026-12-01 (form template `issn`; definition
-      // record ref/migrations/2026-12-01_issn_template_v3.json). The hand-built
+      // record ref/migrations/2026-12-02_issn_template_v4.json). The hand-built
       // forms/issn.html it replaced writes the same form_key and is kept one
       // release as a fallback.
       E("ISSNinfo").src = `/forms/render.html?form_key=issn&case_id=${c.case_id}`;

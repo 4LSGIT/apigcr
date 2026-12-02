@@ -4,7 +4,7 @@
  * ISS form cutover (2026-12-01): case.html's ISSN tab renders form template
  * `issn` through /forms/render.html instead of the hand-built
  * public/forms/issn.html. The published definition is recorded at
- * ref/migrations/2026-12-01_issn_template_v3.json; this boots render.html for
+ * ref/migrations/2026-12-02_issn_template_v4.json; this boots render.html for
  * real in jsdom with that record (real yc-forms.js, _yc_hook_util.js and
  * vehicle_value.js through a ResourceLoader; apiSend stubbed).
  *
@@ -35,7 +35,7 @@ const SERVED = {
   '/forms/hooks/_yc_hook_util.js': read('public/forms/hooks/_yc_hook_util.js'),
   '/forms/hooks/vehicle_value.js': read('public/forms/hooks/vehicle_value.js'),
 };
-const DEF = JSON.parse(read('ref/migrations/2026-12-01_issn_template_v3.json'));
+const DEF = JSON.parse(read('ref/migrations/2026-12-02_issn_template_v4.json'));
 const svc = require(path.join(ROOT, 'services/formTemplateService.js'));
 
 class Loader extends ResourceLoader {
@@ -103,11 +103,14 @@ function fillCodebtor(w, { phone = '(313) 555-0100', email = 'jane@example.com' 
 const intakePosts = (calls) => calls.filter((c) => c.url === '/api/intake/contact');
 const lookups     = (calls) => calls.filter((c) => c.url.startsWith('/api/contact-lookup'));
 
-describe('ISSN template v3 record', () => {
+describe('ISSN template record', () => {
   test('validates, carries code, and the code holds a loader rather than the wizard', () => {
     expect(() => svc.validateDefinition(DEF)).not.toThrow();
     expect(DEF.code.length).toBeLessThan(16000);
     expect(DEF.code).toContain("loadHook('vehicle_value.js', 'ycVehicleValue')");
+    // The form, not the shared file, names its fields / site / default state.
+    expect(DEF.code).toContain('VV.wire(form, veh, VEHICLE_VALUE)');
+    expect(DEF.code).toMatch(/defaultState: 'MI'/);
     expect(DEF.code).not.toContain('vpic.nhtsa');
     expect(DEF.hooks == null).toBe(true);
   });

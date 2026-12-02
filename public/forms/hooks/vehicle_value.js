@@ -1,22 +1,34 @@
 /**
- * /forms/hooks/vehicle_value.js — Vehicle value (KBB) wizard for the ISS form's
- * vehicle rows. Shared hook file: forms/issn.html loads it with a plain
- * <script src> and calls window.ycVehicleValue.wire(form, container) after
- * init. A templated form's `code` can load it the same way (loadUtil pattern).
+ * /forms/hooks/vehicle_value.js — Vehicle value wizard for a vehicles repeater.
+ * Shared hook file, not tied to one form: the caller says which fields to use.
  *
- * Per row, a "Look up" button beside Value (KBB) opens a one-question-per-
- * screen popup: plate/VIN -> vehicle -> mileage -> ZIP -> condition -> KBB
- * (open + copy chips) -> values, then writes the row:
- *   vin_plate, vehicle_year, make_model, mileage, value_kbb, value_basis.
+ *   window.ycVehicleValue.wire(form, container, opts)
+ *
+ * Per row, a "Look up" button beside the value field opens a one-question-per-
+ * screen popup: plate/VIN -> vehicle -> mileage -> ZIP -> condition -> the
+ * valuation site (open + copy chips) -> values, then writes the row.
+ *
+ * opts (all optional; every group merges over the defaults below):
+ *   fields:  row input names — { id, year, makeModel, mileage, value, basis }.
+ *            A name with no input in the row is skipped.
+ *   context: form-level input names used only to prefill —
+ *            { zip, state } (the owner's ZIP and 2-letter state).
+ *   defaultState: 2-letter plate state used when neither the row's saved basis
+ *            nor context.state gives one. Default: none — the user picks.
+ *   site:    the valuation site the user reads the number from —
+ *            { name, url, linkText, conditionHint }. `name` labels the steps
+ *            and prefixes the basis line. Default: Kelley Blue Book.
+ *
+ * Callers: the `issn` template's `code` (loadHook, then wire with its
+ * VEHICLE_VALUE config) and the hand-built forms/issn.html (script tag).
  *
  * Free by design: VINs decode through NHTSA vPIC (Access-Control-Allow-Origin
- * *); plates are carried to KBB as typed (KBB's page has a plate toggle). No
- * value is fetched here — KBB has no free API; the user reads it off kbb.com.
+ * *); plates are carried to the site as typed. No value is fetched here — the
+ * user reads it off the site and types it in.
  *
  * The popup lives on document.body, OUTSIDE form.el, so its inputs are
  * invisible to collect()/isDirty(). Row writes fire bubbling input+change so
- * dirty marking and autosave see them. Rows need inputs named as above, each
- * inside a .yc-field; missing ones are skipped.
+ * dirty marking and autosave see them. Row inputs must each sit in a .yc-field.
  */
 (function (w) {
   'use strict';
@@ -25,7 +37,6 @@
   var VV = {
     STATES: 'AL AK AZ AR CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY'.split(' '),
     CONDS: ['Excellent', 'Very Good', 'Good', 'Fair'],
-    KBB: 'https://www.kbb.com/whats-my-car-worth/',
     VPIC: 'https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/',
     isVin: function (v) { return /^[A-HJ-NPR-Z0-9]{17}$/i.test(String(v || '')); },
     digits: function (v) { return String(v == null ? '' : v).replace(/\D/g, ''); },
@@ -56,6 +67,37 @@
       catch (e) { return null; }
     },
   };
+
+  var DEFAULTS = {
+    fields:  { id: 'vin_plate', year: 'vehicle_year', makeModel: 'make_model', mileage: 'mileage', value: 'value_kbb', basis: 'value_basis' },
+    context: { zip: 'client_zip', state: 'client_state' },
+    defaultState: '',
+    site: {
+      name: 'KBB',
+      url: 'https://www.kbb.com/whats-my-car-worth/',
+      linkText: 'Open KBB — What’s My Car Worth? ↗',
+      conditionHint: 'KBB says most cars are in Good condition.',
+    },
+  };
+  // Shallow-merge each option group over its defaults; unknown keys are ignored.
+  function vvOpts(o) {
+    o = o || {};
+    var out = { defaultState: String(o.defaultState || DEFAULTS.defaultState).toUpperCase() };
+    ['fields', 'context', 'site'].forEach(function (g) {
+      out[g] = {};
+      Object.keys(DEFAULTS[g]).forEach(function (k) {
+        var v = o[g] && o[g][k];
+        out[g][k] = (typeof v === 'string' && v) ? v : DEFAULTS[g][k];
+      });
+    });
+    // A custom site without its own link text / hint must not inherit KBB's.
+    if (o.site && o.site.name && o.site.name !== DEFAULTS.site.name) {
+      if (!o.site.linkText) out.site.linkText = 'Open ' + out.site.name + ' ↗';
+      if (!o.site.conditionHint) out.site.conditionHint = '';
+    }
+    if (VV.STATES.indexOf(out.defaultState) < 0) out.defaultState = '';
+    return out;
+  }
 
   // Tiny DOM builder. Text always goes through textContent — never innerHTML.
   function vvEl(tag, a, kids) {
@@ -107,37 +149,39 @@
     ].join('') }));
   }
 
-  function vvAddBtn(form, item) {
+  function vvAddBtn(form, item, opts) {
     if (item.querySelector('.vv-btn')) return;
-    var val = item.querySelector('[name="value_kbb"]');
+    var val = item.querySelector('[name="' + opts.fields.value + '"]');
     var wrap = val && val.closest('.yc-field');
     if (!wrap) return;
-    var b = vvEl('button', { type: 'button', class: 'vv-btn', title: 'Step-by-step KBB lookup', text: 'Look up' });
-    b.addEventListener('click', function () { vvOpen(form, item); });
+    var b = vvEl('button', { type: 'button', class: 'vv-btn', title: 'Step-by-step ' + opts.site.name + ' lookup', text: 'Look up' });
+    b.addEventListener('click', function () { vvOpen(form, item, opts); });
     wrap.insertBefore(b, wrap.querySelector('.yc-error'));
   }
 
-  function vvOpen(form, item) {
+  function vvOpen(form, item, opts) {
     if (document.querySelector('.vv-ov')) return;
+    if (!opts || !opts.fields || !opts.site || !opts.context) opts = vvOpts(opts);
+    var F = opts.fields, SITE = opts.site.name;
     vvCss();
-    var rowVal = function (n) { var e = item.querySelector('[name="' + n + '"]'); return e ? String(e.value || '').trim() : ''; };
-    var formVal = function (n) { var e = form.el.querySelector('[name="' + n + '"]'); return e ? String(e.value || '').trim() : ''; };
+    var rowVal = function (n) { var e = n && item.querySelector('[name="' + n + '"]'); return e ? String(e.value || '').trim() : ''; };
+    var formVal = function (n) { var e = n && form.el.querySelector('[name="' + n + '"]'); return e ? String(e.value || '').trim() : ''; };
 
     // ── state, prefilled from the row / client / last basis ──
-    var id = rowVal('vin_plate').toUpperCase().replace(/\s+/g, '');
-    var mm = rowVal('make_model'), yr = rowVal('vehicle_year');
+    var id = rowVal(F.id).toUpperCase().replace(/\s+/g, '');
+    var mm = rowVal(F.makeModel), yr = rowVal(F.year);
     var ym = /^((?:19|20)\d{2})\s+(.+)$/.exec(mm);       // legacy "2024 chevy malibu"
     if (ym) { if (!yr) yr = ym[1]; mm = ym[2]; }
-    var basis = rowVal('value_basis');
+    var basis = rowVal(F.basis);
     var bCond = /\b(Excellent|Very Good|Good|Fair)\b/.exec(basis);
     var bSt = /\bplate \S+ ([A-Z]{2})\b/.exec(basis);
-    var cs = formVal('client_state').toUpperCase();
+    var cs = formVal(opts.context.state).toUpperCase();
     var s = {
       mode: VV.isVin(id) ? 'vin' : 'plate', id: id,
-      st: bSt ? bSt[1] : (VV.STATES.indexOf(cs) >= 0 ? cs : 'MI'),
+      st: bSt ? bSt[1] : (VV.STATES.indexOf(cs) >= 0 ? cs : opts.defaultState),
       year: yr, mm: mm, trim: '',
-      miles: VV.digits(rowVal('mileage')),
-      zip: VV.digits(formVal('client_zip')).slice(0, 5),
+      miles: VV.digits(rowVal(F.mileage)),
+      zip: VV.digits(formVal(opts.context.zip)).slice(0, 5),
       cond: bCond ? bCond[1] : 'Good',
       pp: '', ti: '', use: VV.store('vvUse') === 'ti' ? 'ti' : 'pp',
       decoded: '', warn: '',
@@ -195,7 +239,7 @@
     function stepId() {
       var inp = vvEl('input', { class: 'vv-in', value: s.id, autocomplete: 'off' });
       var sel = vvEl('select', { class: 'vv-in vv-sm', title: 'Plate state' },
-        VV.STATES.map(function (c) { return vvEl('option', { value: c, text: c }); }));
+        [vvEl('option', { value: '', text: 'State' })].concat(VV.STATES.map(function (c) { return vvEl('option', { value: c, text: c }); })));
       sel.value = s.st;
       var seg = vvEl('div', { class: 'vv-seg' });
       var paint = function () {
@@ -211,9 +255,10 @@
       q('Plate or VIN?');
       bd.appendChild(seg);
       bd.appendChild(vvEl('div', { class: 'vv-line' }, [inp, sel]));
-      note('Leave blank to look it up on KBB by year / make / model.');
+      note('Leave blank to look it up on ' + SITE + ' by year / make / model.');
       return async function () {
         s.id = inp.value.toUpperCase().replace(/\s+/g, ''); s.st = sel.value; s.warn = '';
+        if (s.mode === 'plate' && s.id && !s.st) return err('Pick the plate’s state.');
         if (s.mode !== 'vin' || !s.id) return true;
         if (!VV.isVin(s.id)) return err('A VIN is 17 letters and digits (never I, O or Q).');
         if (s.decoded === s.id) return true;
@@ -249,7 +294,7 @@
       return function () {
         s.year = VV.digits(y.value).slice(0, 4); s.mm = m.value.trim(); s.trim = t.value.trim();
         if (s.year && !/^(19|20)\d{2}$/.test(s.year)) return err('That year looks wrong.');
-        if (!s.id && (!s.year || !s.mm)) return err('Without a plate or VIN, KBB needs the year and make / model.');
+        if (!s.id && (!s.year || !s.mm)) return err('Without a plate or VIN, ' + SITE + ' needs the year and make / model.');
         return true;
       };
     }
@@ -259,7 +304,7 @@
       q('Mileage?');
       bd.appendChild(x);
       note('A close estimate is fine.');
-      return function () { s.miles = VV.digits(x.value); return s.miles ? true : err('KBB needs the mileage.'); };
+      return function () { s.miles = VV.digits(x.value); return s.miles ? true : err(SITE + ' needs the mileage.'); };
     }
 
     function stepZip() {
@@ -278,15 +323,15 @@
           on: { click: function () { s.cond = c; go(); } } }));
       });
       bd.appendChild(seg);
-      note('KBB says most cars are in Good condition. Pick the same one on KBB.');
+      note((opts.site.conditionHint ? opts.site.conditionHint + ' ' : '') + 'Pick the same one on ' + SITE + '.');
       return null;
     }
 
     function stepKbb() {
-      q('Look it up on KBB');
-      bd.appendChild(vvEl('a', { class: 'vv-b1', href: VV.KBB, target: '_blank', rel: 'noopener noreferrer',
-        text: 'Open KBB — What’s My Car Worth? ↗' }));
-      note('Click a box to copy it, then paste it on KBB.');
+      q('Look it up on ' + SITE);
+      bd.appendChild(vvEl('a', { class: 'vv-b1', href: opts.site.url, target: '_blank', rel: 'noopener noreferrer',
+        text: opts.site.linkText }));
+      note('Click a box to copy it, then paste it on ' + SITE + '.');
       var chips = vvEl('div', { class: 'vv-chips' });
       [[s.mode === 'vin' ? 'VIN' : 'Plate', s.id],
        ['State', s.mode === 'plate' && s.id ? s.st : ''],
@@ -305,7 +350,7 @@
     }
 
     function stepValues() {
-      q('What does KBB show?');
+      q('What does ' + SITE + ' show?');
       var line = function (label, key) {
         var inp = vvEl('input', { class: 'vv-in', value: s[key] ? VV.num(s[key]) : '', inputmode: 'numeric', placeholder: '$' });
         var r = vvEl('input', { type: 'radio', name: 'vv_use_radio', value: key });
@@ -316,9 +361,9 @@
       };
       line('Private Party Value', 'pp');
       line('Trade-In Value', 'ti');
-      note('The selected one goes in Value (KBB). Both are kept in Value basis.');
+      note('The selected one goes in the value field. Both are kept in the value basis.');
       return function () {
-        if (!s.pp && !s.ti) return err('Enter at least one value from KBB.');
+        if (!s.pp && !s.ti) return err('Enter at least one value from ' + SITE + '.');
         if (!s[s.use]) s.use = s.pp ? 'pp' : 'ti';
         return true;
       };
@@ -328,27 +373,29 @@
     function save() {
       var lbl = { pp: 'private party', ti: 'trade-in' };
       var other = s.use === 'pp' ? 'ti' : 'pp';
-      var basis = 'KBB ' + lbl[s.use] + ' ' + VV.money(s[s.use])
+      var basis = SITE + ' ' + lbl[s.use] + ' ' + VV.money(s[s.use])
         + (s[other] ? ' (' + lbl[other] + ' ' + VV.money(s[other]) + ')' : '')
         + ' · ' + s.cond + ' · ' + VV.num(s.miles) + ' mi · ZIP ' + s.zip
         + (s.id ? ' · ' + (s.mode === 'vin' ? 'VIN ' + s.id : 'plate ' + s.id + ' ' + s.st) : '')
         + ' · ' + VV.today();
       var put = function (name, v) {
-        var e = item.querySelector('[name="' + name + '"]');
+        var e = name && item.querySelector('[name="' + name + '"]');
         if (!e || e.value === v) return;
         e.value = v;
         e.dispatchEvent(new Event('input', { bubbles: true }));
         e.dispatchEvent(new Event('change', { bubbles: true }));
       };
-      put('vin_plate', s.id);
-      put('vehicle_year', s.year);
+      put(F.id, s.id);
+      put(F.year, s.year);
       if (s.mm) {
         var hasTrim = s.trim && s.mm.toLowerCase().indexOf(s.trim.toLowerCase()) !== -1;
-        put('make_model', s.mm + (s.trim && !hasTrim ? ' ' + s.trim : ''));
+        // No year field in this row → the year stays in front of the make / model.
+        var yearEl = F.year && item.querySelector('[name="' + F.year + '"]');
+        put(F.makeModel, (s.year && !yearEl ? s.year + ' ' : '') + s.mm + (s.trim && !hasTrim ? ' ' + s.trim : ''));
       }
-      put('mileage', s.miles);
-      put('value_kbb', s[s.use]);
-      put('value_basis', basis);
+      put(F.mileage, s.miles);
+      put(F.value, s[s.use]);
+      put(F.basis, basis);
       if (s.picked) VV.store('vvUse', s.use);   // remember explicit picks only
       if (form._toast) form._toast('success', 'Vehicle value filled in — Save the form to keep it');
     }
@@ -356,17 +403,19 @@
 
   /**
    * Add a "Look up" button to every vehicle row in `container`, now and as rows
-   * are added (Add button, populate() on refresh, draft restore). Idempotent.
+   * are added (Add button, populate() on refresh, draft restore). Idempotent:
+   * the first call's opts stand. See the file header for opts.
    */
-  function wire(form, container) {
+  function wire(form, container, opts) {
     if (!form || !form.el || !container || container.__vvWired) return;
     container.__vvWired = true;
+    var o = vvOpts(opts);
     vvCss();   // the row button is styled from the start, not only once a popup has opened
-    container.querySelectorAll('.yc-repeater-item').forEach(function (it) { vvAddBtn(form, it); });
+    container.querySelectorAll('.yc-repeater-item').forEach(function (it) { vvAddBtn(form, it, o); });
     new MutationObserver(function (muts) {
       muts.forEach(function (m) {
         Array.prototype.forEach.call(m.addedNodes, function (n) {
-          if (n.nodeType === 1 && n.classList.contains('yc-repeater-item')) vvAddBtn(form, n);
+          if (n.nodeType === 1 && n.classList.contains('yc-repeater-item')) vvAddBtn(form, n, o);
         });
       });
     }).observe(container, { childList: true });
