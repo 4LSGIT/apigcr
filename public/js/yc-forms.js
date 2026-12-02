@@ -1157,8 +1157,16 @@ if (this.config.endpoints.load && !this.config.external) {
       // writes land after step 7's baseline, leaving the form dirty forever.
       // Skip the re-baseline if the user typed during the await (same fence as
       // refresh()): a phantom-dirty form beats a silently discarded edit.
+      //
+      // Second argument: { diff } — step 2's pre-save diff, { field: [before,
+      // after] } for exactly the fields THIS save changed. Step 7 has already
+      // re-baselined, so onSave cannot work it out itself. A hook that writes
+      // fields to another record (issn's contact write-back) uses it to send
+      // only what the user changed: a snapshot-mode form loads the saved
+      // submission, not the live record, so "every non-empty field" would
+      // revert that record to the snapshot.
       const seqBeforeOnSave = this._userEditSeq;
-      if (this.config.onSave) await this.config.onSave(submitResult);
+      if (this.config.onSave) await this.config.onSave(submitResult, { diff });
       if (this._userEditSeq === seqBeforeOnSave) this.resetBaseline();
       if (!this.config.external) {
         try {

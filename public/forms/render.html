@@ -106,8 +106,9 @@
  *     there is no linkId.
  *   - Hooks (§3): /forms/hooks/{name}.js loaded and awaited before YCForm
  *     construction; window.ycHooks.onLoad(form, data) called at the END of
- *     the generated onLoad (after prefill); ycHooks.onSave(form, result)
- *     from onSave. Missing file → console.warn, render proceeds. Hooks are
+ *     the generated onLoad (after prefill); ycHooks.onSave(form, result,
+ *     ctx) from onSave, ctx.diff = { field: [before, after] } for the fields
+ *     that save changed. Missing file → console.warn, render proceeds. Hooks are
  *     NOT loaded in preview (preview must never execute side-effecting code).
  *
  * SLICE 2.5A ADDITIONS (SLICE_2_5_SPEC.md + addendum):
@@ -1954,9 +1955,11 @@
 
     // Hooks onSave — awaited by save() step 11, then save() re-baselines
     // (unless the user typed during the await; yc-forms fences that).
-    config.onSave = async function (result) {
+    // ctx = yc-forms' { diff } — the fields this save changed (see yc-forms
+    // save() step 11); passed through so a hook can write back only those.
+    config.onSave = async function (result, ctx) {
       if (window.ycHooks && typeof window.ycHooks.onSave === 'function') {
-        try { await window.ycHooks.onSave(form_, result); }
+        try { await window.ycHooks.onSave(form_, result, ctx || {}); }
         catch (e) { console.warn('[render] ycHooks.onSave failed:', e); }
       }
       if (EXT && EXT.postSubmit) {

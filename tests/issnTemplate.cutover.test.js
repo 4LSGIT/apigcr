@@ -4,7 +4,7 @@
  * ISS form cutover (2026-12-01): case.html's ISSN tab renders form template
  * `issn` through /forms/render.html instead of the hand-built
  * public/forms/issn.html. The published definition is recorded at
- * ref/migrations/2026-12-02_issn_template_v4.json; this boots render.html for
+ * ref/migrations/2026-12-02_issn_template_v5.json; this boots render.html for
  * real in jsdom with that record (real yc-forms.js, _yc_hook_util.js and
  * vehicle_value.js through a ResourceLoader; apiSend stubbed).
  *
@@ -13,7 +13,12 @@
  *     for issn.html): the holder lookup asks for active holders only; every
  *     create sends duplicate=duplicate; a held phone/email is sent blank and
  *     staff are told; a failed lookup creates nothing (fail closed);
- *   - the primary contact's middle name is sent even when blank;
+ *   - the primary contact's middle name is sent even when blank (when it
+ *     changed);
+ *   - v5: contact write-back sends only the fields the save changed
+ *     (yc-forms passes the pre-save diff as ctx), and an old snapshot that
+ *     names a co-debtor creates no contact when saved — saving an old ISSN
+ *     must never revert the contact to the snapshot. No ctx → v4 behaviour;
  *   - the vehicle value wizard is wired onto vehicle rows from the shared
  *     hook file (the definition carries a loader, not the wizard).
  * And case.html must point at the template.
@@ -35,7 +40,7 @@ const SERVED = {
   '/forms/hooks/_yc_hook_util.js': read('public/forms/hooks/_yc_hook_util.js'),
   '/forms/hooks/vehicle_value.js': read('public/forms/hooks/vehicle_value.js'),
 };
-const DEF = JSON.parse(read('ref/migrations/2026-12-02_issn_template_v4.json'));
+const DEF = JSON.parse(read('ref/migrations/2026-12-02_issn_template_v5.json'));
 const svc = require(path.join(ROOT, 'services/formTemplateService.js'));
 
 class Loader extends ResourceLoader {
@@ -74,7 +79,9 @@ async function boot({ matches = [], lookupFails = false, submitted = null } = {}
     beforeParse(window) {
       if (!window.CSS) window.CSS = { escape: (v) => String(v).replace(/[^a-zA-Z0-9_ -￿-]/g, (ch) => '\\' + ch) };
       window.apiSend = apiSend;
-      window.Swal = { fire: (o) => { toasts.push(o); return Promise.resolve({}); } };
+      window.Swal = { fire: (o) => { toasts.push(o); return Promise.resolve({}); },
+        // yc-forms' own save toasts (Swal.mixin) — not the hook's; kept out of `toasts`.
+        mixin: () => ({ fire: () => Promise.resolve({}) }) };
     },
   });
   DOMS.push(dom);
@@ -169,12 +176,62 @@ describe('ISSN template: co-debtor create (same rule as issn.html)', () => {
     expect(toasts.map((t) => t.title)).toEqual(['Co-debtor not created']);
   });
 
-  test('the primary contact PATCH carries a blank middle name (it can be cleared)', async () => {
+  test('no ctx (cached pre-v5 yc-forms): the primary contact PATCH carries a blank middle name', async () => {
     const { w, calls } = await boot();
     w.document.querySelector('[name="client_mname"]').value = '';
     await w.ycHooks.onSave(w.ycForm, {});
     const patch = calls.find((c) => c.url === '/api/contacts/41' && c.method === 'PATCH');
     expect(patch.body).toMatchObject({ contact_fname: 'John', contact_lname: 'Doe', contact_mname: '' });
+  });
+});
+
+describe('ISSN template v5: write back only what this save changed', () => {
+  const SNAP = (extra) => ({ id: 9, version: 1, schema_version: 2, updated_at: '2024-07-01T10:00:00.000Z',
+    data: Object.assign({
+      case_id: 'CASE0001', client_id: '41', client_fname: 'John', client_mname: 'Q', client_lname: 'Doe',
+      client_phone: '3135550000', client_email: 'old@example.com', client_address: '1 Old St',
+      household_size: '2',
+    }, extra || {}) });
+  const fire = (w, el) => el.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const edit = (w, name, value) => { const el = w.document.querySelector(`[name="${name}"]`); el.value = value; fire(w, el); };
+  const patches = (calls, id) => calls.filter((c) => c.url === '/api/contacts/' + id && c.method === 'PATCH');
+
+  test('saving an old snapshot after an unrelated edit leaves the contact alone', async () => {
+    const { w, calls } = await boot({ submitted: SNAP() });
+    edit(w, 'household_size', '3');
+    await w.ycForm.save();
+    expect(calls.some((c) => c.url === '/api/forms/submit')).toBe(true);
+    expect(patches(calls, 41)).toHaveLength(0);
+  });
+
+  test('a changed phone is the only field sent', async () => {
+    const { w, calls } = await boot({ submitted: SNAP() });
+    edit(w, 'client_phone', '(313) 555-0199');
+    await w.ycForm.save();
+    expect(patches(calls, 41).map((c) => c.body)).toEqual([{ contact_phone: '3135550199' }]);
+  });
+
+  test('an old snapshot naming a co-debtor with no contact id creates nothing on save', async () => {
+    const { w, calls } = await boot({ submitted: SNAP({ is_codebtor: 'Yes', cd_fname: 'Jane', cd_lname: 'Doe', cd_phone: '3135550100' }) });
+    edit(w, 'household_size', '3');
+    await w.ycForm.save();
+    expect(intakePosts(calls)).toHaveLength(0);
+    expect(lookups(calls)).toHaveLength(0);
+  });
+
+  test('an existing co-debtor gets only the changed field', async () => {
+    const { w, calls } = await boot({ submitted: SNAP({ is_codebtor: 'Yes', cd_fname: 'Jane', cd_lname: 'Doe', cd_contact_id: '55', cd_id: '55' }) });
+    edit(w, 'cd_phone', '(313) 555-0123');
+    await w.ycForm.save();
+    expect(patches(calls, 55).map((c) => c.body)).toEqual([{ contact_phone: '3135550123' }]);
+    expect(intakePosts(calls)).toHaveLength(0);
+  });
+
+  test('a middle name cleared in this save is sent blank, alone', async () => {
+    const { w, calls } = await boot();
+    w.document.querySelector('[name="client_mname"]').value = '';
+    await w.ycHooks.onSave(w.ycForm, {}, { diff: { client_mname: ['Q', ''] } });
+    expect(patches(calls, 41).map((c) => c.body)).toEqual([{ contact_mname: '' }]);
   });
 });
 

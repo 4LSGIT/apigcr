@@ -31,8 +31,12 @@ window.ycHooks = {
   async onLoad(form, data) {},
 
   // Called from save() after the submission persists (awaited). `result` is
-  // the submit response. Isolated the same way.
-  async onSave(form, result) {},
+  // the submit response; `ctx.diff` is { field: [before, after] } for exactly
+  // the fields this save changed (the baseline is already reset by now, so
+  // the hook cannot work that out itself). A hook that writes to another
+  // record sends only those fields — see issn's contact write-back. Isolated
+  // the same way.
+  async onSave(form, result, ctx) {},
 };
 ```
 
