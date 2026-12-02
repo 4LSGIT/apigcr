@@ -1286,15 +1286,17 @@ async function recallPipeline(db, id, { reason, createdBy = null } = {}) {
     reasonSentToProvider = Boolean(out && out.reasonSentToProvider);
   }
 
-  const applied = await esignService.applyStatus(db, id, { status: 'recalled', source: 'staff_recall' });
-
-  await _tryAppendEvent(db, id, {
-    event: 'recalled',
-    payload: {
+  // ONE 'recalled' event carries the transition AND its why (2026-12-02).
+  // Before, applyStatus wrote a bare 'recalled' and this function appended a
+  // second 'recalled' with the reason — two audit rows and two "E-sign
+  // recalled" lines on the case timeline for every recall.
+  const applied = await esignService.applyStatus(db, id, {
+    status: 'recalled',
+    source: 'staff_recall',
+    details: {
       reason: reasonClean,
       reasonSentToProvider,
       by: createdBy,
-      from_status: row.status,
       provider_called: row.status !== 'draft',
     },
   });
@@ -1483,7 +1485,15 @@ async function markSatisfiedExternal(db, id, { note = null, pdfBuffer = null, cr
 
   const noteClean = note == null ? null : String(note).trim().slice(0, MAX_NOTE);
 
-  const applied = await esignService.applyStatus(db, id, { status: 'satisfied_external', source: 'staff_satisfy' });
+  // The note and actor ride the transition event itself (one
+  // 'satisfied_external' row — 2026-12-02); what happened AFTERWARDS (provider
+  // recall, filing) is a separate 'satisfied_external_outcome' below, because
+  // the status must commit before anything that can fail.
+  const applied = await esignService.applyStatus(db, id, {
+    status: 'satisfied_external',
+    source: 'staff_satisfy',
+    details: { note: noteClean, by: createdBy },
+  });
   const updated = applied.request;
 
   // ── best-effort recall ───────────────────────────────────────────────────
@@ -1532,11 +1542,8 @@ async function markSatisfiedExternal(db, id, { note = null, pdfBuffer = null, cr
   }
 
   await _tryAppendEvent(db, id, {
-    event: 'satisfied_external',
+    event: 'satisfied_external_outcome',
     payload: {
-      note: noteClean,
-      by: createdBy,
-      from_status: row.status,
       provider_recalled: providerRecalled,
       filed_path: filing && filing.signedPdfPath ? filing.signedPdfPath : null,
       warnings,

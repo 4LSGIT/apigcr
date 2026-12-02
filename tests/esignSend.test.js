@@ -914,7 +914,7 @@ describe('recallPipeline', () => {
 
     expect(getProvider).not.toHaveBeenCalled();
     expect(esignService.applyStatus).toHaveBeenCalledWith(
-      expect.anything(), 42, { status: 'recalled', source: 'staff_recall' }
+      expect.anything(), 42, expect.objectContaining({ status: 'recalled', source: 'staff_recall' })
     );
   });
 
@@ -930,17 +930,30 @@ describe('recallPipeline', () => {
     esignService.getById.mockResolvedValue(makeRow({ status: 'sent', provider_id: 'ZS-9001' }));
     await svc.recallPipeline(makeDb(), 42, { reason: 'Client changed their mind', createdBy: 7 });
 
-    expect(esignService.appendEvent).toHaveBeenCalledWith(
+    expect(esignService.applyStatus).toHaveBeenCalledWith(
       expect.anything(), 42,
       expect.objectContaining({
-        event: 'recalled',
-        payload: expect.objectContaining({
+        status: 'recalled',
+        details: expect.objectContaining({
           reason: 'Client changed their mind',
           reasonSentToProvider: false,
           by: 7,
+          provider_called: true,
         }),
       })
     );
+  });
+
+  test('ONE recalled event — the reason rides the transition, no second "recalled" append (2026-12-02)', async () => {
+    esignService.getById.mockResolvedValue(makeRow({ status: 'draft', provider_id: null }));
+    await svc.recallPipeline(makeDb(), 42, { reason: 'an error in the date setup.', createdBy: 6 });
+
+    expect(esignService.applyStatus).toHaveBeenCalledWith(
+      expect.anything(), 42,
+      expect.objectContaining({ details: expect.objectContaining({ reason: 'an error in the date setup.', provider_called: false }) })
+    );
+    const recalledAppends = esignService.appendEvent.mock.calls.filter((c) => c[2] && c[2].event === 'recalled');
+    expect(recalledAppends).toHaveLength(0);
   });
 
   test.each([
@@ -1168,7 +1181,7 @@ describe('markSatisfiedExternal', () => {
   test('applies the status BEFORE anything that can fail', async () => {
     const out = await svc.markSatisfiedExternal(makeDb(), 42, { note: 'Signed in office', createdBy: 1 });
     expect(esignService.applyStatus).toHaveBeenCalledWith(
-      expect.anything(), 42, { status: 'satisfied_external', source: 'staff_satisfy' }
+      expect.anything(), 42, expect.objectContaining({ status: 'satisfied_external', source: 'staff_satisfy' })
     );
     expect(out.changed).toBe(true);
   });
@@ -1224,15 +1237,21 @@ describe('markSatisfiedExternal', () => {
     expect(out.warnings.join(' ')).toMatch(/Dropbox folder link/);
   });
 
-  test('the note and outcome land in the audit trail', async () => {
+  test('the note rides the transition; the outcome is its own event (no second satisfied_external)', async () => {
     await svc.markSatisfiedExternal(makeDb(), 42, { note: 'Wet signature on file', createdBy: 9 });
+    expect(esignService.applyStatus).toHaveBeenCalledWith(
+      expect.anything(), 42,
+      expect.objectContaining({ details: { note: 'Wet signature on file', by: 9 } })
+    );
     expect(esignService.appendEvent).toHaveBeenCalledWith(
       expect.anything(), 42,
       expect.objectContaining({
-        event: 'satisfied_external',
-        payload: expect.objectContaining({ note: 'Wet signature on file', by: 9 }),
+        event: 'satisfied_external_outcome',
+        payload: expect.objectContaining({ provider_recalled: true, filed_path: null, warnings: [] }),
       })
     );
+    const dupes = esignService.appendEvent.mock.calls.filter((c) => c[2] && c[2].event === 'satisfied_external');
+    expect(dupes).toHaveLength(0);
   });
 
   test.each(['draft', 'signed', 'declined', 'expired', 'recalled', 'satisfied_external'])(

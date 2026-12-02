@@ -207,6 +207,10 @@ function esignEventLine(evt) {
     case 'superseded_by':       return 'Superseded by request #' + (p.new_request_id != null ? p.new_request_id : '?');
     case 'duplicates':          return 'Duplicated from request #' + (p.previous_request_id != null ? p.previous_request_id : '?');
     case 'satisfied_external':  return 'Marked satisfied outside e-sign' + (p.note ? ' — “' + p.note + '”' : '');
+    case 'satisfied_external_outcome':
+      return (p.filed_path ? 'Paper copy filed to the case' : 'No paper copy filed') +
+        (p.provider_recalled ? '; signing link cancelled' : '') +
+        (p.warnings && p.warnings.length ? ' — ' + p.warnings.length + ' warning(s)' : '');
     case 'filed':               return 'Signed document filed to the case';
     case 'filing_failed':       return 'Filing failed' + (p.error ? ' — ' + p.error : '');
     case 'credit_spend_failed': return 'Credit accounting warning';

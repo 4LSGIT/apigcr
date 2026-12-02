@@ -2012,6 +2012,7 @@ tests/secretScan.test.js
 tests/secretsAtRest.mysql.test.js
 tests/sendRoutes.idempotency.test.js
 tests/sendingformBk.dbkqLink.test.js
+tests/sendingformBk.firstPaymentDates.test.js
 tests/sensitiveTier.mysql.test.js
 tests/sensitiveTier.test.js
 tests/sequenceEngine.conditions.test.js

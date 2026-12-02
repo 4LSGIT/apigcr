@@ -181,6 +181,12 @@ describe('esignEventLine', () => {
       .toBe('Signed — j@x.com');
     expect(ui.esignEventLine({ event: 'recalled', payload: { reason: 'wrong doc' } }))
       .toContain('wrong doc');
+    expect(ui.esignEventLine({ event: 'satisfied_external_outcome',
+      payload: { filed_path: '/x/y.pdf', provider_recalled: true, warnings: [] } }))
+      .toBe('Paper copy filed to the case; signing link cancelled');
+    expect(ui.esignEventLine({ event: 'satisfied_external_outcome',
+      payload: { filed_path: null, provider_recalled: false, warnings: ['a', 'b'] } }))
+      .toBe('No paper copy filed — 2 warning(s)');
     expect(ui.esignEventLine({ event: 'send_failed', payload: { error: 'Zoho 400' } }))
       .toContain('Zoho 400');
     expect(ui.esignEventLine({ event: 'superseded_by', payload: { new_request_id: 42 } }))

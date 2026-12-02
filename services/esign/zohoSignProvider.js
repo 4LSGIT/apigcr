@@ -288,6 +288,47 @@ const round2 = (n) => Math.round(n * 100) / 100;
 const round4 = (n) => Math.round(n * 10000) / 10000;
 
 /**
+ * Wire-safe NAME for Zoho (2026-12-02) — field_name, field_label, radio group
+ * names, and the request/file name.
+ *
+ * Zoho refuses certain characters in these and the refusal kills the whole
+ * call: 9013 "You have entered some invalid characters" (error_param
+ * field_name) at submit, or a 400 at create for the request name. First hit
+ * on signing_request 50/51 — template 6's first sends, whose label
+ * `Payment schedule"` carried a stray quote. The create had succeeded, so
+ * Zoho kept an unsent draft; nothing reached the client.
+ *
+ * MAPPED FROM LIVE PROBES, requests 54–73 (single-signature ad-hoc sends to
+ * contact 1001, every one recalled):
+ *   refused  " ;  < > \ `  and the groups ~ ^ |  and [ ] { }
+ *   accepted / . & ' # % @ ! ? = * $ ( ) , + : - _  and – ™ ®
+ * So this is a DENY-list of exactly what was refused; everything else passes
+ * untouched (templates 5/7 and the fixed template 6 are byte-identical on the
+ * wire). Where a refused character carries meaning it is swapped for its
+ * nearest accepted cousin (" → ', ; → ,, brackets/braces → parentheses);
+ * the rest are dropped. The `~ ^ |` and `[ ] { }` groups were refused as
+ * groups and not bisected — none of them belongs in a signer-facing label.
+ *
+ * Dropdown option values are NOT names and are left exactly as authored —
+ * Zoho treats them as free text (request 53 sent '12/33/44', '199D-x@').
+ * Nothing downstream reads field_name back, so the rewrite is wire-only; the
+ * author's label stays as written in placement_json.
+ *
+ * Returns '' for input that is nothing but refused characters; callers fall
+ * back to their Type_N / 'Radiogroup' / 'Document' default.
+ */
+function zohoName(s) {
+  return String(s == null ? '' : s)
+    .replace(/"/g, "'")
+    .replace(/;/g, ',')
+    .replace(/[[{]/g, '(')
+    .replace(/[\]}]/g, ')')
+    .replace(/[<>\\`~^|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Neutral placements → Zoho field objects, grouped by signer.
  *
  * PURE. No ids, no network, no db — so it is fully unit-testable, and so that
@@ -378,7 +419,8 @@ function neutralToZohoFields(placements, pageInfo) {
   // document. So: the author's label wins, de-duplicated with a numeric
   // suffix only on collision; unlabeled fields keep the old Type_N names.
   const usedNames = new Set();
-  const uniqueName = (base) => {
+  const uniqueName = (raw) => {
+    const base = zohoName(raw); // idempotent — a belt for any future caller
     let name = base, n = 2;
     while (usedNames.has(name)) name = `${base} ${n++}`;
     usedNames.add(name);
@@ -454,7 +496,9 @@ function neutralToZohoFields(placements, pageInfo) {
     }
 
     const spec = FIELD_TYPES[f.type];
-    const label = typeof f.label === 'string' && f.label.trim() ? f.label.trim() : null;
+    // zohoName FIRST, so a label that is nothing but refused characters falls
+    // back to Type_N rather than reaching uniqueName as ''.
+    const label = typeof f.label === 'string' && zohoName(f.label) ? zohoName(f.label) : null;
     const field = {
       field_name:       uniqueName(label || `${spec.field_type_name}_${i + 1}`),
       field_label:      label || spec.field_type_name,
@@ -502,9 +546,10 @@ function neutralToZohoFields(placements, pageInfo) {
     // field_name — same uniqueName pool as every other field, so a label
     // "Approve" and a group "Approve" cannot collide on the wire.
     const checkedBox = g.boxes.find((b) => b.checked === true) || null;
+    const groupName = zohoName(group) || 'Radiogroup';
     const field = {
-      field_name:      uniqueName(group),
-      field_label:     group,
+      field_name:      uniqueName(groupName),
+      field_label:     groupName,
       field_type_name: 'Radiogroup',
       field_category:  'radiogroup',
       is_mandatory:    g.required,
@@ -810,9 +855,14 @@ class ZohoSignProvider {
       };
     });
 
+    // The request name and the uploaded file's name go through the same
+    // filter as field names — a ';' in a document name 400s the CREATE
+    // (probed 2026-12-02). Our own document_name column keeps the original.
+    const wireName = zohoName(documentName) || 'Document';
+
     const createPayload = {
       requests: {
-        request_name:   documentName,
+        request_name:   wireName,
         expiration_days: expirationDays,
         // TRUE as of 2026-07-31 (was false, "joint debtors sign in
         // parallel"). Parallel turned out to be wrong in practice: Zoho shows
@@ -829,7 +879,7 @@ class ZohoSignProvider {
     };
 
     const form = new FormData();
-    form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), `${documentName}.pdf`);
+    form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), `${wireName}.pdf`);
     form.append('data', JSON.stringify(createPayload));
 
     const created = await this._request('POST', '/requests', { query: testQuery, form });
@@ -1157,6 +1207,7 @@ module.exports = {
   _test: { providerError },
   // transform + mapping — exported so slice 1C's webhook shares one source of truth
   neutralToZohoFields,
+  zohoName,
   bindFieldsToActions,
   mapRequestStatus,
   mapActionStatus,

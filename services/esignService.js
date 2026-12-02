@@ -879,8 +879,14 @@ async function markSent(db, id, { providerId, sentAt = null, expiresAt = null } 
  *   which is what diagnosing the 2026-07 webhook outage took. null = unknown;
  *   callers must NOT guess. Events written before 2026-07-27 predate this
  *   field: an absent source means unknown, never 'webhook'.
+ * @param {object} [opts.details]         extra payload for the transition
+ *   event — the WHY of a staff action (recall reason, satisfied note, who).
+ *   Carried on the ONE event this transition writes, so a recall is one
+ *   'recalled' row (and one case-log line), not a bare transition plus a
+ *   second 'recalled' carrying the reason (the pre-2026-12-02 double; every
+ *   recall up to request 50 shows it). Cannot overwrite from_status/source/raw.
  */
-async function applyStatus(db, id, { status, recipients = null, raw = null, occurredAt = null, recipientEmail = null, source = null } = {}) {
+async function applyStatus(db, id, { status, recipients = null, raw = null, occurredAt = null, recipientEmail = null, source = null, details = null } = {}) {
   // Validated before anything else: an unknown status is a programming error
   // regardless of what the row currently holds.
   _assertStatus(status);
@@ -937,7 +943,12 @@ async function applyStatus(db, id, { status, recipients = null, raw = null, occu
     event:          status,
     recipientEmail,
     occurredAt:     stamp,
-    payload:        { from_status: request.status, ...(source ? { source } : {}), ...(raw != null ? { raw } : {}) },
+    payload:        {
+      ...(details && typeof details === 'object' && !Array.isArray(details) ? details : {}),
+      from_status: request.status,
+      ...(source ? { source } : {}),
+      ...(raw != null ? { raw } : {}),
+    },
   }, updated);
 
   // ── Phase 3: a terminal row must never be nudged again ─────────────────────

@@ -563,6 +563,40 @@ describe('recipients', () => {
 // 6. The transition table — exhaustive, all 81 ordered pairs
 // ─────────────────────────────────────────────────────────────
 
+describe('applyStatus details — one event per transition (2026-12-02)', () => {
+  test('details ride the single transition event', async () => {
+    const { db, request } = await seedAt('sent');
+    const before = db.state.events.length;
+    await esignService.applyStatus(db, request.id, {
+      status: 'recalled', source: 'staff_recall',
+      details: { reason: 'wrong doc', by: 6, provider_called: true },
+    });
+    expect(db.state.events.length).toBe(before + 1);
+    const ev = db.state.events.at(-1);
+    expect(ev.event).toBe('recalled');
+    expect(JSON.parse(ev.payload)).toEqual({
+      reason: 'wrong doc', by: 6, provider_called: true, from_status: 'sent', source: 'staff_recall',
+    });
+  });
+
+  test('details cannot overwrite from_status or source', async () => {
+    const { db, request } = await seedAt('draft');
+    await esignService.applyStatus(db, request.id, {
+      status: 'recalled', source: 'staff_recall',
+      details: { from_status: 'signed', source: 'forged' },
+    });
+    const p = JSON.parse(db.state.events.at(-1).payload);
+    expect(p.from_status).toBe('draft');
+    expect(p.source).toBe('staff_recall');
+  });
+
+  test('non-object details are ignored', async () => {
+    const { db, request } = await seedAt('draft');
+    await esignService.applyStatus(db, request.id, { status: 'recalled', details: ['x'] });
+    expect(JSON.parse(db.state.events.at(-1).payload)).toEqual({ from_status: 'draft' });
+  });
+});
+
 describe('status transitions (exhaustive)', () => {
   const legalPairs   = [];
   const illegalPairs = [];

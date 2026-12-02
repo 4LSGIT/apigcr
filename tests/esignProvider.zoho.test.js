@@ -423,6 +423,13 @@ describe('sendForSignature', () => {
     ]);
   });
 
+  test('request name and file name go through zohoName (";" 400s the create — probed 2026-12-02)', async () => {
+    await send({ documentName: 'Fee Agreement; "Sims"' });
+    const form = createCall()[1].body;
+    expect(JSON.parse(form.get('data')).requests.request_name).toBe("Fee Agreement, 'Sims'");
+    expect(form.get('file').name).toBe("Fee Agreement, 'Sims'.pdf");
+  });
+
   test('submit body carries fields bound to the right action + document', async () => {
     await send();
     const body = new URLSearchParams(submitCall()[1].body);
@@ -921,6 +928,81 @@ describe('neutralToZohoFields — signer-facing labels', () => {
     expect(() => validatePlacements({ fields: [sig({ label: '   ' })] })).toThrow();
     expect(() => validatePlacements({ fields: [sig({ label: 'x'.repeat(61) })] })).toThrow();
     expect(validatePlacements({ fields: [sig({ label: 'Client signature' })] }).count).toBe(1);
+  });
+});
+
+// ─── wire-safe names (2026-12-02, signing_requests 50/51, probes 54–73) ──────
+// Zoho refused template 6's first submits with 9013 "You have entered some
+// invalid characters" (error_param: field_name) — the label `Payment
+// schedule"`. Live probes mapped the rule: refused " ; < > \ ` and the groups
+// ~^| and []{}; accepted everything else tried. zohoName is a DENY-list of
+// exactly that, so every label Zoho accepts must pass UNCHANGED.
+
+describe('zohoName / neutralToZohoFields — wire-safe names', () => {
+  const { zohoName } = provider;
+  const sig = (over = {}) => ({ page: 1, x: 72, y: 144, w: 216, h: 36, type: 'signature', signer: 1, ...over });
+
+  test.each([
+    // accepted on live sends — must be untouched
+    ['Opt 1: filing fee in installments'],
+    ['Option 1 - Pay Before You File ($2,490 + $338)'],
+    ['Zelle email/phone (if Zelle)'],          // '/' accepted (probe G1)
+    ['Debit card no.'],                        // '.' accepted (probe G1)
+    ["$1 (a/b) no. & 'q' #2 50% @x !? = *"],   // probes G1, G2a, G3, ?, =, *
+    ['Chapter 7 Post-Filing Fee Agreement – Sims'],
+    ['– ™ ®'],                                 // probe Y3
+    ['Initial_2'],
+  ])('accepted %s passes unchanged', (label) => {
+    expect(zohoName(label)).toBe(label);
+  });
+
+  test.each([
+    ['Payment schedule"', "Payment schedule'"],   // the request-50 culprit (probe A)
+    ['a;b',               'a,b'],                 // probe ;
+    ['[a] {b}',           '(a) (b)'],             // probe Y2
+    ['x<y>z',             'xyz'],                 // probes X2, X3
+    ['a\\b',              'ab'],                  // probe X4
+    ['a`b',               'ab'],                  // probe X5
+    ['a ~^| b',           'a b'],                 // probe Y1
+    ['""',                "''"],
+    ['<>|',               ''],
+  ])('refused %s → %s', (input, out) => {
+    expect(zohoName(input)).toBe(out);
+  });
+
+  test('field_name AND field_label are both filtered on the wire', () => {
+    const { bySigner } = neutralToZohoFields({ fields: [sig({ type: 'input_text', label: 'Payment schedule"' })] });
+    expect(bySigner[1][0].field_name).toBe("Payment schedule'");
+    expect(bySigner[1][0].field_label).toBe("Payment schedule'");
+  });
+
+  test('a label of nothing but refused characters falls back to Type_N', () => {
+    const { bySigner } = neutralToZohoFields({ fields: [sig({ label: '<|>' })] });
+    expect(bySigner[1][0].field_name).toBe('Signature_1');
+    expect(bySigner[1][0].field_label).toBe('Signature');
+  });
+
+  test('labels that collide only after filtering are still unique', () => {
+    const { bySigner } = neutralToZohoFields({
+      fields: [sig({ label: 'Card <no>' }), sig({ y: 300, label: 'Card no' })],
+    });
+    expect(bySigner[1].map((f) => f.field_name)).toEqual(['Card no', 'Card no 2']);
+  });
+
+  test('radio GROUP names are filtered; sub_field values and dropdown values are not', () => {
+    const { bySigner } = neutralToZohoFields({
+      fields: [
+        { page: 1, x: 72,  y: 100, w: 12, h: 12, type: 'radio', signer: 1, group: 'Acct "type"', value: 'Checking' },
+        { page: 1, x: 120, y: 100, w: 12, h: 12, type: 'radio', signer: 1, group: 'Acct "type"', value: 'Savings' },
+        { page: 1, x: 72,  y: 200, w: 160, h: 16, type: 'dropdown', signer: 1, label: 'Date of first payment',
+          options: ['12/16/2026', '199D-x@'] },
+      ],
+    });
+    const radio = bySigner[1].find((f) => f.field_type_name === 'Radiogroup');
+    const dd    = bySigner[1].find((f) => f.field_type_name === 'Dropdown');
+    expect(radio.field_name).toBe("Acct 'type'");
+    expect(radio.sub_fields.map((x) => x.sub_field_name)).toEqual(['Checking', 'Savings']);
+    expect(dd.dropdown_values.map((v) => v.dropdown_value)).toEqual(['12/16/2026', '199D-x@']);
   });
 });
 
