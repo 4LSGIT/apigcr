@@ -68,6 +68,15 @@
     #ta-schema-table input[type=text] { width: 95%; box-sizing: border-box; }
     #ta-schema-table select { width: 100%; }
     .ta-row-err { color: #dc2626; font-size: 11px; }
+    /* List source for options rows — sits under its row, shown only when the
+       row's type is `options`. Inline widths: the table's own input rule
+       (95%) would stretch every control here across the row. */
+    .ta-list-cfg { display: none; margin: 2px 0 6px; padding: 6px 8px; background: #f6f8fa;
+                   border: 1px solid #e2e6ea; border-radius: 4px; font-size: 12px; line-height: 2; }
+    .ta-list-cfg input[type=text], .ta-list-cfg input[type=number],
+    .ta-list-cfg select { width: auto !important; font-size: 12px; }
+    .ta-list-cfg textarea { width: 60%; font-size: 12px; font-family: inherit; vertical-align: top; }
+    .ta-list-cfg .ta-l-note { color: #666; font-size: 11px; line-height: 1.4; }
     #ta-stale { display: none; background: #fde68a; color: #7c4a03; font-weight: bold;
                 padding: 8px 12px; border-radius: 4px; margin: 8px 0; }
     #ta-samples { display: none; border: 1px dashed #f59e0b; border-radius: 4px;
@@ -234,6 +243,7 @@
       </tr></thead>
       <tbody id="ta-schema-rows"></tbody>
     </table>
+    <datalist id="ta-date-formats"></datalist>
     <button style="margin-top:8px" onclick="addSchemaRow()"><i class="fa-solid fa-plus"></i> Add field</button>
   </div>
 
@@ -302,6 +312,8 @@ async function init() {
   try {
     const m = await esignApi('/api/esign/template-meta', 'GET');
     meta = m || meta;
+    E('ta-date-formats').innerHTML = (meta.date_formats || ['MM/DD/YYYY'])
+      .map(f => `<option value="${esignEsc(f)}"></option>`).join('');
     E('ta-kinds').innerHTML = (meta.kinds || []).map(k => `<option value="${esignEsc(k)}">`).join('');
   } catch (err) {
     Toast.fire({ icon: 'error', title: 'Error loading metadata', text: err.message });
@@ -553,14 +565,119 @@ function addSchemaRow(entry) {
     })() +
     `<td><input type="text" class="ta-s-default" value="${esignEsc(e.default == null ? '' : e.default).replace(/"/g, '&quot;')}"></td>` +
     `<td style="text-align:center"><input type="checkbox" class="ta-s-req"${e.required ? ' checked' : ''}></td>` +
-    `<td><button title="Remove" onclick="this.closest('tr').remove();scanBody();validateSchemaInline();setDirty(isDirty())">` +
+    `<td><button title="Remove" onclick="taRemoveSchemaRow(this.closest('tr'))">` +
       `<i class="fa-solid fa-trash-can"></i></button></td>`;
+  // The companion row: the list-source config (options rows only) and the
+  // row's inline errors. One companion per schema row, always the next <tr>.
   const errTr = document.createElement('tr');
-  errTr.innerHTML = `<td colspan="7" class="ta-row-err"></td>`;
+  errTr.className = 'ta-schema-sub';
+  errTr.innerHTML = `<td colspan="7">${taListCfgHtml(e.list)}<div class="ta-row-err"></div></td>`;
   E('ta-schema-rows').appendChild(tr);
   E('ta-schema-rows').appendChild(errTr);
-  tr.addEventListener('input', () => { scanBody(); validateSchemaInline(); });
-  tr.addEventListener('change', () => { scanBody(); validateSchemaInline(); });
+  for (const row of [tr, errTr]) {
+    row.addEventListener('input',  () => { taSyncListCfg(tr); scanBody(); validateSchemaInline(); });
+    row.addEventListener('change', () => { taSyncListCfg(tr); scanBody(); validateSchemaInline(); });
+  }
+  taSyncListCfg(tr);
+}
+
+/** Remove a schema row AND its companion (which used to be left behind, so
+    every later row's inline errors printed one row too high). */
+function taRemoveSchemaRow(tr) {
+  const sub = tr.nextElementSibling;
+  if (sub && sub.classList.contains('ta-schema-sub')) sub.remove();
+  tr.remove();
+  scanBody(); validateSchemaInline(); setDirty(isDirty());
+}
+
+// ── list source (options rows) ───────────────────────────────
+// An options row feeds a dropdown. Its list is typed when sending — or
+// pre-filled from a source declared here and resolved by the server
+// (services/esignPrefillLists.js), the same on every sending form. Whatever
+// the source, the person sending can still edit the list.
+function taListCfgHtml(list) {
+  const l = list || {};
+  const q = (v) => esignEsc(v == null ? '' : v).replace(/"/g, '&quot;');
+  const opt = (v, label, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
+  const src = l.source || '';
+  const fromMode = l.source === 'dates' && l.from && l.from !== 'today' ? 'field' : 'today';
+  return `<div class="ta-list-cfg">` +
+    `<b>List:</b> <select class="ta-l-source">` +
+      opt('', 'typed when sending', src) + opt('dates', 'a list of dates', src) +
+      opt('setting', 'from a setting', src) + opt('static', 'a default list', src) +
+    `</select>` +
+    `<span class="ta-l-dates"> starting <select class="ta-l-frommode">` +
+        opt('today', 'today', fromMode) + opt('field', 'from a date field…', fromMode) +
+      `</select> ` +
+      `<input type="text" class="ta-l-from" size="26" spellcheck="false" placeholder="{{cases.case_file_date}}" ` +
+        `value="${fromMode === 'field' ? q(l.from) : ''}"> ` +
+      `for <input type="number" class="ta-l-count" min="1" max="49" style="width:52px !important" value="${q(l.count != null ? l.count : 14)}"> ` +
+      `<select class="ta-l-step">` +
+        (meta.date_steps || ['day', 'week', 'month']).map(s => opt(s, s + '(s)', l.step || 'day')).join('') +
+      `</select> ` +
+      `<label class="ta-l-weekdays-wrap"><input type="checkbox" class="ta-l-weekdays"${l.weekdays_only ? ' checked' : ''}> weekdays only</label> ` +
+      `<span class="ta-l-ifpast-wrap">&middot; if those have passed <select class="ta-l-ifpast">` +
+        opt('today', 'start from today instead', l.if_past || 'today') + opt('empty', 'leave the list empty', l.if_past || 'today') +
+      `</select></span> ` +
+      `&middot; shown as <input type="text" class="ta-l-format" size="18" spellcheck="false" list="ta-date-formats" value="${q(l.format || 'MM/DD/YYYY')}">` +
+      `<div class="ta-l-note">Counts inclusively (14 days = the start date and the 14 after it); dates before today are never listed. ` +
+        `Format tokens: MM DD YYYY, D, MMM / MMMM (month name), ddd / dddd (weekday).</div>` +
+    `</span>` +
+    `<span class="ta-l-setting"> key <input type="text" class="ta-l-key" size="28" spellcheck="false" placeholder="setting_key" ` +
+        `value="${l.source === 'setting' ? q(l.key) : ''}">` +
+      `<div class="ta-l-note">The setting's value becomes the list: a JSON array, or one choice per line, or a single comma-separated line. ` +
+        `On a user setting, KEY.name lists the users' names.</div>` +
+    `</span>` +
+    `<span class="ta-l-static"> <textarea class="ta-l-options" rows="3" spellcheck="false" placeholder="One choice per line">` +
+        esignEsc(l.source === 'static' && Array.isArray(l.options) ? l.options.join('\n') : '') + `</textarea>` +
+    `</span>` +
+  `</div>`;
+}
+
+/** Show the config only on options rows, and only the chosen source's inputs. */
+function taSyncListCfg(tr) {
+  const sub = tr.nextElementSibling;
+  const cfg = sub && sub.querySelector('.ta-list-cfg');
+  if (!cfg) return;
+  const isOptions = tr.querySelector('.ta-s-type').value === 'options';
+  cfg.style.display = isOptions ? 'block' : 'none';
+  const src = cfg.querySelector('.ta-l-source').value;
+  cfg.querySelector('.ta-l-dates').style.display   = src === 'dates'   ? '' : 'none';
+  cfg.querySelector('.ta-l-setting').style.display = src === 'setting' ? '' : 'none';
+  cfg.querySelector('.ta-l-static').style.display  = src === 'static'  ? '' : 'none';
+  const byField = cfg.querySelector('.ta-l-frommode').value === 'field';
+  cfg.querySelector('.ta-l-from').style.display = byField ? '' : 'none';
+  cfg.querySelector('.ta-l-ifpast-wrap').style.display = byField ? '' : 'none';
+  cfg.querySelector('.ta-l-weekdays-wrap').style.display =
+    cfg.querySelector('.ta-l-step').value === 'day' ? '' : 'none';
+}
+
+/** The row's `list` spec, or undefined (typed when sending / not an options row). */
+function taGatherList(tr) {
+  if (tr.querySelector('.ta-s-type').value !== 'options') return undefined;
+  const sub = tr.nextElementSibling;
+  const cfg = sub && sub.querySelector('.ta-list-cfg');
+  if (!cfg) return undefined;
+  const src = cfg.querySelector('.ta-l-source').value;
+  if (src === 'dates') {
+    const byField = cfg.querySelector('.ta-l-frommode').value === 'field';
+    const step = cfg.querySelector('.ta-l-step').value;
+    return {
+      source: 'dates',
+      from: byField ? cfg.querySelector('.ta-l-from').value.trim() : 'today',
+      count: Number(cfg.querySelector('.ta-l-count').value),
+      step,
+      weekdays_only: step === 'day' && cfg.querySelector('.ta-l-weekdays').checked,
+      if_past: byField ? cfg.querySelector('.ta-l-ifpast').value : 'today',
+      format: cfg.querySelector('.ta-l-format').value.trim() || 'MM/DD/YYYY',
+    };
+  }
+  if (src === 'setting') return { source: 'setting', key: cfg.querySelector('.ta-l-key').value.trim() };
+  if (src === 'static') {
+    return { source: 'static',
+             options: cfg.querySelector('.ta-l-options').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) };
+  }
+  return undefined;
 }
 
 function taResolverModeChanged(sel) {
@@ -589,7 +706,7 @@ function isBlankSchemaRow(tr) {
 function gatherSchemaRows() {
   return Array.from(document.querySelectorAll('.ta-schema-row'))
     .filter(tr => !isBlankSchemaRow(tr))
-    .map(tr => ({
+    .map(tr => taWithList(tr, {
     key:      tr.querySelector('.ta-s-key').value.trim(),
     label:    tr.querySelector('.ta-s-label').value.trim(),
     type:     tr.querySelector('.ta-s-type').value,
@@ -601,6 +718,14 @@ function gatherSchemaRows() {
   }));
 }
 
+/** Attach `list` only when declared — an untouched row serializes exactly as
+    it did before list sources existed (dirty-check and save payload alike). */
+function taWithList(tr, row) {
+  const list = taGatherList(tr);
+  if (list) row.list = list;
+  return row;
+}
+
 /** Inline mirrors — same rules the server enforces; server stays authoritative. */
 function validateSchemaInline() {
   const trs  = Array.from(document.querySelectorAll('.ta-schema-row'));
@@ -609,7 +734,7 @@ function validateSchemaInline() {
   // rowErrors index the FILTERED list — walk the DOM rows and skip blanks so
   // errors land on the row that produced them.
   let j = 0;
-  document.querySelectorAll('.ta-row-err').forEach((td, i) => {
+  document.querySelectorAll('#ta-schema-rows .ta-row-err').forEach((td, i) => {
     if (trs[i] && isBlankSchemaRow(trs[i])) { td.innerText = ''; return; }
     td.innerText = v.rowErrors[j] ? v.rowErrors[j].join(' · ') : '';
     j++;

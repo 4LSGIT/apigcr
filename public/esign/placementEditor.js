@@ -477,9 +477,35 @@ function peValidateSchemaRow(row, opts) {
     errs.push('resolver: unknown name (or wrap a custom expression in {{ }})');
   }
   // 'options' rows are LIST-valued (they feed dropdowns via options_key):
-  // no default and no resolver — staff enters the list at send time (the
-  // sending form may pre-fill it, e.g. the 14-day first-payment window).
-  // Mirrors the server (esignTemplateService); server stays authoritative.
+  // no default and no resolver — staff enters the list at send time, or the
+  // row's `list` source pre-fills it (dates / setting / static; resolved by
+  // services/esignPrefillLists.js, which stays authoritative — this mirror
+  // only catches what the author can fix without a round trip).
+  if (row && row.list != null) {
+    var l = row.list;
+    if (row.type !== 'options') {
+      errs.push('list: only options rows take a list source');
+    } else if (l.source === 'dates') {
+      if (l.from !== 'today' && !/^\{\{\s*[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*\s*\}\}$/i.test(String(l.from || ''))) {
+        errs.push('list: the date field must be written {{table.column}}, e.g. {{cases.case_file_date}}');
+      }
+      if (!(Math.floor(l.count) === l.count) || l.count < 1 || l.count > 49) {
+        errs.push('list: the count must be a whole number from 1 to 49');
+      }
+      if (!/(D|MM|ddd)/.test(String(l.format || ''))) {
+        errs.push('list: the format needs a date token (e.g. MM/DD/YYYY)');
+      }
+    } else if (l.source === 'setting') {
+      if (!/^[A-Za-z0-9_-]+(\.[A-Za-z_]+)?$/.test(String(l.key || ''))) {
+        errs.push('list: enter the setting key');
+      }
+    } else if (l.source === 'static') {
+      if (!Array.isArray(l.options) || !l.options.length) errs.push('list: enter at least one choice');
+      else if (l.options.length > 50) errs.push('list: at most 50 choices');
+    } else {
+      errs.push('list: unknown source');
+    }
+  }
   if (row && row.type === 'options') {
     if (row.default != null && String(row.default).trim() !== '') {
       errs.push('default: not supported on options rows (the list is entered at send time)');

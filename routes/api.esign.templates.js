@@ -37,6 +37,7 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 
 const esignTemplateService = require('../services/esignTemplateService');
 const esignPrefillService  = require('../services/esignPrefillService');
+const esignPrefillLists    = require('../services/esignPrefillLists');
 const esignSendService     = require('../services/esignSendService');
 const esignInlineImageService = require('../services/esignInlineImageService');
 
@@ -162,6 +163,10 @@ router.get('/api/esign/template-meta', jwtOrApiKey, async (req, res) => {
       resolvers: [...esignPrefillService.RESOLVER_NAMES].sort(),
       kinds,
       types: [...esignTemplateService.PREFILL_TYPES],
+      // list sources for options rows (2026-12-02) — the editor's dropdowns
+      list_sources: [...esignPrefillLists.LIST_SOURCES],
+      date_steps:   [...esignPrefillLists.DATE_STEPS],
+      date_formats: [...esignPrefillLists.DATE_FORMAT_PRESETS],
     });
   } catch (err) {
     return fail(res, err, 'GET /api/esign/template-meta');
@@ -280,7 +285,7 @@ router.post('/api/esign/templates/:id/preview', jwtOrApiKey, async (req, res) =>
 // auth'd wrapper over esignPrefillService.resolvePrefills; no rows, no
 // provider, no chromium, no credits.
 //
-// Deliberately returns ONLY {values, missing}. resolvePrefills also returns
+// Deliberately returns ONLY {values, missing, hints}. resolvePrefills also returns
 // `context` — the raw case + debtor contact rows, SSN and DOB included. That
 // object exists for the SERVER (document-name derivation); shipping it to the
 // browser would leak every column of two contacts to any authed caller who
@@ -299,7 +304,7 @@ router.post('/api/esign/templates/:id/prefills', jwtOrApiKey, async (req, res) =
         ? { linkableType: body.linkable_type, linkableId: body.linkable_id }
         : null
     );
-    return res.json({ values: out.values, missing: out.missing });
+    return res.json({ values: out.values, missing: out.missing, hints: out.hints || {} });
   } catch (err) {
     return fail(res, err, 'POST /api/esign/templates/:id/prefills');
   }
@@ -384,7 +389,7 @@ router.post('/api/esign/send-from-template', jwtOrApiKey, async (req, res) => {
 // schema inline (key/type/resolver/default per text field the staff placed on
 // an uploaded PDF) and gets resolved values back. resolvePrefills accepts a
 // template-shaped OBJECT, so this is the same engine — including the same
-// LEAK GUARD: {values, missing} ONLY; resolvePrefills' context carries raw
+// LEAK GUARD: {values, missing, hints} ONLY; resolvePrefills' context carries raw
 // contact rows (SSN included) and must never reach the browser.
 // Resolver safety needs no pre-filtering here: unknown bespoke names throw
 // ESIGN_BAD_RESOLVER (→ clean 400), and expressions run through
@@ -402,7 +407,7 @@ router.post('/api/esign/resolve-prefills', jwtOrApiKey, async (req, res) => {
         ? { linkableType: body.linkable_type, linkableId: body.linkable_id }
         : null
     );
-    return res.json({ values: out.values, missing: out.missing });
+    return res.json({ values: out.values, missing: out.missing, hints: out.hints || {} });
   } catch (err) {
     return fail(res, err, 'POST /api/esign/resolve-prefills');
   }

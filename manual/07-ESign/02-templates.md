@@ -122,6 +122,67 @@ on two documents.
 Formatting helpers (`formatPhone`, `formatDate`, `formatMoney`, `formatNumber`)
 normalize output so two templates don't render the same value differently.
 
+### Settings as prefill values
+
+An expression resolver can read an app setting: `{{setting.KEY}}`, or
+`{{setting.KEY.name}}` / `.email` / `.phone` on a user-type setting. Use it for
+firm-wide values that several templates share — a standard fee, a payment
+address — so changing the setting changes every template at once:
+
+| Want | Resolver |
+|---|---|
+| The setting, always | `{{setting.fee_ch7}}` |
+| The case's value, else the setting | `{{cases.case_fee\|default:{{setting.fee_ch7}}}}` |
+
+The read goes through `lib/settingRefs`, the same gate `get_setting` uses: the
+key must exist spelled exactly, and a secret never resolves. Both are checked
+when the template is **saved**, so a typo stops the save instead of printing a
+blank line weeks later.
+
+### List sources (options rows)
+
+An `options` row feeds a dropdown (the placement names it with `options_key`).
+Its list can be typed when sending, or pre-filled from a **list source** set on
+the row in the template editor. The server resolves it
+(`services/esignPrefillLists.js`), so every way of sending — the BK sending
+form, Send for Signature, the generate form, Casey and the API — offers the
+same list. It is a default, never a lock: the person sending can edit the list,
+and what they send wins.
+
+| Source | Spec | Produces |
+|---|---|---|
+| Dates | `{source:'dates', from, count, step, weekdays_only, if_past, format}` | A run of dates |
+| Setting | `{source:'setting', key}` | The setting's value as a list |
+| Default list | `{source:'static', options:[…]}` | The list stored on the template |
+
+**Dates.** `from` is `today` or one date field written `{{table.column}}`
+(any column an expression resolver can reach — which is where a custom date
+field lives). `count` steps of `step` (`day`, `week`, `month`) are listed
+**inclusively**: 14 days is the start date and the 14 after it. Dates before
+today are never listed. When every date has passed, or the record has no
+`from` date, `if_past` decides: `today` restarts the same window from today,
+`empty` leaves the list for staff to type. "Today" is the firm's calendar date.
+`format` uses the same tokens as the `|date:` modifier (`MM/DD/YYYY`,
+`ddd, MMM D, YYYY`, `MMMM YYYY`). A dropdown holds 50 options, so `count` tops
+out at 49.
+
+The post-filing fee agreement's rule — first payment within 14 days of filing,
+or the next 14 days if that has passed — is:
+
+```json
+{ "source": "dates", "from": "{{cases.case_file_date}}", "count": 14, "if_past": "today" }
+```
+
+**Setting.** The value becomes a list by the first rule that fits: a JSON
+array; else one choice per line; else a single comma-separated line. Choices
+that contain commas need one of the first two forms. `KEY.name` on a user
+setting lists those users' names.
+
+Each source also returns a one-line **hint** ("Through 12/09/2026 — 14 days
+from cases.case_file_date (11/25/2026)") that the sending forms print under the
+box, so a restarted or empty list explains itself. The prefill endpoints return
+it as `hints`, beside `values` and `missing`.
+
 ### `contract_templates`
 
 | Column | Purpose |

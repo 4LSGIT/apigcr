@@ -72,12 +72,19 @@
 
     // prefill_schema entries: {key, label, type(text|number|date|money|options),
     // resolver, default, required}.
-    function render(schema, values, missing) {
+    // `hints` (optional): key → one server-written line on where a generated
+    // list came from (options rows with a list source — a date window, a
+    // setting, a template default). Shown under the box; absent → the markup
+    // is byte-identical to what shipped before hints existed.
+    function render(schema, values, missing, hints) {
       const el = box();
       lastSchema = Array.isArray(schema) ? schema : [];
       if (!el) return;
       const missingSet = new Set(missing || []);
       const vals = values || {};
+      const hintFor = (k) => (hints && typeof hints[k] === 'string' && hints[k])
+        ? `<div class="sf-hint sf-list-hint">${esc(hints[k])} Edit freely — what is here when you send is what the signer sees.</div>`
+        : '';
       el.innerHTML = lastSchema.length
         ? lastSchema.map(e => {
             const val = vals[e.key] != null ? vals[e.key] : '';
@@ -87,7 +94,8 @@
               const list = Array.isArray(val) ? val : [];
               input = `<textarea class="sf-f" data-key="${e.key}" rows="${Math.min(8, Math.max(3, list.length))}" ` +
                 `spellcheck="false" style="font-family:inherit;">${esc(list.join('\n'))}</textarea>` +
-                `<div class="sf-hint">One choice per line — the dropdown the signer picks from.</div>`;
+                `<div class="sf-hint">One choice per line — the dropdown the signer picks from.</div>` +
+                hintFor(e.key);
             } else if (e.type === 'date') {
               input = `<input type="date" class="sf-f" data-key="${e.key}" value="${mdyToIso(val)}">`;
             } else {

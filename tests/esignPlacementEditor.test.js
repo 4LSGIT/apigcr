@@ -882,3 +882,40 @@ describe('peCarryProps — date_input and dropdown options_key', () => {
     expect(out).not.toHaveProperty('options_key');
   });
 });
+
+// ─── list sources on options rows (2026-12-02) — the inline mirror ───────────
+describe('peValidateSchemaRow — list sources', () => {
+  const row = (list, over = {}) => ({ key: 'opts', label: 'Options', type: 'options',
+    resolver: null, default: null, required: false, list, ...over });
+  const errs = (r) => pe.peValidateSchemaRow(r, { types: ['text', 'options'], resolvers: [] });
+
+  test('valid specs produce no errors — and each is accepted by the server too', () => {
+    const good = [
+      { source: 'dates', from: 'today', count: 14, step: 'day', format: 'MM/DD/YYYY' },
+      { source: 'dates', from: '{{cases.case_file_date}}', count: 49, step: 'week', format: 'ddd, MMM D, YYYY' },
+      { source: 'setting', key: 'payment_methods' },
+      { source: 'static', options: ['a', 'b'] },
+    ];
+    for (const l of good) {
+      expect(errs(row(l))).toEqual([]);
+      expect(() => require('../services/esignPrefillLists').normalizeListSpec(l)).not.toThrow();
+    }
+  });
+
+  test.each([
+    ['a from that is not {{table.column}}', { source: 'dates', from: 'case_file_date', count: 14, format: 'MM/DD/YYYY' }],
+    ['count 50',                             { source: 'dates', from: 'today', count: 50, format: 'MM/DD/YYYY' }],
+    ['a format with no date token',          { source: 'dates', from: 'today', count: 3, format: 'x' }],
+    ['an empty setting key',                 { source: 'setting', key: '' }],
+    ['an empty static list',                 { source: 'static', options: [] }],
+    ['an unknown source',                    { source: 'sql' }],
+  ])('flags %s — and the server refuses it as well', (_l, l) => {
+    expect(errs(row(l)).join(' ')).toMatch(/list:/);
+    expect(() => require('../services/esignPrefillLists').normalizeListSpec(l)).toThrow();
+  });
+
+  test('a list on a non-options row is flagged', () => {
+    expect(errs(row({ source: 'static', options: ['a'] }, { type: 'text' })).join(' '))
+      .toMatch(/only options rows/);
+  });
+});

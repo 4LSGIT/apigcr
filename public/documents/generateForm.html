@@ -260,7 +260,7 @@ async function templateChanged(id) {
         { linkable_type: linkType, linkable_id: linkId }),
     ]);
     template = tplOut.template;
-    prefillFields.render(template.prefill_schema || [], prefills.values || {}, prefills.missing || []);
+    prefillFields.render(template.prefill_schema || [], prefills.values || {}, prefills.missing || [], prefills.hints || {});
     renderPlacementHint();
   } catch (err) {
     E('gf-fields').innerHTML = '';

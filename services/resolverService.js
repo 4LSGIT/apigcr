@@ -755,4 +755,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   };
 }
 
-module.exports = { resolve, scanExpressionRefs, ALLOWED_TABLES, BLOCKED_COLUMNS, PSEUDO_TABLES };
+module.exports = { resolve, scanExpressionRefs, ALLOWED_TABLES, BLOCKED_COLUMNS, PSEUDO_TABLES,
+  // the |date: token formatter — shared with esignPrefillLists so a generated
+  // date list speaks the same format language as every {{…|date:…}} modifier
+  formatDate };

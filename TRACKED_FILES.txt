@@ -1225,6 +1225,7 @@ services/esign/zohoSignProvider.js
 services/esignAlertService.js
 services/esignFilingService.js
 services/esignInlineImageService.js
+services/esignPrefillLists.js
 services/esignPrefillService.js
 services/esignSendService.js
 services/esignService.js
@@ -1610,6 +1611,7 @@ tests/esignPdfFill.test.js
 tests/esignPlacementEditor.test.js
 tests/esignPlacementEditorUi.test.js
 tests/esignPrefill.notice.test.js
+tests/esignPrefillLists.test.js
 tests/esignProvider.zoho.test.js
 tests/esignReconcile.test.js
 tests/esignReminders.test.js
@@ -2070,6 +2072,7 @@ tests/taskService.test.js
 tests/tasksEmailLink.mysql.test.js
 tests/tasksEmailLink.test.js
 tests/tasksUi.boot.test.js
+tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
 tests/test-credential-crypto.js
 tests/test-cron.js

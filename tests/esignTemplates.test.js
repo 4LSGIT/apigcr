@@ -954,7 +954,10 @@ describe('routes/api.esign.templates.js', () => {
 
     expect(res.json).toHaveBeenCalledTimes(1);
     const body = res.json.mock.calls[0][0];
-    expect(Object.keys(body).sort()).toEqual(['missing', 'values']);
+    // hints (2026-12-02): key → one line on where a generated list came from.
+    // Strings only — the guard is still that `context` never rides along.
+    expect(Object.keys(body).sort()).toEqual(['hints', 'missing', 'values']);
+    expect(body.hints).toEqual({});
     expect(body.values.debtor_name).toBe('John Q Smith');
     expect(res.status).not.toHaveBeenCalled();   // 200 path
   });
@@ -1112,7 +1115,7 @@ describe('POST /api/esign/resolve-prefills (2E) — leak guard', () => {
     await handler(req, res);
 
     expect(sent.values.debtor_name).toBe('John Q Smith');
-    expect(Object.keys(sent).sort()).toEqual(['missing', 'values']); // nothing else
+    expect(Object.keys(sent).sort()).toEqual(['hints', 'missing', 'values']); // nothing else
   });
 });
 

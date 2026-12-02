@@ -107,6 +107,23 @@ const EXPECTED =
   'style="font-family:inherit;">Ch 7\nCh 13 &amp; up</textarea>' +
   '<div class="sf-hint">One choice per line — the dropdown the signer picks from.</div></div>';
 
+describe('prefillFields — list hints (2026-12-02)', () => {
+  test('a hint is shown under its options box, escaped; no hints → pinned markup unchanged', () => {
+    const s = sandbox();
+    s.make('one').render(SCHEMA, VALUES, [], { chapter: 'Through 12/09/2026 <b>x</b>.' });
+    const html = s.html('one');
+    expect(html).toContain('<div class="sf-hint sf-list-hint">Through 12/09/2026 &lt;b&gt;x&lt;/b&gt;. Edit freely');
+    s.make('two').render(SCHEMA, VALUES, ['fee', 'filed_on'], {});
+    expect(s.html('two')).toBe(EXPECTED);
+  });
+
+  test('a hint for a non-options key is ignored', () => {
+    const s = sandbox();
+    s.make('one').render(SCHEMA, VALUES, [], { fee: 'nope' });
+    expect(s.html('one')).not.toContain('sf-list-hint');
+  });
+});
+
 describe('prefillFields — the markup is pinned', () => {
   test('renders the extraction-time DOM character for character', () => {
     const s = sandbox();

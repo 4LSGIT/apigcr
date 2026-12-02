@@ -577,7 +577,9 @@ const RESOLVER_NAMES = Object.freeze(new Set(Object.keys(RESOLVERS)));
 // expression-addressable — the bespoke `debtor2.*` resolvers cover the joint
 // debtor, and widening the anchor set is a deliberate future decision, not a
 // default. trigger_data is INVALID here (there is no trigger at send time);
-// esignTemplateService rejects it at save.
+// esignTemplateService rejects it at save. {{setting.KEY}} IS valid
+// (2026-12-02) — a firm-wide value as a prefill: "{{setting.fee_ch7}}", or as
+// a fallback, "{{cases.case_fee|default:{{setting.fee_ch7}}}}".
 //
 // SEMANTICS stay this layer's, not resolverService's: any unresolved
 // placeholder or resolve failure yields '' (never a literal '{{…}}' on a
@@ -598,7 +600,7 @@ function isExpressionResolver(resolver) {
 /**
  * PURE save-time checks for one expression (syntax + table/column policy).
  * The column-EXISTENCE check needs a db and lives in
- * esignTemplateService.assertExpressionColumnsExist; this covers everything
+ * esignTemplateService.assertPrefillRefsExist; this covers everything
  * checkable without one. Throws ESIGN_BAD_RESOLVER; returns the scanned refs
  * on success so the caller can batch the existence query.
  *
@@ -624,6 +626,18 @@ function validateExpressionResolver(resolver) {
       `Expression resolver ${JSON.stringify(resolver)} has no table.column reference.`);
   }
   for (const { table, column } of refs) {
+    // {{setting.KEY}} / {{setting.KEY.field}} (2026-12-02): an app_settings
+    // value as a prefill — resolverService's pseudo-table, read through
+    // lib/settingRefs (exact key, never a secret). Existence is a SAVE-time db
+    // check (esignTemplateService.assertPrefillRefsExist), like columns.
+    if (table === 'setting') {
+      if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z_]+)?$/.test(column)) {
+        throw _err('ESIGN_BAD_RESOLVER',
+          `Expression resolver references "setting.${column}", which is not a setting ` +
+          `reference (use setting.KEY, or setting.KEY.name / .email on a user setting).`);
+      }
+      continue;
+    }
     if (!resolverService.ALLOWED_TABLES.includes(table)) {
       throw _err('ESIGN_BAD_RESOLVER',
         `Expression resolver references table "${table}", which is not resolvable ` +
@@ -688,10 +702,12 @@ async function resolveExpression(db, resolver, exprRefs) {
  *          values  — key → formatted string for EVERY schema key
  *          missing — keys whose final value is '' (required or not; the
  *                    caller applies its own required policy)
+ *          hints   — key → one line on where a generated list came from
+ *                    (options rows with a `list` source only)
  *          context — the loaded case context (sendFromTemplate derives the
  *                    document-name suffix from it)
  */
-async function resolvePrefills(db, templateOrId, linkable = null) {
+async function resolvePrefills(db, templateOrId, linkable = null, { now = null } = {}) {
   let template = templateOrId;
   if (template == null || typeof template !== 'object') {
     // Lazy require — templateService does not depend on this module, but keep
@@ -712,9 +728,25 @@ async function resolvePrefills(db, templateOrId, linkable = null) {
 
   const values = {};
   const missing = [];
+  const hints = {};
 
   for (const entry of schema) {
     let raw = '';
+
+    // LIST SOURCES (2026-12-02) — an options row may declare where its list
+    // comes from (a date window, a setting, a default list). Resolved even
+    // without a linkable: 'today' windows, settings and static lists need no
+    // record, and a from-date with no record follows its own if_past rule.
+    // See services/esignPrefillLists.js.
+    if (entry.type === 'options' && entry.list != null) {
+      const out = await require('./esignPrefillLists').resolveList(db, entry.list, {
+        exprRefs, now, where: `prefill "${entry.key}"`,
+      });
+      values[entry.key] = formatValue('options', out.options);
+      if (out.hint) hints[entry.key] = out.hint;
+      if (values[entry.key].length === 0) missing.push(entry.key);
+      continue;
+    }
 
     if (entry.resolver != null && hasLinkable) {
       if (isExpressionResolver(entry.resolver)) {
@@ -746,7 +778,7 @@ async function resolvePrefills(db, templateOrId, linkable = null) {
     if (isEmpty) missing.push(entry.key);
   }
 
-  return { values, missing, context };
+  return { values, missing, hints, context };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -375,12 +375,28 @@ function validateTemplateInput(t, resolverWhitelist) {
 
     // 'options' rows (2026-07-31) are LIST-valued: they feed dropdown
     // placements via options_key, never body placeholders or text fields.
-    // They take NO resolver and NO default — the list is typed by staff at
-    // send time, and any auto-computation (e.g. the post-filing fee
-    // agreement's 14-day first-payment window) lives in the SENDING FORM
-    // that owns that business rule, not here. Deliberate scoping (Fred,
-    // 2026-07-31): every existing resolver is scalar-shaped, and a
-    // form-specific date rule does not belong in the shared prefill layer.
+    // They take NO resolver and NO default (both are scalar-shaped). The list
+    // is typed by staff at send time — or, since 2026-12-02, pre-filled from
+    // the row's `list` source (a date window, an app setting, a default
+    // list; services/esignPrefillLists.js). That replaced the 2026-07-31
+    // scoping that kept the 14-day first-payment window hard-coded in
+    // sendingform-bk.html: a declarative, domain-free spec on the template
+    // is not a form-specific rule in the shared layer, and it reaches every
+    // sender instead of one. Staff can still edit the list on any form.
+    let list = null;
+    if (e.list != null) {
+      if (e.type !== 'options') {
+        throw _err('ESIGN_BAD_PREFILL_SCHEMA',
+          `prefill_schema[${i}] ("${key}") has a list source but is a ${e.type} row — ` +
+          `list sources feed options rows only. For a single value from a setting use the ` +
+          `resolver {{setting.KEY}}.`);
+      }
+      const lists = require('./esignPrefillLists');
+      list = lists.normalizeListSpec(e.list, `prefill_schema[${i}] ("${key}")`);
+      const ref = lists.fromRef(list);
+      // Same table/column policy as any expression resolver.
+      if (ref) require('./esignPrefillService').validateExpressionResolver(list.from);
+    }
     if (e.type === 'options') {
       if (resolver !== null) {
         throw _err('ESIGN_BAD_RESOLVER',
@@ -400,7 +416,7 @@ function validateTemplateInput(t, resolverWhitelist) {
       // ({{table.column|modifier}}, delegated to resolverService). The pure
       // checks (syntax, allowed table, blocked column, no trigger_data) run
       // here; the column-EXISTENCE check needs a db and runs in
-      // createTemplate/updateTemplate via assertExpressionColumnsExist.
+      // createTemplate/updateTemplate via assertPrefillRefsExist.
       const prefill = require('./esignPrefillService');
       if (prefill.isExpressionResolver(resolver)) {
         prefill.validateExpressionResolver(resolver); // throws ESIGN_BAD_RESOLVER
@@ -421,6 +437,9 @@ function validateTemplateInput(t, resolverWhitelist) {
       resolver,
       default: e.default == null ? null : String(e.default),
       required: Boolean(e.required),
+      // Present only when declared, so every pre-existing schema row
+      // round-trips byte-identical.
+      ...(list ? { list } : {}),
     };
   });
 
@@ -679,7 +698,7 @@ async function getTemplatePdf(db, templateId) {
 /**
  * Phase 3 closes 2B's passthrough: reminder_seq_id must reference an EXISTING,
  * ACTIVE sequence_templates row at save time. Same posture as
- * assertExpressionColumnsExist below — the author is right there, so a
+ * assertPrefillRefsExist below — the author is right there, so a
  * dangling id stops the save instead of silently producing sends that never
  * nudge. Runtime stays defensive anyway (enrollContactByTemplateId throws on
  * a missing/inactive template and the send's best-effort wrapper records it):
@@ -766,19 +785,46 @@ async function _assertCompletionTargetsExist(db, targets) {
  *
  * @throws ESIGN_BAD_RESOLVER naming every missing table.column
  */
-async function assertExpressionColumnsExist(db, prefillSchema) {
+async function assertPrefillRefsExist(db, prefillSchema) {
   const prefill = require('./esignPrefillService');
 
+  const lists = require('./esignPrefillLists');
+
   const pairs = new Map(); // 'table.column' → {table, column}
+  const settingPaths = new Set(); // 'KEY' / 'KEY.field'
   for (const e of prefillSchema || []) {
     if (e && e.resolver != null && prefill.isExpressionResolver(e.resolver)) {
       // Re-scan (pure, cheap) rather than threading refs through clean —
       // validateExpressionResolver already proved these parse and pass policy.
       for (const ref of prefill.validateExpressionResolver(e.resolver)) {
-        pairs.set(`${ref.table}.${ref.column}`, ref);
+        if (ref.table === 'setting') settingPaths.add(ref.column);
+        else pairs.set(`${ref.table}.${ref.column}`, ref);
       }
     }
+    // List sources (2026-12-02): a date window's from-column and a setting
+    // list's key get the same "the author is right here" existence check.
+    if (e && e.list) {
+      const ref = lists.fromRef(e.list);
+      if (ref) pairs.set(`${ref.table}.${ref.column}`, ref);
+      if (e.list.source === 'setting') settingPaths.add(e.list.key);
+    }
   }
+
+  // Settings first: one read through get_setting's gate (exact key, never a
+  // secret, .field only on user settings). A typo'd key would otherwise print
+  // an empty fee line or an empty dropdown weeks later.
+  if (settingPaths.size) {
+    const settingRefs = require('../lib/settingRefs');
+    const map = await settingRefs.load(db, settingPaths);
+    const bad = [...settingPaths]
+      .map((p) => ({ p, r: settingRefs.valueFor(map, p) }))
+      .filter((x) => x.r.error)
+      .map((x) => `setting.${x.p}: ${x.r.error}`);
+    if (bad.length) {
+      throw _err('ESIGN_BAD_RESOLVER', `Setting reference(s) cannot be used: ${bad.join('; ')}.`);
+    }
+  }
+
   if (pairs.size === 0) return;
 
   const list = [...pairs.values()];
@@ -808,7 +854,7 @@ async function assertExpressionColumnsExist(db, prefillSchema) {
  */
 async function createTemplate(db, input, resolverWhitelist) {
   const { clean, warnings } = validateTemplateInput(input, resolverWhitelist);
-  await assertExpressionColumnsExist(db, clean.prefillSchema);
+  await assertPrefillRefsExist(db, clean.prefillSchema);
   await _assertReminderSeqExists(db, clean.reminderSeqId);
   await _assertCompletionTargetsExist(db, clean.completionTargets);
 
@@ -893,7 +939,7 @@ async function updateTemplate(db, id, input, resolverWhitelist) {
   };
 
   const { clean, warnings } = validateTemplateInput(merged, resolverWhitelist);
-  await assertExpressionColumnsExist(db, clean.prefillSchema);
+  await assertPrefillRefsExist(db, clean.prefillSchema);
   await _assertReminderSeqExists(db, clean.reminderSeqId);
   await _assertCompletionTargetsExist(db, clean.completionTargets);
 
@@ -959,7 +1005,9 @@ module.exports = {
   updateTemplate,
   deactivateTemplate,
   listActiveTemplateKinds,
-  assertExpressionColumnsExist,
+  assertPrefillRefsExist,
+  // pre-2026-12-02 name (it only checked expression columns then)
+  assertExpressionColumnsExist: assertPrefillRefsExist,
   setTemplatePdf,
   getTemplatePdf,
   // pure — shared with sendService + tests

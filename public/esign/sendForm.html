@@ -538,7 +538,7 @@ async function templateChanged(id) {
         { linkable_type: 'case', linkable_id: caseId }),
     ]);
     template = tplOut.template;
-    prefillFields.render(template.prefill_schema || [], prefills.values || {}, prefills.missing || []);
+    prefillFields.render(template.prefill_schema || [], prefills.values || {}, prefills.missing || [], prefills.hints || {});
 
     // Doc name default mirrors the server's _defaultTemplateDocName:
     // '{Template name} – {last whitespace token of Primary's name}'.
