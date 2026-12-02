@@ -1,5 +1,5 @@
 {
-  "_record": "Client Feedback Survey — YisraForm port of Jotform 231151773843153 (\"Customer Feedback Survey\", app.4lsg.com/feedback). form_key \"feedback\", link_type case, visibility public, badLink degrade (the generic link keeps working; such submissions land in the Form Inbox). One card per Jotform page; Jotform's page-hide rules became section showWhen; its URL condition (google review = YES → Google) became external.postSubmit.redirectWhen, guarded by the rating so a hidden stale YES never redirects. The published definition = this \"definition\" plus onSubmit.workflows = [{ id: <the \"Client Feedback Survey — notify\" workflow id>, initData: {} }], composed by the setup console script (the id is assigned when the workflow is created). Pinned by tests/feedbackSurvey.template.test.js.",
+  "_record": "Client Feedback Survey — YisraForm port of Jotform 231151773843153 (\"Customer Feedback Survey\", app.4lsg.com/feedback). form_key \"feedback\", link_type case, visibility public, badLink degrade (the generic link keeps working; such submissions land in the Form Inbox). One card per Jotform page; Jotform's page-hide rules became section showWhen; its URL condition (google review = YES → Google) became external.postSubmit.redirectWhen, guarded by the rating so a hidden stale YES never redirects. The published definition = this \"definition\" plus onSubmit.workflows = [{ id: <the \"Client Feedback Survey — notify\" workflow id>, initData: {} }], composed by the setup console script (the id is assigned when the workflow is created). Live since 2026-12-02 as form_templates id 12, its workflow id 56. The rating draws as stars (radio display \"stars\"). Pinned by tests/feedbackSurvey.template.test.js.",
   "form_key": "feedback",
   "title": "Client Feedback Survey",
   "link_type": "case",
@@ -260,7 +260,7 @@
                 "label": "On a scale of 1 to 5, how would you rate our service?",
                 "sublabel": "1 is Terrible, 5 is Outstanding",
                 "required": true,
-                "columns": 1,
+                "display": "stars",
                 "options": [
                   {
                     "value": "1",
@@ -377,7 +377,7 @@
               {
                 "name": "callback_note",
                 "type": "content",
-                "text": "Please leave your contact information below so we can reach out to you and to enter you into a drawing for an Amazon gift card.",
+                "text": "You asked us to call you — please leave your contact information below so we can reach out to discuss how we can improve our service. You will also be entered into a drawing for an Amazon gift card.",
                 "showWhen": [
                   {
                     "field": "call_back",

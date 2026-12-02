@@ -352,6 +352,10 @@ describe('end to end: the Jotform logic on what a client gets', () => {
       '[intro]', 'service_type', 'has_suggestions', 'would_recommend', 'knows_someone',
       'rating', 'google_review', 'name+phone+email',
     ]);
+    // the rating rides the real projection as stars (display:"stars")
+    const ratingGroup = p.doc.querySelector('input[name="rating"]').closest('.yc-radio-group');
+    expect(ratingGroup.classList.contains('yc-stars')).toBe(true);
+    expect(ratingGroup.querySelectorAll('.yc-star').length).toBe(5);
     // drawing card prefilled from the case's Primary (the 3-field load)
     expect(p.doc.querySelector('[name="name"]').value).toBe('Monika Client');
     expect(p.doc.querySelector('[name="email"]').value).toBe('monika@x.test');
@@ -404,6 +408,9 @@ describe('end to end: the Jotform logic on what a client gets', () => {
     // last card: the call-back note replaces the drawing note (Jotform 94=YES: hide 109, show 111)
     p.doc.querySelector('.yc-card-prev').click(); await sleep(30);         // review → last card
     expect(visibleContent(p)).toEqual(['callback_note']);
+    // the note says WHY we are asking for their details (they asked for a call)
+    expect(activeCard(p).querySelector('[data-yc-content="callback_note"]').textContent)
+      .toContain('You asked us to call you');
     p.doc.querySelector('.yc-card-next').click(); await sleep(30);         // back to review
     const { panel } = await submit(p);
     expect(p.navs).toEqual([]);

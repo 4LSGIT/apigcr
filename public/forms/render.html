@@ -646,6 +646,24 @@
         // an explicit value wins everywhere — including on mobile — exactly
         // as it does for checkgroup. Absent → the flex row (wraps naturally,
         // stacks on mobile via the existing media query).
+        if (f.display === 'stars') {
+          // display:"stars" (2026-12-02): the SAME radio inputs drawn as a row
+          // of stars (yc-forms.css .yc-stars) — collect(), validation,
+          // conditions, auto-advance, the review page and the PDF see a plain
+          // radio. Each label keeps its option text (screen readers, hover
+          // title, the review); the glyph is decoration. Fill = CSS :has(),
+          // so populate()/drafts/view mode need no script.
+          input = el('div', { class: 'yc-radio-group yc-stars', role: 'radiogroup' });
+          (f.options || []).forEach(function (o) {
+            var op = optOf(o);
+            input.appendChild(el('label', { title: op.label }, [
+              el('input', { type: 'radio', name: f.name, value: op.value, 'aria-label': op.label }),
+              el('span', { class: 'yc-star', 'aria-hidden': 'true', text: '\u2605' }),
+              el('span', { class: 'yc-star-text', text: op.label })
+            ]));
+          });
+          break;
+        }
         input = el('div', { class: 'yc-radio-group' });
         if (f.columns === 1) {
           input.className = 'yc-radio-group yc-radio-grid';

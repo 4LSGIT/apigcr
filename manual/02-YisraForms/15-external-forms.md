@@ -32,47 +32,46 @@ Two rules worth internalising:
   `public` does not publish it, and publishing does not change visibility. The
   external routes serve the **published** definition only — so a template can
   sit at `public` with `definition IS NULL` and serve nothing until you publish.
-- **Flipping *off* `internal` is refused** while the published definition
-  carries anything in the refusal list below. Flipping *back* to `internal` is
-  always allowed.
+- **Flipping *off* `internal` takes a form developer** — the `form_dev` role,
+  `it`, or a superuser (`lib/auth.formDev.js`); anyone else gets a 403 naming
+  the role. Flipping *back* to `internal` is always allowed, by anyone.
 
-## The refusal invariant
+## Code, CSS, hooks and embeds on external forms
 
-A published definition carrying any of these is **refused** on external
-surfaces — never stripped, never partially served:
+**They serve, and they run in the client's browser.** Until 2026-08-16 a
+published definition carrying `code`, `css`, `hooks` or an `embed` field was
+refused externally (the old "refusal invariant"). That was reversed — the
+decision and its reasoning are in `ref/EXTERNAL_CODE_CSS_DECISION.md` — and the
+controls are now **who may author** and **warnings at the moment of exposure**:
 
-| Refused | Why |
-|---------|-----|
-| `code` | Arbitrary JS execution |
-| `css` | Arbitrary style injection |
-| `hooks` | Arbitrary JS execution |
-| any `type: "embed"` field | Third-party iframe on a public page |
+| Control | What it does |
+|---------|--------------|
+| Authoring gate | Introducing, changing or removing top-level `code`, `css` or `hooks` (create, update, version restore) takes a form developer. The check compares against what is stored, so other staff can still edit the fields of a form that carries code |
+| Exposure gate | Setting visibility to `portal` or `public` takes a form developer |
+| Warnings | The visibility select and the publish confirm restate the rule, and the builder shows a standing "⚠ runs in clients' browsers" badge on an exposed template that carries any of them: **no third-party scripts, fonts, pixels or tracker iframes** — any outside resource tells its host that the visitor is on a bankruptcy firm's form |
+| Publish notice | Publishing such a definition onto a non-internal template returns `external_executes` (the keys that will run), shown in the builder's error bar. Informational — nothing is blocked |
+| Separate origin | `/p`, `/f`, the external renderer and `/api/ext` serve from the landing host (`4lsg.com`); `app.4lsg.com` 302s the page paths there. Form code therefore runs where no staff login lives — it cannot read the staff JWT |
 
-`hooks: null` and empty strings scan clean — only a real value trips it.
+`scanExternalRefusals` (`services/formTemplateService.js`) keeps its old name
+but refuses nothing: it lists the executing keys for the notice and the badge.
+An embed's `src` is still re-checked as https-only before it renders.
 
-`type: "content"` fields (§Q — display-only image/text) are **not** refused:
-every value reaches the DOM via `textContent`/`setAttribute` with no markup
-path, so they are external-safe by construction and render on public forms.
-The image carries `referrerpolicy="no-referrer"` and any link
+`type: "content"` fields (§Q — display-only image/text) were never part of
+this: every value reaches the DOM via `textContent`/`setAttribute` with no
+markup path. The image carries `referrerpolicy="no-referrer"` and any link
 `rel="noopener noreferrer"`, so the case credential in the form URL never
-rides a referrer.
+rides a referrer. Presentation keys — `layout: "card"` (X6, §R), a radio's
+`display: "stars"`, `prefix`/`suffix`, `columns` — are plain content too and
+ride the projection like any display key.
 
-`layout: "card"` (X6, §R) is likewise **not** a refusal concern — it is pure
-presentation (chapter 13), rides the projection like any display key, and is
-exactly where card mode matters most: a phone submitter pages through short
-cards instead of scrolling a wall.
+**For styling, prefer `external.appearance`** (backdrop gradient, strict hex
+colours): no form developer needed, nothing can execute. Reach for `css` only
+when appearance and the built-in field options cannot do it.
 
-The scan runs **on every external request**, not just at the moment you flip
-visibility, because publishing can change the definition after the flip. It
-also runs at publish time: publishing a definition with a refused key onto a
-non-internal template succeeds but returns `external_refusals`, and the builder
-warns that external requests are now 404ing until you publish a clean
-definition or set visibility back to `internal`.
-
-**A refused template is indistinguishable from a template that does not
-exist.** Missing, unpublished, wrong visibility, and refused all return the
-same generic 404 with the same body. That is deliberate — the external surface
-is not an oracle for which form keys exist.
+**A template the routes will not serve is indistinguishable from one that
+does not exist.** Missing, unpublished and wrong visibility all return the same
+generic 404 with the same body — the external surface is not an oracle for
+which form keys exist.
 
 ---
 
@@ -87,8 +86,8 @@ GET /f/intake?case_id=ABC12345&src=facebook
 
 - **form_key is shape-gated** against `^[a-z0-9_]{1,50}$` before it is embedded
   anywhere. A bad shape gets the generic 404 **without touching the database** —
-  the route stays oracle-free by never querying at all. Existence, visibility,
-  and refusal are the API's call one hop later.
+  the route stays oracle-free by never querying at all. Existence and
+  visibility are the API's call one hop later.
 - **Every query param is forwarded** except the four the route and renderer own:
   `form_key`, `ext`, `preview`, `template_id`. `case_id` rides through, and so
   does any staff-declared `urlParam`.
@@ -156,7 +155,8 @@ Then `?src=facebook` fills it. Rules, all enforced at publish:
 
 **Reserved names** (`URL_PARAM_RESERVED`, `services/formTemplateService.js`):
 `form_key`, `ext`, `preview`, `template_id`, `link_id`, `case_id`,
-`contact_id`, `appt_id`.
+`contact_id`, `appt_id`, plus `f` and `t` (the branded host page's own) and
+`b` (the redirect back-link).
 
 **Ordering.** URL prefill is applied *after* server, `$load`, and resolver
 prefill. Under the default `prefillMode: "ifEmpty"` the server data wins and the
@@ -267,19 +267,18 @@ Everything else on the querystring passes through verbatim to `/f/:form_key`,
 which then applies its own reserved-param filter. So `case_id`, `src`, and any
 declared `urlParam` all survive both hops.
 
-> **Open item:** `f` and `t` are not yet in `URL_PARAM_RESERVED`. Until they
-> are, a staff-authored field declaring `urlParam: "f"` publishes cleanly and
-> then silently never receives its value on the host page. Verified 2026-08-12:
-> no template declares either name — `intake`'s `src` is the only `urlParam` in
-> the table. The names are two consts (`P_FORM`, `P_TITLE`) at the top of the
-> page's script if the reserved-list call goes the other way.
+`f` and `t` are in `URL_PARAM_RESERVED`, so no form can declare a `urlParam`
+the host page would swallow — publish refuses it. Renaming either means
+changing the two consts (`P_FORM`, `P_TITLE`) at the top of the page's script
+and that list together.
 
 **Behaviour.**
 
-- **Height.** Same-origin (`app.4lsg.com`) the iframe auto-grows to its content
-  and the page scrolls. Cross-origin (a mapped vanity domain) it falls back to a
-  viewport-filling iframe that scrolls internally. Both work; no change to
-  `render.html` is needed.
+- **Height.** When the frame is same-origin with the page — the live page
+  frames the relative `/f/<key>`, so both are served from the landing host —
+  the iframe auto-grows to its content and the page scrolls. A copy that frames
+  the form from another host falls back to a viewport-filling iframe that
+  scrolls internally. Both work; no change to `render.html` is needed.
 - **Title.** `render.html` sets `document.title` but renders no visible heading,
   so the host page lifts the title out of the frame and displays it. Cross-origin
   that isn't readable — pass `t` instead. The heading stays hidden rather than
@@ -464,12 +463,13 @@ Submissions tab, whether or not the form carries the flag.
 ## Publishing checklist
 
 1. Build and **publish** the template as normal (Part 14).
-2. Confirm the published definition carries no `code`, `css`, `hooks`, or
-   `embed` field — otherwise the visibility flip is refused.
-3. Set **visibility** to `public`.
+2. If the definition carries `code`, `css`, `hooks` or an `embed` field, check
+   it loads nothing from a third party — it will run in clients' browsers.
+3. Set **visibility** to `public` (a form developer's act).
 4. Choose `external.badLink` — `reject` for links that always carry a real
    `case_id`, `degrade` for anything a stranger might open.
-5. Add `external.postSubmit.message` so submitters get a terminal thank-you.
+5. Add `external.postSubmit.message` so submitters get a terminal thank-you
+   (and `redirect` / `redirectWhen` if some or all should land elsewhere).
 6. Declare a `urlParam` on a hidden field for any attribution you want
    (`src` is the convention).
 7. Test the bare link: `/f/<form_key>?case_id=…`.

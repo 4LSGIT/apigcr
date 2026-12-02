@@ -618,6 +618,63 @@ body {
   pointer-events: none;
 }
 
+/* Star rating — a radio with display:"stars" (render.html, 2026-12-02).
+   Real radio inputs underneath: visually hidden but focusable, so Tab and the
+   arrow keys work and the focus ring lands on the star. One star per option,
+   filled up to the checked one by :has() — no script, so populate(), draft
+   restore and view mode fill correctly. A pointer previews on hover. The
+   option text stays in the DOM (visually hidden) for screen readers.
+   Specificity (two classes) beats the mobile .yc-radio-group column rule, so
+   the stars stay one row on a phone. */
+.yc-radio-group.yc-stars {
+  display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.yc-radio-group.yc-stars label {
+  position: relative;
+  gap: 0;
+  padding: 2px 4px;
+  font-size: 2.2rem;
+  line-height: 1;
+  border-radius: 6px;
+}
+.yc-radio-group.yc-stars input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+.yc-stars .yc-star {
+  color: var(--border-strong);
+  transition: color .12s ease, transform .12s ease;
+}
+.yc-stars .yc-star-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.yc-stars label:has(input:checked) .yc-star,
+.yc-stars label:has(~ label input:checked) .yc-star {
+  color: var(--yc-star, #f5b301);
+}
+@media (hover: hover) {
+  .yc-stars:hover label .yc-star { color: var(--border-strong); }
+  .yc-stars:hover label:hover .yc-star,
+  .yc-stars:hover label:has(~ label:hover) .yc-star { color: var(--yc-star, #f5b301); }
+  .yc-stars label:hover .yc-star { transform: scale(1.12); }
+}
+.yc-stars label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 
 /* ═══════════════════════════════════════════════════════════════════════════
    CHECKBOXES

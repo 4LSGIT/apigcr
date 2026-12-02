@@ -29,9 +29,12 @@ can change them). Nothing is scheduled: the survey is sent when staff send it.
 Automatic sending (for example when a bill is paid in full) is not set up —
 the attorney decides when that happens.
 
-The bare link without a case (`/p/form?f=feedback`) works too. Its
-submissions are **unlinked** — they appear in **More → Form Inbox** to be
-attached to a case, and the office email says so.
+The old short link `app.4lsg.com/feedback` — what the office used to text by
+hand — forwards to the same form (`public/feedback.html`; any `case_id` on it
+rides along). Without a case, as from that link or the bare
+`/p/form?f=feedback`, a submission is **unlinked** — it appears in
+**More → Form Inbox** to be attached to a case, and the office email says so.
+The Jotform itself is no longer linked from anywhere.
 
 ## What the client sees
 
@@ -45,10 +48,14 @@ One question per screen, Back/Next, and a review page before Submit:
      name, phone and email.
    - **No** → is there anything we can do to change your mind? → if **yes**,
      how could we improve?
-5. Rate our service, 1 (Terrible) to 5 (Outstanding). (required)
+5. Rate our service — a row of five stars, 1 (Terrible) to 5 (Outstanding). (required)
    - **1–3** → would you like us to call you to discuss it?
    - **4–5** → would you be willing to give us a positive review on Google?
-6. Their name, phone and email for the drawing (all optional).
+6. Their name, phone and email for the drawing (all optional). The note above
+   the fields follows their answers: a client who asked for a call is told
+   that is why we want their details (and that they are in the drawing too);
+   everyone else is invited into the drawing; a client headed to Google is
+   told they will be sent there on submit.
 
 **After Submit:** a client who rated 4–5 **and** said yes to a Google review is
 taken straight to the firm's Google review page. Everyone else sees a thank-you
@@ -83,6 +90,8 @@ the setting — no automation needs editing. The work is done by the workflow
 - The referral screen is headed "Who should we reach out to?", so the client
   knows the name and phone are the other person's.
 - The drawing contact is prefilled from the case when the link carries one.
+- The rating is a row of stars (radio display `stars`) instead of a 1–5 scale.
+- The call-back note says why we are asking for their details.
 - The Google redirect also checks the rating, so a client who said yes and then
   lowered their rating to 1–3 is not sent to Google.
 - The office email goes to a setting (SB) instead of the Jotform's fixed

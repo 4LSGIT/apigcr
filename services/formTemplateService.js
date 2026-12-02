@@ -413,6 +413,29 @@ function validateDefinition(def) {
       }
     }
 
+    // display (2026-12-02, the feedback survey's 1–5 rating): "stars" draws a
+    // radio as one row of stars — one per option, filled up to the choice.
+    // Presentation only: the same radio inputs, so collect(), validation,
+    // conditions, auto-advance, the review page and the PDF see a plain
+    // radio (option labels still print). Never part of fieldSignature.
+    // "stars" is the only value — anything else is refused, not ignored (the
+    // layout-typo rule). One row, so `columns` is refused beside it; and a
+    // star row past 10 stops reading as a rating.
+    if (field.display !== undefined && field.display !== null) {
+      if (field.type !== 'radio') {
+        throw badRequest(`${path}.display is only allowed on type "radio"`);
+      }
+      if (field.display !== 'stars') {
+        throw badRequest(`${path}.display "${field.display}" is not supported — the only display is "stars" (omit the key for the default radio list)`);
+      }
+      if (field.columns !== undefined && field.columns !== null) {
+        throw badRequest(`${path}: display "stars" draws a single row — remove columns`);
+      }
+      if (Array.isArray(field.options) && field.options.length > 10) {
+        throw badRequest(`${path}: display "stars" takes at most 10 options`);
+      }
+    }
+
     // prefix / suffix (D4 A1): display-only input adornments ("$", "%",
     // "/mo"). number and text only — the renderer styles exactly those two,
     // and an accepted-but-unrendered key would be the silent no-op this

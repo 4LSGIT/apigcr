@@ -113,9 +113,25 @@ A **root-level** `"layout": "card"` renders each top-level section as a card sho
 - **Review page.** The last card's Next reads "Review and Submit" and runs the **full, unscoped** validation — a required field on any card (visited or not) blocks entry with that card revealed and scrolled, mirroring tab-reveal. The review lists every visible answer, numbered 1..N across the whole form (option **labels**, checkbox Yes/No, blank = —, `hidden` and display-only fields skipped, repeater items enumerated), each row carrying its own Edit link back to its card, and titled cards keeping their heading; Submit is the standard `#saveBtn`, revealed only here, and a failed Submit likewise reveals the offending card.
 - **Modes.** Preview shows the cards with **free navigation** (Next never blocks, dots all clickable, no errors painted) so an author can page through layout; the submission **view** (`?view_submission`) ignores `layout` and renders flat — a stepper on a read-only submission is N clicks to read answers, the same reasoning that flattens the PDF.
 
-### `embed` fields (internal-only)
+### Star ratings — radio `display: "stars"` (2026-12-02)
 
-`{ "name": "ash_auto", "type": "embed", "src": "https://calendly.com/…", "height": 600 }` renders an `<iframe>` (https-only, ≤ 2000 chars, positive-int height, default 600). Display-only: never collected, validated, or saved; excluded from the schema signature; not allowed inside repeaters; can't be a condition or derive target; `showWhen` works. The iframe carries `data-yc-embed="{name}"` for code to target. **Internal forms only** — embeds are in the portal security-review bucket.
+```json
+{ "name": "rating", "type": "radio", "display": "stars", "required": true,
+  "options": [{ "value": "1", "label": "1 — Terrible" }, "2", "3", "4", { "value": "5", "label": "5 — Outstanding" }] }
+```
+
+Draws a radio as one row of stars, one per option (lowest first), filled up to
+the choice; a mouse previews on hover. In the builder: select the radio field →
+**Display → Stars**. It is presentation only — the inputs underneath are the
+same radios, so validation, conditions, card auto-advance, the review page and
+the PDF behave exactly as for a plain radio and show the option's **label**
+("5 — Outstanding"), which is also what screen readers read. One row, so
+`columns` is refused beside it, and at most 10 options. Works on external forms.
+The Client Feedback Survey's rating uses it.
+
+### `embed` fields
+
+`{ "name": "ash_auto", "type": "embed", "src": "https://calendly.com/…", "height": 600 }` renders an `<iframe>` (https-only, ≤ 2000 chars, positive-int height, default 600). Display-only: never collected, validated, or saved; excluded from the schema signature; not allowed inside repeaters; can't be a condition or derive target; `showWhen` works. The iframe carries `data-yc-embed="{name}"` for code to target. Embeds also serve on external forms (since 2026-08-16 — see [External forms](15-external-forms.md#code-css-hooks-and-embeds-on-external-forms)): a third-party iframe on a public form tells its host the visitor is on a bankruptcy firm's form, so frame only what the form needs.
 
 ### `content` fields (external-safe, §Q)
 
@@ -151,16 +167,16 @@ Data that lives on the entity itself should use `apiColumn`, not prefill. Prefil
 
 ## Custom Logic — where it goes
 
-The routing rule (Slice 2.6 reformulation — the old "executable code never in the DB" rule is superseded; the invariant is now **internal surfaces only**):
+The routing rule (Slice 2.6 reformulation — the old "executable code never in the DB" rule is superseded; since 2026-08-16 who may *author* it is gated instead — see below):
 
 | Need | Mechanism |
 |------|-----------|
-| Do something server-side after save | `onSubmit.workflow` → YisraFlow workflow (custom_code steps run in the server VM) |
+| Do something server-side after save | `onSubmit.workflow(s)` → YisraFlow workflow (custom_code steps run server-side, in a sandboxed child process) |
 | Compute/fetch values on load | `apiColumn` / `$load` / `prefill` resolver expressions |
 | **Per-form** client-side behavior | Definition `code` key — JavaScript stored in the definition, edited in the builder's Form settings, versioned with the form |
 | **Shared** client-side behavior (several forms) | Repo hook file — `hooks: "myform"` names `/forms/hooks/myform.js` |
 
-`code` and `hooks` are **mutually exclusive** on one template (server-enforced). Both may define `window.ycHooks = { onLoad(form, data), onSave(form, result) }`, both run before `init()` with try/catch isolation, and **neither runs in preview**. `code` is ≤ 32 KB and syntax-checked at save (`new Function` parse); hooks names are validated against `^[a-zA-Z0-9_-]{1,50}$` (no paths). DB-stored `code`/`css` execute on internal surfaces only — a future external/portal render route must **refuse** (never strip) templates carrying `code`, `css`, or `hooks`. Publishing a template that carries `code` is superuser-gated. See `public/forms/hooks/readme.md`.
+`code` and `hooks` are **mutually exclusive** on one template (server-enforced). Both may define `window.ycHooks = { onLoad(form, data), onSave(form, result) }`, both run before `init()` with try/catch isolation, and **neither runs in preview**. `code` is ≤ 32 KB and syntax-checked at save (`new Function` parse); hooks names are validated against `^[a-zA-Z0-9_-]{1,50}$` (no paths). Introducing, changing or removing `code`, `css` or `hooks` takes a form developer (the `form_dev` role, `it`, or a superuser); other staff can still edit the fields of a template that carries them. They run on external forms too — [External forms](15-external-forms.md#code-css-hooks-and-embeds-on-external-forms) has the rules and the warnings. See `public/forms/hooks/readme.md`.
 
 ---
 

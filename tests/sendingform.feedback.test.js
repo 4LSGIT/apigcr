@@ -91,3 +91,28 @@ describe.each(PAGES)('%s — Client Feedback Survey action', (page) => {
     expect(SRC.split("if (action.type === 'feedback') {").length - 1).toBe(2);   // preview + send
   });
 });
+
+describe('public/feedback.html — the old short link forwards to the YisraForm', () => {
+  const SRC = fs.readFileSync(path.join(ROOT, 'public/feedback.html'), 'utf8');
+  const script = SRC.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const run = (search) => {
+    const calls = [];
+    vm.runInNewContext(script, { URLSearchParams, location: { search, replace: (u) => calls.push(u) } });
+    return calls;
+  };
+
+  test('no query → the branded host page for form "feedback"', () => {
+    expect(run('')).toEqual(['/p/form?f=feedback']);
+  });
+
+  test('every param rides along (case_id links the answers); a stray f is dropped, not obeyed', () => {
+    expect(run('?case_id=Ab3dE5fG&src=sms')).toEqual(['/p/form?f=feedback&case_id=Ab3dE5fG&src=sms']);
+    expect(run('?f=intake&case_id=Ab3dE5fG')).toEqual(['/p/form?f=feedback&case_id=Ab3dE5fG']);
+  });
+
+  test('the Jotform is gone from the page; no-JS fallback points at the same form', () => {
+    expect(SRC).not.toMatch(/jotform\.com|jotfor\.ms|<iframe/i);    // no embed left (the comment may name it)
+    expect(SRC).toContain('<meta http-equiv="refresh" content="0; url=/p/form?f=feedback">');
+    expect(SRC).toContain('<meta name="referrer" content="no-referrer">');
+  });
+});

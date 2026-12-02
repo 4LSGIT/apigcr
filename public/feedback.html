@@ -1,28 +1,29 @@
 <!DOCTYPE html>
-<html>
-  <head>
-    <title>4LSG Client Satisfaction Survey</title>
-    <link
-      rel="icon"
-      href="https://legalsolutions.group/wp-content/uploads/2022/06/cropped-favicon-32x32.png"
-      sizes="32x32"
-    />
-
-  </head>
-  <body>
-    <iframe
-      id="JotFormIFrame-231151773843153"
-      title="Customer Feedback Survey"
-      onload="window.parent.scrollTo(0,0)"
-      allowtransparency="true"
-      allow="geolocation; microphone; camera; fullscreen; payment"
-      src="https://form.jotform.com/231151773843153"
-      frameborder="0"
-      style="min-width:100%;max-width:100%;height:100vh;border:none;"
-      scrolling="no"
-    >
-    </iframe>
-    <script src='https://cdn.jotfor.ms/s/umd/latest/for-form-embed-handler.js'></script>
-    <script>window.jotformEmbedHandler("iframe[id='JotFormIFrame-231151773843153']", "https://form.jotform.com/")</script>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Client Feedback Survey</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="https://legalsolutions.group/wp-content/uploads/2022/06/cropped-favicon-32x32.png" sizes="32x32">
+  <script>
+    // /feedback — the short link the office has texted clients since 2023. It
+    // used to iframe Jotform 231151773843153; since 2026-12-02 it forwards to
+    // the YisraForm "feedback" on the branded host page (/p/form — see
+    // manual/06-Client-Facing/08-feedback-survey.md). Every query param rides
+    // along (a case_id links the answers to that case); `f` is the host page's
+    // own form-key param, so a stray one is dropped rather than overriding it.
+    (function () {
+      var q = new URLSearchParams(location.search);
+      q.delete('f');
+      var rest = q.toString();
+      location.replace('/p/form?f=feedback' + (rest ? '&' + rest : ''));
+    })();
+  </script>
+  <noscript><meta http-equiv="refresh" content="0; url=/p/form?f=feedback"></noscript>
+</head>
+<body>
+  <p><a href="/p/form?f=feedback">Open the Client Feedback Survey</a></p>
 </body>
 </html>

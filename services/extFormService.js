@@ -205,6 +205,12 @@ const FIELD_KEYS = [
   // suite's fetch stub bypassed this projection, which is exactly how the
   // defect stayed green.
   'prefix', 'suffix',
+  // display (2026-12-02): radio drawn as a star row — the feedback survey's
+  // rating. FIFTH instance of the lesson above: a renderer-consumed
+  // presentation key stripped here would silently render the plain radio
+  // list on every public form. Test-locked in tests/formRender.stars.test.js
+  // through projectDefinition().
+  'display',
   // §Q content (display-only, EXTERNAL-SAFE): the block's whole payload IS
   // display content, so it must survive the projection or an external form
   // renders an empty box. All six are SU-authored and validator-bounded

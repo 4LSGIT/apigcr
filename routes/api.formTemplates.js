@@ -169,7 +169,9 @@ router.post('/api/form-templates/:id/publish', jwtOrApiKey, async (req, res) => 
       template_id: Number(req.params.id),
       schema_version: result.schema_version,
       bumped: result.bumped,
-      ...(result.external_refusals ? { external_refusals: result.external_refusals } : {}),
+      // publishTemplate returns external_executes since the 2026-08-16 reversal;
+      // this audit field still read the retired external_refusals and never fired.
+      ...(result.external_executes ? { external_executes: result.external_executes } : {}),
     });
     res.json({ status: 'success', ...result });
   } catch (err) {

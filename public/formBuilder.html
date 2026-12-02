@@ -3744,7 +3744,18 @@ function optionsEditor(f) {
   // default (absent) keeps the stylesheet's 3 columns and its mobile
   // collapse-to-1 media query; radio default (absent) keeps the flex row. An
   // explicit value (even 3) is an inline style and also applies on mobile.
-  if (f.type === 'checkgroup' || f.type === 'radio') {
+  // display "stars" (2026-12-02): a radio drawn as one row of stars, filled up
+  // to the choice — the feedback survey's 1–5 rating. Presentation only. The
+  // server refuses columns beside it (one row), so choosing stars drops
+  // columns and hides that knob.
+  if (f.type === 'radio') {
+    kids.push(pSelect('Display', f.display === 'stars' ? 'stars' : '',
+      [['', 'Radio buttons (default)'], ['stars', 'Stars — one per option, filled up to the choice']], v => {
+        if (v === 'stars') { f.display = 'stars'; delete f.columns; } else delete f.display;
+        touched(); renderInspector();
+      }, { help: 'Stars suits a rating (order the options lowest first, e.g. 1–5). Each option\'s label is still what the review page, the PDF and screen readers show.' }));
+  }
+  if (f.type === 'checkgroup' || (f.type === 'radio' && f.display !== 'stars')) {
     const colDefault = f.type === 'radio'
       ? 'default (single row, wraps)'
       : 'default (3)';
@@ -4242,6 +4253,7 @@ function changeType(f, newType) {
   // columns is valid on checkgroup + radio only — leaving both must strip it
   // or the next draft save 400s on a leftover key.
   if (newType !== 'checkgroup' && newType !== 'radio') delete f.columns;
+  if (newType !== 'radio') delete f.display;        // radio-only key (stars)
   if (newType !== 'select') delete f.optionsFrom;   // 2.5B: select-only key
   if (newType !== 'textarea') delete f.rows;
   if (newType !== 'number') { delete f.min; delete f.max; delete f.step; }
