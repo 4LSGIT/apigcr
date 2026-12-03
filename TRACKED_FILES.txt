@@ -1418,6 +1418,7 @@ tests/caseUi.stepsPanel.test.js
 tests/caseUi.sync.test.js
 tests/caseUi.timeline.test.js
 tests/casesJudgeTrusteeColumns.test.js
+tests/caseyAdminHidden.test.js
 tests/caseyAdminPage.test.js
 tests/caseyApiGet.test.js
 tests/caseyApiWrite.test.js

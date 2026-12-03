@@ -16,6 +16,7 @@
      Palette from /theme.css like the other Admin panes. */
   html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
     font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
+  [hidden] { display:none !important; }   /* .main is flex: the hidden attribute alone loses to it (S13b, caseyRules.html's confirm box) */
   .main { display:flex; flex-direction:column; height:100vh; min-width:0; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 10px; background:var(--surface); border-bottom:1px solid var(--border); }
   .bar input[type=text] { flex:1 1 160px; min-width:0; }

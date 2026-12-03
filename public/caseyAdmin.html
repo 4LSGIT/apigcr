@@ -22,6 +22,7 @@
      superuser only. Palette from /theme.css like the other Admin panes. */
   html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
     font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
+  [hidden] { display:none !important; }   /* .main is flex: without this the host shows before its gate answers (S13b; the same trap as caseyRules.html's confirm box) */
   .main { display:flex; flex-direction:column; height:100vh; min-width:0; }
   .tabs { display:flex; flex-wrap:wrap; gap:0; background:var(--surface); border-bottom:1px solid var(--border); flex:0 0 auto; }
   .tab { background:none; border:none; color:var(--text-muted, var(--text)); padding:10px 16px; font-size:13px; font-weight:500; cursor:pointer;

@@ -23,6 +23,7 @@
      tracking the app) rather than a copy of them. */
   html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
     font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
+  [hidden] { display:none !important; }   /* an author display rule (.main, .builtins, .confirm are flex) beats the hidden attribute's UA rule: the Turn-off confirm box sat open and empty under every list from S12 to S13b (Fred, 2026-12-03) */
   .main { display:flex; flex-direction:column; min-height:100vh; min-width:0; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px; background:var(--surface); border-bottom:1px solid var(--border); }
   .bar .state { color:var(--text-muted, var(--text)); flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }
