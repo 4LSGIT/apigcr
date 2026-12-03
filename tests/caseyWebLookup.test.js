@@ -28,7 +28,7 @@
  */
 'use strict';
 
-const settings = { casey_web_lookup: null, casey_web_lookup_model: null, casey_web_lookup_blocked_domains: null };
+const settings = { casey_web_lookup: null, casey_web_lookup_model: null, casey_web_lookup_blocked_domains: null, casey_web_lookup_blocked_patterns: null };
 jest.mock('../lib/firmConfig', () => {
   const actual = jest.requireActual('../lib/firmConfig');
   return { ...actual, cfg: jest.fn((k) => (k in settings ? settings[k] : actual.cfg(k))), cfgList: jest.fn((k) => { const v = k in settings ? settings[k] : actual.cfg(k); return v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : []; }) };
@@ -42,7 +42,7 @@ const web = require('../lib/caseyWebLookup');
 const tools = require('../services/casey/tools');
 
 const db = { query: jest.fn(async (sql) => { if (/SUM\(cost_cents\)/.test(sql)) return [[{ c: spendState.spent }]]; throw new Error(`unexpected sql: ${sql}`); }) };
-beforeEach(() => { settings.casey_web_lookup = null; settings.casey_web_lookup_model = null; settings.casey_web_lookup_blocked_domains = null; spendState.cap = 20000; spendState.spent = 0; aiService.converse.mockReset(); });
+beforeEach(() => { settings.casey_web_lookup = null; settings.casey_web_lookup_model = null; settings.casey_web_lookup_blocked_domains = null; settings.casey_web_lookup_blocked_patterns = null; spendState.cap = 20000; spendState.spent = 0; aiService.converse.mockReset(); });
 
 /** A non-streaming envelope as the API answers a web_search turn: a server_tool_use, its results, a cited text. */
 function envelope({ stop = 'end_turn', text = 'The Eastern District clerk is at 211 W. Fort St., Detroit.', results, errorCode = null, citations, usage, extraBlocks = [] } = {}) {
@@ -190,6 +190,117 @@ describe('lookup — the side call', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+describe('S10: the firm\'s blocked-pattern rules (additive to the floor — review r1, question A)', () => {
+  const RULE = (pattern, label = 'a client account number') => JSON.stringify([{ pattern, label }]);
+  const ACCT = JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }]);
+  test('the linear engine is present (CI catches a Node that drops it); compileRules: blank → no rules; [] → none; every problem named; the pattern\'s letters lower-cased outside escapes', () => {
+    expect(web.LINEAR_RE).toBe(true);
+    expect(web.compileRules('')).toEqual({ rules: [], errors: [] });
+    expect(web.compileRules(null)).toEqual({ rules: [], errors: [] });
+    expect(web.compileRules('[]')).toEqual({ rules: [], errors: [] });
+    expect(web.compileRules('x').errors[0]).toMatch(/^must be valid JSON/);
+    expect(web.compileRules('{}').errors).toEqual(['must be a JSON array of {"pattern": "...", "label": "..."} objects ([] = no extra rules)']);
+    expect(web.compileRules(JSON.stringify(Array.from({ length: 21 }, () => ({ pattern: 'a', label: 'b' })))).errors).toEqual(['at most 20 rules']);
+    expect(web.compileRules('[1]').errors).toEqual(['rule 1: must be an object with pattern and label']);
+    expect(web.compileRules('[{"label":"x"}]').errors).toEqual(['rule 1: pattern is required']);
+    expect(web.compileRules(RULE('a'.repeat(201))).errors).toEqual(['rule 1: pattern is longer than 200 characters']);
+    expect(web.compileRules('[{"pattern":"abc"}]').errors).toEqual(['rule 1: label is required (what the user is told was found — never the match itself)']);
+    expect(web.compileRules(RULE('abc', 'l'.repeat(121))).errors).toEqual(['rule 1: label is longer than 120 characters']);
+    expect(web.compileRules(RULE('(?<!a)b')).errors[0]).toMatch(/^rule 1: .*Cannot be executed in linear time \(no lookahead/);
+    expect(web.compileRules(RULE('(\\w+) \\1')).errors[0]).toMatch(/Cannot be executed in linear time/);
+    expect(web.compileRules(RULE('\\d{17}')).errors[0]).toMatch(/Cannot be executed in linear time/);
+    expect(web.compileRules(RULE('[')).errors[0]).toMatch(/^rule 1: /);
+    // zero-length matches: the empty string, and a boundary that matches empty only beside text (r1 should-fix 4)
+    for (const p of ['a*', '\\b', 'x?\\b', '(?:q|\\b)', '']) expect(web.compileRules(RULE(p)).errors[0]).toMatch(p === '' ? /pattern is required/ : /^rule 1: can match the empty string, so it would block every question$/);
+    // r3 nit: a rule that matches only separators would refuse questions and withhold nothing — refused at save
+    for (const p of ['\\.', ' ', '[ .,]', '[ .][^z]*z|[ .]']) expect(web.compileRules(RULE(p)).errors).toEqual(['rule 1: matches whitespace or punctuation alone, which is never withheld — name the number or word it is for']);
+    for (const p of ['\\d{3}\\.', 'acct\\.', '\\(\\d{3}\\)']) expect(web.compileRules(RULE(p)).errors).toEqual([]);
+    // upper-case literals are lower-cased; escapes are kept (r1 should-fix 3)
+    expect(web.lowerPattern('ACCT-\\d{6}')).toEqual({ pattern: 'acct-\\d{6}' });
+    expect(web.lowerPattern('[A-Z]{2}\\D\\S\\B\\u0069X')).toEqual({ pattern: '[a-z]{2}\\D\\S\\B\\u0069x' });
+    expect(web.lowerPattern('\\u0130stanbul İ École ＡＢ')).toMatchObject({ error: expect.stringMatching(/^\\u0130 names an upper-case letter \(İ\)/) });   // an escape naming an upper-case letter is refused (r2)
+    expect(web.lowerPattern('İstanbul École ＡＢ')).toEqual({ pattern: 'istanbul école ab' });   // İ folded to one i; NFKC on the pattern as on the text
+    expect(web.compileRules(RULE('\\x41BC')).errors[0]).toMatch(/^rule 1: \\x41 names an upper-case letter \(A\)/);
+    expect(web.scrub('in İstanbul today', web.compileRules(RULE('İstanbul')).rules)).toBe('a client account number');
+    expect(web.scrub('in istanbul today', web.compileRules(RULE('İstanbul')).rules)).toBe('a client account number');
+    const up = web.compileRules(RULE('ACCT-\\d{6}'));
+    expect(up.errors).toEqual([]);
+    expect(web.scrub('ACCT-123456 please', up.rules)).toBe('a client account number');
+    expect(web.scrub('acct-123456 please', up.rules)).toBe('a client account number');
+    expect(web.scrub('x12345678y', web.compileRules(RULE('[A-Z]\\d{8}[A-Z]')).rules)).toBe('a client account number');   // the class is lower-cased too: x…y match
+    expect(web.scrub('X12345678Y', web.compileRules(RULE('[A-Z]\\d{8}[A-Z]')).rules)).toBe('a client account number');
+    const two = web.compileRules(JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }, { pattern: 'x', label: 'y' }, { pattern: '(?=a)', label: 'z' }]));
+    expect(two.rules.map((r) => r.label)).toEqual(['a client account number', 'y']);   // the good ones compile, the bad one is named
+    expect(two.errors).toHaveLength(1);
+    expect(two.rules[0].re.flags).toBe('gl');
+  });
+  test('scrub with rules ADDS to the floor: SSN / EIN / nine bare digits / card are refused whatever the list says ([] included); a custom rule refuses with its label; no rules argument = the floor alone', () => {
+    const { rules } = web.compileRules(ACCT);
+    expect(web.scrub('look up ACCT 123456 please', rules)).toBe('a client account number');
+    expect(web.scrub('look up Acct-654321', rules)).toBe('a client account number');
+    for (const list of [rules, [], undefined]) {
+      expect(web.scrub('look up 475982447', list)).toBe(web.NINE_KIND);   // the floor: not editable (question A)
+      expect(web.scrub('look up 378051120', list)).toBe(web.NINE_KIND);
+      expect(web.scrub('SSN 378-05-1120 acct 123456', list)).toBe('a Social Security number shape (###-##-####)');
+      expect(web.scrub('card 4111 1111 1111 1111', list)).toBe('a payment card number');
+    }
+    expect(web.scrub('who is the trustee', web.compileRules(RULE('trustee')).rules)).toBe('a client account number');   // a real, non-empty match
+    expect(web.scrub('who is the trustee', [{ re: new RegExp('\\b', 'lg'), label: 'B' }])).toBeNull();   // a zero-length hit handed in past compileRules counts for nothing (belt and braces)
+  });
+  test('redact with rules: custom spans cut from the ORIGINAL text by position (lower-cased match), labelled, BEFORE the floor sweeps so a marker is never re-matched; adjacent numbers under the boundary idiom are both cut and the separators stay; İ keeps its position', () => {
+    const { rules } = web.compileRules(ACCT);
+    expect(web.redact('Her ACCT-123456 is open; 123456789 too; Acct 999999 closed.', rules)).toEqual({ text: 'Her [withheld] is open; 123456789 too; [withheld] closed.', kinds: ['a client account number'] });
+    expect(web.redact('Her ACCT-123456 and SSN 378-05-1120.', rules)).toEqual({ text: 'Her [withheld] and SSN [number withheld].', kinds: ['a client account number', 'a Social Security number shape (###-##-####)'] });
+    // r2 must-fix: a rule overlapping PART of a floor number cannot leave the rest behind — one pass, the floor's marker wins, both kinds named
+    const file = web.compileRules(JSON.stringify([{ pattern: '\\d{3}-\\d{2}', label: 'a file number' }])).rules;
+    expect(web.redact('SSN 378-05-1120 on file', file)).toEqual({ text: 'SSN [number withheld] on file', kinds: ['a file number', 'a Social Security number shape (###-##-####)'] });
+    expect(web.redact('SSN 378-05-1120 on file', web.compileRules(JSON.stringify([{ pattern: '\\d{2}-\\d{4}', label: 'f' }])).rules).text).toBe('SSN [number withheld] on file');
+    expect(web.redact('EIN 12-3456789.', web.compileRules(JSON.stringify([{ pattern: '\\d{2}-\\d{3}', label: 'f' }])).rules).text).toBe('EIN [number withheld].');
+    expect(web.redact('card 4111111111111111 ok', web.compileRules(JSON.stringify([{ pattern: '4111', label: 'f' }])).rules).text).toBe('card [number withheld] ok');
+    expect(web.redact('file 378-05 only', file)).toEqual({ text: 'file [withheld] only', kinds: ['a file number'] });   // a rule alone keeps its own marker
+    // r2 must-fix 2: a rule past MAX_RULE_HITS withholds the whole answer (fail closed), and markers never feed a later rule
+    expect(web.MAX_RULE_HITS).toBe(200);
+    const many = web.compileRules(JSON.stringify([{ pattern: 'x[^z]*z|x', label: 'many' }, { pattern: 'w[^z]*z|w', label: 'w' }])).rules;
+    expect(web.redact('x'.repeat(201), many)).toEqual({ text: '[withheld]', kinds: ['many'] });
+    expect(web.redact('x'.repeat(200) + ' w', many)).toEqual({ text: '[withheld] [withheld]', kinds: ['many', 'w'] });
+    const t0 = Date.now(); web.redact('x '.repeat(3000), many); expect(Date.now() - t0).toBeLessThan(2000);
+    expect(web.redact('plain 123456789', rules)).toEqual({ text: 'plain 123456789', kinds: [] });   // the floor's nine-digit rule never redacts (S9 r2)
+    // the boundary idiom the engine forces: two adjacent eight-digit numbers are BOTH withheld, the spaces and comma kept (r1 must-fix 2)
+    const eight = web.compileRules(JSON.stringify([{ pattern: '(^|\\D)\\d{8}(\\D|$)', label: 'a client account number' }])).rules;
+    expect(web.redact('Accounts 12345678 87654321 on file', eight).text).toBe('Accounts [withheld] [withheld] on file');
+    expect(web.redact('Accounts 12345678, 87654321.', eight).text).toBe('Accounts [withheld], [withheld].');
+    expect(web.redact('12345678', eight).text).toBe('[withheld]');
+    expect(web.redact('x12345678y', eight).text).toBe('[withheld]');   // a letter boundary goes with the number (accepted)
+    // a rule naming the marker's words cannot touch a marker (r1 nit 7): the rules run first
+    const marker = web.compileRules(JSON.stringify([{ pattern: 'withheld|number', label: 'W' }])).rules;
+    expect(web.redact('SSN 378-05-1120', marker)).toEqual({ text: 'SSN [number withheld]', kinds: ['a Social Security number shape (###-##-####)'] });
+    expect(web.redact('the number withheld', marker)).toEqual({ text: 'the [withheld] [withheld]', kinds: ['W'] });   // the words themselves are matched when they are the page's
+    // İ (U+0130) lower-cases to two code units; foldLower keeps the length, so the cut lands on the right span (r1 nit 8)
+    expect(web.redact('İstanbul ACCT 123456 İ', rules)).toEqual({ text: 'İstanbul [withheld] İ', kinds: ['a client account number'] });
+    expect(web.foldLower('İİx').length).toBe(3);
+    expect(web.ruleSpans('aa 11 22 b', new RegExp('(^|\\D)\\d{2}(\\D|$)', 'lg'))).toEqual([[3, 5, false, []], [6, 8, false, []]]);
+    expect(web.ruleSpans('x'.repeat(201), new RegExp('x', 'lg'))).toBeNull();
+    expect(web.ruleSpans(' '.repeat(201), new RegExp(' ', 'lg'))).toBeNull();   // r3: a hit that trims to nothing still counts toward the cap
+    expect(web.ruleSpans(' .'.repeat(150), new RegExp('[ .][^z]*z|[ .]', 'lg'))).toBeNull();
+    expect(web.redact(' .'.repeat(3000), [{ re: new RegExp('[ .][^z]*z|[ .]', 'lg'), label: 'sep' }])).toEqual({ text: '[withheld]', kinds: ['sep'] });
+    expect(web.ruleSpans('x'.repeat(200), new RegExp('x', 'lg'))).toEqual([[0, 200, false, []]]);
+    expect(web.mergeSpans([[5, 9, false, ['a']], [0, 3, true, ['s']], [2, 6, false, ['b']]])).toEqual([[0, 9, true, ['s', 'b', 'a']]]);
+    expect(web.ruleSpans('aaa', new RegExp('b', 'lg'))).toEqual([]);
+    expect(web.ruleSpans('ab', new RegExp('x*', 'lg'))).toEqual([]);
+    // the scan resumes from a hit's trimmed END (r2: not index + 1 — the per-hit rescan was the O(n²)), so a rule that names part of a run cuts that part only: write rules for the whole number
+    expect(web.ruleSpans('n 12345 n', new RegExp('\\d{3}', 'lg'))).toEqual([[2, 5, false, []]]);
+    expect(web.redact('n 12345 n', web.compileRules(RULE('\\d{3}', 'a code')).rules).text).toBe('n [withheld]45 n');
+  });
+  test('lookup passes the rules to the question scrub and the answer redaction', async () => {
+    const { rules } = web.compileRules(JSON.stringify([{ pattern: 'secret[ -]?\\d{4}', label: 'a vault code' }]));
+    const converse = jest.fn(async () => envelope({ text: 'The code is SECRET 1234, per the page.' }));
+    expect(await web.lookup(db, { question: 'what is secret 9999', rules, converse })).toEqual({ ok: false, error: 'refused', detail: 'the question carries a vault code' });
+    expect(converse).not.toHaveBeenCalled();
+    const r = await web.lookup(db, { question: 'anything at all here', rules, converse });
+    expect(r).toMatchObject({ ok: true, answer: 'The code is [withheld], per the page.', note: 'a vault code in the answer withheld' });
+  });
+});
+
 describe('the settings registry check (r1)', () => {
   test('casey_web_lookup_blocked_domains refuses an entry that cannot be read as a hostname, names it, and caps the list at 64; a scheme or a path is reduced, not refused', () => {
     const { SETTINGS } = require('../lib/settingsRegistry');
@@ -199,6 +310,19 @@ describe('the settings registry check (r1)', () => {
     expect(check('reddit.com, localhost')).toBe('"localhost" is not a plain hostname (write example.com — no IP, no single word; a scheme or a path is dropped on use)');
     expect(check('10.0.0.1')).toMatch(/^"10.0.0.1" is not a plain hostname/);
     expect(check(Array.from({ length: 65 }, (_, i) => `d${i}.test`).join(','))).toBe('at most 64 domains');
+  });
+  test('S10: casey_web_lookup_blocked_patterns refuses with compileRules\' first error; the example in its description compiles', () => {
+    const { SETTINGS } = require('../lib/settingsRegistry');
+    const e = SETTINGS.casey_web_lookup_blocked_patterns;
+    expect(e.check('[{"pattern":"acct\\\\d{6}","label":"a client account number"}]')).toBe(true);
+    expect(e.check('[]')).toBe(true);
+    expect(e.check('[{"pattern":"(?<!a)b","label":"x"}]')).toMatch(/^rule 1: .*linear time/);
+    expect(e.check('[{"pattern":"a*","label":"x"}]')).toBe('rule 1: can match the empty string, so it would block every question');
+    const shown = /for example (\[\{"pattern".*?\}\])\. A question/.exec(e.desc)[1];
+    const c = web.compileRules(shown);
+    expect(c.errors).toEqual([]);
+    expect(web.scrub('acct 123456', c.rules)).toBe('a client account number');
+    expect(e.desc).toContain('with separators or as nine bare digits');   // the floor stated right (r1 should-fix 5)
   });
 });
 
@@ -222,6 +346,23 @@ describe('the web_lookup tool', () => {
     settings.casey_web_lookup = '1';
     aiService.converse.mockResolvedValue(envelope());
     expect((await tools.runTool('web_lookup', ctx({ card: { chatId: 12 } }), { question: Q })).ok).toBe(true);
+  });
+  test('S10: the firm\'s rules — a custom rule refuses with its label; a broken rules value fails CLOSED (RULES_INVALID, no call); the floor holds with [] and with a list', async () => {
+    settings.casey_web_lookup_blocked_patterns = JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }]);
+    let r = await tools.runTool('web_lookup', ctx(), { question: 'what is ACCT 123456 tied to' });
+    expect(r).toMatchObject({ ok: false, error: { code: 'REFUSED', message: 'the question carries a client account number; a web lookup never sends one — ask without it' } });
+    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 475982447 on the web' })).error.code).toBe('REFUSED');   // the floor, with a list set
+    settings.casey_web_lookup_blocked_patterns = '[{"pattern":"(?<!a)b","label":"x"}]';
+    r = await tools.runTool('web_lookup', ctx(), { question: Q });
+    expect(r).toMatchObject({ ok: false, error: { code: 'RULES_INVALID' } });
+    expect(r.error.message).toMatch(/^the firm's blocked-pattern rules cannot be applied \(rule 1: .*linear time.*\); nothing was sent — tell IT$/);
+    settings.casey_web_lookup_blocked_patterns = 'not json';
+    expect((await tools.runTool('web_lookup', ctx(), { question: Q })).error.code).toBe('RULES_INVALID');
+    expect(aiService.converse).not.toHaveBeenCalled();
+    settings.casey_web_lookup_blocked_patterns = '[]';
+    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 475982447 on the web' })).error.code).toBe('REFUSED');   // [] cannot open the floor (question A)
+    aiService.converse.mockResolvedValue(envelope());
+    expect((await tools.runTool('web_lookup', ctx(), { question: Q })).ok).toBe(true);
   });
   test('REFUSED on a scrubbed question (no call); BAD_INPUT below the minimum; SPEND_CAP when the cap is reached (no call)', async () => {
     let r = await tools.runTool('web_lookup', ctx(), { question: 'who is 378-05-1120 anyway' });

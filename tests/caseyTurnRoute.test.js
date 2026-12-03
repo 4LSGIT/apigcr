@@ -20,7 +20,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'casey-turn-route-secret';
 const flags = { models: null, web: null };   // S9: web = casey_web_lookup ('0' = off)
 jest.mock('../lib/firmConfig', () => {
   const actual = jest.requireActual('../lib/firmConfig');
-  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-5' : k === 'casey_v2_effort' ? null : k === 'casey_web_lookup' ? flags.web : k === 'casey_web_lookup_model' ? null : k === 'casey_web_lookup_blocked_domains' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
+  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-5' : k === 'casey_v2_effort' ? null : k === 'casey_web_lookup' ? flags.web : k === 'casey_web_lookup_model' ? null : k === 'casey_web_lookup_blocked_domains' ? null : k === 'casey_web_lookup_blocked_patterns' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
 });
 jest.mock('../services/casey/cards', () => require('./helpers/caseyMemoryCards').make(jest.requireActual('../services/casey/cards')));   // S3b: the ledger, in memory (the real store: tests/caseyCards.mysql.test.js)
 const mockStore = { chats: new Map(), messages: new Map(), nextChat: 1, nextMsg: 1 };

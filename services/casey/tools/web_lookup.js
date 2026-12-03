@@ -7,7 +7,8 @@
 // context is one short system text and the question, with Anthropic's
 // server-side web_search (basic version, max_uses 3, the firm's blocked
 // domains). The question is scrubbed first — an SSN / EIN shape, a nine-digit
-// number, a Luhn-valid card number are refused (REFUSED) — and the answer, the
+// number, a Luhn-valid card number, or a match of the firm's own rules
+// (casey_web_lookup_blocked_patterns, S10) are refused (REFUSED) — and the answer, the
 // pages it read and the search count come back as an envelope marked
 // untrusted: web content is data, like an email body.
 //
@@ -45,7 +46,10 @@ module.exports = {
     if (cfg('casey_web_lookup') === '0') throw new ToolError('DISABLED', 'web lookup is turned off by the firm (setting casey_web_lookup); say you cannot look that up');
     const question = String(input.question || '').trim();
     if (question.length < QUESTION_MIN) throw new ToolError('BAD_INPUT', 'question is too short');
-    const bad = webLookup.scrub(question);
+    // S10: the firm's rules (casey_web_lookup_blocked_patterns) — any problem with them fails CLOSED: nothing is sent.
+    const compiled = webLookup.compileRules(cfg('casey_web_lookup_blocked_patterns'));
+    if (compiled.errors.length) throw new ToolError('RULES_INVALID', `the firm's blocked-pattern rules cannot be applied (${compiled.errors[0]}); nothing was sent — tell IT`);
+    const bad = webLookup.scrub(question, compiled.rules);
     if (bad) throw new ToolError('REFUSED', `the question carries ${bad}; a web lookup never sends one — ask without it`);
     try { await spend.assertSpendAllowed(ctx.db); } catch (e) { throw new ToolError('SPEND_CAP', e && e.message ? e.message : 'the monthly AI spending limit is reached'); }
     const picked = cfg('casey_web_lookup_model');
@@ -53,7 +57,7 @@ module.exports = {
     const userId = ctx.auth && ctx.auth.userId != null ? ctx.auth.userId : 0;
     const chatId = ctx.card && ctx.card.chatId ? ctx.card.chatId : 0;
     const r = await webLookup.lookup(ctx.db, {
-      question, model, blockedDomains: cfgList('casey_web_lookup_blocked_domains'),
+      question, model, blockedDomains: cfgList('casey_web_lookup_blocked_domains'), rules: compiled.rules,
       consumerRef: `${spend.consumerRef(userId, chatId)}:web`,
     });
     if (!r.ok) throw new ToolError('LOOKUP_FAILED', `the web lookup failed (${r.error}${r.detail ? `: ${String(r.detail).slice(0, 200)}` : ''}); say so rather than guess`);
