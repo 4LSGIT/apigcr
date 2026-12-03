@@ -2855,7 +2855,7 @@ with the other two tabs".
   asserts the kept claim and the 409).
 - **Casey: a chat with a misuse report attached can be hard-deleted by its owner** (2026-12-01, S7b review): `deleteChat` is `DELETE FROM casey_chats … WHERE user_id = ?`; a `from_casey` report about a deliberate misuse attempt keeps only Casey's note (the prompt tells it to quote the user's words), and the inbox's chat link goes dead. If Fred wants the evidence kept: refuse (or soft-delete) a chat named by an unresolved `from_casey` / `casey` report. (Web search for Casey, raised in the same review, was built at S9, 2026-12-03, as a side call — `ref/CASEY_V2_DESIGN.md` §9 S9; no allowlist by Fred's ruling.)
 - **Casey web lookup, after S9 (2026-12-03):** (a) the lookup's `pause_turn` is not continued — the note tells Casey to ask again; a one-shot continuation (replay the side call's own content back once) would finish long lookups. (b) A bank ACCOUNT number has no universal shape and passes the default rules; the firm adds its own rule for one in `casey_web_lookup_blocked_patterns` (S10), and since S11 the whole list is the firm's — the nine-digit rule, or any default, is edited or dropped there (Fred's ruling: nothing hard-coded behind the setting). A 13-, 14- or 17–19-digit card is no longer caught (the Luhn check is gone — a regex cannot express it); add a shape rule if wanted. (c) A citation's `cited_text` is dropped; showing it under the source would let staff check a claim without opening the page. (d) `web_fetch` (read one named page in full) is not offered — the same side-call shape would carry it if staff ask for whole pages. (e) Usage: `SELECT COUNT(*), SUM(cost_cents) FROM ai_calls WHERE prompt_key = 'casey_web_lookup'` after a month says whether it earns its keep. (f) From review r1/r2: Stop is not checked during a lookup (up to 90 s); parallel lookups in one round are bounded only by the turn's tool budget and the cap; a timed-out side call logs no cost though its searches were billed; a dotted card number passes the scrub; `hostOfEntry` accepts a public suffix such as `co.uk` (one bad entry would 400 every lookup — the registry check is the net).
-- **Casey cards, after S8 (2026-12-01):** the review read (`cards.listForChat`, Admin → Casey Chats) shows what was stored, no `names` and no `preview` — deliberate (a reviewer reads the ledger), revisit if reviewers ask. An enroll by `template_type` lists the candidates but cannot show the wording: the engine's cascade selection (`lib/sequenceEngine.js` `enrollContact`) would have to be factored into a side-effect-free `selectTemplate` the preview can call. Names cover five kinds; a body key outside `lib/caseyCardNames.js` KEYS / PAIRS (an appointment id, a task id, a document id; a `link_type` of 'email' / 'phone') is still a bare number on the card, and the admin phone-line paths (`/api/phone-lines/admin/:id/…`) are not named (the id is not the segment after the collection). The tasks route's body `from` is not named: the route takes the caller's id over it for a JWT (`req.auth?.userId || req.body.from`), so a card naming it would name someone the task won't come from.
+- **Casey cards, after S8 (2026-12-01):** the review read (`cards.listForChat`, Admin → Casey Admin → Chats) shows what was stored, no `names` and no `preview` — deliberate (a reviewer reads the ledger), revisit if reviewers ask. An enroll by `template_type` lists the candidates but cannot show the wording: the engine's cascade selection (`lib/sequenceEngine.js` `enrollContact`) would have to be factored into a side-effect-free `selectTemplate` the preview can call. Names cover five kinds; a body key outside `lib/caseyCardNames.js` KEYS / PAIRS (an appointment id, a task id, a document id; a `link_type` of 'email' / 'phone') is still a bare number on the card, and the admin phone-line paths (`/api/phone-lines/admin/:id/…`) are not named (the id is not the segment after the collection). The tasks route's body `from` is not named: the route takes the caller's id over it for a JWT (`req.auth?.userId || req.body.from`), so a card naming it would name someone the task won't come from.
 - **Casey v2 S5b — the MCP staff identity** (2026-11-23): S5a serves session
   keys only. The design's §4.9 server for STAFF (api_get / api_write with the
   client's approval, flag_for_review, message_it, sql_read on the report pool) waits for a
@@ -2863,17 +2863,18 @@ with the other two tabs".
   MCP auth spec is checked. Also: `tasks.own` as an MCP tool on request; key
   hygiene from the S5a glance (revoke `gpt`, `temp`, `fil2-session`; scope
   `long` and `claude long key`).
-- **Casey v2 S4b follow-ups** (2026-11-23): the Casey Chats tile is placed on
-  the live Admin page by `scripts/caseyS4bAdminTile.snippet.js` (after Casey
-  Notes) — a data step after the deploy; a usage dashboard (per user / per
+- **Casey prompt wording, after S12 (2026-12-03):** `lib/caseyPrompt.js`'s notes header still reads "kept by its IT in Admin → Casey Notes"; the page is Admin → Casey Admin → Notes since S12. A prompt edit bumps the version and drops every open chat's stored thinking once, so the wording rides the NEXT prompt bump, not its own.
+- **Casey v2 S4b follow-ups** (2026-11-23): (the tile placement is done, and
+  S12 folded the page into Admin → Casey Admin — `scripts/caseyS12AdminTile.snippet.js`
+  is the data step now); a usage dashboard (per user / per
   week counts and cost) over `casey_chats` + `ai_calls` beyond the list's
   figures; the MCP equivalent of the flag (S5); a reviewer's shortcut from
   the review page straight to Casey Notes with the chat's family prefilled.
-- **Casey v2 S4a follow-ups** (2026-11-23): the Casey Notes tile is placed on
-  the Admin page by a DATA step (the firm's `firm:admin` page document in
-  `ui_config`, edited in-app — `scripts/caseyS4aAdminTile.snippet.js`, run
-  once after the deploy; the tests pin the tile among the "More actions"
-  extras, which is where it sits until then); a diff view between two versions of a note (the viewer
+- **Casey v2 S4a follow-ups** (2026-11-23): (the tile placement is done — the
+  firm's `firm:admin` page document in `ui_config` is edited in-app, a DATA
+  step after a deploy; since S12 the one tile is `adminCasey`, placed by
+  `scripts/caseyS12AdminTile.snippet.js`, and the tests pin it among the
+  "More actions" extras until then); a diff view between two versions of a note (the viewer
   shows one body; a reviewer compares by eye today); notes on `api_get`
   answers (hits only by design — reopen if a family note is being missed);
   a token estimate beside the character count.

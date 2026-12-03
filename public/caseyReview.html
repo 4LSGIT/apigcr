@@ -10,7 +10,8 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 <script src="/js/diag.js"></script>
 <style>
-  /* Casey v2 S4b — Admin → Casey Chats (SU): every Casey chat of every user, and
+  /* Casey v2 S4b — Admin → Casey Admin → Chats (SU; the Chats section of
+     public/caseyAdmin.html since S12): every Casey chat of every user, and
      the transcript of one, read-only, for review (ref/CASEY_V2_DESIGN.md §4.8).
      Palette from /theme.css like the other Admin panes. */
   html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
@@ -132,7 +133,7 @@ function openChatReview(id, seq) {
 }
 async function boot() {
   try { await load(); setStatus(chats.length >= 100 ? 'The latest 100 chats — narrow by user or title for older ones' : `${chats.length} chat(s)`); } catch (e) { setStatus('Could not load the chats: ' + (e && e.message || e), 'err'); }
-  // The deep link from a Support Inbox report: ?open=tabPanel~adminCaseyChats~c<chat>[~s<seq>] (the shell hands this frame the rest, once).
+  // The deep link from a Support Inbox report: ?open=tabPanel~adminCasey~chats~c<chat>[~s<seq>] (S12: caseyAdmin.html hosts this pane and hands this frame the rest after its section, once; the shell maps the retired adminCaseyChats id).
   try {
     const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
     const segs = window.ycSubTab ? (ycSubTab.parse(held) || []) : [];

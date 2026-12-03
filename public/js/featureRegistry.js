@@ -38,7 +38,10 @@
  * firm tool `clio-code` now; ref/tools/clio-code.html); custom (2026-10-16 —
  * the per-user custom tab: every one became a launcher button, ui-custom
  * S5e); moreFeatures and admin (2026-10-29 — More Features and Admin became
- * the firm pages firm:more / firm:admin, launcher-nits C3 / C4). Grid items
+ * the firm pages firm:more / firm:admin, launcher-nits C3 / C4);
+ * adminCaseyNotes and adminCaseyChats (2026-12-03 — both panes are sections
+ * of adminCasey, Casey v2 S12; the shell's WS_PANEL_ALIAS keeps their
+ * ?open=tabPanel~… links opening the right section). Grid items
  * carry a surface prefix (more* / admin*: where they were born); home/sidebar
  * items do not. Fields — all optional except label and icon:
  *
@@ -386,22 +389,19 @@ window.FEATURE_REGISTRY = {
     gate: 'su',
     hoverAnim: 'fa-bounce', styleVars: '--fa-animation-duration:1.2s',
   },
-  // Casey v2 S4a: the pitfalls document (ref/CASEY_V2_DESIGN.md §4.7) — notes
-  // the firm writes that steer Casey without a deploy. Gated like the System
-  // settings it is a kind of (system.settings: IT and superusers), and the
-  // routes (routes/api.casey.js /api/casey/notes) enforce the same capability.
-  adminCaseyNotes: {
-    label: 'Casey Notes', icon: 'clipboard-list', target: 'caseyNotesDiv', group: 'admin',
+  // Casey v2 S12: ONE Admin page for Casey (public/caseyAdmin.html) — the
+  // sections are Chats (S4b: every Casey chat of every user, read-only, for a
+  // superuser's review — the pane shows for su only and its routes are the SU
+  // casey guard), Notes (S4a: the pitfalls document that steers Casey without
+  // a deploy; routes /api/casey/notes, system.settings) and Rules (S11's
+  // casey_web_lookup_blocked_patterns, through the settings API). Gated like
+  // the System settings the Notes and Rules are a kind of (system.settings:
+  // IT and superusers). It replaced the retired adminCaseyNotes and
+  // adminCaseyChats tiles (ref/CASEY_V2_DESIGN.md §9 S12).
+  adminCasey: {
+    label: 'Casey Admin', icon: 'cat', target: 'caseyAdminDiv', group: 'admin',
     gate: 'system.settings',
     hoverAnim: 'fa-shake', styleVars: '--fa-animation-duration:1.5s',
-  },
-  // Casey v2 S4b: every Casey chat of every user, read-only, for review (Fred,
-  // 2026-11-23: a superuser may read any chat — patterns, usage, abuse). The
-  // routes are the SU casey guard (elevation); the tile is su.
-  adminCaseyChats: {
-    label: 'Casey Chats (SU)', icon: 'comments', target: 'caseyChatsDiv', group: 'admin',
-    gate: 'su',
-    hoverAnim: 'fa-bounce', styleVars: '--fa-animation-duration:1.2s',
   },
 
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────

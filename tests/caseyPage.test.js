@@ -154,7 +154,7 @@ test('S7: a message_it call draws no trail step in the user\'s chat — live and
   expect(r.E('log').textContent).not.toContain('message_it');
   expect(r.E('log').textContent).not.toContain('the sms route 502s');
   expect(r.E('log').textContent).toContain('1 tool call');
-  // the reviewer (Admin → Casey Chats) sees the call and its result
+  // the reviewer (Admin → Casey Admin → Chats) sees the call and its result
   const v = await pane({ url: 'https://app.test/casey.html?review=2', review: { status: 'success', chat: { id: 2, user_id: 7, user_name: 'Rena', title: 'q', model: 'claude-sonnet-5-5', effort: 'medium', prompt_version: 'v2.6-x', created_at: '2026-12-01T10:00:00.000Z' }, messages, cards: {}, flags: [] } });
   for (let i = 0; i < 4; i++) await v.tick();
   const rsteps = [...v.d.querySelectorAll('.trail .step')];

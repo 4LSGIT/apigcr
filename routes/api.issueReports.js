@@ -67,7 +67,7 @@ const ADMIN_EMAIL = () => cfg('email_it') || 'IT@4lsg.com';
 const APP_URL     = () => (cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
 
 const VALID_KINDS = ['problem', 'idea', 'question', 'casey', 'from_casey'];   // casey: Casey v2 S4b — a Casey answer flagged for review (the page's flag button or Casey's flag_for_review tool); from_casey: Casey v2 S7 — a message Casey itself sends IT (its message_it tool), not shown in the user's chat
-const CASEY_KINDS = ['casey', 'from_casey'];   // both name their chat (context.casey.chat_id) and link to Admin → Casey Chats
+const CASEY_KINDS = ['casey', 'from_casey'];   // both name their chat (context.casey.chat_id) and link to Admin → Casey Admin → Chats
 
 const KIND_META = {
   problem:  { emoji: '🐛', label: 'Problem',  color: '#dc2626', bg: '#fef2f2' },
@@ -83,7 +83,7 @@ const CASEY_DEFAULT_NOTE = 'Flagged for review (no note).';
 // A from_casey report (S7) is Casey writing to IT, never shown in the user's chat:
 // no reply outcome exists for it (services/issueReportService.js OUTCOMES), so the email
 // offers none — IT answers with a Casey Note or a code change and resolves it in the inbox.
-const FROM_CASEY_NO_REPLY = 'Casey wrote this; it was never shown in the user\'s chat, so there is no reply. Answer with a Casey Note (Admin → Casey Notes) or a code change, then resolve it in the Support Inbox.';
+const FROM_CASEY_NO_REPLY = 'Casey wrote this; it was never shown in the user\'s chat, so there is no reply. Answer with a Casey Note (Admin → Casey Admin → Notes) or a code change, then resolve it in the Support Inbox.';
 
 // Caps. sql_mode has no STRICT_TRANS_TABLES (see ref/SCHEMA_CONVENTIONS.md),
 // so an over-length write would TRUNCATE SILENTLY rather than error. Every
@@ -264,7 +264,7 @@ function buildEmail({ id, kind, note, userLabel, userEmail, pageUrl, context }) 
       <pre style="margin:0;padding:12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;font-size:11px;color:#4b5563;overflow:auto;white-space:pre-wrap;word-break:break-word">${esc(ctxJson)}</pre>
 
       <p style="margin:18px 0 0;font-size:12px;color:#9ca3af">
-        ${fromCasey ? `Written by Casey itself (message_it — a model's words, from what it saw in its chat with ${esc(userLabel)}; read the chat before acting on them) in the YisraCase shell (${esc(APP_URL())}); the chat does not show it to the user. Read the chat in Admin → Casey Chats.` : kind === 'casey' ? `Flagged from a Casey answer${ctx.casey && ctx.casey.by === 'casey' ? ' by Casey itself (flag_for_review), on the user\'s behalf' : ''} in the YisraCase shell (${esc(APP_URL())}); read the chat in Admin → Casey Chats.` : ctx.via === 'casey' ? `Sent through Casey — a card the user approved in their own words — in the YisraCase shell (${esc(APP_URL())}).` : `Sent by the Help &amp; Support button in the YisraCase shell (${esc(APP_URL())}).
+        ${fromCasey ? `Written by Casey itself (message_it — a model's words, from what it saw in its chat with ${esc(userLabel)}; read the chat before acting on them) in the YisraCase shell (${esc(APP_URL())}); the chat does not show it to the user. Read the chat in Admin → Casey Admin → Chats.` : kind === 'casey' ? `Flagged from a Casey answer${ctx.casey && ctx.casey.by === 'casey' ? ' by Casey itself (flag_for_review), on the user\'s behalf' : ''} in the YisraCase shell (${esc(APP_URL())}); read the chat in Admin → Casey Admin → Chats.` : ctx.via === 'casey' ? `Sent through Casey — a card the user approved in their own words — in the YisraCase shell (${esc(APP_URL())}).` : `Sent by the Help &amp; Support button in the YisraCase shell (${esc(APP_URL())}).
         The reporter saw none of the technical detail above — only their own message.`}
       </p>
     </div>`;

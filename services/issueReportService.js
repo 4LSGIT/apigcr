@@ -83,7 +83,7 @@ const OUTCOMES = Object.freeze({
     { key: 'answered', label: 'Answered', needsMessage: true, text: '' },
   ]),
   // Casey v2 S4b: a Casey answer flagged for review (by the user, or by Casey
-  // itself). The reviewer reads the chat in Admin → Casey Chats; the fix is
+  // itself). The reviewer reads the chat in Admin → Casey Admin → Chats; the fix is
   // usually a Casey Note, sometimes code.
   casey: Object.freeze([
     { key: 'noted', label: 'Fixed with a Casey Note',

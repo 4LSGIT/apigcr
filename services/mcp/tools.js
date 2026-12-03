@@ -145,7 +145,7 @@ const TOOLS = [
   { name: 'search_docs', scope: null, casey: 'search_docs', description: null },
   {
     name: 'casey_review_list', scope: 'casey.review',
-    description: 'Every user\'s Casey v2 chats, newest activity first (what Admin → Casey Chats shows a superuser): id, owner, title, model, message count, cost, flags. Filters: user (users.user), q (a title substring), flagged (only chats a Casey report names), before (an updated_at bound), limit (≤ 200).',
+    description: 'Every user\'s Casey v2 chats, newest activity first (what Admin → Casey Admin → Chats shows a superuser): id, owner, title, model, message count, cost, flags. Filters: user (users.user), q (a title substring), flagged (only chats a Casey report names), before (an updated_at bound), limit (≤ 200).',
     input_schema: { type: 'object', properties: { user: { type: 'integer', minimum: 1 }, q: { type: 'string', maxLength: 120 }, flagged: { type: 'boolean' }, before: { type: 'string', maxLength: 32 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, additionalProperties: false },
     validate(input) {
       if (input.user != null && !(Number.isInteger(input.user) && input.user > 0)) return 'user must be a positive integer';

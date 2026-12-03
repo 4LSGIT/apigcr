@@ -1,0 +1,26 @@
+{
+ "status": "success",
+ "versions": [
+  {
+   "version": 3,
+   "edit_note": "deletes",
+   "author_name": "Alex Admin",
+   "created_at": "{{TODAY-3}}T10:00:00.000Z",
+   "chars": 88
+  },
+  {
+   "version": 2,
+   "edit_note": "A very long edit note that goes on without a single break to make sure the versions table and the viewer header wrap instead of pushing the pane sideways at three hundred and twenty pixels",
+   "author_name": "Alex Admin",
+   "created_at": "{{TODAY-5}}T10:00:00.000Z",
+   "chars": 40
+  },
+  {
+   "version": 1,
+   "edit_note": "seed",
+   "author_name": "seed",
+   "created_at": "{{TODAY-9}}T10:00:00.000Z",
+   "chars": 20
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-// Casey v2 S4b — public/caseyReview.html (Admin → Casey Chats, SU) in JSDOM with
+// Casey v2 S4b — public/caseyReview.html (Admin → Casey Admin → Chats since S12, SU) in JSDOM with
 // a FAKE parent: the role gate (su in, others out), boot (the list, the user
 // menu built from it, the status), the filters → the query (user, q, flagged),
 // a click → the transcript iframe at /casey.html?review=<id>, the apiSend

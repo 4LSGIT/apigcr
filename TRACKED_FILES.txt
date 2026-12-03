@@ -260,8 +260,7 @@ manual/08-Admin-Tools/09-comms-transcription.md
 manual/08-Admin-Tools/10-comms-archive.md
 manual/08-Admin-Tools/11-tool-actions.md
 manual/08-Admin-Tools/12-shared-values.md
-manual/08-Admin-Tools/13-casey-notes.md
-manual/08-Admin-Tools/14-casey-chats.md
+manual/08-Admin-Tools/13-casey-admin.md
 manual/08-Admin-Tools/README.md
 manual/README.md
 package-lock.json
@@ -326,8 +325,10 @@ public/caseconfig/system.html
 public/caseconfig/types.html
 public/caseerror.html
 public/casey.html
+public/caseyAdmin.html
 public/caseyNotes.html
 public/caseyReview.html
+public/caseyRules.html
 public/checklistView.html
 public/checklistsView.html
 public/comms.html
@@ -921,6 +922,7 @@ scripts/calendarTypeSeed.js
 scripts/caseCaptionBackfill.js
 scripts/caseyP4Idempotency.js
 scripts/caseyP5Ledger.js
+scripts/caseyS12AdminTile.snippet.js
 scripts/caseyS4aAdminTile.snippet.js
 scripts/caseyS4bAdminTile.snippet.js
 scripts/caseyS6cDropV1Tables.js
@@ -1006,6 +1008,10 @@ scripts/mobile-survey/fixtures/api/cases.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1/communications.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1/pipeline.json
+scripts/mobile-survey/fixtures/api/casey/notes.json
+scripts/mobile-survey/fixtures/api/casey/notes/versions.json
+scripts/mobile-survey/fixtures/api/casey/review.json
+scripts/mobile-survey/fixtures/api/casey/web-lookup-rules/check.json
 scripts/mobile-survey/fixtures/api/checklists.json
 scripts/mobile-survey/fixtures/api/comms-archive/admin.json
 scripts/mobile-survey/fixtures/api/comms-archive/health.json
@@ -1412,6 +1418,7 @@ tests/caseUi.stepsPanel.test.js
 tests/caseUi.sync.test.js
 tests/caseUi.timeline.test.js
 tests/casesJudgeTrusteeColumns.test.js
+tests/caseyAdminPage.test.js
 tests/caseyApiGet.test.js
 tests/caseyApiWrite.test.js
 tests/caseyCardContent.test.js
@@ -1437,6 +1444,7 @@ tests/caseyRedact.test.js
 tests/caseyReview.mysql.test.js
 tests/caseyReview.test.js
 tests/caseyReviewPage.test.js
+tests/caseyRulesPage.test.js
 tests/caseyS6c.mysql.test.js
 tests/caseyS6cDropV1Tables.test.js
 tests/caseySensitivity.test.js

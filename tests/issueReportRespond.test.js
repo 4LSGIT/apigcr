@@ -329,14 +329,14 @@ async function settle() { for (let i = 0; i < 6; i++) await flush(); }
 const checked = (d) => (d.querySelector('#rdOuts input:checked') || {}).value;
 
 describe('issueReports.html — a Casey report (S4b)', () => {
-  test('the Casey card counts it; the detail row links "Open chat N at message M" into Admin → Casey Chats (the shell\'s deep link, whole-window) and names who flagged', async () => {
+  test('the Casey card counts it; the detail row links "Open chat N at message M" into Admin → Casey Admin → Chats (the shell\'s deep link, whole-window; S12) and names who flagged', async () => {
     const ctx = JSON.stringify({ casey: { chat_id: 23, seq: 5, model: 'claude-opus-5-5', prompt_version: 'v2.5-x', by: 'casey' } });
     const { d } = bootPane({ held: 'r14', full: { kind: 'casey', note: 'Flagged for review (no note).', context: ctx } });
     await settle();
     expect(d.getElementById('cCasey').textContent).toBe('1');
     expect(d.querySelector('tr.detail')).not.toBeNull();
     const a = d.querySelector('tr.detail a.btn-link');
-    expect(a.getAttribute('href')).toBe('/?open=tabPanel~adminCaseyChats~c23~s5');
+    expect(a.getAttribute('href')).toBe('/?open=tabPanel~adminCasey~chats~c23~s5');
     expect(a.getAttribute('target')).toBe('_top');
     expect(a.textContent).toBe('Open chat 23 at message 5 →');
     expect(d.querySelector('tr.detail .detail-grid').textContent).toContain("chat 23, message 5 — flagged via Casey's own flag_for_review · claude-opus-5-5");
@@ -361,7 +361,7 @@ describe('issueReports.html — a message from Casey (S7)', () => {
     expect([...d.querySelectorAll('#fKind option')].map((o) => o.value)).toEqual(['', 'problem', 'idea', 'question', 'casey', 'from_casey']);
     expect(d.querySelector('td .badge.from_casey')).not.toBeNull();
     const a = d.querySelector('tr.detail a.btn-link');
-    expect(a.getAttribute('href')).toBe('/?open=tabPanel~adminCaseyChats~c23');
+    expect(a.getAttribute('href')).toBe('/?open=tabPanel~adminCasey~chats~c23');
     expect(a.textContent).toBe('Open chat 23 →');
     expect(d.querySelector('tr.detail .detail-grid').textContent).toContain('chat 23 — a message from Casey itself (message_it); not shown in the user\'s chat · claude-opus-5-5');
     const actions = d.querySelector('tr.detail .row-actions:last-of-type');

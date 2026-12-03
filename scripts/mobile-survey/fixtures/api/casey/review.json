@@ -1,0 +1,38 @@
+{
+ "status": "success",
+ "chats": [
+  {
+   "id": 23,
+   "user_id": 5,
+   "user_name": "Shoshana Beitner",
+   "title": "Draft the Mary Chapter 13 plan objection response and list every creditor who filed a claim after the bar date",
+   "model": "claude-opus-5-5",
+   "updated_at": "{{TODAY}}T11:00:00.000Z",
+   "message_count": 14,
+   "cost_cents": 12.4,
+   "flags": 2
+  },
+  {
+   "id": 22,
+   "user_id": 1,
+   "user_name": "Alex Admin",
+   "title": "Overdue tasks",
+   "model": "claude-sonnet-5-5",
+   "updated_at": "{{TODAY-1}}T10:00:00.000Z",
+   "message_count": 2,
+   "cost_cents": 0.5,
+   "flags": 0
+  },
+  {
+   "id": 21,
+   "user_id": 5,
+   "user_name": "Shoshana Beitner",
+   "title": "What is the Eastern District's filing fee for a Chapter 7?",
+   "model": "claude-sonnet-5-5",
+   "updated_at": "{{TODAY-2}}T09:30:00.000Z",
+   "message_count": 4,
+   "cost_cents": 6.3,
+   "flags": 0
+  }
+ ]
+}

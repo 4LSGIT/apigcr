@@ -369,7 +369,7 @@ function detailRow(listRow) {
   let ctxJson = "";
   if (ctx) { try { ctxJson = JSON.stringify(ctx, null, 2); } catch { ctxJson = String(full.context); } }
 
-  // Casey v2 S4b: a casey report names its chat — the link opens it in Admin → Casey Chats (SU; the shell's ?open deep link, like the email's). S7: so does a from_casey report (Casey's own message to IT).
+  // Casey v2 S4b: a casey report names its chat — the link opens it in Admin → Casey Admin → Chats (SU; the shell's ?open deep link, like the email's). S7: so does a from_casey report (Casey's own message to IT).
   const fromCasey = full.kind === "from_casey";
   const caseyChat = (full.kind === "casey" || fromCasey) && ctx && ctx.casey && Number.isInteger(Number(ctx.casey.chat_id)) ? Number(ctx.casey.chat_id) : null;
   const caseySeq = caseyChat != null && ctx.casey.seq != null && Number.isInteger(Number(ctx.casey.seq)) ? Number(ctx.casey.seq) : null;
@@ -397,7 +397,7 @@ function detailRow(listRow) {
 
   td.innerHTML = `
     <div class="note-blk">${esc(full.note)}</div>
-    ${caseyChat != null ? `<div class="row-actions"><a class="btn-link" href="/?open=tabPanel~adminCaseyChats~c${caseyChat}${caseySeq != null ? "~s" + caseySeq : ""}" target="_top" title="Open the chat in Admin → Casey Chats (superuser)">Open chat ${caseyChat}${caseySeq != null ? ` at message ${caseySeq}` : ""} →</a></div>` : ""}
+    ${caseyChat != null ? `<div class="row-actions"><a class="btn-link" href="/?open=tabPanel~adminCasey~chats~c${caseyChat}${caseySeq != null ? "~s" + caseySeq : ""}" target="_top" title="Open the chat in Admin → Casey Admin → Chats (superuser)">Open chat ${caseyChat}${caseySeq != null ? ` at message ${caseySeq}` : ""} →</a></div>` : ""}
     <div class="detail-grid">
       ${grid.map(([k, v]) => `<div class="k">${esc(k)}</div><div>${esc(v)}</div>`).join("")}
     </div>

@@ -1,0 +1,35 @@
+{
+ "status": "success",
+ "ok": false,
+ "errors": [
+  "rule 2: can match the empty string, so it would block every question",
+  "rule 3: Nothing to repeat at position 97 (no lookahead / lookbehind or backreferences; a bounded repeat at most {16})"
+ ],
+ "rule_count": null,
+ "hit": null,
+ "redacted": null,
+ "defaults": [
+  {
+   "pattern": "(^|\\D)\\d{3}[\\s./_\\-‐-―−]+\\d{2}[\\s./_\\-‐-―−]+\\d{4}(\\D|$)",
+   "label": "a Social Security number shape"
+  },
+  {
+   "pattern": "(^|\\D)\\d{2}[\\s./_\\-‐-―−]+\\d{7}(\\D|$)",
+   "label": "an Employer Identification Number shape"
+  },
+  {
+   "pattern": "(^|\\D)\\d{9}(\\D|$)",
+   "label": "nine bare digits (an SSN or EIN without separators, or an account or routing number)",
+   "answer": false
+  },
+  {
+   "pattern": "(^|\\D)\\d{16}(\\D|$)",
+   "label": "a payment card number shape"
+  }
+ ],
+ "limits": {
+  "rules": 20,
+  "pattern": 200,
+  "label": 120
+ }
+}

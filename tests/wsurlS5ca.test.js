@@ -279,6 +279,7 @@ function realShell() {
     ${pick(/var WS_DRILL_SURFACE = \{[^}]*\};/)}
     ${pick(/var WS_FIRM_PAGE_RE = [^;\n]*;/)}
     ${pick(/var WS_HUB_ALIAS = \{[^}]*\};/)}
+    ${pick(/var WS_PANEL_ALIAS = \{[^}]*\};/)}
     ${['wsFirmPageId', 'wsFirmPageTabs', 'wsDrillSurface', 'wsDrillPanels', 'wsPageTile', 'wsOpenPanel', 'wsTabRest', 'wsRestoreDrill', 'wsSetFileRest', 'wsFrameOwner',
       'wsOpenTarget', 'wsMainTabAllowed', 'currentOpenFilesUrl', 'openMainTabOnBoot'].map((n) => fnSrc(SHELL, n)).join('\n')}
     ${assignedFnSrc(SHELL, 'ycReportSubTab')}

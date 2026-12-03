@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Casey Rules</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/themeSync.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="/js/diag.js"></script>
+<style>
+  /* Casey v2 S12 — the Rules section of Admin → Casey Admin (public/caseyAdmin.html
+     hosts this pane): an editor over ONE setting, casey_web_lookup_blocked_patterns
+     (ref/CASEY_V2_DESIGN.md §9 S11 — the list IS the web lookup's whole check).
+     Reads and writes through the settings API like YisraCase Config does (the raw
+     JSON stays editable there); the dry run is POST /api/casey/web-lookup-rules/check.
+     Palette from /theme.css like the other Admin panes. Cards, not a table: a
+     pattern can be 200 characters and the pane must fit 320px. */
+  html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
+    font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
+  .main { display:flex; flex-direction:column; min-height:100vh; min-width:0; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px; background:var(--surface); border-bottom:1px solid var(--border); }
+  .bar .state { color:var(--text-muted, var(--text)); flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }
+  .bar .state.firm { color:var(--text); }
+  .bar .state.off { color:var(--danger); font-weight:600; }
+  .intro { padding:8px 10px 0; color:var(--text-muted, var(--text)); line-height:1.4; }
+  .intro code { font-size:12px; }
+  .banner { margin:8px 10px 0; padding:8px 10px; border:1px solid var(--danger); border-radius:6px; color:var(--danger); background:var(--surface); overflow-wrap:anywhere; }
+  .banner.note { border-color:var(--border); color:var(--text-muted, var(--text)); }
+  .rules { display:flex; flex-direction:column; gap:8px; padding:10px; min-width:0; }
+  .rule { border:1px solid var(--border); border-radius:6px; background:var(--surface); padding:8px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+  .rule.bad { border-color:var(--danger); }
+  .rule .head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .rule .head strong { flex:1 1 auto; }
+  .rule .head button { font-size:12px; padding:2px 7px; }
+  .rule label.f { display:flex; flex-direction:column; gap:2px; color:var(--text-muted, var(--text)); min-width:0; }
+  .rule input[type=text] { width:100%; box-sizing:border-box; min-width:0; background:var(--page-bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:5px 7px; }
+  .rule input.pat { font:12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .rule label.ans { display:flex; gap:6px; align-items:center; color:var(--text-muted, var(--text)); }
+  .rule .err { color:var(--danger); overflow-wrap:anywhere; }
+  .rules .none { color:var(--text-muted, var(--text)); padding:6px 0; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:0 10px; min-width:0; }
+  .row.actions { padding:10px; border-top:1px solid var(--border); margin-top:4px; }
+  .row .spacer { flex:1 1 20px; }
+  .count { color:var(--text-muted, var(--text)); white-space:nowrap; }
+  .count.over { color:var(--danger); font-weight:600; }
+  button { cursor:pointer; }
+  button[disabled] { cursor:default; opacity:.6; }
+  button.danger { color:var(--danger); }
+  h3 { margin:12px 10px 6px; font-size:13px; }
+  .try { margin:0 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface); padding:0 0 8px; min-width:0; }
+  .try h3 { margin:8px 10px 6px; }
+  .try .row input#tryQ { flex:1 1 200px; min-width:0; }
+  .try details { padding:6px 10px 0; }
+  .try summary { cursor:pointer; color:var(--text-muted, var(--text)); }
+  .try textarea { width:100%; box-sizing:border-box; min-height:60px; resize:vertical; margin-top:6px; font:12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background:var(--page-bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:6px; }
+  .tryout { padding:6px 10px 0; min-height:18px; overflow-wrap:anywhere; }
+  .tryout.refused { color:var(--danger); }
+  .tryout.passes { color:var(--success, var(--text)); }
+  .tryout pre { margin:6px 0 0; padding:6px 8px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--page-bg); border:1px solid var(--border); border-radius:4px; color:var(--text); font:12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; max-height:30vh; overflow:auto; }
+  .confirm { margin:0 10px 8px; padding:8px 10px; border:1px solid var(--danger); border-radius:6px; background:var(--surface); display:flex; flex-wrap:wrap; gap:8px; align-items:center; overflow-wrap:anywhere; }
+  .confirm span { flex:1 1 200px; min-width:0; }
+  .status { padding:0 10px 10px; min-height:18px; color:var(--text-muted, var(--text)); overflow-wrap:anywhere; }
+  .status.err { color:var(--danger); }
+  .status.ok { color:var(--success, var(--text)); }
+  .denied { padding:40px; text-align:center; color:var(--danger); }
+</style>
+</head>
+<body>
+<div class="main" id="main" hidden>
+  <div class="bar">
+    <strong><i class="fa-solid fa-shield-halved"></i> Web lookup: blocked patterns</strong>
+    <span class="state" id="state"></span>
+    <button type="button" id="refresh" title="Reload from the server"><i class="fa-solid fa-rotate"></i> Refresh</button>
+  </div>
+  <div class="intro">Before Casey's <b>web lookup</b> sends a question to the web, the question is checked against these rules, <b>in order</b>: the first rule that matches refuses the lookup, and Casey is told the rule's <b>label</b> — never the matched text — so write the label as <i>what was found</i>. A rule with <b>also cut from answers</b> on also cuts its matches out of the answer that comes back (<code>[withheld]</code>). This list is the whole check: nothing is hidden behind it. Patterns run on the linear-time regex engine against lower-cased text — no lookahead or lookbehind, no backreferences, a bounded repeat at most <code>{16}</code>; write a digit boundary as <code>(^|\D)</code> … <code>(\D|$)</code>. The same value is the raw JSON under YisraCase Config → System → Ask Casey, with its history.</div>
+  <div class="banner" id="banner" hidden></div>
+  <div class="rules" id="rules"></div>
+  <div class="row">
+    <button type="button" id="add"><i class="fa-solid fa-plus"></i> Add rule</button>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="try">
+    <h3><i class="fa-solid fa-vial"></i> Try it</h3>
+    <div class="row">
+      <input type="text" id="tryQ" maxlength="2000" placeholder="A question Casey might send to the web…" aria-label="A question to try">
+      <button type="button" id="tryBtn">Try</button>
+    </div>
+    <details><summary>… and a sample answer, to see what the rules would cut</summary>
+      <textarea id="tryA" maxlength="20000" aria-label="A sample answer to try"></textarea></details>
+    <div class="tryout" id="tryOut"></div>
+  </div>
+  <div class="row actions">
+    <button type="button" id="check"><i class="fa-solid fa-magnifying-glass"></i> Check rules</button>
+    <button type="button" id="save" class="good" disabled><i class="fa-solid fa-floppy-disk"></i> Save</button>
+    <button type="button" id="revert" disabled title="Discard what you changed">Discard</button>
+    <span class="spacer"></span>
+    <button type="button" id="defaults" title="Blank the setting: the built-in default list applies">Restore the default list</button>
+    <button type="button" id="off" class="danger" title="Save an empty list: nothing is checked">Turn every check off</button>
+  </div>
+  <div class="confirm" id="confirm" hidden>
+    <span id="confirmText"></span>
+    <button type="button" id="confirmYes" class="danger">Yes</button>
+    <button type="button" id="confirmNo">Cancel</button>
+  </div>
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+</div>
+<script>
+// ── parent-bridge auth (the Admin pane pattern: caseyNotes.html) ─────────────
+// The parent is caseyAdmin.html, which hands apiSend and firmData on from the shell.
+const P = window.parent;
+function api(endpoint, method = 'GET', payload = null) {
+  if (!P || !P.apiSend) throw new Error('This page must be loaded inside the admin app.');
+  return P.apiSend(endpoint, method, payload);
+}
+const E = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const KEY = 'casey_web_lookup_blocked_patterns';
+const SWITCH = 'casey_web_lookup';
+const CHECK = '/api/casey/web-lookup-rules/check';
+
+// Cosmetic gate, mirroring the setting's home (system.settings: IT and superusers; the server enforces it).
+(function checkAccess() {
+  if (!P || P === window) { document.body.innerHTML = '<div class="denied">Not authenticated.</div>'; return; }
+  const u = P.firmData && P.firmData.currentUser;
+  if (!u) { setTimeout(checkAccess, 100); return; }
+  const roles = String(u.roles || '').split(',').map((r) => r.trim());
+  if (!roles.includes('su') && !roles.includes('it')) { document.body.innerHTML = '<div class="denied">Casey\'s rules are for IT and superusers (the system.settings capability).</div>'; return; }
+  E('main').hidden = false;
+  wire();
+  setTimeout(boot, 0);
+})();
+
+// ── state ────────────────────────────────────────────────────────────────────
+let setting = null;        // the GET row for KEY (value, exists, can_edit, updated_at)
+let lookupOn = true;       // casey_web_lookup !== '0'
+let savedRows = [];        // what the saved value means as rows (the defaults when blank)
+let rows = [];             // the editor's rows
+let defaults = [];         // DEFAULT_RULES from the server
+let limits = { rules: 20, pattern: 200, label: 120 };
+let ruleErrors = {};       // index → message, from the last check
+let listErrors = [];       // errors not tied to one rule
+let savedBroken = false;   // the SAVED list fails to compile: every lookup refuses until fixed
+let pendingConfirm = null; // 'defaults' | 'off'
+
+/** 'default' (blank → the built-in list), 'off' ([]), 'firm' (a list), 'broken' (not a JSON list). */
+function modeOf(value) {
+  if (value == null || String(value).trim() === '') return 'default';
+  try { const v = JSON.parse(value); if (Array.isArray(v)) return v.length ? 'firm' : 'off'; } catch (_) { /* fall through */ }
+  return 'broken';
+}
+function rowsOf(value, mode) {
+  if (mode === 'default') return defaults.map(cloneRule);
+  if (mode === 'firm') { try { return JSON.parse(value).map(normRule); } catch (_) { return []; } }
+  return [];
+}
+const cloneRule = (r) => normRule(r);
+function normRule(r) {
+  const o = r && typeof r === 'object' && !Array.isArray(r) ? r : {};
+  const out = { pattern: typeof o.pattern === 'string' ? o.pattern : '', label: typeof o.label === 'string' ? o.label : '' };
+  if (o.answer === false) out.answer = false;
+  return out;
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isDirty = () => !same(rows, savedRows);
+function serialize(list) { return JSON.stringify(list); }
+function fmtTs(ts) { if (!ts) return ''; const d = new Date(ts); return isNaN(d) ? String(ts) : d.toLocaleString(); }
+
+// ── render ───────────────────────────────────────────────────────────────────
+function renderState() {
+  const s = E('state'); const mode = modeOf(setting && setting.value);
+  s.className = 'state ' + mode;
+  if (mode === 'default') s.textContent = 'Using the built-in default list (nothing saved by the firm).';
+  else if (mode === 'off') s.textContent = 'EVERY CHECK IS OFF — an empty list is saved: a question with an SSN goes to the web.';
+  else if (mode === 'firm') s.textContent = `The firm's list — ${savedRows.length} rule${savedRows.length === 1 ? '' : 's'}${setting && setting.updated_at ? ', saved ' + fmtTs(setting.updated_at) : ''}.`;
+  else s.textContent = 'The saved value is not a JSON list.';
+  const b = E('banner'); const parts = [];
+  let cls = 'banner';
+  if (savedBroken) parts.push('The SAVED rules cannot be applied, so every web lookup refuses until they are fixed: ' + (listErrors[0] || Object.values(ruleErrors)[0] || 'see the rules below') + '.');
+  if (!lookupOn) { parts.push('Casey\'s web lookup is turned off (setting casey_web_lookup), so nothing is checked until it is on; the rules apply the moment it is.'); if (!savedBroken) cls += ' note'; }
+  b.className = cls; b.hidden = !parts.length; b.textContent = parts.join(' ');
+}
+function renderRows() {
+  const box = E('rules');
+  if (!rows.length) {
+    box.innerHTML = `<div class="none">${listErrors.length ? esc(listErrors[0]) : 'No rules — nothing is checked. Add a rule, or restore the default list.'}</div>`;
+  } else {
+    box.innerHTML = rows.map((r, i) => `<div class="rule${ruleErrors[i] ? ' bad' : ''}" data-i="${i}">
+      <div class="head"><strong>Rule ${i + 1}</strong>
+        <button type="button" data-act="up" title="Move up" ${i === 0 ? 'disabled' : ''}><i class="fa-solid fa-arrow-up"></i></button>
+        <button type="button" data-act="down" title="Move down" ${i === rows.length - 1 ? 'disabled' : ''}><i class="fa-solid fa-arrow-down"></i></button>
+        <button type="button" data-act="remove" title="Remove this rule"><i class="fa-solid fa-xmark"></i> Remove</button></div>
+      <label class="f">Pattern (regex, run on lower-cased text)<input type="text" class="pat" data-f="pattern" maxlength="${limits.pattern}" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off"></label>
+      <label class="f">Label — what Casey is told was found<input type="text" data-f="label" maxlength="${limits.label}" value="${esc(r.label)}" placeholder="a Social Security number shape"></label>
+      <label class="ans"><input type="checkbox" data-f="answer" ${r.answer === false ? '' : 'checked'}> also cut its matches from answers</label>
+      ${ruleErrors[i] ? `<div class="err"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(ruleErrors[i])}</div>` : ''}
+    </div>`).join('');
+  }
+  const c = E('count');
+  c.textContent = `${rows.length} / ${limits.rules} rules`;
+  c.classList.toggle('over', rows.length > limits.rules);
+  E('add').disabled = rows.length >= limits.rules || !canEdit();
+  syncButtons();
+}
+function canEdit() { return !!(setting && setting.can_edit); }
+function syncButtons() {
+  const dirty = isDirty();
+  E('save').disabled = !dirty || !canEdit() || rows.length > limits.rules;
+  E('revert').disabled = !dirty;
+  E('defaults').disabled = !canEdit() || modeOf(setting && setting.value) === 'default';
+  E('off').disabled = !canEdit() || modeOf(setting && setting.value) === 'off';
+  E('check').disabled = !rows.length;
+}
+function setStatus(text, cls) { const s = E('status'); s.textContent = text || ''; s.className = 'status' + (cls ? ' ' + cls : ''); }
+function setTry(html, cls) { const o = E('tryOut'); o.innerHTML = html || ''; o.className = 'tryout' + (cls ? ' ' + cls : ''); }
+
+// ── server ───────────────────────────────────────────────────────────────────
+/** The settings row for KEY (and the on/off switch), from the settings API's system home. */
+async function loadSetting() {
+  const r = await api('/api/app-settings?home=system');
+  const all = r.settings || [];
+  setting = all.find((s) => s.key === KEY) || null;
+  if (!setting) throw new Error(`the setting ${KEY} is not served to you`);
+  const sw = all.find((s) => s.key === SWITCH);
+  lookupOn = !(sw && sw.value === '0');
+}
+/** The dry run: errors per rule, the defaults and the limits — on the list given (an unsaved one too). */
+async function check(list, extra) {
+  const r = await api(CHECK, 'POST', { rules: list === null ? '' : serialize(list), ...(extra || {}) });
+  if (Array.isArray(r.defaults) && r.defaults.length) defaults = r.defaults.map(cloneRule);
+  if (r.limits) limits = { ...limits, ...r.limits };
+  return r;
+}
+function takeErrors(errors) {
+  ruleErrors = {}; listErrors = [];
+  for (const e of errors || []) {
+    const m = /^rule (\d+): (.*)$/s.exec(String(e));
+    if (m) ruleErrors[Number(m[1]) - 1] = m[2]; else listErrors.push(String(e));
+  }
+}
+async function load() {
+  await loadSetting();
+  const mode = modeOf(setting.value);
+  // One dry run on the SAVED value: it brings the defaults (what blank means) and says whether the saved list runs.
+  const r = await check(mode === 'default' ? null : mode === 'broken' ? [] : JSON.parse(setting.value));
+  if (mode === 'broken') { takeErrors(['The saved value is not a JSON list — fix it in YisraCase Config, or restore the default list here.']); savedBroken = true; }
+  else { takeErrors(r.errors); savedBroken = !r.ok; }
+  savedRows = rowsOf(setting.value, mode);
+  rows = savedRows.map(cloneRule);
+  renderState(); renderRows();
+}
+async function boot() {
+  try { await load(); setStatus(''); }
+  catch (e) { setStatus('Could not load the rules: ' + (e && e.message || e), 'err'); }
+}
+
+/** Write one value through the settings API, reload, report. */
+async function saveValue(value, done) {
+  E('save').disabled = true; E('defaults').disabled = true; E('off').disabled = true;
+  setStatus('Saving…');
+  try { await api(`/api/app-settings/${KEY}`, 'PUT', { value }); }
+  catch (e) { setStatus('Not saved: ' + (e && e.message || e), 'err'); syncButtons(); return false; }
+  setStatus(done, 'ok');
+  try { await load(); setStatus(done, 'ok'); }   // the reload is separate: a save that went through is never reported as "Not saved"
+  catch (e) { setStatus(done + ' The page could not be reloaded: ' + (e && e.message || e), 'err'); }
+  return true;
+}
+const LIVE = 'Casey\'s lookups use the new list at once on this server and within a minute everywhere.';
+
+// ── wiring (only for a user the gate let in) ─────────────────────────────────
+function wire() {
+E('rules').addEventListener('input', (ev) => {
+  const card = ev.target.closest('.rule'); if (!card) return;
+  const i = Number(card.dataset.i); const f = ev.target.dataset.f; if (!rows[i] || !f) return;
+  if (f === 'answer') { if (ev.target.checked) delete rows[i].answer; else rows[i].answer = false; }
+  else rows[i][f] = ev.target.value;
+  if (f !== 'answer') rows[i] = normRule(rows[i]);   // key order: pattern, label, answer
+  syncButtons();
+});
+E('rules').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-act]'); if (!b) return;
+  const i = Number(b.closest('.rule').dataset.i); const act = b.dataset.act;
+  if (act === 'remove') rows.splice(i, 1);
+  else if (act === 'up' && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+  else if (act === 'down' && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+  ruleErrors = {}; listErrors = [];   // positions moved: the last check's messages no longer line up
+  renderRows();
+});
+E('add').addEventListener('click', () => {
+  if (rows.length >= limits.rules) return;
+  rows.push({ pattern: '', label: '' });
+  renderRows();
+  const last = E('rules').querySelector('.rule:last-child input.pat');
+  if (last) last.focus();
+});
+E('revert').addEventListener('click', () => { rows = savedRows.map(cloneRule); ruleErrors = {}; listErrors = []; renderRows(); setStatus(''); setTry(''); });
+E('refresh').addEventListener('click', () => {
+  if (isDirty()) { setStatus('You have unsaved changes — Save or Discard them before refreshing.', 'err'); return; }
+  setTry(''); boot();
+});
+E('check').addEventListener('click', async () => {
+  setStatus('Checking…');
+  try {
+    const r = await check(rows);
+    takeErrors(r.errors); renderRows();
+    setStatus(r.ok ? `All ${r.rule_count} rule${r.rule_count === 1 ? '' : 's'} compile.` : problemLine(r.errors), r.ok ? 'ok' : 'err');
+  } catch (e) { setStatus('Could not check: ' + (e && e.message || e), 'err'); }
+});
+E('save').addEventListener('click', async () => {
+  if (!isDirty()) return;
+  setStatus('Checking…');
+  let r;
+  try { r = await check(rows); } catch (e) { setStatus('Could not check the rules before saving: ' + (e && e.message || e), 'err'); return; }
+  takeErrors(r.errors); renderRows();
+  if (!r.ok) { setStatus('Not saved — ' + (Object.keys(ruleErrors).length ? 'fix the rules marked in red first.' : problemLine(r.errors)), 'err'); return; }
+  const n = rows.length;
+  await saveValue(serialize(rows), n ? `Saved ${n} rule${n === 1 ? '' : 's'}. ${LIVE}` : `Saved an EMPTY list — every check is off. ${LIVE}`);
+});
+E('defaults').addEventListener('click', () => askConfirm('defaults', 'Blank the setting, so the built-in default list applies again? The firm\'s list is kept in the setting\'s history under YisraCase Config.'));
+E('off').addEventListener('click', () => askConfirm('off', 'Save an EMPTY list? Nothing is checked then — a question carrying a Social Security number goes to the web as typed.'));
+E('confirmNo').addEventListener('click', () => { pendingConfirm = null; E('confirm').hidden = true; });
+E('confirmYes').addEventListener('click', async () => {
+  const what = pendingConfirm; pendingConfirm = null; E('confirm').hidden = true;
+  if (what === 'defaults') await saveValue('', `Restored the built-in default list. ${LIVE}`);
+  else if (what === 'off') await saveValue('[]', `Saved an EMPTY list — every check is off. ${LIVE}`);
+});
+E('tryBtn').addEventListener('click', tryIt);
+E('tryQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryIt(); });
+}
+/** The status line for a failed check: the red cards, or — a list-level error (too many rules) draws no card — the error itself. */
+function problemLine(errors) {
+  return Object.keys(ruleErrors).length ? `${errors.length} problem${errors.length === 1 ? '' : 's'} — see the rules marked in red.` : (listErrors[0] || errors[0] || 'the rules were refused');
+}
+function askConfirm(what, text) {
+  if (isDirty()) { setStatus('You have unsaved changes — Save or Discard them first.', 'err'); return; }
+  pendingConfirm = what; E('confirmText').textContent = text; E('confirm').hidden = false;
+  E('confirm').scrollIntoView({ block: 'nearest' });
+}
+async function tryIt() {
+  const q = E('tryQ').value.trim(); const a = E('tryA').value;
+  if (!q && !a.trim()) { setTry('Type a question (and, if you like, a sample answer) first.'); return; }
+  setTry('Trying…');
+  try {
+    const r = await check(rows, { ...(q ? { question: q } : {}), ...(a.trim() ? { answer: a } : {}) });
+    if (!r.ok) { takeErrors(r.errors); renderRows(); setTry('Fix the rules first: ' + esc(r.errors[0]), 'refused'); return; }
+    let html = '';
+    if (q) {
+      html += r.hit
+        ? `<b>Refused.</b> Casey is told: “the question carries ${esc(r.hit.label)}; a web lookup never sends one — ask without it”.`
+        : `<b>Passes.</b> This question would be sent to the web as typed${rows.length ? '' : ' (no rules — nothing is checked)'}.`;
+    }
+    if (r.redacted) html += `${q ? '<br>' : ''}The answer after the rules${r.redacted.kinds.length ? ' (withheld: ' + esc(r.redacted.kinds.join(', ')) + ')' : ' (nothing cut)'}:<pre>${esc(r.redacted.text)}</pre>`;
+    setTry(html, q ? (r.hit ? 'refused' : 'passes') : '');
+  } catch (e) { setTry('Could not try it: ' + esc(e && e.message || e), 'refused'); }
+}
+</script>
+</body>
+</html>

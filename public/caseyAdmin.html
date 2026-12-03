@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Casey Admin</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/themeSync.js"></script>
+<script src="/js/ycSubTab.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="/js/diag.js"></script>
+<style>
+  /* Casey v2 S12 — Admin → Casey Admin: ONE page for everything IT does about
+     Casey (Fred, 2026-12-03: "we can combine these two with a rules page").
+     Three sections, each the pane it was: Chats (/caseyReview.html, superusers —
+     the pane and its routes keep their own gate), Notes (/caseyNotes.html) and
+     Rules (/caseyRules.html, the web lookup's blocked patterns). This page is a
+     thin host: a tab strip, three lazy iframes, the parent bridge handed on
+     (apiSend, firmData) and the workspace URL's rest routed both ways
+     (ycSubTab host AND leaf: <section>[~<the section's own rest>]). Gated like the
+     Notes (system.settings: IT and superusers); the Chats tab shows for a
+     superuser only. Palette from /theme.css like the other Admin panes. */
+  html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
+    font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
+  .main { display:flex; flex-direction:column; height:100vh; min-width:0; }
+  .tabs { display:flex; flex-wrap:wrap; gap:0; background:var(--surface); border-bottom:1px solid var(--border); flex:0 0 auto; }
+  .tab { background:none; border:none; color:var(--text-muted, var(--text)); padding:10px 16px; font-size:13px; font-weight:500; cursor:pointer;
+    border-bottom:2px solid transparent; transition:color .12s, border-color .12s; white-space:nowrap; }
+  .tab:hover { color:var(--text); }
+  .tab.active { color:var(--text); border-bottom-color:var(--accent); }
+  .tab i { margin-right:4px; }
+  .pane { display:none; flex:1 1 auto; min-height:0; min-width:0; }
+  .pane.on { display:flex; }
+  .pane iframe { flex:1 1 auto; width:100%; border:0; background:var(--page-bg); min-height:0; }
+  .denied { padding:40px; text-align:center; color:var(--danger); }
+</style>
+</head>
+<body>
+<div class="main" id="main" hidden>
+  <div class="tabs" role="tablist" id="tabs">
+    <button type="button" class="tab" role="tab" data-sec="chats" id="tabChats" hidden><i class="fa-solid fa-comments"></i>Chats</button>
+    <button type="button" class="tab" role="tab" data-sec="notes" id="tabNotes"><i class="fa-solid fa-clipboard-list"></i>Notes</button>
+    <button type="button" class="tab" role="tab" data-sec="rules" id="tabRules"><i class="fa-solid fa-shield-halved"></i>Rules</button>
+  </div>
+  <div class="pane" data-sec="chats"><iframe title="Casey Chats" data-src="/caseyReview.html"></iframe></div>
+  <div class="pane" data-sec="notes"><iframe title="Casey Notes" data-src="/caseyNotes.html"></iframe></div>
+  <div class="pane" data-sec="rules"><iframe title="Casey Rules" data-src="/caseyRules.html"></iframe></div>
+</div>
+<script>
+// ── the parent bridge, handed on ─────────────────────────────────────────────
+// The section panes were written for the shell as their parent (`P.apiSend`,
+// `P.firmData.currentUser`): this page is that parent now and passes both
+// through — apiSend as a function, firmData as a LIVE getter (the shell fills
+// it after login; a copy taken at load would be empty).
+const P = window.parent;
+window.apiSend = (...a) => P.apiSend(...a);
+Object.defineProperty(window, 'firmData', { get: () => P.firmData, configurable: true });
+const E = (id) => document.getElementById(id);
+const SECTIONS = ['chats', 'notes', 'rules'];
+let isSu = false;
+let section = null;
+
+// ── the workspace URL's rest: <section>[~<the section's rest>] ───────────────
+// Host side (for the three panes): a cold pane TAKES the rest held for its
+// frame; a pane's REPORT is noted and, when it is the open section, passed up.
+// Leaf side (to the shell): this page reports `section~<that pane's last rest>`,
+// so ?open=tabPanel~adminCasey~chats~c23~s5 round-trips — the shell holds
+// `chats~c23~s5` for this frame, this page holds `c23~s5` for the Chats pane.
+const frameOf = (sec) => document.querySelector(`.pane[data-sec="${sec}"] > iframe`);
+function childRest(sec) { const f = frameOf(sec); const r = f && window.ycSubTab ? ycSubTab.host.lastRest(f) : null; return r || ''; }
+function report() {
+  // The shell's rest is `adminCasey~<section>~<pane rest>` and ycSubTab allows 4 segments in all: a pane may report at most
+  // TWO of its own (Chats: c<id>~s<seq>); a longer pane rest is dropped by the shell, silently (ycReportSubTab's cap check).
+  if (!section || !window.ycSubTab) return;
+  const r = childRest(section);
+  ycSubTab.leaf.report(section + (r ? '~' + r : ''));
+}
+window.ycTakeSubTab = (frameEl) => (window.ycSubTab ? ycSubTab.host.take(frameEl) : null);
+window.ycReportSubTab = (frameEl, rest) => {
+  if (!window.ycSubTab) return;
+  ycSubTab.host.noteReport(frameEl, rest);
+  if (section && frameEl === frameOf(section)) report();
+};
+
+function allowed(sec) { return SECTIONS.includes(sec) && (sec !== 'chats' || isSu); }
+function defaultSection() { return isSu ? 'chats' : 'notes'; }
+/** Show a section: light its tab, show its pane, load its frame on first use, report the URL. */
+function show(sec) {
+  section = allowed(sec) ? sec : defaultSection();
+  for (const b of document.querySelectorAll('.tab')) { const on = b.dataset.sec === section; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); }
+  for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.dataset.sec === section);
+  const f = frameOf(section);
+  if (f && !f.getAttribute('src')) f.setAttribute('src', f.dataset.src);
+  report();
+}
+function boot() {
+  let sec = null, rest = '';
+  try {
+    const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
+    const segs = window.ycSubTab ? (ycSubTab.parse(held) || []) : [];
+    sec = segs[0] || null;
+    rest = segs.slice(1).join('~');
+  } catch (_) { /* no rest handed down */ }
+  if (rest && allowed(sec) && window.ycSubTab) ycSubTab.host.hold(frameOf(sec), rest);   // before the frame loads: it takes the rest at its boot
+  show(sec);
+}
+function wire() {
+  E('tabs').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button.tab[data-sec]');
+    if (b && !b.hidden) show(b.dataset.sec);
+  });
+}
+
+// Cosmetic gate, mirroring the Notes routes' system.settings capability (the panes and their routes
+// enforce their own). LAST in the script: it boots at once when the shell already holds the user,
+// and everything boot() reaches must exist by then (the first draft ran it above its own helpers).
+(function checkAccess() {
+  if (!P || P === window) { document.body.innerHTML = '<div class="denied">Not authenticated.</div>'; return; }
+  const u = P.firmData && P.firmData.currentUser;
+  if (!u) { setTimeout(checkAccess, 100); return; }
+  const roles = String(u.roles || '').split(',').map((r) => r.trim());
+  if (!roles.includes('su') && !roles.includes('it')) { document.body.innerHTML = '<div class="denied">Casey Admin is for IT and superusers (the system.settings capability).</div>'; return; }
+  isSu = roles.includes('su');
+  E('tabChats').hidden = !isSu;
+  E('main').hidden = false;
+  wire();
+  boot();
+})();
+</script>
+</body>
+</html>

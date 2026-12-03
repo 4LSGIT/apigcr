@@ -637,6 +637,28 @@ async function walk(page, W, record) {
         await record('panel:issueReportsDiv:respond', await measure(page, fr), await shot('panel_issue_reports_respond'));
         await fr.evaluate(() => closeRespond());
       }
+      // Casey Admin (Casey v2 S12): the host's three sections. The bare panel shot is Chats
+      // (su persona; fixtures/api/casey/review.json — a 110-character title); then Notes
+      // (fixtures/api/casey/notes.json, notes/versions.json — a 190-character edit note in the
+      // versions table); then Rules (fixtures/api/app-settings.json's casey_web_lookup_blocked_patterns
+      // — a 90-character pattern — with the dry run fixtures/api/casey/web-lookup-rules/check.json
+      // answering two rule errors, so the red banner, two red rule cards, the Try line's refusal
+      // and the two-step confirm box all draw). Clicked bare: a tab or control that has gone
+      // away must fail the run, not pass as an unmeasured surface.
+      if (id === 'caseyAdminDiv' && fr) {
+        if (!await fr.evaluate(() => document.querySelector('.pane.on > iframe[src="/caseyReview.html"]') && !document.getElementById('tabChats').hidden)) throw new Error('caseyAdminDiv: the Chats section did not open first for the su persona');
+        await fr.evaluate(() => document.getElementById('tabNotes').click()); await sleep(1500);
+        await record('panel:caseyAdminDiv:notes', await measure(page, fr), await shot('panel_casey_admin_notes'));
+        await fr.evaluate(() => document.getElementById('tabRules').click()); await sleep(1500);
+        const rf = await (await fr.$('.pane[data-sec="rules"] > iframe')).contentFrame();
+        if (!rf || !await rf.evaluate(() => document.querySelectorAll('.rule').length === 3 && document.querySelectorAll('.rule.bad').length === 2 && !document.getElementById('banner').hidden)) throw new Error('caseyAdminDiv: the Rules pane did not draw its 3 fixture rules with 2 marked bad under the banner');
+        await record('panel:caseyAdminDiv:rules', await measure(page, fr), await shot('panel_casey_admin_rules'));
+        await rf.evaluate(() => { document.getElementById('tryQ').value = 'What is the Chapter 7 filing fee in the Eastern District of Michigan?'; document.getElementById('tryBtn').click(); }); await sleep(1000);
+        await rf.evaluate(() => document.getElementById('off').click()); await sleep(300);
+        if (!await rf.evaluate(() => !document.getElementById('confirm').hidden && /Fix the rules first/.test(document.getElementById('tryOut').textContent))) throw new Error('caseyAdminDiv: the Rules pane did not show the Try result and the confirm box');
+        await record('panel:caseyAdminDiv:rules-try', await measure(page, fr), await shot('panel_casey_admin_rules_try'));
+        await rf.evaluate(() => document.getElementById('confirmNo').click());
+      }
       // Users → Edit (the roles checkbox row, access-control A3), fixtures/api/admin/users.json
       if (id === 'usersDiv' && fr) {
         await fr.evaluate(() => openForm(3)); await sleep(1000);

@@ -1,4 +1,4 @@
-// Casey v2 S4a — public/caseyNotes.html (Admin → Casey Notes) in JSDOM with a
+// Casey v2 S4a — public/caseyNotes.html (Admin → Casey Admin → Notes since S12) in JSDOM with a
 // FAKE parent (the Admin-pane pattern: `const P = window.parent` pointed at the
 // fake by one anchored substitution). Covers: the cosmetic role gate (it / su
 // in, others out), boot (scopes, the picker with the families and the • mark,

@@ -110,7 +110,7 @@ describe('the registry data', () => {
     // registry ("More actions") and runs through exec's closed NO_ELEMENT
     // dispatch. That set is deliberate, so it is pinned: a new orphan fails
     // here until it is added on purpose (and to NO_ELEMENT).
-    expect(Object.keys(REG).filter((k) => !placed.has(k) && !hub.has(k))).toEqual(['adminCaseyNotes', 'adminCaseyChats', 'myTasks', 'logout', 'code']);   // S4a / S4b: the Casey admin tiles join the extras until the firm's Admin page places them (scripts/casey*AdminTile.snippet.js)
+    expect(Object.keys(REG).filter((k) => !placed.has(k) && !hub.has(k))).toEqual(['adminCasey', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile (one page: Chats / Notes / Rules) joins the extras until the firm's Admin page places it (scripts/caseyS12AdminTile.snippet.js)
     // and nothing new appears only on the firm's data: a new registry item must be placed, or join this list
     expect([...hub].filter((k) => !Object.prototype.hasOwnProperty.call(REG, k)).filter((k) => k !== 'moreFeatures' && k !== 'admin')).toEqual([]);
     for (const k of Object.keys(REG)) expect(k).toMatch(/^[a-z][A-Za-z0-9]*$/);

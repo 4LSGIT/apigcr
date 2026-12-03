@@ -37,6 +37,17 @@
 //   GET  /api/casey/notes/version?scope=&v=     → { version:{…, body} }
 //   PUT  /api/casey/notes {scope, body, edit_note}          → { saved:{…} } (400 caps / scope / note; 409 unchanged)
 //   POST /api/casey/notes/restore {scope, version, edit_note?} → { saved:{…} } (404 no such version)
+// S12: the Rules section of Admin → Casey Admin (public/caseyRules.html) edits
+//     casey_web_lookup_blocked_patterns through the settings API; this ONE
+//     route is its dry run — the same compiler and the same scrub the web
+//     lookup runs (lib/caseyWebLookup), on a list that is not saved yet.
+//     Same gate as the notes (system.settings); never proposable like every
+//     /api/casey route; no write.
+//
+//   POST /api/casey/web-lookup-rules/check {rules?, question?, answer?}
+//        rules: the JSON text as it would be saved (a string), or the list itself; absent / blank = the default list
+//        → { ok, errors:["rule N: …"], rule_count, hit:{label}|null (the question's first hit, only when ok),
+//            redacted:{text, kinds}|null (the answer after the rules, only when ok), defaults:[…], limits:{rules, pattern, label} }
 //
 //   GET /api/casey/catalog?family=&class=&tier=&method=&q=&unknown=1
 //     → { status:'success', summary, filters, rows:[...], unknown:[...] }
@@ -519,6 +530,32 @@ router.post('/api/casey/notes/restore', notesEdit, async (req, res) => {
     const saved = await notes.restore(req.db, { scope: b.scope, version: b.version, editNote: b.edit_note, author: noteAuthor(req) });
     res.json({ status: 'success', saved });
   } catch (err) { notesFail(res, err, 'restore'); }
+});
+
+// ── S12: the Rules editor's dry run (Admin → Casey Admin → Rules) ──────────
+const RULES_CHECK_QUESTION_MAX = 2000;
+const RULES_CHECK_ANSWER_MAX = 20000;
+const RULES_CHECK_RULES_MAX = 60000;   // the settings API's own value cap (routes/api.appSettings.js MAX_VALUE_LEN): a longer list could never be saved
+router.post('/api/casey/web-lookup-rules/check', notesEdit, async (req, res) => {
+  try {
+    const wl = require('../lib/caseyWebLookup'); // lazy require (convention)
+    const b = req.body || {};
+    let raw;
+    if (b.rules === undefined || b.rules === null) raw = '';
+    else if (typeof b.rules === 'string') { if (b.rules.length > RULES_CHECK_RULES_MAX) return res.status(400).json({ status: 'error', message: `rules must be at most ${RULES_CHECK_RULES_MAX} characters` }); raw = b.rules; }
+    else if (Array.isArray(b.rules)) raw = JSON.stringify(b.rules);
+    else return res.status(400).json({ status: 'error', message: 'rules must be the JSON text or the list itself' });
+    if (b.question !== undefined && (typeof b.question !== 'string' || b.question.length > RULES_CHECK_QUESTION_MAX)) return res.status(400).json({ status: 'error', message: `question must be a string of at most ${RULES_CHECK_QUESTION_MAX} characters` });
+    if (b.answer !== undefined && (typeof b.answer !== 'string' || b.answer.length > RULES_CHECK_ANSWER_MAX)) return res.status(400).json({ status: 'error', message: `answer must be a string of at most ${RULES_CHECK_ANSWER_MAX} characters` });
+    const { rules, errors } = wl.compileRules(raw);
+    const ok = errors.length === 0;
+    // The question and the answer go through the very code the lookup runs (scrub / redact), on THIS list — an unsaved
+    // list included, and [] (no rules) included: a hit is a LABEL, never the matched text (S10 r1).
+    const hit = ok && typeof b.question === 'string' ? wl.scrub(b.question, rules) : null;
+    const redacted = ok && typeof b.answer === 'string' ? wl.redact(b.answer, rules) : null;
+    res.json({ status: 'success', ok, errors, rule_count: ok ? rules.length : null, hit: hit ? { label: hit } : null, redacted,
+      defaults: wl.DEFAULT_RULES, limits: { rules: wl.RULES_MAX, pattern: wl.PATTERN_MAX, label: wl.LABEL_MAX } });
+  } catch (err) { notesFail(res, err, 'rules check'); }
 });
 
 module.exports = router;

@@ -627,6 +627,46 @@ test('S4a notes routes: the version flow — PUT a new version (400s: body type,
   notesDb.rows.length = 0; notesSvc.clearCache();
 });
 
+// ── S12: the Rules editor's dry run ──────────────────────────────────────────
+test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it in; admin, staff, none out); blank = the 8 defaults; [] = no rules; errors name the rule and nothing is checked; a question hit is the LABEL, never the text; a sample answer comes back redacted; bad shapes are 400', async () => {
+  const wl = require('../lib/caseyWebLookup');
+  const it = jwt.sign({ sub: 11, username: 'itty', user_auth: 'authorized', roles: ['it'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const admin = jwt.sign({ sub: 7, username: 'rena', user_auth: 'authorized', roles: ['admin'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const plain = jwt.sign({ sub: 9, username: 'other', user_auth: 'authorized', roles: ['staff'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const P = '/api/casey/web-lookup-rules/check';
+  for (const [who, token] of [['su', su], ['it', it]]) {
+    const r = await call('POST', P, { token, elevate: false, body: {} });
+    expect([who, r.status]).toEqual([who, 200]);
+    expect(r.body).toMatchObject({ status: 'success', ok: true, errors: [], rule_count: 8, hit: null, redacted: null, limits: { rules: 20, pattern: 200, label: 120 } });
+    expect(r.body.defaults).toEqual(wl.DEFAULT_RULES);
+  }
+  for (const [who, token] of [['admin', admin], ['staff', plain], ['none', null]]) {
+    const r = await call('POST', P, { token, elevate: false, body: {} });
+    expect([who, r.status]).toEqual([who, token ? 403 : 401]);
+  }
+  // [] = no rules at all: ok, and a bare SSN is NOT a hit (what the pane warns about)
+  let r = await call('POST', P, { elevate: false, body: { rules: '[]', question: 'SSN 378-05-1120' } });
+  expect(r.body).toMatchObject({ ok: true, rule_count: 0, hit: null });
+  // the list itself is accepted (what the pane sends); a hit is the LABEL and the answer is cut where the rule matched
+  r = await call('POST', P, { elevate: false, body: { rules: [{ pattern: '(^|\\D)\\d{3}-\\d{2}-\\d{4}(\\D|$)', label: 'a Social Security number shape' }], question: 'what about 378-05-1120 please', answer: 'The number 378-05-1120 is on file; call 313-555-0100.' } });
+  expect(r.status).toBe(200);
+  expect(r.body.hit).toEqual({ label: 'a Social Security number shape' });
+  expect(r.body.redacted).toEqual({ text: 'The number [withheld] is on file; call 313-555-0100.', kinds: ['a Social Security number shape'] });
+  expect(JSON.stringify(r.body)).not.toContain('378-05');
+  // a blank string is the defaults too; a SPACED SSN hits them (S9 r1)
+  r = await call('POST', P, { elevate: false, body: { rules: '', question: 'find 378 05 1120' } });
+  expect(r.body).toMatchObject({ ok: true, rule_count: 8, hit: { label: wl.DEFAULT_RULES[0].label } });
+  // a bad rule: errors name it, rule_count / hit / redacted are null — nothing was checked
+  r = await call('POST', P, { elevate: false, body: { rules: [{ pattern: 'ssn', label: 'x' }, { pattern: '\\d*', label: 'empty' }], question: 'ssn', answer: 'ssn' } });
+  expect(r.body).toMatchObject({ ok: false, rule_count: null, hit: null, redacted: null });
+  expect(r.body.errors).toEqual([expect.stringMatching(/^rule 2: can match the empty string/)]);
+  // shapes: 400 before anything runs
+  expect((await call('POST', P, { elevate: false, body: { rules: 5 } })).status).toBe(400);
+  expect((await call('POST', P, { elevate: false, body: { rules: '[' + ' '.repeat(60000) + ']' } })).status).toBe(400);   // past the settings API's value cap
+  expect((await call('POST', P, { elevate: false, body: { question: 'x'.repeat(2001) } })).status).toBe(400);
+  expect((await call('POST', P, { elevate: false, body: { answer: 7 } })).status).toBe(400);
+});
+
 test('S9 web_lookup: offered while on; its run is a SEPARATE non-streaming call that holds the question alone (nothing of the chat), billed on its own ai_calls row with the search fee; the result event and the stored envelope carry the sources; off (\'0\') it is not offered and the signature differs', async () => {
   const sideCall = { ok: true, status: 200, json: async () => ({ id: 'msg_w', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [
     { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'Eastern District of Michigan bankruptcy clerk address' } },

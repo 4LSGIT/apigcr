@@ -1,5 +1,5 @@
 // services/casey/notes.js — Casey v2's pitfalls document (ref/CASEY_V2_DESIGN.md
-// §4.7; as built §9 S4a): notes the firm edits in Admin → Casey Notes that
+// §4.7; as built §9 S4a): notes the firm edits in Admin → Casey Admin → Notes that
 // steer Casey without a deploy.
 //
 // Two kinds of scope. `global` is appended to the system prompt on every turn

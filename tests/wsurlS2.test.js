@@ -133,6 +133,7 @@ function shell({ su = true, denied = [] } = {}) {
     ${pick(/var WS_DRILL_SURFACE = \{[^}]*\};/)}
     ${pick(/var WS_FIRM_PAGE_RE = [^;\n]*;/)}
     ${pick(/var WS_HUB_ALIAS = \{[^}]*\};/)}
+    ${pick(/var WS_PANEL_ALIAS = \{[^}]*\};/)}
     ${['wsFirmPageId', 'wsFirmPageTabs', 'wsDrillSurface', 'wsDrillPanels', 'wsPageTile', 'wsOpenPanel', 'wsTabRest', 'wsRestoreDrill', 'wsSetFileRest', 'wsFrameOwner',
       'wsOpenTarget', 'wsMainTabAllowed', 'currentOpenFilesUrl', 'openMainTabOnBoot'].map((n) => fnSrc(SHELL, n)).join('\n')}
     ${assignedFnSrc(SHELL, 'ycReportSubTab')}
@@ -165,7 +166,7 @@ function shell({ su = true, denied = [] } = {}) {
   // order = the effective registry's; 'firm:x' / 'firm:tile' are firm items (never a drill id);
   // moreStray's panel is NOT on the stage (J6); moreSettings and adminEtch are ACTION tiles
   const IDS = ['moreAutomations', 'moreManuals', 'moreSettings', 'newClient', 'firm:x', 'firm:tile', 'moreStray']
-    .concat(su ? ['adminDbConsole', 'adminEtch', 'adminUsers'] : []);
+    .concat(su ? ['adminDbConsole', 'adminEtch', 'adminUsers', 'adminCasey'] : []);   // adminCasey: the S12 alias target (its tile is built by host() where a test needs it)
   const effective = IDS.filter((id) => !denied.includes(id));
   w.ycLauncher = {
     isReady: () => true,
@@ -595,6 +596,30 @@ describe('launcher-nits C1 — the panel tab in the address bar', () => {
     w.__calls.exec.length = 0; w.__calls.openMainTab.length = 0;
     w.openMainTabOnBoot('tabPanel', 'adminBogus~x');                  // no such panel: never asked
     expect([w.__calls.exec, w.__calls.openMainTab]).toEqual([[], ['tabHome']]);
+  });
+
+  test('Casey v2 S12: a retired panel id (WS_PANEL_ALIAS) restores the panel that holds its pane now, the section put in front of the old rest', () => {
+    const { w, $ } = shell();
+    w.FEATURE_REGISTRY = { adminCasey: { target: 'automationsDiv' } };   // the alias target, hosted on the fixture's frame
+    const tile = w.document.querySelector('#ycPages > .tab-main > .big-button[data-yc-shortcut="moreAutomations"]');   // a tile for it on the page that shows Automations: exec routes there
+    const mine = tile.cloneNode(true); mine.setAttribute('data-yc-shortcut', 'adminCasey'); tile.parentElement.appendChild(mine);
+    w.openMainTabOnBoot('tabPanel', 'adminCaseyChats~c23~s5');            // the Support Inbox's pre-S12 link
+    expect(w.__calls.exec).toEqual(['adminCasey']);
+    expect(w.ycTakeSubTab($('autoFrame'))).toBe('chats~c23~s5');
+    w.__calls.exec.length = 0;
+    w.openMainTabOnBoot('tabPanel', 'adminCaseyNotes');                   // no rest: the section alone
+    expect(w.__calls.exec).toEqual(['adminCasey']);
+    expect(w.ycTakeSubTab($('autoFrame'))).toBe('notes');
+    w.__calls.exec.length = 0;
+    w.openMainTabOnBoot('tabPanel', 'adminCasey~rules');                  // the new id passes untouched
+    expect(w.__calls.exec).toEqual(['adminCasey']);
+    expect(w.ycTakeSubTab($('autoFrame'))).toBe('rules');
+    // the FIRM-PAGE form — what the shell wrote while the old tile sat on the Admin page (a bookmark, a reload) — aliases too (review r1)
+    w.__calls.exec.length = 0;
+    const pageTab = tile.closest('.tab-main').id;
+    w.openMainTabOnBoot(pageTab, 'adminCaseyChats~c23~s5');
+    expect(w.__calls.exec).toEqual(['adminCasey@' + pageTab]);
+    expect(w.ycTakeSubTab($('autoFrame'))).toBe('chats~c23~s5');
   });
 });
 

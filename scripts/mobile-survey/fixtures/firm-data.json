@@ -203,7 +203,8 @@
        { "break": true },
        { "item": "adminUsers" }, { "item": "adminSystemAlerts" }, { "item": "adminSupportInbox" },
        { "break": true },
-       { "item": "adminMailboxes" }
+       { "item": "adminMailboxes" },
+       { "item": "adminCasey" }
       ],
       "icons": []
      },

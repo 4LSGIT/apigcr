@@ -28,6 +28,19 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
+  (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
+  lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and
+  Rules (`caseyRules.html`, new — an editor over `casey_web_lookup_blocked_patterns`
+  through `PUT /api/app-settings/:key`; Restore defaults saves BLANK, Turn off saves
+  `[]`; its dry run `POST /api/casey/web-lookup-rules/check {rules?, question?, answer?}`,
+  system.settings, the lookup's own compileRules / scrub / redact). The tiles
+  `adminCaseyNotes` / `adminCaseyChats` are RETIRED (never reuse an id); the shell's
+  `WS_PANEL_ALIAS` (`wsRestoreDrill`) keeps `?open=tabPanel~adminCaseyChats~c23~s5`
+  landing on the chat as `adminCasey~chats~c23~s5`. The host hands the panes
+  `apiSend` and a live `firmData` getter and is a ycSubTab host AND leaf
+  (`<section>~<pane rest>`). Live Admin page: a DATA step after the deploy,
+  `scripts/caseyS12AdminTile.snippet.js`. Design §9 S12; manual 08-Admin-Tools/13.
 - **A key revokes itself (12-01):** `POST /api/keys/self/revoke {reason?}`
   (`routes/api.keySelfRevoke.js`) — `x-api-key` (an `api_keys` row) or
   `X-Readonly-Api-Key` (a session key). Possession is the whole proof; revoking only
@@ -391,14 +404,15 @@ body. Governing migrations in `ref/migrations/`.*
   "Open chat" link. S7 (12-01) adds `from_casey` — Casey's own message to IT via
   `message_it`, same route, no card, hidden from the user's chat, no reply outcomes (§0).
   RULING (Fred): a superuser may read ANY chat — `GET
-  /api/casey/review[/:id]` behind the SU casey guard (elevation); Admin → Casey Chats (`public/caseyReview.html`) lists every
+  /api/casey/review[/:id]` behind the SU casey guard (elevation); Admin → Casey Admin → Chats (`public/caseyReview.html`, a section of `caseyAdmin.html` since S12) lists every
   user's chats and hosts the pane in review mode (`casey.html?review=<id>`).
   The S2 "private to its user, superusers included" rule is over; the manual
-  says so. Design §9 S4b; manual 05-Subsystems/17, 09; 08-Admin-Tools/14.
+  says so. Design §9 S4b; manual 05-Subsystems/17, 09; 08-Admin-Tools/13.
 - **Casey v2 S4a — Casey Notes, the pitfalls document (11-23):** `casey_notes`
   (versions per `scope`: `global`, or a route family as `lib/routeFamilies.familyOf`
   names it; never updated or deleted — a restore is a new version) edited in
-  Admin → Casey Notes (`public/caseyNotes.html`, `/api/casey/notes*`, gate
+  Admin → Casey Admin → Notes (`public/caseyNotes.html`, a section of `caseyAdmin.html`
+  since S12; `/api/casey/notes*`, gate
   `system.settings`). The GLOBAL note is appended to
   the system text (`lib/caseyPrompt.systemText(notes)`) and hashed into the
   chat's `prompt_version` (`signature(tools, notes)`): an edit is a prompt

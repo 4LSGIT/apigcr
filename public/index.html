@@ -7131,15 +7131,11 @@
     <iframe data-src="/mailboxAdmin.html"
             style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
   </div>
-  <!-- Casey Notes (Casey v2 S4a): the pitfalls document IT edits to steer
-       Casey without a deploy; gated system.settings here and on its routes. -->
-  <div id="caseyNotesDiv" style="display:none; margin-top:10px;">
-    <iframe data-src="/caseyNotes.html"
-            style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
-  </div>
-  <!-- Casey Chats (Casey v2 S4b): every chat, read-only, for a superuser's review. -->
-  <div id="caseyChatsDiv" style="display:none; margin-top:10px;">
-    <iframe data-src="/caseyReview.html"
+  <!-- Casey Admin (Casey v2 S12): one page hosting Chats (S4b, superusers),
+       Notes (S4a) and Rules (S11's blocked patterns); gated system.settings
+       here, each section's routes enforce their own. -->
+  <div id="caseyAdminDiv" style="display:none; margin-top:10px;">
+    <iframe data-src="/caseyAdmin.html"
             style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
   </div>
 </div>
@@ -9248,6 +9244,8 @@ async function initAuth() {
     /** The firm pages that replaced the hubs (launcher-nits C3 made them, C4 removed
      *  the hub tabs): an old ?open=tabMore… / tabAdmin… names them (C2). */
     var WS_HUB_ALIAS = { tabMore: "firm:more", tabAdmin: "firm:admin" };
+    /** Retired panel ids → [the panel that holds the pane now, its section] (Casey v2 S12). */
+    var WS_PANEL_ALIAS = { adminCaseyNotes: ["adminCasey", "notes"], adminCaseyChats: ["adminCasey", "chats"] };
     /** The firm page item a tab shows, or null (a hub, a user page, anything else). */
     function wsFirmPageId(tabId) {
       const el = tabId ? E(tabId) : null;
@@ -9338,7 +9336,14 @@ async function initAuth() {
       const L = window.ycLauncher;
       const tab = E(tabId);
       const segs = String(rest || "").split("~");
-      const id = segs[0], sub = segs.slice(1).join("~");
+      let id = segs[0], sub = segs.slice(1).join("~");
+      // a retired panel id whose pane became a SECTION of another (Casey v2 S12): the
+      // link opens the new panel with the section in front of the old rest, so
+      // ?open=tabPanel~adminCaseyChats~c23~s5 AND ?open=firm:admin~adminCaseyChats~c23~s5
+      // (the form the shell wrote while the tile sat on the firm's Admin page — a
+      // bookmark, a reload) still land on that chat; both branches below see the new id
+      const alias = Object.prototype.hasOwnProperty.call(WS_PANEL_ALIAS, id) ? WS_PANEL_ALIAS[id] : null;
+      if (alias) { const [nid, nsub] = alias; sub = nsub + (sub ? "~" + sub : ""); id = nid; }
       // the panel tab (C1) has no tile until exec gives it one: exec routes the
       // panel (to a page that shows it, else this tab); its rest is held for the pane
       if (tabId === "tabPanel") {

@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-01T19:58:17.944Z_  
-_885 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 342, PUT: 42, _ALL: 3_
+_Generated 2026-12-03T11:07:02.081Z_  
+_886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -176,6 +176,7 @@ _885 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 342, PUT: 42, _ALL:
 | POST | `/api/casey/turn` | `jwtOrApiKey`, `staffOnly` | — |
 | POST | `/api/casey/turn/resume` | `jwtOrApiKey`, `staffOnly` | — |
 | POST | `/api/casey/turn/stop` | `jwtOrApiKey`, `staffOnly` | — |
+| POST | `/api/casey/web-lookup-rules/check` | `staffAuth` | — |
 | GET | `/api/cause_error` | `jwtOrApiKey` | — |
 | POST | `/api/code-box/runs` | `markViewAsControl`, `staffAuth` | — |
 | POST | `/api/code-box/runs/:id/finish` | `markViewAsControl`, `staffAuth` | — |
@@ -1165,4 +1166,4 @@ _885 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 342, PUT: 42, _ALL:
 
 ---
 
-_885 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 342, PUT: 42, _ALL: 3_
+_886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL: 3_

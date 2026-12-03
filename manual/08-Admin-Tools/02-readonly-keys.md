@@ -20,7 +20,7 @@ A key reaches only the surfaces in its **scopes**:
 |---|---|
 | `sql.ro` | `POST /api/readonly/sql` — read-only SQL (below) |
 | `sql.ro.sensitive` | the same SQL may also read the **sensitive tables** (below) — short-lived keys only |
-| `casey.review` | the MCP server's two review tools: every user's Casey v2 chats and one chat's full record — what Admin → Casey Chats shows a superuser, without the step-up — short-lived keys only (Casey v2 S5a) |
+| `casey.review` | the MCP server's two review tools: every user's Casey v2 chats and one chat's full record — what Admin → Casey Admin → Chats shows a superuser, without the step-up — short-lived keys only (Casey v2 S5a) |
 | `scratch` | `PUT` / `DELETE /api/scratch/…` — cross-session notes |
 | `alert` | `POST /api/alert/it` — page IT |
 | `keys.mint` | mint, list and revoke its own **child keys** (below) — never ticked by default |

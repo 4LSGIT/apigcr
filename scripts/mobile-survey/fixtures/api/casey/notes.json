@@ -1,0 +1,24 @@
+{
+ "status": "success",
+ "scopes": [
+  {
+   "scope": "global",
+   "version": 3,
+   "body": "Be brief. When a task is overdue say so first.\nNever propose a card that deletes a contact.",
+   "edit_note": "deletes",
+   "author_id": 1,
+   "author_name": "Alex Admin",
+   "created_at": "{{TODAY-3}}T10:00:00.000Z"
+  }
+ ],
+ "families": [
+  "/api/casey",
+  "/api/tasks",
+  "/api/contacts"
+ ],
+ "caps": {
+  "global": 20000,
+  "family": 2000,
+  "edit_note": 300
+ }
+}

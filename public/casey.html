@@ -205,7 +205,7 @@ let turnClaimed = false;    // this turn's `chat` line has arrived
 const cardEls = new Map();  // card id → its element (S3b)
 // S4b: review mode (?review=<chat id>[&seq=<n>]) — a superuser reads another user's chat through GET /api/casey/review/:id:
 // no composer, no chat list, the cards come with the payload (never fetched by id — the card read is owner-scoped), the
-// flagged messages are outlined and the one named by `seq` is scrolled to. The page is hosted by Admin → Casey Chats.
+// flagged messages are outlined and the one named by `seq` is scrolled to. The page is hosted by Admin → Casey Admin → Chats.
 const REVIEW = (() => { try { const u = new URL(location.href); const id = Number(u.searchParams.get('review')); return id > 0 ? { id, seq: Number(u.searchParams.get('seq')) || null } : null; } catch (_) { return null; } })();
 let reviewCards = null;     // id → card, in review mode
 
@@ -298,7 +298,7 @@ function finishAssistant(d, text, meta, seq = null) {
   scrollDown();
 }
 // S4b: the flag under an answer → an optional note → POST /api/issue-reports (kind casey, the chat and the message's seq in context.casey).
-// The report is the same the Help & Support button files; a superuser reads the chat in Admin → Casey Chats.
+// The report is the same the Help & Support button files; a superuser reads the chat in Admin → Casey Admin → Chats.
 function flagControl(d) {
   if (!chatId) return;   // an answer with no chat (an error before the chat existed) has nothing to point a reviewer at
   const bar = document.createElement('div'); bar.className = 'flagbar';
@@ -766,7 +766,7 @@ async function deleteChat() {
 }
 
 // ── boot ───────────────────────────────────────────────────────────────────
-// S4b: review mode — a superuser reads one chat (Admin → Casey Chats hosts this page with ?review=<id>[&seq=<n>]).
+// S4b: review mode — a superuser reads one chat (Admin → Casey Admin → Chats hosts this page with ?review=<id>[&seq=<n>]).
 async function startReview() {
   document.body.classList.add('review');
   sendBtn.disabled = true;

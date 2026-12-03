@@ -3,7 +3,7 @@
 //
 /**
  * Casey v2 S4a — the casey_notes table (the pitfalls document the firm edits in
- * Admin → Casey Notes; services/casey/notes.js) and its seed. The CREATE
+ * Admin → Casey Admin → Notes since S12; services/casey/notes.js) and its seed. The CREATE
  * statement, comments included, is read from
  * ref/migrations/2026-11-23_casey_v2_s4a_notes.sql so the file and the applied
  * schema can never differ; the seed body is read from

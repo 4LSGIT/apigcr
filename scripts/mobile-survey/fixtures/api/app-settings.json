@@ -93,6 +93,11 @@
         "id": "state",
         "title": "Runtime state (read-only)",
         "icon": "gauge"
+      },
+      {
+        "id": "casey",
+        "title": "Ask Casey",
+        "icon": "robot"
       }
     ],
     "comms": [
@@ -2182,6 +2187,50 @@
       "required": false,
       "can_edit": true,
       "category": "Comms archive & AI"
+    },
+    {
+      "key": "casey_web_lookup",
+      "value": "1",
+      "updated_at": "{{TODAY}}T08:00:00.000Z",
+      "exists": true,
+      "registered": true,
+      "kind": "system",
+      "home": "system",
+      "section": "casey",
+      "options": null,
+      "edit": "ui",
+      "editor": null,
+      "required": false,
+      "can_edit": true,
+      "also_write": null,
+      "category": "Ask Casey",
+      "type": "bool",
+      "label": "Casey web lookup",
+      "description": "1 = Casey may look things up on the public web (a side call). 0 = off.",
+      "sort_order": 75,
+      "env": "CASEY_WEB_LOOKUP"
+    },
+    {
+      "key": "casey_web_lookup_blocked_patterns",
+      "value": "[{\"pattern\": \"(^|\\\\D)\\\\d{3}[\\\\s./_\\\\-\\u2010-\\u2015\\u2212]+\\\\d{2}[\\\\s./_\\\\-\\u2010-\\u2015\\u2212]+\\\\d{4}(\\\\D|$)\", \"label\": \"a Social Security number shape\"}, {\"pattern\": \"(^|\\\\D)\\\\d{9}(\\\\D|$)\", \"label\": \"nine bare digits (an SSN or EIN without separators, or an account or routing number)\", \"answer\": false}, {\"pattern\": \"\\\\bmichigan-department-of-treasury-account-number-[0-9a-f]{16}-[0-9a-f]{16}-[0-9a-f]{16}\\\\b\", \"label\": \"a treasury account reference\"}]",
+      "updated_at": "{{TODAY}}T08:00:00.000Z",
+      "exists": true,
+      "registered": true,
+      "kind": "system",
+      "home": "system",
+      "section": "casey",
+      "options": null,
+      "edit": "ui",
+      "editor": null,
+      "required": false,
+      "can_edit": true,
+      "also_write": null,
+      "category": "Ask Casey",
+      "type": "json",
+      "label": "Casey web lookup: blocked patterns",
+      "description": "THE rules a web lookup question may not match (survey fixture).",
+      "sort_order": 78,
+      "env": "CASEY_WEB_LOOKUP_BLOCKED_PATTERNS"
     }
   ]
 }
