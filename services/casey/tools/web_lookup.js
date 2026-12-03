@@ -8,7 +8,8 @@
 // server-side web_search (basic version, max_uses 3, the firm's blocked
 // domains). The question is checked first against the firm's blocked-pattern
 // rules (casey_web_lookup_blocked_patterns; blank = the default list: an SSN
-// shape, an EIN shape, nine bare digits, five card shapes — S10 / S11) and a
+// shape, an EIN shape, nine bare digits, the built-in Luhn card check — S10 /
+// S11 / S13; a paused rule is skipped) and a
 // match is REFUSED with the rule's label — and the answer, the
 // pages it read and the search count come back as an envelope marked
 // untrusted: web content is data, like an email body.

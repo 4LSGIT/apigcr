@@ -15,7 +15,12 @@
      Reads and writes through the settings API like YisraCase Config does (the raw
      JSON stays editable there); the dry run is POST /api/casey/web-lookup-rules/check.
      Palette from /theme.css like the other Admin panes. Cards, not a table: a
-     pattern can be 200 characters and the pane must fit 320px. */
+     pattern can be 200 characters and the pane must fit 320px.
+     S13: a rule may be PAUSED (kept, not applied — the card goes dashed), a
+     BUILT-IN check (code — the Luhn card test) joins the list through its
+     checkbox and shows as a card without a pattern, and Reset to defaults puts
+     the default list in the editor — Save then writes BLANK (the defaults keep
+     tracking the app) rather than a copy of them. */
   html, body { margin:0; padding:0; height:100%; background:var(--page-bg); color:var(--text);
     font-family:-apple-system, Segoe UI, Roboto, sans-serif; font-size:13px; }
   .main { display:flex; flex-direction:column; min-height:100vh; min-width:0; }
@@ -30,9 +35,18 @@
   .rules { display:flex; flex-direction:column; gap:8px; padding:10px; min-width:0; }
   .rule { border:1px solid var(--border); border-radius:6px; background:var(--surface); padding:8px; display:flex; flex-direction:column; gap:6px; min-width:0; }
   .rule.bad { border-color:var(--danger); }
+  .rule.paused { opacity:.72; border-style:dashed; }
   .rule .head { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
   .rule .head strong { flex:1 1 auto; }
   .rule .head button { font-size:12px; padding:2px 7px; }
+  .rule .head .tag { font-size:11px; padding:1px 6px; border:1px solid var(--border); border-radius:10px; color:var(--text-muted, var(--text)); white-space:nowrap; }
+  .rule .head .tag.paused { border-color:var(--danger); color:var(--danger); }
+  .rule label.pause { display:flex; gap:4px; align-items:center; font-size:12px; color:var(--text-muted, var(--text)); white-space:nowrap; }
+  .rule .what { color:var(--text-muted, var(--text)); line-height:1.4; overflow-wrap:anywhere; }
+  .rule .what b { color:var(--text); }
+  .builtins { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; padding:0 10px 8px; color:var(--text-muted, var(--text)); min-width:0; }
+  .builtins label { display:flex; gap:6px; align-items:center; color:var(--text); min-width:0; overflow-wrap:anywhere; }
+  .builtins label .hint { color:var(--text-muted, var(--text)); }
   .rule label.f { display:flex; flex-direction:column; gap:2px; color:var(--text-muted, var(--text)); min-width:0; }
   .rule input[type=text] { width:100%; box-sizing:border-box; min-width:0; background:var(--page-bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:5px 7px; }
   .rule input.pat { font:12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -74,9 +88,10 @@
     <span class="state" id="state"></span>
     <button type="button" id="refresh" title="Reload from the server"><i class="fa-solid fa-rotate"></i> Refresh</button>
   </div>
-  <div class="intro">Before Casey's <b>web lookup</b> sends a question to the web, the question is checked against these rules, <b>in order</b>: the first rule that matches refuses the lookup, and Casey is told the rule's <b>label</b> — never the matched text — so write the label as <i>what was found</i>. A rule with <b>also cut from answers</b> on also cuts its matches out of the answer that comes back (<code>[withheld]</code>). This list is the whole check: nothing is hidden behind it. Patterns run on the linear-time regex engine against lower-cased text — no lookahead or lookbehind, no backreferences, a bounded repeat at most <code>{16}</code>; write a digit boundary as <code>(^|\D)</code> … <code>(\D|$)</code>. The same value is the raw JSON under YisraCase Config → System → Ask Casey, with its history.</div>
+  <div class="intro">Before Casey's <b>web lookup</b> sends a question to the web, the question is checked against these rules, <b>in order</b>: the first rule that matches refuses the lookup, and Casey is told the rule's <b>label</b> — never the matched text — so write the label as <i>what was found</i>. A rule with <b>also cut from answers</b> on also cuts its matches out of the answer that comes back (<code>[withheld]</code>). This list is the whole check: nothing is hidden behind it — a check that is <b>code</b>, for what no pattern expresses (the payment card Luhn check), joins the list through its checkbox under <b>Built-in checks</b> and sits in the order like any rule. A <b>paused</b> rule stays in the list but is not applied. Patterns run on the linear-time regex engine against lower-cased text — no lookahead or lookbehind, no backreferences, a bounded repeat at most <code>{16}</code>; write a digit boundary as <code>(^|\D)</code> … <code>(\D|$)</code>. The same value is the raw JSON under YisraCase Config → System → Ask Casey, with its history.</div>
   <div class="banner" id="banner" hidden></div>
   <div class="rules" id="rules"></div>
+  <div class="builtins" id="builtins" hidden></div>
   <div class="row">
     <button type="button" id="add"><i class="fa-solid fa-plus"></i> Add rule</button>
     <span class="count" id="count"></span>
@@ -96,7 +111,7 @@
     <button type="button" id="save" class="good" disabled><i class="fa-solid fa-floppy-disk"></i> Save</button>
     <button type="button" id="revert" disabled title="Discard what you changed">Discard</button>
     <span class="spacer"></span>
-    <button type="button" id="defaults" title="Blank the setting: the built-in default list applies">Restore the default list</button>
+    <button type="button" id="defaults" title="Put the default list in the editor; Save then blanks the setting, so the defaults keep tracking the app"><i class="fa-solid fa-rotate-left"></i> Reset to defaults</button>
     <button type="button" id="off" class="danger" title="Save an empty list: nothing is checked">Turn every check off</button>
   </div>
   <div class="confirm" id="confirm" hidden>
@@ -139,11 +154,14 @@ let lookupOn = true;       // casey_web_lookup !== '0'
 let savedRows = [];        // what the saved value means as rows (the defaults when blank)
 let rows = [];             // the editor's rows
 let defaults = [];         // DEFAULT_RULES from the server
+let builtins = [];         // BUILTIN_LIST from the server: [{id, name, what, label}] (S13 — the checks that are code)
 let limits = { rules: 20, pattern: 200, label: 120 };
 let ruleErrors = {};       // index → message, from the last check
 let listErrors = [];       // errors not tied to one rule
 let savedBroken = false;   // the SAVED list fails to compile: every lookup refuses until fixed
-let pendingConfirm = null; // 'defaults' | 'off'
+let pendingConfirm = null; // 'off' | 'saveAllPaused'
+/** Any change to the rows closes an open confirm: its Yes was asked about the list as it stood (review r2). */
+function dropConfirm() { pendingConfirm = null; E('confirm').hidden = true; }
 
 /** 'default' (blank → the built-in list), 'off' ([]), 'firm' (a list), 'broken' (not a JSON list). */
 function modeOf(value) {
@@ -157,14 +175,24 @@ function rowsOf(value, mode) {
   return [];
 }
 const cloneRule = (r) => normRule(r);
+/** One rule in the editor's key order: pattern | builtin, label (a built-in's only when given), answer only when false, paused only when true. */
 function normRule(r) {
   const o = r && typeof r === 'object' && !Array.isArray(r) ? r : {};
-  const out = { pattern: typeof o.pattern === 'string' ? o.pattern : '', label: typeof o.label === 'string' ? o.label : '' };
+  const out = typeof o.builtin === 'string' && o.builtin
+    ? { builtin: o.builtin, ...(typeof o.label === 'string' && o.label.trim() ? { label: o.label } : {}) }
+    : { pattern: typeof o.pattern === 'string' ? o.pattern : '', label: typeof o.label === 'string' ? o.label : '' };
   if (o.answer === false) out.answer = false;
+  if (o.paused === true) out.paused = true;
   return out;
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const isDirty = () => !same(rows, savedRows);
+const isDirty = () => !same(rows, savedRows) || (frozenDefaults() && isDefaults(rows));   // the frozen copy is dirty as it stands: Save writes blank
+const isDefaults = (list) => defaults.length > 0 && same(list, defaults);   // exactly the default list → saved BLANK, so the defaults keep tracking the app
+const frozenDefaults = () => isDefaults(savedRows) && modeOf(setting && setting.value) !== 'default';   // a COPY of the defaults saved as the firm's list (through Config): Save makes it blank again (review r1)
+const builtinOf = (id) => builtins.find((b) => b.id === id) || null;
+const pausedCount = (list) => list.filter((r) => r.paused).length;
+const allPaused = (list) => list.length > 0 && pausedCount(list) === list.length;   // nothing is checked — the same as [] (review r1)
+const activeCount = (list) => list.length - pausedCount(list);
 function serialize(list) { return JSON.stringify(list); }
 function fmtTs(ts) { if (!ts) return ''; const d = new Date(ts); return isNaN(d) ? String(ts) : d.toLocaleString(); }
 
@@ -174,7 +202,8 @@ function renderState() {
   s.className = 'state ' + mode;
   if (mode === 'default') s.textContent = 'Using the built-in default list (nothing saved by the firm).';
   else if (mode === 'off') s.textContent = 'EVERY CHECK IS OFF — an empty list is saved: a question with an SSN goes to the web.';
-  else if (mode === 'firm') s.textContent = `The firm's list — ${savedRows.length} rule${savedRows.length === 1 ? '' : 's'}${setting && setting.updated_at ? ', saved ' + fmtTs(setting.updated_at) : ''}.`;
+  else if (mode === 'firm' && allPaused(savedRows)) { s.className = 'state off'; s.textContent = `EVERY CHECK IS OFF — all ${savedRows.length} saved rule${savedRows.length === 1 ? ' is' : 's are'} paused: a question with an SSN goes to the web.`; }
+  else if (mode === 'firm') s.textContent = `The firm's list — ${savedRows.length} rule${savedRows.length === 1 ? '' : 's'}${pausedCount(savedRows) ? ` (${pausedCount(savedRows)} paused)` : ''}${setting && setting.updated_at ? ', saved ' + fmtTs(setting.updated_at) : ''}.${frozenDefaults() ? ' A saved copy of the default list — Save makes the setting blank again, so the defaults keep tracking the app.' : ''}`;
   else s.textContent = 'The saved value is not a JSON list.';
   const b = E('banner'); const parts = [];
   let cls = 'banner';
@@ -185,31 +214,51 @@ function renderState() {
 function renderRows() {
   const box = E('rules');
   if (!rows.length) {
-    box.innerHTML = `<div class="none">${listErrors.length ? esc(listErrors[0]) : 'No rules — nothing is checked. Add a rule, or restore the default list.'}</div>`;
+    box.innerHTML = `<div class="none">${listErrors.length ? esc(listErrors[0]) : 'No rules — nothing is checked. Add a rule, tick a built-in check, or Reset to defaults.'}</div>`;
   } else {
-    box.innerHTML = rows.map((r, i) => `<div class="rule${ruleErrors[i] ? ' bad' : ''}" data-i="${i}">
+    box.innerHTML = rows.map((r, i) => {
+      const b = r.builtin ? builtinOf(r.builtin) : null;
+      return `<div class="rule${ruleErrors[i] ? ' bad' : ''}${r.paused ? ' paused' : ''}${r.builtin ? ' builtin' : ''}" data-i="${i}">
       <div class="head"><strong>Rule ${i + 1}</strong>
+        ${r.builtin ? '<span class="tag">built-in</span>' : ''}${r.paused ? '<span class="tag paused">paused — not applied</span>' : ''}
+        <label class="pause" title="A paused rule stays in the list but is not applied (it must still compile)"><input type="checkbox" data-f="paused" ${r.paused ? 'checked' : ''}> Paused</label>
         <button type="button" data-act="up" title="Move up" ${i === 0 ? 'disabled' : ''}><i class="fa-solid fa-arrow-up"></i></button>
         <button type="button" data-act="down" title="Move down" ${i === rows.length - 1 ? 'disabled' : ''}><i class="fa-solid fa-arrow-down"></i></button>
         <button type="button" data-act="remove" title="Remove this rule"><i class="fa-solid fa-xmark"></i> Remove</button></div>
-      <label class="f">Pattern (regex, run on lower-cased text)<input type="text" class="pat" data-f="pattern" maxlength="${limits.pattern}" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off"></label>
-      <label class="f">Label — what Casey is told was found<input type="text" data-f="label" maxlength="${limits.label}" value="${esc(r.label)}" placeholder="a Social Security number shape"></label>
+      ${r.builtin
+    ? `<div class="what"><i class="fa-solid fa-microchip"></i> <b>${esc(b ? b.name : r.builtin)}</b> — ${b ? esc(b.what) : 'a built-in check this server does not know'}. Code, not a pattern.</div>
+      <label class="f">Label — what Casey is told was found (blank = the built-in's own)<input type="text" data-f="label" maxlength="${limits.label}" value="${esc(r.label || '')}" placeholder="${esc(b ? b.label : '')}"></label>`
+    : `<label class="f">Pattern (regex, run on lower-cased text)<input type="text" class="pat" data-f="pattern" maxlength="${limits.pattern}" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off"></label>
+      <label class="f">Label — what Casey is told was found<input type="text" data-f="label" maxlength="${limits.label}" value="${esc(r.label)}" placeholder="a Social Security number shape"></label>`}
       <label class="ans"><input type="checkbox" data-f="answer" ${r.answer === false ? '' : 'checked'}> also cut its matches from answers</label>
       ${ruleErrors[i] ? `<div class="err"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(ruleErrors[i])}</div>` : ''}
-    </div>`).join('');
+    </div>`; }).join('');
   }
   const c = E('count');
-  c.textContent = `${rows.length} / ${limits.rules} rules`;
+  const np = pausedCount(rows);
+  c.textContent = `${rows.length} / ${limits.rules} rules${np ? ` (${np} paused)` : ''}`;
   c.classList.toggle('over', rows.length > limits.rules);
   E('add').disabled = rows.length >= limits.rules || !canEdit();
+  renderBuiltins();
   syncButtons();
+}
+/** The built-in checks as checkboxes (S13): checked = the list carries that check; the box adds it at the end or removes it. */
+function renderBuiltins() {
+  const box = E('builtins');
+  box.hidden = !builtins.length;
+  if (!builtins.length) return;
+  const full = rows.length >= limits.rules;
+  box.innerHTML = '<span><i class="fa-solid fa-microchip"></i> Built-in checks:</span>' + builtins.map((b) => {
+    const on = rows.some((r) => r.builtin === b.id);
+    return `<label title="${esc(b.what)}"><input type="checkbox" data-builtin="${esc(b.id)}" ${on ? 'checked' : ''} ${!canEdit() || (!on && full) ? 'disabled' : ''}> ${esc(b.name)}${on ? '' : full ? ' <span class="hint">— the list is full</span>' : ` <span class="hint">— add as rule ${rows.length + 1}</span>`}</label>`;
+  }).join('');
 }
 function canEdit() { return !!(setting && setting.can_edit); }
 function syncButtons() {
   const dirty = isDirty();
   E('save').disabled = !dirty || !canEdit() || rows.length > limits.rules;
-  E('revert').disabled = !dirty;
-  E('defaults').disabled = !canEdit() || modeOf(setting && setting.value) === 'default';
+  E('revert').disabled = same(rows, savedRows);   // Discard puts the SAVED rows back; with the frozen copy that is the same list, so there is nothing to discard
+  E('defaults').disabled = !canEdit() || !defaults.length || (isDefaults(rows) && !frozenDefaults());
   E('off').disabled = !canEdit() || modeOf(setting && setting.value) === 'off';
   E('check').disabled = !rows.length;
 }
@@ -230,6 +279,7 @@ async function loadSetting() {
 async function check(list, extra) {
   const r = await api(CHECK, 'POST', { rules: list === null ? '' : serialize(list), ...(extra || {}) });
   if (Array.isArray(r.defaults) && r.defaults.length) defaults = r.defaults.map(cloneRule);
+  if (Array.isArray(r.builtins)) builtins = r.builtins.filter((b) => b && typeof b.id === 'string').map((b) => ({ id: b.id, name: String(b.name || b.id), what: String(b.what || ''), label: String(b.label || '') }));
   if (r.limits) limits = { ...limits, ...r.limits };
   return r;
 }
@@ -245,7 +295,7 @@ async function load() {
   const mode = modeOf(setting.value);
   // One dry run on the SAVED value: it brings the defaults (what blank means) and says whether the saved list runs.
   const r = await check(mode === 'default' ? null : mode === 'broken' ? [] : JSON.parse(setting.value));
-  if (mode === 'broken') { takeErrors(['The saved value is not a JSON list — fix it in YisraCase Config, or restore the default list here.']); savedBroken = true; }
+  if (mode === 'broken') { takeErrors(['The saved value is not a JSON list — fix it in YisraCase Config, or Reset to defaults and Save here.']); savedBroken = true; }
   else { takeErrors(r.errors); savedBroken = !r.ok; }
   savedRows = rowsOf(setting.value, mode);
   rows = savedRows.map(cloneRule);
@@ -258,7 +308,7 @@ async function boot() {
 
 /** Write one value through the settings API, reload, report. */
 async function saveValue(value, done) {
-  E('save').disabled = true; E('defaults').disabled = true; E('off').disabled = true;
+  E('save').disabled = true; E('off').disabled = true; E('defaults').disabled = true;   // a Reset mid-save would be overwritten by the reload (review r1 nit)
   setStatus('Saving…');
   try { await api(`/api/app-settings/${KEY}`, 'PUT', { value }); }
   catch (e) { setStatus('Not saved: ' + (e && e.message || e), 'err'); syncButtons(); return false; }
@@ -275,9 +325,23 @@ E('rules').addEventListener('input', (ev) => {
   const card = ev.target.closest('.rule'); if (!card) return;
   const i = Number(card.dataset.i); const f = ev.target.dataset.f; if (!rows[i] || !f) return;
   if (f === 'answer') { if (ev.target.checked) delete rows[i].answer; else rows[i].answer = false; }
+  else if (f === 'paused') { if (ev.target.checked) rows[i].paused = true; else delete rows[i].paused; }
   else rows[i][f] = ev.target.value;
-  if (f !== 'answer') rows[i] = normRule(rows[i]);   // key order: pattern, label, answer
+  rows[i] = normRule(rows[i]);   // key order: pattern | builtin, label, answer, paused
+  dropConfirm();
+  if (f === 'paused') {   // the card's look changes (dashed, the tag): re-render, and give the keyboard its switch back
+    renderRows();
+    const cb = E('rules').querySelector(`.rule[data-i="${i}"] [data-f="paused"]`); if (cb) cb.focus();
+    return;
+  }
   syncButtons();
+});
+E('builtins').addEventListener('change', (ev) => {
+  const id = ev.target.dataset && ev.target.dataset.builtin; if (!id) return;
+  if (ev.target.checked) { if (!rows.some((r) => r.builtin === id) && rows.length < limits.rules) rows.push({ builtin: id }); }
+  else rows = rows.filter((r) => r.builtin !== id);
+  ruleErrors = {}; listErrors = []; dropConfirm();
+  renderRows();
 });
 E('rules').addEventListener('click', (ev) => {
   const b = ev.target.closest('button[data-act]'); if (!b) return;
@@ -285,19 +349,19 @@ E('rules').addEventListener('click', (ev) => {
   if (act === 'remove') rows.splice(i, 1);
   else if (act === 'up' && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
   else if (act === 'down' && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
-  ruleErrors = {}; listErrors = [];   // positions moved: the last check's messages no longer line up
+  ruleErrors = {}; listErrors = []; dropConfirm();   // positions moved: the last check's messages no longer line up
   renderRows();
 });
 E('add').addEventListener('click', () => {
   if (rows.length >= limits.rules) return;
   rows.push({ pattern: '', label: '' });
-  renderRows();
+  dropConfirm(); renderRows();
   const last = E('rules').querySelector('.rule:last-child input.pat');
   if (last) last.focus();
 });
-E('revert').addEventListener('click', () => { rows = savedRows.map(cloneRule); ruleErrors = {}; listErrors = []; renderRows(); setStatus(''); setTry(''); });
+E('revert').addEventListener('click', () => { rows = savedRows.map(cloneRule); ruleErrors = {}; listErrors = []; dropConfirm(); renderRows(); setStatus(''); setTry(''); });
 E('refresh').addEventListener('click', () => {
-  if (isDirty()) { setStatus('You have unsaved changes — Save or Discard them before refreshing.', 'err'); return; }
+  if (!same(rows, savedRows)) { setStatus('You have unsaved changes — Save or Discard them before refreshing.', 'err'); return; }   // the saved rows, not isDirty: a frozen copy of the defaults (r2) has nothing to discard
   setTry(''); boot();
 });
 E('check').addEventListener('click', async () => {
@@ -315,16 +379,27 @@ E('save').addEventListener('click', async () => {
   try { r = await check(rows); } catch (e) { setStatus('Could not check the rules before saving: ' + (e && e.message || e), 'err'); return; }
   takeErrors(r.errors); renderRows();
   if (!r.ok) { setStatus('Not saved — ' + (Object.keys(ruleErrors).length ? 'fix the rules marked in red first.' : problemLine(r.errors)), 'err'); return; }
-  const n = rows.length;
-  await saveValue(serialize(rows), n ? `Saved ${n} rule${n === 1 ? '' : 's'}. ${LIVE}` : `Saved an EMPTY list — every check is off. ${LIVE}`);
+  if (allPaused(rows)) { askConfirm('saveAllPaused', `Save with every rule paused? Nothing is checked then — a question carrying a Social Security number goes to the web as typed, as with an empty list.`, true); setStatus(''); return; }   // review r1: the same confirm "Turn every check off" has
+  await commitSave();
 });
-E('defaults').addEventListener('click', () => askConfirm('defaults', 'Blank the setting, so the built-in default list applies again? The firm\'s list is kept in the setting\'s history under YisraCase Config.'));
+/** The Save itself, after the check (and the all-paused confirm) passed. Exactly the default list → BLANK. */
+async function commitSave() {
+  const n = rows.length; const np = pausedCount(rows);
+  if (isDefaults(rows)) await saveValue('', `Saved the default list — the setting is blank again, so the defaults keep tracking the app. ${LIVE}`);
+  else await saveValue(serialize(rows), !n ? `Saved an EMPTY list — every check is off. ${LIVE}` : np === n ? `Saved ${n} rule${n === 1 ? '' : 's'}, ALL paused — every check is off. ${LIVE}` : `Saved ${n} rule${n === 1 ? '' : 's'}${np ? ` (${np} paused)` : ''}. ${LIVE}`);
+}
+E('defaults').addEventListener('click', () => {   // S13: into the EDITOR, nothing written — Save applies it (as blank), Discard undoes it
+  if (!defaults.length) return;
+  rows = defaults.map(cloneRule); ruleErrors = {}; listErrors = []; dropConfirm();
+  renderRows(); setTry('');
+  setStatus(isDirty() ? 'The default list is in the editor — Save to apply it (the setting is then blank, so the defaults keep tracking the app), or Discard.' : 'This is the default list already.');
+});
 E('off').addEventListener('click', () => askConfirm('off', 'Save an EMPTY list? Nothing is checked then — a question carrying a Social Security number goes to the web as typed.'));
-E('confirmNo').addEventListener('click', () => { pendingConfirm = null; E('confirm').hidden = true; });
+E('confirmNo').addEventListener('click', dropConfirm);
 E('confirmYes').addEventListener('click', async () => {
   const what = pendingConfirm; pendingConfirm = null; E('confirm').hidden = true;
-  if (what === 'defaults') await saveValue('', `Restored the built-in default list. ${LIVE}`);
-  else if (what === 'off') await saveValue('[]', `Saved an EMPTY list — every check is off. ${LIVE}`);
+  if (what === 'off') await saveValue('[]', `Saved an EMPTY list — every check is off. ${LIVE}`);
+  else if (what === 'saveAllPaused') await commitSave();
 });
 E('tryBtn').addEventListener('click', tryIt);
 E('tryQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryIt(); });
@@ -333,8 +408,8 @@ E('tryQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryIt(); }
 function problemLine(errors) {
   return Object.keys(ruleErrors).length ? `${errors.length} problem${errors.length === 1 ? '' : 's'} — see the rules marked in red.` : (listErrors[0] || errors[0] || 'the rules were refused');
 }
-function askConfirm(what, text) {
-  if (isDirty()) { setStatus('You have unsaved changes — Save or Discard them first.', 'err'); return; }
+function askConfirm(what, text, allowDirty) {
+  if (!allowDirty && !same(rows, savedRows)) { setStatus('You have unsaved changes — Save or Discard them first.', 'err'); return; }
   pendingConfirm = what; E('confirmText').textContent = text; E('confirm').hidden = false;
   E('confirm').scrollIntoView({ block: 'nearest' });
 }
@@ -349,7 +424,7 @@ async function tryIt() {
     if (q) {
       html += r.hit
         ? `<b>Refused.</b> Casey is told: “the question carries ${esc(r.hit.label)}; a web lookup never sends one — ask without it”.`
-        : `<b>Passes.</b> This question would be sent to the web as typed${rows.length ? '' : ' (no rules — nothing is checked)'}.`;
+        : `<b>Passes.</b> This question would be sent to the web as typed${!rows.length ? ' (no rules — nothing is checked)' : !activeCount(rows) ? ' (every rule is paused — nothing is checked)' : ''}.`;
     }
     if (r.redacted) html += `${q ? '<br>' : ''}The answer after the rules${r.redacted.kinds.length ? ' (withheld: ' + esc(r.redacted.kinds.join(', ')) + ')' : ' (nothing cut)'}:<pre>${esc(r.redacted.text)}</pre>`;
     setTry(html, q ? (r.hit ? 'refused' : 'passes') : '');

@@ -641,17 +641,19 @@ async function walk(page, W, record) {
       // (su persona; fixtures/api/casey/review.json — a 110-character title); then Notes
       // (fixtures/api/casey/notes.json, notes/versions.json — a 190-character edit note in the
       // versions table); then Rules (fixtures/api/app-settings.json's casey_web_lookup_blocked_patterns
-      // — a 90-character pattern — with the dry run fixtures/api/casey/web-lookup-rules/check.json
-      // answering two rule errors, so the red banner, two red rule cards, the Try line's refusal
-      // and the two-step confirm box all draw). Clicked bare: a tab or control that has gone
-      // away must fail the run, not pass as an unmeasured surface.
+      // — a 90-character pattern, a PAUSED rule and the built-in Luhn card rule (S13) — with the
+      // dry run fixtures/api/casey/web-lookup-rules/check.json answering two rule errors, so the
+      // red banner, two red rule cards, a dashed paused card with its tag, the built-in card and
+      // its checked box under Built-in checks, the Try line's refusal and the two-step confirm box
+      // all draw). Clicked bare: a tab or control that has gone away must fail the run, not pass
+      // as an unmeasured surface.
       if (id === 'caseyAdminDiv' && fr) {
         if (!await fr.evaluate(() => document.querySelector('.pane.on > iframe[src="/caseyReview.html"]') && !document.getElementById('tabChats').hidden)) throw new Error('caseyAdminDiv: the Chats section did not open first for the su persona');
         await fr.evaluate(() => document.getElementById('tabNotes').click()); await sleep(1500);
         await record('panel:caseyAdminDiv:notes', await measure(page, fr), await shot('panel_casey_admin_notes'));
         await fr.evaluate(() => document.getElementById('tabRules').click()); await sleep(1500);
         const rf = await (await fr.$('.pane[data-sec="rules"] > iframe')).contentFrame();
-        if (!rf || !await rf.evaluate(() => document.querySelectorAll('.rule').length === 3 && document.querySelectorAll('.rule.bad').length === 2 && !document.getElementById('banner').hidden)) throw new Error('caseyAdminDiv: the Rules pane did not draw its 3 fixture rules with 2 marked bad under the banner');
+        if (!rf || !await rf.evaluate(() => document.querySelectorAll('.rule').length === 4 && document.querySelectorAll('.rule.bad').length === 2 && document.querySelectorAll('.rule.paused').length === 1 && document.querySelectorAll('.rule.builtin').length === 1 && !document.getElementById('builtins').hidden && document.querySelector('#builtins input[data-builtin="luhn"]').checked && !document.getElementById('banner').hidden)) throw new Error('caseyAdminDiv: the Rules pane did not draw its 4 fixture rules (2 bad, 1 paused, 1 built-in with its box checked) under the banner');
         await record('panel:caseyAdminDiv:rules', await measure(page, fr), await shot('panel_casey_admin_rules'));
         await rf.evaluate(() => { document.getElementById('tryQ').value = 'What is the Chapter 7 filing fee in the Eastern District of Michigan?'; document.getElementById('tryBtn').click(); }); await sleep(1000);
         await rf.evaluate(() => document.getElementById('off').click()); await sleep(300);

@@ -5,7 +5,7 @@
  *
  *   1. scrub(): the DEFAULT rules (what a blank setting means — S11: the list is
  *      the whole check, nothing hidden) refuse an SSN shape, an EIN shape, nine
- *      bare digits and five card shapes (named, never echoed); a name, a case
+ *      bare digits and a Luhn-valid card (the built-in check, S13 — named, never echoed); a name, a case
  *      number, a 10-digit phone, a zip+4, an address pass (Fred, 2026-12-03: the
  *      question may be about the client).
  *   2. lookup(): the side call's request — one user message holding the
@@ -23,6 +23,11 @@
  *      the settings, the consumer_ref `assistant_v2:u<user>:c<chat>:web` (c0
  *      without a chat), an untrusted envelope carrying answer / sources /
  *      searches / note, LOOKUP_FAILED on an API failure.
+ *
+ *   4. S13: a PAUSED rule is compiled but skipped by scrub and redact; a BUILT-IN
+ *      rule ({builtin: 'luhn'}) is the S10 card check as a rule the list carries —
+ *      its own label unless given one, once per list, `answer` / `paused` apply;
+ *      every bad shape is named.
  *
  * NO network, NO DB: converse is injected (lookup) or jest-mocked on
  * services/aiService (the tool); firmConfig.cfg is mocked per test.
@@ -62,15 +67,17 @@ function envelope({ stop = 'end_turn', text = 'The Eastern District clerk is at 
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('scrub — the default rules (what a blank setting means)', () => {
-  test('refuses an SSN shape, an EIN shape, nine bare digits and the five card shapes — naming the kind, never the value', () => {
+  test('refuses an SSN shape, an EIN shape, nine bare digits and a Luhn-valid card in any shape — naming the kind, never the value', () => {
     expect(web.scrub('what is 378-05-1120 tied to')).toBe('a Social Security number shape (###-##-####)');
     expect(web.scrub('EIN 38-1234567 registered agent')).toBe('an EIN shape (##-#######)');
     expect(web.scrub('routing 072000326 which bank')).toBe('a nine-digit number (the shape of an SSN, EIN or bank routing number)');
-    expect(web.scrub('card 4111 1111 1111 1111 issuer')).toBe('a payment card number shape');
-    expect(web.scrub('card 4111-1111-1111-1111 issuer')).toBe('a payment card number shape');
-    expect(web.scrub('card 4111111111111111 issuer')).toBe('a payment card number shape');
-    expect(web.scrub('3782 822463 10005 amex')).toBe('a payment card number shape');
-    expect(web.scrub('order 1234567812345678 status')).toBe('a payment card number shape');   // S11: a SHAPE, not Luhn — a non-card 16-digit run is refused too (the trade for a list with nothing hidden behind it)
+    expect(web.scrub('card 4111 1111 1111 1111 issuer')).toBe('a payment card number');
+    expect(web.scrub('card 4111-1111-1111-1111 issuer')).toBe('a payment card number');
+    expect(web.scrub('card 4111111111111111 issuer')).toBe('a payment card number');
+    expect(web.scrub('3782 822463 10005 amex')).toBe('a payment card number');
+    expect(web.scrub('visa 4222222222222 old')).toBe('a payment card number');   // 13 digits, Luhn-valid: caught by the built-in where S11's shapes missed it
+    expect(web.scrub('order 1234567812345678 status')).toBeNull();   // S13: Luhn again (the built-in) — a non-card 16-digit run passes, as in S9 / S10 (S11's five SHAPES refused it)
+    expect(web.scrub('card 4111111111111110 typo')).toBeNull();      // one digit off: fails Luhn
     for (const q of ['378-05-1120', '38-1234567', '072000326', '4111111111111111']) expect(web.scrub(q)).not.toContain(q);
   });
   test('passes what the question may be about: a name, a case number, a 10-digit phone, a zip+4, an address, two phones, a docket and a date', () => {
@@ -90,9 +97,9 @@ describe('scrub — the default rules (what a blank setting means)', () => {
     for (const q of ['EIN 38 1234567', 'EIN 38.1234567', 'EIN 38–1234567', '３８-１２３４５６７']) expect(web.scrub(q)).toBe('an EIN shape (##-#######)');
   });
   test('a card beside other digits is still caught; two phones, or a docket and a date, side by side are not one candidate', () => {
-    for (const q of ['card 4111111111111111 12 28', 'acct 1 4111 1111 1111 1111', '4111-1111-1111-1111 exp 12/28', 'amex 3782 822463 10005', 'amex 3782-822463-10005']) expect(web.scrub(q)).toBe('a payment card number shape');
-    // S11 r1: one CONSISTENT separator per shape — these are not cards and pass (optional independent separators once caught them all)
-    for (const q of ['Who answers 313-555-0109 248-555-0100', 'case 24-41202 2026-12-02', '4111 1111 1111', 'FedEx tracking 123456789012345 status', 'tracking 1234567890 12345', 'accounts 12345678 87654321 owner', 'dates 20261203 20261204 hearing', 'claim 1234-5678 9012-3456', '4111 1111-1111 1111', '378282246310005 bare amex']) expect(web.scrub(q)).toBeNull();
+    for (const q of ['card 4111111111111111 12 28', 'acct 1 4111 1111 1111 1111', '4111-1111-1111-1111 exp 12/28', 'amex 3782 822463 10005', 'amex 3782-822463-10005', '4111 1111-1111 1111', '378282246310005 bare amex', 'card 4111 1111 1111 1111 123 please', '4111-1111-1111-1111 123']) expect(web.scrub(q)).toBe('a payment card number');   // S13: mixed separators and a bare 15-digit Amex are cards again (Luhn decides); r1: a card followed by its CVV is a card (the 4-4-4-4 and 4-4-4-4-3 shapes are two regexes)
+    // not cards: the Luhn check fails them, or they are not a 13–19-digit candidate at all
+    for (const q of ['Who answers 313-555-0109 248-555-0100', 'case 24-41202 2026-12-02', '4111 1111 1111', 'FedEx tracking 123456789012345 status', 'tracking 1234567890 12345', 'accounts 12345678 87654321 owner', 'dates 20261203 20261204 hearing', 'claim 1234-5678 9012-3456', 'order 1234567812345678 shipped']) expect(web.scrub(q)).toBeNull();
   });
   test('r1: hostOfEntry / normalizeDomains reduce entries to plain hostnames and drop what the provider would refuse (a scheme, a path, a port, www., an IP, a single label, localhost), unique, at most 64', () => {
     expect(web.hostOfEntry('https://Reddit.com/r/x')).toBe('reddit.com');
@@ -174,8 +181,8 @@ describe('lookup — the side call', () => {
     expect(r.sources).toHaveLength(2);
     expect(converse.mock.calls[0][1].tools[0].blocked_domains).toEqual(['reddit.com', 'x.com']);
     const r2 = await web.lookup(db, { question: 'anything at all here', blockedDomains: ['localhost'], converse: async () => envelope({ text: 'card 4111 1111 1111 1111 on file, EIN 38-1234567, order 1234567812345678.' }) });
-    expect(r2.answer).toBe('card [withheld] on file, EIN [withheld], order [withheld].');   // the 16-digit order number is the card SHAPE (S11)
-    expect(r2.note).toBe('an EIN shape (##-#######) and a payment card number shape in the answer withheld');
+    expect(r2.answer).toBe('card [withheld] on file, EIN [withheld], order 1234567812345678.');   // S13: the order number fails Luhn and stays (S11's shape rule cut it)
+    expect(r2.note).toBe('an EIN shape (##-#######) and a payment card number in the answer withheld');
     const r3 = await web.lookup(db, { question: 'anything at all here', converse: async () => envelope({ text: 'The clerk is in Room 101 12 2026 hours; Acme LLC ID 802345678.' }) });
     expect(r3).toMatchObject({ answer: 'The clerk is in Room [withheld] hours; Acme LLC ID 802345678.', note: 'a Social Security number shape (###-##-####) in the answer withheld' });   // the spaced shape still reads as an SSN (accepted); the nine digits do not
     expect(web.redact('nothing here 48075-1234')).toEqual({ text: 'nothing here 48075-1234', kinds: [] });
@@ -194,13 +201,15 @@ describe('lookup — the side call', () => {
 describe('S10 / S11: the blocked-pattern rules — the whole list is the setting (Fred: nothing hidden behind it)', () => {
   const RULE = (pattern, label = 'a client account number') => JSON.stringify([{ pattern, label }]);
   const ACCT = JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }]);
-  test('the linear engine is present (CI catches a Node that drops it); compileRules: blank → the DEFAULT list (eight rules, compiled like any list); [] → no rules at all; every problem named; the pattern\'s letters lower-cased outside escapes', () => {
+  test('the linear engine is present (CI catches a Node that drops it); compileRules: blank → the DEFAULT list (four rules, compiled like any list); [] → no rules at all; every problem named; the pattern\'s letters lower-cased outside escapes', () => {
     expect(web.LINEAR_RE).toBe(true);
     const d = web.compileRules('');
     expect(d.errors).toEqual([]);
-    expect(d.rules.map((r) => [r.label, r.answer])).toEqual([[web.SSN_KIND, true], [web.EIN_KIND, true], [web.NINE_KIND, false], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true]]);
+    expect(d.rules.map((r) => [r.label, r.answer, r.paused])).toEqual([[web.SSN_KIND, true, false], [web.EIN_KIND, true, false], [web.NINE_KIND, false, false], [web.CARD_KIND, true, false]]);
     expect(d.rules.map((r) => r.pattern)).toEqual(web.DEFAULT_RULES.map((r) => r.pattern));
-    expect(web.compileRules(null).rules).toHaveLength(8);
+    expect(d.rules[3]).toEqual({ builtin: 'luhn', label: web.CARD_KIND, answer: true, paused: false });   // S13: the card check is the built-in, with its own label (DEFAULT_RULES gives none)
+    expect(web.DEFAULT_RULES[3]).toEqual({ builtin: 'luhn' });
+    expect(web.compileRules(null).rules).toHaveLength(4);
     expect(web.compileRules(web.DEFAULT_RULES_JSON).rules.map((r) => r.pattern)).toEqual(d.rules.map((r) => r.pattern));   // the printed default IS what blank means
     expect(web.defaultRules()).toBe(web.defaultRules());   // compiled once
     // S11 r1 / r2: the defaults FAIL CLOSED when they cannot compile — a caller that omits `rules` gets a throw, never a silent
@@ -222,7 +231,7 @@ describe('S10 / S11: the blocked-pattern rules — the whole list is the setting
     expect(web.compileRules('[{"pattern":"abc"}]').errors).toEqual(['rule 1: label is required (what the user is told was found — never the match itself)']);
     expect(web.compileRules(RULE('abc', 'l'.repeat(121))).errors).toEqual(['rule 1: label is longer than 120 characters']);
     expect(web.compileRules('[{"pattern":"abc","label":"x","answer":"no"}]').errors).toEqual(['rule 1: answer must be true or false (false = check the question only, never cut the answer)']);
-    expect(web.compileRules('[{"pattern":"abc","label":"x","anser":false}]').errors).toEqual(['rule 1: unknown key "anser" (pattern, label, answer)']);
+    expect(web.compileRules('[{"pattern":"abc","label":"x","anser":false}]').errors).toEqual(['rule 1: unknown key "anser" (pattern, label, answer, paused)']);
     expect(web.compileRules('[{"pattern":"abc","label":"x","answer":false}]').rules[0].answer).toBe(false);
     expect(web.compileRules(RULE('(?<!a)b')).errors[0]).toMatch(/^rule 1: .*Cannot be executed in linear time \(no lookahead/);
     expect(web.compileRules(RULE('(\\w+) \\1')).errors[0]).toMatch(/Cannot be executed in linear time/);
@@ -285,7 +294,7 @@ describe('S10 / S11: the blocked-pattern rules — the whole list is the setting
       expect(web.redact(`EINs 38-1234567${sep}38-7654321`).text).not.toMatch(/\d{7}/);
       expect(web.redact(`cards 4111-1111-1111-1111${sep}5500-0000-0000-0004`).text).not.toMatch(/\d{4}/);
     }
-    expect(web.redact('4111111111111111/5500000000000004').text).toBe('[withheld]');
+    expect(web.redact('4111111111111111/5500000000000004').text).toBe('[withheld]/[withheld]');   // S13: the built-in's spans are the digits exactly, so the separator stays (S11's boundary idiom swallowed it)
     expect(web.redact('12345678', eight).text).toBe('[withheld]');
     expect(web.redact('x12345678y', eight).text).toBe('[withheld]');
     // the scan resumes from a hit's trimmed END, so a rule naming part of a run cuts that part only: write rules for the whole number
@@ -323,6 +332,69 @@ describe('S10 / S11: the blocked-pattern rules — the whole list is the setting
   });
 });
 
+describe('S13: paused rules and built-in checks (Fred: "a pause option next to each rule"; "hardcoded things like that with just a checkmark")', () => {
+  const SSN = { pattern: '(^|\\D)\\d{3}-\\d{2}-\\d{4}(\\D|$)', label: 'an SSN' };
+  const C = (list) => web.compileRules(JSON.stringify(list));
+  test('paused: compiled like any rule (its problems are problems, so a broken rule cannot hide behind a pause), carried with paused:true, skipped by scrub and by redact; the key is a boolean', () => {
+    const p = C([{ ...SSN, paused: true }, { builtin: 'luhn', paused: true }, { pattern: 'acct-\\d{6}', label: 'an account', paused: false }]);
+    expect(p.errors).toEqual([]);
+    expect(p.rules.map((r) => r.paused)).toEqual([true, true, false]);
+    expect(web.scrub('378-05-1120 and 4111111111111111', p.rules)).toBeNull();
+    expect(web.scrub('acct-123456', p.rules)).toBe('an account');
+    expect(web.redact('378-05-1120 x 4111111111111111 acct-123456', p.rules)).toEqual({ text: '378-05-1120 x 4111111111111111 [withheld]', kinds: ['an account'] });
+    expect(web.scrub('378-05-1120', C([SSN]).rules)).toBe('an SSN');   // the same rule, not paused
+    expect(C([{ pattern: 'a*', label: 'x', paused: true }]).errors).toEqual(['rule 1: can match the empty string, so it would block every question']);
+    expect(C([{ ...SSN, paused: 'yes' }]).errors).toEqual(['rule 1: paused must be true or false (true = kept in the list but not applied)']);
+    expect(C([{ builtin: 'luhn', paused: 1 }]).errors).toEqual(['rule 1: paused must be true or false (true = kept in the list but not applied)']);
+    expect(C([{ ...SSN, pause: true }]).errors).toEqual(['rule 1: unknown key "pause" (pattern, label, answer, paused)']);
+  });
+  test('a built-in rule: {builtin:"luhn"} is the card check as a rule — its own label unless the rule gives one, answer / paused apply, once per list, no pattern beside it, every other shape named; BUILTIN_LIST is what the page shows', () => {
+    expect(web.BUILTIN_LIST).toEqual([{ id: 'luhn', name: 'Payment card number (Luhn check)', what: expect.stringContaining('Luhn'), label: 'a payment card number' }]);
+    expect(Object.keys(web.BUILTINS)).toEqual(['luhn']);
+    const own = C([{ builtin: 'luhn' }]).rules;
+    expect(own).toEqual([{ builtin: 'luhn', label: 'a payment card number', answer: true, paused: false }]);
+    expect(web.scrub('is 4111 1111 1111 1111 a visa', own)).toBe('a payment card number');
+    const named = C([{ builtin: 'luhn', label: 'a card', answer: false }]).rules;
+    expect(named).toEqual([{ builtin: 'luhn', label: 'a card', answer: false, paused: false }]);
+    expect(web.scrub('is 4111111111111111 a visa', named)).toBe('a card');
+    expect(web.redact('card 4111111111111111 on file', named)).toEqual({ text: 'card 4111111111111111 on file', kinds: [] });   // answer:false: the question only
+    expect(web.redact('card 4111111111111111 on file', own)).toEqual({ text: 'card [withheld] on file', kinds: ['a payment card number'] });
+    expect(C([{ builtin: 'luhn', label: '   ' }]).rules[0].label).toBe('a payment card number');   // blank = its own
+    expect(C([{ builtin: 'nope' }]).errors).toEqual(['rule 1: unknown built-in "nope" (luhn)']);
+    expect(C([{ builtin: 5 }]).errors).toEqual(['rule 1: unknown built-in "number" (luhn)']);
+    expect(C([{ builtin: 'constructor' }]).errors).toEqual(['rule 1: unknown built-in "constructor" (luhn)']);   // never a prototype member
+    expect(C([{ builtin: 'luhn', pattern: 'x' }]).errors).toEqual(['rule 1: a rule is a pattern or a built-in, not both']);
+    expect(C([{ builtin: 'luhn', patern: 'x' }]).errors).toEqual(['rule 1: unknown key "patern" (builtin, label, answer, paused)']);
+    expect(C([{ builtin: 'luhn', label: 'l'.repeat(121) }]).errors).toEqual(['rule 1: label is longer than 120 characters']);
+    expect(C([{ builtin: 'luhn', answer: 'no' }]).errors).toEqual(['rule 1: answer must be true or false (false = check the question only, never cut the answer)']);
+    expect(C([SSN, { builtin: 'luhn' }, { builtin: 'luhn', label: 'again' }]).errors).toEqual(['rule 3: the built-in "luhn" is already rule 2']);
+    // order decides the label, as for any rule
+    expect(web.scrub('378-05-1120 4111111111111111', C([{ builtin: 'luhn' }, SSN]).rules)).toBe('a payment card number');
+    expect(web.scrub('378-05-1120 4111111111111111', C([SSN, { builtin: 'luhn' }]).rules)).toBe('an SSN');
+  });
+  test('the Luhn built-in: 13–19 digits contiguous, 4-4-4-4(-3) with spaces or hyphens, Amex 4-6-5 — caught only when the digits pass Luhn; spans are the digits exactly; past the hit cap the question is refused and the answer withheld', () => {
+    for (const d of ['4111111111111111', '378282246310005', '4222222222222', '5555555555554444', '6011111111111117']) expect(web.luhn(d)).toBe(true);
+    for (const d of ['4111111111111110', '1234567812345678', '123456789012345', '1234567890123456789']) expect(web.luhn(d)).toBe(false);
+    expect(web.cardSpans('a 4111 1111 1111 1111 b')).toEqual([[2, 21]]);
+    expect(web.cardSpans('a 4111-1111-1111-1111-111 b')).toEqual([[2, 21]]);   // r1: the 19-digit 4-4-4-4-3 run fails Luhn, but the 4-4-4-4 card inside is one and is cut (-111 stays)
+    expect(web.redact('card 4111 1111 1111 1111 123 on file')).toEqual({ text: 'card [withheld] 123 on file', kinds: ['a payment card number'] });
+    expect(web.cardSpans('a 1234 5678 1234 5678 123 b')).toEqual([]);   // a 19-digit run whose 16-digit prefix fails Luhn too
+    expect(web.cardSpans('a 1234567812345678 b 4111111111111111')).toEqual([[21, 37]]);
+    expect(web.cardSpans('x 378282246310005 y 3782 822463 10005 z 3782-822463-10005')).toEqual([[2, 17], [20, 37], [40, 57]]);
+    expect(web.cardSpans('12345678901234567890 twenty digits')).toEqual([]);   // not a 13–19 candidate
+    expect(web.scrub('phone 313-555-0109 and zip 48075-1234')).toBeNull();
+    const cards = Array.from({ length: 201 }, () => '0000000000000').join(' ');   // 13 zeros pass Luhn; 201 candidates is past MAX_RULE_HITS
+    expect(web.cardSpans(cards)).toBeNull();
+    expect(web.scrub(cards)).toBe('a payment card number');   // null = not checked → refused
+    expect(web.redact(cards)).toEqual({ text: '[withheld]', kinds: ['a payment card number'] });
+    expect(web.redact(Array.from({ length: 200 }, () => '0000000000000').join(' ')).text).toBe(Array.from({ length: 200 }, () => '[withheld]').join(' '));
+    const notCards = Array.from({ length: 300 }, () => '1234567812345678').join(' ');   // r1: candidates that fail Luhn do not count toward the cap — 300 order numbers are not withheld
+    expect(web.cardSpans(notCards)).toEqual([]);
+    expect(web.scrub(notCards)).toBeNull();
+    expect(web.redact(notCards).text).toBe(notCards);
+  });
+});
+
 describe('the settings registry check (r1)', () => {
   test('casey_web_lookup_blocked_domains refuses an entry that cannot be read as a hostname, names it, and caps the list at 64; a scheme or a path is reduced, not refused', () => {
     const { SETTINGS } = require('../lib/settingsRegistry');
@@ -345,6 +417,10 @@ describe('the settings registry check (r1)', () => {
     expect(web.compileRules(shown).rules.map((r) => r.pattern)).toEqual(web.defaultRules().map((r) => r.pattern));
     expect(e.desc).toContain('Saving [] turns every check off');
     expect(e.desc).toContain('nothing is hidden behind it');
+    expect(e.desc).toContain('"paused": true|false');   // S13
+    expect(e.desc).toContain('{"builtin": "luhn"');
+    expect(e.check('[{"builtin":"luhn","paused":true}]')).toBe(true);
+    expect(e.check('[{"builtin":"x"}]')).toBe('rule 1: unknown built-in "x" (luhn)');
   });
 });
 

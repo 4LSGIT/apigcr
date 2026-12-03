@@ -628,7 +628,7 @@ test('S4a notes routes: the version flow — PUT a new version (400s: body type,
 });
 
 // ── S12: the Rules editor's dry run ──────────────────────────────────────────
-test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it in; admin, staff, none out); blank = the 8 defaults; [] = no rules; errors name the rule and nothing is checked; a question hit is the LABEL, never the text; a sample answer comes back redacted; bad shapes are 400', async () => {
+test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it in; admin, staff, none out); blank = the 4 defaults; [] = no rules; errors name the rule and nothing is checked; a question hit is the LABEL, never the text; a sample answer comes back redacted; bad shapes are 400', async () => {
   const wl = require('../lib/caseyWebLookup');
   const it = jwt.sign({ sub: 11, username: 'itty', user_auth: 'authorized', roles: ['it'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
   const admin = jwt.sign({ sub: 7, username: 'rena', user_auth: 'authorized', roles: ['admin'], aud: 'staff' }, process.env.JWT_SECRET, { expiresIn: '5m' });
@@ -637,8 +637,9 @@ test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it 
   for (const [who, token] of [['su', su], ['it', it]]) {
     const r = await call('POST', P, { token, elevate: false, body: {} });
     expect([who, r.status]).toEqual([who, 200]);
-    expect(r.body).toMatchObject({ status: 'success', ok: true, errors: [], rule_count: 8, hit: null, redacted: null, limits: { rules: 20, pattern: 200, label: 120 } });
+    expect(r.body).toMatchObject({ status: 'success', ok: true, errors: [], rule_count: 4, paused_count: 0, hit: null, redacted: null, limits: { rules: 20, pattern: 200, label: 120 } });
     expect(r.body.defaults).toEqual(wl.DEFAULT_RULES);
+    expect(r.body.builtins).toEqual(wl.BUILTIN_LIST);   // S13: the checks that are code, for the page's checkboxes
   }
   for (const [who, token] of [['admin', admin], ['staff', plain], ['none', null]]) {
     const r = await call('POST', P, { token, elevate: false, body: {} });
@@ -655,7 +656,12 @@ test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it 
   expect(JSON.stringify(r.body)).not.toContain('378-05');
   // a blank string is the defaults too; a SPACED SSN hits them (S9 r1)
   r = await call('POST', P, { elevate: false, body: { rules: '', question: 'find 378 05 1120' } });
-  expect(r.body).toMatchObject({ ok: true, rule_count: 8, hit: { label: wl.DEFAULT_RULES[0].label } });
+  expect(r.body).toMatchObject({ ok: true, rule_count: 4, hit: { label: wl.DEFAULT_RULES[0].label } });
+  // S13: a paused rule counts in rule_count and paused_count but is not applied; a built-in rule hits with its label
+  r = await call('POST', P, { elevate: false, body: { rules: [{ pattern: '(^|\\D)\\d{3}-\\d{2}-\\d{4}(\\D|$)', label: 'an SSN', paused: true }, { builtin: 'luhn' }], question: 'ssn 378-05-1120 card 4111 1111 1111 1111', answer: 'ssn 378-05-1120 card 4111 1111 1111 1111 order 1234567812345678' } });
+  expect(r.body).toMatchObject({ ok: true, rule_count: 2, paused_count: 1, hit: { label: 'a payment card number' }, redacted: { text: 'ssn 378-05-1120 card [withheld] order 1234567812345678', kinds: ['a payment card number'] } });
+  r = await call('POST', P, { elevate: false, body: { rules: [{ builtin: 'nope' }] } });
+  expect(r.body).toMatchObject({ ok: false, rule_count: null, paused_count: null, errors: ['rule 1: unknown built-in "nope" (luhn)'] });
   // a bad rule: errors name it, rule_count / hit / redacted are null — nothing was checked
   r = await call('POST', P, { elevate: false, body: { rules: [{ pattern: 'ssn', label: 'x' }, { pattern: '\\d*', label: 'empty' }], question: 'ssn', answer: 'ssn' } });
   expect(r.body).toMatchObject({ ok: false, rule_count: null, hit: null, redacted: null });

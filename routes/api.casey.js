@@ -46,8 +46,10 @@
 //
 //   POST /api/casey/web-lookup-rules/check {rules?, question?, answer?}
 //        rules: the JSON text as it would be saved (a string), or the list itself; absent / blank = the default list
-//        → { ok, errors:["rule N: …"], rule_count, hit:{label}|null (the question's first hit, only when ok),
-//            redacted:{text, kinds}|null (the answer after the rules, only when ok), defaults:[…], limits:{rules, pattern, label} }
+//        → { ok, errors:["rule N: …"], rule_count (every rule, paused ones included), paused_count (S13),
+//            hit:{label}|null (the question's first hit, only when ok), redacted:{text, kinds}|null (the answer after
+//            the rules, only when ok), defaults:[…], builtins:[{id, name, what, label}] (S13: the checks that are code),
+//            limits:{rules, pattern, label} }
 //
 //   GET /api/casey/catalog?family=&class=&tier=&method=&q=&unknown=1
 //     → { status:'success', summary, filters, rows:[...], unknown:[...] }
@@ -553,8 +555,8 @@ router.post('/api/casey/web-lookup-rules/check', notesEdit, async (req, res) => 
     // list included, and [] (no rules) included: a hit is a LABEL, never the matched text (S10 r1).
     const hit = ok && typeof b.question === 'string' ? wl.scrub(b.question, rules) : null;
     const redacted = ok && typeof b.answer === 'string' ? wl.redact(b.answer, rules) : null;
-    res.json({ status: 'success', ok, errors, rule_count: ok ? rules.length : null, hit: hit ? { label: hit } : null, redacted,
-      defaults: wl.DEFAULT_RULES, limits: { rules: wl.RULES_MAX, pattern: wl.PATTERN_MAX, label: wl.LABEL_MAX } });
+    res.json({ status: 'success', ok, errors, rule_count: ok ? rules.length : null, paused_count: ok ? rules.filter((r) => r.paused).length : null, hit: hit ? { label: hit } : null, redacted,
+      defaults: wl.DEFAULT_RULES, builtins: wl.BUILTIN_LIST, limits: { rules: wl.RULES_MAX, pattern: wl.PATTERN_MAX, label: wl.LABEL_MAX } });
   } catch (err) { notesFail(res, err, 'rules check'); }
 });
 

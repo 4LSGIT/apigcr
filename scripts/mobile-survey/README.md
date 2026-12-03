@@ -217,9 +217,11 @@ then its Respond dialog on the problem kind's five outcomes,
 `panel:issueReportsDiv:respond`), the Casey Admin page (Casey v2 S12: `casey/review`
 for its Chats section — a 110-character title; `casey/notes`, `casey/notes/versions`
 for Notes — a 190-character edit note, `panel:caseyAdminDiv:notes`; `app-settings.json`'s
-`casey_web_lookup_blocked_patterns` — a 90-character pattern — and the dry run
-`casey/web-lookup-rules/check` answering two rule errors, so the red banner, two
-red rule cards, the Try line's refusal and the two-step confirm box all draw,
+`casey_web_lookup_blocked_patterns` — a 90-character pattern, a paused rule and
+the built-in Luhn card rule — and the dry run `casey/web-lookup-rules/check`
+answering two rule errors, so the red banner, two red rule cards, the dashed
+paused card, the built-in card with its checked box, the Try line's refusal and
+the two-step confirm box all draw,
 `panel:caseyAdminDiv:rules`, `panel:caseyAdminDiv:rules-try`), the Calendar tab's list
 (`calendar-range` — one row per action-cell shape, surveyed as
 `tab:tabCalendar:list`; Grid is `tab:tabCalendar:grid`, against an empty

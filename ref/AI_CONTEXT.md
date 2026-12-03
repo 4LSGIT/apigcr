@@ -108,16 +108,22 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
-- **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11,
-  12-03; ref/CASEY_V2_DESIGN.md §9 S11):** `casey_web_lookup_blocked_patterns`
-  (json: up to 20 `{pattern, label, answer?}`) is the whole check — nothing is
+- **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11 →
+  S13, 12-03; ref/CASEY_V2_DESIGN.md §9 S11, S13):** `casey_web_lookup_blocked_patterns`
+  (json: up to 20 rules, each `{pattern, label, answer?, paused?}` or a BUILT-IN
+  `{builtin, label?, answer?, paused?}`) is the whole check — nothing is
   hard-coded behind it (Fred: "it's bad to have a setting that is hiding a
-  hardcoded rule"). Blank = `DEFAULT_RULES` (an SSN shape, an EIN shape, nine
-  bare digits with `answer:false`, five card SHAPES: 16 digits contiguous or
-  4-4-4-4 with one consistent separator, Amex 4-6-5 with spaces or hyphens —
-  Luhn is gone, a non-card 16-digit run is refused too), printed verbatim in the description;
-  `[]` = no check at all (a bare SSN then goes to the web — the description says
-  so). Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
+  hardcoded rule"). A built-in (`BUILTINS` in `lib/caseyWebLookup.js`; the one
+  today is `luhn`, the S10 card check: a 13–19-digit run, contiguous / grouped /
+  Amex, that passes Luhn) is code the list CARRIES — it runs only when a rule
+  names it, once per list, the Rules page shows it as a checkbox and a card
+  without a pattern. `paused:true` keeps a rule in the list, compiled (its
+  problems are problems) but skipped by `scrub` and `redact`. Blank =
+  `DEFAULT_RULES` (an SSN shape, an EIN shape, nine bare digits with
+  `answer:false`, `{builtin:'luhn'}` — a non-Luhn 16-digit run passes again),
+  printed verbatim in the description; `[]` = no check at all (a bare SSN then
+  goes to the web — the description says so). The page's Reset to defaults puts
+  the defaults in the editor; a Save of exactly the default list writes BLANK. Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
   ctaService; no lookarounds / backreferences / repeats > 16; no `i`, so the
   pattern's literals are lower-cased outside escapes and the text is NFKC
   lower-cased — a digit boundary is written `(^|\D)…(\D|$)`); a rule that can
