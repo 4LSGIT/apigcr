@@ -95,27 +95,29 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
-- **The firm's own blocked-pattern rules for the web lookup (Casey v2 S10,
-  12-03; ref/CASEY_V2_DESIGN.md §9 S10):** `casey_web_lookup_blocked_patterns`
-  (json: up to 20 `{pattern, label}`) ADDS to the fixed floor — the SSN / EIN
-  shapes, nine bare digits, the Luhn card — which is code and cannot be opened by
-  any list (review r1: a list that REPLACED a default rule let "add our
-  account-number rule" drop the bare-SSN check). Blank or `[]` = no extra rules.
-  Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
+- **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11,
+  12-03; ref/CASEY_V2_DESIGN.md §9 S11):** `casey_web_lookup_blocked_patterns`
+  (json: up to 20 `{pattern, label, answer?}`) is the whole check — nothing is
+  hard-coded behind it (Fred: "it's bad to have a setting that is hiding a
+  hardcoded rule"). Blank = `DEFAULT_RULES` (an SSN shape, an EIN shape, nine
+  bare digits with `answer:false`, five card SHAPES: 16 digits contiguous or
+  4-4-4-4 with one consistent separator, Amex 4-6-5 with spaces or hyphens —
+  Luhn is gone, a non-card 16-digit run is refused too), printed verbatim in the description;
+  `[]` = no check at all (a bare SSN then goes to the web — the description says
+  so). Rules compile on V8's LINEAR-TIME engine (`l` flag, enabled at load like
   ctaService; no lookarounds / backreferences / repeats > 16; no `i`, so the
   pattern's literals are lower-cased outside escapes and the text is NFKC
   lower-cased — a digit boundary is written `(^|\D)…(\D|$)`); a rule that can
-  match the empty string (on `''` or beside text: `\b`) is refused, so a saved
-  pattern can never stall the server or block every question. `compileRules`
-  names every problem, the registry `check` refuses the save, the tool FAILS
-  CLOSED (`RULES_INVALID`) on a value that cannot be applied. A hit refuses the
-  question with the rule's LABEL (never the match); the rules also cut their
-  spans from the answer (`[withheld]`, by position on a same-length lower-cased
-  copy — İ folded first — overlapping hits re-scanned so adjacent numbers are
-  all cut, boundary whitespace / punctuation kept, at most 200 hits per rule or
-  the whole answer is withheld, in ONE pass with the floor's spans so a rule
-  overlapping part of an SSN cannot leave the rest and no rule sees a marker);
-  the floor's nine-digit rule does not redact.
+  match the empty string or only separators is refused. `compileRules` names
+  every problem, the registry `check` refuses the save, the tool FAILS CLOSED
+  (`RULES_INVALID`) on a value that cannot be applied — the defaults included, so
+  a Node without the engine refuses every lookup. A hit refuses the question with
+  the rule's LABEL (never the match); rules with `answer` on cut their spans from
+  the answer (`[withheld]`, one pass over a same-length lower-cased copy — İ
+  folded — overlapping hits re-scanned so adjacent numbers are all cut, boundary
+  whitespace / punctuation kept, at most 200 hits per rule or the whole answer is
+  withheld; overlapping rules merge so a partial rule cannot leave the rest of a
+  number; no rule sees a marker).
 - **Casey looks things up on the web as a SIDE CALL (Casey v2 S9, 12-03; §33 /
   ref/CASEY_V2_DESIGN.md §9 S9):** the `web_lookup` tool
   (`services/casey/tools/web_lookup.js`, offered only while `casey_web_lookup`

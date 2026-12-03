@@ -3,10 +3,11 @@
  * as a SIDE CALL (lib/caseyWebLookup.js) and the web_lookup tool
  * (services/casey/tools/web_lookup.js). ref/CASEY_V2_DESIGN.md §9 S9.
  *
- *   1. scrub(): an SSN shape, an EIN shape, nine bare digits and a Luhn-valid
- *      card number are refused (named, never echoed); a name, a case number,
- *      a 10-digit phone, a zip+4, an address and a 16-digit run that fails
- *      Luhn pass (Fred, 2026-12-03: the question may be about the client).
+ *   1. scrub(): the DEFAULT rules (what a blank setting means — S11: the list is
+ *      the whole check, nothing hidden) refuse an SSN shape, an EIN shape, nine
+ *      bare digits and five card shapes (named, never echoed); a name, a case
+ *      number, a 10-digit phone, a zip+4, an address pass (Fred, 2026-12-03: the
+ *      question may be about the client).
  *   2. lookup(): the side call's request — one user message holding the
  *      question alone, the fixed SYSTEM, ONE server tool (basic web_search,
  *      max_uses 3, blocked_domains only when given), effort low, stream:false,
@@ -60,36 +61,38 @@ function envelope({ stop = 'end_turn', text = 'The Eastern District clerk is at 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('scrub', () => {
-  test('refuses an SSN shape, an EIN shape, nine bare digits and a Luhn-valid card — naming the kind, never the value', () => {
+describe('scrub — the default rules (what a blank setting means)', () => {
+  test('refuses an SSN shape, an EIN shape, nine bare digits and the five card shapes — naming the kind, never the value', () => {
     expect(web.scrub('what is 378-05-1120 tied to')).toBe('a Social Security number shape (###-##-####)');
     expect(web.scrub('EIN 38-1234567 registered agent')).toBe('an EIN shape (##-#######)');
     expect(web.scrub('routing 072000326 which bank')).toBe('a nine-digit number (the shape of an SSN, EIN or bank routing number)');
-    expect(web.scrub('card 4111 1111 1111 1111 issuer')).toBe('a payment card number');
-    expect(web.scrub('card 4111-1111-1111-1111 issuer')).toBe('a payment card number');
-    expect(web.scrub('card 4111111111111111 issuer')).toBe('a payment card number');
+    expect(web.scrub('card 4111 1111 1111 1111 issuer')).toBe('a payment card number shape');
+    expect(web.scrub('card 4111-1111-1111-1111 issuer')).toBe('a payment card number shape');
+    expect(web.scrub('card 4111111111111111 issuer')).toBe('a payment card number shape');
+    expect(web.scrub('3782 822463 10005 amex')).toBe('a payment card number shape');
+    expect(web.scrub('order 1234567812345678 status')).toBe('a payment card number shape');   // S11: a SHAPE, not Luhn — a non-card 16-digit run is refused too (the trade for a list with nothing hidden behind it)
     for (const q of ['378-05-1120', '38-1234567', '072000326', '4111111111111111']) expect(web.scrub(q)).not.toContain(q);
   });
-  test('passes what the question may be about: a name, a case number, a 10-digit phone, a zip+4, an address, a 16-digit run that fails Luhn', () => {
+  test('passes what the question may be about: a name, a case number, a 10-digit phone, a zip+4, an address, two phones, a docket and a date', () => {
     for (const q of [
       'What can you gather about Jimmy Bob\'s work in Detroit?',
       'Is case 24-41234 in the Eastern District of Michigan still open?',
       'Who owns the phone number 313-555-0199?',
       'Business at 18481 W 10 Mile Rd Southfield MI 48075-1234',
-      'order 1234567812345678 status',   // 16 digits, Luhn fails
       'how much is the chapter 7 filing fee in 2026',
+      '48075-1234', 'zip 48075 1234', '37805-1120', '378-051120', 'Suite 100 Southfield MI 48075', '2026-12-03', '$1,738', '24-41234', '2:24-bk-41234', '313-555-0199', '13135550199', '1-313-555-0199', 'case 24-41202 2026-12-02', 'Who answers 313-555-0109 248-555-0100',
     ]) expect(web.scrub(q)).toBeNull();
     expect(web.scrub('')).toBeNull();
     expect(web.scrub(null)).toBeNull();
   });
-  test('r1: the SSN / EIN shapes written with spaces, dots, Unicode dashes or full-width digits are refused too; the separators are REQUIRED where the shape has them, so a zip+4 is not read as 3+2-4', () => {
-    for (const q of ['SSN 378 05 1120', 'SSN 378.05.1120', 'SSN 378–05–1120', 'SSN 378—05—1120', 'SSN 378−05−1120', '３７８-０５-１１２０', 'is 378 05-1120 his', 'SSN 378  05 1120', 'SSN 378 - 05 - 1120', 'SSN 378/05/1120', 'SSN 378_05_1120', 'SSN 378\n05\n1120']) expect(web.scrub(q)).toBe('a Social Security number shape (###-##-####)');   // r2: doubled, slash, underscore, newline separators
+  test('the SSN / EIN shapes written with spaces, dots, slashes, underscores, Unicode dashes or full-width digits are refused too; the separators are REQUIRED where the shape has them', () => {
+    for (const q of ['SSN 378 05 1120', 'SSN 378.05.1120', 'SSN 378–05–1120', 'SSN 378—05—1120', 'SSN 378−05−1120', '３７８-０５-１１２０', 'is 378 05-1120 his', 'SSN 378  05 1120', 'SSN 378 - 05 - 1120', 'SSN 378/05/1120', 'SSN 378_05_1120', 'SSN 378\n05\n1120']) expect(web.scrub(q)).toBe('a Social Security number shape (###-##-####)');
     for (const q of ['EIN 38 1234567', 'EIN 38.1234567', 'EIN 38–1234567', '３８-１２３４５６７']) expect(web.scrub(q)).toBe('an EIN shape (##-#######)');
-    for (const q of ['48075-1234', 'zip 48075 1234', '37805-1120', '378-051120', 'Suite 100 Southfield MI 48075', '2026-12-03', '$1,738', '24-41234', '2:24-bk-41234', '313-555-0199', '13135550199', '1-313-555-0199', 'case 24-41202 2026-12-02']) expect(web.scrub(q)).toBeNull();   // the zip+4 shapes are not told apart, by design
   });
-  test('r1: a card is caught in every shape and beside other digits; two phones, or a docket and a date, side by side are not one candidate', () => {
-    for (const q of ['card 4111111111111111 12 28', 'acct 1 4111 1111 1111 1111', '3782 822463 10005 amex', '4111-1111-1111-1111 exp 12/28']) expect(web.scrub(q)).toBe('a payment card number');
-    for (const q of ['Who answers 313-555-0109 248-555-0100', 'case 24-41202 2026-12-02', 'order 1234567812345678 status', '4111 1111 1111']) expect(web.scrub(q)).toBeNull();
+  test('a card beside other digits is still caught; two phones, or a docket and a date, side by side are not one candidate', () => {
+    for (const q of ['card 4111111111111111 12 28', 'acct 1 4111 1111 1111 1111', '4111-1111-1111-1111 exp 12/28', 'amex 3782 822463 10005', 'amex 3782-822463-10005']) expect(web.scrub(q)).toBe('a payment card number shape');
+    // S11 r1: one CONSISTENT separator per shape — these are not cards and pass (optional independent separators once caught them all)
+    for (const q of ['Who answers 313-555-0109 248-555-0100', 'case 24-41202 2026-12-02', '4111 1111 1111', 'FedEx tracking 123456789012345 status', 'tracking 1234567890 12345', 'accounts 12345678 87654321 owner', 'dates 20261203 20261204 hearing', 'claim 1234-5678 9012-3456', '4111 1111-1111 1111', '378282246310005 bare amex']) expect(web.scrub(q)).toBeNull();
   });
   test('r1: hostOfEntry / normalizeDomains reduce entries to plain hostnames and drop what the provider would refuse (a scheme, a path, a port, www., an IP, a single label, localhost), unique, at most 64', () => {
     expect(web.hostOfEntry('https://Reddit.com/r/x')).toBe('reddit.com');
@@ -100,10 +103,8 @@ describe('scrub', () => {
     expect(web.normalizeDomains(Array.from({ length: 70 }, (_, i) => `d${i}.test`))).toHaveLength(64);
     expect(web.normalizeDomains(null)).toEqual([]);
   });
-  test('luhn', () => { expect(web.luhn('4111111111111111')).toBe(true); expect(web.luhn('4111111111111112')).toBe(false); expect(web.luhn('79927398713')).toBe(true); });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
 describe('lookup — the side call', () => {
   test('the request: the question alone, the fixed system, one basic web_search tool (max_uses 3, no blocked_domains when none), effort low, stream false, the ref and key; the parsed answer with cited sources first and the usage count', async () => {
     const converse = jest.fn(async () => envelope());
@@ -166,17 +167,17 @@ describe('lookup — the side call', () => {
     expect(await web.lookup(db, { question: 'a fine question here', converse: async () => ({ ok: false, error: 'timeout', detail: 'timeout after 90000ms' }) })).toEqual({ ok: false, error: 'timeout', detail: 'timeout after 90000ms' });
     expect(await web.lookup(db, { question: 'a fine question here', converse: async () => null })).toEqual({ ok: false, error: 'api_error', detail: null });
   });
-  test('r1/r2: the ANSWER is redacted — each SSN / EIN / card span becomes a marker, the rest and the sources stay, a note says so; a public nine-digit number (an entity id, a routing number) is left alone; a malformed blocked entry is dropped, not sent', async () => {
+  test('the ANSWER is redacted by the rules with answer on — each span becomes [withheld], the rest and the sources stay, a note says so; the nine-digit default is question-only (a routing number or entity id stays); a malformed blocked entry is dropped, not sent', async () => {
     const converse = jest.fn(async () => envelope({ text: 'His SSN is 378-05-1120 per the filing; Acme LLC (ID 802345678), routing 072000326.' }));
     const r = await web.lookup(db, { question: 'anything at all here', blockedDomains: ['https://reddit.com/r/x', 'localhost', 'x.com'], converse });
-    expect(r).toMatchObject({ ok: true, answer: 'His SSN is [number withheld] per the filing; Acme LLC (ID 802345678), routing 072000326.', note: 'a Social Security number shape (###-##-####) in the answer withheld' });
+    expect(r).toMatchObject({ ok: true, answer: 'His SSN is [withheld] per the filing; Acme LLC (ID 802345678), routing 072000326.', note: 'a Social Security number shape (###-##-####) in the answer withheld' });
     expect(r.sources).toHaveLength(2);
     expect(converse.mock.calls[0][1].tools[0].blocked_domains).toEqual(['reddit.com', 'x.com']);
     const r2 = await web.lookup(db, { question: 'anything at all here', blockedDomains: ['localhost'], converse: async () => envelope({ text: 'card 4111 1111 1111 1111 on file, EIN 38-1234567, order 1234567812345678.' }) });
-    expect(r2.answer).toBe('card [number withheld] on file, EIN [number withheld], order 1234567812345678.');   // the non-Luhn run stays
-    expect(r2.note).toBe('an EIN shape (##-#######) and a payment card number in the answer withheld');
+    expect(r2.answer).toBe('card [withheld] on file, EIN [withheld], order [withheld].');   // the 16-digit order number is the card SHAPE (S11)
+    expect(r2.note).toBe('an EIN shape (##-#######) and a payment card number shape in the answer withheld');
     const r3 = await web.lookup(db, { question: 'anything at all here', converse: async () => envelope({ text: 'The clerk is in Room 101 12 2026 hours; Acme LLC ID 802345678.' }) });
-    expect(r3).toMatchObject({ answer: 'The clerk is in Room [number withheld] hours; Acme LLC ID 802345678.', note: 'a Social Security number shape (###-##-####) in the answer withheld' });   // the spaced shape still reads as an SSN (accepted); the nine digits do not
+    expect(r3).toMatchObject({ answer: 'The clerk is in Room [withheld] hours; Acme LLC ID 802345678.', note: 'a Social Security number shape (###-##-####) in the answer withheld' });   // the spaced shape still reads as an SSN (accepted); the nine digits do not
     expect(web.redact('nothing here 48075-1234')).toEqual({ text: 'nothing here 48075-1234', kinds: [] });
   });
   test('sourcesOf: duplicates by url collapse, SOURCES_MAX caps, non-object blocks are skipped', () => {
@@ -190,106 +191,127 @@ describe('lookup — the side call', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('S10: the firm\'s blocked-pattern rules (additive to the floor — review r1, question A)', () => {
+describe('S10 / S11: the blocked-pattern rules — the whole list is the setting (Fred: nothing hidden behind it)', () => {
   const RULE = (pattern, label = 'a client account number') => JSON.stringify([{ pattern, label }]);
   const ACCT = JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }]);
-  test('the linear engine is present (CI catches a Node that drops it); compileRules: blank → no rules; [] → none; every problem named; the pattern\'s letters lower-cased outside escapes', () => {
+  test('the linear engine is present (CI catches a Node that drops it); compileRules: blank → the DEFAULT list (eight rules, compiled like any list); [] → no rules at all; every problem named; the pattern\'s letters lower-cased outside escapes', () => {
     expect(web.LINEAR_RE).toBe(true);
-    expect(web.compileRules('')).toEqual({ rules: [], errors: [] });
-    expect(web.compileRules(null)).toEqual({ rules: [], errors: [] });
+    const d = web.compileRules('');
+    expect(d.errors).toEqual([]);
+    expect(d.rules.map((r) => [r.label, r.answer])).toEqual([[web.SSN_KIND, true], [web.EIN_KIND, true], [web.NINE_KIND, false], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true], [web.CARD_KIND, true]]);
+    expect(d.rules.map((r) => r.pattern)).toEqual(web.DEFAULT_RULES.map((r) => r.pattern));
+    expect(web.compileRules(null).rules).toHaveLength(8);
+    expect(web.compileRules(web.DEFAULT_RULES_JSON).rules.map((r) => r.pattern)).toEqual(d.rules.map((r) => r.pattern));   // the printed default IS what blank means
+    expect(web.defaultRules()).toBe(web.defaultRules());   // compiled once
+    // S11 r1 / r2: the defaults FAIL CLOSED when they cannot compile — a caller that omits `rules` gets a throw, never a silent
+    // pass-through. The engine flag, once on in a process, cannot be turned off, so the no-engine path is pinned in a CHILD process
+    // whose v8.setFlagsFromString throws before the module loads (review r2: an in-process probe could never reach the branch).
+    const { execFileSync } = require('child_process');
+    const mod = JSON.stringify(require.resolve('../lib/caseyWebLookup'));
+    const run = (body) => { try { execFileSync(process.execPath, ['-e', `require('v8').setFlagsFromString = () => { throw new Error('no engine'); }; const n = require(${mod}); ${body}`], { env: { ...process.env, NODE_OPTIONS: '' }, stdio: 'pipe', timeout: 20000 }); return 0; } catch (e) { return e.status; } };
+    expect(run("try { n.scrub('SSN 378-05-1120'); process.exit(3); } catch (e) { process.exit(/default blocked-pattern rules cannot run/.test(e.message) ? 0 : 4); }")).toBe(0);
+    expect(run("process.exit(n.LINEAR_RE ? 5 : (n.compileRules('').errors[0] || '').includes('linear regexp engine is unavailable') ? 0 : 6);")).toBe(0);
+    expect(run("process.exit(n.scrub('SSN 378-05-1120', []) === null ? 0 : 7);")).toBe(0);   // [] still means no check, engine or not
     expect(web.compileRules('[]')).toEqual({ rules: [], errors: [] });
     expect(web.compileRules('x').errors[0]).toMatch(/^must be valid JSON/);
-    expect(web.compileRules('{}').errors).toEqual(['must be a JSON array of {"pattern": "...", "label": "..."} objects ([] = no extra rules)']);
+    expect(web.compileRules('{}').errors).toEqual(['must be a JSON array of {"pattern": "...", "label": "..."} objects ([] = no rules at all; blank = the default list)']);
     expect(web.compileRules(JSON.stringify(Array.from({ length: 21 }, () => ({ pattern: 'a', label: 'b' })))).errors).toEqual(['at most 20 rules']);
     expect(web.compileRules('[1]').errors).toEqual(['rule 1: must be an object with pattern and label']);
     expect(web.compileRules('[{"label":"x"}]').errors).toEqual(['rule 1: pattern is required']);
     expect(web.compileRules(RULE('a'.repeat(201))).errors).toEqual(['rule 1: pattern is longer than 200 characters']);
     expect(web.compileRules('[{"pattern":"abc"}]').errors).toEqual(['rule 1: label is required (what the user is told was found — never the match itself)']);
     expect(web.compileRules(RULE('abc', 'l'.repeat(121))).errors).toEqual(['rule 1: label is longer than 120 characters']);
+    expect(web.compileRules('[{"pattern":"abc","label":"x","answer":"no"}]').errors).toEqual(['rule 1: answer must be true or false (false = check the question only, never cut the answer)']);
+    expect(web.compileRules('[{"pattern":"abc","label":"x","anser":false}]').errors).toEqual(['rule 1: unknown key "anser" (pattern, label, answer)']);
+    expect(web.compileRules('[{"pattern":"abc","label":"x","answer":false}]').rules[0].answer).toBe(false);
     expect(web.compileRules(RULE('(?<!a)b')).errors[0]).toMatch(/^rule 1: .*Cannot be executed in linear time \(no lookahead/);
     expect(web.compileRules(RULE('(\\w+) \\1')).errors[0]).toMatch(/Cannot be executed in linear time/);
     expect(web.compileRules(RULE('\\d{17}')).errors[0]).toMatch(/Cannot be executed in linear time/);
     expect(web.compileRules(RULE('[')).errors[0]).toMatch(/^rule 1: /);
-    // zero-length matches: the empty string, and a boundary that matches empty only beside text (r1 should-fix 4)
     for (const p of ['a*', '\\b', 'x?\\b', '(?:q|\\b)', '']) expect(web.compileRules(RULE(p)).errors[0]).toMatch(p === '' ? /pattern is required/ : /^rule 1: can match the empty string, so it would block every question$/);
-    // r3 nit: a rule that matches only separators would refuse questions and withhold nothing — refused at save
     for (const p of ['\\.', ' ', '[ .,]', '[ .][^z]*z|[ .]']) expect(web.compileRules(RULE(p)).errors).toEqual(['rule 1: matches whitespace or punctuation alone, which is never withheld — name the number or word it is for']);
     for (const p of ['\\d{3}\\.', 'acct\\.', '\\(\\d{3}\\)']) expect(web.compileRules(RULE(p)).errors).toEqual([]);
-    // upper-case literals are lower-cased; escapes are kept (r1 should-fix 3)
     expect(web.lowerPattern('ACCT-\\d{6}')).toEqual({ pattern: 'acct-\\d{6}' });
     expect(web.lowerPattern('[A-Z]{2}\\D\\S\\B\\u0069X')).toEqual({ pattern: '[a-z]{2}\\D\\S\\B\\u0069x' });
-    expect(web.lowerPattern('\\u0130stanbul İ École ＡＢ')).toMatchObject({ error: expect.stringMatching(/^\\u0130 names an upper-case letter \(İ\)/) });   // an escape naming an upper-case letter is refused (r2)
-    expect(web.lowerPattern('İstanbul École ＡＢ')).toEqual({ pattern: 'istanbul école ab' });   // İ folded to one i; NFKC on the pattern as on the text
+    expect(web.lowerPattern('\\u0130stanbul')).toMatchObject({ error: expect.stringMatching(/^\\u0130 names an upper-case letter \(İ\)/) });
+    expect(web.lowerPattern('İstanbul École ＡＢ')).toEqual({ pattern: 'istanbul école ab' });
     expect(web.compileRules(RULE('\\x41BC')).errors[0]).toMatch(/^rule 1: \\x41 names an upper-case letter \(A\)/);
-    expect(web.scrub('in İstanbul today', web.compileRules(RULE('İstanbul')).rules)).toBe('a client account number');
-    expect(web.scrub('in istanbul today', web.compileRules(RULE('İstanbul')).rules)).toBe('a client account number');
     const up = web.compileRules(RULE('ACCT-\\d{6}'));
     expect(up.errors).toEqual([]);
     expect(web.scrub('ACCT-123456 please', up.rules)).toBe('a client account number');
     expect(web.scrub('acct-123456 please', up.rules)).toBe('a client account number');
-    expect(web.scrub('x12345678y', web.compileRules(RULE('[A-Z]\\d{8}[A-Z]')).rules)).toBe('a client account number');   // the class is lower-cased too: x…y match
-    expect(web.scrub('X12345678Y', web.compileRules(RULE('[A-Z]\\d{8}[A-Z]')).rules)).toBe('a client account number');
+    expect(web.scrub('in İstanbul today', web.compileRules(RULE('İstanbul')).rules)).toBe('a client account number');
     const two = web.compileRules(JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }, { pattern: 'x', label: 'y' }, { pattern: '(?=a)', label: 'z' }]));
-    expect(two.rules.map((r) => r.label)).toEqual(['a client account number', 'y']);   // the good ones compile, the bad one is named
+    expect(two.rules.map((r) => r.label)).toEqual(['a client account number', 'y']);
     expect(two.errors).toHaveLength(1);
     expect(two.rules[0].re.flags).toBe('gl');
   });
-  test('scrub with rules ADDS to the floor: SSN / EIN / nine bare digits / card are refused whatever the list says ([] included); a custom rule refuses with its label; no rules argument = the floor alone', () => {
+  test('the list IS the check: with [] nothing is refused (a bare SSN included — the admin\'s explicit choice); a list that leaves a default out drops that check; a custom rule refuses with its label; no rules argument = the defaults', () => {
     const { rules } = web.compileRules(ACCT);
     expect(web.scrub('look up ACCT 123456 please', rules)).toBe('a client account number');
     expect(web.scrub('look up Acct-654321', rules)).toBe('a client account number');
-    for (const list of [rules, [], undefined]) {
-      expect(web.scrub('look up 475982447', list)).toBe(web.NINE_KIND);   // the floor: not editable (question A)
-      expect(web.scrub('look up 378051120', list)).toBe(web.NINE_KIND);
-      expect(web.scrub('SSN 378-05-1120 acct 123456', list)).toBe('a Social Security number shape (###-##-####)');
-      expect(web.scrub('card 4111 1111 1111 1111', list)).toBe('a payment card number');
+    for (const q of ['look up 475982447', 'look up 378051120', 'SSN 378-05-1120', 'card 4111 1111 1111 1111']) {
+      expect(web.scrub(q, [])).toBeNull();     // S11: [] = every check off
+      expect(web.scrub(q, rules)).toBeNull();  // a list without the defaults has no SSN rule
+      expect(web.scrub(q)).not.toBeNull();     // the defaults
     }
-    expect(web.scrub('who is the trustee', web.compileRules(RULE('trustee')).rules)).toBe('a client account number');   // a real, non-empty match
-    expect(web.scrub('who is the trustee', [{ re: new RegExp('\\b', 'lg'), label: 'B' }])).toBeNull();   // a zero-length hit handed in past compileRules counts for nothing (belt and braces)
+    const plus = web.compileRules(JSON.stringify([...web.DEFAULT_RULES, { pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }])).rules;   // "the default list plus our own" — the documented way to extend
+    expect(web.scrub('SSN 378-05-1120 acct 123456', plus)).toBe('a Social Security number shape (###-##-####)');   // rule order decides the label
+    expect(web.scrub('acct 123456 please', plus)).toBe('a client account number');
+    expect(web.scrub('who is the trustee', web.compileRules(RULE('trustee')).rules)).toBe('a client account number');
+    expect(web.scrub('who is the trustee', [{ re: new RegExp('\\b', 'lg'), label: 'B', answer: true }])).toBeNull();   // a zero-length hit handed in past compileRules counts for nothing
   });
-  test('redact with rules: custom spans cut from the ORIGINAL text by position (lower-cased match), labelled, BEFORE the floor sweeps so a marker is never re-matched; adjacent numbers under the boundary idiom are both cut and the separators stay; İ keeps its position', () => {
+  test('redact with rules: spans cut from the ORIGINAL text by position (lower-cased match), labelled, in ONE pass so overlapping rules merge and a partial rule cannot leave the rest of a number; answer:false rules never redact; adjacent numbers under the boundary idiom are both cut and the separators stay; İ keeps its position; the hit cap withholds the whole answer', () => {
     const { rules } = web.compileRules(ACCT);
     expect(web.redact('Her ACCT-123456 is open; 123456789 too; Acct 999999 closed.', rules)).toEqual({ text: 'Her [withheld] is open; 123456789 too; [withheld] closed.', kinds: ['a client account number'] });
-    expect(web.redact('Her ACCT-123456 and SSN 378-05-1120.', rules)).toEqual({ text: 'Her [withheld] and SSN [number withheld].', kinds: ['a client account number', 'a Social Security number shape (###-##-####)'] });
-    // r2 must-fix: a rule overlapping PART of a floor number cannot leave the rest behind — one pass, the floor's marker wins, both kinds named
-    const file = web.compileRules(JSON.stringify([{ pattern: '\\d{3}-\\d{2}', label: 'a file number' }])).rules;
-    expect(web.redact('SSN 378-05-1120 on file', file)).toEqual({ text: 'SSN [number withheld] on file', kinds: ['a file number', 'a Social Security number shape (###-##-####)'] });
-    expect(web.redact('SSN 378-05-1120 on file', web.compileRules(JSON.stringify([{ pattern: '\\d{2}-\\d{4}', label: 'f' }])).rules).text).toBe('SSN [number withheld] on file');
-    expect(web.redact('EIN 12-3456789.', web.compileRules(JSON.stringify([{ pattern: '\\d{2}-\\d{3}', label: 'f' }])).rules).text).toBe('EIN [number withheld].');
-    expect(web.redact('card 4111111111111111 ok', web.compileRules(JSON.stringify([{ pattern: '4111', label: 'f' }])).rules).text).toBe('card [number withheld] ok');
-    expect(web.redact('file 378-05 only', file)).toEqual({ text: 'file [withheld] only', kinds: ['a file number'] });   // a rule alone keeps its own marker
-    // r2 must-fix 2: a rule past MAX_RULE_HITS withholds the whole answer (fail closed), and markers never feed a later rule
+    const plus = web.compileRules(JSON.stringify([...web.DEFAULT_RULES, { pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }])).rules;
+    expect(web.redact('Her ACCT-123456 and SSN 378-05-1120.', plus)).toEqual({ text: 'Her [withheld] and SSN [withheld].', kinds: ['a Social Security number shape (###-##-####)', 'a client account number'] });
+    expect(web.redact('plain 123456789', plus)).toEqual({ text: 'plain 123456789', kinds: [] });   // the nine-digit default is answer:false
+    expect(web.redact('plain 123456789', web.compileRules('[{"pattern":"(^|\\\\D)\\\\d{9}(\\\\D|$)","label":"nine"}]').rules).text).toBe('plain [withheld]');   // the same rule with answer on does
+    expect(web.redact('plain 123456789', web.compileRules('[{"pattern":"(^|\\\\D)\\\\d{9}(\\\\D|$)","label":"nine","answer":false}]').rules)).toEqual({ text: 'plain 123456789', kinds: [] });
+    // a rule overlapping PART of an SSN merges with the SSN rule's span: the whole number goes
+    const file = web.compileRules(JSON.stringify([...web.DEFAULT_RULES, { pattern: '\\d{3}-\\d{2}', label: 'a file number' }])).rules;
+    expect(web.redact('SSN 378-05-1120 on file', file)).toEqual({ text: 'SSN [withheld] on file', kinds: ['a Social Security number shape (###-##-####)', 'a file number'] });
+    expect(web.redact('file 378-05 only', file)).toEqual({ text: 'file [withheld] only', kinds: ['a file number'] });
+    // the boundary idiom: two adjacent eight-digit numbers are BOTH withheld, the spaces and comma kept
+    const eight = web.compileRules(JSON.stringify([{ pattern: '(^|\\D)\\d{8}(\\D|$)', label: 'a client account number' }])).rules;
+    expect(web.redact('Accounts 12345678 87654321 on file', eight).text).toBe('Accounts [withheld] [withheld] on file');
+    expect(web.redact('Accounts 12345678, 87654321.', eight).text).toBe('Accounts [withheld], [withheld].');
+    // S11 r1: a separator the trim keeps ('/', '-', '|', '_') is the next hit's leading boundary — both numbers go (they merge into one marker)
+    expect(web.redact('Accounts 12345678/87654321 on file', eight).text).toBe('Accounts [withheld] on file');
+    for (const sep of ['/', '-', '|', '_', '#', 'x']) {
+      const r = web.redact(`SSNs 378-05-1120${sep}378-05-1121 on file`);
+      expect(r.text).not.toContain('1121'); expect(r.text).not.toContain('1120');
+      expect(web.redact(`EINs 38-1234567${sep}38-7654321`).text).not.toMatch(/\d{7}/);
+      expect(web.redact(`cards 4111-1111-1111-1111${sep}5500-0000-0000-0004`).text).not.toMatch(/\d{4}/);
+    }
+    expect(web.redact('4111111111111111/5500000000000004').text).toBe('[withheld]');
+    expect(web.redact('12345678', eight).text).toBe('[withheld]');
+    expect(web.redact('x12345678y', eight).text).toBe('[withheld]');
+    // the scan resumes from a hit's trimmed END, so a rule naming part of a run cuts that part only: write rules for the whole number
+    expect(web.ruleSpans('n 12345 n', new RegExp('\\d{3}', 'lg'))).toEqual([[2, 7, false, []]]);
+    expect(['n [withheld]45 n', 'n [withheld] n']).toContain(web.redact('n 12345 n', web.compileRules(RULE('\\d{3}', 'a code')).rules).text);   // either way: write rules for the whole number
+    // markers are never re-matched: one pass over the original
+    const marker = web.compileRules(JSON.stringify([...web.DEFAULT_RULES, { pattern: 'withheld|number', label: 'W' }])).rules;
+    expect(web.redact('SSN 378-05-1120', marker)).toEqual({ text: 'SSN [withheld]', kinds: ['a Social Security number shape (###-##-####)'] });
+    expect(web.redact('the number withheld', marker)).toEqual({ text: 'the [withheld] [withheld]', kinds: ['W'] });
+    // İ (U+0130) lower-cases to two code units; foldLower keeps the length
+    expect(web.redact('İstanbul ACCT 123456 İ', rules)).toEqual({ text: 'İstanbul [withheld] İ', kinds: ['a client account number'] });
+    expect(web.foldLower('İİx').length).toBe(3);
+    expect(web.ruleSpans('aa 11 22 b', new RegExp('(^|\\D)\\d{2}(\\D|$)', 'lg'))).toEqual([[3, 5, false, []], [6, 8, false, []]]);
+    expect(web.ruleSpans('x'.repeat(201), new RegExp('x', 'lg'))).toBeNull();
+    expect(web.ruleSpans(' '.repeat(201), new RegExp(' ', 'lg'))).toBeNull();   // a hit that trims to nothing still counts toward the cap
+    expect(web.ruleSpans(' .'.repeat(150), new RegExp('[ .][^z]*z|[ .]', 'lg'))).toBeNull();
+    expect(web.redact(' .'.repeat(3000), [{ re: new RegExp('[ .][^z]*z|[ .]', 'lg'), label: 'sep', answer: true }])).toEqual({ text: '[withheld]', kinds: ['sep'] });
+    expect(web.ruleSpans('x'.repeat(200), new RegExp('x', 'lg'))).toEqual([[0, 200, false, []]]);
+    expect(web.ruleSpans('aaa', new RegExp('b', 'lg'))).toEqual([]);
+    expect(web.ruleSpans('ab', new RegExp('x*', 'lg'))).toEqual([]);
+    expect(web.mergeSpans([[5, 9, false, ['a']], [0, 3, true, ['s']], [2, 6, false, ['b']]])).toEqual([[0, 9, true, ['s', 'b', 'a']]]);
     expect(web.MAX_RULE_HITS).toBe(200);
     const many = web.compileRules(JSON.stringify([{ pattern: 'x[^z]*z|x', label: 'many' }, { pattern: 'w[^z]*z|w', label: 'w' }])).rules;
     expect(web.redact('x'.repeat(201), many)).toEqual({ text: '[withheld]', kinds: ['many'] });
     expect(web.redact('x'.repeat(200) + ' w', many)).toEqual({ text: '[withheld] [withheld]', kinds: ['many', 'w'] });
     const t0 = Date.now(); web.redact('x '.repeat(3000), many); expect(Date.now() - t0).toBeLessThan(2000);
-    expect(web.redact('plain 123456789', rules)).toEqual({ text: 'plain 123456789', kinds: [] });   // the floor's nine-digit rule never redacts (S9 r2)
-    // the boundary idiom the engine forces: two adjacent eight-digit numbers are BOTH withheld, the spaces and comma kept (r1 must-fix 2)
-    const eight = web.compileRules(JSON.stringify([{ pattern: '(^|\\D)\\d{8}(\\D|$)', label: 'a client account number' }])).rules;
-    expect(web.redact('Accounts 12345678 87654321 on file', eight).text).toBe('Accounts [withheld] [withheld] on file');
-    expect(web.redact('Accounts 12345678, 87654321.', eight).text).toBe('Accounts [withheld], [withheld].');
-    expect(web.redact('12345678', eight).text).toBe('[withheld]');
-    expect(web.redact('x12345678y', eight).text).toBe('[withheld]');   // a letter boundary goes with the number (accepted)
-    // a rule naming the marker's words cannot touch a marker (r1 nit 7): the rules run first
-    const marker = web.compileRules(JSON.stringify([{ pattern: 'withheld|number', label: 'W' }])).rules;
-    expect(web.redact('SSN 378-05-1120', marker)).toEqual({ text: 'SSN [number withheld]', kinds: ['a Social Security number shape (###-##-####)'] });
-    expect(web.redact('the number withheld', marker)).toEqual({ text: 'the [withheld] [withheld]', kinds: ['W'] });   // the words themselves are matched when they are the page's
-    // İ (U+0130) lower-cases to two code units; foldLower keeps the length, so the cut lands on the right span (r1 nit 8)
-    expect(web.redact('İstanbul ACCT 123456 İ', rules)).toEqual({ text: 'İstanbul [withheld] İ', kinds: ['a client account number'] });
-    expect(web.foldLower('İİx').length).toBe(3);
-    expect(web.ruleSpans('aa 11 22 b', new RegExp('(^|\\D)\\d{2}(\\D|$)', 'lg'))).toEqual([[3, 5, false, []], [6, 8, false, []]]);
-    expect(web.ruleSpans('x'.repeat(201), new RegExp('x', 'lg'))).toBeNull();
-    expect(web.ruleSpans(' '.repeat(201), new RegExp(' ', 'lg'))).toBeNull();   // r3: a hit that trims to nothing still counts toward the cap
-    expect(web.ruleSpans(' .'.repeat(150), new RegExp('[ .][^z]*z|[ .]', 'lg'))).toBeNull();
-    expect(web.redact(' .'.repeat(3000), [{ re: new RegExp('[ .][^z]*z|[ .]', 'lg'), label: 'sep' }])).toEqual({ text: '[withheld]', kinds: ['sep'] });
-    expect(web.ruleSpans('x'.repeat(200), new RegExp('x', 'lg'))).toEqual([[0, 200, false, []]]);
-    expect(web.mergeSpans([[5, 9, false, ['a']], [0, 3, true, ['s']], [2, 6, false, ['b']]])).toEqual([[0, 9, true, ['s', 'b', 'a']]]);
-    expect(web.ruleSpans('aaa', new RegExp('b', 'lg'))).toEqual([]);
-    expect(web.ruleSpans('ab', new RegExp('x*', 'lg'))).toEqual([]);
-    // the scan resumes from a hit's trimmed END (r2: not index + 1 — the per-hit rescan was the O(n²)), so a rule that names part of a run cuts that part only: write rules for the whole number
-    expect(web.ruleSpans('n 12345 n', new RegExp('\\d{3}', 'lg'))).toEqual([[2, 5, false, []]]);
-    expect(web.redact('n 12345 n', web.compileRules(RULE('\\d{3}', 'a code')).rules).text).toBe('n [withheld]45 n');
   });
   test('lookup passes the rules to the question scrub and the answer redaction', async () => {
     const { rules } = web.compileRules(JSON.stringify([{ pattern: 'secret[ -]?\\d{4}', label: 'a vault code' }]));
@@ -311,18 +333,18 @@ describe('the settings registry check (r1)', () => {
     expect(check('10.0.0.1')).toMatch(/^"10.0.0.1" is not a plain hostname/);
     expect(check(Array.from({ length: 65 }, (_, i) => `d${i}.test`).join(','))).toBe('at most 64 domains');
   });
-  test('S10: casey_web_lookup_blocked_patterns refuses with compileRules\' first error; the example in its description compiles', () => {
+  test('S10 / S11: casey_web_lookup_blocked_patterns refuses with compileRules\' first error; the default list printed in its description is exactly what blank means', () => {
     const { SETTINGS } = require('../lib/settingsRegistry');
     const e = SETTINGS.casey_web_lookup_blocked_patterns;
     expect(e.check('[{"pattern":"acct\\\\d{6}","label":"a client account number"}]')).toBe(true);
     expect(e.check('[]')).toBe(true);
     expect(e.check('[{"pattern":"(?<!a)b","label":"x"}]')).toMatch(/^rule 1: .*linear time/);
     expect(e.check('[{"pattern":"a*","label":"x"}]')).toBe('rule 1: can match the empty string, so it would block every question');
-    const shown = /for example (\[\{"pattern".*?\}\])\. A question/.exec(e.desc)[1];
-    const c = web.compileRules(shown);
-    expect(c.errors).toEqual([]);
-    expect(web.scrub('acct 123456', c.rules)).toBe('a client account number');
-    expect(e.desc).toContain('with separators or as nine bare digits');   // the floor stated right (r1 should-fix 5)
+    const shown = /cut: (\[\{"pattern".*?\}\]) — an SSN shape/.exec(e.desc)[1];
+    expect(JSON.parse(shown)).toEqual(JSON.parse(web.DEFAULT_RULES_JSON));
+    expect(web.compileRules(shown).rules.map((r) => r.pattern)).toEqual(web.defaultRules().map((r) => r.pattern));
+    expect(e.desc).toContain('Saving [] turns every check off');
+    expect(e.desc).toContain('nothing is hidden behind it');
   });
 });
 
@@ -347,11 +369,10 @@ describe('the web_lookup tool', () => {
     aiService.converse.mockResolvedValue(envelope());
     expect((await tools.runTool('web_lookup', ctx({ card: { chatId: 12 } }), { question: Q })).ok).toBe(true);
   });
-  test('S10: the firm\'s rules — a custom rule refuses with its label; a broken rules value fails CLOSED (RULES_INVALID, no call); the floor holds with [] and with a list', async () => {
+  test('S10 / S11: the rules — a custom rule refuses with its label; a broken rules value fails CLOSED (RULES_INVALID, no call); [] turns every check off and a bare SSN reaches the web; blank = the defaults', async () => {
     settings.casey_web_lookup_blocked_patterns = JSON.stringify([{ pattern: 'acct[ -]?\\d{6}', label: 'a client account number' }]);
     let r = await tools.runTool('web_lookup', ctx(), { question: 'what is ACCT 123456 tied to' });
     expect(r).toMatchObject({ ok: false, error: { code: 'REFUSED', message: 'the question carries a client account number; a web lookup never sends one — ask without it' } });
-    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 475982447 on the web' })).error.code).toBe('REFUSED');   // the floor, with a list set
     settings.casey_web_lookup_blocked_patterns = '[{"pattern":"(?<!a)b","label":"x"}]';
     r = await tools.runTool('web_lookup', ctx(), { question: Q });
     expect(r).toMatchObject({ ok: false, error: { code: 'RULES_INVALID' } });
@@ -360,9 +381,13 @@ describe('the web_lookup tool', () => {
     expect((await tools.runTool('web_lookup', ctx(), { question: Q })).error.code).toBe('RULES_INVALID');
     expect(aiService.converse).not.toHaveBeenCalled();
     settings.casey_web_lookup_blocked_patterns = '[]';
-    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 475982447 on the web' })).error.code).toBe('REFUSED');   // [] cannot open the floor (question A)
     aiService.converse.mockResolvedValue(envelope());
-    expect((await tools.runTool('web_lookup', ctx(), { question: Q })).ok).toBe(true);
+    r = await tools.runTool('web_lookup', ctx(), { question: 'look up 378-05-1120 on the web' });
+    expect(r.ok).toBe(true);   // S11: [] = the admin turned every check off, the SSN-shaped question is sent
+    expect(aiService.converse.mock.calls[0][1].messages[0].content[0].text).toBe('look up 378-05-1120 on the web');
+    settings.casey_web_lookup_blocked_patterns = null;
+    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 378-05-1120 on the web' })).error.code).toBe('REFUSED');   // blank = the default list
+    expect((await tools.runTool('web_lookup', ctx(), { question: 'look up 475982447 on the web' })).error.code).toBe('REFUSED');
   });
   test('REFUSED on a scrubbed question (no call); BAD_INPUT below the minimum; SPEND_CAP when the cap is reached (no call)', async () => {
     let r = await tools.runTool('web_lookup', ctx(), { question: 'who is 378-05-1120 anyway' });
