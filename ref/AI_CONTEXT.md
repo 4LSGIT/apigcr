@@ -28,6 +28,29 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
+  a public (landing) host to what the platform already serves at a canonical path:
+  kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →
+  `/r/<slug>`; `target` is that natural key (no FK — a renamed target leaves the address
+  dead). `mode` serve | redirect (302 to the canonical path on `landing_hosts[0]`).
+  `services/hostRouteService.js` owns the rules, the CRUD (`/api/host-routes`,
+  jwtOrApiKey) and the lookup cache (all active rows in one Map, 60 s, dropped on
+  write); `pageHostMiddleware` → `servePin` serves. Invariants: (1) the ALLOWLIST still
+  wins — the lookup runs only for a non-allowlisted path, and a path the allowlist
+  answers is refused at write; (2) the lookup runs BEFORE the canonical-host redirect,
+  so a secondary landing host serves its own addresses, and only on `lHosts.includes
+  (effectiveHost)` — a row on any other host is inert; (3) a one-character first
+  segment is reserved (S1) at write and never looked up; (4) `path` is `''` for the
+  root, never NULL, so UNIQUE(host, path) covers it; (5) a booking address serves
+  `book.html` through `lib/bookShell.js`, which names the view in
+  `<meta name="yc-book-slug">` (+ `yc-book-src`, the row's default tag) — the page reads
+  the meta before its pathname; never hand an EMBED a redirect-mode address (the
+  iframe leaves the origin its host page checks); (6) form and redirect kinds are
+  served by rewriting `req.url` to the canonical path — one implementation; (7) a page
+  on a host other than `landing_hosts[0]` is `noindex` unless the row is `is_site`.
+  `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
+  the drop is its own slice). The tag shape is `lib/bookingSrc.js`, shared with
+  `routes/booking.js`. No UI yet. Operator view: manual 06 "Addresses".
 - **Brands BR1 — the table, the service, the stamp (12-07):** a brand is a separately
   branded public face of the one account, an OVERRIDE layer on the firm identity — not
   a tenant (`ref/BRANDS_DESIGN.md`). `brands` (nullable columns, each COMMENT naming the
@@ -1424,9 +1447,9 @@ cannot repaint a later run. Execution remains in the top shell. Operator view: m
   three with a `tests/pageLanding.originsep.test.js` block in the same slice.
 - *No authored-executable MIME on the app origin:* operator-authored bytes
   never execute on app.4lsg.com. Authored page HTML serves only on
-  registered landing hosts — enforced in code: pageService refuses any
-  `pages.host` outside `landing_hosts` and the `app_url` host, and the
-  pageLanding host gate serves pinned pages on landing hosts only;
+  registered landing hosts — enforced in code: hostRouteService refuses any
+  `host_routes.host` outside `landing_hosts` and the `app_url` host, and the
+  pageLanding host gate looks addresses up on landing hosts only;
   asset/video uploads serve from the GCS origin; the one
   app-origin route serving variable-mime bytes (documents raw) allowlists
   pdf/images by OUR extension map + nosniff, attachment otherwise — copy that

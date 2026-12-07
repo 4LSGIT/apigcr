@@ -28,6 +28,8 @@ lib/auth.readonly.js
 lib/auth.requireAuth.js
 lib/auth.superuser.js
 lib/blankDateToNull.js
+lib/bookShell.js
+lib/bookingSrc.js
 lib/capabilities.js
 lib/caseCaption.js
 lib/caseId.js
@@ -726,6 +728,7 @@ ref/migrations/2026-12-02_issn_template_v4.json
 ref/migrations/2026-12-02_issn_template_v5.json
 ref/migrations/2026-12-03_casey_web_lookup_seed.sql
 ref/migrations/2026-12-07_brands_br1.sql
+ref/migrations/2026-12-07_host_routes_s2.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -805,6 +808,7 @@ routes/api.forms.js
 routes/api.gcal.js
 routes/api.gcontacts.js
 routes/api.hooks.js
+routes/api.hostRoutes.js
 routes/api.impersonation.js
 routes/api.intake.js
 routes/api.intake.petition.js
@@ -991,6 +995,7 @@ scripts/gen_signatures.js
 scripts/hookAsyncReceiverS0.js
 scripts/hookDedupS3.js
 scripts/hookExecutionsHeaderScrub.js
+scripts/hostRoutesS2Migrate.js
 scripts/ingestRuleEditStampAndChangeLog.js
 scripts/keyRenewalRequestsMigrate.js
 scripts/launcherC3MoreAdminPages.js
@@ -1271,6 +1276,7 @@ services/hookFilter.js
 services/hookMapper.js
 services/hookService.js
 services/hookTransforms.js
+services/hostRouteService.js
 services/ingestRuleChangeLog.js
 services/ingestRulePreviewService.js
 services/intakeService.js
@@ -1374,6 +1380,7 @@ tests/auditShape.mysql.test.js
 tests/auditShape.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
+tests/bookShell.test.js
 tests/bookingBrandPicker.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js
@@ -1817,6 +1824,9 @@ tests/hookTransforms.additions.test.js
 tests/hookTransforms.test.js
 tests/hooksGate.test.js
 tests/hooksSlugGenerate.test.js
+tests/hostRouteService.test.js
+tests/hostRoutes.api.test.js
+tests/hostRoutes.mysql.test.js
 tests/iconPickerS6a.test.js
 tests/impersonation.test.js
 tests/ingestCodeGate.routes.test.js

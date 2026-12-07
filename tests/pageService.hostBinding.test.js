@@ -1,4 +1,4 @@
-// pages.host binding — services/pageService.js assertHostAllowed.
+// pages: retired host/path, reserved slugs, and the address helpers — services/pageService.js.
 //
 // Independent arc review 2026-10-21, P0 #2: POST/PATCH /api/pages took ANY
 // well-shaped hostname, and the host middleware served a pinned page on any
@@ -61,105 +61,36 @@ async function refused(promise, re) {
   if (re) expect(err.message).toMatch(re);
 }
 
-describe('create refuses a host outside landing_hosts', () => {
-  test.each([
-    ['the app host', 'app.4lsg.com', /app host/],
-    ['the app host, pasted as a URL', 'https://APP.4lsg.com:443/login', /app host/],
-    ['an unregistered vanity domain', 'offers.720debtfree.com', /landing host/],
-    ['a subdomain of a landing host', 'evil.4lsg.com', /landing host/],
-  ])('%s', async (_label, host, re) => {
-    const db = fakeDb();
-    await refused(create(db, { host, status: 'live' }), re);
-    expect(db.writes).toHaveLength(0);
+// ── pages.host / pages.path are retired (hosts-routes S2) ──────────────────
+// A page's address on a public host is a host_routes row now
+// (tests/hostRouteService.test.js holds the host and path rules that lived
+// here). The two columns stay NULL until their drop slice: blank is accepted,
+// because old clients still send the fields; a value is refused.
+describe('a page no longer carries a host or a path', () => {
+  test('a host or a path with a value is refused on create and PATCH, nothing written', async () => {
+    for (const extra of [{ host: '4lsg.com' }, { host: 'https://4lsg.com/' }, { path: '/ch7' }, { host: '4lsg.com', path: '/ch7' }, { path: 'x' }]) {
+      const db = fakeDb();
+      await refused(create(db, extra), /no longer set on a page.*Addresses/);
+      await refused(pageService.updatePage(db, 7, extra), /no longer set on a page.*Addresses/);
+      expect(db.writes).toHaveLength(0);
+    }
   });
 
-  test('the app host is refused even when misregistered in landing_hosts', async () => {
-    setCfg({ landing: '4lsg.com,app.4lsg.com' });
-    const db = fakeDb();
-    await refused(create(db, { host: 'app.4lsg.com' }), /app host/);
-    expect(db.writes).toHaveLength(0);
+  test('blank host and path are accepted and stored NULL (the page manager sends them)', async () => {
+    for (const extra of [{ host: '', path: '' }, { host: null, path: null }, { host: '  ', path: '/' }, {}]) {
+      const db = fakeDb();
+      await create(db, extra);
+      expect(db.writes[0].params[0]).toMatchObject({ host: null, path: null });
+    }
+    const db = fakeDb({ ...EXISTING, host: '4lsg.com', path: '/old' });
+    await pageService.updatePage(db, 7, { host: '', path: '' });
+    expect(db.writes[0].params[0]).toEqual({ host: null, path: null });
   });
 
-  test('app host derives from app_url (not a hardcoded name)', async () => {
-    setCfg({ landing: 'staff.example.org', app: 'https://staff.example.org/' });
-    const db = fakeDb();
-    await refused(create(db, { host: 'staff.example.org' }), /app host/);
-    expect(db.writes).toHaveLength(0);
-  });
-
-  test('empty landing_hosts (feature off) accepts no host at all', async () => {
-    setCfg({ landing: '' });
-    const db = fakeDb();
-    await refused(create(db, { host: '4lsg.com' }), /no landing hosts/);
-    expect(db.writes).toHaveLength(0);
-  });
-});
-
-describe('create accepts ONLY the canonical landing host, and host-less pages', () => {
-  test.each([
-    ['the canonical landing host', '4lsg.com', '4lsg.com'],
-    ['a landing host pasted as a URL', 'HTTPS://4LSG.com:443/x', '4lsg.com'],
-  ])('%s', async (_label, host, stored) => {
-    const db = fakeDb();
-    await create(db, { host, path: '/ch7' });
-    expect(db.writes).toHaveLength(1);
-    expect(db.writes[0].params[0].host).toBe(stored);
-  });
-
-  test('a SECONDARY landing host is refused at write (Fred 2026-10-22): its GETs redirect to the canonical host before pins are looked up, so the pin would save and never serve', async () => {
-    const db = fakeDb();
-    await expect(create(db, { host: 'www.4lsg.com', path: '/ch7' })).rejects.toMatchObject({ status: 400 });
-    expect(db.writes).toHaveLength(0);
-  });
-
-  test('no host (the /p/<slug> + root-slug case every live row uses)', async () => {
-    const db = fakeDb();
-    await create(db, {});
-    expect(db.writes).toHaveLength(1);
-    expect(db.writes[0].params[0].host).toBeNull();
-  });
-
-  test('a blank host clears to NULL and is accepted', async () => {
-    const db = fakeDb();
-    await create(db, { host: '  ' });
-    expect(db.writes[0].params[0].host).toBeNull();
-  });
-});
-
-describe('update applies the same rule', () => {
-  test('PATCH host → app host is refused, nothing written', async () => {
-    const db = fakeDb();
-    await refused(pageService.updatePage(db, 7, { host: 'app.4lsg.com' }), /app host/);
-    expect(db.writes).toHaveLength(0);
-  });
-
-  test('PATCH host → unregistered host is refused, nothing written', async () => {
-    const db = fakeDb();
-    await refused(pageService.updatePage(db, 7, { host: 'offers.720debtfree.com' }), /landing host/);
-    expect(db.writes).toHaveLength(0);
-  });
-
-  test('PATCH host → landing host is accepted', async () => {
-    const db = fakeDb();
-    await pageService.updatePage(db, 7, { host: '4lsg.com', path: '/promo' });
-    expect(db.writes).toHaveLength(1);
-    expect(db.writes[0].params[0]).toMatchObject({ host: '4lsg.com', path: '/promo' });
-  });
-
-  test('PATCH host → null clears the pin (always allowed)', async () => {
-    const db = fakeDb({ ...EXISTING, host: '4lsg.com' });
-    await pageService.updatePage(db, 7, { host: null });
-    expect(db.writes[0].params[0].host).toBeNull();
-  });
-
-  test('a PATCH that does not touch host is not re-judged (create-hook writes hook_slug only)', async () => {
-    // An old row whose host has since left landing_hosts is inert at serve
-    // time (the middleware only serves pins on landing hosts); editing its
-    // other fields must not be blocked by the write rule.
-    const db = fakeDb({ ...EXISTING, host: 'old.example.com' });
-    await pageService.updatePage(db, 7, { hook_slug: 'lp-promo' });
-    expect(db.writes).toHaveLength(1);
-    expect(db.writes[0].params[0]).toEqual({ hook_slug: 'lp-promo' });
+  test('the pin helpers are gone from the service', () => {
+    for (const name of ['isKnownHost', 'getLivePageByHostPath', 'invalidateHostCache']) {
+      expect(pageService[name]).toBeUndefined();
+    }
   });
 });
 
@@ -168,8 +99,6 @@ describe('update applies the same rule', () => {
 // (ref/plans.md "Front door, hosts and routes"). The serve half is locked in
 // tests/pageLanding.originsep.test.js.
 describe('one-character addresses are refused at write', () => {
-  const host = '4lsg.com';
-
   test('a one-character slug is refused on create and on PATCH, nothing written', async () => {
     for (const slug of ['x', 'm', '7', '-']) {
       const db = fakeDb();
@@ -185,23 +114,8 @@ describe('one-character addresses are refused at write', () => {
     expect(db.writes[0].params[0].slug).toBe('xy');
   });
 
-  test('a pinned path whose FIRST segment is one character is refused', async () => {
-    for (const path of ['/x', 'x', '/x/', '/x/offer', '/M/offer']) {
-      const db = fakeDb();
-      await refused(create(db, { host, path }), /one-character/);
-      await refused(pageService.updatePage(db, 7, { host, path }), /one-character/);
-      expect(db.writes).toHaveLength(0);
-    }
-  });
-
-  test('only the first segment is judged: /offers/a is accepted', async () => {
-    const db = fakeDb();
-    await create(db, { host, path: '/offers/a' });
-    expect(db.writes[0].params[0].path).toBe('/offers/a');
-  });
-
-  test('a PATCH that touches neither slug nor path is not re-judged', async () => {
-    const db = fakeDb({ ...EXISTING, slug: 'x', host, path: '/x' });
+  test('a PATCH that does not touch the slug is not re-judged', async () => {
+    const db = fakeDb({ ...EXISTING, slug: 'x' });
     await pageService.updatePage(db, 7, { meta_title: 'T' });
     expect(db.writes).toHaveLength(1);
   });
@@ -212,37 +126,7 @@ describe('one-character addresses are refused at write', () => {
   });
 });
 
-describe('pinned path grammar', () => {
-  const host = '4lsg.com';
-
-  test('normalized: leading slash added, trailing slash dropped, lowercased; root stays NULL', async () => {
-    for (const [given, stored] of [['ch7', '/ch7'], ['/Ch7/', '/ch7'], ['/offers/ch-7', '/offers/ch-7'], ['/', null], ['', null]]) {
-      const db = fakeDb();
-      await create(db, { host, path: given });
-      expect(db.writes[0].params[0].path).toBe(stored);
-    }
-  });
-
-  test('anything outside lowercase letters, digits and hyphens is refused', async () => {
-    for (const path of ['/a b', '/ch7?x=1', '/ch7#top', '/ch7/../login', '/ch7//x', '/ch_7', '/ch7.html', '/%2e%2e', '/caf\u00e9']) {
-      const db = fakeDb();
-      await refused(create(db, { host, path }), /path must look like/);
-      expect(db.writes).toHaveLength(0);
-    }
-  });
-
-  test('bounds: 8 segments and 100 characters a segment pass, 9 and 101 are refused', async () => {
-    const ok = fakeDb();
-    await create(ok, { host, path: '/' + Array(8).fill('ab').join('/') });
-    await create(ok, { host, path: '/' + 'a'.repeat(100) });
-    expect(ok.writes).toHaveLength(2);
-    const db = fakeDb();
-    await refused(create(db, { host, path: '/' + Array(9).fill('ab').join('/') }), /path must look like/);
-    await refused(create(db, { host, path: '/' + 'a'.repeat(101) }), /path must look like/);
-    await refused(create(db, { host, path: ('/' + 'a'.repeat(100)).repeat(3) }), /path must look like/);   // 303 > varchar(255)
-    expect(db.writes).toHaveLength(0);
-  });
-
+describe('address helpers shared with hostRouteService', () => {
   // The slow input was never the grammar: `/\/+$/` in normalizePath (and in the
   // middleware's root-segment trim) is quadratic on a slash run that is not at
   // the end — 60,000 slashes ≈ 1.4 s, on a path any visitor can send. Both go
@@ -253,7 +137,7 @@ describe('pinned path grammar', () => {
     expect(pageService.normalizePath(hostile)).toBe(hostile);
     expect(pageService.trimSlashes(hostile)).toBe('a');
     expect(pageService.trimSlashes('a' + hostile + '///')).toBe('a' + hostile);
-    await refused(create(fakeDb(), { host, path: hostile }), /path must look like/);
+    expect(pageService.isValidPinPath(hostile)).toBe(false);
     expect(Date.now() - t0).toBeLessThan(250);
   });
 
@@ -277,6 +161,16 @@ describe('pinned path grammar', () => {
     }
     expect(fs.readFileSync(require.resolve('../routes/pageLanding'), 'utf8'))
       .toContain('pageService.trimSlashes(req.path)');
+  });
+
+  test('isValidPinPath: lower-case [a-z0-9-] segments, 1–8 of them, within the column', () => {
+    for (const p of ['/ch7', '/offers/ch-7', '/' + Array(8).fill('ab').join('/'), '/' + 'a'.repeat(100)]) {
+      expect([p, pageService.isValidPinPath(p)]).toEqual([p, true]);
+    }
+    for (const p of ['', '/', 'ch7', '/Ch7', '/ch7/', '/a b', '/ch7?x=1', '/ch7/../login', '/ch7//x', '/ch_7', '/ch7.html',
+      '/%2e%2e', '/caf\u00e9', '/' + Array(9).fill('ab').join('/'), '/' + 'a'.repeat(101), ('/' + 'a'.repeat(100)).repeat(3), null, 5]) {
+      expect([p, pageService.isValidPinPath(p)]).toEqual([p, false]);
+    }
   });
 
   test('trimSlashes', () => {

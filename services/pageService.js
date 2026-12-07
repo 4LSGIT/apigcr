@@ -4,43 +4,29 @@
  * Page Service — Landing Pages (Slice 1)
  * services/pageService.js
  *
- * CRUD for the `pages` table plus the in-memory host cache used by the
- * vanity-host middleware in routes/pageLanding.js.
+ * CRUD for the `pages` table, plus the address helpers (path grammar,
+ * reserved paths, slash trimming) shared with services/hostRouteService.js
+ * and routes/pageLanding.js.
  *
  * Conventions (enforced here, single source of truth):
  *   slug : lowercase ^[a-z0-9-]{1,100}$, never ONE character (reserved)
- *   host : stored lowercase, no scheme, no port, NULL if unset; when set it
- *          must be a registered landing host and never the app host
- *          (assertHostAllowed)
- *   path : NULL for site root, else leading slash + no trailing slash ("/ch7"),
- *          lowercase, 1–8 segments of [a-z0-9-]{1,100} (PATH_RE), and the first
- *          segment is never ONE character (reserved).
- *          path without host is rejected (a path only means something on a
- *          mapped vanity domain — /p/:slug ignores it).
+ *   host, path : RETIRED columns, always NULL. A page's address on a public
+ *          host is a row in `host_routes` (services/hostRouteService.js,
+ *          hosts-routes S2); a write that sets either is refused. The columns
+ *          stay until their own drop slice.
  *
  * Reserved paths (ref/plans.md "Front door, hosts and routes"): every
  * one-character FIRST path segment on a public host belongs to the platform,
  * used or not (/p /b /m /f /r /v /t /d /c /u today). A root slug or a pinned
  * path that would claim one is refused at write, and the host middleware
  * declines to serve one that reached the table some other way.
- *
- * Host cache:
- *   The vanity-host middleware runs on EVERY request, so the "is this host
- *   one of ours?" check must be zero-DB-cost on the common path. We keep an
- *   in-memory Set of live hosts, lazily refreshed at most every 60s, and
- *   invalidated immediately by create/update/delete. Multi-instance note:
- *   Cloud Run instances each hold their own cache; a CUD on one instance
- *   leaves others up to 60s stale. Acceptable for this slice (publishing a
- *   page is not latency-critical).
  */
 
 const SLUG_RE = /^[a-z0-9-]{1,100}$/;
-// Pragmatic hostname check: labels of letters/digits/hyphen joined by dots.
-const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-// A pinned path after normalizePath + lowercasing. Linear: the separator is
+// An address path (host_routes.path) after normalizePath + lowercasing. Linear: the separator is
 // mandatory and every repeat is bounded (and the length cap runs first).
 const PATH_RE = /^(?:\/[a-z0-9-]{1,100}){1,8}$/;
-const PATH_MAX = 255;   // pages.path varchar(255)
+const PATH_MAX = 255;   // host_routes.path varchar(255)
 const STATUSES = new Set(['draft', 'live']);
 
 const LEAN_COLS = `id, slug, host, path, status, hook_slug, thankyou_url,
@@ -96,6 +82,11 @@ function isReservedPath(path) {
   return first.length === 1;
 }
 
+/** A normalized, lower-cased address path that fits the grammar and the column. */
+function isValidPinPath(p) {
+  return typeof p === 'string' && p.length <= PATH_MAX && PATH_RE.test(p);
+}
+
 /**
  * Validate + normalize an incoming create/update payload.
  * Pass `partial = true` for PATCH semantics (only validate present keys).
@@ -123,23 +114,13 @@ function validatePayload(body, { partial = false } = {}) {
     out.html = body.html;
   }
 
-  if (has('host')) {
-    const host = normalizeHost(body.host);
-    if (host !== null && !HOST_RE.test(host)) bad('host must be a bare hostname (no scheme, no port)');
-    assertHostAllowed(host);
-    out.host = host;
-  }
-
-  if (has('path')) {
-    let p = normalizePath(body.path);
-    if (p !== null) {
-      p = p.toLowerCase();
-      if (p.length > PATH_MAX || !PATH_RE.test(p)) {
-        bad('path must look like /offer or /offers/ch7 — lowercase letters, numbers and hyphens, up to 8 segments');
-      }
-      if (isReservedPath(p)) bad('path must not start with a one-character segment — one-character addresses are reserved');
-    }
-    out.path = p;
+  // host / path are retired: blank is accepted (old clients send them), a
+  // value is refused and points at where addresses live now.
+  for (const k of ['host', 'path']) {
+    if (!has(k)) continue;
+    const v = k === 'host' ? normalizeHost(body[k]) : normalizePath(body[k]);
+    if (v !== null) bad(`${k} is no longer set on a page — give the page an address under Addresses (host_routes)`);
+    out[k] = null;
   }
 
   if (has('status')) {
@@ -172,50 +153,6 @@ function validatePayload(body, { partial = false } = {}) {
   return out;
 }
 
-/**
- * pages.host BINDING: authored page HTML must never serve on the app origin,
- * which holds every staff JWT in localStorage (AI_CONTEXT §3). A non-null
- * host must therefore be a registered landing host — the same landing_hosts
- * list, normalized the same way, that routes/pageLanding.js gates on (the
- * middleware serves pinned pages ONLY on landing hosts) — and the app_url
- * host is refused outright, even if it were misregistered in landing_hosts.
- * Empty landing_hosts (origin separation off) = no host is accepted.
- * Judged only when a write SETS host: a PATCH that leaves host alone (e.g.
- * create-hook writing hook_slug) is not re-judged.
- */
-function assertHostAllowed(host) {
-  if (host == null) return;
-  const { cfg, cfgList } = require('../lib/firmConfig');
-  const bad = (msg) => { const e = new Error(msg); e.status = 400; throw e; };
-
-  const appHost = normalizeHost(cfg('app_url') || 'https://app.4lsg.com');
-  if (host === appHost) bad(`host ${host} is the app host — pages never serve there`);
-
-  const landing = cfgList('landing_hosts').map(normalizeHost).filter(Boolean);
-  if (!landing.length) bad('host must be blank: no landing hosts are registered');
-  // Only the FIRST (canonical) landing host serves pins: pageHostMiddleware
-  // canonicalizes every GET on a secondary landing host to landing_hosts[0]
-  // BEFORE the pin lookup, so a pin on a secondary host would save and never
-  // serve. Refuse it at write (Fred's ruling 2026-10-22); revisit with YCv3
-  // site binding (ref/plans.md "Pinned pages on a second public domain").
-  if (host !== landing[0]) {
-    bad(`host must be the canonical landing host (${landing[0]}) — secondary landing hosts redirect before pins are looked up`);
-  }
-}
-
-/**
- * Cross-field rule: a path without a host is meaningless. Checked against
- * the EFFECTIVE row (existing row merged with the update) so a PATCH that
- * clears host while a path remains is also rejected.
- */
-function assertHostPathCoherent(effective) {
-  if (effective.path != null && effective.host == null) {
-    const e = new Error('path requires a host (paths only apply on mapped vanity domains)');
-    e.status = 400;
-    throw e;
-  }
-}
-
 // ─────────────────────────────────────────────────────────────
 // CRUD
 // ─────────────────────────────────────────────────────────────
@@ -246,10 +183,8 @@ async function createPage(db, body) {
   if (data.host === undefined) data.host = null;
   if (data.path === undefined) data.path = null;
   if (data.status === undefined) data.status = 'draft';
-  assertHostPathCoherent(data);
 
   const [r] = await db.query(`INSERT INTO pages SET ?`, [data]);
-  invalidateHostCache();
   return getPage(db, r.insertId);
 }
 
@@ -264,78 +199,13 @@ async function updatePage(db, id, body) {
     throw e;
   }
 
-  assertHostPathCoherent({
-    host: data.host !== undefined ? data.host : existing.host,
-    path: data.path !== undefined ? data.path : existing.path,
-  });
-
   await db.query(`UPDATE pages SET ? WHERE id = ?`, [data, id]);
-  invalidateHostCache();
   return getPage(db, id);
 }
 
 async function deletePage(db, id) {
   const [r] = await db.query(`DELETE FROM pages WHERE id = ?`, [id]);
-  invalidateHostCache();
   return r.affectedRows > 0;
-}
-
-// ─────────────────────────────────────────────────────────────
-// Host cache (for the vanity-host middleware)
-// ─────────────────────────────────────────────────────────────
-
-const HOST_CACHE_TTL_MS = 60 * 1000;
-let hostCache = null;          // Set<string> | null
-let hostCacheLoadedAt = 0;
-let hostCacheLoading = null;   // in-flight promise — collapse concurrent refreshes
-
-function invalidateHostCache() {
-  hostCache = null;
-  hostCacheLoadedAt = 0;
-}
-
-async function loadHostCache(db) {
-  const [rows] = await db.query(
-    `SELECT DISTINCT host FROM pages WHERE status = 'live' AND host IS NOT NULL`
-  );
-  hostCache = new Set(rows.map(r => String(r.host).toLowerCase()));
-  hostCacheLoadedAt = Date.now();
-  return hostCache;
-}
-
-/**
- * Zero-DB-cost on the warm path: returns from the Set when fresh.
- * On a cold/stale cache, exactly one refresh query runs (concurrent callers
- * share the in-flight promise). On DB error, fail OPEN as "not our host" —
- * normal app routing must never break because the pages table hiccuped.
- */
-async function isKnownHost(db, host) {
-  const h = String(host || '').toLowerCase();
-  if (!h) return false;
-
-  if (hostCache && Date.now() - hostCacheLoadedAt < HOST_CACHE_TTL_MS) {
-    return hostCache.has(h);
-  }
-  try {
-    if (!hostCacheLoading) {
-      hostCacheLoading = loadHostCache(db).finally(() => { hostCacheLoading = null; });
-    }
-    const set = await hostCacheLoading;
-    return set.has(h);
-  } catch (err) {
-    console.error('[pages] host cache refresh failed:', err.message);
-    return false;
-  }
-}
-
-async function getLivePageByHostPath(db, host, path) {
-  const [[row]] = await db.query(
-    `SELECT ${FULL_COLS} FROM pages
-      WHERE host = ? AND path <=> ? AND status = 'live'
-      LIMIT 1`,
-    [String(host || '').toLowerCase(), path == null ? null : path]
-  );
-  return row || null;
 }
 
 module.exports = {
@@ -346,14 +216,11 @@ module.exports = {
   createPage,
   updatePage,
   deletePage,
-  // Host cache / middleware support
-  isKnownHost,
-  getLivePageByHostPath,
-  invalidateHostCache,
-  // Normalizers (exported for the landing route + tests)
+  // Address helpers (the landing route, hostRouteService, tests)
   normalizeHost,
   normalizePath,
   trimSlashes,
   isReservedPath,
+  isValidPinPath,
   SLUG_RE,
 };

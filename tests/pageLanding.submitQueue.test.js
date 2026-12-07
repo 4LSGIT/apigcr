@@ -59,17 +59,15 @@ const PAGES = {
   ch7: { id: 1, slug: 'ch7', host: null, path: null, status: 'live', hook_slug: 'lp-ch7', thankyou_url: 'thanks', html: '<h1>CH7</h1>' },
   nohook: { id: 2, slug: 'nohook', host: null, path: null, status: 'live', hook_slug: null, thankyou_url: null, html: '<h1>N</h1>' },
 };
-const PINS = [
-  { id: 20, slug: 'pin-ch7', host: '4lsg.com', path: '/offer', status: 'live', hook_slug: 'lp-ch7', thankyou_url: null, html: '<h1>PIN</h1>' },
+PAGES['pin-ch7'] = { id: 20, slug: 'pin-ch7', host: null, path: null, status: 'live', hook_slug: 'lp-ch7', thankyou_url: null, html: '<h1>PIN</h1>' };
+// An address (host_routes) that serves that page at 4lsg.com/offer.
+const ROUTES = [
+  { id: 1, host: '4lsg.com', path: '/offer', kind: 'page', target: 'pin-ch7', mode: 'serve', src_tag: null, is_site: 0, active: 1 },
 ];
 
 const db = {
   query: jest.fn(async (sql, params) => {
-    if (/SELECT DISTINCT host FROM pages/i.test(sql)) return [[{ host: '4lsg.com' }]];
-    if (/FROM pages\s+WHERE host = \?/i.test(sql)) {
-      const row = PINS.find(r => r.host === params[0] && r.path === params[1]);
-      return [row ? [row] : []];
-    }
+    if (/FROM host_routes WHERE active = 1/i.test(sql)) return [ROUTES];
     if (/FROM pages WHERE slug = \?/i.test(sql)) {
       const row = PAGES[String(params[0])];
       return [row ? [row] : []];
@@ -83,7 +81,7 @@ let server, base, ipSeq = 0;
 beforeAll((done) => {
   process.env.LANDING_HOSTS = '4lsg.com';
   firmConfig._test({ resetCache: true });
-  pageService.invalidateHostCache();
+  require('../services/hostRouteService')._reset();
   const pageLanding = require('../routes/pageLanding');
   const app = express();
   app.use(express.json());
@@ -329,7 +327,7 @@ describe('landing-host paths queue the same way', () => {
     expect(hookService.executeHook).not.toHaveBeenCalled();
   });
 
-  test('host+path pin (4lsg.com/offer)', async () => {
+  test('an address (host_routes page row at 4lsg.com/offer)', async () => {
     const res = await post('/offer', 'name=P', { host: '4lsg.com' });
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('/offer?submitted=1');

@@ -136,16 +136,12 @@ const SLUG_RE  = /^[a-zA-Z0-9_-]{1,100}$/;
 // through untagged — attribution never fails a booking, never 400s. It touches
 // appt_source alone (and the view hook's `source`, which reads the row):
 // never the redirect, the branding or the thank-you — a tag is not a redirect.
-const SRC_TAG_RE = /^[a-z0-9][a-z0-9_-]{0,29}$/;
+// The tag's shape lives in lib/bookingSrc.js (shared with the default tag on
+// a pinned booking address, services/hostRouteService.js).
+const { normalizeSrcTag } = require('../lib/bookingSrc');
 // appts.appt_source is varchar(60) under the relaxed sql_mode (silent
 // truncation); SLUG_RE allows 100, so the BASE is cut to keep the whole tag.
 const APPT_SOURCE_MAX = 60;
-
-function normalizeSrcTag(v) {
-  if (typeof v !== 'string') return null;
-  const t = v.trim().toLowerCase();
-  return SRC_TAG_RE.test(t) ? t : null;
-}
 
 /** The appt_source for a booking on `view`: untagged → exactly the view's
  *  source_tag || null (today's value); tagged → "<base>:<tag>" within 60. */

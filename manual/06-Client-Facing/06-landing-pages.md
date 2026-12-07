@@ -33,20 +33,15 @@ so a new lead can create a contact, fire a text, or anything else a hook can do.
    one-character slug is refused). The page will live at `/p/<slug>`.
 3. **Status** — **Draft** while you're building it (a draft URL returns "not
    found" to the public), **Live** when it's ready to share.
-4. **Host** *(optional)* — one of the firm's registered public domains (e.g.
-   `4lsg.com`). Saving with any other host — including `app.4lsg.com` — is
-   refused. Leave blank to just use `/p/<slug>`.
-5. **Path** *(optional, custom-domain only)* — where on that domain the page
-   sits. Blank = the domain root; `/ch7` = `4lsg.com/ch7`. Lowercase letters,
-   numbers and hyphens, with `/` between parts (`/offers/ch7`); capitals are
-   stored lowercase. The first part must be at least two characters: `/x` and
-   `/x/offer` are refused, `/offers/x` is fine.
-6. **Thank-you** *(optional)* — where to send visitors after they submit the
+4. **Host** and **Path** — leave both blank. A page no longer carries its own
+   address; saving a value in either is refused. To put a page at an address
+   of its own on one of the firm's domains, see *Addresses* below.
+5. **Thank-you** *(optional)* — where to send visitors after they submit the
    form. Can be a full URL or another page slug.
-7. **Hook** — the YisraHook that receives form submissions (see below).
-8. **Page HTML** — the full HTML of the page (`<!DOCTYPE html> …`). Use
+6. **Hook** — the YisraHook that receives form submissions (see below).
+7. **Page HTML** — the full HTML of the page (`<!DOCTYPE html> …`). Use
    **Preview** to see it before saving.
-9. Click **Save**. Use **Copy URL** to grab the public link.
+8. Click **Save**. Use **Copy URL** to grab the public link.
 
 ## Wiring up the form (the Hook)
 
@@ -67,18 +62,53 @@ decide what happens with a new lead.
 > shape than a hook called directly over the web. Don't point a single hook at
 > both a landing page **and** direct webhook calls — give each its own.
 
-## Going live on a custom domain
+## Addresses: a page, booking form, form or short link at its own address
 
-A page's **Host** must be one of the firm's registered public (landing)
-domains; the page then answers at that domain's root (or the **Path** you set).
-Pages never serve on `app.4lsg.com`, the staff app — that's where everyone's
-login lives, so the system refuses that host outright. A new domain has to be
-pointed at us **and** registered as a landing domain by IT before a page can
-use it. Today a pinned page answers only on the **first** registered domain:
-the others forward visitors to the first one before pins are checked. The
-`/p/<slug>` URL always works.
+Every page already answers at `4lsg.com/p/<slug>` and at `4lsg.com/<slug>`. An
+**address** goes further: it binds a domain and a path of your choosing — on
+any of the firm's registered public domains — to one of four things:
 
----
+| It serves | What the visitor gets |
+|---|---|
+| a **page** | the landing page, with its form working at that address |
+| a **booking view** | the booking form (the same one as `/b/<view>`) |
+| a **form** | the YisraForm (the same one as `/f/<form key>`) |
+| a **short link** | the redirect (the same one as `/r/<slug>`) |
+
+So `www.4lsg.com/booknow` can open a booking view, and a second domain's home
+page (`/`) can be a landing page.
+
+Each address is either **served** in place (the visitor stays on that
+address) or a **redirect** to the same thing on the firm's main public domain.
+Use *served* for anything you embed in another website — an embedded booking
+form at a redirecting address stops resizing and stops reporting bookings to
+the page around it.
+
+A booking address can carry a default **source tag**: bookings made there are
+marked with it unless the visitor's link already carries its own `?src=`.
+
+Rules the system enforces when an address is saved:
+
+- The domain must be one of the firm's registered public domains. It is never
+  `app.4lsg.com`, the staff app — that's where everyone's login lives. A new
+  domain has to be pointed at us **and** registered by IT first.
+- The path is lowercase letters, numbers and hyphens, with `/` between parts
+  (`/offers/ch7`); capitals are stored lowercase. Its first part must be at
+  least two characters — `/m`, `/b` and the other one-letter addresses belong
+  to the system's own links — and it cannot be an address the system already
+  answers (`/book/...`, `/api/...`).
+- One address, one thing: the same domain and path cannot be saved twice.
+- The page, view, form or short link must exist. If it is later renamed or
+  deleted, the address stops working until it is pointed at something again.
+
+A page shown at an address on a domain other than the firm's main public
+domain is hidden from search engines unless the address is marked as that
+domain's own site — the same page indexed under several domains reads to a
+search engine as a doorway page.
+
+There is no screen for addresses yet: they are set up by IT through the
+Addresses API (`/api/host-routes`). A new or changed address can take up to a
+minute to reach every server.
 
 ## Hosting a YisraForm on a page
 
@@ -139,8 +169,4 @@ fields, the submission is stored but may not alert anyone — check the Logs.
 Only if there is no active catch-all hook either is the submission lost.
 Either way, fix or re-enable the page's hook.
 
-### Custom domains can take a moment to recognize a new page
-
-When you publish or change a page on a custom domain, it can take up to a minute
-for every server to pick up the change. The `4lsg.com/p/<slug>` URL is
 always immediate.

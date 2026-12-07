@@ -343,14 +343,21 @@
   'use strict';
 
   // ── Context from the URL ────────────────────────────────────
-  // /book/<slug> — slug is the last path segment.
-  var slug = location.pathname.split('/').filter(Boolean).pop() || '';
+  // /book/<slug> — slug is the last path segment. At a pinned address
+  // (acme.com/booknow, host_routes) the path is not the view, so the server
+  // names it in <meta name="yc-book-slug"> (lib/bookShell.js) and that wins.
+  function metaValue(name) {
+    var m = document.querySelector('meta[name="' + name + '"]');
+    return (m && m.getAttribute('content')) || '';
+  }
+  var slug = metaValue('yc-book-slug') || location.pathname.split('/').filter(Boolean).pop() || '';
   var qs = new URLSearchParams(location.search);
   var token = qs.get('c') || '';
   // ?src=<tag> — which website this embed sits on. Forwarded as body.src on the
   // booking POST and nothing else; the server validates it and composes
   // appt_source = "<view-tag>:<tag>" (invalid → ignored, the booking proceeds).
-  var srcTag = qs.get('src') || '';
+  // A pinned address may carry a default tag (yc-book-src); the URL's own wins.
+  var srcTag = qs.get('src') || metaValue('yc-book-src') || '';
 
   var REDIRECT_BEAT_MS = 1500;      // full page: how long the thank-you shows before redirect_url
   var FIRM_TZ = 'America/New_York'; // matches the server's FIRM_TZ; label says Eastern

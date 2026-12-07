@@ -37,7 +37,7 @@ const fs = require('fs');
 const path = require('path');
 
 const firmConfig = require('../lib/firmConfig');
-const pageService = require('../services/pageService');
+const hostRouteService = require('../services/hostRouteService');
 
 const FIRM = 'https://firm-site.example';
 
@@ -67,41 +67,62 @@ const PAGES = {
   },
 };
 
-// Host+path PINNED rows (pages.host set). Before 2026-10-21 this stub
-// returned no hosts at all, so the pinned branches were never exercised —
-// and the non-landing one served a pin on ANY host (P0 #2 of the 2026-10-21
-// arc review). The app-host pins below are the attack shape: pageService now
-// refuses them at write, and the middleware must not serve them even if a
-// row like this exists. Pins use non-root paths on the landing host so the
-// existing '/'-is-dead locks still hold.
-const PINS = [
-  { id: 20, slug: 'pin-landing', host: '4lsg.com', path: '/pinned-page', status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_LANDING</h1>' },
-  { id: 21, slug: 'pin-app-root', host: 'app.4lsg.com', path: null, status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_APP_ROOT</h1>' },
-  { id: 22, slug: 'pin-app-login', host: 'app.4lsg.com', path: '/login', status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_APP_LOGIN</h1>' },
-  { id: 23, slug: 'pin-unregistered', host: 'offers.example.com', path: null, status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_UNREGISTERED</h1>' },
-  // Reserved-path rows that reached the table past the write check
-  // (hosts-routes S1): a one-character FIRST segment never serves.
-  { id: 24, slug: 'pin-reserved-x', host: '4lsg.com', path: '/x', status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_RESERVED_X</h1>' },
-  { id: 25, slug: 'pin-reserved-deep', host: '4lsg.com', path: '/x/offer', status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_RESERVED_DEEP</h1>' },
-  { id: 26, slug: 'pin-two-char', host: '4lsg.com', path: '/xy/z', status: 'live',
-    hook_slug: null, thankyou_url: null, html: '<h1>PIN_TWO_CHAR</h1>' },
+// ADDRESSES (host_routes rows — services/hostRouteService.js). Before
+// hosts-routes S2 a page carried its own host + path (pages.host / pages.path);
+// the non-landing branch once served such a pin on ANY host (P0 #2 of the
+// 2026-10-21 arc review). The app-host rows below are that attack shape:
+// hostRouteService refuses them at write, and the middleware must not serve
+// them even if a row like this exists. `path` '' is the host root.
+const R = (id, host, path, kind, target, extra = {}) =>
+  ({ id, host, path, kind, target, mode: 'serve', src_tag: null, is_site: 0, active: 1, ...extra });
+const ROUTES = [
+  R(20, '4lsg.com', '/pinned-page', 'page', 'pin-landing'),
+  R(21, 'app.4lsg.com', '', 'page', 'pin-app-root'),
+  R(22, 'app.4lsg.com', '/login', 'page', 'pin-app-login'),
+  R(23, 'offers.example.com', '', 'page', 'pin-unregistered'),
+  // Reserved rows that reached the table past the write check (S1): a
+  // one-character FIRST segment never serves.
+  R(24, '4lsg.com', '/x', 'page', 'pin-reserved-x'),
+  R(25, '4lsg.com', '/x/offer', 'page', 'pin-reserved-deep'),
+  R(26, '4lsg.com', '/xy/z', 'page', 'pin-two-char'),
+  // One of each kind and mode.
+  R(30, '4lsg.com', '/booknow', 'booking', 'bk-consult', { src_tag: 'ads' }),
+  R(31, '4lsg.com', '/book-plain', 'booking', 'bk-consult'),
+  R(32, '4lsg.com', '/apply', 'form', 'intake_form'),
+  R(33, '4lsg.com', '/pay', 'redirect', 'payment'),
+  R(34, '4lsg.com', '/go/offer', 'page', 'pin-landing', { mode: 'redirect' }),
+  R(35, '4lsg.com', '/go/book', 'booking', 'bk-consult', { mode: 'redirect', src_tag: 'ads' }),
+  R(36, '4lsg.com', '/go/form', 'form', 'intake_form', { mode: 'redirect' }),
+  R(37, '4lsg.com', '/draft-addr', 'page', 'draftpage'),
+  R(38, '4lsg.com', '/gone-addr', 'page', 'no-such-page'),
+  R(39, '4lsg.com', '/shadowed', 'page', 'pin-landing'),          // an address beats the root slug "shadowed"
+  R(40, '4lsg.com', '/b/hijack', 'page', 'pin-landing'),          // allowlisted address: the allowlist wins
+  // Malformed rows that reached the table past the service: never served.
+  R(41, '4lsg.com', '/bad-kind', 'video', 'welcome'),
+  R(42, '4lsg.com', '/bad-form', 'form', '..'),
+  R(43, '4lsg.com', '/bad-link', 'redirect', '..'),
+  R(44, '4lsg.com', '/bad-mode', 'page', 'pin-landing', { mode: 'proxy' }),
+  R(45, '4lsg.com', '/bad-book', 'booking', 'a"><script>'),
+  // A secondary landing host with its own addresses (go.4lsg.com joins
+  // landing_hosts inside withGo).
+  R(50, 'go.4lsg.com', '', 'page', 'pin-go-site', { is_site: 1 }),
+  R(51, 'go.4lsg.com', '/offer', 'page', 'pin-landing'),
+  R(52, 'go.4lsg.com', '/booknow', 'booking', 'bk-consult'),
+  R(53, 'go.4lsg.com', '/go', 'page', 'pin-landing', { mode: 'redirect' }),
+  R(54, 'go.4lsg.com', '/apply', 'form', 'intake_form'),
 ];
+for (const [slug, marker] of [
+  ['pin-landing', 'PIN_LANDING'], ['pin-app-root', 'PIN_APP_ROOT'], ['pin-app-login', 'PIN_APP_LOGIN'],
+  ['pin-unregistered', 'PIN_UNREGISTERED'], ['pin-reserved-x', 'PIN_RESERVED_X'],
+  ['pin-reserved-deep', 'PIN_RESERVED_DEEP'], ['pin-two-char', 'PIN_TWO_CHAR'], ['pin-go-site', 'PIN_GO_SITE'], ['shadowed', 'ROOT_SLUG_SHADOWED'],
+]) {
+  PAGES[slug] = { id: 100 + Object.keys(PAGES).length, slug, host: null, path: null, status: 'live',
+    hook_slug: null, thankyou_url: null, html: `<h1>${marker}</h1>` };
+}
 
 const db = {
   query: jest.fn(async (sql, params) => {
-    if (/SELECT DISTINCT host FROM pages/i.test(sql)) {
-      return [[...new Set(PINS.filter(r => r.status === 'live').map(r => r.host))].map(host => ({ host }))];
-    }
-    if (/FROM pages\s+WHERE host = \?/i.test(sql)) {
-      const row = PINS.find(r => r.status === 'live' && r.host === params[0] && r.path === params[1]);
-      return [row ? [row] : []];
-    }
+    if (/FROM host_routes WHERE active = 1/i.test(sql)) return [ROUTES.filter(r => r.active)];
     if (/FROM pages WHERE slug = \?/i.test(sql)) {
       const row = PAGES[String(params[0])];
       return [row ? [row] : []];
@@ -119,7 +140,7 @@ beforeAll((done) => {
   process.env.LANDING_REDIRECT = '1';
   process.env.FIRM_URL = FIRM;
   firmConfig._test({ resetCache: true });
-  pageService.invalidateHostCache();
+  hostRouteService._reset();
 
   const app = express();
   app.use(express.json());
@@ -877,6 +898,200 @@ describe('pinned pages serve ONLY on landing hosts', () => {
     } finally {
       process.env.LANDING_HOSTS = '4lsg.com';
     }
+  });
+});
+
+// ── addresses (host_routes) — hosts-routes S2 ──────────────────────────────
+describe('addresses: one of each kind, served at the address', () => {
+  test('page: serves, and is indexable on the primary host', async () => {
+    const res = await landing('/pinned-page');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('PIN_LANDING');
+    expect(res.headers.get('x-robots-tag')).toBeNull();
+  });
+
+  test('booking: the widget shell with the view named in it, noindex, never the pathname slug', async () => {
+    const res = await landing('/booknow?c=TOKEN');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/^text\/html/);
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const html = await res.text();
+    expect(html).toContain('<meta name="yc-book-slug" content="bk-consult">');
+    expect(html).toContain('<meta name="yc-book-src" content="ads">');
+    expect(html).toContain("metaValue('yc-book-slug')");   // the real public/book.html, which reads it
+    // no default tag on the row → no src meta
+    const plain = await (await landing('/book-plain')).text();
+    expect(plain).toContain('<meta name="yc-book-slug" content="bk-consult">');
+    expect(plain).not.toContain('<meta name="yc-book-src"');
+  });
+
+  test('form: the real /f/:key hand-off, on this host, query forwarded, noindex', async () => {
+    const res = await landing('/apply?case_id=AB12CD34&src=fb');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/forms/render.html?form_key=intake_form&ext=1&case_id=AB12CD34&src=fb');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+  });
+
+  test('redirect: the real /r/:slug route answers', async () => {
+    const res = await landing('/pay?x=1');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('https://target.example/x');
+  });
+
+  test('HEAD is served like GET; other methods are a 405 naming what is allowed', async () => {
+    expect((await landing('/pinned-page', { method: 'HEAD' })).status).toBe(200);
+    expect((await landing('/booknow', { method: 'HEAD' })).status).toBe(200);
+    for (const [p, allow] of [['/booknow', 'GET, HEAD'], ['/apply', 'GET, HEAD'], ['/pay', 'GET, HEAD'], ['/go/offer', 'GET, HEAD']]) {
+      const res = await landing(p, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' });
+      expect([p, res.status, res.headers.get('allow')]).toEqual([p, 405, allow]);
+    }
+    const del = await landing('/pinned-page', { method: 'DELETE' });
+    expect([del.status, del.headers.get('allow')]).toEqual([405, 'GET, HEAD, POST']);
+  });
+
+  test('the address is matched whatever its case or slashes', async () => {
+    for (const p of ['/Pinned-Page', '/pinned-page/', '/PINNED-PAGE//']) {
+      expect(await (await landing(p)).text()).toContain('PIN_LANDING');
+    }
+  });
+
+  test('an address beats a root slug of the same name', async () => {
+    expect(await (await landing('/shadowed')).text()).toContain('PIN_LANDING');
+    expect(await (await landing('/p/shadowed')).text()).toContain('ROOT_SLUG_SHADOWED');
+  });
+
+  test('the allowlist beats an address: a row at /b/hijack never serves', async () => {
+    const res = await landing('/b/hijack');
+    expect((await res.json()).probe).toBe('BOOKSHELL');
+  });
+
+  test('HEAD on a form or short-link address reaches the same route as GET', async () => {
+    const f = await landing('/apply', { method: 'HEAD' });
+    expect([f.status, f.headers.get('location')]).toEqual([302, '/forms/render.html?form_key=intake_form&ext=1']);
+    const r = await landing('/pay', { method: 'HEAD' });
+    expect([r.status, r.headers.get('location')]).toEqual([302, 'https://target.example/x']);
+  });
+
+  test('a malformed row (unknown kind or mode, a target outside its shape) behaves as if absent', async () => {
+    for (const p of ['/bad-kind', '/bad-form', '/bad-link', '/bad-mode', '/bad-book']) {
+      const res = await landing(p);
+      expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, FIRM]);
+    }
+  });
+
+  test('a page address whose page is a draft or gone behaves as if the row were absent', async () => {
+    for (const p of ['/draft-addr', '/gone-addr']) {
+      const res = await landing(p);
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe(FIRM);
+    }
+  });
+});
+
+describe('addresses: mode redirect sends to the canonical path on the primary host', () => {
+  test('page, booking (default src added), form — query intact, never cached', async () => {
+    const cases = [
+      ['/go/offer?utm=1', 'https://4lsg.com/p/pin-landing?utm=1'],
+      ['/go/offer', 'https://4lsg.com/p/pin-landing'],
+      ['/go/book', 'https://4lsg.com/b/bk-consult?src=ads'],
+      ['/go/book?c=TOKEN', 'https://4lsg.com/b/bk-consult?c=TOKEN&src=ads'],
+      ['/go/book?src=mailer', 'https://4lsg.com/b/bk-consult?src=mailer'],     // the visitor's own tag wins
+      ['/go/book?src=', 'https://4lsg.com/b/bk-consult?src='],                // present, even empty: left alone
+      ['/go/book?', 'https://4lsg.com/b/bk-consult?src=ads'],                 // a bare "?" is no query
+      ['/go/form?case_id=AB', 'https://4lsg.com/f/intake_form?case_id=AB'],
+    ];
+    for (const [p, loc] of cases) {
+      const res = await landing(p);
+      expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, loc]);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+    }
+  });
+});
+
+describe('addresses on a secondary landing host are served BEFORE the canonical redirect', () => {
+  const withGo = async (fn) => {
+    process.env.LANDING_HOSTS = '4lsg.com,go.4lsg.com';
+    try { await fn(); } finally { process.env.LANDING_HOSTS = '4lsg.com'; }
+  };
+  const go = (p, opts) => onHost('go.4lsg.com', p, opts);
+
+  test('its root and its paths serve in place; POST submits in place', async () => {
+    await withGo(async () => {
+      const root = await go('/');
+      expect(root.status).toBe(200);
+      expect(await root.text()).toContain('PIN_GO_SITE');
+      expect(await (await go('/offer')).text()).toContain('PIN_LANDING');
+      const post = await go('/offer', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=x' });
+      expect([post.status, post.headers.get('location')]).toEqual([303, '/offer?submitted=1']);
+      expect(await (await go('/booknow')).text()).toContain('<meta name="yc-book-slug" content="bk-consult">');
+      const form = await go('/apply');
+      expect([form.status, form.headers.get('location')]).toEqual([302, '/forms/render.html?form_key=intake_form&ext=1']);
+    });
+  });
+
+  test('robots: a page there is noindex unless the row is marked as the host\'s own site', async () => {
+    await withGo(async () => {
+      expect((await go('/')).headers.get('x-robots-tag')).toBeNull();                       // is_site
+      expect((await go('/offer')).headers.get('x-robots-tag')).toBe('noindex, nofollow');   // a look-alike
+      expect((await landing('/pinned-page')).headers.get('x-robots-tag')).toBeNull();       // the primary host
+    });
+  });
+
+  test('mode redirect there goes to the PRIMARY host', async () => {
+    await withGo(async () => {
+      const res = await go('/go?x=1');
+      expect([res.status, res.headers.get('location')]).toEqual([302, 'https://4lsg.com/p/pin-landing?x=1']);
+    });
+  });
+
+  test('everything without an address still canonicalizes; the allowlist is not an address', async () => {
+    await withGo(async () => {
+      for (const p of ['/nothing-here', '/mypage', '/b/consult?c=1']) {
+        const res = await go(p);
+        expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, 'https://4lsg.com' + p]);
+      }
+    });
+  });
+
+  test('one host\'s addresses never answer on another host', async () => {
+    await withGo(async () => {
+      // /offer is go.4lsg.com's; on 4lsg.com it is nothing
+      const res = await landing('/offer');
+      expect([res.status, res.headers.get('location')]).toEqual([302, FIRM]);
+      // /pinned-page is 4lsg.com's; on go it canonicalizes like any unknown path
+      const other = await go('/pinned-page');
+      expect(other.headers.get('location')).toBe('https://4lsg.com/pinned-page');
+    });
+  });
+
+  test('once the host leaves landing_hosts its rows are inert (no serve, no shell replacement)', async () => {
+    const res = await go('/');          // LANDING_HOSTS is back to 4lsg.com only
+    expect(await res.text()).toBe('SHELL');
+    expect(await (await go('/offer')).text()).not.toContain('PIN_LANDING');
+  });
+});
+
+describe('addresses: the lookup costs no query while its cache is fresh', () => {
+  test('many address and non-address requests → at most one host_routes read', async () => {
+    hostRouteService._reset();
+    db.query.mockClear();
+    for (const p of ['/pinned-page', '/nope', '/booknow', '/also-nope', '/go/offer']) await landing(p);
+    const reads = db.query.mock.calls.filter(([sql]) => /FROM host_routes/i.test(sql));
+    expect(reads).toHaveLength(1);
+  });
+
+  test('an allowlisted or reserved path never consults the table', async () => {
+    hostRouteService._reset();
+    db.query.mockClear();
+    for (const p of ['/b/consult', '/m', '/x', '/x/offer', '/theme.css']) await landing(p);
+    expect(db.query.mock.calls.filter(([sql]) => /FROM host_routes/i.test(sql))).toHaveLength(0);
+  });
+
+  test('the app host never consults the table', async () => {
+    hostRouteService._reset();
+    db.query.mockClear();
+    await appHost('/'); await appHost('/login'); await appHost('/pinned-page');
+    expect(db.query.mock.calls.filter(([sql]) => /FROM host_routes/i.test(sql))).toHaveLength(0);
   });
 });
 

@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-07T12:07:57.421Z_  
-_890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL: 3_
+_Generated 2026-12-07T16:03:09.256Z_  
+_894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -447,6 +447,10 @@ _890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL:
 | DELETE | `/api/hooks/targets/:id` | `staffAuth` | — |
 | PUT | `/api/hooks/targets/:id` | `staffAuth` | — |
 | POST | `/api/hooks/test-transform` | `staffAuth` | — |
+| GET | `/api/host-routes` | `jwtOrApiKey` | — |
+| POST | `/api/host-routes` | `jwtOrApiKey` | — |
+| DELETE | `/api/host-routes/:id` | `jwtOrApiKey` | — |
+| PATCH | `/api/host-routes/:id` | `jwtOrApiKey` | — |
 | POST | `/api/impersonation/exit` | `markViewAsControl`, `jwtOrApiKey`, `requireViewAsSession` | — |
 | POST | `/api/impersonation/mode` | `markViewAsControl`, `jwtOrApiKey`, `requireViewAsSession` | — |
 | GET | `/api/impersonation/users` | `staffAuth` | — |
@@ -1170,4 +1174,4 @@ _890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL:
 
 ---
 
-_890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL: 3_
+_894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL: 3_

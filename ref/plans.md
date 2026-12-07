@@ -371,7 +371,8 @@ amendments, which bind every slice that touches hosts:
    mints a token the portal keeps in localStorage, which staff-authored page
    JS on the same origin could read. Constraint: a token-minting role never
    serves authored content — portal on the app host or a third origin.
-2. **Pages bind to registered public hosts.** `pages.host` must be a
+2. **Pages bind to registered public hosts.** An address (`host_routes.host`;
+   `pages.host` until hosts-routes S2) must be a
    registered public (landing / `tenant_hosts` pages-role) host, never the app
    host. The v2 fix (POST /api/pages host check + `pageHostMiddleware`'s
    non-landing branch) is the 2026-10-21 review's P0 #2, its own slice.
@@ -448,14 +449,23 @@ slug lives under `/r/`, a booking view under `/b/`, so their slugs are not
 judged. `host_routes.path` takes the same two rules.
 
 **One table for pins (`host_routes`)** instead of `host`/`path` columns per
-feature: `host` (a registered public host), `path`, `kind`
-(page | booking | form | redirect), `target`, `mode` (serve | redirect),
-optional default `src` tag, status. One lookup in `pageHostMiddleware`, before
-any canonicalization, so `acmeotherdomain.com/booknow` can serve booking view
-`book1` (or redirect to the primary host's `/b/book1`). `pages.host` /
-`pages.path` migrate into it (all NULL live, 2026-11-29) and this replaces
-amendment 5's `pages.site_id`. Pages served on additional hosts default to
-`noindex` unless marked as that host's real site (doorway-page risk).
+feature. Built (hosts-routes S2; contract in AI_CONTEXT §0 "Addresses"):
+`host` (a registered public host, any of them), `path` (`''` = root), `kind`
+(page | booking | form | redirect), `target` (the natural key), `mode`
+(serve | redirect), `src_tag` (booking default), `is_site`, `active`. One
+lookup in `pageHostMiddleware`, before the canonical-host redirect and only
+for a path the allowlist does not answer, so `acmeotherdomain.com/booknow`
+serves booking view `book1` (or redirects to the primary host's `/b/book1`).
+`pages.host` / `pages.path` are retired in its favour (always NULL; the column
+drop is its own slice, with the CLAUDE.md drop sweep) and this replaces
+amendment 5's `pages.site_id`. A page on an additional host is `noindex`
+unless its row is marked as that host's real site (doorway-page risk).
+Still to build: the Addresses screen (the API is the only writer today), and
+S3's hosts table — until then a host is "registered" by being in
+`landing_hosts`, and an allowlisted path on a secondary host (`/b/…`,
+`/api/book/…` GETs) still canonicalizes to the first host, so a booking form
+served at a secondary host's address makes its API reads through a
+cross-origin redirect (CORS is `*`; S3 decides whether those serve in place).
 
 **The portal stays on the app host** (Fred, 2026-11-29: "app host for now"):
 `<slug>.yisracase.com/portal`, or `app.acme.com/portal` when the tenant has a
@@ -2002,7 +2012,7 @@ Active surfaces with known next steps.
   `CONTACT_CSV_COLUMNS` (`public/scripts.js`). Until then a report exports any
   shape. Fred, 2026-10-27: simple → ship, complex → defer and rely on Reports.
 
-- **Pinned pages on a second public domain (2026-10-21).** `pages.host` is bound to `landing_hosts` (pageService.assertHostAllowed), but the landing branch of `pageHostMiddleware` canonicalizes every GET on a non-first landing host to `landing_hosts[0]` BEFORE the pin lookup, so a page pinned to e.g. `www.4lsg.com` is accepted at write and never served by GET. No live row is affected (all 8 `pages` rows had `host` NULL on 2026-10-21). RULED (Fred, 2026-10-22): refuse non-canonical hosts at write — done in `pageService.assertHostAllowed` (only `landing_hosts[0]` is accepted). Superseded by the `host_routes` plan (YC 3.0 — "Front door, hosts and routes", 2026-11-29): pins are looked up before canonicalizing, for every kind, not only pages.
+- **Pinned pages on a second public domain (2026-10-21).** `pages.host` is bound to `landing_hosts` (pageService.assertHostAllowed), but the landing branch of `pageHostMiddleware` canonicalizes every GET on a non-first landing host to `landing_hosts[0]` BEFORE the pin lookup, so a page pinned to e.g. `www.4lsg.com` is accepted at write and never served by GET. No live row is affected (all 8 `pages` rows had `host` NULL on 2026-10-21). RULED (Fred, 2026-10-22): refuse non-canonical hosts at write — done in `pageService.assertHostAllowed` (only `landing_hosts[0]` is accepted). Resolved by `host_routes` (hosts-routes S2, 2026-12-07): `pages.host` is retired; an address is a `host_routes` row on ANY registered landing host, looked up before canonicalizing, for every kind, not only pages.
 - **YisraMail direction (review 2026-10-21; Fred: yes, future plan, nothing
   started).** Full design (consent + unsubscribe for both channels, transport,
   campaigns v2, builder): `ref/YISRAMAIL_DESIGN.md` — draft under review

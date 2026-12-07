@@ -287,7 +287,8 @@ describe('public/book.html — src from the page\'s own query string reaches the
 
   test('the page reads ?src= beside ?c=', () => {
     expect(SRC).toContain("var qs = new URLSearchParams(location.search);");
-    expect(SRC).toContain("var srcTag = qs.get('src') || '';");
+    // the URL's own tag first; a pinned address's default (lib/bookShell.js) after it
+    expect(SRC).toContain("var srcTag = qs.get('src') || metaValue('yc-book-src') || '';");
   });
 
   // Run submit() in a stand-in page: token mode (no identity fields), a slot

@@ -19,8 +19,9 @@
  *   req.db-attaching middleware. Two jobs (origin separation — see the
  *   block comment above pageHostMiddleware):
  *     1. LANDING HOSTS (landing_hosts setting): serve ONLY the public
- *        allowlist + pages (prefix, root-slug, or host+path pinned);
- *        dead-end all else,
+ *        allowlist + pages (prefix or root-slug) + the firm's own addresses
+ *        (host_routes — services/hostRouteService.js: a host + path bound to
+ *        a page, booking view, form or short link); dead-end all else,
  *     2. non-landing hosts: never serve a page; 302 the migrated public GET
  *        surface to the canonical landing host when landing_redirect = '1'.
  *
@@ -54,6 +55,8 @@ const express = require('express');
 const router = express.Router();
 const pageService = require('../services/pageService');
 const hookService = require('../services/hookService');
+const hostRouteService = require('../services/hostRouteService');
+const bookShell = require('../lib/bookShell');
 const taskQueue = require('../lib/taskQueue');
 
 // ─────────────────────────────────────────────────────────────
@@ -119,7 +122,7 @@ function servePage(res, page) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Submit (shared by /p/:slug POST and the vanity-host middleware)
+// Submit (shared by /p/:slug POST and the host middleware)
 // ─────────────────────────────────────────────────────────────
 
 /**
@@ -127,8 +130,8 @@ function servePage(res, page) {
  *   absolute http(s) URL → as-is
  *   non-empty other      → treated as a page slug → /p/<slug>
  *   empty/null           → back to the URL the POST arrived on + ?submitted=1
- * Relative Locations resolve against the current host, so vanity-domain
- * submits stay on the vanity domain.
+ * Relative Locations resolve against the current host, so a submit at an
+ * address on another public host stays on that host.
  */
 function thankyouLocation(page, req) {
   const t = (page.thankyou_url || '').trim();
@@ -317,8 +320,11 @@ router.post('/p/:slug', async (req, res) => {
 //                                  collision; slug shape = SLUG_RE, two
 //                                  characters or more (one-character first
 //                                  segments are reserved for the platform).
-//   host+path pinned pages       — the pre-existing vanity mechanism, still
-//                                  honored (an explicit pin beats a slug).
+//   addresses (host_routes)      — a host + path the firm bound to a page,
+//                                  booking view, form or short link. Looked up
+//                                  BEFORE the canonical-host redirect, on any
+//                                  landing host; the allowlist still wins, and
+//                                  an address beats a root slug.
 //   /f/:form_key (GET)           — external form entry (routes/f.js)
 //   /forms/render.html (GET)     — the external renderer (static)
 //   /forms/hooks/<name>.js (GET) — renderer hook files (static)
@@ -697,6 +703,95 @@ function isMigratedPath(req) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Addresses (host_routes) — serve one row
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Answer a request that matched an active host_routes row. Returns true when
+ * the request was answered (or handed on with next()), false when the row's
+ * target is not servable — a page that is missing or still a draft — so the
+ * (or the row itself is malformed, having reached the table past the service)
+ * — so the caller carries on as if the row were absent.
+ *
+ *   mode redirect → 302 to the target's canonical path on the primary public
+ *                   host (/p/, /b/, /f/, /r/ + target), query intact. A
+ *                   booking address adds its default ?src= when the visitor
+ *                   brought none. Never give an EMBED a redirect-mode address:
+ *                   the iframe would leave the origin its host page checks
+ *                   messages against.
+ *   mode serve    → page: the page itself (POST submits it, the /p/:slug
+ *                   contract; the thank-you stays on this address).
+ *                   booking: the widget shell with the view named in it
+ *                   (lib/bookShell.js) — its /api/book/* calls are relative.
+ *                   On the primary host they are on the allowlist; on a
+ *                   secondary host the GETs are still 302'd to the primary
+ *                   (step 1 below) and are read cross-origin under the global
+ *                   CORS `*`, the POST is answered in place (ref/plans.md).
+ *                   form, redirect: the platform's own /f/:key and /r/:slug
+ *                   routes, by rewriting req.url — one implementation of the
+ *                   renderer hand-off and of the click count.
+ *
+ * Robots: booking and form addresses are noindex like their canonical paths.
+ * A page on a host other than the primary public host is noindex unless the
+ * row is marked is_site (look-alike pages across domains).
+ */
+async function servePin(req, res, next, db, pin, lHosts, host) {
+  if (!hostRouteService.isServable(pin)) return false;
+  const isRead = req.method === 'GET' || req.method === 'HEAD';
+  const q = req.originalUrl.indexOf('?');
+  const search = q >= 0 ? req.originalUrl.slice(q) : '';
+  const canonical = hostRouteService.canonicalPath(pin);
+  const notAllowed = (allow) => {
+    res.status(405).set('Allow', allow).type('text').send('Method Not Allowed');
+    return true;
+  };
+
+  if (pin.mode === 'redirect') {
+    if (!isRead) return notAllowed('GET, HEAD');
+    let qs = search;
+    if (pin.kind === 'booking' && pin.src_tag && req.query.src === undefined) {
+      qs = (qs.length > 1 ? qs + '&' : '?') + 'src=' + encodeURIComponent(pin.src_tag);
+    }
+    res.set('Cache-Control', 'no-store');
+    res.redirect(302, 'https://' + lHosts[0] + canonical + qs);
+    return true;
+  }
+
+  if (pin.kind === 'page') {
+    if (!isRead && req.method !== 'POST') return notAllowed('GET, HEAD, POST');
+    const page = await pageService.getPageBySlug(db, pin.target);
+    if (!page || page.status !== 'live') return false;
+    if (host !== lHosts[0] && !pin.is_site) res.set('X-Robots-Tag', 'noindex, nofollow');
+    if (req.method === 'POST') {
+      if (!req.db) req.db = db;
+      await handleSubmit(req, res, page);
+      return true;
+    }
+    servePage(res, page);
+    return true;
+  }
+
+  if (!isRead) return notAllowed('GET, HEAD');
+
+  if (pin.kind === 'booking') {
+    res.status(200)
+      .set('Content-Type', 'text/html; charset=utf-8')
+      .set('Cache-Control', 'no-cache')
+      .set('X-Robots-Tag', 'noindex, nofollow')
+      .send(bookShell.renderPinned(pin.target, pin.src_tag));
+    return true;
+  }
+
+  // form | redirect — the platform's own route answers. (Express parsed
+  // req.query from the original URL already; the query is kept on req.url for
+  // anything downstream that reads the URL itself.)
+  if (pin.kind === 'form') res.set('X-Robots-Tag', 'noindex, nofollow');
+  req.url = canonical + search;
+  next();
+  return true;
+}
+
+// ─────────────────────────────────────────────────────────────
 // Host-routing middleware (factory — closes over the db pool because it
 // runs BEFORE the req.db-attaching middleware in server.js)
 // ─────────────────────────────────────────────────────────────
@@ -712,12 +807,12 @@ function pageHostMiddleware(db) {
 
       if (!isLanding) {
         // ── Non-landing host (app.4lsg.com and any unregistered host) ─────
-        // Authored page HTML NEVER serves here, pinned or not. This branch
-        // used to serve any live host+path pin first, on any host that had
-        // one — so any staff login could pin a page to the app host's '/'
-        // and replace the shell on the origin holding every staff JWT. Pins
-        // now bind to landing_hosts at write (pageService.assertHostAllowed)
-        // and serve only in the landing branch below; a pin on a host that is
+        // Authored page HTML NEVER serves here, at an address or not. This
+        // branch used to serve any live host+path pin first, on any host that
+        // had one — so any staff login could pin a page to the app host's '/'
+        // and replace the shell on the origin holding every staff JWT.
+        // Addresses bind to landing_hosts at write (hostRouteService) and are
+        // looked up only in the landing branch below; a row on a host that is
         // not (or no longer) a landing host is inert. Test-locked in
         // tests/pageLanding.originsep.test.js.
         //
@@ -739,7 +834,30 @@ function pageHostMiddleware(db) {
       }
 
       // ── Landing host ──────────────────────────────────────────────────
-      // 0. Canonicalize. Secondary landing hosts (www today; a reclaimed
+      const allowed = landingAllowed(req);
+
+      // 0. Addresses (host_routes): a host + path the firm bound to a page,
+      //    a booking view, a form or a short link. BEFORE the canonical-host
+      //    redirect, so a secondary landing host can serve its own addresses
+      //    (acmeotherdomain.com/booknow). AFTER the allowlist decision: the
+      //    allowlist is the platform's and always wins. A path whose first
+      //    segment is one character is reserved (pageService.isReservedPath):
+      //    refused at write, and never looked up here.
+      //
+      //    `host` is effectiveHost(), which a client can set (x-original-host),
+      //    so the lookup is held to landing hosts: a row on any other host —
+      //    an old one, or one whose host left landing_hosts — never serves.
+      //    The lookup is a Map read while its cache is fresh (60 s).
+      if (!allowed && lHosts.includes(host)) {
+        const pinPath = pageService.normalizePath(req.path);   // null = the root
+        if (!pageService.isReservedPath(pinPath)) {
+          // (the lookup matches host and path case-insensitively)
+          const pin = await hostRouteService.lookup(db, host, pinPath === null ? '' : pinPath);
+          if (pin && await servePin(req, res, next, db, pin, lHosts, host)) return;
+        }
+      }
+
+      // 1. Canonicalize. Secondary landing hosts (www today; a reclaimed
       //    `go` later) exist so the browser gets a real certificate on the
       //    name people actually type — NOT so links fragment across two
       //    origins. GET/HEAD move to the canonical host (landing_hosts[0]),
@@ -760,40 +878,14 @@ function pageHostMiddleware(db) {
         return res.redirect(302, 'https://' + lHosts[0] + req.originalUrl);
       }
 
-      // 1. Allowlist → normal routing (f.js, pageLanding router, api.ext,
+      // 2. Allowlist → normal routing (f.js, pageLanding router, api.ext,
       //    express.static). Credentialed paths get the noindex header here so
       //    it covers the static renderer too.
-      if (landingAllowed(req)) {
+      if (allowed) {
         if (isCredentialedPath(req.path)) {
           res.set('X-Robots-Tag', 'noindex, nofollow');
         }
         return next();
-      }
-
-      // 2. Explicitly pinned host+path pages (the vanity mechanism) still
-      //    win on a landing host — an explicit pin beats an implicit slug.
-      //    isKnownHost is the zero-DB-cost gate: no pinned rows for this
-      //    host → no query spent on bot noise. `host` is effectiveHost(),
-      //    which a client can set (x-original-host), so the lookup is also
-      //    held to landing hosts: a pin on any other host — an old row, or
-      //    one whose host left landing_hosts — never serves, here or above.
-      //    A path whose first segment is one character is reserved for the
-      //    platform (pageService.isReservedPath): refused at write, and never
-      //    looked up here, so a row that reached the table another way is inert.
-      const pinPath = pageService.normalizePath(req.path);
-      if (
-        !pageService.isReservedPath(pinPath) &&
-        lHosts.includes(host) && await pageService.isKnownHost(db, host)
-      ) {
-        const pinned = await pageService.getLivePageByHostPath(db, host, pinPath);
-        if (pinned) {
-          if (req.method === 'GET' || req.method === 'HEAD') return servePage(res, pinned);
-          if (req.method === 'POST') {
-            if (!req.db) req.db = db;
-            return await handleSubmit(req, res, pinned);
-          }
-          return res.status(405).set('Allow', 'GET, HEAD, POST').type('text').send('Method Not Allowed');
-        }
       }
 
       // 3. Root-path page slugs — the pretty URL (4lsg.com/mypage serves the
