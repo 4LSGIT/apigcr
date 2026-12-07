@@ -233,6 +233,7 @@ manual/05-Subsystems/14-firm-launcher.md
 manual/05-Subsystems/15-firm-and-system-settings.md
 manual/05-Subsystems/16-contact-roles.md
 manual/05-Subsystems/17-ask-yisracase.md
+manual/05-Subsystems/18-brands.md
 manual/05-Subsystems/README.md
 manual/06-Client-Facing/01-overview.md
 manual/06-Client-Facing/02-client-portal.md
@@ -315,6 +316,7 @@ public/calendar.html
 public/campaign.html
 public/case.html
 public/caseConfigManager.html
+public/caseconfig/brands.html
 public/caseconfig/calendarTypes.html
 public/caseconfig/contactRoles.html
 public/caseconfig/fields.html
@@ -1006,6 +1008,9 @@ scripts/mobile-survey/fixtures/api/api-keys.json
 scripts/mobile-survey/fixtures/api/app-settings.json
 scripts/mobile-survey/fixtures/api/app-settings/firm_name/history.json
 scripts/mobile-survey/fixtures/api/appts.json
+scripts/mobile-survey/fixtures/api/booking-views.json
+scripts/mobile-survey/fixtures/api/booking-views/providers.json
+scripts/mobile-survey/fixtures/api/brands.json
 scripts/mobile-survey/fixtures/api/calendar-feed.json
 scripts/mobile-survey/fixtures/api/calendar-range.json
 scripts/mobile-survey/fixtures/api/cases.json
@@ -1369,6 +1374,7 @@ tests/auditShape.mysql.test.js
 tests/auditShape.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
+tests/bookingBrandPicker.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js
 tests/bookingSrcTag.hook.test.js
@@ -1513,6 +1519,7 @@ tests/commsTranscribe.mysql.test.js
 tests/commsTranscribeAudio.test.js
 tests/commsTranscribeVendor.test.js
 tests/complianceFooter.test.js
+tests/configBrandsTab.test.js
 tests/configListsTab.test.js
 tests/configReadOnly.test.js
 tests/configShellAccess.test.js

@@ -153,6 +153,13 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   does; `…/:key/history` per key (`app-settings/firm_name/history.json`);
   PUT and restore echo. `credentials.json` feeds the System tab's credential
   pickers (and the API Tester's).
+- `GET /api/brands`, `/api/booking-views`, `/api/booking-views/providers` (brands arc BR1c): `fixtures/api/brands.json`
+  — a brand with an overlong name, slug, email and links and a sender that is no longer offered, a plain one, a retired
+  one — and three booking views, one on each kind of brand. They feed Config → Brands (`panel:caseConfigDiv:brands`,
+  its editor open on the long brand as the holder, `…:brands-editor` and `…:brands-editor:bottom`, and read-only as the
+  staff persona, `…:readonly:brands-editor`) and the Booking Manager's view editor (`panel:bookingDiv:editor`, open on
+  the branded view with its picker in view). An editor that does not open, a Save shown read-only, or a picker that
+  does not hold the view's brand is a failure.
 - `POST /__mock/persona { persona }` — who the mock answers as: `su` (the
   default, the fixture user) or `staff`, a staff-only user: `GET
   /api/ui-config` says neither gate, the settings API serves no system /

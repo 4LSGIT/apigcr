@@ -275,6 +275,11 @@
       <input type="url" id="f-logo-link" placeholder="https://..." maxlength="500">
       <div class="hint">Where the logo links to (opens a new tab). Empty = logo isn't a link.</div>
     </div>
+    <div class="field">
+      <label for="f-brand">Brand</label>
+      <select id="f-brand"></select>
+      <div class="hint" id="f-brand-hint">Whose booking page this is. Brands are set up in YisraCase Config → Brands.</div>
+    </div>
     <div class="field inline">
       <input type="checkbox" id="f-active" checked>
       <label for="f-active">Active (public page is live)</label>
@@ -462,7 +467,8 @@
 let api = null;
 
 // ── State ───────────────────────────────────────────────────
-const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '' };
+const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '',
+  brands: [], brandsFailed: false };
 
 // New-view defaults (existing views always show their own stored values).
 // Lifted from the test-consult view: confirmation SMS on with a templated
@@ -679,6 +685,54 @@ async function loadCalendarTypes() {
   }
 }
 
+// Brands (ref/BRANDS_DESIGN.md) — a view's brand_id: null = the firm. A failed
+// load is remembered: the picker then offers the firm only, says so, and Save
+// leaves brand_id OUT of the body, so the view keeps the brand it has.
+async function loadBrands() {
+  try {
+    const data = await api('/api/brands', 'GET');
+    if (!Array.isArray(data.brands)) throw new Error('no brands in the answer');
+    state.brands = data.brands;
+    state.brandsFailed = false;
+  } catch {
+    state.brands = [];
+    state.brandsFailed = true;
+  }
+}
+const FIRM_BRAND_LABEL = 'The firm (no brand)';
+const BRANDS_FAILED_MSG = 'The brands could not be loaded — this view keeps the brand it has. Reload the page to change it.';
+const BRAND_HINT = 'Whose booking page this is. Brands are set up in YisraCase Config → Brands.';
+
+/** The picker: the firm, then the active brands. A retired brand (or one the
+ *  list does not hold) is offered only when the view already carries it —
+ *  opening the editor must never silently re-point a view. */
+function renderBrandSelect(brandId) {
+  const el = E('f-brand');
+  const cur = brandId == null ? '' : String(brandId);
+  const opts = [`<option value="">${FIRM_BRAND_LABEL}</option>`];
+  if (!state.brandsFailed) {
+    for (const b of state.brands) {
+      if (b.active) opts.push(`<option value="${b.id}">${esc(b.name)}</option>`);
+      else if (String(b.id) === cur) opts.push(`<option value="${b.id}">${esc(b.name)} (retired)</option>`);
+    }
+    if (cur && !state.brands.some(b => String(b.id) === cur)) {
+      opts.push(`<option value="${esc(cur)}">Brand #${esc(cur)} (not found)</option>`);
+    }
+  }
+  el.innerHTML = opts.join('');
+  el.value = state.brandsFailed ? '' : cur;
+  el.disabled = state.brandsFailed;
+  E('f-brand-hint').textContent = state.brandsFailed ? BRANDS_FAILED_MSG : BRAND_HINT;
+}
+
+/** The list's brand note for a view; '' for the firm. */
+function brandNote(v) {
+  if (v.brand_id == null) return '';
+  const b = state.brands.find(x => x.id === v.brand_id);
+  const text = b ? b.name + (b.active ? '' : ' (retired)') : `brand #${v.brand_id}`;
+  return ` <span class="muted" data-brand="${esc(v.brand_id)}">· ${esc(text)}</span>`;
+}
+
 /** Populate the type picker; degrade to a free-text key input if the registry
  *  did not load, so a registry outage cannot make every view unsaveable. */
 function renderTypeKeySelect(selected) {
@@ -797,7 +851,7 @@ function listRow(v) {
   return `
     <tr data-id="${v.id}">
       <td class="slug-cell">${esc(v.slug)}${winBadge}</td>
-      <td>${esc(v.title)}</td>
+      <td>${esc(v.title)}${brandNote(v)}</td>
       <td>${esc(v.appt_type)}${v.type_key ? ` <span class="muted">(${esc(v.type_key)})</span>` : ''} <span class="muted">· ${v.appt_length}m</span></td>
       <td title="${esc(providerNames(v))}">${esc(mode)} <span class="muted">(${(v.provider_ids || []).length})</span></td>
       <td>${statusBadge(v)}</td>
@@ -931,6 +985,7 @@ function openEditor(id) {
   E('f-logo').value      = v ? (v.logo_url || '')      : (fd.firm_logo_url || '');
   E('f-logo-link').value = v ? (v.logo_link_url || '') : (fd.firm_site_url || '');
   E('f-active').checked = v ? !!v.active : true;
+  renderBrandSelect(v ? v.brand_id : null);
 
   state.prevTypeKey = v ? (v.type_key || '') : '';
   renderTypeKeySelect(state.prevTypeKey);
@@ -982,7 +1037,12 @@ function hideErr() {
 function collectPayload() {
   const providerIds = [...E('f-providers').querySelectorAll('input:checked')]
     .map(cb => Number(cb.value));
+  // Brands unloaded → no brand_id key at all: the PATCH is partial, so the
+  // view keeps its brand (a new view is the firm's by default).
+  const brand = state.brandsFailed ? {}
+    : { brand_id: E('f-brand').value ? Number(E('f-brand').value) : null };
   return {
+    ...brand,
     slug:             E('f-slug').value.trim(),
     title:            E('f-title').value.trim(),
     subtitle:         E('f-subtitle').value.trim() || null,
@@ -1218,7 +1278,7 @@ function init() {
   E('mint-btn').addEventListener('click', mintLink);
   E('mint-copy').addEventListener('click', () => copyText(E('mint-url').textContent, 'Booking link copied'));
 
-  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes()])
+  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands()])
     .catch(() => {}) // reference data failures shouldn't block the list
     .then(loadViews);
 }

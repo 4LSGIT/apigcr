@@ -200,8 +200,10 @@
 //     onNew, onAccess) exposed on their own window, which the shell calls.
 //
 // The firmData-select helper suite (fdPhoneLines etc.) is deliberately
-// NOT duplicated here — no Case Config sub-page needs phone/email
-// pickers. If one ever does, lift the helpers from automationManager.
+// NOT duplicated here. The one sub-page with sender pickers (Brands) reads
+// firmData.phoneLines / emailFrom itself and draws plain selects; a sub-page
+// needing the hybrid placeholder widget lifts the helpers from
+// automationManager.
 // ═══════════════════════════════════════════════════════════════
 
 // ── Parent bridges ─────────────────────────────────────────────
@@ -258,6 +260,9 @@ const SUB_PAGES = [
   { id: 'caltypes',  title: 'Calendar Types',   icon: 'calendar-check', src: '/caseconfig/calendarTypes.html', newLabel: 'New Type' },
   // Settings arc: the firm vocabulary lists (fe-lead_sources; fe-event_types retired U9b-P4).
   { id: 'lists',     title: 'Lists',            icon: 'list',          src: '/caseconfig/lists.html',     newLabel: 'New' },
+  // Brands arc BR1c: the firm's separately branded public faces (brands table,
+  // /api/brands). A vocabulary tab: every staff user reads, firm.settings writes.
+  { id: 'brands',    title: 'Brands',           icon: 'store',         src: '/caseconfig/brands.html',    newLabel: 'New Brand' },
   // ui-custom S3.2: firm-wide settings — the CFG-3 firm surface. A host of
   // sections (Launcher today; the settings arc adds its own). gate:'firm' =
   // the tab is HIDDEN until GET /api/ui-config says can_edit_firm (below).

@@ -235,7 +235,7 @@ describe('Config shell: the Firm tab is shown only on can_edit_firm', () => {
     expect(mid.document.getElementById('subpage-panel-firm').classList.contains('active')).toBe(false);
     expect(mid.document.getElementById('tabnav-types').classList.contains('active')).toBe(true);
     expect([...mid.document.querySelectorAll('.tab-nav-btn')].filter((b) => !b.hidden).map((b) => b.id))
-      .toEqual(['tabnav-types', 'tabnav-pipelines', 'tabnav-fields', 'tabnav-contactroles', 'tabnav-caltypes', 'tabnav-lists']);   // settings arc: + Contact Roles, Lists (System is gated too)
+      .toEqual(['tabnav-types', 'tabnav-pipelines', 'tabnav-fields', 'tabnav-contactroles', 'tabnav-caltypes', 'tabnav-lists', 'tabnav-brands']);   // settings arc: + Contact Roles, Lists (System is gated too)
     expect(backend.st.calls.map((c) => c.endpoint)).toEqual(['/api/ui-config']);
   });
 

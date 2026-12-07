@@ -700,6 +700,27 @@ async function walk(page, W, record) {
         }
         await fr.evaluate(() => document.body.classList.remove('toc-open'));
       }
+      // Booking Manager → the view editor on a branded view (BR1c: the brand picker, the brand's name on
+      // the list rows — fixtures/api/booking-views.json, brands.json). A picker that is missing, or that
+      // does not hold the view's brand, is a FAILURE.
+      if (id === 'bookingDiv' && fr) {
+        const picked = await fr.evaluate(async () => {
+          const row = document.querySelector('tr[data-id="1"] td');
+          if (!row) return null;
+          row.click();
+          await new Promise((res) => setTimeout(res, 500));
+          const sel = document.getElementById('f-brand');
+          if (sel) sel.scrollIntoView({ block: 'center' });
+          return sel ? sel.value : null;
+        });
+        await sleep(400);
+        const m = await measure(page, fr);
+        // the modal scrolls its own content, so it is measured as a box
+        m.boxes = picked === '1' ? [await fr.evaluate(measureBox, '#modal-backdrop .modal')]
+          : [{ sel: `#f-brand (${picked === null ? 'the editor did not open' : 'holds "' + picked + '", not the view\'s brand'})`, missing: true }];
+        await record('panel:bookingDiv:editor', m, await shot('panel_booking_editor'));
+        await fr.evaluate(() => closeEditor());
+      }
       // Landing Pages → editor (the hook row: create-hook button / role sentence, B3), fixtures/api/pages*
       if (id === 'landingPagesDiv' && fr) {
         await fr.evaluate(() => openEditor(4)); await sleep(1000);
@@ -811,6 +832,39 @@ async function walk(page, W, record) {
           if (!ok) m.boxes = [{ sel: `#tabnav-${sub} (the ${sub} tab did not open)`, missing: true }];
           await record('panel:caseConfigDiv:' + sub, m, await shot('panel_caseconfig_' + sub));
         }
+        // Brands (BR1c, fixtures/api/brands.json: a long name / slug / email / link, a sender that is no
+        // longer offered, a retired brand) — the editor open on the long one, top and bottom (the actions
+        // row). An editor that did not open, or opened without its Save, is a FAILURE.
+        const brandsEditor = async (key, wantSave) => {
+          const ok = await openSub('brands');
+          const bf = page.frames().find((f) => /caseconfig\/brands\.html/.test(f.url()));
+          const state = ok && bf ? await bf.evaluate(async () => {
+            const ed = document.getElementById('br-editor');
+            if (ed.hidden) {
+              const r = document.querySelector('[data-br-open="1"]');
+              if (!r) return null;
+              r.click();
+              await new Promise((res) => setTimeout(res, 600));
+            }
+            ed.scrollIntoView();
+            return { open: !ed.hidden, save: getComputedStyle(document.getElementById('br-save')).display !== 'none' };
+          }) : null;
+          await sleep(300);
+          // The page scrolls inside #wrap under a body that clips, so the document never widens and
+          // measureDoc skips what a clipping ancestor holds: #wrap is measured as a box, both times.
+          const good = !!state && state.open && state.save === wantSave;
+          const boxes = async () => (good ? [await bf.evaluate(measureBox, '#wrap')]
+            : [{ sel: `brands editor (${!state || !state.open ? 'did not open' : 'Save ' + (wantSave ? 'missing' : 'shown read-only')})`, missing: true }]);
+          const m = await measure(page, fr);
+          m.boxes = await boxes();
+          await record('panel:caseConfigDiv:' + key, m, await shot('panel_caseconfig_' + key.replace(/[^a-z]+/g, '_')));
+          if (bf) await bf.evaluate(() => { const w = document.getElementById('wrap'); w.scrollTop = w.scrollHeight; }).catch(() => {});
+          await sleep(300);
+          const mb = await measure(page, fr);
+          mb.boxes = await boxes();
+          await record('panel:caseConfigDiv:' + key + ':bottom', mb, await shot('panel_caseconfig_' + key.replace(/[^a-z]+/g, '_') + '_bottom'));
+        };
+        await brandsEditor('brands-editor', true);
 
         await persona('staff');
         await fr.evaluate(() => location.reload()); await sleep(2500);
@@ -821,6 +875,7 @@ async function walk(page, W, record) {
           if (!ok || !banner) m.boxes = [{ sel: `${sub} read-only (${ok ? 'no banner' : 'tab did not open'})`, missing: true }];
           await record('panel:caseConfigDiv:readonly:' + sub, m, await shot('panel_caseconfig_readonly_' + sub));
         }
+        await brandsEditor('readonly:brands-editor', false);
         await persona('su');
         await fr.evaluate(() => location.reload()); await sleep(2000);
       }

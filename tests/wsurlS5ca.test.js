@@ -38,7 +38,7 @@ const PAGES = {
 };
 const IDS = {
   automations: ['workflows', 'sequences', 'scheduledJobs', 'hooks', 'triggers', 'emailIngest', 'phoneIngest', 'courtReview', 'activity'],
-  caseConfig: ['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists', 'firm', 'system'],
+  caseConfig: ['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists', 'brands', 'firm', 'system'],
 };
 
 function fnSrc(src, name) {

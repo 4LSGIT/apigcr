@@ -78,7 +78,7 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
 1. **BR1 — table + service + manager, no behaviour change.** In three landings:
    - **BR1a** the migration (`scripts/brandsBr1Migrate.js`), run before the code.
    - **BR1b** the backend: `services/brandService.js` (CRUD, a 60 s cache invalidated on write), `routes/api.brands.js` (any staff reads; `firm.settings` writes), `brand_id` on the booking-views API, the stamp in `createAppt` and the carry on the two successor paths, the report manifest.
-   - **BR1c** the screens: a Brands page under YisraCase Config, and a brand picker on the booking-view editor.
+   - **BR1c** the screens: a Brands tab in YisraCase Config (`public/caseconfig/brands.html`; every staff member reads, `firm.settings` writes; retire and restore, no delete), and a brand picker on the booking-view editor (a retired brand is offered only on a view that already carries it; when the brands fail to load, Save leaves `brand_id` out of the body). While BR2 is unbuilt the tab says its details are stored but not yet used, in one element (`#br-coming-note`), and `manual/05-Subsystems/18-brands.md` carries the same note: BR2 removes both.
 2. **BR2 — the sends and the manage page read the brand.**
    - `brandService.identityFor(db, brandId)`: the merged read (brand value ?? firm value), built with its first consumers.
    - Resolver: merged `firm.*`, raw `brand.*`, derivation from `refs.appts`.

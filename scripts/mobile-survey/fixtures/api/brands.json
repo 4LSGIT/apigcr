@@ -1,0 +1,65 @@
+{
+ "status": "success",
+ "brands": [
+  {
+   "logo_url": "https://example-mediation-center.example/assets/brand/logos/primary-horizontal-full-colour-2026.png",
+   "phone": "5555550142",
+   "site_url": "https://example-mediation-center.example/",
+   "email": "a-rather-long-mailbox-name-for-the-front-office@example-mediation-center.example",
+   "postal_address": [
+    "100 Example Avenue, Suite 1200",
+    "Sampletown, MI 48000"
+   ],
+   "sms_from": "5555550101",
+   "email_from": "retired-sender@example.com",
+   "manage_cancel_template": "Hi {{contacts.contact_fname}}, your {{appts.appt_type}} with Example Mediation Center is cancelled. Book again any time: https://example-mediation-center.example/book",
+   "manage_reschedule_template": null,
+   "manage_fallback_url": {
+    "url": "https://example-mediation-center.example/book-a-mediation-session-online",
+    "button_text": "Book a mediation session"
+   },
+   "public_url": "https://example-mediation-center.example",
+   "favicon_url": null,
+   "id": 1,
+   "slug": "example-mediation-center-of-southeastern-michigan",
+   "name": "Example Mediation Center of Southeastern Michigan and the Greater Metropolitan Area",
+   "active": 1
+  },
+  {
+   "logo_url": null,
+   "phone": null,
+   "site_url": null,
+   "email": null,
+   "postal_address": null,
+   "sms_from": null,
+   "email_from": null,
+   "manage_cancel_template": null,
+   "manage_reschedule_template": null,
+   "manage_fallback_url": null,
+   "public_url": null,
+   "favicon_url": null,
+   "id": 2,
+   "slug": "tax",
+   "name": "Example Tax Prep",
+   "active": 1
+  },
+  {
+   "logo_url": null,
+   "phone": null,
+   "site_url": null,
+   "email": null,
+   "postal_address": null,
+   "sms_from": null,
+   "email_from": null,
+   "manage_cancel_template": null,
+   "manage_reschedule_template": null,
+   "manage_fallback_url": null,
+   "public_url": null,
+   "favicon_url": null,
+   "id": 3,
+   "slug": "old-brand",
+   "name": "A Retired Example Brand",
+   "active": 0
+  }
+ ]
+}

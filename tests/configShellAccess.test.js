@@ -103,7 +103,7 @@ async function boot({ answer, extra = {} } = {}) {
 
 // ─────────────────────────────────────────────────────────────────────────
 describe('SUB_PAGES: the tabs, their pages, their gates', () => {
-  test('order: Types & Subtypes, Pipelines, Custom Fields, Contact Roles, Calendar Types, Lists, Firm, System — the last two gated', async () => {
+  test('order: Types & Subtypes, Pipelines, Custom Fields, Contact Roles, Calendar Types, Lists, Brands, Firm, System — the last two gated', async () => {
     const t = await boot();   // probe pending: every gated tab still hidden
     const tabs = [...t.mid.document.querySelectorAll('.tab-nav-btn')].map((b) => {
       const id = b.id.replace(/^tabnav-/, '');
@@ -117,6 +117,7 @@ describe('SUB_PAGES: the tabs, their pages, their gates', () => {
       ['contactroles', 'Contact Roles', '/caseconfig/contactRoles.html', false],
       ['caltypes', 'Calendar Types', '/caseconfig/calendarTypes.html', false],
       ['lists', 'Lists', '/caseconfig/lists.html', false],
+      ['brands', 'Brands', '/caseconfig/brands.html', false],
       ['firm', 'Firm', '/caseconfig/firm.html', true],
       ['system', 'System', '/caseconfig/system.html', true],
     ]);
@@ -164,7 +165,7 @@ describe('the gated tabs: Firm and System, both from ONE GET /api/ui-config', ()
     [{}, []],
   ])('%j → gated tabs shown: %j', async (answer, gated) => {
     const t = await boot({ answer });
-    expect(t.visibleTabs()).toEqual(['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists', ...gated]);
+    expect(t.visibleTabs()).toEqual(['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists', 'brands', ...gated]);
     expect(t.calls).toEqual(['GET /api/ui-config']);
     for (const id of ['firm', 'system']) {
       t.mid.switchSubPage(id);                                       // a hidden gated tab is refused
@@ -177,7 +178,7 @@ describe('the gated tabs: Firm and System, both from ONE GET /api/ui-config', ()
     const t = await boot();
     const types = await t.load('types');
     await t.release(Object.assign(new Error('offline'), { status: 500 }));
-    expect(t.visibleTabs()).toEqual(['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists']);
+    expect(t.visibleTabs()).toEqual(['types', 'pipelines', 'fields', 'contactroles', 'caltypes', 'lists', 'brands']);
     expect(t.mid.configCanEdit).toBeNull();
     expect(types.__access).toEqual([]);
     expect(t.logs.join('\n')).toMatch(/Firm tab stays hidden, as does System/);
@@ -239,7 +240,7 @@ describe('the read-only chrome: banner + topbar Save / New / Delete', () => {
     t.mid.onTopbarSave(); t.mid.onTopbarNew(); t.mid.onTopbarDelete(); t.mid.onTopbarRefresh();
     expect(w.__hooks).toEqual(['onRefresh']);
     // every vocabulary tab, the same
-    for (const id of ['pipelines', 'fields', 'contactroles', 'caltypes', 'lists']) {
+    for (const id of ['pipelines', 'fields', 'contactroles', 'caltypes', 'lists', 'brands']) {
       await t.load(id);
       expect([id, t.banner(), t.shownButtons()]).toEqual([id, RO_FALSE, ['refresh']]);
     }

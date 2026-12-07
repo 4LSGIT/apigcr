@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Brands</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/themeSync.js"></script>
+  <style>
+    /* ══════════════════════════════════════════════
+       BRANDS SUB-PAGE — self-contained styles (house pattern: theme.css
+       tokens, no style.css). Labels and hints by CLASS only: .yc-flabel /
+       .yc-hint are the pane-local copies caseconfig/firm.html carries
+       (AI_CONTEXT §12). The page scrolls inside #wrap, a block box; the flex
+       columns under it (.br-page, .br-sec-body, .br-group) put no overflow on
+       a flex child.
+       ══════════════════════════════════════════════ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 14px; color: var(--text); background: var(--page-bg); overflow: hidden;
+    }
+    .yc-flabel { display: block; font-size: var(--fs-sm); font-weight: 700; color: var(--text); margin: 0 0 4px; }
+    .yc-hint { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--text-muted); margin-top: 4px; line-height: 1.45; overflow-wrap: anywhere; }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 6px; border: none;
+      font-size: 12px; font-weight: 500; cursor: pointer; font-family: inherit;
+      transition: all 0.15s; white-space: nowrap;
+    }
+    .btn-primary { background: var(--accent); color: var(--accent-text); }
+    .btn-primary:hover { background: var(--accent-dark); }
+    .btn-outline { background: var(--page-bg); border: 1px solid var(--border); color: var(--text-2); }
+    .btn-outline:hover { background: var(--border); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    #wrap { height: 100%; overflow: auto; padding: 16px; }
+    .br-page { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .br-intro { font-size: 13px; color: var(--text-2); line-height: 1.5; }
+    .br-coming {
+      border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45;
+      background: var(--warn-soft); color: var(--warn-on-soft); border: 1px solid var(--border);
+    }
+    .br-banner {
+      border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45;
+      background: var(--danger-soft); color: var(--danger-on-soft); border: 1px solid var(--danger);
+      overflow-wrap: anywhere;
+    }
+
+    .br-section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+    .br-sec-head {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+    }
+    .br-sec-head h2 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+    .br-sec-head h2 i { color: var(--text-muted); }
+    .br-sec-status { font-size: 12px; color: var(--text-muted); flex: 1 1 auto; min-width: 0; }
+    .br-sec-status.dirty { color: var(--warn); font-weight: 600; }
+    .br-sec-body { padding: 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+    /* ── The list ── */
+    .br-list { display: flex; flex-direction: column; gap: 6px; }
+    .br-row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%;
+      padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--page-bg); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+    }
+    .br-row:hover { border-color: var(--accent); }
+    .br-row.sel { border-color: var(--accent); background: var(--surface-2); }
+    .br-row .br-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    .br-row .br-slug { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+    .br-row.retired .br-name { color: var(--text-muted); }
+    .br-badge {
+      font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 8px;
+      background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border);
+    }
+
+    /* ── The editor ── */
+    .br-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .br-group h3 { font-size: 13px; font-weight: 700; color: var(--text-2); border-bottom: 1px dashed var(--border); padding-bottom: 4px; }
+    .br-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+    .br-field { min-width: 0; }
+    .br-field input[type=text], .br-field select, .br-field textarea {
+      width: 100%; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border);
+      border-radius: 6px; background: var(--surface); color: var(--text); font-family: inherit;
+    }
+    .br-field textarea { resize: vertical; line-height: 1.4; }
+    .br-field input:focus, .br-field select:focus, .br-field textarea:focus { outline: none; border-color: var(--accent); }
+    .br-field input:disabled, .br-field select:disabled, .br-field textarea:disabled { background: var(--surface-2); color: var(--text-2); cursor: default; }
+    .br-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .br-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .br-actions .br-spacer { flex: 1 1 auto; }
+
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 30px 10px; color: var(--text-muted); gap: 10px; text-align: center;
+    }
+    .empty-state i { font-size: 32px; opacity: 0.25; }
+    .spin { animation: spin 0.8s linear infinite; display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Read-only (the Config handshake): every write control carries .cc-w. */
+    body.cc-ro .cc-w { display: none; }
+
+    @media (max-width: 640px) {
+      #wrap { padding: 10px; }
+      .br-sec-body { padding: 10px; }
+      .br-grid { grid-template-columns: 1fr; }
+    }
+
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  </style>
+</head>
+<body class="cc-ro">
+
+<div id="wrap">
+  <div class="br-page">
+    <p class="br-intro">A <b>brand</b> is a separate public face of the firm — its own name, logo, phone number and
+      senders — over the same clients, staff and calendars. Every detail below except the name is an override:
+      leave it blank and the brand uses the firm's. A booking view is given its brand in the Booking Manager.
+      Changing brands needs the firm-settings permission (everyone else sees them read-only).</p>
+    <!-- BR2 removes this ONE element when the sends and the manage page begin reading the brand. -->
+    <p class="br-coming" id="br-coming-note"><i class="fa-solid fa-circle-info"></i> These details are stored now.
+      Messages and client pages begin using them in a coming update — until then everything still goes out as the firm.</p>
+    <div class="br-banner" id="br-banner" role="alert" hidden></div>
+
+    <section class="br-section" id="br-sec-list">
+      <header class="br-sec-head"><h2><i class="fa-solid fa-store"></i> Brands</h2>
+        <span class="br-sec-status" id="br-count"></span>
+        <button type="button" class="btn btn-primary cc-w" id="br-new"><i class="fa-solid fa-plus"></i> New brand</button></header>
+      <div class="br-sec-body">
+        <div class="br-list" id="br-list"><div class="empty-state"><i class="fa-solid fa-spinner spin"></i><div>Loading…</div></div></div>
+      </div>
+    </section>
+
+    <section class="br-section" id="br-editor" hidden>
+      <header class="br-sec-head"><h2 id="br-ed-title">Brand</h2>
+        <span class="br-sec-status" id="br-status"></span></header>
+      <div class="br-sec-body">
+        <div class="br-group">
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-name">Name</label>
+              <input type="text" id="br-name" data-f="name" maxlength="150" autocomplete="off">
+              <span class="yc-hint">The brand's public name. Required.</span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-slug">Slug</label>
+              <input type="text" id="br-slug" class="br-mono" data-f="slug" maxlength="60" autocomplete="off" spellcheck="false">
+              <span class="yc-hint">A short key for staff and reports — lower-case letters, numbers and hyphens. Never shown to a client.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="br-group">
+          <h3>Identity</h3>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-phone">Phone</label>
+              <input type="text" id="br-phone" data-f="phone" maxlength="20" autocomplete="off">
+              <span class="yc-hint" data-inherit="phone"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-email">Email</label>
+              <input type="text" id="br-email" data-f="email" maxlength="255" autocomplete="off">
+              <span class="yc-hint" data-inherit="email"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-logo_url">Logo URL</label>
+              <input type="text" id="br-logo_url" data-f="logo_url" maxlength="500" autocomplete="off">
+              <span class="yc-hint" data-inherit="logo_url"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-site_url">Website</label>
+              <input type="text" id="br-site_url" data-f="site_url" maxlength="500" autocomplete="off">
+              <span class="yc-hint" data-inherit="site_url"></span>
+            </div>
+          </div>
+          <div class="br-field">
+            <label class="yc-flabel" for="br-postal_address">Postal address</label>
+            <textarea id="br-postal_address" data-f="postal_address" rows="3"></textarea>
+            <span class="yc-hint">One line of the address per line, up to 6.</span>
+            <span class="yc-hint" data-inherit="postal_address"></span>
+          </div>
+        </div>
+
+        <div class="br-group">
+          <h3>Senders</h3>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-sms_from">Texts come from</label>
+              <span id="br-sms_from-host"></span>
+              <span class="yc-hint" data-inherit="sms_from"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-email_from">Email comes from</label>
+              <span id="br-email_from-host"></span>
+              <span class="yc-hint" data-inherit="email_from"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="br-group">
+          <h3>Manage-page messages</h3>
+          <div class="br-field">
+            <label class="yc-flabel" for="br-manage_cancel_template">Text after a client cancels</label>
+            <textarea id="br-manage_cancel_template" data-f="manage_cancel_template" rows="3" maxlength="2000"></textarea>
+            <span class="yc-hint">{{placeholders}} work here, as in the firm's own message.</span>
+            <span class="yc-hint" data-inherit="manage_cancel_template"></span>
+          </div>
+          <div class="br-field">
+            <label class="yc-flabel" for="br-manage_reschedule_template">Text after a client reschedules</label>
+            <textarea id="br-manage_reschedule_template" data-f="manage_reschedule_template" rows="3" maxlength="2000"></textarea>
+            <span class="yc-hint">{{placeholders}} work here, as in the firm's own message.</span>
+            <span class="yc-hint" data-inherit="manage_reschedule_template"></span>
+          </div>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-fallback-url">Fallback link</label>
+              <input type="text" id="br-fallback-url" data-f="manage_fallback_url" maxlength="500" autocomplete="off">
+              <span class="yc-hint">Where the manage page sends a client when there is nothing to manage.</span>
+              <span class="yc-hint" data-inherit="manage_fallback_url"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-fallback-text">Fallback button text</label>
+              <input type="text" id="br-fallback-text" data-f="manage_fallback_url" maxlength="60" autocomplete="off">
+              <span class="yc-hint">Optional. Used only with a fallback link.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="br-group">
+          <h3>Client links</h3>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-public_url">Public site address</label>
+              <input type="text" id="br-public_url" data-f="public_url" maxlength="255" autocomplete="off">
+              <span class="yc-hint">The address client links are built on, like https://example.com — no path.</span>
+              <span class="yc-hint" data-inherit="public_url"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-favicon_url">Browser-tab icon URL</label>
+              <input type="text" id="br-favicon_url" data-f="favicon_url" maxlength="500" autocomplete="off">
+              <span class="yc-hint" data-inherit="favicon_url"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="br-actions">
+          <button type="button" class="btn btn-primary cc-w" id="br-save"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+          <button type="button" class="btn btn-outline cc-w" id="br-cancel">Cancel</button>
+          <button type="button" class="btn btn-outline" id="br-close">Close</button>
+          <span class="br-spacer"></span>
+          <button type="button" class="btn btn-outline cc-w" id="br-retire" hidden>Retire this brand</button>
+        </div>
+        <span class="yc-hint cc-w" id="br-retire-hint" hidden></span>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// BRANDS SUB-PAGE (Config shell → Brands) — brands arc BR1c, 2026-12
+//
+// The editor over GET / POST / PATCH /api/brands (routes/api.brands.js,
+// services/brandService.js; ref/BRANDS_DESIGN.md). Each brand is its own DB
+// row, so Save is on the brand's own editor (the contactRoles.html / fields.html
+// precedent) — the shell's topbar carries New and Refresh only.
+//
+// EVERY field but name / slug / active is an OVERRIDE: blank = the firm's
+// value. The form sends null for a blank; an edit PATCHes only the fields that
+// changed, a new brand POSTs them all. The server is the validator
+// (brandService.cleanField): its message is shown verbatim. The page checks
+// only what the server would otherwise take silently — a fallback button text
+// with no link.
+//
+// "Blank = the firm's: …" hints: ONE GET /api/app-settings?home=firm per load
+// (served rows only — a non-holder may get none), else the shell's
+// firmData.settings for the fe-* keys, else the plain sentence.
+//
+// The sender pickers are the shell's firmData.phoneLines (every active line)
+// and firmData.emailFrom (every non-bulk sending address); a text input when
+// the list is empty. The server checks the sender either way.
+//
+// There is NO delete: a brand is retired (PATCH {active:false}) and restored
+// (PATCH {active:true}), each behind the app's own confirm dialog.
+//
+// Read-only: the Config handshake (settings arc §3b) — see ccApplyAccess.
+// Shell protocol: P.apiSend relay (through api() only); P.setTopbarButtons
+// (New, Refresh); hooks onShow / onHide / onNew / onRefresh / onAccess.
+// ═══════════════════════════════════════════════════════════════
+
+const P = window.parent;
+
+// ── Read-only (the Config handshake, settings arc §3b) ─────────
+// ONE idiom (types.html, pipelines.html, fields.html, calendarTypes.html,
+// lists.html). ccCanEdit is true only when the shell says so —
+// P.configCanEdit === true at init, or onAccess({ canEdit: true }) later;
+// anything else is read-only (fail closed — the server is the authority
+// either way). While read-only:
+//   · body.cc-ro hides every write control (.cc-w);
+//   · ccLock() disables every form control of the editor (a brand still
+//     opens, to LOOK);
+//   · api() refuses every non-GET call, so no stray or hidden control writes.
+let ccCanEdit = false;
+const CC_RO_MSG = 'Read-only — changing YisraCase Config needs the admin permission.';
+const ccIsRead = (method) => method == null || /^(GET|HEAD)$/i.test(String(method));
+function ccApplyAccess(canEdit) {
+  ccCanEdit = canEdit === true;
+  document.body.classList.toggle('cc-ro', !ccCanEdit);
+  ccLock();
+  if (Page.loaded) Page.sync();
+}
+function onAccess(access) { ccApplyAccess(access && access.canEdit); }
+function ccLock() {
+  document.querySelectorAll('#br-editor input, #br-editor select, #br-editor textarea')
+    .forEach((el) => { el.disabled = !ccCanEdit; });
+}
+
+const api = (...args) => (ccCanEdit || ccIsRead(args[1]))
+  ? P.apiSend(...args)
+  : Promise.reject(new Error(CC_RO_MSG));
+const E = (id) => document.getElementById(id);
+const Toast = window.Swal ? Swal.mixin({ toast: true, position: 'top-end', showConfirmButton: false, timer: 3200 }) : null;
+function toast(icon, title) { if (Toast) Toast.fire({ icon, title }); }
+
+/** The app's own confirm dialog — never window.confirm. With no dialog
+ *  library on the page (the CDN did not answer) nothing is confirmed.
+ *  titleText, never title: SweetAlert2 parses `title` as HTML, and a title
+ *  here carries a brand's stored name. `text` is plain text already. */
+async function ask(title, text, confirmText) {
+  if (!window.Swal) { banner('The confirm dialog did not load — reload the page and try again.'); return false; }
+  const r = await Swal.fire({ icon: 'question', titleText: title, text, showCancelButton: true, confirmButtonText: confirmText || 'OK' });
+  return !!r.isConfirmed;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+const isObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+const SESSION_MSG = 'Your session predates a permissions change — sign out and back in.';
+function errText(e, what) {
+  if (e && e.status === 403) return SESSION_MSG;
+  return (what ? what + ': ' : '') + ((e && e.message) || 'request failed');
+}
+function banner(msg) {
+  const b = E('br-banner');
+  if (!msg) { b.hidden = true; b.textContent = ''; return; }
+  b.textContent = msg;
+  b.hidden = false;
+  if (typeof b.scrollIntoView === 'function') b.scrollIntoView({ block: 'nearest' });
+}
+
+const digits = (v) => String(v == null ? '' : v).replace(/\D/g, '');
+function fmtPhone(v) {
+  const d = digits(v);
+  const ten = d.length === 11 && d[0] === '1' ? d.slice(1) : d;
+  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : String(v == null ? '' : v);
+}
+const clip = (s, n = 160) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+// ── The fields ─────────────────────────────────────────────────
+// Every override the form edits, in the server's vocabulary (brandService
+// FIELDS). `firm` = the firm setting the blank inherits (the column COMMENTs
+// of the brands table name them); `fe` = its key in firmData.settings.
+const OVERRIDES = [
+  { f: 'phone',       firm: 'fe-firm_phone',    fe: 'firm_phone',    show: fmtPhone },
+  { f: 'email',       firm: 'firm_email' },
+  { f: 'logo_url',    firm: 'fe-firm_logo_url', fe: 'firm_logo_url' },
+  { f: 'site_url',    firm: 'fe-firm_site_url', fe: 'firm_site_url' },
+  { f: 'postal_address', firm: 'firm_address',  show: (v) => (Array.isArray(v) ? v.join(', ') : '') },
+  { f: 'sms_from',    firm: 'sms_default_from', show: fmtPhone },
+  { f: 'email_from',  firm: 'email_default_from' },
+  { f: 'manage_cancel_template',     firm: 'manage_cancel_template' },
+  { f: 'manage_reschedule_template', firm: 'manage_reschedule_template' },
+  { f: 'manage_fallback_url', firm: 'manage_fallback_url',
+    show: (v) => (isObj(v) && v.url ? v.url + (v.button_text ? ` (button: ${v.button_text})` : '') : '') },
+  { f: 'public_url',  plain: "Blank = the firm's own site address." },
+  { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
+];
+const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from',
+  'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url'];
+const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from',
+  'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url'];
+const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];
+
+const strOrNull = (v) => { const s = String(v == null ? '' : v).trim(); return s ? s : null; };
+
+/** A brand row (or nothing) as the form holds it: every field a string /
+ *  array / object, or null for "the firm's". */
+function normRow(row) {
+  const r = row || {};
+  const out = {};
+  for (const f of TEXT_FIELDS) {
+    // The two messages are kept as typed (the server stores them verbatim).
+    out[f] = TEMPLATE_FIELDS.includes(f)
+      ? (r[f] == null || String(r[f]).trim() === '' ? null : String(r[f]))
+      : strOrNull(r[f]);
+  }
+  const lines = Array.isArray(r.postal_address) ? r.postal_address.map((l) => String(l == null ? '' : l).trim()).filter(Boolean) : [];
+  out.postal_address = lines.length ? lines : null;
+  const fb = isObj(r.manage_fallback_url) ? r.manage_fallback_url : null;
+  const url = fb ? strOrNull(fb.url) : null;
+  const text = fb ? strOrNull(fb.button_text) : null;
+  out.manage_fallback_url = url ? (text ? { url, button_text: text } : { url }) : null;
+  return out;
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// ── The senders (the shell's firmData) ─────────────────────────
+function firmData() { try { return P.firmData || {}; } catch (_) { return {}; } }
+function senderOptions(field) {
+  const fd = firmData();
+  if (field === 'sms_from') {
+    return (Array.isArray(fd.phoneLines) ? fd.phoneLines : [])
+      .map((l) => ({ value: digits(l.phone_number).slice(-10), label: `${l.display_name || 'Line'} — ${fmtPhone(l.phone_number)}` }))
+      .filter((o) => o.value.length === 10);
+  }
+  return (Array.isArray(fd.emailFrom) ? fd.emailFrom : [])
+    .map((m) => ({ value: String(m.email || '').trim().toLowerCase(), label: m.from_name ? `${m.from_name} <${m.email}>` : String(m.email || '') }))
+    .filter((o) => o.value);
+}
+/** Draw one sender control: a select of what the firm can send from, or a
+ *  text input when the shell has no list. A stored sender that is no longer
+ *  offered stays, as its own option — opening a brand never re-points it. */
+function drawSender(field, current) {
+  const host = E(`br-${field}-host`);
+  const opts = senderOptions(field);
+  const cur = current || '';
+  if (!opts.length) {
+    host.innerHTML = `<input type="text" id="br-${field}" data-f="${field}" maxlength="255" autocomplete="off">`;
+    E(`br-${field}`).value = cur;
+    return;
+  }
+  const known = opts.some((o) => o.value === cur);
+  host.innerHTML = `<select id="br-${field}" data-f="${field}">`
+    + `<option value="">The firm's (no override)</option>`
+    + opts.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')
+    + (cur && !known ? `<option value="${esc(cur)}">${esc(field === 'sms_from' ? fmtPhone(cur) : cur)} (not offered any more)</option>` : '')
+    + `</select>`;
+  E(`br-${field}`).value = cur;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// PAGE
+// ═══════════════════════════════════════════════════════════════
+const Page = {
+  brands: [], firm: {}, loaded: false, busy: false, inflight: null, gen: 0,
+  sel: null,      // null (no editor) | 'new' | a brand id
+  base: null,     // normRow of what the editor was opened on
+
+  current() { return typeof this.sel === 'number' ? this.brands.find((b) => b.id === this.sel) || null : null; },
+  open() { return this.sel !== null; },
+
+  // ── load ──
+  /** One load at a time — except after a write (`fresh`): a GET already in
+   *  flight may have been answered BEFORE the write, so a fresh one starts and
+   *  the older answer is dropped when it arrives (the generation check). */
+  load({ fresh = false } = {}) {
+    if (fresh || !this.inflight) {
+      const p = this.loadOnce(++this.gen).finally(() => { if (this.inflight === p) this.inflight = null; });
+      this.inflight = p;
+    }
+    return this.inflight;
+  },
+  async loadOnce(gen) {
+    let r;
+    try { r = await api('/api/brands'); }
+    catch (e) { return gen === this.gen ? this.fail(errText(e, 'Could not load the brands')) : undefined; }
+    if (gen !== this.gen) return;
+    const brands = (Array.isArray(r && r.brands) ? r.brands : []).filter((b) => isObj(b) && Number.isInteger(b.id));
+    const firm = await this.loadFirm();
+    if (gen !== this.gen) return;
+    this.brands = brands;
+    this.firm = firm;
+    this.loaded = true;
+    banner(null);
+    if (typeof this.sel === 'number' && !this.current()) this.sel = null;
+    this.renderList();
+    this.renderEditor();
+  },
+  /** setting key → value, for the hints. Never fails the page. */
+  async loadFirm() {
+    const out = {};
+    const fe = firmData().settings;
+    if (isObj(fe)) for (const o of OVERRIDES) if (o.fe && fe[o.fe] != null && fe[o.fe] !== '') out[o.firm] = fe[o.fe];
+    try {
+      const r = await api('/api/app-settings?home=firm');
+      for (const s of (Array.isArray(r && r.settings) ? r.settings : [])) {
+        if (!isObj(s) || s.value == null || s.value === '') continue;
+        let v = s.value;
+        if (s.type === 'json' || s.type === 'json_array') { try { v = JSON.parse(v); } catch (_) { continue; } }
+        out[s.key] = v;
+      }
+    } catch (_) { /* the hints fall back to the plain sentence */ }
+    return out;
+  },
+  fail(msg) {
+    this.loaded = false;
+    this.brands = [];
+    this.sel = null;
+    E('br-list').innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><div></div></div>';
+    E('br-list').querySelector('.empty-state > div').textContent = msg;
+    E('br-count').textContent = '';
+    E('br-editor').hidden = true;
+    banner(msg);
+  },
+
+  // ── list ──
+  renderList() {
+    const active = this.brands.filter((b) => b.active);
+    const retired = this.brands.filter((b) => !b.active);
+    E('br-count').textContent = `${active.length} active` + (retired.length ? `, ${retired.length} retired` : '');
+    if (!this.brands.length) {
+      E('br-list').innerHTML = '<div class="empty-state"><i class="fa-solid fa-store"></i><div>No brands yet — everything goes out as the firm.</div></div>';
+      return;
+    }
+    E('br-list').innerHTML = active.concat(retired).map((b) => `
+      <button type="button" class="br-row${b.active ? '' : ' retired'}${b.id === this.sel ? ' sel' : ''}" data-br-open="${b.id}">
+        <span class="br-name">${esc(b.name)}</span>
+        <span class="br-slug">${esc(b.slug)}</span>
+        ${b.active ? '' : '<span class="br-badge">Retired</span>'}
+      </button>`).join('');
+  },
+
+  // ── editor ──
+  renderEditor() {
+    const ed = E('br-editor');
+    if (!this.open()) { ed.hidden = true; this.base = null; this.sync(); return; }
+    const b = this.current();
+    this.base = normRow(b);
+    ed.hidden = false;
+    E('br-ed-title').textContent = b ? b.name + (b.active ? '' : ' (retired)') : 'New brand';
+    drawSender('sms_from', this.base.sms_from);
+    drawSender('email_from', this.base.email_from);
+    for (const f of TEXT_FIELDS) if (f !== 'sms_from' && f !== 'email_from') E(`br-${f}`).value = this.base[f] || '';
+    E('br-postal_address').value = (this.base.postal_address || []).join('\n');
+    E('br-fallback-url').value = this.base.manage_fallback_url ? this.base.manage_fallback_url.url : '';
+    E('br-fallback-text').value = this.base.manage_fallback_url ? (this.base.manage_fallback_url.button_text || '') : '';
+    this.hints();
+    ccLock();
+    this.sync();
+  },
+  hints() {
+    for (const o of OVERRIDES) {
+      const el = document.querySelector(`[data-inherit="${o.f}"]`);
+      if (!el) continue;
+      if (o.plain) { el.textContent = o.plain; continue; }
+      const raw = this.firm[o.firm];
+      const shown = raw == null ? '' : String(o.show ? o.show(raw) : raw).trim();
+      el.textContent = shown ? `Blank = the firm's: ${clip(shown)}` : "Blank = use the firm's.";
+    }
+  },
+  /** The form as a normRow. */
+  collect() {
+    const r = {};
+    for (const f of TEXT_FIELDS) r[f] = E(`br-${f}`).value;
+    r.postal_address = E('br-postal_address').value.split('\n');
+    r.manage_fallback_url = { url: E('br-fallback-url').value, button_text: E('br-fallback-text').value };
+    return normRow(r);
+  },
+  changes() {
+    if (!this.open() || !this.base) return {};
+    const now = this.collect();
+    const out = {};
+    for (const f of SEND_FIELDS) if (!same(now[f], this.base[f])) out[f] = now[f];
+    return out;
+  },
+  /** Nothing is a draft while read-only. */
+  dirty() { return ccCanEdit && Object.keys(this.changes()).length > 0; },
+
+  /** Buttons and the status line — after anything that changes them. Never
+   *  the topbar: this may be a hidden tab when onAccess arrives. */
+  sync() {
+    if (!this.open()) return;
+    const b = this.current();
+    const d = this.dirty();
+    const st = E('br-status');
+    st.textContent = !ccCanEdit ? 'Read-only' : d ? 'Unsaved changes' : (b ? 'All changes saved' : '');
+    st.classList.toggle('dirty', d);
+    E('br-save').disabled = this.busy || !d;
+    E('br-cancel').hidden = !d && !!b;       // a new brand can always be cancelled
+    E('br-close').hidden = d || !b;
+    const rt = E('br-retire');
+    rt.hidden = !b;
+    rt.disabled = this.busy || d;
+    if (b) rt.textContent = b.active ? 'Retire this brand' : 'Restore this brand';
+    const hint = E('br-retire-hint');
+    hint.hidden = !b;
+    if (b) {
+      hint.textContent = d ? 'Save or cancel your changes before retiring or restoring.'
+        : b.active ? 'Retiring keeps the brand on the booking views and appointments that already use it; it is no longer offered for new ones. Brands are never deleted.'
+        : 'Retired: kept for the records that use it, offered nowhere. Restore it to offer it again.';
+    }
+  },
+
+  async leaveOk(what) {
+    if (!this.open() || !this.dirty()) return true;
+    return ask('Discard unsaved changes?', `${what} loses the changes you have not saved.`, 'Discard');
+  },
+  async select(id) {
+    if (id === this.sel) return;
+    if (!(await this.leaveOk('Opening another brand'))) return;
+    this.sel = id;
+    banner(null);
+    this.renderList();
+    this.renderEditor();
+    if (id === 'new' && ccCanEdit) E('br-name').focus();
+  },
+  async close() {
+    if (!(await this.leaveOk('Closing the brand'))) return;
+    this.sel = null;
+    banner(null);
+    this.renderList();
+    this.renderEditor();
+  },
+  /** Cancel: back to what is stored (a new brand closes). */
+  cancel() {
+    banner(null);
+    if (this.sel === 'new') { this.sel = null; this.renderList(); }
+    this.renderEditor();
+  },
+
+  async save() {
+    if (!ccCanEdit || !this.open() || this.busy) return;
+    const now = this.collect();
+    const ch = this.changes();
+    if (!Object.keys(ch).length) return;
+    if (!now.name) return banner('Name is required.');
+    if (!now.slug) return banner('Slug is required.');
+    if (!now.manage_fallback_url && E('br-fallback-text').value.trim()) {
+      return banner('Fallback button text needs a fallback link — add the link, or clear the text.');
+    }
+    const isNew = this.sel === 'new';
+    const body = {};
+    for (const f of SEND_FIELDS) if (isNew || f in ch) body[f] = now[f];
+    this.busy = true;
+    this.sync();
+    banner(null);
+    let r;
+    try {
+      r = isNew ? await api('/api/brands', 'POST', body) : await api(`/api/brands/${this.sel}`, 'PATCH', body);
+    } catch (e) {
+      this.busy = false;
+      this.sync();
+      return banner(errText(e, 'Not saved'));
+    }
+    this.busy = false;
+    if (isNew) this.sel = r && isObj(r.brand) && Number.isInteger(r.brand.id) ? r.brand.id : null;
+    this.base = now;                      // nothing is unsaved while the list reloads
+    toast('success', 'Saved');
+    await this.load({ fresh: true });
+  },
+
+  async setActive() {
+    const b = this.current();
+    if (!ccCanEdit || !b || this.busy || this.dirty()) return;
+    const retire = !!b.active;
+    const ok = retire
+      ? await ask(`Retire “${b.name}”?`, 'Booking views and appointments that already use it keep it. It is no longer offered for new ones. You can restore it later.', 'Retire')
+      : await ask(`Restore “${b.name}”?`, 'It is offered for booking views again.', 'Restore');
+    if (!ok) return;
+    this.busy = true;
+    this.sync();
+    banner(null);
+    try { await api(`/api/brands/${b.id}`, 'PATCH', { active: !retire }); }
+    catch (e) {
+      this.busy = false;
+      this.sync();
+      return banner(errText(e, retire ? 'Not retired' : 'Not restored'));
+    }
+    this.busy = false;
+    toast('success', retire ? 'Retired' : 'Restored');
+    await this.load({ fresh: true });
+  },
+};
+
+// ── Lifecycle ──────────────────────────────────────────────────
+function init() {
+  ccApplyAccess(P.configCanEdit);
+  P.setTopbarButtons({ new: true, refresh: true });
+  E('br-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-br-open]');
+    if (row) Page.select(Number(row.dataset.brOpen));
+  });
+  E('br-new').addEventListener('click', onNew);
+  E('br-save').addEventListener('click', () => Page.save());
+  E('br-cancel').addEventListener('click', () => Page.cancel());
+  E('br-close').addEventListener('click', () => Page.close());
+  E('br-retire').addEventListener('click', () => Page.setActive());
+  const onEdit = () => { if (ccCanEdit) Page.sync(); };
+  E('br-editor').addEventListener('input', onEdit);
+  E('br-editor').addEventListener('change', onEdit);
+  return Page.load();
+}
+// Coming back to the tab reloads — never over unsaved edits (fields.html idiom).
+function onShow()    { P.setTopbarButtons({ new: true, refresh: true }); if (Page.loaded && !Page.dirty()) Page.load(); }
+function onHide()    {}
+function onNew()     { if (ccCanEdit) return Page.select('new'); }
+async function onRefresh() {
+  if (!(await Page.leaveOk('Refreshing'))) return;
+  if (Page.sel === 'new') Page.sel = null;
+  Page.base = null;
+  return Page.load({ fresh: true });
+}
+
+window.onShow = onShow;
+window.onHide = onHide;
+window.onNew = onNew;
+window.onRefresh = onRefresh;
+window.onAccess = onAccess;
+
+// The shell keeps this frame alive across tab switches (it hides, never
+// unloads); a reload or close of the whole app loses edits, so ask first.
+window.addEventListener('beforeunload', (e) => {
+  if (!Page.dirty()) return;
+  e.preventDefault();
+  e.returnValue = '';
+  return '';
+});
+
+// Test / debug handle.
+window.BrandsPage = { Page, api, SESSION_MSG, CC_RO_MSG, canEdit: () => ccCanEdit };
+
+// ── Boot ───────────────────────────────────────────────────────
+(function waitForShell() {
+  if (P && typeof P.apiSend === 'function' && typeof P.setTopbarButtons === 'function') {
+    return init();
+  }
+  setTimeout(waitForShell, 50);
+})();
+</script>
+</body>
+</html>

@@ -45,6 +45,16 @@ them removes the slot.
    its `<`, or a `mailto:` link with no `@`, and asks before saving one.
 6. Decide what happens after: confirmation SMS and/or email, an optional
    YisraHook, and a `source_tag` that lands on the appointment.
+7. If the page belongs to one of the firm's other public faces, pick its
+   **Brand**. *The firm (no brand)* is the default. The picker offers the active
+   brands; a retired brand appears only on a view that already has it, marked
+   *(retired)*. Brands are set up in YisraCase Config → Brands — see
+   [Brands](../05-Subsystems/18-brands.md). The views list shows a view's brand
+   beside its title.
+
+   If the brands cannot be loaded when the manager opens, the picker shows the
+   firm only, says so, and is locked: saving the view then leaves its brand as
+   it was. Reload the page to change it.
 
 The Booking Manager's **Link**, **Embed** and **Mint** buttons always copy the
 public short form, `4lsg.com/b/<slug>`, even though you are working in
@@ -275,6 +285,7 @@ identifies contacts on video landing pages. The route path
 | `hook_id` | Fires a YisraHook on booking |
 | `confirm_sms`, `confirm_email`, `confirm_template` | Confirmations |
 | `title`, `subtitle`, `accent_color`, `logo_url`, `logo_link_url`, `thankyou_html`, `footer_html` | Branding |
+| `brand_id` | The [brand](../05-Subsystems/18-brands.md) this page books for; NULL = the firm. Stamped onto `appts.brand_id` at booking and carried to a reschedule successor, so editing the view later does not re-brand a booking |
 | `redirect_url` | Optional `https://` page after the thank-you: the booking page's own target, and an embed's when its `THANK_YOU` is empty (NULL = stay) |
 
 Appointments booked through a view carry `appt_view_id`, which is how you tell
