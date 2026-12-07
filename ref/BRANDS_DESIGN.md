@@ -1,0 +1,108 @@
+# Brands — design
+
+*A living design doc (CLAUDE.md, "Living documentation"). Arc state: scratch `fred/brands_state`. The code is authoritative over this file; a slice that falsifies a claim here fixes it in the same commit.*
+
+## Why
+
+The firm runs public-facing businesses that are not "Legal Solutions Group" through its one YisraCase account: Virtual Mediation Center (virtualmediationcenter.com, booking views `ssmediate` / `fr-mediate` / `mediate`), Michigan tax prep (view `mich-tax-prep`, sender `fred@michtax.net`), ditchurdebt, and static sites for mdbl / mdlg / mdcd / wsg. Every client-facing send and page falls back to the firm's one identity, so a VMC client books on a VMC-branded page and then hears from 4LSG.
+
+## Rulings (Fred, 2026-12-07)
+
+1. **Brands, not tenants.** Same data, staff and calendars; a different public face. A brand's records are not kept apart from the firm's.
+2. **Straight to the brands model.** No interim per-view sender columns.
+3. **248-783-2000 is VMC's line** (`phone_lines` id 16, RingCentral).
+4. **`appts.brand_id` is stamped**, not derived through `appt_view_id`. It survives a view edit or delete and covers staff-created appointments, which have no view.
+5. **Opt-out stays global.** Consent belongs to a destination number (`services/optoutService.js`, SMS scope `all`); the sending line is never consulted, so a STOP to any line stops every brand's automated texts. This over-honours, which is the safe direction.
+6. **Per brand:** the manage-page cancel and reschedule templates and the fallback link. **Firm-wide:** `manage_allow_cancel` / `manage_allow_reschedule` / `manage_allow_rebook`, the cutoff and the horizon.
+7. **`{{firm.*}}` is merged** (brand override, else firm), with one limit: `attorney_name`, `debt_relief_statement` and `ad_label` are not brandable in v1 and always return the firm's values. A template for a brand that is not the law firm must not use them.
+8. **`brands.public_url` carries the brand's base URL** until the hosts-routes arc's hosts table gets a nullable `brand_id` and lifts it.
+9. **`brands` is readable by reports and Casey**: it joins `lib/reportSchema/manifest.js`, with the grant re-provision step before the backend deploys.
+
+## What leaks today (verified against `49423ab` and the live DB, 2026-12-07)
+
+| Surface | Code | Identity used |
+|---|---|---|
+| Booking confirmation SMS/email | `routes/booking.js` `fireSideEffects` | `sms_default_from` / `email_default_from` |
+| Manage-page cancel/reschedule SMS | `routes/manage.js` `fireManageSms` | `sms_default_from` + the firm's `manage_cancel_template` / `manage_reschedule_template`, whose live text hardcodes `https://4lsg.com/book/consult` and `https://4lsg.com/m/…` |
+| Staff-created appt confirmation | `services/apptService.js` `sendApptConfirmation` | `sms_default_from` / `email_default_from` |
+| Reminders | `pre_appt` template 21, the unfiltered fallback (`consultation` and `mediation` have no template of their own) | client steps 1, 2 and 3 send `from: {{users.default_phone}}` (the provider's own line); step 4 is the staff reminder |
+| Manage page, valid token | `GET /api/m/:token` | logo and link from the view; `firm_phone` always the firm's |
+| Manage page, bad token | `GET /api/manage-config` | firm logo, firm phone, `manage_fallback_url` |
+| Booking/manage page favicon | `public/book.html`, `public/manage.html` | hardcoded firm favicon |
+| Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | the firm's host |
+
+Staff-facing sends stay on the firm identity and are not brand surfaces: `apptService.staffSmsFrom` and the office/provider notices, `taskService`, `lib/alerting.js`, alert-IT, CTA staff sends, the decisions function, the event digest.
+
+On the same identity but out of v1: `routes/portal.branding.js`, `services/portalAuthService.js`, `services/esignPrefillService.js` / `esignSendService.js`, `services/formPdfService.js`, `routes/api.redirects.js`, `routes/pageLanding.js`, `routes/unsubActions.js`, and campaigns with their compliance footer (`lib/complianceFooter.js`).
+
+## Model
+
+A **brand is an override layer on the firm identity the code already has**, not a parallel identity system.
+
+- The firm identity is the settings in `lib/settingsRegistry.js` sections `identity` (`firm_name`, `fe-firm_logo_url`, `fe-firm_phone`, `fe-firm_site_url`, `firm_email`, `firm_address`, `firm_attorney_name`) and `senders` (`sms_default_from`, `email_default_from`), plus the manage-page templates and fallback in `booking`.
+- `brands` holds the brandable keys as **nullable** columns. NULL = inherit the firm's value. Plus brand-only fields: `slug`, `public_url`, `favicon_url`.
+- **No brand = the firm.** Every brand-aware read is `brand value ?? firm value`, so an unbranded send is byte-identical to what it was before the arc.
+
+### Two template namespaces
+
+The resolver has a `{{firm.*}}` pseudo-table (`services/resolverService.js` `PSEUDO_TABLES`; values from `lib/complianceFooter.firmValues()`, or a caller-supplied `refs.firm` snapshot, which wins untouched).
+
+- `{{firm.*}}` is **merged**: brand override else firm, within ruling 7's limit. Added fields: `firm.sms_from`, `firm.email_from`, `firm.logo_url`, `firm.site_url`, `firm.public_url`.
+- `{{brand.*}}` is **raw**: the brand's own values, NULL when the send has no brand. It exists for fallbacks the merged view cannot express, such as the reminder sender `{{brand.sms_from|default:{{users.default_phone}}}}` (branded appt → brand line; unbranded → the provider's line).
+
+No stored sequence step or booking view uses a `{{firm.*}}` placeholder as of 2026-12-07, so merging changes no existing output.
+
+### Where the placeholders exist
+
+`{{brand.*}}` and the merged `{{firm.*}}` resolve wherever `resolverService.resolve` runs with `refs.appts`: sequence steps (`lib/sequenceEngine.js` `buildRefsForStep` sets `refs.appts` from `trigger_data.appt_id`), view confirmation templates, the manage-page templates and `apptService` confirmations. **Workflow steps do not go through the resolver**, so neither namespace exists there.
+
+The whitelist validators built on `scanExpressionRefs` (esign expressions against `ALLOWED_TABLES`, portal cards against `PORTAL_FIELD_WHITELIST`) are allow-lists: `brand.*` is refused there exactly as `firm.*` is, as long as `brand` joins neither list.
+
+### Where a send's brand comes from
+
+- **v1:** `appts.brand_id`. `createAppt` stamps it from `booking_views.brand_id`; staff can set it on a manual appointment. A reschedule or rebook creates a successor row, so `rescheduleAppt`, `rescheduleLater` and the manage-page rebook carry the predecessor's `brand_id`, as they carry `appt_view_id`. The resolver derives the brand when the text holds a `firm.*` / `brand.*` placeholder and `refs.appts` is present: one extra query, only then. `refs.brand_id` overrides it for a caller that already knows the brand.
+- **Campaigns** pass a `refs.firm` snapshot and never `refs.appts`, so they stay firm-only until BR4.
+- **Later:** `cases.brand_id` (a mediation matter), pages and forms, and the hosts table (a host names its brand, so `/api/manage-config` and link minting can brand by Host).
+
+## Schema (BR1)
+
+- `brands`: `id`, `slug` (unique), `name`, `active`, the nullable identity and sender overrides, `manage_cancel_template`, `manage_reschedule_template`, `manage_fallback_url` (json), `public_url`, `favicon_url`, audit columns. Column COMMENTs carry "NULL = inherit the firm setting <key>".
+- `booking_views.brand_id` and `appts.brand_id`: NULL by default, no FK cascade (brands are deactivated, never deleted).
+- Migration as a node script on one connection (CHECK, then `--apply`, low `lock_wait_timeout` — `appts` is a live table), per CLAUDE.md.
+- `brands` joins the report manifest; `scripts/reportGrantUserProvision.js --apply --rotate` runs before the backend deploys.
+- `brands` is not a sync-bus entity: no `yc-sync.js` matcher.
+
+## Slices
+
+0. **BR0 — this design into the repo** (doc-only).
+1. **BR1 — table + service + manager, no behaviour change.**
+   - Migration and `services/brandService.js`: CRUD, a 60 s cache invalidated on write, `identityFor(db, brandId)` returning merged firm values.
+   - A Brands pane under YisraCase Config, and a brand picker on the booking-view editor.
+   - `createAppt` stamps `appts.brand_id`; the three successor paths carry it.
+2. **BR2 — the sends and the manage page read the brand.**
+   - Resolver: merged `firm.*`, raw `brand.*`, derivation from `refs.appts`.
+   - One sender helper, `sendersFor(db, { brandId })`, at the three code send sites in the table.
+   - `GET /api/m/:token`: phone, logo, templates and fallback from the appointment's brand.
+   - Tests: an unbranded send byte-identical at every site (the regression gate); campaign output byte-identical; each field's fallback; one real-engine assertion for the derivation query.
+3. **BR3 — VMC cutover (data, Fred's console).**
+   - Create the VMC brand row and point views 3/4/5 at it. Move them to `type_key='mediation'`, and give that type `client_attends=1` and a default length (it has `client_attends=0`, no length, and is unused).
+   - Switch the `from` of template 21's three client steps to `{{brand.sms_from|default:{{users.default_phone}}}}`, through draft and publish, so any branded appointment texts from its brand line without a per-brand template. Optionally a mediation-worded template filtered on `type_key=mediation`.
+   - Confirmation links use `{{firm.public_url}}/m/…`.
+   - Console scripts assert their base and end state.
+4. **BR4 — later.** Hosts tie-in, campaigns per brand (compliance footer from a brand-aware `firmValues`), portal / esign / form PDFs, `cases.brand_id`, a favicon swap in book/manage.html (the interim proxy does it today).
+
+## Coordination with the hosts-routes arc
+
+That arc builds a hosts table with one primary public host per tenant, where `publicUrl()` mints. Brands need links minted on the brand's host: the hosts table gets a nullable `brand_id`, and link minting becomes `brand's primary host ?? tenant's primary host`. Until then `brands.public_url` carries it. `/api/manage-config` can only be branded by Host, so it is that arc's.
+
+Shared file lanes: `routes/api.bookingViews.js`, `public/bookingviewsmanager.html`, `lib/firmConfig.js`. One arc at a time on each; the order is agreed between the two managers in scratch.
+
+## Interim in place
+
+- Cloudflare Worker `vmc-booking-proxy`: seven routes on virtualmediationcenter.com proxy `/b`, `/book`, `/api/book`, `/m`, `/api/m`, `/api/manage-config` to the firm's host and swap in VMC's favicon. It sends no `x-original-host`. The app sees Cloudflare's IP, so all VMC visitors share the per-IP limits (reads 30/min, bookings 5/10 min). The hosts arc's front-door Worker replaces it.
+
+## Prerequisites outside the code
+
+- **VMC text line:** confirm in RingCentral that SMS is enabled on 248-783-2000 and that it sits under a registered 10DLC campaign. If VMC is its own legal entity, its campaign is registered under VMC's brand.
+- **VMC email:** virtualmediationcenter.com has no mailbox (MX is forwarding only; no DKIM, no DMARC). `emailService.sendEmail` needs an `email_credentials` row for the sender, so sending as a VMC address needs a path first: a Workspace alias or secondary domain, or an SMTP sender. Either way SPF, DKIM and DMARC records go in DNS.
+- **Inbound replies** to the VMC line land in YisraCase like any other line's. Someone has to watch them.

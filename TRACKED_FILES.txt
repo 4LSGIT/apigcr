@@ -463,6 +463,7 @@ ref/2026-09-06_dbkq_definition.v1.2.json
 ref/ACCESS_CONTROL_DESIGN.md
 ref/AI_CONTEXT.md
 ref/AUDIT_TENANCY.md
+ref/BRANDS_DESIGN.md
 ref/CASEY_V2_DESIGN.md
 ref/CASEY_VISION.md
 ref/CHAT_DESIGN.md
