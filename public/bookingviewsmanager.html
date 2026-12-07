@@ -1065,11 +1065,51 @@ function clientValidate(p) {
   return null;
 }
 
+// Footer and thank-you HTML reach the public page through innerHTML (trusted
+// admin content), so a dropped "<" or a mailto without its "@" ships as
+// visible junk or a dead link and nothing downstream notices. Advisory only:
+// saveView asks before saving and never blocks (implied end tags such as a
+// bare <p> are valid HTML and will be listed too).
+const VOID_TAGS = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'];
+function htmlFieldProblems(html) {
+  const s = String(html || '');
+  if (!s.trim()) return [];
+  const out = [];
+  const open = [];
+  const tagRe = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^<>]*>/g;
+  let m;
+  while ((m = tagRe.exec(s))) {
+    const name = m[1].toLowerCase();
+    if (VOID_TAGS.includes(name) || m[0].endsWith('/>')) continue;
+    if (m[0][1] !== '/') { open.push(name); continue; }
+    const at = open.lastIndexOf(name);
+    if (at < 0) { out.push(`</${name}> has no opening <${name}>`); continue; }
+    open.splice(at).slice(1).forEach((t) => out.push(`<${t}> is never closed`));
+  }
+  open.forEach((t) => out.push(`<${t}> is never closed`));
+  const text = s.replace(tagRe, ' ');
+  const frag = text.match(/\/[a-zA-Z][a-zA-Z0-9]*\s*>/);
+  if (frag) out.push(`"${frag[0]}" in the text looks like a closing tag missing its "<"`);
+  if (/<[a-zA-Z\/]/.test(text)) out.push('a tag is missing its closing ">"');
+  const mailRe = /href\s*=\s*["']?mailto:([^"'\s>?]*)/gi;
+  while ((m = mailRe.exec(s))) {
+    if (!m[1].includes('@')) out.push(`mailto link "${m[1]}" has no @`);
+  }
+  return [...new Set(out)];
+}
+
 async function saveView() {
   hideErr();
   const payload = collectPayload();
   const errMsg = clientValidate(payload);
   if (errMsg) return showErr(errMsg);
+  const htmlIssues = [['Footer', payload.footer_html], ['Thank-you HTML', payload.thankyou_html]]
+    .map(([label, html]) => [label, htmlFieldProblems(html)])
+    .filter(([, list]) => list.length);
+  if (htmlIssues.length) {
+    const detail = htmlIssues.map(([label, list]) => `${label} looks broken:\n\u2022 ${list.join('\n\u2022 ')}`).join('\n\n');
+    if (!window.confirm(`${detail}\n\nSave anyway?`)) return;
+  }
 
   const saveBtn = E('f-save');
   saveBtn.disabled = true;

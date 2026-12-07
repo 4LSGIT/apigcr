@@ -40,6 +40,9 @@ them removes the slot.
    `horizon_days` (how far ahead), `granularity_min` (slot spacing),
    `buffer_min` (padding around existing appointments).
 5. Brand it — title, subtitle, accent colour, logo, thank-you HTML, footer.
+   Thank-you HTML and the footer go onto the page as written, so on Save the
+   manager checks them for a tag that is never closed, a closing tag missing
+   its `<`, or a `mailto:` link with no `@`, and asks before saving one.
 6. Decide what happens after: confirmation SMS and/or email, an optional
    YisraHook, and a `source_tag` that lands on the appointment.
 
