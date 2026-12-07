@@ -36,6 +36,7 @@ exactly as before brands existed.**
 | The **booking confirmation** text / email (a view's *confirmation template*) | The view's | Sent from the brand's text line / email address. `{{firm.*}}` in the template is the brand's. |
 | The **confirmation staff send** when they create, reschedule or cancel an appointment | The appointment's | The same: the brand's line and address, the brand's `{{firm.*}}`. |
 | The **text after the client cancels or reschedules** on the manage page | The appointment's | The brand's own message (else the firm's), from the brand's line. |
+| The **booking page** itself | The view's | The logo and where it links, when the view has none of its own: the brand's logo and website. A view's own logo wins. |
 | The **manage page** opened from a link (`/m/<token>`) | The appointment's | The phone number in "call us", the logo and where it links, and the fallback button. A booking view's own logo still wins over the brand's. |
 | **Sequence steps** — reminders, follow-ups | The appointment the sequence was started for | Nothing by itself: a step sends from whatever its *From* says. Use the placeholders below to make one template serve every brand. |
 

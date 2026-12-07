@@ -75,7 +75,8 @@ public short form, `4lsg.com/b/<slug>`, even though you are working in
 
 ### After booking: thank-you, then an optional thank-you page
 
-The visitor always sees the view's **thank-you message** first. Then:
+The visitor always sees the view's **thank-you message** first, centred under
+the view's logo (its own, else its brand's). Then:
 
 - **On the booking page itself** (a link to `4lsg.com/b/<slug>`) — if the view
   has a **Redirect after booking** (Thank-you section of the editor, `https://`

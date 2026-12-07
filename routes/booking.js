@@ -399,6 +399,18 @@ router.get('/api/book/:slug/config', async (req, res) => {
     const view = await loadView(req.db, req.params.slug);
     if (!view) return res.status(404).json({ status: 'error', code: 'not_found' });
 
+    // A view without a logo of its own shows its brand's (the manage page's
+    // order: view, then brand). An unbranded view reads nothing. A brand that
+    // cannot be read costs the page its logo, never the page.
+    let brand = null;
+    if (view.brand_id != null && (!view.logo_url || !view.logo_link_url)) {
+      try {
+        brand = await require('../services/brandService').getCached(req.db, view.brand_id);
+      } catch (e) {
+        console.warn('[booking] config: brand read failed, page shown without the brand logo:', e.message);
+      }
+    }
+
     // Provider names only in client_choice mode — fixed_one/any_auto views
     // never reveal who or how many providers back them.
     let providers = null;
@@ -473,8 +485,8 @@ router.get('/api/book/:slug/config', async (req, res) => {
       title:           view.title,
       subtitle:        view.subtitle,
       accent_color:    view.accent_color,
-      logo_url:        view.logo_url,
-      logo_link_url:   view.logo_link_url,
+      logo_url:        view.logo_url || (brand && brand.logo_url) || null,
+      logo_link_url:   view.logo_link_url || (brand && brand.site_url) || null,
       footer_html:     view.footer_html || null, // raw passthrough (admin-trusted)
       platform:        view.platform,
       appt_type:       view.appt_type,

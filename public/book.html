@@ -199,7 +199,8 @@
   .state-logo { display: block; margin: 0 auto 16px; max-height: 84px; max-width: 300px; }
   a.book-btn { display: block; box-sizing: border-box; text-decoration: none; text-align: center; }
   .call-note { color: var(--muted); font-size: 14px; margin-top: 12px; }
-  .thankyou { padding: 24px 4px; }
+  /* Centred like the head it replaces; the view's logo is put back above it. */
+  .thankyou { padding: 24px 4px; text-align: center; }
   .hidden { display: none !important; }
 
   /* ── Per-view footer (cfg.footer_html, admin-trusted) ───────
@@ -974,6 +975,16 @@
     if (r.ok && r.body && r.body.success) {
       // thankyou_html is trusted admin content (booking_views.thankyou_html).
       E('thankyou').innerHTML = r.body.thankyou_html || '<p>Thank you — your appointment has been booked.</p>';
+      // The head (logo, title) goes with #main, so the booked screen carries
+      // the logo itself — built as an element, never as markup.
+      if (cfg && cfg.logo_url) {
+        var tyLogo = document.createElement('img');
+        tyLogo.className = 'state-logo';
+        tyLogo.id = 'thankyou-logo';
+        tyLogo.alt = '';
+        tyLogo.src = cfg.logo_url;
+        E('thankyou').insertBefore(tyLogo, E('thankyou').firstChild);
+      }
       hide('main');
       show('thankyou');
       try { window.scrollTo(0, 0); } catch (e) {}

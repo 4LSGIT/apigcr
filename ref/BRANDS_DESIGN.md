@@ -29,6 +29,7 @@ What each used before brands was verified against `49423ab` and the live DB on 2
 | Staff-created appt confirmation | `services/apptService.js` `sendApptConfirmation` | The appointment's brand: its senders, else the firm's |
 | Reminders | `pre_appt` template 21, the unfiltered fallback (`consultation` and `mediation` have no template of their own) | Still the firm: client steps 1, 2 and 3 send `from: {{users.default_phone}}` (the provider's own line); step 4 is the staff reminder. BR3 switches the `from` |
 | Manage page, valid token | `GET /api/m/:token` | Logo and link: the view's, then the appointment's brand's, then the firm's. Phone and fallback: the brand's, else the firm's |
+| Booking page | `GET /api/book/:slug/config`, `public/book.html` | Logo and link: the view's, then the view's brand's (logo, website); no firm fallback, as before brands. The booked screen keeps the logo above the thank-you |
 | Manage page, bad token | `GET /api/manage-config` | Still the firm: firm logo, firm phone, `manage_fallback_url` |
 | Booking/manage page favicon | `public/book.html`, `public/manage.html` | Still the hardcoded firm favicon |
 | Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | `{{firm.public_url}}` is the brand's `public_url`, else `publicUrl()`. A template that types the firm's host still shows it |
@@ -88,6 +89,7 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
    - Resolver: merged `firm.*`, raw `brand.*`, `refs.brand_id` or derivation from `refs.appts`.
    - One sender helper, `sendersFor(db, { brandId })`, at the three code send sites in the table. In `sendApptConfirmation` a failed brand lookup sends nothing rather than falling back to the firm's line.
    - Manage page: `loadManageSettingsFor(db, appt)` lays the appointment's brand over the firm's manage settings — the two texts, the fallback link, logo, site and phone. `GET /api/m/:token` keeps its keys; `public/manage.html` is unchanged.
+   - Booking page (BR2c): `GET /api/book/:slug/config` serves the view's logo and link, else its brand's logo and website — one cached brand read, only for a branded view missing either; a failed read costs the logo, not the page. `public/book.html` puts the logo back on the booked screen and centres it (`tests/brandsBr2c.bookingPage.test.js`).
    - Tests: an unbranded send pinned at every site against the statements and output of the code before brands (the regression gate); the snapshot path untouched with no query; each field's fallback; a real-engine twin for the derivation query (`tests/brandsBr2*.test.js`).
 3. **BR3 — VMC cutover (data, Fred's console).**
    - Create the VMC brand row and point views 3/4/5 at it. Move them to `type_key='mediation'`, and give that type `client_attends=1` and a default length (it has `client_attends=0`, no length, and is unused).
