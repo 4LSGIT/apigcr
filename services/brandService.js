@@ -9,12 +9,30 @@
  * setting its schema COMMENT names; NULL is "use the firm's", never "blank".
  * Not a tenant — brands share data, staff and calendars.
  *
- * BR1 stores and serves the rows. Nothing sends from them yet: the merged
- * read (brand value ?? firm value) arrives with its first consumers in BR2.
+ * The rows are consumed through merged reads (brand value, else the firm's),
+ * each made where the firm value was already read:
+ *
+ *   sendersFor(db, { brandId })        { sms_from, email_from } for a client send
+ *   mergeTemplateIdentity(brand, …)    what the resolver's {{firm.*}} serves
+ *   rawBrandValues(brand)              what {{brand.*}} serves (nothing inherited)
+ *   routes/manage.js loadManageSettingsFor   the manage page's texts and links
+ *
+ * brandId null, invalid or naming no row → the firm, exactly. A RETIRED brand
+ * still brands the records stamped with it: retiring only stops offering it.
+ * attorney_name, debt_relief_statement and ad_label are never brandable
+ * (ruling 7) — always the firm's.
+ *
+ * The firm identity has two read paths and each caller keeps its own, so an
+ * unbranded send is what it was before brands existed: lib/firmConfig (cached,
+ * env fallback) for the template values, and a fresh app_settings read for
+ * the senders — which are not in firmConfig's registry at all. sendersFor is
+ * that fresh read; the resolver's {{firm.sms_from}} goes through it too, so a
+ * template and the send's real sender cannot disagree.
  *
  *   list(db)                     every brand, active first
  *   get(db, id)                  one row, or null
- *   getCached(db, id)            the same through a 60 s cache — for hot paths
+ *   getCached(db, id)            the same through a 60 s cache — for hot paths;
+ *                                every caller gets its own copy
  *   create(db, body, userId)     → the stored row
  *   update(db, id, body, userId) → the stored row (partial: only keys present)
  *   exists(db, id)               for writers of a brand_id column
@@ -28,10 +46,9 @@
  * mysql2 JSON: postal_address and manage_fallback_url are json columns —
  * stringified on write, parsed (already objects) on read.
  *
- * getCached hands every caller the SAME row object, and a read in flight
- * across a write can re-cache the old row for one TTL. Both are harmless while
- * nothing consumes it (BR1); its first consumer (BR2) clones what it merges
- * and gives the cache a generation check.
+ * The cache carries a generation, bumped by every write: a read that was in
+ * flight across a write returns what it read but does not cache it, so the
+ * old row cannot outlive the write by a TTL.
  */
 
 'use strict';
@@ -206,8 +223,11 @@ function validId(id) {
 
 // ── cache (per instance; other Cloud Run instances converge within TTL_MS) ──
 let cache = new Map();   // id → { row, at }
+let generation = 0;
 
-function invalidate() { cache = new Map(); }
+function invalidate() { cache = new Map(); generation += 1; }
+
+const copy = (row) => (row == null ? null : structuredClone(row));
 
 async function list(db) {
   const [rows] = await db.query('SELECT * FROM brands ORDER BY active DESC, name, id');
@@ -225,10 +245,104 @@ async function getCached(db, id, now = Date.now()) {
   const n = validId(id);
   if (!n) return null;
   const hit = cache.get(n);
-  if (hit && now - hit.at < TTL_MS) return hit.row;
+  if (hit && now - hit.at < TTL_MS) return copy(hit.row);
+  const gen = generation;
   const row = await get(db, n);
-  cache.set(n, { row, at: now });
-  return row;
+  if (gen === generation) cache.set(n, { row, at: now });
+  return copy(row);
+}
+
+// ── the merged reads ──
+
+const has = (v) => v != null && v !== '';
+
+/** The brand's row for a brand_id, or null — null, invalid and unknown ids alike. */
+async function rowFor(db, brandId) {
+  return brandId == null ? null : getCached(db, brandId);
+}
+
+/** json list of address lines → 'a, b' (lib/complianceFooter's rendering of firm_address). */
+function addressText(lines) {
+  if (!Array.isArray(lines)) return null;
+  const out = lines.map((l) => (l == null ? '' : String(l).trim())).filter(Boolean);
+  return out.length ? out.join(', ') : null;
+}
+
+/**
+ * The firm's own template identity, read now from lib/firmConfig (in memory —
+ * no query): what {{firm.*}} serves when a send has no brand. `fields` (a Set
+ * of field names) limits the reads beyond firmValues() to the ones asked for,
+ * so a text that names only {{firm.name}} reads what it always read.
+ */
+const FIRM_EXTRA = Object.freeze({
+  email:      (fc) => fc.cfg('firm_email'),
+  logo_url:   (fc) => fc.cfg('fe-firm_logo_url'),
+  site_url:   (fc) => fc.cfg('fe-firm_site_url'),
+  public_url: (fc) => fc.publicUrl(),
+});
+
+function firmIdentity(fields = null) {
+  const fc = require('../lib/firmConfig');
+  const t = (v) => { const s = v == null ? '' : String(v).trim(); return s || null; };
+  const out = { ...require('../lib/complianceFooter').firmValues() };
+  for (const f of Object.keys(FIRM_EXTRA)) {
+    if (!fields || fields.has(f)) out[f] = t(FIRM_EXTRA[f](fc));
+  }
+  return out;
+}
+
+/** The identity fields of firmIdentity() a brand row may override (never ruling 7's three). */
+const TEMPLATE_OVERRIDES = Object.freeze(['name', 'phone', 'email', 'logo_url', 'site_url', 'public_url']);
+
+/** firmIdentity() with a brand row's own values laid over it. Sync, no query. */
+function mergeTemplateIdentity(brand, fields = null) {
+  const out = firmIdentity(fields);
+  if (!brand) return out;
+  for (const f of TEMPLATE_OVERRIDES) if (has(brand[f]) && (!fields || f in out)) out[f] = brand[f];
+  const addr = addressText(brand.postal_address);
+  if (addr) out.postal_address = addr;
+  return out;
+}
+
+/** What {{brand.*}} serves: the brand's OWN stored values, nothing inherited. */
+const RAW_FIELDS = Object.freeze(['name', 'slug', 'phone', 'email', 'logo_url', 'site_url',
+  'sms_from', 'email_from', 'public_url', 'favicon_url']);
+
+function rawBrandValues(brand) {
+  if (!brand) return null;
+  const out = {};
+  for (const f of RAW_FIELDS) out[f] = has(brand[f]) ? brand[f] : null;
+  out.postal_address = addressText(brand.postal_address);
+  return out;
+}
+
+/**
+ * The senders of a client-facing send: the brand's line / address, else the
+ * firm settings sms_default_from / email_default_from, read fresh — the same
+ * read each send site made before brands. `sms` / `email` false leaves that
+ * key out of the settings read (and out of the result).
+ */
+async function sendersFor(db, { brandId = null, sms = true, email = true } = {}) {
+  return sendersOf(db, await rowFor(db, brandId), { sms, email });
+}
+
+/**
+ * sendersFor for a caller that already holds the brand row (or null). The
+ * settings read asks only for the keys the brand does not supply: with no
+ * brand it is the read the send sites always made; when the brand supplies
+ * every sender asked for there is no read at all.
+ */
+async function sendersOf(db, brand, { sms = true, email = true } = {}) {
+  const out = {};
+  const keys = [];
+  if (sms) { if (brand && has(brand.sms_from)) out.sms_from = brand.sms_from; else keys.push('sms_default_from'); }
+  if (email) { if (brand && has(brand.email_from)) out.email_from = brand.email_from; else keys.push('email_default_from'); }
+  if (keys.length) {
+    const settings = await require('./settingsService').getSettings(db, keys);
+    if (keys.includes('sms_default_from')) out.sms_from = settings.sms_default_from;
+    if (keys.includes('email_default_from')) out.email_from = settings.email_default_from;
+  }
+  return out;
 }
 
 async function exists(db, id) {
@@ -282,6 +396,7 @@ async function update(db, id, body, userId) {
 
 module.exports = {
   list, get, getCached, exists, create, update, invalidate,
-  FIELDS, JSON_FIELDS, TTL_MS,
+  sendersFor, sendersOf, firmIdentity, mergeTemplateIdentity, rawBrandValues,
+  FIELDS, JSON_FIELDS, TTL_MS, RAW_FIELDS,
   _test: { cleanField, assertSenders, rowOut },
 };

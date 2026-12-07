@@ -26,8 +26,16 @@
  * + app_settings — never from booking_views. Slice 9b adds
  * appts.appt_view_id (stored at booking time — no source_tag inference),
  * used here ONLY for branding: the originating view's logo / accent / link
- * win over the firm-wide fe-* defaults, so each part of the firm sees its
- * own look. A deleted view degrades to firm branding, never breaks.
+ * win over the appointment's brand's and the firm-wide fe-* defaults, so each
+ * part of the firm sees its own look. A deleted view degrades to the
+ * brand's / firm's branding, never breaks.
+ *
+ * ── The appointment's brand (appts.brand_id, Brands BR2) ──
+ * The two SMS templates, the fallback link, the logo, the site link and the
+ * "call us" phone are the brand's where the brand has one, else the firm's
+ * (loadManageSettingsFor); the texts go out from the brand's line. The
+ * policy toggles, the cutoff and the horizon are firm-wide, never branded.
+ * /api/manage-config has no appointment, so it is always the firm.
  * Reschedule/rebook keep provider, type, length identical; changing those
  * = call the office.
  *
@@ -208,6 +216,32 @@ async function loadManageSettings(db) {
     // fe-firm_phone is stored digits-canonical (e.g. 2484179800); format
     // here so manage/book pages render "(248) 417-9800" in "call us" copy.
     firm_phone:          formatDisplayPhone(s['fe-firm_phone']),   // optional — null when unset
+  };
+}
+
+/**
+ * Manage settings for ONE appointment: the firm's (above), with the
+ * appointment's brand laid over the brandable ones — the two texts, the
+ * fallback link, logo, site and phone. A brand's blank inherits the firm's.
+ * The allow flags, the cutoff and the horizon are firm-wide and never branded.
+ * No brand (or a brand_id naming no row) → loadManageSettings' result as is.
+ * A retired brand still applies: the appointment carries it.
+ */
+async function loadManageSettingsFor(db, appt) {
+  const cfg = await loadManageSettings(db);
+  if (!appt || appt.brand_id == null) return cfg;
+  const brand = await require('../services/brandService').getCached(db, appt.brand_id);
+  if (!brand) return cfg;
+  const str = (v) => (v == null ? '' : String(v).trim());
+  return {
+    ...cfg,
+    reschedule_template: str(brand.manage_reschedule_template) || cfg.reschedule_template,
+    cancel_template:     str(brand.manage_cancel_template) || cfg.cancel_template,
+    // The brand's link is stored as the object; resolveFallback reads the JSON text.
+    fallback_url_raw:    brand.manage_fallback_url ? JSON.stringify(brand.manage_fallback_url) : cfg.fallback_url_raw,
+    firm_logo_url:       brand.logo_url || cfg.firm_logo_url,
+    firm_site_url:       brand.site_url || cfg.firm_site_url,
+    firm_phone:          formatDisplayPhone(brand.phone) || cfg.firm_phone,
   };
 }
 
@@ -402,17 +436,19 @@ const NOT_FOUND = { status: 'error', code: 'not_found' };
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Resolve `template` against {contacts, appts} refs and SMS the contact via
- * sms_default_from. Empty template / missing phone / missing sender → no-op.
- * Never affects the response; failures alert.
+ * Resolve `template` against {contacts, appts} refs and SMS the contact from
+ * the appointment's brand's line, else sms_default_from (brandService.
+ * sendersFor). `brandId` is the appointment's stamped brand (null = the firm);
+ * the template sees the same brand. Empty template / missing phone / missing
+ * sender → no-op. Never affects the response; failures alert.
  */
-function fireManageSms(db, template, { contactId, apptId, kind }) {
+function fireManageSms(db, template, { contactId, apptId, kind, brandId = null }) {
   if (!template) return;
   (async () => {
     const r = await resolveTemplate({
       db,
       text:   template,
-      refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId } },
+      refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId }, brand_id: brandId ?? null },
       strict: false,
     });
     const message = (r.text || '').trim();
@@ -420,12 +456,12 @@ function fireManageSms(db, template, { contactId, apptId, kind }) {
     if (r.unresolved?.length) {
       console.warn(`[manage] ${kind} template left unresolved placeholders:`, r.unresolved);
     }
-    const settings = await getSettings(db, ['sms_default_from']);
+    const senders = await require('../services/brandService').sendersFor(db, { brandId, email: false });
     const [[contact]] = await db.query(
       'SELECT contact_phone FROM contacts WHERE contact_id = ?',
       [contactId]
     );
-    if (contact?.contact_phone && settings.sms_default_from) {
+    if (contact?.contact_phone && senders.sms_from) {
       // An automated text never goes to an opted-out number (ruling
       // 2026-10-27) — logged, not alerted: expected behaviour.
       const optedOut = await require('../services/optoutService').findOptedOut(db, 'sms', contact.contact_phone);
@@ -433,7 +469,7 @@ function fireManageSms(db, template, { contactId, apptId, kind }) {
         console.log(`[manage] ${kind} SMS skipped — contact ${contactId}'s number opted out (appt ${apptId})`);
         return;
       }
-      await phoneService.sendSms(db, settings.sms_default_from, contact.contact_phone, message);
+      await phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message);
     }
   })().catch(err => alert(db, {
     source: 'app', kind: `manage_${kind}_sms_failed`, severity: 'error',
@@ -513,7 +549,7 @@ router.get('/api/m/:token', async (req, res) => {
     const appt = await loadApptByToken(req.db, req.params.token);
     if (!appt) return res.status(404).json(NOT_FOUND);
 
-    const cfg = await loadManageSettings(req.db);
+    const cfg = await loadManageSettingsFor(req.db, appt);
 
     // Canceled appts: surface the cancel date so the banner reads as a
     // past-tense statement about THIS appt — a client who already rebooked
@@ -577,8 +613,9 @@ router.get('/api/m/:token', async (req, res) => {
         url:         fb.url,
         button_text: fb.button_text,
       },
-      // Branding: originating view (appt_view_id) wins; firm-wide fe-*
-      // settings are the fallback for internal/legacy/view-deleted appts.
+      // Branding: originating view (appt_view_id) wins, then the
+      // appointment's brand, then the firm-wide fe-* settings (cfg holds
+      // brand-else-firm — loadManageSettingsFor).
       logo_url:      appt.view_logo_url      || cfg.firm_logo_url,
       logo_link_url: appt.view_logo_link_url || cfg.firm_site_url,
       accent_color:  appt.view_accent_color  || null,   // null → page default
@@ -647,7 +684,7 @@ router.post('/api/m/:token/cancel', async (req, res) => {
     const appt = await loadApptByToken(req.db, req.params.token);
     if (!appt) return res.status(404).json(NOT_FOUND);
 
-    const cfg = await loadManageSettings(req.db);
+    const cfg = await loadManageSettingsFor(req.db, appt);
     if (!computeCanCancel(appt, cfg)) {
       return res.status(409).json({ status: 'error', code: 'not_modifiable' });
     }
@@ -673,6 +710,7 @@ router.post('/api/m/:token/cancel', async (req, res) => {
       contactId: appt.appt_client_id,
       apptId:    appt.appt_id,
       kind:      'cancel',
+      brandId:   appt.brand_id ?? null,
     });
 
     res.json({ success: true });
@@ -694,7 +732,7 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     const appt = await loadApptByToken(req.db, req.params.token);
     if (!appt) return res.status(404).json(NOT_FOUND);
 
-    const cfg = await loadManageSettings(req.db);
+    const cfg = await loadManageSettingsFor(req.db, appt);
     const mayReschedule = computeCanReschedule(appt, cfg);  // Scheduled path
     const mayRebook     = computeCanRebook(appt, cfg);      // Canceled path
     if (!mayReschedule && !mayRebook) {
@@ -832,6 +870,7 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
       contactId: appt.appt_client_id,
       apptId:    result.new_appt_id,
       kind:      'reschedule',
+      brandId:   appt.brand_id ?? null,   // the successor carries the same stamp
     });
 
     res.json({
@@ -853,6 +892,7 @@ module.exports = router;
 // these ride along as properties.
 module.exports._test = {
   loadManageSettings,
+  loadManageSettingsFor,
   computeWindowOk,
   computeCanCancel,
   computeCanReschedule,

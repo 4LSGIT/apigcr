@@ -5235,6 +5235,8 @@ function seqShowPlaceholderRef() {
             <tr><td><code>{{tasks.X}}</code></td><td><code>trigger_data.task_id</code></td><td>When caller passed task_id</td></tr>
             <tr><td><code>{{users.X}}</code></td><td><code>trigger_data.user ?? user_id ?? appt_with</code></td><td>Fallback chain; users PK column is <code>user</code> (not <code>user_id</code>)</td></tr>
             <tr><td><code>{{trigger_data.X}}</code></td><td><em>n/a — pseudo-table</em></td><td>Always; dot-paths supported (<code>{{trigger_data.a.b.c}}</code>)</td></tr>
+            <tr><td><code>{{firm.X}}</code></td><td><em>n/a — the appointment's brand, else the firm</em></td><td>Always. <code>name</code>, <code>phone</code>, <code>email</code>, <code>postal_address</code>, <code>logo_url</code>, <code>site_url</code>, <code>public_url</code>, <code>sms_from</code>, <code>email_from</code>: the brand's value when the step's appointment has a brand with one, else the firm's</td></tr>
+            <tr><td><code>{{brand.X}}</code></td><td><em>n/a — the appointment's brand only</em></td><td>Empty when the appointment has no brand, or the brand leaves the field blank — use with a default: <code>{{brand.sms_from|default:{{users.default_phone}}}}</code></td></tr>
           </tbody>
         </table>
       </div>

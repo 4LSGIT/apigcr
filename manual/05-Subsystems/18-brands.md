@@ -17,11 +17,156 @@ A brand is an **override layer** on the firm's identity. Every detail except the
 name is optional, and **a blank means "use the firm's"** — so a brand that only
 needs its own name and phone line fills in two fields and inherits the rest.
 
-> **Stored now, used in a coming update.** Today the Brands tab stores a brand's
-> details and a booking view records which brand it books for; every message and
-> client page still goes out as the firm. The tab says so in a line at the top.
-> When the sends begin reading the brand, that line goes away and this note with
-> it.
+For example: the firm's mediation practice, Virtual Mediation Center, is a
+brand. A client who books a mediation on its booking page gets the confirmation
+from the mediation center's own phone line, under its name, with links on its
+own site — not from the law firm.
+
+## What a brand changes for a client
+
+A brand reaches a client through an **appointment**. A booking view has a brand;
+every appointment booked through that view is stamped with it
+(`appts.brand_id`), and keeps it when the appointment is rescheduled, when the
+client rebooks from the manage page, and when the view is later edited, deleted
+or the brand retired. Everything below reads that stamp. **No brand = the firm,
+exactly as before brands existed.**
+
+| What the client gets | Which brand | What the brand changes |
+|---|---|---|
+| The **booking confirmation** text / email (a view's *confirmation template*) | The view's | Sent from the brand's text line / email address. `{{firm.*}}` in the template is the brand's. |
+| The **confirmation staff send** when they create, reschedule or cancel an appointment | The appointment's | The same: the brand's line and address, the brand's `{{firm.*}}`. |
+| The **text after the client cancels or reschedules** on the manage page | The appointment's | The brand's own message (else the firm's), from the brand's line. |
+| The **manage page** opened from a link (`/m/<token>`) | The appointment's | The phone number in "call us", the logo and where it links, and the fallback button. A booking view's own logo still wins over the brand's. |
+| **Sequence steps** — reminders, follow-ups | The appointment the sequence was started for | Nothing by itself: a step sends from whatever its *From* says. Use the placeholders below to make one template serve every brand. |
+
+Each detail falls back **on its own**: a brand with a phone line but no email
+address texts from its line and emails from the firm's address.
+
+### A client got a text from the wrong number, or under the wrong name
+
+Why did a client of the mediation practice get a text from the law firm's
+number — or a firm client one from a brand's? Work out which brand the
+appointment has, then which sender the message used:
+
+1. **The appointment's brand.** It is whatever the booking view had *when the
+   client booked*. If the brand was put on the view afterwards, the appointment
+   did not get it and never will: its texts are the firm's. If the wrong brand
+   was on the view, the appointment keeps that wrong brand. An appointment staff
+   entered by hand has no brand.
+2. **The brand's *Texts come from*.** Blank means the firm's default text line,
+   so a brand with no line of its own texts from the firm's number under the
+   brand's name. The same for *Email comes from*.
+3. **For a reminder or follow-up, the sequence step's *From*.** A fixed number,
+   or `{{users.default_phone}}`, ignores the brand; the idiom below does not.
+4. **The wording.** A template that has the firm's name or number typed into it
+   says the wrong name whatever number it came from — see the placeholders
+   below. A brand that did not write its own manage-page texts sends the firm's.
+
+A message already sent cannot be changed; fix the view, the brand or the
+template for the next one.
+
+### What a brand does not change
+
+- **Who may cancel or reschedule, the cutoff and the booking horizon** on the
+  manage page — firm-wide settings, the same for every brand.
+- **Opt-outs.** A STOP to any line stops automated texts from every brand's
+  line and the firm's: consent belongs to the client's number, not to the line.
+- **Notices to staff** — the office and provider texts about an appointment.
+- **Staff-created appointments** have no brand: there is no control for it yet,
+  so an appointment entered by hand in YisraCase is the firm's. Reschedule a
+  branded appointment and the new one keeps the brand.
+- **The manage page without a valid link** (`/m/` with a bad or missing token)
+  shows the firm: there is no appointment to read a brand from.
+- **Campaigns** and their compliance footer — the firm's identity. A campaign
+  body has six `{{firm.X}}` fields only: `name`, `postal_address`, `phone`,
+  `attorney_name`, `debt_relief_statement`, `ad_label`. The other `firm`
+  fields in the table below and every `{{brand.X}}` do not exist in a
+  campaign, and a message whose body uses one is not sent (the preview fills the
+  `firm` ones in anyway — do not rely on it).
+- The **client portal**, **e-sign** documents and **form PDFs** — the firm's
+  identity. `{{brand.*}}` is refused in e-sign fields and portal cards.
+- **Workflow steps.** `{{firm.*}}` and `{{brand.*}}` do not exist there. One
+  near miss: a `send_email` step that uses a *design* fills the design's merge
+  tags for the contact only, so `{{firm.*}}` there is always the firm's.
+- **The responsible attorney, the debt-relief statement and the "Advertisement"
+  label** are the law firm's and cannot be set per brand. Do not use
+  `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}` or
+  `{{firm.ad_label}}` in a message for a brand that is not the law firm.
+- **The browser-tab icon** of the booking and manage pages (the field is stored
+  for it).
+
+## Placeholders: `{{firm.*}}` and `{{brand.*}}`
+
+Two families, usable wherever a message is filled in for an appointment — a
+view's confirmation template, the staff confirmation, the manage-page texts and
+sequence steps (see [Variables & templating](../03-YisraFlow/06-variables-templating.md)).
+
+- **`{{firm.X}}` is merged**: the appointment's brand's value when the brand has
+  one, else the firm's. It always has an answer where the firm does. Write
+  templates with this one.
+- **`{{brand.X}}` is the brand's own value only**: empty when the appointment
+  has no brand, or the brand leaves that field blank. Use it with `|default:`
+  when the fallback should be something other than the firm's setting.
+
+| Field | `{{firm.X}}` — brand, else firm | `{{brand.X}}` — brand only |
+|---|---|---|
+| `name` | the brand's name, else the firm's | the brand's name |
+| `phone` | the brand's phone, else the firm's (add `\|phone` to format it) | the brand's phone |
+| `email` | the brand's contact email, else the firm's | the brand's contact email |
+| `postal_address` | the address on one line | the brand's address on one line |
+| `logo_url`, `site_url` | logo and website addresses | the brand's |
+| `public_url` | the address client links are built on, e.g. `{{firm.public_url}}/m/{{appts.appt_manage_token}}` — this one and not `site_url`, which is stored with a closing `/` and would give `//m/…` | the brand's |
+| `sms_from` | the brand's text line, else the firm's default text line | the brand's text line |
+| `email_from` | the brand's sending address, else the firm's default sender | the brand's sending address |
+| `slug`, `favicon_url` | — | the brand's |
+| `attorney_name`, `debt_relief_statement`, `ad_label` | always the firm's | — |
+
+**The idiom for a sender.** A reminder that should come from the brand's line
+for a branded appointment and from the provider's own line otherwise:
+
+```
+From:  {{brand.sms_from|default:{{users.default_phone}}}}
+```
+
+`{{firm.sms_from}}` would instead fall back to the firm's default text line.
+The same shape works for any field: `{{brand.name|default:our office}}`.
+
+An unknown field, or a `{{brand.X}}` with no brand and no default, is left in
+the text as written — test a template with one branded and one unbranded
+appointment before relying on it.
+
+## Set up a new brand
+
+1. **Decide the senders first.** A text line must be one of the firm's active
+   phone lines with a credential, enabled for
+   texting at the carrier and registered for it. An email address must be one of
+   the firm's sending addresses (it needs sending credentials, and its domain
+   needs SPF / DKIM / DMARC). Neither is required: a blank inherits the firm's.
+2. **Create the brand** — More → YisraCase Config → Brands → **New brand**.
+   Name and slug are required. Fill in what differs from the firm: phone, email,
+   logo, website, address, the two senders, and the **public site address** if
+   client links should be on the brand's own site.
+3. **Write its manage-page texts and fallback link**, or leave them blank to
+   use the firm's. Read the firm's first (Settings → Booking): if they name the
+   firm or link to the firm's booking page, a blank here sends that to the
+   brand's clients. A brand with no fallback link of its own shows the firm's.
+4. **Point its booking views at it** — Booking Manager → the view → **Brand** →
+   Save. Appointments booked from then on carry the brand; earlier ones do not
+   change.
+5. **Check each view's confirmation template.** Replace a typed firm name,
+   number or link with `{{firm.name}}`, `{{firm.phone|phone}}` and
+   `{{firm.public_url}}/…`, so the one template is right for any brand.
+6. **Check the sequences those appointments start** (reminders): the wording,
+   and each client step's *From* — use the sender idiom above.
+7. **Test with one booking.** Book through the view with your own number and
+   address, then check: the confirmation's sender and wording; the manage link
+   opens with the brand's logo, phone and fallback button; cancel it and read
+   the text that follows; and in Reports (or ask Casey) that the appointment's
+   `brand_id` is the brand's. A reply to the brand's line lands in YisraCase
+   like any other line's — decide who watches it.
+
+To take a brand off a view, set the view back to *The firm (no brand)*.
+Appointments already booked keep the brand they were booked under.
 
 ## The list
 
@@ -41,10 +186,10 @@ opens a blank one.
 | **Postal address** | One line of the address per line, up to 6. | The firm's address |
 | **Texts come from** | The phone line a branded text is sent from. Pick one of the firm's active lines; the line must have a credential to send with. | The firm's default text line |
 | **Email comes from** | The address a branded email is sent from. Pick one of the firm's sending addresses. | The firm's default sender |
-| **Text after a client cancels / reschedules** | The message sent after a client uses the manage page. `{{placeholders}}` work, as in the firm's own messages. Up to 2000 characters. | The firm's message |
-| **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link |
-| **Public site address** | The address client links are built on, like `https://example.com` — `https`, and no path. | The firm's own site address |
-| **Browser-tab icon URL** | The small icon a browser shows on the tab. | The pages' built-in icon |
+| **Text after a client cancels / reschedules** | The message sent after a client uses the manage page, from the brand's text line. `{{placeholders}}` work, as in the firm's own messages. Up to 2000 characters. | The firm's message |
+| **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
+| **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The firm's own site address |
+| **Browser-tab icon URL** | The small icon a browser shows on the tab. Stored; the pages do not use it yet. | The pages' built-in icon |
 
 Under each field the tab shows what a blank inherits — *Blank = the firm's:
 (248) 555-0100* — when it can read the firm's current value. Where it cannot
@@ -64,7 +209,8 @@ brand, or Refresh, asks before discarding unsaved changes.
 
 There is **no delete**. Booking views and appointments point at their brand, so
 a brand that is no longer wanted is **retired**: it stays on the records that
-already use it and is no longer offered for new booking views. **Retire this
+already use it — their texts, emails and manage page keep the brand's name,
+senders and links — and is no longer offered for new booking views. **Retire this
 brand** asks first; a retired brand shows **Restore this brand**, which puts it
 back. Save or cancel any unsaved edits first — the button waits for that.
 

@@ -61,8 +61,28 @@ body. Governing migrations in `ref/migrations/`.*
   (bind 17, last), the booking widget hands its view's brand, and the two successor
   paths — `rescheduleAppt` and the manage-page rebook — hand the PREDECESSOR's, so a
   view edited later cannot re-brand a booking. `POST /api/appts` pins `brand_id: null` after
-  its body spread: a staff-created appointment has no brand control yet. Nothing sends from a brand yet (BR2).
+  its body spread: a staff-created appointment has no brand control yet.
   `brands` and `appts.brand_id` are in the report manifest.
+- **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
+  `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
+  a RETIRED brand still brands the appointments stamped with it. There is no one
+  "identity" read: each consumer merges where it already read the firm —
+  `brandService.sendersFor(db, {brandId})` is the senders of a
+  client send — used at exactly three sites: `routes/booking.js` `fireSideEffects` (the
+  view's brand), `routes/manage.js` `fireManageSms` (the appointment's), `apptService.
+  sendApptConfirmation` (one `SELECT brand_id FROM appts`; if it throws, nothing is sent —
+  never a fallback to the firm line). Each site passes `refs.brand_id` to the resolver.
+  Staff / office / provider notices are not branded; opt-out is global. INVARIANT — the
+  firm identity has TWO read paths and each caller keeps its own: `lib/firmConfig`
+  (cached, env fallback) for template values, a fresh `getSettings` for the senders and
+  the manage settings (`sms_default_from`, `email_default_from` and `manage_*` are NOT in
+  firmConfig's REGISTRY — `cfg()` throws on them). So `routes/manage.js` overlays the
+  brand row on `loadManageSettings` (`loadManageSettingsFor`): texts, fallback link,
+  logo, site, phone; the view's logo still wins; allow flags / cutoff / horizon stay
+  firm-wide; `/api/manage-config` (no token) stays the firm (Host-branding is the
+  hosts arc's). `getCached` hands out copies and a generation counter stops a read in
+  flight across a write from re-caching the old row. Resolver: §8. Operator
+  view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
   lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and
@@ -1637,11 +1657,26 @@ Tests: `tests/sequences.stepValidation.test.js`, gated
 - `POST /resolve` always HTTP 200 — check body.
 Filters: `|date:fmt`, `|phone`, `|upper`, chained `|default:`.
 Pseudo-tables (`PSEUDO_TABLES`, no SQL, dot-paths): `trigger_data.*` and
-`send.*` from `refs.<name>` only; `firm.*` (name, postal_address, phone,
-attorney_name, debt_relief_statement, ad_label) from `refs.firm` when given,
-else `lib/complianceFooter.firmValues()` (firmConfig, in memory). Unset →
-unresolved, `|default:` fills. `scanExpressionRefs` still reports `send` /
-`firm` as table refs, so whitelist validators built on it refuse them.
+`send.*` from `refs.<name>` only. `firm.*` from `refs.firm` when given (a
+campaign's send-start snapshot of `lib/complianceFooter.firmValues()` — it wins
+UNTOUCHED: no brand, no lookup, and `firmValues()` itself is not to grow, it is
+the snapshot's shape); else MERGED — the send's brand over the firm
+(`brandService.mergeTemplateIdentity`): name, postal_address, phone, email,
+logo_url, site_url, public_url, sms_from, email_from, plus attorney_name,
+debt_relief_statement, ad_label which are always the firm's. Firm values come
+from firmConfig in memory; `firm.sms_from` / `firm.email_from` are one fresh
+`getSettings` read (`brandService.sendersOf`, the read the send sites make), made
+only when the text names one the brand does not supply. `brand.*` is RAW — the
+brand's own stored values, unresolved with no brand; never from `refs.brand`.
+The send's brand: `refs.brand_id` when the key is present (null = the firm, no
+lookup); else, only when the text holds a `firm.*` / `brand.*` placeholder and
+`refs.appts` is anchored on `appt_id`, one `SELECT brand_id FROM appts`.
+`buildRefsForStep` gives sequence steps `refs.appts`, so a step's `from` may be
+`{{brand.sms_from|default:{{users.default_phone}}}}`. Workflow steps do not use
+the resolver (one exception: a `send_email` design's merge tags, contacts-only
+refs). Unset → unresolved, `|default:` fills. `scanExpressionRefs` still reports
+`send` / `firm` / `brand` as table refs, so its two whitelist validators (esign
+expressions, portal cards) refuse them.
 `setting.*` (fourth pseudo-table, 2026-11-30) — see App settings below.
 
 **App settings — `{{setting.KEY[.id|.email|.phone|.name]}}`** (`lib/settingRefs.js`,

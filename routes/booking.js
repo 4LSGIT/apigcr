@@ -116,7 +116,6 @@ const contactService   = require('../services/contactService');
 const emailService     = require('../services/emailService');
 const phoneService     = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
-const { getSettings }  = require('../services/settingsService');
 const { FIRM_TZ }      = require('../services/timezoneService');
 const { alert }        = require('../lib/alerting');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
@@ -840,10 +839,12 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
 }
 
 /**
- * Post-create side effects: template confirmation (SMS/email via the
- * app_settings default senders, same convention as
- * apptService.sendApptConfirmation) and the view's hook. All fire-and-forget;
- * failures alert but never affect the response.
+ * Post-create side effects: template confirmation (SMS/email from the view's
+ * brand's senders, else the app_settings default senders — brandService.
+ * sendersFor, same convention as apptService.sendApptConfirmation) and the
+ * view's hook. The template sees the same brand ({{firm.*}} merged,
+ * {{brand.*}} raw): view.brand_id is what the appointment was just stamped
+ * with. All fire-and-forget; failures alert but never affect the response.
  */
 function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
   // ── Confirmation ──
@@ -852,7 +853,7 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
       const r = await resolveTemplate({
         db,
         text:   view.confirm_template,
-        refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId } },
+        refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId }, brand_id: view.brand_id ?? null },
         strict: false,
       });
       const message = r.text;
@@ -861,7 +862,7 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
         console.warn(`[booking] confirm template left unresolved placeholders (view=${view.slug}):`, r.unresolved);
       }
 
-      const settings = await getSettings(db, ['sms_default_from', 'email_default_from']);
+      const senders = await require('../services/brandService').sendersFor(db, { brandId: view.brand_id ?? null });
       const [[contact]] = await db.query(
         'SELECT contact_phone, contact_email FROM contacts WHERE contact_id = ?',
         [contactId]
@@ -879,8 +880,8 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
       if (smsOptedOut)   console.log(`[booking] confirmation SMS skipped — contact ${contactId}'s number opted out (view=${view.slug} appt=${apptId})`);
       if (emailOptedOut) console.log(`[booking] confirmation email skipped — contact ${contactId}'s address opted out (view=${view.slug} appt=${apptId})`);
 
-      if (view.confirm_sms && !smsOptedOut && contact?.contact_phone && settings.sms_default_from) {
-        phoneService.sendSms(db, settings.sms_default_from, contact.contact_phone, message)
+      if (view.confirm_sms && !smsOptedOut && contact?.contact_phone && senders.sms_from) {
+        phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message)
           .catch(err => alert(db, {
             source: 'app', kind: 'booking_confirm_sms_failed', severity: 'error',
             group_key: `booking_confirm:${view.slug}`,
@@ -888,9 +889,9 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
             message: `view=${view.slug} appt=${apptId} contact=${contactId}: ${err.message}`,
           }));
       }
-      if (view.confirm_email && !emailOptedOut && contact?.contact_email && settings.email_default_from) {
+      if (view.confirm_email && !emailOptedOut && contact?.contact_email && senders.email_from) {
         emailService.sendEmail(db, {
-          from:    settings.email_default_from,
+          from:    senders.email_from,
           to:      contact.contact_email,
           subject: view.title || 'Appointment Confirmation',
           text:    message,

@@ -91,7 +91,7 @@ the action no matter how far out the appointment is.
 | `manage_reschedule_template` | Client reschedules or rebooks on the page |
 
 Both are SMS templates using the standard [resolver placeholders](../03-YisraFlow/06-variables-templating.md)
-(`{{contacts.…}}`, `{{appts.…}}`), resolved against the appointment the
+(`{{contacts.…}}`, `{{appts.…}}`, `{{firm.…}}`), resolved against the appointment the
 message describes — for a reschedule that is the **new** appointment, so
 `{{appts.appt_manage_token|default:}}` embeds the *new* link. Blank = send
 nothing. Note `manage_reschedule_template` is dormant while
@@ -117,6 +117,26 @@ firm website link (`fe-firm_site_url`), and with that also unset, to plain
 > Don't be alarmed by a "Book a new time" button on a locked-down page —
 > that is this setting, not a hole in the policy toggles. If even that door
 > is unwanted, blank the setting (Example 4 below).
+
+### An appointment with a brand
+
+When the appointment was booked under a [brand](../05-Subsystems/18-brands.md)
+— one of the firm's other public faces, such as its mediation practice — the
+page and its texts are the brand's wherever the brand has its own value, and
+the firm's wherever it does not:
+
+| On the page / in the text | Comes from |
+|---|---|
+| The two follow-up messages | The brand's own *text after a client cancels / reschedules*, else the settings above. Sent from the brand's text line, else `sms_default_from`. `{{firm.name}}`, `{{firm.phone}}`, `{{firm.public_url}}` in either text are the brand's. |
+| The fallback button | The brand's fallback link, else `manage_fallback_url`; with neither, the brand's website, else the firm's. |
+| The phone number in "call us" | The brand's phone, else `fe-firm_phone`. |
+| The logo and where it links | The booking view's own logo first, then the brand's, then the firm's. |
+
+The **policy toggles, the cutoff and the horizon are firm-wide**: no brand can
+allow what the firm has turned off. A link with a bad or missing token shows
+the firm's page, since there is no appointment to read a brand from. The firm's
+own texts and fallback link reach a brand's clients whenever the brand leaves
+its own blank — word them, or fill the brand's in, with that in mind.
 
 ---
 
@@ -206,7 +226,8 @@ GET https://4lsg.com/api/m/<token>
 ```
 
 Returns the status plus the resolved flags: `can_cancel`, `can_reschedule`,
-`can_rebook`, and the `fallback` object. If the flags say `false`, the
+`can_rebook`, and the `fallback` object, `firm_phone`, `logo_url` and
+`logo_link_url` — already the brand's for a branded appointment. If the flags say `false`, the
 buttons cannot appear and the actions cannot succeed, whatever the page
 looks like in a stale browser tab (a cached page might *show* a button, but
 the server rejects the action).

@@ -1390,6 +1390,9 @@ tests/bookingSrcTag.test.js
 tests/bookingViewsHtmlCheck.test.js
 tests/brands.mysql.test.js
 tests/brandsBr1.test.js
+tests/brandsBr2.manage.test.js
+tests/brandsBr2.mysql.test.js
+tests/brandsBr2.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js
@@ -1452,6 +1455,7 @@ tests/caseyCards.mysql.test.js
 tests/caseyCardsSettle.test.js
 tests/caseyChats.mysql.test.js
 tests/caseyFlagTool.test.js
+tests/caseyKnowledge.brands.test.js
 tests/caseyKnowledge.settingRefs.test.js
 tests/caseyLoop.test.js
 tests/caseyMailTriage.panes.test.js
@@ -1768,6 +1772,7 @@ tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
 tests/guestCodeLanes.test.js
 tests/helpers/bcPolyfill.js
+tests/helpers/brandsBr2World.js
 tests/helpers/campaignDesignerSmoke.js
 tests/helpers/caseyMemoryCards.js
 tests/helpers/caseyNotesDb.js

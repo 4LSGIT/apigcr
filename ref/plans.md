@@ -2707,6 +2707,18 @@ with the other two tabs".
   derived from the name. Casey remains the non-technical interface
   proper (an "add this step" card) — ASK_CASEY_2's lane.
 
+## From the brands arc — BR2 (2026-12-07)
+
+- **Campaign preview and send disagree on `{{firm.*}}`.** `campaignService.
+  previewCampaign` resolves with refs `{contacts}` only, so the resolver serves
+  its live merged firm identity — since BR2 that includes `email`, `logo_url`,
+  `site_url`, `public_url`, `sms_from`, `email_from`. The send (`renderMarketing`)
+  passes the six-field `firmValues()` snapshot as `refs.firm`, strict, so those
+  six extra placeholders are unresolved there and the send refuses the body. A
+  preview can look right for a body that will not send. Fix on the campaign
+  side: the preview passes the same `refs.firm` snapshot the send does (then
+  both refuse alike), or the snapshot grows the fields. YisraMail's lane.
+
 ## From the Casey v2 arc — S0 review (2026-11-22)
 
 - **Mount-prefix read truncates a multi-segment prefix.** `scripts/updateRoutes.js`

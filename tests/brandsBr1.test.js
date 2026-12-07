@@ -496,6 +496,8 @@ describe('the manage-page rebook carries the canceled row\'s brand', () => {
       if (/^SELECT RELEASE_LOCK/i.test(flat)) return [[{ r: 1 }]];
       if (/^SELECT appt_status FROM appts WHERE appt_id/i.test(flat)) return [[{ appt_status: apptRow.appt_status }]];
       if (/^SELECT appt_manage_token FROM appts/i.test(flat)) return [[{ appt_manage_token: 'b'.repeat(32) }]];
+      // BR2: the manage settings are read for the appointment's brand. No such row here → the firm's.
+      if (/^SELECT \* FROM brands WHERE id = \? LIMIT 1$/i.test(flat)) return [[]];
       throw new Error('unrouted SQL: ' + flat.slice(0, 80));
     };
     const db = { query: handler, getConnection: async () => ({ query: handler, release: () => {} }) };

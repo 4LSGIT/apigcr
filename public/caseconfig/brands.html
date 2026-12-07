@@ -42,10 +42,6 @@
     #wrap { height: 100%; overflow: auto; padding: 16px; }
     .br-page { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
     .br-intro { font-size: 13px; color: var(--text-2); line-height: 1.5; }
-    .br-coming {
-      border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45;
-      background: var(--warn-soft); color: var(--warn-on-soft); border: 1px solid var(--border);
-    }
     .br-banner {
       border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45;
       background: var(--danger-soft); color: var(--danger-on-soft); border: 1px solid var(--danger);
@@ -126,9 +122,6 @@
       senders — over the same clients, staff and calendars. Every detail below except the name is an override:
       leave it blank and the brand uses the firm's. A booking view is given its brand in the Booking Manager.
       Changing brands needs the firm-settings permission (everyone else sees them read-only).</p>
-    <!-- BR2 removes this ONE element when the sends and the manage page begin reading the brand. -->
-    <p class="br-coming" id="br-coming-note"><i class="fa-solid fa-circle-info"></i> These details are stored now.
-      Messages and client pages begin using them in a coming update — until then everything still goes out as the firm.</p>
     <div class="br-banner" id="br-banner" role="alert" hidden></div>
 
     <section class="br-section" id="br-sec-list">

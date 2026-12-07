@@ -209,12 +209,13 @@ describe('the list', () => {
     expect(t.banner()).toBe(SESSION_MSG);
   });
 
-  test('the "coming update" line is ONE element with an id (BR2 removes it)', () => {
-    expect(HTML.match(/id="br-coming-note"/g)).toHaveLength(1);
+  test('the page no longer says its details are unused: the sends and the manage page read the brand (BR2)', () => {
+    expect(HTML).not.toMatch(/br-coming/);
     const dom = new JSDOM(pageHtml().replace(/<script>[\s\S]*?<\/script>/g, ''));
-    const el = dom.window.document.getElementById('br-coming-note');
-    expect(el.textContent.replace(/\s+/g, ' ').trim()).toBe('These details are stored now. Messages and client pages begin using them in a coming update — until then everything still goes out as the firm.');
-    expect(el.children.length).toBe(1);                       // its icon only
+    const text = dom.window.document.body.textContent.replace(/\s+/g, ' ');
+    expect(text).not.toMatch(/coming update|stored now|still goes out as the firm/i);
+    // the intro is now the first thing on the page, straight above the (hidden) banner
+    expect(dom.window.document.querySelector('.br-intro').nextElementSibling.id).toBe('br-banner');
   });
 });
 

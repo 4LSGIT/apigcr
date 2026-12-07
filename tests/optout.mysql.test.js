@@ -70,7 +70,8 @@ const TABLES = ['contacts', 'contact_phones', 'contact_emails',
   'workflows', 'workflow_steps', 'workflow_executions', 'workflow_execution_steps',
   'sequence_templates', 'sequence_template_versions', 'sequence_steps', 'sequence_enrollments', 'sequence_step_log',
   'scheduled_jobs', 'campaigns', 'campaign_contacts', 'campaign_results', 'decision_requests', 'app_settings',
-  'email_credentials'];   // email_credentials: the C1 migration script verifies it (bulk_ok COMMENT)
+  'email_credentials',    // email_credentials: the C1 migration script verifies it (bulk_ok COMMENT)
+  'appts'];               // appts: sendApptConfirmation reads the appointment's brand_id (Brands BR2)
 
 // Line-based extraction (column COMMENTs may hold ';'); constraint clauses
 // naming a table outside TABLES are dropped — this suite tests predicates.

@@ -887,9 +887,10 @@ function notifyProviderOfUnattendedCancel(db, { appt, actingUserId, source, note
 /**
  * Send appointment confirmation SMS and/or email. Fire-and-forget — never
  * throws; each channel failure is logged and swallowed so a messaging problem
- * never affects the appointment write. Senders come from app_settings
- * (sms_default_from / email_default_from); recipient phone/email are looked up
- * from the contact.
+ * never affects the appointment write. Senders are the appointment's brand's
+ * (appts.brand_id), else app_settings sms_default_from / email_default_from —
+ * brandService.sendersFor; recipient phone/email are looked up from the
+ * contact.
  *
  * Shared by createAppt and cancelAppt so the two paths can't drift. The
  * "message required when a channel is requested" check lives in the calling
@@ -912,10 +913,17 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
   if (!sms && !email) return;
   if (!message || !message.trim()) return;   // defensive — caller already validated
   try {
-    // Resolve ONCE — both channels send identical text.
-    const resolvedMessage = await resolveConfirmationMessage(db, message, contactId, apptId);
+    // The appointment's brand (NULL = the firm): it names the senders AND what
+    // {{firm.*}} / {{brand.*}} mean in the message. A failed lookup lands in
+    // the catch below — nothing is sent, never a branded client's message
+    // from the firm's line.
+    const [[apptRow]] = await db.query('SELECT brand_id FROM appts WHERE appt_id = ? LIMIT 1', [apptId]);
+    const brandId = apptRow?.brand_id ?? null;
 
-    const settings = await getSettings(db, ['sms_default_from', 'email_default_from']);
+    // Resolve ONCE — both channels send identical text.
+    const resolvedMessage = await resolveConfirmationMessage(db, message, contactId, apptId, brandId);
+
+    const senders = await require('./brandService').sendersFor(db, { brandId });
     const [[contact]] = await db.query(
       'SELECT contact_phone, contact_email FROM contacts WHERE contact_id = ?',
       [contactId]
@@ -933,21 +941,29 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
     if (smsOptedOut)   console.log(`[APPT SERVICE] Confirmation SMS skipped — contact ${contactId}'s number opted out (appt ${apptId})`);
     if (emailOptedOut) console.log(`[APPT SERVICE] Confirmation email skipped — contact ${contactId}'s address opted out (appt ${apptId})`);
 
-    if (sms && !smsOptedOut && contact?.contact_phone && settings.sms_default_from) {
-      smsService.sendSms(db, settings.sms_default_from, contact.contact_phone, resolvedMessage)
+    if (sms && !smsOptedOut && contact?.contact_phone && senders.sms_from) {
+      smsService.sendSms(db, senders.sms_from, contact.contact_phone, resolvedMessage)
         .catch(err => console.error('[APPT SERVICE] Confirmation SMS failed:', err.message));
     }
 
-    if (email && !emailOptedOut && contact?.contact_email && settings.email_default_from) {
+    if (email && !emailOptedOut && contact?.contact_email && senders.email_from) {
       emailService.sendEmail(db, {
-        from:    settings.email_default_from,
+        from:    senders.email_from,
         to:      contact.contact_email,
         subject: subject || 'Appointment Confirmation',
         text:    resolvedMessage,
       }).catch(err => console.error('[APPT SERVICE] Confirmation email failed:', err.message));
     }
   } catch (err) {
+    // Nothing was sent and nothing retries it: the client is missing a
+    // confirmation staff asked for, so this pages (error) rather than waits.
     console.error('[APPT SERVICE] Confirmation settings/contact lookup failed:', err.message);
+    alert(db, {
+      source: 'app', kind: 'appt_confirm_failed', severity: 'error',
+      group_key: 'appt_confirm_failed',
+      title: 'Appointment confirmation was not sent',
+      message: `appt=${apptId} contact=${contactId}: ${err.message}\nNo text or email went out. Send the confirmation by hand.`,
+    });
   }
 }
 
@@ -977,14 +993,16 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
  * @param {number} apptId    the appt the message describes — cancel: the
  *                           cancelled appt (keeps its token); reschedule/rebook:
  *                           the NEW successor appt (its token is the live one).
+ * @param {number|null} [brandId]  that appt's brand_id (null = the firm): what
+ *                           {{firm.*}} / {{brand.*}} resolve against.
  * @returns {Promise<string>} text to send (resolved, or raw on resolver throw)
  */
-async function resolveConfirmationMessage(db, message, contactId, apptId) {
+async function resolveConfirmationMessage(db, message, contactId, apptId, brandId = null) {
   try {
     const r = await resolveTemplate({
       db,
       text:   message,
-      refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId } },
+      refs:   { contacts: { contact_id: contactId }, appts: { appt_id: apptId }, brand_id: brandId ?? null },
       strict: false,
     });
     if (r.unresolved?.length) {

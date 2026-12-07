@@ -29,10 +29,33 @@
 //                                  C2 passes { unsubscribe_url, preferences_url,
 //                                  topic_key, topic_label } for a marketing send)
 //   {{firm.postal_address}}      — from refs.firm when the caller passes it (a
-//                                  send-start snapshot), else computed now from
-//                                  lib/firmConfig via lib/complianceFooter.firmValues:
-//                                  name, postal_address, phone, attorney_name,
-//                                  debt_relief_statement, ad_label
+//                                  send-start snapshot — it wins untouched), else
+//                                  the MERGED identity of the send, computed now:
+//                                  the send's brand where the brand has a value,
+//                                  else the firm (services/brandService.js). name,
+//                                  postal_address, phone, email, logo_url,
+//                                  site_url, public_url, sms_from, email_from —
+//                                  and attorney_name, debt_relief_statement,
+//                                  ad_label, which are always the firm's.
+//                                  No brand = the firm's values, from
+//                                  lib/firmConfig in memory; sms_from /
+//                                  email_from are the one fresh settings read
+//                                  the send sites make, made only when the text
+//                                  names one the brand does not supply.
+//   {{brand.sms_from}}           — RAW: the brand's own stored value, nothing
+//                                  inherited — unresolved when the send has no
+//                                  brand or the brand leaves the field blank, so
+//                                  {{brand.sms_from|default:{{users.default_phone}}}}
+//                                  means "the brand's line, else the provider's".
+//                                  name, slug, phone, email, logo_url, site_url,
+//                                  postal_address, sms_from, email_from,
+//                                  public_url, favicon_url. Never caller-supplied
+//                                  (refs.brand is ignored).
+//   The send's brand: refs.brand_id when the caller passes the key (null = the
+//   firm, no lookup); else, only when the text holds a firm.* / brand.*
+//   placeholder and refs.appts is anchored on appt_id, one query for
+//   appts.brand_id. With a refs.firm snapshot there is no brand at all: no
+//   lookup, firm.* is the snapshot, brand.* is unresolved (campaigns).
 //   {{setting.KEY}}              — an app_settings value, read once per resolve
 //   {{setting.KEY.email}}          through lib/settingRefs (get_setting's gate:
 //                                  exact key, never a secret). .id / .email /
@@ -44,9 +67,10 @@
 //   Missing / unset keys leave the placeholder unresolved (soft-fail), same as
 //   missing columns — a |default: fills them. The compliance FOOTER is not a
 //   placeholder (escape:'html' would escape its markup): lib/complianceFooter.js.
-//   scanExpressionRefs still reports send.* / firm.* as table refs, so the
-//   whitelist validators built on it (esign expressions, portal cards, Casey's
-//   appointment confirmations) keep refusing them — exactly as before.
+//   scanExpressionRefs still reports send.* / firm.* / brand.* as table refs,
+//   so the two whitelist validators built on it (esign expressions in
+//   services/esignPrefillService.js, portal cards in lib/portalCardEngine.js)
+//   keep refusing them.
 //
 // Modifiers (applied left-to-right):
 //   default:VALUE or default:{{table.col}}
@@ -99,7 +123,7 @@ const BLOCKED_COLUMNS = {
 };
 
 // Resolved from refs.<name> by the same dot-path walk, never by SQL (header).
-const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm', 'setting']);
+const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm', 'setting', 'brand']);
 
 // ─────────────────────────────────────────────────────────────
 // Placeholder scanner — depth-counting character scanner
@@ -304,7 +328,7 @@ function applyTextTransform(value, mod) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Nested path accessor — used for the pseudo-tables (trigger_data, send, firm).
+// Nested path accessor — used for the pseudo-tables (trigger_data, send, firm, brand).
 // Mirrors sequenceEngine.checkCondition's dot-path lookup so that
 // {{trigger_data.a.b.c}} and paramMap: { x: "trigger_data.a.b.c" }
 // walk an object the same way.
@@ -430,6 +454,10 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   let hasPseudo = false;
   // {{setting.…}} paths ("KEY" / "KEY.FIELD"), loaded in one read below.
   const settingPaths = new Set();
+  // {{firm.X}} field names seen, and whether any {{brand.X}} was: they decide
+  // whether the send's brand is looked up at all (header).
+  const firmFields = new Set();
+  let hasBrandRef = false;
 
   // unknownTables: tables referenced in placeholders but not in ALLOWED_TABLES.
   // These are treated as soft unresolved (not hard errors) so the rest can still resolve.
@@ -455,6 +483,8 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     if (PSEUDO_TABLES.includes(tableName)) {
       hasPseudo = true;
       if (tableName === 'setting') settingPaths.add(columnName);
+      if (tableName === 'firm') firmFields.add(columnName.split('.')[0]);
+      if (tableName === 'brand') hasBrandRef = true;
       for (const mod of parts.slice(1)) {
         if (mod.startsWith('default:')) {
           const inner = mod.slice(8).trim();
@@ -645,16 +675,47 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     }
   }
 
+  // ── Step 4b: the send's brand (header) ──
+  //
+  // Only for a text that holds a firm.* / brand.* placeholder, and never beside
+  // a refs.firm snapshot. `brand` stays null for the firm itself, an unknown id
+  // and an unbranded appointment alike. DB errors propagate, like the row query.
+  let brand = null;
+  let firmSenders = null;
+  const snapshot = refs.firm != null;
+  if (!snapshot && (firmFields.size || hasBrandRef)) {
+    const brandService = require('./brandService');
+    let brandId = null;
+    if (refs.brand_id !== undefined) {
+      brandId = refs.brand_id;
+    } else if (isUsableRef('appts') && Object.keys(refs.appts)[0] === 'appt_id') {
+      const [[appt]] = await db.query('SELECT brand_id FROM appts WHERE appt_id = ? LIMIT 1', [refs.appts.appt_id]);
+      brandId = appt ? appt.brand_id : null;
+    }
+    if (brandId != null) brand = await brandService.getCached(db, brandId);
+    const sms = firmFields.has('sms_from');
+    const email = firmFields.has('email_from');
+    if (sms || email) firmSenders = await brandService.sendersOf(db, brand, { sms, email });
+  }
+
   // ── Step 5: Resolve placeholders against row data ──
 
   const unresolved = new Set();
 
-  // The pseudo-tables' sources. `firm` is computed once per resolve, and only
-  // when a {{firm.*}} placeholder actually reaches here without refs.firm.
+  // The pseudo-tables' sources. `firm` and `brand` are computed once per
+  // resolve, and only when such a placeholder actually reaches here. `brand`
+  // is never read from refs.
   let firmComputed;
+  let brandComputed;
   const pseudoSource = (name) => {
-    if (name !== 'firm' || refs.firm != null) return refs[name];
-    if (firmComputed === undefined) firmComputed = require('../lib/complianceFooter').firmValues();
+    if (name === 'brand') {
+      if (brandComputed === undefined) brandComputed = require('./brandService').rawBrandValues(brand);
+      return brandComputed;
+    }
+    if (name !== 'firm' || snapshot) return refs[name];
+    if (firmComputed === undefined) {
+      firmComputed = { ...require('./brandService').mergeTemplateIdentity(brand, firmFields), ...(firmSenders || {}) };
+    }
     return firmComputed;
   };
 

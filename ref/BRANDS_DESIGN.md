@@ -18,18 +18,20 @@ The firm runs public-facing businesses that are not "Legal Solutions Group" thro
 8. **`brands.public_url` carries the brand's base URL** until the hosts-routes arc's hosts table gets a nullable `brand_id` and lifts it.
 9. **`brands` is readable by reports and Casey**: it joins `lib/reportSchema/manifest.js`, with the grant re-provision step before the backend deploys.
 
-## What leaks today (verified against `49423ab` and the live DB, 2026-12-07)
+## The client-facing surfaces
 
-| Surface | Code | Identity used |
+What each used before brands was verified against `49423ab` and the live DB on 2026-12-07; the last column is what it reads now.
+
+| Surface | Code | Identity |
 |---|---|---|
-| Booking confirmation SMS/email | `routes/booking.js` `fireSideEffects` | `sms_default_from` / `email_default_from` |
-| Manage-page cancel/reschedule SMS | `routes/manage.js` `fireManageSms` | `sms_default_from` + the firm's `manage_cancel_template` / `manage_reschedule_template`, whose live text hardcodes `https://4lsg.com/book/consult` and `https://4lsg.com/m/…` |
-| Staff-created appt confirmation | `services/apptService.js` `sendApptConfirmation` | `sms_default_from` / `email_default_from` |
-| Reminders | `pre_appt` template 21, the unfiltered fallback (`consultation` and `mediation` have no template of their own) | client steps 1, 2 and 3 send `from: {{users.default_phone}}` (the provider's own line); step 4 is the staff reminder |
-| Manage page, valid token | `GET /api/m/:token` | logo and link from the view; `firm_phone` always the firm's |
-| Manage page, bad token | `GET /api/manage-config` | firm logo, firm phone, `manage_fallback_url` |
-| Booking/manage page favicon | `public/book.html`, `public/manage.html` | hardcoded firm favicon |
-| Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | the firm's host |
+| Booking confirmation SMS/email | `routes/booking.js` `fireSideEffects` | The view's brand: its senders, else `sms_default_from` / `email_default_from`; the template resolves with that brand |
+| Manage-page cancel/reschedule SMS | `routes/manage.js` `fireManageSms` | The appointment's brand: its template, else the firm's `manage_cancel_template` / `manage_reschedule_template` (whose live text hardcodes `https://4lsg.com/book/consult` and `https://4lsg.com/m/…`); its line, else `sms_default_from` |
+| Staff-created appt confirmation | `services/apptService.js` `sendApptConfirmation` | The appointment's brand: its senders, else the firm's |
+| Reminders | `pre_appt` template 21, the unfiltered fallback (`consultation` and `mediation` have no template of their own) | Still the firm: client steps 1, 2 and 3 send `from: {{users.default_phone}}` (the provider's own line); step 4 is the staff reminder. BR3 switches the `from` |
+| Manage page, valid token | `GET /api/m/:token` | Logo and link: the view's, then the appointment's brand's, then the firm's. Phone and fallback: the brand's, else the firm's |
+| Manage page, bad token | `GET /api/manage-config` | Still the firm: firm logo, firm phone, `manage_fallback_url` |
+| Booking/manage page favicon | `public/book.html`, `public/manage.html` | Still the hardcoded firm favicon |
+| Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | `{{firm.public_url}}` is the brand's `public_url`, else `publicUrl()`. A template that types the firm's host still shows it |
 
 Staff-facing sends stay on the firm identity and are not brand surfaces: `apptService.staffSmsFrom` and the office/provider notices, `taskService`, `lib/alerting.js`, alert-IT, CTA staff sends, the decisions function, the event digest.
 
@@ -40,27 +42,29 @@ On the same identity but out of v1: `routes/portal.branding.js`, `services/porta
 A **brand is an override layer on the firm identity the code already has**, not a parallel identity system.
 
 - The firm identity is the settings in `lib/settingsRegistry.js` sections `identity` (`firm_name`, `fe-firm_logo_url`, `fe-firm_phone`, `fe-firm_site_url`, `firm_email`, `firm_address`, `firm_attorney_name`) and `senders` (`sms_default_from`, `email_default_from`), plus the manage-page templates and fallback in `booking`.
+- The firm identity has **two read paths**, and each consumer keeps the one it had, which is what makes an unbranded send unchanged: `lib/firmConfig` (`cfg`, a 60 s in-memory cache with env fallback) serves the template values, and a fresh `settingsService.getSettings` serves the senders and the manage-page settings. `sms_default_from`, `email_default_from` and the `manage_*` keys are not in firmConfig's registry (`cfg()` throws on them).
 - `brands` holds the brandable keys as **nullable** columns. NULL = inherit the firm's value. Plus brand-only fields: `slug`, `public_url`, `favicon_url`.
 - **No brand = the firm.** Every brand-aware read is `brand value ?? firm value`, so an unbranded send is byte-identical to what it was before the arc.
 
 ### Two template namespaces
 
-The resolver has a `{{firm.*}}` pseudo-table (`services/resolverService.js` `PSEUDO_TABLES`; values from `lib/complianceFooter.firmValues()`, or a caller-supplied `refs.firm` snapshot, which wins untouched).
+The resolver has `{{firm.*}}` and `{{brand.*}}` pseudo-tables (`services/resolverService.js` `PSEUDO_TABLES`).
 
-- `{{firm.*}}` is **merged**: brand override else firm, within ruling 7's limit. Added fields: `firm.sms_from`, `firm.email_from`, `firm.logo_url`, `firm.site_url`, `firm.public_url`.
-- `{{brand.*}}` is **raw**: the brand's own values, NULL when the send has no brand. It exists for fallbacks the merged view cannot express, such as the reminder sender `{{brand.sms_from|default:{{users.default_phone}}}}` (branded appt → brand line; unbranded → the provider's line).
+- `{{firm.*}}` is **merged**: brand override else firm, within ruling 7's limit (`brandService.mergeTemplateIdentity`). Fields: `name`, `postal_address`, `phone`, `email`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from`, and the three unbrandable ones. The firm's values come from firmConfig in memory, and only the fields a text names are read; `firm.sms_from` / `firm.email_from` are the fresh settings read the send sites make (`brandService.sendersOf`), made only when the text names one the brand does not supply — so the placeholder and a send's real sender cannot disagree.
+- `{{brand.*}}` is **raw**: the brand's own values (`name`, `slug`, `phone`, `email`, `postal_address`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from`, `favicon_url`), unresolved when the send has no brand or the field is NULL. It exists for fallbacks the merged view cannot express, such as the reminder sender `{{brand.sms_from|default:{{users.default_phone}}}}` (branded appt → brand line; unbranded → the provider's line). The manage-page templates and fallback are not fields of it. A caller cannot supply it: `refs.brand` is ignored.
+- A caller-supplied `refs.firm` snapshot wins untouched: `firm.*` is the snapshot (a field it lacks is unresolved), `brand.*` is unresolved, and no brand is looked up whatever else the refs hold. `lib/complianceFooter.firmValues()` is the snapshot's shape and does not grow.
 
 No stored sequence step or booking view uses a `{{firm.*}}` placeholder as of 2026-12-07, so merging changes no existing output.
 
 ### Where the placeholders exist
 
-`{{brand.*}}` and the merged `{{firm.*}}` resolve wherever `resolverService.resolve` runs with `refs.appts`: sequence steps (`lib/sequenceEngine.js` `buildRefsForStep` sets `refs.appts` from `trigger_data.appt_id`), view confirmation templates, the manage-page templates and `apptService` confirmations. **Workflow steps do not go through the resolver**, so neither namespace exists there.
+`{{brand.*}}` and the merged `{{firm.*}}` resolve wherever `resolverService.resolve` runs with `refs.appts` or `refs.brand_id`: sequence steps (`executeStep` resolves the whole `action_config`, `from` included, with `buildRefsForStep`'s refs, which set `refs.appts` from `trigger_data.appt_id`), view confirmation templates, the manage-page templates and `apptService` confirmations. **Workflow steps do not go through the resolver**, so neither namespace exists there; the one resolver call a workflow step makes — a `send_email` design's merge tags — passes the contact only, so it gets the firm.
 
 The whitelist validators built on `scanExpressionRefs` (esign expressions against `ALLOWED_TABLES`, portal cards against `PORTAL_FIELD_WHITELIST`) are allow-lists: `brand.*` is refused there exactly as `firm.*` is, as long as `brand` joins neither list.
 
 ### Where a send's brand comes from
 
-- **v1:** `appts.brand_id`, stamped from `booking_views.brand_id` at booking. Setting it on a staff-created appointment has no control yet. `createAppt` stores the `brand_id` it is handed and never looks one up: the booking widget hands its view's brand, and the two paths that create a successor row — `rescheduleAppt` and the manage-page rebook — hand the predecessor's, as they carry `appt_view_id`, so a view edited afterwards cannot re-brand a booking (`rescheduleLater` creates no successor). The resolver derives the brand when the text holds a `firm.*` / `brand.*` placeholder and `refs.appts` is present: one extra query, only then. `refs.brand_id` overrides it for a caller that already knows the brand.
+- **v1:** `appts.brand_id`, stamped from `booking_views.brand_id` at booking. Setting it on a staff-created appointment has no control yet. `createAppt` stores the `brand_id` it is handed and never looks one up: the booking widget hands its view's brand, and the two paths that create a successor row — `rescheduleAppt` and the manage-page rebook — hand the predecessor's, as they carry `appt_view_id`, so a view edited afterwards cannot re-brand a booking (`rescheduleLater` creates no successor). The resolver derives the brand when the text holds a `firm.*` / `brand.*` placeholder and `refs.appts` is anchored on `appt_id`: one `SELECT brand_id FROM appts`, only then (the brand row itself comes through `getCached`). `refs.brand_id`, when the key is present, replaces the lookup — `null` meaning the firm — and the three send sites pass it: they know the brand already, or look it up once for the sender.
 - **Campaigns** pass a `refs.firm` snapshot and never `refs.appts`, so they stay firm-only until BR4.
 - **Later:** `cases.brand_id` (a mediation matter), pages and forms, and the hosts table (a host names its brand, so `/api/manage-config` and link minting can brand by Host).
 
@@ -78,13 +82,13 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
 1. **BR1 — table + service + manager, no behaviour change.** In three landings:
    - **BR1a** the migration (`scripts/brandsBr1Migrate.js`), run before the code.
    - **BR1b** the backend: `services/brandService.js` (CRUD, a 60 s cache invalidated on write), `routes/api.brands.js` (any staff reads; `firm.settings` writes), `brand_id` on the booking-views API, the stamp in `createAppt` and the carry on the two successor paths, the report manifest.
-   - **BR1c** the screens: a Brands tab in YisraCase Config (`public/caseconfig/brands.html`; every staff member reads, `firm.settings` writes; retire and restore, no delete), and a brand picker on the booking-view editor (a retired brand is offered only on a view that already carries it; when the brands fail to load, Save leaves `brand_id` out of the body). While BR2 is unbuilt the tab says its details are stored but not yet used, in one element (`#br-coming-note`), and `manual/05-Subsystems/18-brands.md` carries the same note: BR2 removes both.
+   - **BR1c** the screens: a Brands tab in YisraCase Config (`public/caseconfig/brands.html`; every staff member reads, `firm.settings` writes; retire and restore, no delete), and a brand picker on the booking-view editor (a retired brand is offered only on a view that already carries it; when the brands fail to load, Save leaves `brand_id` out of the body).
 2. **BR2 — the sends and the manage page read the brand.**
-   - `brandService.identityFor(db, brandId)`: the merged read (brand value ?? firm value), built with its first consumers.
-   - Resolver: merged `firm.*`, raw `brand.*`, derivation from `refs.appts`.
-   - One sender helper, `sendersFor(db, { brandId })`, at the three code send sites in the table.
-   - `GET /api/m/:token`: phone, logo, templates and fallback from the appointment's brand.
-   - Tests: an unbranded send byte-identical at every site (the regression gate); campaign output byte-identical; each field's fallback; one real-engine assertion for the derivation query.
+   - The merged read is brand value ?? firm value, made by each consumer where it already read the firm (`sendersFor`, the resolver's `mergeTemplateIdentity`, the manage page's `loadManageSettingsFor`) — there is no single `identityFor`: one was built and had no caller, since any shared read would have changed an unbranded site's settings query. Null or unknown id = the firm; a retired brand still applies. `getCached` hands out copies and carries a generation, so a read in flight across a write is not re-cached.
+   - Resolver: merged `firm.*`, raw `brand.*`, `refs.brand_id` or derivation from `refs.appts`.
+   - One sender helper, `sendersFor(db, { brandId })`, at the three code send sites in the table. In `sendApptConfirmation` a failed brand lookup sends nothing rather than falling back to the firm's line.
+   - Manage page: `loadManageSettingsFor(db, appt)` lays the appointment's brand over the firm's manage settings — the two texts, the fallback link, logo, site and phone. `GET /api/m/:token` keeps its keys; `public/manage.html` is unchanged.
+   - Tests: an unbranded send pinned at every site against the statements and output of the code before brands (the regression gate); the snapshot path untouched with no query; each field's fallback; a real-engine twin for the derivation query (`tests/brandsBr2*.test.js`).
 3. **BR3 — VMC cutover (data, Fred's console).**
    - Create the VMC brand row and point views 3/4/5 at it. Move them to `type_key='mediation'`, and give that type `client_attends=1` and a default length (it has `client_attends=0`, no length, and is unused).
    - Switch the `from` of template 21's three client steps to `{{brand.sms_from|default:{{users.default_phone}}}}`, through draft and publish, so any branded appointment texts from its brand line without a per-brand template. Optionally a mediation-worded template filtered on `type_key=mediation`.

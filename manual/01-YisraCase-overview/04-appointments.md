@@ -147,6 +147,8 @@ All of these happen in the background; the action completes immediately and the 
 
 The confirmation messages include a private **manage link** (`4lsg.com/m/…`) the client can use to view — and, depending on firm policy, cancel or reschedule — the appointment themselves. What clients are allowed to do from that link is controlled by settings, not code; see [Client Self-Service](../06-Client-Facing/03-self-service-links.md) for the toggles and examples.
 
+An appointment booked on one of the firm's other public faces — a booking page with a **brand**, such as the mediation practice's — keeps that brand: the confirmation you send for it (new time, reschedule or cancellation) goes out from the brand's text line and email address, and `{{firm.name}}`, `{{firm.phone}}` and `{{firm.public_url}}` in the message are the brand's. An appointment entered here by staff has no brand and goes out as the firm. See [Brands](../05-Subsystems/18-brands.md).
+
 ---
 
 ## One Live Appointment per Type (singleton)

@@ -56,6 +56,14 @@ them removes the slot.
    firm only, says so, and is locked: saving the view then leaves its brand as
    it was. Reload the page to change it.
 
+   A view's brand decides how its bookings reach the client: the confirmation
+   goes out from the brand's text line and email address (the firm's where the
+   brand has none), `{{firm.name}}`, `{{firm.phone}}` and `{{firm.public_url}}`
+   in the confirmation template are the brand's, and the appointment keeps the
+   brand for its reminders and its manage page. Write the template with those
+   placeholders instead of a typed name, number or link and it is right for
+   any brand. Changing a view's brand affects bookings made from then on.
+
 The Booking Manager's **Link**, **Embed** and **Mint** buttons always copy the
 public short form, `4lsg.com/b/<slug>`, even though you are working in
 `app.4lsg.com`.
@@ -283,7 +291,7 @@ identifies contacts on video landing pages. The route path
 | `page_windows` | Optional per-page bookable windows; validated on read, alerting on bad config |
 | `source_tag` | Written to `appts.appt_source` — alone, or as `<source_tag or slug>:<tag>` when the booking carried a valid `?src=<tag>` (below) |
 | `hook_id` | Fires a YisraHook on booking |
-| `confirm_sms`, `confirm_email`, `confirm_template` | Confirmations |
+| `confirm_sms`, `confirm_email`, `confirm_template` | Confirmations. Sent from the view's brand's senders, else `sms_default_from` / `email_default_from`; the template resolves `{{firm.*}}` / `{{brand.*}}` against the view's brand |
 | `title`, `subtitle`, `accent_color`, `logo_url`, `logo_link_url`, `thankyou_html`, `footer_html` | Branding |
 | `brand_id` | The [brand](../05-Subsystems/18-brands.md) this page books for; NULL = the firm. Stamped onto `appts.brand_id` at booking and carried to a reschedule successor, so editing the view later does not re-brand a booking |
 | `redirect_url` | Optional `https://` page after the thank-you: the booking page's own target, and an embed's when its `THANK_YOU` is empty (NULL = stay) |
