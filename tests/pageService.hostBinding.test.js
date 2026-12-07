@@ -162,3 +162,127 @@ describe('update applies the same rule', () => {
     expect(db.writes[0].params[0]).toEqual({ hook_slug: 'lp-promo' });
   });
 });
+
+// ── reserved one-character addresses + the path grammar (hosts-routes S1) ──
+// Every one-character FIRST path segment on a public host is the platform's
+// (ref/plans.md "Front door, hosts and routes"). The serve half is locked in
+// tests/pageLanding.originsep.test.js.
+describe('one-character addresses are refused at write', () => {
+  const host = '4lsg.com';
+
+  test('a one-character slug is refused on create and on PATCH, nothing written', async () => {
+    for (const slug of ['x', 'm', '7', '-']) {
+      const db = fakeDb();
+      await refused(pageService.createPage(db, { slug, html: '<h1>x</h1>' }), /at least 2 characters/);
+      await refused(pageService.updatePage(db, 7, { slug }), /at least 2 characters/);
+      expect(db.writes).toHaveLength(0);
+    }
+  });
+
+  test('a two-character slug is accepted', async () => {
+    const db = fakeDb();
+    await pageService.createPage(db, { slug: 'xy', html: '<h1>x</h1>' });
+    expect(db.writes[0].params[0].slug).toBe('xy');
+  });
+
+  test('a pinned path whose FIRST segment is one character is refused', async () => {
+    for (const path of ['/x', 'x', '/x/', '/x/offer', '/M/offer']) {
+      const db = fakeDb();
+      await refused(create(db, { host, path }), /one-character/);
+      await refused(pageService.updatePage(db, 7, { host, path }), /one-character/);
+      expect(db.writes).toHaveLength(0);
+    }
+  });
+
+  test('only the first segment is judged: /offers/a is accepted', async () => {
+    const db = fakeDb();
+    await create(db, { host, path: '/offers/a' });
+    expect(db.writes[0].params[0].path).toBe('/offers/a');
+  });
+
+  test('a PATCH that touches neither slug nor path is not re-judged', async () => {
+    const db = fakeDb({ ...EXISTING, slug: 'x', host, path: '/x' });
+    await pageService.updatePage(db, 7, { meta_title: 'T' });
+    expect(db.writes).toHaveLength(1);
+  });
+
+  test('isReservedPath', () => {
+    for (const p of ['x', '/x', '/x/y', '//x']) expect(pageService.isReservedPath(p)).toBe(true);
+    for (const p of [null, undefined, '', '/', 'xy', '/xy', '/xy/z']) expect(pageService.isReservedPath(p)).toBe(false);
+  });
+});
+
+describe('pinned path grammar', () => {
+  const host = '4lsg.com';
+
+  test('normalized: leading slash added, trailing slash dropped, lowercased; root stays NULL', async () => {
+    for (const [given, stored] of [['ch7', '/ch7'], ['/Ch7/', '/ch7'], ['/offers/ch-7', '/offers/ch-7'], ['/', null], ['', null]]) {
+      const db = fakeDb();
+      await create(db, { host, path: given });
+      expect(db.writes[0].params[0].path).toBe(stored);
+    }
+  });
+
+  test('anything outside lowercase letters, digits and hyphens is refused', async () => {
+    for (const path of ['/a b', '/ch7?x=1', '/ch7#top', '/ch7/../login', '/ch7//x', '/ch_7', '/ch7.html', '/%2e%2e', '/caf\u00e9']) {
+      const db = fakeDb();
+      await refused(create(db, { host, path }), /path must look like/);
+      expect(db.writes).toHaveLength(0);
+    }
+  });
+
+  test('bounds: 8 segments and 100 characters a segment pass, 9 and 101 are refused', async () => {
+    const ok = fakeDb();
+    await create(ok, { host, path: '/' + Array(8).fill('ab').join('/') });
+    await create(ok, { host, path: '/' + 'a'.repeat(100) });
+    expect(ok.writes).toHaveLength(2);
+    const db = fakeDb();
+    await refused(create(db, { host, path: '/' + Array(9).fill('ab').join('/') }), /path must look like/);
+    await refused(create(db, { host, path: '/' + 'a'.repeat(101) }), /path must look like/);
+    await refused(create(db, { host, path: ('/' + 'a'.repeat(100)).repeat(3) }), /path must look like/);   // 303 > varchar(255)
+    expect(db.writes).toHaveLength(0);
+  });
+
+  // The slow input was never the grammar: `/\/+$/` in normalizePath (and in the
+  // middleware's root-segment trim) is quadratic on a slash run that is not at
+  // the end — 60,000 slashes ≈ 1.4 s, on a path any visitor can send. Both go
+  // through trimSlashes now. PATH_RE is judged on its own, cap aside.
+  test('a long slash run is trimmed in linear time (write and serve helpers)', async () => {
+    const hostile = '/'.repeat(60000) + 'a';
+    const t0 = Date.now();
+    expect(pageService.normalizePath(hostile)).toBe(hostile);
+    expect(pageService.trimSlashes(hostile)).toBe('a');
+    expect(pageService.trimSlashes('a' + hostile + '///')).toBe('a' + hostile);
+    await refused(create(fakeDb(), { host, path: hostile }), /path must look like/);
+    expect(Date.now() - t0).toBeLessThan(250);
+  });
+
+  test('PATH_RE itself is linear on its near-miss (no length cap in the way)', () => {
+    const src = require('fs').readFileSync(require.resolve('../services/pageService'), 'utf8');
+    const m = src.match(/const PATH_RE = (\/.+\/);/);
+    expect(m).not.toBeNull();
+    const re = new RegExp(m[1].slice(1, -1));
+    expect(re.test('/ab/cd')).toBe(true);
+    const nearMiss = ('/' + 'a'.repeat(100)).repeat(8) + '/' + '-'.repeat(200000) + '!';
+    const t0 = Date.now();
+    expect(re.test(nearMiss)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(250);
+  });
+
+  test('neither file trims a trailing slash run with a regex (the helper is what runs)', () => {
+    const fs = require('fs');
+    for (const f of ['../services/pageService', '../routes/pageLanding']) {
+      const src = fs.readFileSync(require.resolve(f), 'utf8');
+      expect(src).not.toMatch(/\.replace\(\s*\/[^\n]*\\\/\+\$/);
+    }
+    expect(fs.readFileSync(require.resolve('../routes/pageLanding'), 'utf8'))
+      .toContain('pageService.trimSlashes(req.path)');
+  });
+
+  test('trimSlashes', () => {
+    expect(pageService.trimSlashes('//a/b//')).toBe('a/b');
+    expect(pageService.trimSlashes('//a/b//', { leading: false })).toBe('//a/b');
+    expect(pageService.trimSlashes('///')).toBe('');
+    expect(pageService.trimSlashes('')).toBe('');
+  });
+});

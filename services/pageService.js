@@ -8,13 +8,21 @@
  * vanity-host middleware in routes/pageLanding.js.
  *
  * Conventions (enforced here, single source of truth):
- *   slug : lowercase ^[a-z0-9-]{1,100}$
+ *   slug : lowercase ^[a-z0-9-]{1,100}$, never ONE character (reserved)
  *   host : stored lowercase, no scheme, no port, NULL if unset; when set it
  *          must be a registered landing host and never the app host
  *          (assertHostAllowed)
- *   path : NULL for site root, else leading slash + no trailing slash ("/ch7")
+ *   path : NULL for site root, else leading slash + no trailing slash ("/ch7"),
+ *          lowercase, 1–8 segments of [a-z0-9-]{1,100} (PATH_RE), and the first
+ *          segment is never ONE character (reserved).
  *          path without host is rejected (a path only means something on a
  *          mapped vanity domain — /p/:slug ignores it).
+ *
+ * Reserved paths (ref/plans.md "Front door, hosts and routes"): every
+ * one-character FIRST path segment on a public host belongs to the platform,
+ * used or not (/p /b /m /f /r /v /t /d /c /u today). A root slug or a pinned
+ * path that would claim one is refused at write, and the host middleware
+ * declines to serve one that reached the table some other way.
  *
  * Host cache:
  *   The vanity-host middleware runs on EVERY request, so the "is this host
@@ -29,6 +37,10 @@
 const SLUG_RE = /^[a-z0-9-]{1,100}$/;
 // Pragmatic hostname check: labels of letters/digits/hyphen joined by dots.
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+// A pinned path after normalizePath + lowercasing. Linear: the separator is
+// mandatory and every repeat is bounded (and the length cap runs first).
+const PATH_RE = /^(?:\/[a-z0-9-]{1,100}){1,8}$/;
+const PATH_MAX = 255;   // pages.path varchar(255)
 const STATUSES = new Set(['draft', 'live']);
 
 const LEAN_COLS = `id, slug, host, path, status, hook_slug, thankyou_url,
@@ -48,13 +60,40 @@ function normalizeHost(raw) {
   return h || null;
 }
 
+/**
+ * Strip slashes from the end (and, unless `leading: false`, the start) of a
+ * path. A loop, not `/\/+$/`: that regex is quadratic on a long run of slashes
+ * that is NOT at the end ('/'.repeat(16000) + 'a' ≈ 100 ms), and both callers
+ * run on unauthenticated request paths in pageHostMiddleware.
+ */
+function trimSlashes(s, { leading = true } = {}) {
+  s = String(s);
+  let start = 0;
+  let end = s.length;
+  if (leading) while (start < end && s.charCodeAt(start) === 47) start++;
+  while (end > start && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(start, end);
+}
+
 function normalizePath(raw) {
   if (raw == null) return null;
   let p = String(raw).trim();
   if (p === '' || p === '/') return null;          // root → NULL
   if (!p.startsWith('/')) p = '/' + p;
-  p = p.replace(/\/+$/, '');                       // strip trailing slash(es)
+  p = trimSlashes(p, { leading: false });          // strip trailing slash(es)
   return p === '' ? null : p;
+}
+
+/**
+ * True when `path` would claim a platform-reserved address: its FIRST segment
+ * is one character ("/x", "/x/anything", and a bare "x" root slug). NULL (the
+ * site root) is not reserved. Used at write (validatePayload) and at serve
+ * (routes/pageLanding.js pageHostMiddleware).
+ */
+function isReservedPath(path) {
+  if (path == null) return false;
+  const first = String(path).replace(/^\/+/, '').split('/')[0];
+  return first.length === 1;
 }
 
 /**
@@ -73,6 +112,7 @@ function validatePayload(body, { partial = false } = {}) {
   if (!partial || has('slug')) {
     const slug = String(body.slug || '').trim().toLowerCase();
     if (!SLUG_RE.test(slug)) bad('slug is required and must match ^[a-z0-9-]{1,100}$');
+    if (isReservedPath(slug)) bad('slug must be at least 2 characters — one-character addresses are reserved');
     out.slug = slug;
   }
 
@@ -91,7 +131,15 @@ function validatePayload(body, { partial = false } = {}) {
   }
 
   if (has('path')) {
-    out.path = normalizePath(body.path);
+    let p = normalizePath(body.path);
+    if (p !== null) {
+      p = p.toLowerCase();
+      if (p.length > PATH_MAX || !PATH_RE.test(p)) {
+        bad('path must look like /offer or /offers/ch7 — lowercase letters, numbers and hyphens, up to 8 segments');
+      }
+      if (isReservedPath(p)) bad('path must not start with a one-character segment — one-character addresses are reserved');
+    }
+    out.path = p;
   }
 
   if (has('status')) {
@@ -305,5 +353,7 @@ module.exports = {
   // Normalizers (exported for the landing route + tests)
   normalizeHost,
   normalizePath,
+  trimSlashes,
+  isReservedPath,
   SLUG_RE,
 };

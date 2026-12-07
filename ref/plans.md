@@ -396,9 +396,8 @@ which is rehearsed and reversible so nothing of 4lsg's breaks; (2) then a
 fake second tenant on its own database in the same Cloud SQL instance. Step 2
 needs the P0 phases above (resolver, `getDb`, firmConfig tenanting, token
 tenancy P0-7): a second database is cheap, the code that picks it by host is
-the tenancy work. `yisrapage.com` is not registered yet (2026-11-29); if it
-is unavailable another separate registrable domain takes its place and
-nothing else here changes — keep the name in config, never in code.
+the tenancy work. `yisrapage.com` is registered (2026-12-07, a Cloudflare zone)
+— keep the name in config, never in code.
 
 **Front door: Cloudflare in front of everything.** The reason is signup:
 adding a tenant or a tenant's domain must never touch Cloud Run.
@@ -440,9 +439,13 @@ active, else `<slug>.yisrapage.com`". Both always answer every token path, so
 a link minted on a custom domain that later lapses still has a working twin.
 
 **Reserved paths.** Every single-character first path segment is reserved for
-the platform, used or not, with the named allowlist. Root slugs and pinned
-paths of one character are refused at write (`pageService.SLUG_RE` accepts
-them today; the allowlist only wins at serve time).
+the platform, used or not, with the named allowlist. Built (hosts-routes S1):
+`pageService.isReservedPath` refuses a one-character page slug and a pinned
+path whose first segment is one character at write, and `pageHostMiddleware`
+never serves one at a root or pinned address; a pinned path is lowercase, 1–8
+segments of `[a-z0-9-]` (`PATH_RE`). Only pages claim root paths — a redirect
+slug lives under `/r/`, a booking view under `/b/`, so their slugs are not
+judged. `host_routes.path` takes the same two rules.
 
 **One table for pins (`host_routes`)** instead of `host`/`path` columns per
 feature: `host` (a registered public host), `path`, `kind`

@@ -314,7 +314,9 @@ router.post('/p/:slug', async (req, res) => {
 //   /p, /p/:slug (GET/POST)      — landing pages (prefix form)
 //   /:slug (GET/HEAD/POST)       — landing pages at ROOT paths (the pretty
 //                                  URL: 4lsg.com/mypage). Allowlist wins on
-//                                  collision; slug shape = SLUG_RE.
+//                                  collision; slug shape = SLUG_RE, two
+//                                  characters or more (one-character first
+//                                  segments are reserved for the platform).
 //   host+path pinned pages       — the pre-existing vanity mechanism, still
 //                                  honored (an explicit pin beats a slug).
 //   /f/:form_key (GET)           — external form entry (routes/f.js)
@@ -440,8 +442,9 @@ const API_M_POST_RE     = /^\/api\/m\/[^/]+\/(?:cancel|reschedule)$/;
 // and rendered into HTML, which is exactly the content class origin
 // separation exists for. The scheme-allowlist patch closed the known
 // javascript: hole; moving the render off the JWT origin removes the class.
-// Two-segment only — bare /v is NOT allowlisted, so a marketing page slugged
-// "v" keeps 4lsg.com/v (same corollary as bare /book). The whole authoring
+// Two-segment only — bare /v is NOT allowlisted; like every one-character
+// first segment it is reserved, so it is a dead end and no page can claim it
+// (bare /book, two letters or more, still serves a page slugged "book"). The whole authoring
 // API (routes/api.videos.js, jwtOrApiKey) stays dead on the landing host;
 // only these three public endpoints move. Enumerated, not prefixed, same as
 // every entry above.
@@ -774,10 +777,15 @@ function pageHostMiddleware(db) {
       //    which a client can set (x-original-host), so the lookup is also
       //    held to landing hosts: a pin on any other host — an old row, or
       //    one whose host left landing_hosts — never serves, here or above.
-      if (lHosts.includes(host) && await pageService.isKnownHost(db, host)) {
-        const pinned = await pageService.getLivePageByHostPath(
-          db, host, pageService.normalizePath(req.path)
-        );
+      //    A path whose first segment is one character is reserved for the
+      //    platform (pageService.isReservedPath): refused at write, and never
+      //    looked up here, so a row that reached the table another way is inert.
+      const pinPath = pageService.normalizePath(req.path);
+      if (
+        !pageService.isReservedPath(pinPath) &&
+        lHosts.includes(host) && await pageService.isKnownHost(db, host)
+      ) {
+        const pinned = await pageService.getLivePageByHostPath(db, host, pinPath);
         if (pinned) {
           if (req.method === 'GET' || req.method === 'HEAD') return servePage(res, pinned);
           if (req.method === 'POST') {
@@ -791,10 +799,12 @@ function pageHostMiddleware(db) {
       // 3. Root-path page slugs — the pretty URL (4lsg.com/mypage serves the
       //    live page with slug "mypage"; POST submits it, same contract as
       //    /p/:slug). Single segment only; SLUG_RE has no dot, so asset-ish
-      //    names (favicon.ico) can never resolve as pages.
-      const seg = req.path.replace(/^\/+|\/+$/g, '').toLowerCase();
+      //    names (favicon.ico) can never resolve as pages. A one-character
+      //    segment is reserved and never resolves (isReservedPath).
+      const seg = pageService.trimSlashes(req.path).toLowerCase();
       if (
         seg && !seg.includes('/') && pageService.SLUG_RE.test(seg) &&
+        !pageService.isReservedPath(seg) &&
         (req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST')
       ) {
         const page = await pageService.getPageBySlug(db, seg);

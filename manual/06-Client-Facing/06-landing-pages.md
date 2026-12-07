@@ -28,14 +28,19 @@ so a new lead can create a contact, fire a text, or anything else a hook can do.
 
 1. Click **New Page**.
 2. **Slug** — the end of the URL (e.g. `ch7-offer`). Lowercase letters,
-   numbers, and hyphens. The page will live at `/p/<slug>`.
+   numbers, and hyphens, at least two characters (one-character addresses
+   such as `/m` and `/b` are reserved for the system's own links, so a
+   one-character slug is refused). The page will live at `/p/<slug>`.
 3. **Status** — **Draft** while you're building it (a draft URL returns "not
    found" to the public), **Live** when it's ready to share.
 4. **Host** *(optional)* — one of the firm's registered public domains (e.g.
    `4lsg.com`). Saving with any other host — including `app.4lsg.com` — is
    refused. Leave blank to just use `/p/<slug>`.
 5. **Path** *(optional, custom-domain only)* — where on that domain the page
-   sits. Blank = the domain root; `/ch7` = `4lsg.com/ch7`.
+   sits. Blank = the domain root; `/ch7` = `4lsg.com/ch7`. Lowercase letters,
+   numbers and hyphens, with `/` between parts (`/offers/ch7`); capitals are
+   stored lowercase. The first part must be at least two characters: `/x` and
+   `/x/offer` are refused, `/offers/x` is fine.
 6. **Thank-you** *(optional)* — where to send visitors after they submit the
    form. Can be a full URL or another page slug.
 7. **Hook** — the YisraHook that receives form submissions (see below).

@@ -83,6 +83,14 @@ const PINS = [
     hook_slug: null, thankyou_url: null, html: '<h1>PIN_APP_LOGIN</h1>' },
   { id: 23, slug: 'pin-unregistered', host: 'offers.example.com', path: null, status: 'live',
     hook_slug: null, thankyou_url: null, html: '<h1>PIN_UNREGISTERED</h1>' },
+  // Reserved-path rows that reached the table past the write check
+  // (hosts-routes S1): a one-character FIRST segment never serves.
+  { id: 24, slug: 'pin-reserved-x', host: '4lsg.com', path: '/x', status: 'live',
+    hook_slug: null, thankyou_url: null, html: '<h1>PIN_RESERVED_X</h1>' },
+  { id: 25, slug: 'pin-reserved-deep', host: '4lsg.com', path: '/x/offer', status: 'live',
+    hook_slug: null, thankyou_url: null, html: '<h1>PIN_RESERVED_DEEP</h1>' },
+  { id: 26, slug: 'pin-two-char', host: '4lsg.com', path: '/xy/z', status: 'live',
+    hook_slug: null, thankyou_url: null, html: '<h1>PIN_TWO_CHAR</h1>' },
 ];
 
 const db = {
@@ -636,10 +644,26 @@ describe('video landing on the landing host', () => {
     expect((await res.json()).probe).toBe('VTRACK');
   });
 
-  test('LOCK: bare /v is NOT allowlisted — a page slugged "v" keeps 4lsg.com/v', async () => {
-    const res = await landing('/v');
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain('PAGE_SLUG_V');
+  test('LOCK: bare /v is NOT allowlisted, and reserved — a page slugged "v" never serves there', async () => {
+    // One-character first segments belong to the platform (hosts-routes S1).
+    // The row is a fixture that reached the table past the write check.
+    for (const method of ['GET', 'POST']) {
+      const res = await landing('/v', { method });
+      expect(res.status).toBe(method === 'POST' ? 303 : 302);
+      expect(res.headers.get('location')).toBe(FIRM);
+    }
+    expect(await (await landing('/p/v')).text()).toContain('PAGE_SLUG_V');
+    // every spelling of the one-character address, and HEAD
+    for (const p of ['/V', '//v', '/v/', '/v//']) {
+      const res = await landing(p);
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe(FIRM);
+    }
+    expect((await landing('/v', { method: 'HEAD' })).status).toBe(302);
+    // the same spellings of a two-character slug still serve
+    for (const p of ['/BOOK', '//book', '/book/']) {
+      expect(await (await landing(p)).text()).toContain('PAGE_SLUG_BOOK');
+    }
   });
 
   test('secondary landing host canonicalizes GET /v/* to the apex before serving', async () => {
@@ -826,6 +850,23 @@ describe('pinned pages serve ONLY on landing hosts', () => {
     });
     expect(post.status).toBe(303);
     expect(post.headers.get('location')).toBe('/pinned-page?submitted=1');
+  });
+
+  test('a pin whose first segment is one character is inert, GET and POST', async () => {
+    for (const p of ['/x', '/x/offer']) {
+      const res = await landing(p);
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe(FIRM);
+      const post = await landing(p, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'name=x',
+      });
+      expect(post.status).toBe(303);
+      expect(post.headers.get('location')).toBe(FIRM);
+    }
+    // only the FIRST segment is judged, and only at one character
+    expect(await (await landing('/xy/z')).text()).toContain('PIN_TWO_CHAR');
   });
 
   test('with landing_hosts empty, no pin serves anywhere', async () => {
