@@ -152,6 +152,25 @@
     color: var(--danger-on-soft); border-radius: 4px; padding: 10px 12px; font-size: 12px;
   }
 
+  /* ── Pages | Addresses ─────────────────────────────────────── */
+  .view-tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .vtab {
+    background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border);
+    border-radius: 4px; padding: 6px 14px; font-size: 12px; cursor: pointer;
+  }
+  .vtab.on { background: var(--accent-soft); color: var(--accent-2); border-color: var(--accent); font-weight: 600; }
+  /* min-width: with overflow-wrap:anywhere alone the column's minimum is one character, and the
+     table squeezes every address into a ribbon ("4lsg.co / m/sprin / g") before it scrolls. */
+  .addr-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent-2);
+    overflow-wrap: anywhere; min-width: 180px; }
+  .addr-intro { color: var(--text-muted); line-height: 1.55; margin: 0 0 10px; max-width: 760px; }
+  .table-scroll { overflow-x: auto; }
+  .modal.addr-modal { max-width: 560px; }
+  .addr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 520px) { .addr-grid { grid-template-columns: 1fr; } }
+  .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0; }
+  .field label.check-row { display: flex; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0; }
+
   /* ── Toast ─────────────────────────────────────────────────── */
   .toast {
     position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(8px);
@@ -167,13 +186,18 @@
 <div class="panel-host">
   <div class="panel">
 
+    <div class="view-tabs" role="tablist">
+      <button class="vtab on" id="tab-pages" type="button" role="tab" aria-selected="true">Pages</button>
+      <button class="vtab" id="tab-addresses" type="button" role="tab" aria-selected="false">Addresses</button>
+    </div>
+
     <details class="instructions" id="instructions">
       <summary>How landing pages work / AI page prompt</summary>
       <div class="body">
         <p>
           Paste a complete, self-contained HTML file into a page record. A <b>live</b> page is served
-          publicly at <code>/p/&lt;slug&gt;</code>, and — if a host (and optional path) is mapped — at that
-          vanity domain. Form POSTs to the same URL are forwarded to the page's YisraHook and the visitor
+          publicly at <code>/p/&lt;slug&gt;</code>, and at every address you give it under <b>Addresses</b>.
+          Form POSTs to the same URL are forwarded to the page's YisraHook and the visitor
           is redirected to the thank-you target. Use <b>Create hook</b> on a page to bootstrap a hook
           (spam-filtered, lead fields mapped), then wire its targets in Automation &rarr; Hooks.
         </p>
@@ -200,6 +224,7 @@
     </details>
 
     <div id="list-region"><div class="muted" style="padding:16px;">Loading…</div></div>
+    <div id="addr-region" hidden><div class="muted" style="padding:16px;">Loading…</div></div>
   </div>
 </div>
 
@@ -230,22 +255,10 @@
       </div>
     </div>
 
-    <div class="grid-3">
-      <div class="field">
-        <label for="f-host">Vanity host <span style="text-transform:none">(optional)</span></label>
-        <input type="text" id="f-host" placeholder="offers.720debtfree.com" autocomplete="off" spellcheck="false">
-        <div class="hint">Bare hostname, no scheme/port. DNS + proxy mapping set up separately.</div>
-      </div>
-      <div class="field">
-        <label for="f-path">Path on host <span style="text-transform:none">(optional)</span></label>
-        <input type="text" id="f-path" placeholder="/ch7 (blank = root)" autocomplete="off" spellcheck="false">
-        <div class="hint">Requires a host. Blank serves the domain root.</div>
-      </div>
-      <div class="field">
-        <label for="f-thankyou">Thank-you target <span style="text-transform:none">(optional)</span></label>
-        <input type="text" id="f-thankyou" placeholder="https://… or a page slug" autocomplete="off" spellcheck="false">
-        <div class="hint">Absolute URL, a page slug, or blank (= back to page with <code>?submitted=1</code>).</div>
-      </div>
+    <div class="field">
+      <label for="f-thankyou">Thank-you target <span style="text-transform:none">(optional)</span></label>
+      <input type="text" id="f-thankyou" placeholder="https://… or a page slug" autocomplete="off" spellcheck="false">
+      <div class="hint">Absolute URL, a page slug, or blank (= back to page with <code>?submitted=1</code>).</div>
     </div>
 
     <div class="field">
@@ -277,6 +290,75 @@
   </div>
 </div>
 
+<!-- Address editor modal -->
+<div class="modal-backdrop" id="addr-backdrop">
+  <div class="modal addr-modal">
+    <h3 id="addr-title">New Address</h3>
+    <div class="modal-err" id="addr-err"></div>
+
+    <div class="addr-grid">
+      <div class="field">
+        <label for="a-host">Host</label>
+        <select id="a-host"></select>
+        <div class="hint">One of the firm's public hosts.</div>
+      </div>
+      <div class="field">
+        <label for="a-path">Path</label>
+        <input type="text" id="a-path" placeholder="/offer (blank = the host's front page)" autocomplete="off" spellcheck="false">
+        <div class="hint">Lowercase letters, numbers and hyphens, e.g. <code>/offer</code> or <code>/offers/ch7</code>.</div>
+      </div>
+    </div>
+
+    <div class="addr-grid">
+      <div class="field">
+        <label for="a-kind">Points at</label>
+        <select id="a-kind">
+          <option value="page">Landing page</option>
+          <option value="booking">Booking view</option>
+          <option value="form">Form</option>
+          <option value="redirect">Short link</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="a-target">Which one</label>
+        <select id="a-target"></select>
+        <div class="hint" id="a-target-hint"></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="a-mode">When someone opens it</label>
+      <select id="a-mode">
+        <option value="serve">Show it at this address</option>
+        <option value="redirect">Send them to its own link on the main host</option>
+      </select>
+    </div>
+
+    <div class="field" id="a-src-field" hidden>
+      <label for="a-src">Source tag <span style="text-transform:none">(optional)</span></label>
+      <input type="text" id="a-src" placeholder="ads" autocomplete="off" spellcheck="false" maxlength="30">
+      <div class="hint">Recorded on bookings made through this address, unless the link carries its own <code>?src=</code>.</div>
+    </div>
+
+    <div class="field" id="a-site-field" hidden>
+      <label class="check-row" for="a-site"><input type="checkbox" id="a-site"> Let search engines list this page here</label>
+      <div class="hint">Only matters on a host other than the main one, where a page is otherwise marked "do not index".</div>
+    </div>
+
+    <div class="field">
+      <label class="check-row" for="a-active"><input type="checkbox" id="a-active"> On</label>
+      <div class="hint">An address that is off behaves as if it did not exist.</div>
+    </div>
+
+    <div class="modal-actions">
+      <div class="right">
+        <button class="btn" id="a-cancel" type="button">Cancel</button>
+        <button class="btn primary" id="a-save" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Preview modal -->
 <div class="modal-backdrop" id="preview-backdrop">
   <div class="modal preview-modal">
@@ -302,14 +384,14 @@
 let api = null;
 
 // ── State ───────────────────────────────────────────────────
-const state = { pages: [], editingId: null };
+const state = { pages: [], pagesLoaded: false, editingId: null };
 
 // ── Helpers ─────────────────────────────────────────────────
 const E = (id) => document.getElementById(id);
 function esc(s) {
   const d = document.createElement('div');
   d.textContent = s == null ? '' : String(s);
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, '&quot;');
 }
 function showToast(msg) {
   const t = E('toast');
@@ -367,9 +449,16 @@ async function loadPages() {
   try {
     const data = await api('/api/pages', 'GET');
     state.pages = data.pages || [];
+    state.pagesLoaded = true;
     renderList();
+    if (addr.loaded) renderAddresses();
   } catch (err) {
+    // Every outcome replaces the cache: a later repaint (an address reload calls
+    // renderList) must not bring a page that was just deleted back under live buttons.
+    state.pages = [];
+    state.pagesLoaded = false;
     region.innerHTML = `<div class="inline-error">Failed to load pages: ${esc(err.message)}</div>`;
+    if (addr.loaded) renderAddresses();
   }
 }
 
@@ -391,7 +480,7 @@ function renderList() {
       <thead>
         <tr>
           <th>Slug</th>
-          <th>Host / Path</th>
+          <th>Addresses</th>
           <th>Status</th>
           <th>Hook</th>
           <th>Updated</th>
@@ -423,6 +512,12 @@ function renderList() {
       e.stopPropagation();
       openEditor(id);
     });
+    tr.querySelector('button[data-action=addr]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      const p = state.pages.find(x => x.id === id);
+      showView('addresses');
+      openAddrEditor(null, { kind: 'page', target: p.slug });
+    });
     tr.querySelector('button[data-action=delete]')?.addEventListener('click', e => {
       e.stopPropagation();
       deletePage(id);
@@ -431,13 +526,12 @@ function renderList() {
 }
 
 function listRow(p) {
-  const hostPath = p.host
-    ? esc(p.host) + (p.path ? esc(p.path) : '')
-    : '<span class="muted">—</span>';
+  const mine = addr.routes.filter(r => r.kind === 'page' && r.target === p.slug).map(addrText);
+  const hostPath = mine.length ? esc(mine.join(', ')) : '<span class="muted">—</span>';
   return `
     <tr data-id="${p.id}">
       <td class="slug-cell">${esc(p.slug)}</td>
-      <td class="host-cell" title="${p.host ? esc(p.host + (p.path || '')) : ''}">${hostPath}</td>
+      <td class="host-cell" title="${esc(mine.join(', '))}">${hostPath}</td>
       <td>${statusBadge(p)}</td>
       <td>${hookBadge(p)}</td>
       <td class="muted">${esc(fmtDate(p.updated_at))}</td>
@@ -445,6 +539,7 @@ function listRow(p) {
         <button data-action="copy" title="Copy /p/ URL">Copy URL</button>
         <button data-action="preview">Preview</button>
         <button data-action="edit">Edit</button>
+        <button data-action="addr" title="Give this page an address on a public host">Address…</button>
         <button data-action="delete" class="danger">Delete</button>
       </td>
     </tr>
@@ -471,8 +566,6 @@ async function openEditor(id) {
   E('f-slug').value       = full ? full.slug : '';
   E('f-status').value     = full ? full.status : 'draft';
   E('f-meta-title').value = full && full.meta_title ? full.meta_title : '';
-  E('f-host').value       = full && full.host ? full.host : '';
-  E('f-path').value       = full && full.path ? full.path : '';
   E('f-thankyou').value   = full && full.thankyou_url ? full.thankyou_url : '';
   E('f-html').value       = full ? full.html : '';
 
@@ -550,17 +643,12 @@ async function savePage() {
     return showErr('Slug may contain only lowercase letters, numbers and hyphens (max 100).');
   }
   if (!html.trim()) return showErr('Page HTML is required.');
-  const path = E('f-path').value.trim();
-  const host = E('f-host').value.trim();
-  if (path && !host) return showErr('A path requires a vanity host.');
 
   const payload = {
     slug,
     html,
     status: E('f-status').value,
     meta_title: E('f-meta-title').value.trim() || null,
-    host: host || null,
-    path: path || null,
     thankyou_url: E('f-thankyou').value.trim() || null,
   };
 
@@ -606,6 +694,287 @@ async function deletePage(id) {
   }
 }
 
+// ── Addresses (host_routes: host + path → a page, a booking view, a form, a short link) ──
+// The server is the authority on every rule (services/hostRouteService.js);
+// this view lists, and sends what the editor holds.
+const KIND_LABEL  = { page: 'Landing page', booking: 'Booking view', form: 'Form', redirect: 'Short link' };
+const KIND_PREFIX = { page: '/p/', booking: '/b/', form: '/f/', redirect: '/r/' };
+const TARGET_SOURCES = {
+  booking:  { url: '/api/booking-views',  key: 'views',     opt: v => ({ value: v.slug, label: v.title ? `${v.slug} — ${v.title}` : v.slug }) },
+  form:     { url: '/api/form-templates', key: 'templates', opt: t => ({ value: t.form_key, label: t.title ? `${t.form_key} — ${t.title}` : t.form_key }) },
+  redirect: { url: '/api/redirects',      key: 'redirects', opt: r => ({ value: r.slug, label: r.slug }) },
+};
+// targets[kind]: null = not asked yet, false = the list did not load, else [{value,label}]
+const addr = { routes: [], hosts: [], loaded: false, failed: null, seq: 0, openSeq: 0, editingId: null, saving: false,
+               targets: { booking: null, form: null, redirect: null } };
+const knownKind = (kind) => Object.prototype.hasOwnProperty.call(KIND_LABEL, kind);
+const kindWord = (kind) => (knownKind(kind) ? KIND_LABEL[kind].toLowerCase() : 'target');
+// A booking view's and a short link's slug keep the case they were typed in, and their
+// tables compare without it: an address stored as "Consult" still opens a view since
+// renamed "consult". Pages and forms are lower-case only.
+const sameTarget = (kind, a, b) => (kind === 'booking' || kind === 'redirect')
+  ? String(a).toLowerCase() === String(b).toLowerCase() : a === b;
+
+function addrText(r) { return r.host + (r.path || '/'); }
+function addrUrl(r) { return 'https://' + r.host + (r.path || '/'); }
+
+function showView(which) {
+  const addresses = which === 'addresses';
+  E('tab-pages').classList.toggle('on', !addresses);
+  E('tab-addresses').classList.toggle('on', addresses);
+  E('tab-pages').setAttribute('aria-selected', String(!addresses));
+  E('tab-addresses').setAttribute('aria-selected', String(addresses));
+  E('instructions').hidden = addresses;
+  E('list-region').hidden = addresses;
+  E('addr-region').hidden = !addresses;
+}
+
+// Every outcome — rows, none, an error — replaces the list and repaints; an
+// answer older than the latest request is dropped.
+async function loadRoutes() {
+  const seq = ++addr.seq;
+  let routes = [], hosts = [], failed = null;
+  try {
+    const data = await api('/api/host-routes', 'GET');
+    if (!data || !Array.isArray(data.routes)) throw new Error('the server sent no list');
+    routes = data.routes;
+    hosts = Array.isArray(data.hosts) ? data.hosts : [];
+  } catch (err) {
+    failed = (err && err.message) || 'unknown error';
+  }
+  if (seq !== addr.seq) return;
+  addr.routes = routes; addr.hosts = hosts; addr.failed = failed; addr.loaded = true;
+  renderAddresses();
+  if (state.pagesLoaded) renderList();
+}
+
+function pageNote(r) {
+  if (r.kind !== 'page' || !state.pagesLoaded) return '';
+  const p = state.pages.find(x => x.slug === r.target);
+  if (!p) return ' <span class="badge nohook">page is gone</span>';
+  if (p.status !== 'live') return ' <span class="badge nohook">page is a draft</span>';
+  return '';
+}
+
+function addrRow(r) {
+  const tag = r.kind === 'booking' && r.src_tag ? ` <span class="muted">· tag ${esc(r.src_tag)}</span>` : '';
+  return `
+    <tr data-addr-id="${Number(r.id)}">
+      <td class="addr-cell">${esc(addrText(r))}</td>
+      <td>${esc(knownKind(r.kind) ? KIND_LABEL[r.kind] : r.kind)} <span class="slug-cell">${esc(r.target)}</span>${tag}${pageNote(r)}</td>
+      <td class="muted">${r.mode === 'redirect' ? 'Redirects to ' + esc((knownKind(r.kind) ? KIND_PREFIX[r.kind] : '') + r.target) : 'Shown here'}</td>
+      <td>${r.active ? '<span class="badge on">On</span>' : '<span class="badge off">Off</span>'}</td>
+      <td class="actions-cell">
+        <button data-action="copy" title="Copy this address">Copy URL</button>
+        <button data-action="edit">Edit</button>
+        <button data-action="delete" class="danger">Delete</button>
+      </td>
+    </tr>
+  `;
+}
+
+function renderAddresses() {
+  const region = E('addr-region');
+  const body = addr.failed
+    ? ''
+    : addr.routes.length === 0
+      ? `<tr class="empty-row"><td colspan="5">No addresses yet — click "+ New Address" to add one.</td></tr>`
+      : addr.routes.map(addrRow).join('');
+  region.innerHTML = `
+    <div class="list-header">
+      <h2>Addresses</h2>
+      <div class="right">
+        <button class="btn primary" id="addr-new-btn" type="button">+ New Address</button>
+      </div>
+    </div>
+    <p class="addr-intro">An address is a host and a path that opens a landing page, a booking view, a form
+      or a short link. Each of those keeps its own link (<code>/p/…</code>, <code>/b/…</code>, <code>/f/…</code>,
+      <code>/r/…</code>); an address is an extra, friendlier way in.</p>
+    ${addr.failed
+      ? `<div class="inline-error" id="addr-load-error">Failed to load addresses: ${esc(addr.failed)}</div>`
+      : `<div class="table-scroll"><table class="list">
+          <thead><tr><th>Address</th><th>Points at</th><th>Opens</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table></div>`}
+  `;
+  E('addr-new-btn').addEventListener('click', () => openAddrEditor(null));
+  region.querySelectorAll('tr[data-addr-id]').forEach(tr => {
+    const id = Number(tr.dataset.addrId);
+    const row = () => addr.routes.find(x => Number(x.id) === id);
+    tr.addEventListener('click', e => { if (!e.target.closest('.actions-cell')) openAddrEditor(id); });
+    tr.querySelector('button[data-action=copy]').addEventListener('click', e => {
+      e.stopPropagation();
+      copyText(addrUrl(row()), 'Address copied');
+    });
+    tr.querySelector('button[data-action=edit]').addEventListener('click', e => { e.stopPropagation(); openAddrEditor(id); });
+    tr.querySelector('button[data-action=delete]').addEventListener('click', e => { e.stopPropagation(); deleteAddr(id); });
+  });
+}
+
+// The three lists the page does not already hold, asked for each time the editor
+// opens (this pane stays loaded all session; a view made a minute ago in the Booking
+// Manager must be here), each on its own: one that fails leaves the other kinds usable.
+async function loadTargets() {
+  await Promise.all(Object.keys(TARGET_SOURCES).map(async kind => {
+    const src = TARGET_SOURCES[kind];
+    try {
+      const data = await api(src.url, 'GET');
+      if (!data || !Array.isArray(data[src.key])) throw new Error('no list');
+      addr.targets[kind] = data[src.key].map(src.opt);
+    } catch (_) {
+      addr.targets[kind] = false;
+    }
+  }));
+}
+
+function targetOptions(kind) {
+  if (kind === 'page') {
+    return state.pages.map(p => ({ value: p.slug, label: p.status === 'live' ? p.slug : `${p.slug} (draft — not shown until live)` }));
+  }
+  return addr.targets[kind];
+}
+
+function setOptions(sel, opts, value) {
+  sel.textContent = '';
+  for (const o of opts) {
+    const el = document.createElement('option');
+    el.value = o.value; el.textContent = o.label;
+    sel.appendChild(el);
+  }
+  sel.value = value;
+}
+
+// Fills "Which one" for the kind showing. `keep` is the stored target of the row
+// being edited: offered even when its page / view / form / link is gone, so
+// opening the editor never silently re-points an address.
+function fillTargets(keep) {
+  const kind = E('a-kind').value;
+  const opts = targetOptions(kind);
+  const sel = E('a-target');
+  const hint = E('a-target-hint');
+  E('a-src-field').hidden = kind !== 'booking';
+  E('a-site-field').hidden = kind !== 'page';
+  if (!Array.isArray(opts)) {
+    setOptions(sel, keep ? [{ value: keep, label: keep }] : [], keep || '');
+    sel.disabled = true;
+    hint.textContent = `The list of ${kindWord(kind)}s could not be loaded — close this and open it again to choose one.`;
+    return;
+  }
+  const list = [{ value: '', label: 'Choose…' }].concat(opts);
+  // the stored spelling may differ from the table's by case: select the table's
+  const hit = keep ? opts.find(o => sameTarget(kind, o.value, keep)) : null;
+  if (keep && !hit) list.push({ value: keep, label: `${keep} (no longer exists)` });
+  setOptions(sel, list, hit ? hit.value : (keep || ''));
+  sel.disabled = false;
+  hint.textContent = opts.length ? '' : `There are no ${kindWord(kind)}s yet.`;
+}
+
+async function openAddrEditor(id, preset) {
+  let row = id ? addr.routes.find(x => Number(x.id) === id) : null;
+  if (id && !row) return;
+  if (row && !knownKind(row.kind)) return showToast('This address is of a kind this screen does not know — delete it, or ask IT.');
+  const seq = ++addr.openSeq;
+  hideAddrErr();
+  // a new address needs the hosts: one more try if the list did not load
+  if (!id && addr.failed) await loadRoutes();
+  await loadTargets();
+  if (seq !== addr.openSeq) return;                 // a later click opened another
+  if (id) {
+    row = addr.routes.find(x => Number(x.id) === id);
+    if (!row) return;                               // deleted while the lists loaded
+  }
+  addr.editingId = id || null;
+  E('addr-title').textContent = id ? 'Edit Address' : 'New Address';
+
+  const hosts = addr.hosts.map(h => ({ value: h, label: h }));
+  if (row && !addr.hosts.includes(row.host)) hosts.push({ value: row.host, label: `${row.host} (not a public host)` });
+  setOptions(E('a-host'), hosts, row ? row.host : (addr.hosts[0] || ''));
+
+  E('a-path').value = row ? (row.path || '') : '';
+  E('a-kind').value = row ? row.kind : ((preset && preset.kind) || 'page');
+  E('a-kind').dataset.keep = row ? `${row.kind}\n${row.target}` : '';
+  fillTargets(row ? row.target : (preset && preset.target) || '');
+  E('a-mode').value = row ? row.mode : 'serve';
+  E('a-src').value = row && row.src_tag ? row.src_tag : '';
+  E('a-site').checked = !!(row && row.is_site);
+  E('a-active').checked = row ? !!row.active : true;
+
+  E('addr-backdrop').classList.add('open');
+  E('a-path').focus();
+}
+
+function closeAddrEditor() {
+  if (addr.saving) return;      // the answer to a save in flight is shown in this editor
+  E('addr-backdrop').classList.remove('open');
+  addr.editingId = null;
+}
+function showAddrErr(msg) { const el = E('addr-err'); el.textContent = msg; el.classList.add('show'); }
+function hideAddrErr() { E('addr-err').classList.remove('show'); }
+
+async function saveAddr() {
+  hideAddrErr();
+  const kind = E('a-kind').value;
+  const target = E('a-target').value;
+  if (!E('a-host').value) {
+    return showAddrErr(addr.failed ? 'The addresses could not be loaded — close this and try again.'
+      : 'No public host is set up for the firm yet.');
+  }
+  if (!target) return showAddrErr(`Choose the ${kindWord(kind)} this address points at.`);
+  const whole = {
+    host: E('a-host').value,
+    path: E('a-path').value.trim(),
+    kind,
+    target,
+    mode: E('a-mode').value,
+    src_tag: kind === 'booking' ? (E('a-src').value.trim() || null) : null,
+    is_site: kind === 'page' && E('a-site').checked,
+    active: E('a-active').checked,
+  };
+  // An edit sends only what changed: the server re-checks every field it is sent, so
+  // resending an unchanged host or target would make an address whose target is gone
+  // (or whose host is no longer public) impossible even to switch off.
+  let body = whole;
+  const row = addr.editingId ? addr.routes.find(x => Number(x.id) === addr.editingId) : null;
+  if (addr.editingId) {
+    if (!row) return showAddrErr('This address no longer exists — close this and reload.');
+    const was = { host: row.host, path: row.path, kind: row.kind, target: row.target, mode: row.mode,
+      src_tag: row.src_tag, is_site: !!row.is_site, active: !!row.active };
+    body = {};
+    for (const k of Object.keys(whole)) if (whole[k] !== was[k]) body[k] = whole[k];
+    if (!Object.keys(body).length) { closeAddrEditor(); return showToast('No changes'); }
+  }
+  const btn = E('a-save');
+  btn.disabled = true;
+  addr.saving = true;
+  try {
+    if (addr.editingId) await api(`/api/host-routes/${addr.editingId}`, 'PATCH', body);
+    else await api('/api/host-routes', 'POST', body);
+    addr.saving = false;
+    closeAddrEditor();
+    showToast('Saved');
+    await loadRoutes();
+  } catch (err) {
+    showAddrErr((err && err.message) || 'Save failed.');
+  } finally {
+    addr.saving = false;
+    btn.disabled = false;
+  }
+}
+
+async function deleteAddr(id) {
+  const r = addr.routes.find(x => Number(x.id) === id);
+  if (!r) return;
+  const ok = window.confirm(`Delete the address ${addrText(r)}? The ${kindWord(r.kind)} itself is not touched.`);
+  if (!ok) return;
+  try {
+    await api(`/api/host-routes/${id}`, 'DELETE');
+    showToast('Deleted');
+  } catch (err) {
+    showToast('Delete failed: ' + ((err && err.message) || 'unknown error'));
+  }
+  await loadRoutes();
+}
+
 // ── Preview ─────────────────────────────────────────────────
 function openPreview(title, html) {
   E('preview-title').textContent = title;
@@ -641,8 +1010,21 @@ function init() {
   E('preview-backdrop').addEventListener('click', e => {
     if (e.target === E('preview-backdrop')) closePreview();
   });
+  E('tab-pages').addEventListener('click', () => showView('pages'));
+  E('tab-addresses').addEventListener('click', () => showView('addresses'));
+  E('a-cancel').addEventListener('click', closeAddrEditor);
+  E('a-save').addEventListener('click', saveAddr);
+  E('a-kind').addEventListener('change', () => {
+    // back on the row's own kind: its stored target is offered again
+    const [kind, target] = E('a-kind').dataset.keep.split('\n');
+    fillTargets(kind === E('a-kind').value ? target : '');
+  });
+  E('addr-backdrop').addEventListener('click', e => {
+    if (e.target === E('addr-backdrop')) closeAddrEditor();
+  });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    if (E('addr-backdrop').classList.contains('open')) return closeAddrEditor();
     if (E('preview-backdrop').classList.contains('open')) return closePreview();
     if (E('edit-backdrop').classList.contains('open')) return closeEditor();
   });
@@ -652,6 +1034,7 @@ function init() {
   });
 
   loadPages();
+  loadRoutes();
 }
 
 // ── Boot ────────────────────────────────────────────────────

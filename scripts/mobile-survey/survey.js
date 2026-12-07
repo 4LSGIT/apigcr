@@ -725,6 +725,28 @@ async function walk(page, W, record) {
       if (id === 'landingPagesDiv' && fr) {
         await fr.evaluate(() => openEditor(4)); await sleep(1000);
         await record('panel:landingPagesDiv:editor', await measure(page, fr), await shot('panel_landing_editor'));
+        // → the Addresses view (hosts-routes S2b, fixtures/api/host-routes.json: a long host, an
+        // 8-segment path, a long tag and form key, a page that is gone) and its editor on the long
+        // booking address. A view or editor that did not open is a FAILURE.
+        await fr.evaluate(() => closeEditor());
+        const listed = await fr.evaluate(async () => {
+          document.getElementById('tab-addresses').click();
+          await new Promise((res) => setTimeout(res, 300));
+          return document.querySelectorAll('#addr-region tr[data-addr-id]').length;
+        });
+        const ma = await measure(page, fr);
+        if (listed !== 5) ma.boxes = [{ sel: `#addr-region (${listed} address rows, not 5)`, missing: true }];
+        await record('panel:landingPagesDiv:addresses', ma, await shot('panel_landing_addresses'));
+        const opened = await fr.evaluate(async () => {
+          document.querySelector('#addr-region tr[data-addr-id="2"] button[data-action=edit]').click();
+          await new Promise((res) => setTimeout(res, 800));
+          return document.getElementById('addr-backdrop').classList.contains('open') ? document.getElementById('a-target').value : null;
+        });
+        const me = await measure(page, fr);
+        me.boxes = opened === 'mediate' ? [await fr.evaluate(measureBox, '#addr-backdrop .modal')]
+          : [{ sel: `#addr-backdrop (${opened === null ? 'the editor did not open' : 'points at "' + opened + '", not the row\'s view'})`, missing: true }];
+        await record('panel:landingPagesDiv:addressEditor', me, await shot('panel_landing_address_editor'));
+        await fr.evaluate(() => { closeAddrEditor(); document.getElementById('tab-pages').click(); });
       }
       // Tools (SU) → the editor on a restricted tool, its roles showing (launcher-nits L5), fixtures/api/tools*
       if (id === 'toolsDiv' && fr) {

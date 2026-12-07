@@ -33,15 +33,14 @@ so a new lead can create a contact, fire a text, or anything else a hook can do.
    one-character slug is refused). The page will live at `/p/<slug>`.
 3. **Status** — **Draft** while you're building it (a draft URL returns "not
    found" to the public), **Live** when it's ready to share.
-4. **Host** and **Path** — leave both blank. A page no longer carries its own
-   address; saving a value in either is refused. To put a page at an address
-   of its own on one of the firm's domains, see *Addresses* below.
-5. **Thank-you** *(optional)* — where to send visitors after they submit the
+4. **Thank-you** *(optional)* — where to send visitors after they submit the
    form. Can be a full URL or another page slug.
-6. **Hook** — the YisraHook that receives form submissions (see below).
-7. **Page HTML** — the full HTML of the page (`<!DOCTYPE html> …`). Use
+5. **Hook** — the YisraHook that receives form submissions (see below).
+6. **Page HTML** — the full HTML of the page (`<!DOCTYPE html> …`). Use
    **Preview** to see it before saving.
-8. Click **Save**. Use **Copy URL** to grab the public link.
+7. Click **Save**. Use **Copy URL** to grab the public link. To put the page
+   at an address of its own on one of the firm's domains, see *Addresses*
+   below.
 
 ## Wiring up the form (the Hook)
 
@@ -106,9 +105,34 @@ domain is hidden from search engines unless the address is marked as that
 domain's own site — the same page indexed under several domains reads to a
 search engine as a doorway page.
 
-There is no screen for addresses yet: they are set up by IT through the
-Addresses API (`/api/host-routes`). A new or changed address can take up to a
-minute to reach every server.
+### Setting one up
+
+Addresses live in **More → Landing Pages**, on the **Addresses** view (the
+second of the two buttons at the top, next to **Pages**).
+
+1. Click **+ New Address** — or, on the **Pages** view, **Address…** on a
+   page's row, which opens the same form already pointing at that page.
+2. **Host** — one of the firm's public domains.
+3. **Path** — what follows the domain, e.g. `/offer`. Leave it blank for the
+   domain's front page.
+4. **Points at** and **Which one** — a landing page, a booking view, a form or
+   a short link, then the one you mean. A draft page can be chosen; its
+   address starts working when the page goes live.
+5. **When someone opens it** — show it at this address, or send the visitor
+   to its own link on the main domain.
+6. For a booking view, an optional **Source tag**. For a page, **Let search
+   engines list this page here**.
+7. **On** — untick to switch the address off without deleting it.
+8. **Save**. If a rule above is broken, the form says which one and stays open.
+
+The list shows every address, what it points at, how it opens and whether it
+is on. A page address whose page is a draft or has been deleted is flagged.
+**Copy URL** copies the address; **Delete** removes the address only — the
+page, view, form or link it pointed at is untouched. The **Pages** view shows
+each page's addresses in its own column, and a booking view's addresses are
+listed (read-only) in its editor in the Booking Manager.
+
+A new or changed address can take up to a minute to reach every server.
 
 ## Hosting a YisraForm on a page
 

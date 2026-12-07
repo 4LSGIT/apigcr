@@ -136,6 +136,7 @@
     outline: none; border-color: var(--accent);
   }
   .field .hint { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+  #f-addresses { margin-top: 0; overflow-wrap: anywhere; }
   .field.inline { display: flex; align-items: center; gap: 8px; }
   .field.inline label { margin: 0; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
 
@@ -279,6 +280,10 @@
       <label for="f-brand">Brand</label>
       <select id="f-brand"></select>
       <div class="hint" id="f-brand-hint">Whose booking page this is. Brands are set up in YisraCase Config → Brands.</div>
+    </div>
+    <div class="field">
+      <label id="f-addresses-label">Addresses</label>
+      <div class="hint" id="f-addresses" aria-labelledby="f-addresses-label"></div>
     </div>
     <div class="field inline">
       <input type="checkbox" id="f-active" checked>
@@ -468,7 +473,7 @@ let api = null;
 
 // ── State ───────────────────────────────────────────────────
 const state = { views: [], providers: [], hooks: [], calendarTypes: [], editingId: null, prevTypeKey: '',
-  brands: [], brandsFailed: false };
+  brands: [], brandsFailed: false, addresses: null };
 
 // New-view defaults (existing views always show their own stored values).
 // Lifted from the test-consult view: confirmation SMS on with a templated
@@ -698,6 +703,28 @@ async function loadBrands() {
     state.brands = [];
     state.brandsFailed = true;
   }
+}
+// Addresses (host_routes) — the friendlier ways in to a view, managed in one
+// place: Landing Pages → Addresses. Read-only here. null = the list did not load.
+async function loadAddresses() {
+  try {
+    const data = await api('/api/host-routes', 'GET');
+    state.addresses = Array.isArray(data && data.routes) ? data.routes : null;
+  } catch {
+    state.addresses = null;
+  }
+}
+const ADDRESSES_WHERE = 'Addresses are managed under Landing Pages → Addresses.';
+/** The editor's Addresses line for a view (null = a new, unsaved view). */
+function renderAddressNote(v) {
+  const el = E('f-addresses');
+  if (!v) { el.textContent = 'Save the view first. ' + ADDRESSES_WHERE; return; }
+  if (!state.addresses) { el.textContent = ADDRESSES_WHERE; return; }
+  // without case: the table compares slugs that way, so an address stored as "Consult"
+  // still opens a view since renamed "consult"
+  const mine = state.addresses.filter(r => r.kind === 'booking' && String(r.target).toLowerCase() === v.slug.toLowerCase());
+  if (!mine.length) { el.textContent = 'None yet — this view opens at /b/' + v.slug + ' only. ' + ADDRESSES_WHERE; return; }
+  el.textContent = mine.map(r => r.host + (r.path || '/') + (r.active ? '' : ' (off)')).join(', ') + '. ' + ADDRESSES_WHERE;
 }
 const FIRM_BRAND_LABEL = 'The firm (no brand)';
 const BRANDS_FAILED_MSG = 'The brands could not be loaded — this view keeps the brand it has. Reload the page to change it.';
@@ -986,6 +1013,10 @@ function openEditor(id) {
   E('f-logo-link').value = v ? (v.logo_link_url || '') : (fd.firm_site_url || '');
   E('f-active').checked = v ? !!v.active : true;
   renderBrandSelect(v ? v.brand_id : null);
+  renderAddressNote(v);
+  // This pane stays loaded all session and addresses are made elsewhere: ask again on
+  // each open, and repaint if this view's editor is still the one showing.
+  if (v) loadAddresses().then(() => { if (state.editingId === id) renderAddressNote(v); });
 
   state.prevTypeKey = v ? (v.type_key || '') : '';
   renderTypeKeySelect(state.prevTypeKey);
@@ -1278,7 +1309,7 @@ function init() {
   E('mint-btn').addEventListener('click', mintLink);
   E('mint-copy').addEventListener('click', () => copyText(E('mint-url').textContent, 'Booking link copied'));
 
-  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands()])
+  Promise.all([loadProviders(), loadHooks(), loadCalendarTypes(), loadBrands(), loadAddresses()])
     .catch(() => {}) // reference data failures shouldn't block the list
     .then(loadViews);
 }

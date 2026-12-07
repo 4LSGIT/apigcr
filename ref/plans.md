@@ -460,7 +460,8 @@ serves booking view `book1` (or redirects to the primary host's `/b/book1`).
 drop is its own slice, with the CLAUDE.md drop sweep) and this replaces
 amendment 5's `pages.site_id`. A page on an additional host is `noindex`
 unless its row is marked as that host's real site (doorway-page risk).
-Still to build: the Addresses screen (the API is the only writer today), and
+The Addresses screen is the second view of the Landing Pages pane (S2b); a
+launcher tile of its own is a later choice. Still to build:
 S3's hosts table — until then a host is "registered" by being in
 `landing_hosts`, and an allowlisted path on a secondary host (`/b/…`,
 `/api/book/…` GETs) still canonicalizes to the first host, so a booking form

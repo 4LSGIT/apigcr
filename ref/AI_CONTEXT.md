@@ -50,7 +50,9 @@ body. Governing migrations in `ref/migrations/`.*
   on a host other than `landing_hosts[0]` is `noindex` unless the row is `is_site`.
   `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
   the drop is its own slice). The tag shape is `lib/bookingSrc.js`, shared with
-  `routes/booking.js`. No UI yet. Operator view: manual 06 "Addresses".
+  `routes/booking.js`. UI: the Addresses view of `public/pageManager.html` (the one editor;
+  a PATCH carries only the changed fields — the service re-checks whatever it is sent); `bookingviewsmanager.html` lists a view's
+  addresses read-only. Operator view: manual 06 "Addresses".
 - **Brands BR1 — the table, the service, the stamp (12-07):** a brand is a separately
   branded public face of the one account, an OVERRIDE layer on the firm identity — not
   a tenant (`ref/BRANDS_DESIGN.md`). `brands` (nullable columns, each COMMENT naming the

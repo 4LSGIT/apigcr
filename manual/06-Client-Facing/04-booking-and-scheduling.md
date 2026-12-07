@@ -52,6 +52,11 @@ them removes the slot.
    [Brands](../05-Subsystems/18-brands.md). The views list shows a view's brand
    beside its title.
 
+   **Addresses** lists the friendlier addresses that open this view (for
+   example `4lsg.com/book`) besides its own `/b/<slug>` link. It is read-only
+   here: addresses are set up under More → Landing Pages → Addresses — see
+   [Landing pages](06-landing-pages.md).
+
    If the brands cannot be loaded when the manager opens, the picker shows the
    firm only, says so, and is locked: saving the view then leaves its brand as
    it was. Reload the page to change it.

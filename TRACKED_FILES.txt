@@ -1052,6 +1052,7 @@ scripts/mobile-survey/fixtures/api/cta/2/executions.json
 scripts/mobile-survey/fixtures/api/documents.json
 scripts/mobile-survey/fixtures/api/entitlements.json
 scripts/mobile-survey/fixtures/api/field-defs.json
+scripts/mobile-survey/fixtures/api/host-routes.json
 scripts/mobile-survey/fixtures/api/issue-reports.json
 scripts/mobile-survey/fixtures/api/issue-reports/14.json
 scripts/mobile-survey/fixtures/api/mail/attachments/preview.json
@@ -1381,6 +1382,7 @@ tests/auditShape.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
 tests/bookShell.test.js
+tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js
@@ -1985,6 +1987,7 @@ tests/pageLanding.landingAssets.test.js
 tests/pageLanding.originsep.test.js
 tests/pageLanding.submitQueue.test.js
 tests/pageLandingSubmit.mysql.test.js
+tests/pageManagerAddresses.test.js
 tests/pageService.hostBinding.test.js
 tests/paramsMappingBareScalar.test.js
 tests/paramsMappingCsvList.test.js

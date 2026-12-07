@@ -1,0 +1,11 @@
+{
+ "status": "success",
+ "hosts": ["4lsg.com", "www.4lsg.com", "offers.a-long-second-public-domain-of-the-firm.example"],
+ "routes": [
+  { "id": 1, "host": "4lsg.com", "path": "/spring", "kind": "page", "target": "spring-bankruptcy-consult", "mode": "serve", "src_tag": null, "is_site": false, "active": true },
+  { "id": 2, "host": "offers.a-long-second-public-domain-of-the-firm.example", "path": "/offers/chapter-seven/free-consultation/book-now", "kind": "booking", "target": "mediate", "mode": "redirect", "src_tag": "google-ads-spring-2027-campaign", "is_site": false, "active": true },
+  { "id": 3, "host": "www.4lsg.com", "path": "", "kind": "page", "target": "a-page-that-was-deleted-a-while-ago", "mode": "serve", "src_tag": null, "is_site": true, "active": false },
+  { "id": 4, "host": "4lsg.com", "path": "/apply", "kind": "form", "target": "client_intake_questionnaire_long_form_key", "mode": "serve", "src_tag": null, "is_site": false, "active": true },
+  { "id": 5, "host": "4lsg.com", "path": "/book", "kind": "booking", "target": "mediate", "mode": "serve", "src_tag": null, "is_site": false, "active": true }
+ ]
+}
