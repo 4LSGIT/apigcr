@@ -35,12 +35,25 @@ function tableDdl(name) {
   for (let j = i; j < lines.length; j++) { out.push(lines[j]); if (/^\) ENGINE=.*;$/.test(lines[j])) break; }
   // The dump gains brand_id once the migration has run on the live DB; the
   // twin starts from the table WITHOUT it so run() has its ALTER to do.
-  return out.filter((l) => !l.trim().startsWith('`brand_id`')).join('\n').replace(/;$/, '');
+  const kept = out.filter((l) => !l.trim().startsWith('`brand_id`'));
+  // brand_id is the dump's LAST definition line: dropping it leaves a comma
+  // before the closing ")". Harmless when the line dropped was not the last.
+  const close = kept.length - 1;
+  kept[close - 1] = kept[close - 1].replace(/,\s*$/, '');
+  return kept.join('\n').replace(/;$/, '');
+}
+
+/** Which of the two tables carry brand_id right now. */
+async function brandIdOn(conn) {
+  const [rows] = await conn.query(
+    "SELECT TABLE_NAME t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'brand_id' AND TABLE_NAME IN ('appts', 'booking_views') ORDER BY TABLE_NAME");
+  return rows.map((r) => r.t);
 }
 
 suite('brands on the real engine', () => {
   let conn;
   const logs = [];
+  let before;
   beforeAll(async () => {
     const url = new URL(URL_);
     if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
@@ -49,6 +62,7 @@ suite('brands on the real engine', () => {
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of ['brands', 'appts', 'booking_views', 'phone_lines', 'email_credentials']) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);
     for (const t of ['appts', 'booking_views', 'phone_lines', 'email_credentials']) await conn.query(tableDdl(t));
+    before = await brandIdOn(conn);
     await migrate.run(conn, { apply: true, log: (s) => logs.push(s) });
     await conn.query("INSERT INTO phone_lines (id, phone_number, provider, display_name, active, credential_id) VALUES (1, '2485550100', 'ringcentral', 'live', 1, 9), (2, '2485550101', 'ringcentral', 'off', 0, 9), (3, '2485550102', 'ringcentral', 'nocred', 1, NULL)");
     await conn.query("INSERT INTO email_credentials (id, email, smtp_host, smtp_port, smtp_user, smtp_pass) VALUES (1, 'office@brand.example', 'h', 587, 'u', 'p')");
@@ -56,7 +70,10 @@ suite('brands on the real engine', () => {
   afterAll(async () => { if (conn) await conn.end(); });
   beforeEach(() => brandService.invalidate());
 
-  test('the migration ran its three steps on the real appts and booking_views, INSTANT accepted', () => {
+  test('the migration ran its three steps on the real appts and booking_views, INSTANT accepted', async () => {
+    // the lift really started without the column (whatever the dump holds), and the run added it
+    expect(before).toEqual([]);
+    expect(await brandIdOn(conn)).toEqual(['appts', 'booking_views']);
     expect(logs.filter((l) => /✓/.test(l))).toEqual(['  ✓ created brands', '  ✓ added booking_views.brand_id', '  ✓ added appts.brand_id']);
     expect(logs[logs.length - 1]).toMatch(/^\nGO — brands exists/);
   });
