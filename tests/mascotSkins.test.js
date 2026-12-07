@@ -104,6 +104,26 @@ const STATES_NEEDING_CSS = states => states.filter(s => s !== 'leave');
 const BASE_ACTION_NAMES = ['walk', 'idle', 'talk', 'jump', 'fly', 'climb', 'hang', 'fall',
   'chase', 'weave', 'rappel', 'drift', 'blink', 'pursue', 'steal', 'haunt', 'scrawl', 'lamp', 'flip'];
 
+/** The engine's seasonal resolver (SEASONAL in engine.js) reads the window's
+ *  real date: during Hanukkah the default skin is the menorah, and on Yom
+ *  Kippur / Tisha B'Av the pet sits out — so on those days every default-skin
+ *  assertion here failed on a clean tree (first hit 2026-12-07, Hanukkah
+ *  5787). The window's calendar is pinned to a date outside every window;
+ *  time still FLOWS from that date at the real rate, so the animation tests
+ *  (which wait on the engine's own timers) behave exactly as before. Seasons
+ *  themselves are exercised through Mascot.season(date), which takes its own
+ *  date. Call before the engine is evaluated. */
+const PINNED_NOW = Date.UTC(2026, 5, 15, 16, 0, 0); // 2026-06-15 — no seasonal window
+function pinCalendar(win) {
+  const RealDate = win.Date;
+  const shift = PINNED_NOW - RealDate.now();
+  class PinnedDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [RealDate.now() + shift])); }
+    static now() { return RealDate.now() + shift; }
+  }
+  win.Date = PinnedDate;
+}
+
 /** A real window with the real engine evaluated in it.
  *  runScripts:'outside-only' is load-bearing: without it window.eval runs in
  *  the OUTER node realm, where the engine's own storage guard catches the
@@ -114,6 +134,7 @@ async function bootWindow({ storedSkin } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>',
     { url: 'https://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   if (storedSkin !== undefined) dom.window.localStorage.setItem('yc.mascot.skin', storedSkin);
+  pinCalendar(dom.window);
   dom.window.eval(ENGINE_SRC);
   if (dom.window.document.readyState === 'loading') {
     await new Promise(res => dom.window.document.addEventListener('DOMContentLoaded', res));
@@ -168,7 +189,9 @@ describe('mascot engine', () => {
   });
 
   test('skin resolution: default, stored, malformed', async () => {
-    expect((await bootWindow()).Mascot.skin().id).toBe('casey');
+    const pinned = await bootWindow();
+    expect(new pinned.Date().toISOString().slice(0, 10)).toBe('2026-06-15'); // the pin held at boot
+    expect(pinned.Mascot.skin().id).toBe('casey');
     expect((await bootWindow({ storedSkin: JSON.stringify({ id: 'casey95', at: 1 }) })).Mascot.skin().id).toBe('casey95');
     expect((await bootWindow({ storedSkin: JSON.stringify({ id: 'ghost-of-slice-5', at: 1 }) })).Mascot.skin().id).toBe('casey');
     expect((await bootWindow({ storedSkin: '{{{' })).Mascot.skin().id).toBe('casey');
