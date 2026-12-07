@@ -28,6 +28,18 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Brands BR1 — the table, the service, the stamp (12-07):** a brand is a separately
+  branded public face of the one account, an OVERRIDE layer on the firm identity — not
+  a tenant (`ref/BRANDS_DESIGN.md`). `brands` (nullable columns, each COMMENT naming the
+  firm setting it inherits), `services/brandService.js` (the one reader/writer; 60 s
+  `getCached`; no delete — retire with `active = 0`), `routes/api.brands.js` (any staff
+  reads, `firm.settings` writes). `booking_views.brand_id` is set through the views API.
+  `appts.brand_id` is STAMPED, never derived: `createAppt` stores what it is handed
+  (bind 17, last), the booking widget hands its view's brand, and the two successor
+  paths — `rescheduleAppt` and the manage-page rebook — hand the PREDECESSOR's, so a
+  view edited later cannot re-brand a booking. `POST /api/appts` pins `brand_id: null` after
+  its body spread: a staff-created appointment has no brand control yet. Nothing sends from a brand yet (BR2).
+  `brands` and `appts.brand_id` are in the report manifest.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
   lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and

@@ -60,7 +60,7 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
 
 ### Where a send's brand comes from
 
-- **v1:** `appts.brand_id`. `createAppt` stamps it from `booking_views.brand_id`; staff can set it on a manual appointment. A reschedule or rebook creates a successor row, so `rescheduleAppt`, `rescheduleLater` and the manage-page rebook carry the predecessor's `brand_id`, as they carry `appt_view_id`. The resolver derives the brand when the text holds a `firm.*` / `brand.*` placeholder and `refs.appts` is present: one extra query, only then. `refs.brand_id` overrides it for a caller that already knows the brand.
+- **v1:** `appts.brand_id`, stamped from `booking_views.brand_id` at booking. Setting it on a staff-created appointment has no control yet. `createAppt` stores the `brand_id` it is handed and never looks one up: the booking widget hands its view's brand, and the two paths that create a successor row — `rescheduleAppt` and the manage-page rebook — hand the predecessor's, as they carry `appt_view_id`, so a view edited afterwards cannot re-brand a booking (`rescheduleLater` creates no successor). The resolver derives the brand when the text holds a `firm.*` / `brand.*` placeholder and `refs.appts` is present: one extra query, only then. `refs.brand_id` overrides it for a caller that already knows the brand.
 - **Campaigns** pass a `refs.firm` snapshot and never `refs.appts`, so they stay firm-only until BR4.
 - **Later:** `cases.brand_id` (a mediation matter), pages and forms, and the hosts table (a host names its brand, so `/api/manage-config` and link minting can brand by Host).
 
@@ -75,11 +75,12 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
 ## Slices
 
 0. **BR0 — this design into the repo** (doc-only).
-1. **BR1 — table + service + manager, no behaviour change.**
-   - Migration and `services/brandService.js`: CRUD, a 60 s cache invalidated on write, `identityFor(db, brandId)` returning merged firm values.
-   - A Brands pane under YisraCase Config, and a brand picker on the booking-view editor.
-   - `createAppt` stamps `appts.brand_id`; the three successor paths carry it.
+1. **BR1 — table + service + manager, no behaviour change.** In three landings:
+   - **BR1a** the migration (`scripts/brandsBr1Migrate.js`), run before the code.
+   - **BR1b** the backend: `services/brandService.js` (CRUD, a 60 s cache invalidated on write), `routes/api.brands.js` (any staff reads; `firm.settings` writes), `brand_id` on the booking-views API, the stamp in `createAppt` and the carry on the two successor paths, the report manifest.
+   - **BR1c** the screens: a Brands page under YisraCase Config, and a brand picker on the booking-view editor.
 2. **BR2 — the sends and the manage page read the brand.**
+   - `brandService.identityFor(db, brandId)`: the merged read (brand value ?? firm value), built with its first consumers.
    - Resolver: merged `firm.*`, raw `brand.*`, derivation from `refs.appts`.
    - One sender helper, `sendersFor(db, { brandId })`, at the three code send sites in the table.
    - `GET /api/m/:token`: phone, logo, templates and fallback from the appointment's brand.

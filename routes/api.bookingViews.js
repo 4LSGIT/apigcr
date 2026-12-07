@@ -31,6 +31,7 @@
  *   - appt_length int 1–127 (appts.appt_length is tinyint even though
  *     booking_views.appt_length is smallint — booking.js enforces 1–127)
  *   - granularity_min ≥ 5; horizon_days 1–365; buffer/min_notice ≥ 0
+ *   - brand_id null (the firm) or an existing brands row
  *
  * mysql2 JSON gotcha: provider_ids is a json column — must JSON.stringify
  * before binding to a `?` placeholder on write; arrives parsed (array) on
@@ -44,6 +45,7 @@ const router  = express.Router();
 
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const calendarTypeService = require('../services/calendarTypeService');
+const brandService = require('../services/brandService');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 
@@ -59,7 +61,7 @@ const FIELDS = [
   'identity_mode', 'source_tag', 'collect_note',
   'confirm_template', 'confirm_sms', 'confirm_email', 'hook_id',
   'title', 'subtitle', 'accent_color', 'logo_url', 'logo_link_url', 'thankyou_html',
-  'footer_html', 'redirect_url',
+  'footer_html', 'redirect_url', 'brand_id',
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -335,6 +337,19 @@ async function validateView(db, v, { isCreate = false } = {}) {
     if (redirect.length > 500) return { error: 'redirect_url is longer than 500 characters.' };
     if (!isHttpsUrl(redirect)) return { error: 'redirect_url must be an https:// URL.' };
     out.redirect_url = redirect;
+  }
+
+  // brand_id (Brands BR1) — null = the firm, or an existing brands.id. The
+  // booking widget stamps it onto every appt it creates (ref/BRANDS_DESIGN.md).
+  // A retired brand may stay on a view that already has it; picking one anew
+  // is the editor's to prevent, not a reason to make the view unsaveable.
+  if (v.brand_id == null || v.brand_id === '') {
+    out.brand_id = null;
+  } else {
+    const bid = intIn(v.brand_id, 1, 4294967295);
+    if (bid === null) return { error: 'brand_id must be a positive integer or null.' };
+    if (!(await brandService.exists(db, bid))) return { error: `brand_id ${bid} does not exist.` };
+    out.brand_id = bid;
   }
 
   return { values: out };

@@ -827,6 +827,7 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
       note:          note,
       appt_source:   apptSource,      // composeApptSource: the view's tag, ":<src>" appended when the embed sent one
       appt_view_id:  view.id,         // slice 9b: branding + lifecycle hooks
+      brand_id:      view.brand_id ?? null,   // Brands BR1: stamped at booking, never derived later
       confirm_sms:   false,           // confirmations are template-driven below
       confirm_email: false,
       actingUserId:  0,

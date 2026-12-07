@@ -1295,6 +1295,12 @@ async function createAppt(db, {
   // The name is kept for caller compatibility; both existing callers already
   // pass the true predecessor id.
   appt_view_id    = null,
+  // Brands BR1 — brands.id this appointment belongs to; NULL = the firm
+  // (ref/BRANDS_DESIGN.md). STAMPED from what the caller hands over and never
+  // derived here: the booking widget passes its view's brand_id, a reschedule
+  // or rebook passes the predecessor's, so a view edited afterwards cannot
+  // re-brand an existing booking. Coerced like appt_view_id.
+  brand_id        = null,
   hook_event      = 'created',
   hook_rescheduled_from = null,
   // U6b (A3a) — optional docket anchor. Only consulted when no case_id is
@@ -1467,8 +1473,8 @@ async function createAppt(db, {
          (appt_client_id, appt_case_id, appt_type, appt_length,
           appt_platform, appt_date, appt_date_utc, appt_status, appt_with,
           appt_note, appt_source, appt_ref_id, appt_manage_token, appt_view_id,
-          rescheduled_from_appt_id, type_key, appt_link_type, appt_link_id, appt_create_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Scheduled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+          rescheduled_from_appt_id, type_key, appt_link_type, appt_link_id, brand_id, appt_create_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Scheduled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
       [contact_id || null, case_id, appt_type, appt_length,
        appt_platform, appt_date, apptDateUTC, appt_with, note,
        appt_source,
@@ -1487,7 +1493,10 @@ async function createAppt(db, {
        // U6b (A3a) — the anchor pair, appended as the LAST two bound columns
        // (binds 15, 16) so 0..14 stay put.
        apptLinkType,
-       apptLinkId]
+       apptLinkId,
+       // Brands BR1 — appended LAST (bind 17) so 0..16 stay put.
+       Number.isInteger(Number(brand_id)) && Number(brand_id) > 0
+         ? Number(brand_id) : null]
     );
     apptId = result.insertId;
 
@@ -2385,6 +2394,9 @@ async function rescheduleAppt(db, {
     // the same channel, and sequence template 20's Clio Grow step reads it
     // as from_source. Successors created before this carry NULL.
     appt_source:           oldAppt.appt_source,
+    // Brands BR1 — the brand moves with the booking too: the predecessor's
+    // stamp, not the view's current brand.
+    brand_id:              oldAppt.brand_id ?? null,
     hook_event:            'rescheduled',
     hook_rescheduled_from: appt_id
   });

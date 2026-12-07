@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-03T11:07:02.081Z_  
-_886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL: 3_
+_Generated 2026-12-07T12:07:57.421Z_  
+_890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -102,6 +102,10 @@ _886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL:
 | GET | `/api/booking-views/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/booking-views/:id` | `jwtOrApiKey` | — |
 | GET | `/api/booking-views/providers` | `jwtOrApiKey` | — |
+| GET | `/api/brands` | `staffAuth` | — |
+| POST | `/api/brands` | `staffAuth` | — |
+| GET | `/api/brands/:id` | `staffAuth` | — |
+| PATCH | `/api/brands/:id` | `staffAuth` | — |
 | GET | `/api/calendar-feed` | `jwtOrApiKey` | — |
 | GET | `/api/calendar-range` | `jwtOrApiKey` | — |
 | GET | `/api/calendar-types` | `jwtOrApiKey` | — |
@@ -1166,4 +1170,4 @@ _886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL:
 
 ---
 
-_886 routes total — DELETE: 73, GET: 365, PATCH: 60, POST: 343, PUT: 42, _ALL: 3_
+_890 routes total — DELETE: 73, GET: 367, PATCH: 61, POST: 344, PUT: 42, _ALL: 3_

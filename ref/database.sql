@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-01T01:55:26.325Z
+-- Generated: 2026-12-07T12:26:23.130Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:200c20dea4621e26fc16a885d1b55942
+-- Fingerprint: sha256:f62f69c42a695d1e79b6c6831220f456
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -274,7 +274,8 @@ CREATE TABLE `appts` (
   `appt_source` varchar(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'booking view source_tag',
   `appt_manage_token` char(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'client manage-link token (/m/<t>); 22-char base62 via lib/token, legacy 32-hex; _bin: case-sensitive bearer',
   `appt_view_id` int unsigned DEFAULT NULL COMMENT 'booking_views.id this appt was booked/rebooked through',
-  `rescheduled_from_appt_id` int DEFAULT NULL COMMENT 'E0a atom: the appt this row replaced (reschedule or manage-page rebook). NULL = original booking, or pre-2026-08-27 row (not backfilled). No FK by convention (appts carries none).'
+  `rescheduled_from_appt_id` int DEFAULT NULL COMMENT 'E0a atom: the appt this row replaced (reschedule or manage-page rebook). NULL = original booking, or pre-2026-08-27 row (not backfilled). No FK by convention (appts carries none).',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this appointment belongs to; NULL = the firm. STAMPED at create (from booking_views.brand_id, or set by staff) and carried to a reschedule successor; never derived through appt_view_id. No FK: brands are deactivated, never deleted'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -332,8 +333,39 @@ CREATE TABLE `booking_views` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `page_windows` json DEFAULT NULL,
-  `footer_html` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci
+  `footer_html` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this view books for; NULL = the firm. Stamped onto appts.brand_id at booking. No FK: brands are deactivated, never deleted'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `brands`
+--
+
+DROP TABLE IF EXISTS `brands`;
+CREATE TABLE `brands` (
+  `id` int unsigned NOT NULL,
+  `slug` varchar(60) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'short lower-case key, unique; never shown to a client',
+  `name` varchar(150) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'the brand''s public name; overrides the firm setting firm_name for a branded send',
+  `active` tinyint(1) NOT NULL DEFAULT '1' COMMENT '0 = retired: kept for the rows that point at it, offered nowhere; brands are deactivated, never deleted',
+  `logo_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'NULL = inherit the firm setting fe-firm_logo_url',
+  `phone` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'digits; the number a client is told to call; NULL = inherit the firm setting fe-firm_phone',
+  `site_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'NULL = inherit the firm setting fe-firm_site_url',
+  `email` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'contact address shown to clients; NULL = inherit the firm setting firm_email',
+  `postal_address` json DEFAULT NULL COMMENT 'array of address lines; NULL = inherit the firm setting firm_address',
+  `sms_from` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'digits of an active phone_lines number; client texts for a branded record send from it; NULL = inherit the firm setting sms_default_from',
+  `email_from` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'an email_credentials address; client email for a branded record sends from it; NULL = inherit the firm setting email_default_from',
+  `manage_cancel_template` text COLLATE utf8mb4_general_ci COMMENT 'SMS after a client cancels on the manage page (resolver text); NULL = inherit the firm setting manage_cancel_template',
+  `manage_reschedule_template` text COLLATE utf8mb4_general_ci COMMENT 'SMS after a client reschedules on the manage page (resolver text); NULL = inherit the firm setting manage_reschedule_template',
+  `manage_fallback_url` json DEFAULT NULL COMMENT '{url, button_text} offered when the manage page has nothing to manage; NULL = inherit the firm setting manage_fallback_url',
+  `public_url` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'https base URL the brand''s client links are minted on, no trailing slash; NULL = the firm''s public URL. Interim: the hosts table takes this over (ref/BRANDS_DESIGN.md)',
+  `favicon_url` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'NULL = the pages'' built-in favicon',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  `created_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
+  `updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A separately branded public face of the one firm account (ref/BRANDS_DESIGN.md). An override layer: every nullable column inherits the firm setting it names. Not a tenant: brands share data, staff and calendars.';
 
 -- --------------------------------------------------------
 
@@ -4638,6 +4670,13 @@ ALTER TABLE `booking_views`
   ADD UNIQUE KEY `uq_bv_slug` (`slug`);
 
 --
+-- Indexes for table `brands`
+--
+ALTER TABLE `brands`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_brands_slug` (`slug`);
+
+--
 -- Indexes for table `calendar_approaching_emitted`
 --
 ALTER TABLE `calendar_approaching_emitted`
@@ -6044,6 +6083,12 @@ ALTER TABLE `availability_blocks`
 -- AUTO_INCREMENT for table `booking_views`
 --
 ALTER TABLE `booking_views`
+  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `brands`
+--
+ALTER TABLE `brands`
   MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
 
 --

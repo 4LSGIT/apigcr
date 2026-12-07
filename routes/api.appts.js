@@ -358,7 +358,10 @@ router.post('/api/appts', jwtOrApiKey, async (req, res) => {
       apptService.createAppt(req.db, {
         ...req.body,
         actingUserId: req.auth?.userId || 0,
-        source:       'staff'   // after spread — staff shell, body can't override
+        source:       'staff',  // after spread — staff shell, body can't override
+        // Brands BR1 — likewise: this route has no brand control yet, so a body
+        // cannot stamp one (createAppt stores what it is handed, unchecked).
+        brand_id:     null
       })
     );
     res.json({

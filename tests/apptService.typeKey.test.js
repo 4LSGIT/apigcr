@@ -208,7 +208,7 @@ describe('createAppt — type_key', () => {
     expect(db.rows.get(b.appt_id).type_key).toBe('iss');
   });
 
-  test('INSERT shape: binds 0..14 unchanged; U6b appends the link pair as binds 15/16', async () => {
+  test('INSERT shape: binds 0..14 unchanged; U6b appends the link pair as binds 15/16, Brands BR1 brand_id as 17', async () => {
     const db = makeDb();
     await apptService.createAppt(db, { ...BASE, appt_type: '341 Meeting', appt_with: 2, note: 'n', appt_source: 'src',
                                         appt_ref_id: 'ref', appt_view_id: 3, hook_rescheduled_from: 9 });
@@ -217,10 +217,10 @@ describe('createAppt — type_key', () => {
     const cols = /\(([^)]*)\)\s*VALUES/i.exec(ins.sql)[1].split(',').map((s) => s.trim());
     // U2 pinned type_key as the last bound column; U6b appends appt_link_type/
     // appt_link_id AFTER it (same rule: new binds go LAST so 0..14 never shift).
-    expect(cols.slice(-4)).toEqual(['type_key', 'appt_link_type', 'appt_link_id', 'appt_create_date']);
+    expect(cols.slice(-5)).toEqual(['type_key', 'appt_link_type', 'appt_link_id', 'brand_id', 'appt_create_date']);
     const placeholders = (/VALUES\s*\(([\s\S]*)\)\s*$/i.exec(ins.sql)[1].match(/\?/g) || []).length;
     expect(ins.params).toHaveLength(placeholders);
-    expect(ins.params).toHaveLength(17);
+    expect(ins.params).toHaveLength(18);
     expect(ins.params[0]).toBe(CONTACT_ID);
     expect(ins.params[2]).toBe('341 Meeting');
     expect(ins.params[7]).toBe(2);
