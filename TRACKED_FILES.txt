@@ -729,6 +729,7 @@ ref/migrations/2026-12-02_issn_template_v5.json
 ref/migrations/2026-12-03_casey_web_lookup_seed.sql
 ref/migrations/2026-12-07_brands_br1.sql
 ref/migrations/2026-12-07_host_routes_s2.sql
+ref/migrations/2026-12-08_pages_drop_host_path.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1101,6 +1102,7 @@ scripts/mobile-survey/server.js
 scripts/mobile-survey/survey.js
 scripts/mobile-survey/wsurl.js
 scripts/optoutContactColumnsDrop.js
+scripts/pagesHostPathDrop.js
 scripts/phoneDeliveryS1DeliveryColumns.js
 scripts/probe-db-connect.js
 scripts/reportGrantUserProvision.js
@@ -1990,6 +1992,7 @@ tests/pageLanding.submitQueue.test.js
 tests/pageLandingSubmit.mysql.test.js
 tests/pageManagerAddresses.test.js
 tests/pageService.hostBinding.test.js
+tests/pagesHostPathDrop.mysql.test.js
 tests/paramsMappingBareScalar.test.js
 tests/paramsMappingCsvList.test.js
 tests/passwordAutofill.test.js

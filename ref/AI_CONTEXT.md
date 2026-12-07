@@ -49,7 +49,8 @@ body. Governing migrations in `ref/migrations/`.*
   served by rewriting `req.url` to the canonical path — one implementation; (7) a page
   on a host other than `landing_hosts[0]` is `noindex` unless the row is `is_site`.
   `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
-  the drop is its own slice). The tag shape is `lib/bookingSrc.js`, shared with
+  no query names the two columns since S2c — `scripts/pagesHostPathDrop.js` drops
+  them, after that code is live). The tag shape is `lib/bookingSrc.js`, shared with
   `routes/booking.js`. UI: the Addresses view of `public/pageManager.html` (the one editor;
   a PATCH carries only the changed fields — the service re-checks whatever it is sent); `bookingviewsmanager.html` lists a view's
   addresses read-only. Operator view: manual 06 "Addresses".

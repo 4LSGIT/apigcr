@@ -7,7 +7,7 @@
  * JWT-gated CRUD (jwtOrApiKey):
  *   GET    /api/pages                  — lean list (no html column)
  *   GET    /api/pages/:id              — full row (manager preview reads html here)
- *   POST   /api/pages                  — create { slug, html, host?, path?, status?,
+ *   POST   /api/pages                  — create { slug, html, status?,
  *                                          hook_slug?, thankyou_url?, meta_title? }
  *   PATCH  /api/pages/:id              — partial update
  *   DELETE /api/pages/:id              — delete

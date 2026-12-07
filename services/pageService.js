@@ -10,10 +10,12 @@
  *
  * Conventions (enforced here, single source of truth):
  *   slug : lowercase ^[a-z0-9-]{1,100}$, never ONE character (reserved)
- *   host, path : RETIRED columns, always NULL. A page's address on a public
- *          host is a row in `host_routes` (services/hostRouteService.js,
- *          hosts-routes S2); a write that sets either is refused. The columns
- *          stay until their own drop slice.
+ *   host, path : RETIRED. A page's address on a public host is a row in
+ *          `host_routes` (services/hostRouteService.js, hosts-routes S2).
+ *          No query here names the two columns — they are read by nothing
+ *          and written by nothing, so they can be dropped; a request body
+ *          that sets either is still refused, one that sends them blank
+ *          (an old page manager) is accepted and they are ignored.
  *
  * Reserved paths (ref/plans.md "Front door, hosts and routes"): every
  * one-character FIRST path segment on a public host belongs to the platform,
@@ -29,7 +31,7 @@ const PATH_RE = /^(?:\/[a-z0-9-]{1,100}){1,8}$/;
 const PATH_MAX = 255;   // host_routes.path varchar(255)
 const STATUSES = new Set(['draft', 'live']);
 
-const LEAN_COLS = `id, slug, host, path, status, hook_slug, thankyou_url,
+const LEAN_COLS = `id, slug, status, hook_slug, thankyou_url,
                    meta_title, created_at, updated_at`;
 const FULL_COLS = `${LEAN_COLS}, html`;
 
@@ -114,13 +116,13 @@ function validatePayload(body, { partial = false } = {}) {
     out.html = body.html;
   }
 
-  // host / path are retired: blank is accepted (old clients send them), a
-  // value is refused and points at where addresses live now.
+  // host / path are retired: blank is accepted and ignored (old clients send
+  // them), a value is refused and points at where addresses live now. Neither
+  // key ever reaches the INSERT / UPDATE — the columns are being dropped.
   for (const k of ['host', 'path']) {
     if (!has(k)) continue;
     const v = k === 'host' ? normalizeHost(body[k]) : normalizePath(body[k]);
     if (v !== null) bad(`${k} is no longer set on a page — give the page an address under Addresses (host_routes)`);
-    out[k] = null;
   }
 
   if (has('status')) {
@@ -180,8 +182,6 @@ async function getPageBySlug(db, slug) {
 async function createPage(db, body) {
   const data = validatePayload(body, { partial: false });
   // Defaults for optional columns when absent
-  if (data.host === undefined) data.host = null;
-  if (data.path === undefined) data.path = null;
   if (data.status === undefined) data.status = 'draft';
 
   const [r] = await db.query(`INSERT INTO pages SET ?`, [data]);

@@ -77,7 +77,7 @@ async function boot({ routes = ROUTES, hosts = HOSTS, fail = {}, write = null } 
       return { status: 'success', route: { id: 99 } };
     }
     if (p === '/api/pages') return { status: 'success', pages: clone(PAGES) };
-    if (/^\/api\/pages\/\d+$/.test(p)) return { status: 'success', page: { ...clone(PAGES[0]), html: '<p>hi</p>', meta_title: null, thankyou_url: null, host: null, path: null } };
+    if (/^\/api\/pages\/\d+$/.test(p)) return { status: 'success', page: { ...clone(PAGES[0]), html: '<p>hi</p>', meta_title: null, thankyou_url: null } };
     if (p === '/api/host-routes') return { status: 'success', routes: clone(db.routes), hosts: clone(hosts) };
     if (p === '/api/booking-views') return { status: 'success', views: clone(VIEWS) };
     if (p === '/api/form-templates') return { status: 'success', templates: clone(TEMPLATES) };

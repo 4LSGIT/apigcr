@@ -19,16 +19,18 @@ const firmConfig = require('../lib/firmConfig');
 const pageService = require('../services/pageService');
 
 const EXISTING = {
-  id: 7, slug: 'promo', host: null, path: null, status: 'live',
+  id: 7, slug: 'promo', status: 'live',
   hook_slug: null, thankyou_url: null, meta_title: null, html: '<h1>x</h1>',
 };
 
 function fakeDb(existing = EXISTING) {
   const writes = [];
+  const all = [];
   return {
-    writes,
+    writes, sql: all,
     query: async (sql, params = []) => {
       const s = String(sql).replace(/\s+/g, ' ').trim();
+      all.push(s);
       if (/^INSERT INTO pages/.test(s)) { writes.push({ sql: s, params }); return [{ insertId: 7 }]; }
       if (/^UPDATE pages SET/.test(s)) { writes.push({ sql: s, params }); return [{ affectedRows: 1 }]; }
       if (/FROM pages WHERE id = \?/.test(s)) return [[{ ...existing, ...(writes.length ? writes[writes.length - 1].params[0] : {}) }]];
@@ -76,15 +78,30 @@ describe('a page no longer carries a host or a path', () => {
     }
   });
 
-  test('blank host and path are accepted and stored NULL (the page manager sends them)', async () => {
+  test('blank host and path are accepted and ignored: neither key reaches the INSERT or the UPDATE', async () => {
     for (const extra of [{ host: '', path: '' }, { host: null, path: null }, { host: '  ', path: '/' }, {}]) {
       const db = fakeDb();
       await create(db, extra);
-      expect(db.writes[0].params[0]).toMatchObject({ host: null, path: null });
+      expect(Object.keys(db.writes[0].params[0]).sort()).toEqual(['html', 'slug', 'status']);
     }
-    const db = fakeDb({ ...EXISTING, host: '4lsg.com', path: '/old' });
-    await pageService.updatePage(db, 7, { host: '', path: '' });
-    expect(db.writes[0].params[0]).toEqual({ host: null, path: null });
+    const db = fakeDb(EXISTING);
+    await pageService.updatePage(db, 7, { host: '', path: '', status: 'draft' });
+    expect(db.writes[0].params[0]).toEqual({ status: 'draft' });
+    // blank host / path alone is a PATCH of nothing
+    const db2 = fakeDb(EXISTING);
+    await expect(pageService.updatePage(db2, 7, { host: '', path: '' })).rejects.toMatchObject({ status: 400, message: 'No updatable fields provided' });
+    expect(db2.writes).toHaveLength(0);
+  });
+
+  test('no query names the two columns, so they can be dropped', async () => {
+    const db = fakeDb(EXISTING);
+    await pageService.listPages(db);
+    await pageService.getPage(db, 7);
+    await pageService.getPageBySlug(db, 'promo');
+    await create(db, {});
+    await pageService.updatePage(db, 7, { status: 'live' });
+    expect(db.sql.length).toBeGreaterThanOrEqual(5);
+    for (const q of db.sql) expect(q).not.toMatch(/\bhost\b|\bpath\b/);
   });
 
   test('the pin helpers are gone from the service', () => {

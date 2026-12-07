@@ -457,7 +457,8 @@ lookup in `pageHostMiddleware`, before the canonical-host redirect and only
 for a path the allowlist does not answer, so `acmeotherdomain.com/booknow`
 serves booking view `book1` (or redirects to the primary host's `/b/book1`).
 `pages.host` / `pages.path` are retired in its favour (always NULL; the column
-drop is its own slice, with the CLAUDE.md drop sweep) and this replaces
+drop is `scripts/pagesHostPathDrop.js`, run once the code that no longer names
+them is live — the reverse of the usual order) and this replaces
 amendment 5's `pages.site_id`. A page on an additional host is `noindex`
 unless its row is marked as that host's real site (doorway-page risk).
 The Addresses screen is the second view of the Landing Pages pane (S2b); a
@@ -2013,7 +2014,6 @@ Active surfaces with known next steps.
   `CONTACT_CSV_COLUMNS` (`public/scripts.js`). Until then a report exports any
   shape. Fred, 2026-10-27: simple → ship, complex → defer and rely on Reports.
 
-- **Pinned pages on a second public domain (2026-10-21).** `pages.host` is bound to `landing_hosts` (pageService.assertHostAllowed), but the landing branch of `pageHostMiddleware` canonicalizes every GET on a non-first landing host to `landing_hosts[0]` BEFORE the pin lookup, so a page pinned to e.g. `www.4lsg.com` is accepted at write and never served by GET. No live row is affected (all 8 `pages` rows had `host` NULL on 2026-10-21). RULED (Fred, 2026-10-22): refuse non-canonical hosts at write — done in `pageService.assertHostAllowed` (only `landing_hosts[0]` is accepted). Resolved by `host_routes` (hosts-routes S2, 2026-12-07): `pages.host` is retired; an address is a `host_routes` row on ANY registered landing host, looked up before canonicalizing, for every kind, not only pages.
 - **YisraMail direction (review 2026-10-21; Fred: yes, future plan, nothing
   started).** Full design (consent + unsubscribe for both channels, transport,
   campaigns v2, builder): `ref/YISRAMAIL_DESIGN.md` — draft under review
@@ -2624,6 +2624,15 @@ edge; position-only loss, accepted.
   visits-to-bookings rate. A view per site is today's answer; a referrer/UTM
   column on the appointment, or a page-view beacon like YisraVideo's, if Fred
   wants funnel numbers.
+- **Who booked it, and where (Fred, 2026-12-07).** The log entry for a booked
+  appointment — and maybe the appointment itself — should say whether staff
+  or the client booked it, and through which page. Today a widget booking's
+  "Created" log row has no author (`log_by` 0) and holds only the appointment
+  id, type, time and status; the appointment keeps its view (`appt_view_id`)
+  and, as `appt_source`, the view's or the link's tag, but not the address or host it was
+  booked through (an address in `host_routes` serving the widget on its own
+  path), and `appt_source` is NULL when neither the view nor the link
+  carries a tag (appt 4038, booked through `www.4lsg.com/yc-smoke-book`).
 - **One embed per view per page.** The embed code's iframe id is
   `yc-booking-<slug>`, so a second box for the same view on one page is never
   heard. Fix shape if it bites: a per-copy suffix shared by the snippet and
