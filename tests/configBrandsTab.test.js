@@ -255,7 +255,7 @@ describe('the editor: a brand opens with its values; blank fields say what they 
     expect(t.hint('site_url')).toBe("Blank = use the firm's.");
     expect(t.hint('manage_reschedule_template')).toBe("Blank = use the firm's.");
     // no firm setting behind these two
-    expect(t.hint('public_url')).toBe("Blank = the firm's own site address.");
+    expect(t.hint('public_url')).toBe("Blank = this brand's main public host if it has one, else the firm's site address.");
     expect(t.hint('favicon_url')).toBe("Blank = the pages' built-in icon.");
   });
 

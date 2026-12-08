@@ -15,7 +15,7 @@ The firm runs public-facing businesses that are not "Legal Solutions Group" thro
 5. **Opt-out stays global.** Consent belongs to a destination number (`services/optoutService.js`, SMS scope `all`); the sending line is never consulted, so a STOP to any line stops every brand's automated texts. This over-honours, which is the safe direction.
 6. **Per brand:** the manage-page cancel and reschedule templates and the fallback link. **Firm-wide:** `manage_allow_cancel` / `manage_allow_reschedule` / `manage_allow_rebook`, the cutoff and the horizon.
 7. **`{{firm.*}}` is merged** (brand override, else firm), with one limit: `attorney_name`, `debt_relief_statement` and `ad_label` are not brandable in v1 and always return the firm's values. A template for a brand that is not the law firm must not use them.
-8. **`brands.public_url` carries the brand's base URL** until the hosts-routes arc's hosts table gets a nullable `brand_id` and lifts it.
+8. **`brands.public_url` carries the brand's base URL.** The hosts table's nullable `brand_id` (hosts-routes S3c) is the fallback behind it: a brand without a `public_url` uses its primary public host, else the firm's. No production host row carries a brand until hosts-routes S4.
 9. **`brands` is readable by reports and Casey**: it joins `lib/reportSchema/manifest.js`, with the grant re-provision step before the backend deploys.
 
 ## The client-facing surfaces
@@ -33,7 +33,7 @@ What each used before brands was verified against `49423ab` and the live DB on 2
 | Booking page | `GET /api/book/:slug/config`, `public/book.html` | Logo and link: the view's, then the view's brand's (logo, website); no firm fallback, as before brands. The booked screen keeps the logo above the thank-you |
 | Manage page, bad token | `GET /api/manage-config` | Still the firm: firm logo, firm phone, `manage_fallback_url` |
 | Booking/manage page favicon | `public/book.html`, `public/manage.html` | Still the hardcoded firm favicon |
-| Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | `{{firm.public_url}}` is the brand's `public_url`, else `publicUrl()`. A template that types the firm's host still shows it |
+| Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | `{{firm.public_url}}` is the brand's `public_url`, else `firmConfig.publicUrlFor(brand.id)` — the brand's primary public host, else `publicUrl()` (`mergeTemplateIdentity`). A template that types the firm's host still shows it |
 
 Staff-facing sends stay on the firm identity and are not brand surfaces: `apptService.staffSmsFrom` and the office/provider notices, `taskService`, `lib/alerting.js`, alert-IT, CTA staff sends, the decisions function, the event digest.
 
@@ -102,7 +102,7 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
 
 ## Coordination with the hosts-routes arc
 
-That arc builds a hosts table with one primary public host per tenant, where `publicUrl()` mints. Brands need links minted on the brand's host: the hosts table gets a nullable `brand_id`, and link minting becomes `brand's primary host ?? tenant's primary host`. Until then `brands.public_url` carries it. `/api/manage-config` can only be branded by Host, so it is that arc's.
+That arc builds a hosts table with one primary public host per tenant, where `publicUrl()` mints. Brands need links minted on the brand's host: the hosts table gets a nullable `brand_id`, and link minting is `brands.public_url ?? brand's primary host ?? tenant's primary host` (`brandService.mergeTemplateIdentity` → `firmConfig.publicUrlFor`). `/api/manage-config` can only be branded by Host, so it is that arc's.
 
 Shared file lanes: `routes/api.bookingViews.js`, `public/bookingviewsmanager.html`, `lib/firmConfig.js`. One arc at a time on each; the order is agreed between the two managers in scratch.
 

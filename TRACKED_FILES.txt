@@ -1406,6 +1406,7 @@ tests/brandsBr2.test.js
 tests/brandsBr2c.bookingPage.test.js
 tests/brandsBr3a.test.js
 tests/brandsBr3b.test.js
+tests/brandsBr4a.test.js
 tests/brandsBr5a.mysql.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js

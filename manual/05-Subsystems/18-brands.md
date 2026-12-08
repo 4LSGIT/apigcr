@@ -141,7 +141,7 @@ sequence steps (see [Variables & templating](../03-YisraFlow/06-variables-templa
 | `email` | the brand's contact email, else the firm's | the brand's contact email |
 | `postal_address` | the address on one line | the brand's address on one line |
 | `logo_url`, `site_url` | logo and website addresses | the brand's |
-| `public_url` | the address client links are built on, e.g. `{{firm.public_url}}/m/{{appts.appt_manage_token}}` — this one and not `site_url`, which is stored with a closing `/` and would give `//m/…` | the brand's |
+| `public_url` | the address client links are built on, e.g. `{{firm.public_url}}/m/{{appts.appt_manage_token}}` — this one and not `site_url`, which is stored with a closing `/` and would give `//m/…`. The brand's public site address; with none, the brand's main public host (Addresses), else the firm's | the brand's |
 | `sms_from` | the brand's text line, else the firm's default text line | the brand's text line |
 | `email_from` | the brand's sending address, else the firm's default sender | the brand's sending address |
 | `slug`, `favicon_url` | — | the brand's |
@@ -214,7 +214,7 @@ opens a blank one.
 | **Email comes from** | The address a branded email is sent from. Pick one of the firm's sending addresses. | The firm's default sender |
 | **Text after a client cancels / reschedules** | The message sent after a client uses the manage page, from the brand's text line. `{{placeholders}}` work, as in the firm's own messages. Up to 2000 characters. | The firm's message |
 | **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
-| **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The firm's own site address |
+| **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The brand's main public host, when the Addresses screen lists one for it; otherwise the firm's own site address |
 | **Browser-tab icon URL** | The small icon a browser shows on the tab. Stored; the pages do not use it yet. | The pages' built-in icon |
 
 Under each field the tab shows what a blank inherits — *Blank = the firm's:

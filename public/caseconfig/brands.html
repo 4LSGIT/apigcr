@@ -376,7 +376,7 @@ const OVERRIDES = [
   { f: 'manage_reschedule_template', firm: 'manage_reschedule_template' },
   { f: 'manage_fallback_url', firm: 'manage_fallback_url',
     show: (v) => (isObj(v) && v.url ? v.url + (v.button_text ? ` (button: ${v.button_text})` : '') : '') },
-  { f: 'public_url',  plain: "Blank = the firm's own site address." },
+  { f: 'public_url',  plain: "Blank = this brand's main public host if it has one, else the firm's site address." },
   { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
 ];
 const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from',

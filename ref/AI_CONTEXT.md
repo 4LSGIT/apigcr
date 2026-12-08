@@ -1701,7 +1701,9 @@ UNTOUCHED: no brand, no lookup, and `firmValues()` itself is not to grow, it is
 the snapshot's shape); else MERGED — the send's brand over the firm
 (`brandService.mergeTemplateIdentity`): name, postal_address, phone, email,
 logo_url, site_url, public_url, sms_from, email_from, plus attorney_name,
-debt_relief_statement, ad_label which are always the firm's. Firm values come
+debt_relief_statement, ad_label which are always the firm's. A brand with no
+`public_url` of its own gets its primary public host
+(`firmConfig.publicUrlFor(brand.id)`), else the firm's. Firm values come
 from firmConfig in memory; `firm.sms_from` / `firm.email_from` are one fresh
 `getSettings` read (`brandService.sendersOf`, the read the send sites make), made
 only when the text names one the brand does not supply. `brand.*` is RAW — the

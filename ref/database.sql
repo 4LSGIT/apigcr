@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-08T01:28:15.720Z
+-- Generated: 2026-12-08T06:24:36.739Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:714471210c78a392c5d28aa8b0d410c4
+-- Fingerprint: sha256:df6b50c2c6acac1274d22548a3ae5eb7
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -736,6 +736,7 @@ CREATE TABLE `cases` (
   `bk_outcome` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `bk_followup_email` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `bk_7steps_course` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this case belongs to; NULL = the firm. Set by staff on the case, never derived. Read by sends about the case that have no appointment of their own, and offered as the brand of an appointment made on the case. No FK: brands are deactivated, never deleted',
   `custom` json NOT NULL DEFAULT (json_object()) COMMENT 'Custom-field values (ref/CUSTOM_FIELDS_DESIGN.md). Keys are field_defs.field_key (cf_*, entity=case). Written ONLY by caseService.updateCase: per-key JSON_SET/JSON_REMOVE in the same UPDATE as core columns, never read-modify-write. NEVER read or compare custom->>''$.k'' in SQL (the S3 virtual column is the only comparison surface). Never store JSON null (clear = JSON_REMOVE). Excluded by name from event envelopes, resolver and reports.',
   `cf_clio_matter` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci GENERATED ALWAYS AS (json_value(`custom`, _utf8mb4'$.cf_clio_matter' returning char(255) character set utf8mb4)) VIRTUAL,
   `cf_court` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci GENERATED ALWAYS AS (json_value(`custom`, _utf8mb4'$.cf_court' returning char(255) character set utf8mb4)) VIRTUAL,
@@ -2618,9 +2619,9 @@ CREATE TABLE `hosts` (
   `id` int unsigned NOT NULL,
   `hostname` varchar(255) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'lower-case host name, no scheme, port or path; unique',
   `role` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT 'public | app (app-validated). public = a host the firm''s client-facing surface is served on (the landing origin); app = a host of the staff app. Only public rows are read today (lib/publicHosts.js)',
-  `is_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the host client-facing links are minted on (lib/firmConfig publicUrl) and the target of every redirect to the canonical host. Exactly one active public row should carry it (app-validated); if several or none do, the first by is_primary DESC, id is used and the reader logs it',
-  `redirect_to_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = GET and HEAD on this host answer 302 to the same URL on the primary host (routes/pageLanding.js); POST is answered in place. 0 = the host serves in place. Ignored on the primary itself',
-  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this host belongs to; NULL = the firm. NOT READ by any code yet. No FK: brands are deactivated, never deleted',
+  `is_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the primary of its group: the firm''s hosts (brand_id NULL) or one brand''s. Links are minted on it (lib/firmConfig publicUrl / publicUrlFor) and its group''s redirects go to it. One active public row per group should carry it (app-validated); if several or none do, the first by is_primary DESC, id leads and the reader logs it',
+  `redirect_to_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = GET and HEAD on this host answer 302 to the same URL on the primary host of its group (routes/pageLanding.js); POST is answered in place. 0 = the host serves in place. Ignored on a primary itself',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this host belongs to; NULL = the firm. Groups the hosts (lib/publicHosts.js): a brand''s links are minted on its own primary. Read by the host row''s status only: a retired brand''s host keeps resolving. No FK: brands are deactivated, never deleted',
   `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active' COMMENT 'active | off (app-validated). off = kept but not a host of the firm: requests on it are treated as on any unknown host',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP

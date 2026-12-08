@@ -9,7 +9,8 @@
  * setting its schema COMMENT names; NULL is "use the firm's", never "blank".
  * Not a tenant — brands share data, staff and calendars.
  *
- * The rows are consumed through merged reads (brand value, else the firm's),
+ * The rows are consumed through merged reads (brand value, else the firm's;
+ * public_url tries the brand's primary public host in between),
  * each made where the firm value was already read:
  *
  *   sendersFor(db, { brandId })        { sms_from, email_from } for a client send
@@ -295,11 +296,20 @@ function firmIdentity(fields = null) {
 /** The identity fields of firmIdentity() a brand row may override (never ruling 7's three). */
 const TEMPLATE_OVERRIDES = Object.freeze(['name', 'phone', 'email', 'logo_url', 'site_url', 'public_url']);
 
-/** firmIdentity() with a brand row's own values laid over it. Sync, no query. */
+/**
+ * firmIdentity() with a brand row's own values laid over it. Sync, no query.
+ * public_url: the brand's own, else its primary public host
+ * (firmConfig.publicUrlFor), else the firm's.
+ */
 function mergeTemplateIdentity(brand, fields = null) {
   const out = firmIdentity(fields);
   if (!brand) return out;
   for (const f of TEMPLATE_OVERRIDES) if (has(brand[f]) && (!fields || f in out)) out[f] = brand[f];
+  // No public_url of its own: the brand's primary public host (a `hosts` row
+  // naming it), else the firm's — publicUrlFor never returns null and never throws.
+  if (!has(brand.public_url) && 'public_url' in out) {
+    out.public_url = require('../lib/firmConfig').publicUrlFor(brand.id);
+  }
   const addr = addressText(brand.postal_address);
   if (addr) out.postal_address = addr;
   return out;
