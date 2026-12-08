@@ -61,7 +61,7 @@ const REDIRECTS = [{ id: 1, slug: 'payment' }];
 const OPEN = [];
 afterEach(() => { while (OPEN.length) OPEN.pop().close(); });
 
-async function boot({ routes = ROUTES, hosts = HOSTS, fail = {}, write = null } = {}) {
+async function boot({ routes = ROUTES, hosts = HOSTS, hostRows, fail = {}, write = null } = {}) {
   const calls = [];
   const db = { routes: clone(routes) };
   async function api(endpoint, method = 'GET', payload) {
@@ -78,7 +78,7 @@ async function boot({ routes = ROUTES, hosts = HOSTS, fail = {}, write = null } 
     }
     if (p === '/api/pages') return { status: 'success', pages: clone(PAGES) };
     if (/^\/api\/pages\/\d+$/.test(p)) return { status: 'success', page: { ...clone(PAGES[0]), html: '<p>hi</p>', meta_title: null, thankyou_url: null } };
-    if (p === '/api/host-routes') return { status: 'success', routes: clone(db.routes), hosts: clone(hosts) };
+    if (p === '/api/host-routes') return { status: 'success', routes: clone(db.routes), hosts: clone(hosts), ...(hostRows === undefined ? {} : { host_rows: clone(hostRows) }) };
     if (p === '/api/booking-views') return { status: 'success', views: clone(VIEWS) };
     if (p === '/api/form-templates') return { status: 'success', templates: clone(TEMPLATES) };
     if (p === '/api/redirects') return { status: 'success', redirects: clone(REDIRECTS) };
@@ -260,6 +260,43 @@ describe('the address editor', () => {
     await t.click(t.E('addr-new-btn'));
     expect(t.E('addr-backdrop').classList.contains('open')).toBe(true);
   }
+
+  // hosts-routes S3b: the firm's public hosts, read-only, above the list.
+  describe('the public hosts line', () => {
+    const ROWS = [
+      { hostname: '4lsg.com', is_primary: true, redirect_to_primary: false },
+      { hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true },
+      { hostname: 'offers.example', is_primary: false, redirect_to_primary: false },
+    ];
+    test('names each host and what it does: where links are made, which one sends visitors on, which one just serves', async () => {
+      const t = await boot({ hostRows: ROWS, hosts: ROWS.map((r) => r.hostname) });
+      expect(t.E('addr-hosts').textContent).toBe(
+        'Public hosts: 4lsg.com (links are made on this one) · www.4lsg.com (sends visitors on to 4lsg.com) · offers.example');
+      expect([...t.E('addr-hosts').querySelectorAll('.slug-cell')].map((n) => n.textContent)).toEqual(['4lsg.com', 'www.4lsg.com', 'offers.example']);
+    });
+    test('a server that sends only the names: the names, nothing claimed about them', async () => {
+      const t = await boot();
+      expect(t.E('addr-hosts').textContent).toBe('Public hosts: 4lsg.com · www.4lsg.com');
+    });
+    test('a redirecting host with no primary to send to says nothing about redirecting', async () => {
+      const t = await boot({ hostRows: [{ hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true }] });
+      expect(t.E('addr-hosts').textContent).toBe('Public hosts: www.4lsg.com');
+    });
+    test('no host at all: says an address cannot be added yet', async () => {
+      const t = await boot({ hosts: [], hostRows: [] });
+      expect(t.E('addr-hosts').textContent).toBe('No public host is set up, so an address cannot be added yet.');
+    });
+    test('a hostname is text, never markup; a row without a hostname is dropped', async () => {
+      const t = await boot({ hostRows: [{ hostname: '<img src=x onerror=1>.example', is_primary: true }, { is_primary: false }, null, { hostname: 7 }] });
+      expect(t.E('addr-hosts').querySelector('img')).toBeNull();
+      expect(t.E('addr-hosts').textContent).toBe('Public hosts: <img src=x onerror=1>.example (links are made on this one)');
+    });
+    test('when the addresses fail to load there is no hosts line (nothing is known)', async () => {
+      const t = await boot({ fail: { '/api/host-routes': 'boom' }, hostRows: ROWS });
+      expect(t.E('addr-load-error')).not.toBeNull();
+      expect(t.E('addr-hosts')).toBeNull();
+    });
+  });
 
   test('new: the firm\'s hosts, the first one chosen; a page by default; On', async () => {
     const t = await boot();

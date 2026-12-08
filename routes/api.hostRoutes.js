@@ -9,7 +9,7 @@
  *
  * Gate: jwtOrApiKey — the same as /api/pages (Fred, 2026-12-07).
  *
- *   GET    /api/host-routes        → { routes, hosts }   hosts = the registered
+ *   GET    /api/host-routes        → { routes, hosts, host_rows }   hosts = the registered
  *                                    public hosts, primary first (for a picker)
  *   POST   /api/host-routes        { host, path?, kind, target, mode?, src_tag?, is_site?, active? }
  *   PATCH  /api/host-routes/:id    any subset
@@ -42,7 +42,7 @@ function fail(res, err, what) {
 router.get('/api/host-routes', jwtOrApiKey, async (req, res) => {
   try {
     const routes = await hostRouteService.list(req.db);
-    res.json({ status: 'success', routes, hosts: hostRouteService.publicHosts() });
+    res.json({ status: 'success', routes, hosts: hostRouteService.publicHosts(), host_rows: hostRouteService.publicHostRows() });
   } catch (err) {
     console.error('GET /api/host-routes error:', err);
     res.status(500).json(errBody('Failed to list addresses'));

@@ -2080,6 +2080,7 @@ tests/secretAtRest.test.js
 tests/secretScan.test.js
 tests/secretsAtRest.mysql.test.js
 tests/sendRoutes.idempotency.test.js
+tests/sendingDocsLink.test.js
 tests/sendingform.feedback.test.js
 tests/sendingformBk.dbkqLink.test.js
 tests/sendingformBk.firstPaymentDates.test.js

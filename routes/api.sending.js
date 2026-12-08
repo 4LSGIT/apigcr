@@ -125,13 +125,15 @@ router.post('/api/compose-docs-message', jwtOrApiKey, async (req, res) => {
     }
 
     // Build portal link
-    const portalLink = case_id ? `https://app.4lsg.com/docReq?case=${case_id}` : '';
+    // docReq is served on the app host only (it is not on the public hosts' allowlist).
+    const appUrl = (require('../lib/firmConfig').cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+    const portalLink = case_id ? `${appUrl}/docReq?case=${case_id}` : '';
 
     // Build SMS text — docs instruction on a separate line
     const bulletList = items.map(item => `• ${item}`).join('\n');
     let smsText = `HOMEWORK ASSIGNMENT\nWe need the following documents:\n\n${bulletList}`;
     if (send_docs_to === 'portal') {
-      smsText += `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || 'app.4lsg.com/docReq'} . Thanks!`;
+      smsText += `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq'} . Thanks!`;
     } else if (send_docs_to === 'pdf') {
       smsText += '\n\nPlease send the .PDF documents to DOCS@4LSG.COM.';
     }
@@ -155,7 +157,7 @@ ${items.map(item => `  <li>${escapeHtml(item)}</li>`).join('\n')}
 ${sendDocsHtml}`;
 
     const emailText = `Homework Assignment\n\nWe need the following documents:\n\n${bulletList}` +
-      (send_docs_to === 'portal' ? `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || 'app.4lsg.com/docReq'} . Thanks!` :
+      (send_docs_to === 'portal' ? `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq'} . Thanks!` :
        send_docs_to === 'pdf' ? '\n\nPlease send the .PDF documents to DOCS@4LSG.COM.' : '');
 
     res.json({

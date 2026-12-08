@@ -36,7 +36,9 @@ body. Governing migrations in `ref/migrations/`.*
   `role = 'public' AND status = 'active' ORDER BY is_primary DESC, id`; `list()`,
   `primary()`, `redirectsToPrimary(host)`. Everything that decides "is this a public
   host" reads it: `pageHostMiddleware`'s gate, `hostRouteService`'s host rule,
-  `firmConfig.publicUrl()` (the primary, else `app_url`). Invariants: (1) a failed
+  `firmConfig.publicUrl()` (the primary, else `app_url`). `GET /api/host-routes` hands them to the
+  Addresses screen as `hosts` (names) and `host_rows` (name + the two flags; its read-only
+  "Public hosts" line, S3b). Invariants: (1) a failed
   refresh — or a load that has not answered in 5 s — KEEPS the last good rows (retry in 5 s) — an empty list un-gates every public
   host, so nothing may empty it on an error; (2) before the first successful load the
   list is empty, so the middleware awaits `ready()` (the first load attempt finished;

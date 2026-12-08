@@ -164,6 +164,8 @@
   .addr-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent-2);
     overflow-wrap: anywhere; min-width: 180px; }
   .addr-intro { color: var(--text-muted); line-height: 1.55; margin: 0 0 10px; max-width: 760px; }
+  .addr-hosts { color: var(--text-muted); line-height: 1.55; margin: 0 0 10px; max-width: 760px; overflow-wrap: anywhere; }
+  .addr-hosts .slug-cell { color: var(--text); }
   .table-scroll { overflow-x: auto; }
   .modal.addr-modal { max-width: 560px; }
   .addr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -705,7 +707,7 @@ const TARGET_SOURCES = {
   redirect: { url: '/api/redirects',      key: 'redirects', opt: r => ({ value: r.slug, label: r.slug }) },
 };
 // targets[kind]: null = not asked yet, false = the list did not load, else [{value,label}]
-const addr = { routes: [], hosts: [], loaded: false, failed: null, seq: 0, openSeq: 0, editingId: null, saving: false,
+const addr = { routes: [], hosts: [], hostRows: [], loaded: false, failed: null, seq: 0, openSeq: 0, editingId: null, saving: false,
                targets: { booking: null, form: null, redirect: null } };
 const knownKind = (kind) => Object.prototype.hasOwnProperty.call(KIND_LABEL, kind);
 const kindWord = (kind) => (knownKind(kind) ? KIND_LABEL[kind].toLowerCase() : 'target');
@@ -733,17 +735,20 @@ function showView(which) {
 // answer older than the latest request is dropped.
 async function loadRoutes() {
   const seq = ++addr.seq;
-  let routes = [], hosts = [], failed = null;
+  let routes = [], hosts = [], hostRows = [], failed = null;
   try {
     const data = await api('/api/host-routes', 'GET');
     if (!data || !Array.isArray(data.routes)) throw new Error('the server sent no list');
     routes = data.routes;
     hosts = Array.isArray(data.hosts) ? data.hosts : [];
+    // what each host does; an older server sends only the names
+    hostRows = Array.isArray(data.host_rows) ? data.host_rows.filter(h => h && typeof h.hostname === 'string')
+      : hosts.map(h => ({ hostname: h }));
   } catch (err) {
     failed = (err && err.message) || 'unknown error';
   }
   if (seq !== addr.seq) return;
-  addr.routes = routes; addr.hosts = hosts; addr.failed = failed; addr.loaded = true;
+  addr.routes = routes; addr.hosts = hosts; addr.hostRows = hostRows; addr.failed = failed; addr.loaded = true;
   renderAddresses();
   if (state.pagesLoaded) renderList();
 }
@@ -773,6 +778,17 @@ function addrRow(r) {
   `;
 }
 
+// The firm's public hosts and what each does. Read-only: hosts are set up by IT.
+function hostsLine() {
+  if (!addr.hostRows.length) return 'No public host is set up, so an address cannot be added yet.';
+  const primary = (addr.hostRows.find(h => h.is_primary) || {}).hostname;
+  return 'Public hosts: ' + addr.hostRows.map(h => {
+    const what = h.is_primary ? ' (links are made on this one)'
+      : h.redirect_to_primary && primary ? ` (sends visitors on to ${esc(primary)})` : '';
+    return `<span class="slug-cell">${esc(h.hostname)}</span>${what}`;
+  }).join(' · ');
+}
+
 function renderAddresses() {
   const region = E('addr-region');
   const body = addr.failed
@@ -790,6 +806,7 @@ function renderAddresses() {
     <p class="addr-intro">An address is a host and a path that opens a landing page, a booking view, a form
       or a short link. Each of those keeps its own link (<code>/p/…</code>, <code>/b/…</code>, <code>/f/…</code>,
       <code>/r/…</code>); an address is an extra, friendlier way in.</p>
+    ${addr.failed ? '' : `<p class="addr-hosts" id="addr-hosts">${hostsLine()}</p>`}
     ${addr.failed
       ? `<div class="inline-error" id="addr-load-error">Failed to load addresses: ${esc(addr.failed)}</div>`
       : `<div class="table-scroll"><table class="list">

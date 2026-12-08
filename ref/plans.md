@@ -469,7 +469,8 @@ AI_CONTEXT §0 "Hosts"): a host is "registered" by being an active row —
 `hostname`, `role` (public | app), `is_primary`, `redirect_to_primary`,
 `brand_id`, `status` — and `lib/publicHosts.js` is the one reader; the
 `landing_hosts` setting is no longer read (its row is deleted by
-`scripts/hostsS3aMigrate.js --retire-setting`). Still to build: an editor (rows change in
+`scripts/hostsS3aMigrate.js --retire-setting`). The Addresses screen lists them read-only (S3b: `host_rows` on
+`GET /api/host-routes`). Still to build: an editor (rows change in
 the SU db console), reading `role = 'app'` rows and `brand_id` (stored, not
 read), and a hard failure for a cold instance whose first load of the table
 fails (it serves ungated, as an unknown host, until a refresh succeeds). An

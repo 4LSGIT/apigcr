@@ -74,6 +74,13 @@ function publicHosts() {
   return require('../lib/publicHosts').list();
 }
 
+/** The same hosts with what each one does, primary first — for the Addresses screen. */
+function publicHostRows() {
+  return require('../lib/publicHosts').rows().map((r) => ({
+    hostname: r.hostname, is_primary: !!r.is_primary, redirect_to_primary: !!r.redirect_to_primary,
+  }));
+}
+
 function parseHost(raw) {
   const host = pageService.normalizeHost(raw);
   if (!host) throw bad('host is required');
@@ -292,6 +299,6 @@ function _reset() { cache = null; refreshAfter = 0; loading = null; generation =
 
 module.exports = {
   list, get, create, update, remove,
-  lookup, invalidate, canonicalPath, isServable, publicHosts,
+  lookup, invalidate, canonicalPath, isServable, publicHosts, publicHostRows,
   KINDS, MODES, _reset,
 };

@@ -98,6 +98,11 @@ test('create → list (with the public hosts, primary first) → patch → delet
 
   const listed = await call('GET', '/api/host-routes');
   expect(listed.body.hosts).toEqual(['4lsg.com', 'www.4lsg.com']);
+  // S3b: what each host does, primary first, and nothing else of the row (no id, no brand)
+  expect(listed.body.host_rows).toEqual([
+    { hostname: '4lsg.com', is_primary: true, redirect_to_primary: false },
+    { hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true },
+  ]);
   expect(listed.body.routes.map((r) => r.id)).toEqual([1]);
 
   mockAuth = { userId: 5 };
