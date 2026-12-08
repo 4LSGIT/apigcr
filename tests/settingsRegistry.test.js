@@ -151,6 +151,7 @@ describe('classification snapshot', () => {
     "fe-trustees": "retired console console ui json",
     "firm_address": "firm firm identity ui json_array",
     "firm_attorney_name": "firm firm identity ui string",
+    "firm_default_staff": "firm firm identity ui user",
     "firm_email": "firm firm identity ui email",
     "firm_name": "firm firm identity ui string",
     "front_door_mode": "system system platform console string",

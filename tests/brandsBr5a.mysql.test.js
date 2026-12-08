@@ -32,7 +32,8 @@ function casesDdl() {
   if (i < 0) throw new Error('cases missing from ref/database.sql');
   const out = [];
   for (let j = i; j < DUMP.length; j++) { out.push(DUMP[j]); if (/^\) ENGINE=.*;$/.test(DUMP[j])) break; }
-  const kept = out.filter((l) => !l.trim().startsWith('`brand_id`'));
+  // …and without staff_user, which a later slice (BR6a) placed right after it.
+  const kept = out.filter((l) => !l.trim().startsWith('`brand_id`') && !l.trim().startsWith('`staff_user`'));
   const close = kept.length - 1;
   kept[close - 1] = kept[close - 1].replace(/,\s*$/, '');   // if the dropped line was the last definition
   return kept.join('\n').replace(/;$/, '');

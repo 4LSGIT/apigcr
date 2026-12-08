@@ -212,6 +212,21 @@ The brand is the appointment's (`appts.brand_id`): in a sequence, the appointmen
 
 E-sign prefill expressions and portal cards refuse both families. The full field table and what a brand does and does not change: [Brands](../05-Subsystems/18-brands.md).
 
+### The person a message is from — `{{staff.X}}`
+
+A third name that is not a table. It answers "who is this message from?" so a text can be signed without knowing where the person is stored:
+
+```
+Hi {{contacts.contact_fname}}, it's {{staff.name|default:our office}} with {{firm.name}}.
+Call or text me at {{staff.phone|phone|default:{{firm.phone|phone}}}}.
+```
+
+- **Who it is**, the first of these that is an **active** user: the appointment's provider (`appts.appt_with`), the case's staff (`cases.staff_user`), the brand's default person, the firm's (**Default staff** in the firm settings). A user who has been deactivated is passed over and the next in line signs.
+- **Fields:** `id`, `fname`, `lname`, `name` (the stored full name, else first and last), `initials`, `email`, `phone`. `email` and `phone` are the user's default sender when one is set, else their own; many users have no phone at all, so give `{{staff.phone}}` a default.
+- With nobody in line every `{{staff.X}}` is left as written — use `|default:`.
+- **Where:** the same places as `{{firm.X}}` — sequence steps, confirmation templates, the manage-page texts, `POST /resolve`. **Not in workflow steps.** In a campaign there is no appointment, case or brand, so it is the firm's default person — and a campaign does not send a message with a placeholder left in it, so with **Default staff** blank a `{{staff.X}}` without a `|default:` fails every recipient (the preview shows it as written). E-sign prefill expressions and portal cards refuse it.
+- `{{users.*}}` is still there and still means the enrollment's user (in an appointment sequence, the provider); it has no fallback and reads raw columns. Prefer `{{staff.*}}` for anything a client reads.
+
 ### Staff lookups — `{{user(PATH).FIELD}}`
 
 When the user id is in the data rather than in a setting — an appointment's provider, a task's assignee — look the person up in place (`lib/userRefs.js`, 2026-12-01):

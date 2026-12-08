@@ -224,7 +224,7 @@ describe('resolver: {{firm.*}} is merged, {{brand.*}} is raw', () => {
   const BRAND_OUT = 'Mediation Center|2487832000|hello@vmc.example|1 Mediation Way, Troy, MI 48084|https://vmc.example/logo.png|https://vmc.example/|https://vmc.example|2487832000|send@vmc.example|Ann Smith|Advertisement';
 
   test('the pseudo-table set', () => {
-    expect(PSEUDO_TABLES).toEqual(['trigger_data', 'send', 'firm', 'setting', 'brand']);
+    expect(PSEUDO_TABLES).toEqual(['trigger_data', 'send', 'firm', 'setting', 'brand', 'staff']);
   });
 
   test('no brand anywhere → the firm\'s values', async () => {

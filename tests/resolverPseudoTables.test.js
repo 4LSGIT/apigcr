@@ -41,7 +41,7 @@ afterAll(() => firmConfig._test({ db: null, resetCache: true }));
 
 test('the pseudo-table set', () => {
   // setting: lib/settingRefs (tests/settingRefs.test.js) — RG→SB routing arc.
-  expect(PSEUDO_TABLES).toEqual(['trigger_data', 'send', 'firm', 'setting', 'brand']);
+  expect(PSEUDO_TABLES).toEqual(['trigger_data', 'send', 'firm', 'setting', 'brand', 'staff']);
   expect(Object.isFrozen(PSEUDO_TABLES)).toBe(true);
 });
 

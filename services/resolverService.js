@@ -57,6 +57,17 @@
 //   appts.brand_id; with no appointment and refs.cases anchored on case_id,
 //   one query for cases.brand_id. With a refs.firm snapshot there is no brand at all: no
 //   lookup, firm.* is the snapshot, brand.* is unresolved (campaigns).
+//   {{staff.fname}}              — the person the message is from (lib/staffRef.js):
+//                                  refs.staff_user when the caller passes the key,
+//                                  else the appointment's provider, the case's
+//                                  staff, the send's brand's default person, the
+//                                  firm's (setting firm_default_staff) — the first
+//                                  that is an ACTIVE user. id, fname, lname, name,
+//                                  initials, email, phone. Unresolved when there is
+//                                  nobody. Never caller-supplied (refs.staff is
+//                                  ignored). Looked up only when the text names it;
+//                                  beside a refs.firm snapshot there is no brand, so
+//                                  the brand's default person is skipped.
 //   {{setting.KEY}}              — an app_settings value, read once per resolve
 //   {{setting.KEY.email}}          through lib/settingRefs (get_setting's gate:
 //                                  exact key, never a secret). .id / .email /
@@ -124,7 +135,7 @@ const BLOCKED_COLUMNS = {
 };
 
 // Resolved from refs.<name> by the same dot-path walk, never by SQL (header).
-const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm', 'setting', 'brand']);
+const PSEUDO_TABLES = Object.freeze(['trigger_data', 'send', 'firm', 'setting', 'brand', 'staff']);
 
 // ─────────────────────────────────────────────────────────────
 // Placeholder scanner — depth-counting character scanner
@@ -459,6 +470,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   // whether the send's brand is looked up at all (header).
   const firmFields = new Set();
   let hasBrandRef = false;
+  let hasStaffRef = false;
 
   // unknownTables: tables referenced in placeholders but not in ALLOWED_TABLES.
   // These are treated as soft unresolved (not hard errors) so the rest can still resolve.
@@ -486,6 +498,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
       if (tableName === 'setting') settingPaths.add(columnName);
       if (tableName === 'firm') firmFields.add(columnName.split('.')[0]);
       if (tableName === 'brand') hasBrandRef = true;
+      if (tableName === 'staff') hasStaffRef = true;
       for (const mod of parts.slice(1)) {
         if (mod.startsWith('default:')) {
           const inner = mod.slice(8).trim();
@@ -684,7 +697,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   let brand = null;
   let firmSenders = null;
   const snapshot = refs.firm != null;
-  if (!snapshot && (firmFields.size || hasBrandRef)) {
+  if (!snapshot && (firmFields.size || hasBrandRef || hasStaffRef)) {
     const brandService = require('./brandService');
     let brandId = null;
     if (refs.brand_id !== undefined) {
@@ -705,6 +718,10 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     if (sms || email) firmSenders = await brandService.sendersOf(db, brand, { sms, email });
   }
 
+  // The person the message is from — only for a text that holds a staff.*
+  // placeholder (lib/staffRef.js). DB errors propagate, like the row query.
+  const staff = hasStaffRef ? await require('../lib/staffRef').resolveFor(db, refs, brand) : null;
+
   // ── Step 5: Resolve placeholders against row data ──
 
   const unresolved = new Set();
@@ -719,6 +736,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
       if (brandComputed === undefined) brandComputed = require('./brandService').rawBrandValues(brand);
       return brandComputed;
     }
+    if (name === 'staff') return staff;
     if (name !== 'firm' || snapshot) return refs[name];
     if (firmComputed === undefined) {
       firmComputed = { ...require('./brandService').mergeTemplateIdentity(brand, firmFields), ...(firmSenders || {}) };

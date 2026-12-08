@@ -145,6 +145,7 @@ lib/shellLinks.js
 lib/signatureValidation.js
 lib/sqlGuard.js
 lib/ssrfGuard.js
+lib/staffRef.js
 lib/storageDefaults.js
 lib/taskQueue.js
 lib/token.js
@@ -732,6 +733,7 @@ ref/migrations/2026-12-03_casey_web_lookup_seed.sql
 ref/migrations/2026-12-07_brands_br1.sql
 ref/migrations/2026-12-07_host_routes_s2.sql
 ref/migrations/2026-12-08_brands_br5a_cases_brand_id.sql
+ref/migrations/2026-12-08_brands_br6a_staff_columns.sql
 ref/migrations/2026-12-08_hosts_s3a.sql
 ref/migrations/2026-12-08_hosts_s3c_comments.sql
 ref/migrations/2026-12-08_hosts_s4a_comments.sql
@@ -934,6 +936,7 @@ scripts/backfill_court_event_calendars_2026_08.js
 scripts/bookingRedirectColumn.js
 scripts/brandsBr1Migrate.js
 scripts/brandsBr5CasesBrandId.js
+scripts/brandsBr6aStaffColumns.js
 scripts/buildFaIconCatalog.js
 scripts/calendarTypeOptionsSeed.js
 scripts/calendarTypeSeed.js
@@ -1415,6 +1418,9 @@ tests/brandsBr5a.mysql.test.js
 tests/brandsBr5b.mysql.test.js
 tests/brandsBr5b.test.js
 tests/brandsBr5c.test.js
+tests/brandsBr6a.mysql.test.js
+tests/brandsBr6b.mysql.test.js
+tests/brandsBr6b.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js

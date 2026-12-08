@@ -590,10 +590,10 @@ const NOW_FIRM = Object.freeze({ __firmNow: true });
  * Two spellings in one write are a 400: each would be its own SET clause, the
  * last one wins in MySQL, and only one of them would have been checked.
  */
-function brandIdKey(keys) {
-  const hits = keys.filter(k => k.toLowerCase() === 'brand_id');
+function brandIdKey(keys, name = 'brand_id') {
+  const hits = keys.filter(k => k.toLowerCase() === name);
   if (hits.length > 1) {
-    const e = new Error('brand_id is named more than once.');
+    const e = new Error(`${name} is named more than once.`);
     e.status = 400;
     throw e;
   }
@@ -636,6 +636,9 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
   // unknown brand and a retired one are a 400 (brandService.stampable).
   const brandKey = brandIdKey(keys);
   if (brandKey) given[brandKey] = await require('./brandService').stampable(db, given[brandKey]);   // lazy require (convention)
+  // The case's staff: NULL (nobody set) or an ACTIVE user (lib/staffRef.assignable).
+  const staffKey = brandIdKey(keys, 'staff_user');
+  if (staffKey) given[staffKey] = await require('../lib/staffRef').assignable(db, given[staffKey]);
 
   // The firm-local-now sentinel leaves the bound set; everything else gets the
   // write safeties updateCase applies. blankDatesToNull would not recognise a
@@ -823,6 +826,12 @@ async function updateCase(db, caseId, fields, { userId = null, source = null } =
       safeFields[brandKey] = unchanged
         ? Number(priorRow.brand_id)
         : await require('./brandService').stampable(db, v);   // lazy require (convention)
+    }
+    // The case's staff (cases.staff_user): NULL / '' = nobody set, else an
+    // ACTIVE user; the user the case already holds is kept, active or not.
+    const staffKey = brandIdKey(keys, 'staff_user');
+    if (staffKey) {
+      safeFields[staffKey] = await require('../lib/staffRef').assignableKeeping(db, safeFields[staffKey], priorRow.staff_user);
     }
   }
 

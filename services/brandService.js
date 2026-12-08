@@ -63,7 +63,7 @@ const EMAIL_RE = /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+$/;
 const FIELDS = Object.freeze([
   'slug', 'name', 'active',
   'logo_url', 'phone', 'site_url', 'email', 'postal_address',
-  'sms_from', 'email_from',
+  'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
   'public_url', 'favicon_url',
 ]);
@@ -158,6 +158,13 @@ function cleanField(field, raw) {
       if (s.length > 255 || !EMAIL_RE.test(s)) throw bad(`${field === 'email' ? 'Email' : 'Email-from address'} is not an email address.`);
       return s.toLowerCase();
     }
+    case 'staff_user': {
+      // Shape only; that it names an ACTIVE user is assertStaff's (it needs the db).
+      if (raw == null || raw === '') return null;
+      const n = require('../lib/staffRef').userId(raw);
+      if (!n) throw bad('Default person must be a user id or blank.');
+      return n;
+    }
     case 'postal_address': {
       if (raw == null || raw === '') return null;
       const v = parseMaybeJson(raw, 'Postal address');
@@ -202,6 +209,12 @@ async function assertSenders(db, values) {
     const [[cred]] = await db.query('SELECT id FROM email_credentials WHERE email = ? LIMIT 1', [values.email_from]);
     if (!cred) throw bad(`Email-from address ${values.email_from} has no sending credentials.`);
   }
+}
+
+/** The default person must be an ACTIVE user; the one the brand already holds (`prior`) is kept as it is. */
+async function assertStaff(db, values, prior = null) {
+  if (values.staff_user == null) return;
+  await require('../lib/staffRef').assignableKeeping(db, values.staff_user, prior, 'Default person');
 }
 
 function rowOut(row) {
@@ -392,6 +405,7 @@ async function create(db, body, userId) {
     else values[f] = cleanField(f, b[f]);
   }
   await assertSenders(db, values);
+  await assertStaff(db, values);
   const cols = [...FIELDS, 'created_by', 'updated_by'];
   const uid = validId(userId);
   try {
@@ -413,6 +427,10 @@ async function update(db, id, body, userId) {
   for (const f of touched) values[f] = cleanField(f, b[f]);
   if (!(await exists(db, n))) throw bad('Brand not found.', 404);
   await assertSenders(db, values);
+  if (values.staff_user != null) {
+    const [[current]] = await db.query('SELECT staff_user FROM brands WHERE id = ? LIMIT 1', [n]);
+    await assertStaff(db, values, current ? current.staff_user : null);
+  }
   try {
     await db.query(
       `UPDATE brands SET ${touched.map((f) => `${f} = ?`).join(', ')}, updated_by = ? WHERE id = ?`,

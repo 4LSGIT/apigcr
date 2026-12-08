@@ -56,6 +56,10 @@ const BRAND_COLUMNS = [
   ['updated_by', 'tinyint', true, "`updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)'"],
 ];
 
+// Columns a LATER slice adds to this table — tolerated when present, never
+// created or checked here (staff_user: scripts/brandsBr6aStaffColumns.js).
+const LATER_COLUMNS = Object.freeze(['staff_user']);
+
 const CREATE_BRANDS = `CREATE TABLE \`brands\` (
   ${BRAND_COLUMNS.map((c) => c[3]).join(',\n  ')},
   PRIMARY KEY (\`id\`),
@@ -106,7 +110,7 @@ async function assertBrandsShape(conn) {
     }
   }
   for (const name of live.keys()) {
-    if (!want.has(name)) throw new Error(`brands has an unexpected column ${name}`);
+    if (!want.has(name) && !LATER_COLUMNS.includes(name)) throw new Error(`brands has an unexpected column ${name}`);
   }
   const [idx] = await conn.query(
     `SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS col
@@ -184,7 +188,7 @@ async function run(conn, { apply, log = console.log }) {
   return { ok: true };
 }
 
-module.exports = { run, BRAND_COLUMNS, CREATE_BRANDS, BRAND_ID };
+module.exports = { run, BRAND_COLUMNS, LATER_COLUMNS, CREATE_BRANDS, BRAND_ID };
 
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });

@@ -58,6 +58,18 @@ The resolver has `{{firm.*}}` and `{{brand.*}}` pseudo-tables (`services/resolve
 
 No stored sequence step or booking view uses a `{{firm.*}}` placeholder as of 2026-12-07, so merging changes no existing output.
 
+### The person a message is from
+
+Fred, 2026-12-08: every appointment and case is tied to a brand (NULL = the firm) and to a person, so a message can be signed. The name is `{{staff.*}}`, not `{{brand.staff_*}}`: the person belongs to the appointment or the case, and a brand has more than one mediator.
+
+`lib/staffRef.js` is the one place that decides who it is — `refs.staff_user` when the caller passes the key, `appts.appt_with`, `cases.staff_user`, the send's brand's `brands.staff_user`, the firm setting `firm_default_staff` — the first that is an ACTIVE user (`user_auth LIKE 'authorized%'`), fetched in one `users` query; user 0 is automation and never a person. An appointment's person is `appt_with` and nothing else: there is no second column, and unlike the brand it does not decide alone — a deactivated provider is passed over. Fields: `id`, `fname`, `lname`, `name`, `initials`, `email`, `phone` (the default sender columns first, else the user's own).
+
+The resolver's `staff` pseudo-table is filled from it, only when the text names it; `refs.staff` is ignored. The brand is the one Step 4b finds, so beside a `refs.firm` snapshot there is none and the brand's person is skipped. `scanExpressionRefs` reports `staff` as a table, so the e-sign and portal allow-lists refuse it.
+
+Writers: `caseService.createCase` / `updateCase` and `brandService.create` / `update` store NULL or an ACTIVE user (`staffRef.assignable`, 400 otherwise); an update keeps the user the row already holds, deactivated or not (`assignableKeeping`). Both columns are `tinyint` like `users.user`, added by `scripts/brandsBr6aStaffColumns.js` (applied 2026-12-08, `ref/migrations/2026-12-08_brands_br6a_staff_columns.sql`; proven on the real table definitions by `tests/brandsBr6a.mysql.test.js`). The contract is pinned in memory by `tests/brandsBr6b.test.js` and on the engine by `tests/brandsBr6b.mysql.test.js`.
+
+Still to build: the Staff box on the case page and the Default person box on the Brands tab (BR6c); `firm.*`, `brand.*` and `staff.*` in workflow steps (BR6d); the report manifest entries, with BR5d's regrant.
+
 ### Where the placeholders exist
 
 `{{brand.*}}` and the merged `{{firm.*}}` resolve wherever `resolverService.resolve` runs with `refs.brand_id`, `refs.appts` or — with no appointment — `refs.cases`: sequence steps (`executeStep` resolves the whole `action_config`, `from` included, with `buildRefsForStep`'s refs, which set `refs.appts` from `trigger_data.appt_id`), view confirmation templates, the manage-page templates and `apptService` confirmations. **Workflow steps do not go through the resolver**, so neither namespace exists there; the one resolver call a workflow step makes — a `send_email` design's merge tags — passes the contact only, so it gets the firm.
@@ -98,7 +110,8 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
    - Switch the `from` of template 21's three client steps to `{{brand.sms_from|default:{{users.default_phone}}}}`, through draft and publish, so any branded appointment texts from its brand line without a per-brand template. Optionally a mediation-worded template filtered on `type_key=mediation`.
    - Confirmation links use `{{firm.public_url}}/m/…`.
    - Console scripts assert their base and end state.
-4. **BR4 — later.** Hosts tie-in, campaigns per brand (compliance footer from a brand-aware `firmValues`), portal / esign / form PDFs, the code that reads `cases.brand_id` (BR5), a favicon swap in book/manage.html (the interim proxy does it today).
+4. **BR6 — the person a message is from.** BR6a the two `staff_user` columns; BR6b `lib/staffRef.js`, the resolver's `staff` pseudo-table, the checked writers, the firm setting; BR6c the two screens; BR6d the three families in workflow steps.
+5. **BR4 — later.** Hosts tie-in, campaigns per brand (compliance footer from a brand-aware `firmValues`), portal / esign / form PDFs, the code that reads `cases.brand_id` (BR5), a favicon swap in book/manage.html (the interim proxy does it today).
 
 ## Coordination with the hosts-routes arc
 

@@ -64,6 +64,8 @@ suite('brands on the real engine', () => {
     for (const t of ['appts', 'booking_views', 'phone_lines', 'email_credentials']) await conn.query(tableDdl(t));
     before = await brandIdOn(conn);
     await migrate.run(conn, { apply: true, log: (s) => logs.push(s) });
+    // brandService writes the column a later slice added (BR6a); the BR1 script tolerates it (LATER_COLUMNS).
+    await conn.query(`ALTER TABLE brands ${require('../scripts/brandsBr6aStaffColumns').ADD_BRAND_STAFF}`);
     await conn.query("INSERT INTO phone_lines (id, phone_number, provider, display_name, active, credential_id) VALUES (1, '2485550100', 'ringcentral', 'live', 1, 9), (2, '2485550101', 'ringcentral', 'off', 0, 9), (3, '2485550102', 'ringcentral', 'nocred', 1, NULL)");
     await conn.query("INSERT INTO email_credentials (id, email, smtp_host, smtp_port, smtp_user, smtp_pass) VALUES (1, 'office@brand.example', 'h', 587, 'u', 'p')");
   });

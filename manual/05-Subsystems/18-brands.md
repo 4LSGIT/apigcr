@@ -175,6 +175,14 @@ From:  {{brand.sms_from|default:{{users.default_phone}}}}
 `{{firm.sms_from}}` would instead fall back to the firm's default text line.
 The same shape works for any field: `{{brand.name|default:our office}}`.
 
+**`{{staff.X}}` is the person the message is from**: the appointment's provider,
+else the case's staff, else the brand's default person, else the firm's
+**Default staff** — the first of them who is an active user. `{{staff.name}}`,
+`{{staff.fname}}`, `{{staff.email}}`, `{{staff.phone}}`; the full list is in
+[Variables & templating](../03-YisraFlow/06-variables-templating.md). A case's
+staff is `staff_user` on the case (no box on the case page yet: set through
+the API).
+
 An unknown field, or a `{{brand.X}}` with no brand and no default, is left in
 the text as written — test a template with one branded and one unbranded
 appointment before relying on it.
@@ -230,6 +238,7 @@ opens a blank one.
 | **Postal address** | One line of the address per line, up to 6. | The firm's address |
 | **Texts come from** | The phone line a branded text is sent from. Pick one of the firm's active lines; the line must have a credential to send with. | The firm's default text line |
 | **Email comes from** | The address a branded email is sent from. Pick one of the firm's sending addresses. | The firm's default sender |
+| **Default person** | The staff member a branded message is from — `{{staff.name}}` and its kin — when it has no appointment (or the appointment's provider is no longer active) and its case names nobody. A booked appointment always has a provider, so this is for messages about a case. An active user's id. No box on the tab yet: set through the API. | The firm's **Default staff** setting |
 | **Text after a client cancels / reschedules** | The message sent after a client uses the manage page, from the brand's text line. `{{placeholders}}` work, as in the firm's own messages. Up to 2000 characters. | The firm's message |
 | **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
 | **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The brand's main public host, when the Addresses screen lists one for it; otherwise the firm's own site address |

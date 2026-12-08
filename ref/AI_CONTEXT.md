@@ -158,6 +158,12 @@ body. Governing migrations in `ref/migrations/`.*
   `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
   already holds, retired or not). The case page's Brand box writes it (BR5c), and
   `newApptDialog` opened from a case starts on it. Not in the report manifest yet.
+  `{{staff.*}}` (BR6b) is the person a message is from — `lib/staffRef.js` alone decides:
+  `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
+  `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The
+  two `staff_user` columns take NULL or an active user through `caseService` / `brandService`
+  only (an update keeps the held value). Resolver only — not workflow steps yet, no screen yet
+  (ref/BRANDS_DESIGN.md "The person a message is from").
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
   a RETIRED brand still brands the appointments stamped with it. There is no one
