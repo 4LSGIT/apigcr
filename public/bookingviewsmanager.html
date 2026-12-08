@@ -522,7 +522,7 @@ async function copyText(text, okMsg) {
   }
 }
 // The client-facing origin for every link this page copies: firmData.publicUrl
-// (routes/api.firmData.js → lib/firmConfig publicUrl() = landing_hosts[0]).
+// (routes/api.firmData.js → lib/firmConfig publicUrl() = the primary public host).
 // Staff run this pane on app.4lsg.com; a copied link goes to a client, so it
 // must name the landing host. Falls back to this page's origin, which the app
 // host 302s to the landing host — a working link, just the wrong text.

@@ -15,6 +15,7 @@ let mockAuth = { userId: 6 };
 jest.mock('../lib/auth.jwtOrApiKey', () => (req, _res, next) => { req.auth = mockAuth; next(); });
 
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const svc = require('../services/hostRouteService');
 
 function memDb() {
@@ -60,7 +61,7 @@ const call = async (method, p, body) => {
 };
 
 beforeAll((done) => {
-  process.env.LANDING_HOSTS = '4lsg.com,www.4lsg.com';
+  seedPublicHosts('4lsg.com,www.4lsg.com');
   process.env.APP_URL = 'https://app.4lsg.com';
   firmConfig._test({ resetCache: true });
   const app = express();
@@ -70,7 +71,7 @@ beforeAll((done) => {
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
 });
 afterAll((done) => {
-  delete process.env.LANDING_HOSTS; delete process.env.APP_URL;
+  resetPublicHosts(); delete process.env.APP_URL;
   firmConfig._test({ resetCache: true });
   if (server.closeAllConnections) server.closeAllConnections();
   server.close(done);

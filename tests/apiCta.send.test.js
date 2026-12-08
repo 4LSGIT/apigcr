@@ -54,6 +54,7 @@ jest.mock('../services/phoneService', () => ({
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const emailService = require('../services/emailService');
 const phoneService = require('../services/phoneService');
 const { mintElevationToken, _resetRateLimits } = require('../lib/auth.superuser');
@@ -68,7 +69,7 @@ let server;
 let base;
 
 beforeAll((done) => {
-  process.env.LANDING_HOSTS = '4lsg.com';
+  seedPublicHosts('4lsg.com');
   firmConfig._test({ resetCache: true });
   const app = express();
   app.use(express.json());
@@ -80,7 +81,7 @@ beforeAll((done) => {
   });
 });
 afterAll((done) => {
-  delete process.env.LANDING_HOSTS;
+  resetPublicHosts();
   firmConfig._test({ resetCache: true });
   if (server.closeAllConnections) server.closeAllConnections();
   server.close(done);

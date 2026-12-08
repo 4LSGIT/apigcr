@@ -14,7 +14,7 @@
 //     host — pages stay ungated (Fred's ruling; do not "fix" this).
 //   - App host 302s GET /p/*, /f/*, and ext-mode render to the landing host
 //     WITH the query string intact; POSTs and internal render do NOT move.
-//   - landing_redirect='0' and empty landing_hosts restore pre-slice
+//   - landing_redirect='0' and no public host restore pre-slice
 //     behavior exactly.
 //   - Credentialed landing paths carry X-Robots-Tag noindex; pages don't.
 //
@@ -37,6 +37,7 @@ const fs = require('fs');
 const path = require('path');
 
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const hostRouteService = require('../services/hostRouteService');
 
 const FIRM = 'https://firm-site.example';
@@ -104,7 +105,7 @@ const ROUTES = [
   R(44, '4lsg.com', '/bad-mode', 'page', 'pin-landing', { mode: 'proxy' }),
   R(45, '4lsg.com', '/bad-book', 'booking', 'a"><script>'),
   // A secondary landing host with its own addresses (go.4lsg.com joins
-  // landing_hosts inside withGo).
+  // the public hosts inside withGo).
   R(50, 'go.4lsg.com', '', 'page', 'pin-go-site', { is_site: 1 }),
   R(51, 'go.4lsg.com', '/offer', 'page', 'pin-landing'),
   R(52, 'go.4lsg.com', '/booknow', 'booking', 'bk-consult'),
@@ -136,7 +137,7 @@ let server, base;
 const pageLanding = require('../routes/pageLanding');
 
 beforeAll((done) => {
-  process.env.LANDING_HOSTS = '4lsg.com';
+  seedPublicHosts('4lsg.com');
   process.env.LANDING_REDIRECT = '1';
   process.env.FIRM_URL = FIRM;
   firmConfig._test({ resetCache: true });
@@ -219,7 +220,7 @@ beforeAll((done) => {
 });
 
 afterAll((done) => {
-  delete process.env.LANDING_HOSTS;
+  resetPublicHosts();
   delete process.env.LANDING_REDIRECT;
   firmConfig._test({ resetCache: true });
   if (server.closeAllConnections) server.closeAllConnections();
@@ -689,7 +690,7 @@ describe('video landing on the landing host', () => {
 
   test('secondary landing host canonicalizes GET /v/* to the apex before serving', async () => {
     const res = await onHost('www.4lsg.com', '/v/welcome?c=42');
-    // With www in landing_hosts this would 302 to the apex; with the test's
+    // With www a public host this would 302 to the apex; with the test's
     // single-host config www is NOT a landing host, so the app-host redirect
     // branch answers — either way the browser lands on 4lsg.com with the
     // query intact, which is the invariant that matters.
@@ -723,10 +724,10 @@ describe('landing membership is spoof-proof (union rule)', () => {
 });
 
 // ── canonical landing host ─────────────────────────────────────────────────
-describe('secondary landing hosts canonicalize to landing_hosts[0]', () => {
+describe('secondary landing hosts canonicalize to the primary public host', () => {
   const withWww = async (fn) => {
-    process.env.LANDING_HOSTS = '4lsg.com,www.4lsg.com';
-    try { await fn(); } finally { process.env.LANDING_HOSTS = '4lsg.com'; }
+    seedPublicHosts('4lsg.com,www.4lsg.com');
+    try { await fn(); } finally { seedPublicHosts('4lsg.com'); }
   };
 
   test('GET on www 302s to the canonical host, path + query intact', async () => {
@@ -781,7 +782,7 @@ describe('secondary landing hosts canonicalize to landing_hosts[0]', () => {
     });
   });
 
-  test('a host NOT in landing_hosts is unaffected by canonicalization', async () => {
+  test('a host that is NOT a public host is unaffected by canonicalization', async () => {
     await withWww(async () => {
       expect(await (await appHost('/login')).text()).toBe('LOGIN');
     });
@@ -890,13 +891,13 @@ describe('pinned pages serve ONLY on landing hosts', () => {
     expect(await (await landing('/xy/z')).text()).toContain('PIN_TWO_CHAR');
   });
 
-  test('with landing_hosts empty, no pin serves anywhere', async () => {
-    process.env.LANDING_HOSTS = '';
+  test('with no public host, no pin serves anywhere', async () => {
+    seedPublicHosts('');
     try {
       expect(await (await landing('/pinned-page')).text()).not.toContain('PIN_LANDING');
       expect(await (await appHost('/')).text()).toBe('SHELL');
     } finally {
-      process.env.LANDING_HOSTS = '4lsg.com';
+      seedPublicHosts('4lsg.com');
     }
   });
 });
@@ -1010,8 +1011,8 @@ describe('addresses: mode redirect sends to the canonical path on the primary ho
 
 describe('addresses on a secondary landing host are served BEFORE the canonical redirect', () => {
   const withGo = async (fn) => {
-    process.env.LANDING_HOSTS = '4lsg.com,go.4lsg.com';
-    try { await fn(); } finally { process.env.LANDING_HOSTS = '4lsg.com'; }
+    seedPublicHosts('4lsg.com,go.4lsg.com');
+    try { await fn(); } finally { seedPublicHosts('4lsg.com'); }
   };
   const go = (p, opts) => onHost('go.4lsg.com', p, opts);
 
@@ -1064,8 +1065,8 @@ describe('addresses on a secondary landing host are served BEFORE the canonical 
     });
   });
 
-  test('once the host leaves landing_hosts its rows are inert (no serve, no shell replacement)', async () => {
-    const res = await go('/');          // LANDING_HOSTS is back to 4lsg.com only
+  test('once the host is no longer a public host its rows are inert (no serve, no shell replacement)', async () => {
+    const res = await go('/');          // the public hosts are back to 4lsg.com only
     expect(await res.text()).toBe('SHELL');
     expect(await (await go('/offer')).text()).not.toContain('PIN_LANDING');
   });
@@ -1125,8 +1126,8 @@ describe('rollout switches restore pre-slice behavior', () => {
     }
   });
 
-  test('empty landing_hosts: booking/manage behave exactly as pre-slice on both hosts', async () => {
-    process.env.LANDING_HOSTS = '';
+  test('no public host: booking/manage behave exactly as pre-slice on both hosts', async () => {
+    seedPublicHosts('');
     try {
       // 4lsg.com is now just an unknown host — no gate, no redirect, no header.
       const b = await landing('/book/consult');
@@ -1137,18 +1138,18 @@ describe('rollout switches restore pre-slice behavior', () => {
       expect(app.status).toBe(200);
       expect((await app.json()).probe).toBe('MANAGESHELL');
     } finally {
-      process.env.LANDING_HOSTS = '4lsg.com';
+      seedPublicHosts('4lsg.com');
     }
   });
 
-  test('empty landing_hosts: 4lsg.com traffic falls through like any unknown host', async () => {
-    process.env.LANDING_HOSTS = '';
+  test('no public host: 4lsg.com traffic falls through like any unknown host', async () => {
+    seedPublicHosts('');
     try {
       const res = await landing('/login');
       expect(res.status).toBe(200);
       expect(await res.text()).toBe('LOGIN');
     } finally {
-      process.env.LANDING_HOSTS = '4lsg.com';
+      seedPublicHosts('4lsg.com');
     }
   });
 });
@@ -1404,7 +1405,7 @@ describe('email unsubscribe (/u/) on the landing host', () => {
   });
 
   test('a SECONDARY landing host serves the one-click POST in place (canonicalizing moves GETs only)', async () => {
-    process.env.LANDING_HOSTS = '4lsg.com,www.4lsg.com';
+    seedPublicHosts('4lsg.com,www.4lsg.com');
     try {
       const res = await onHost('www.4lsg.com', `/u/${TOK}`, RFC);
       expect(res.status).toBe(200);
@@ -1413,7 +1414,7 @@ describe('email unsubscribe (/u/) on the landing host', () => {
       expect(page.status).toBe(302);
       expect(page.headers.get('location')).toBe(`https://4lsg.com/u/${TOK}`);
     } finally {
-      process.env.LANDING_HOSTS = '4lsg.com';
+      seedPublicHosts('4lsg.com');
     }
   });
 
@@ -1423,5 +1424,81 @@ describe('email unsubscribe (/u/) on the landing host', () => {
       expect(res.status).toBe(302);
       expect(res.headers.get('location')).toBe(FIRM);
     }
+  });
+});
+
+// ── hosts-routes S3a: the redirect is a per-host flag ──────────────────────
+// A public host canonicalizes GET / HEAD only when its `hosts` row carries
+// redirect_to_primary. One with the flag off is a public host like any other
+// — gated by the same allowlist — that answers in place.
+describe('a public host redirects to the primary only when its row says so', () => {
+  const HOSTS = [
+    { id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0 },
+    { id: 2, hostname: 'www.4lsg.com', is_primary: 0, redirect_to_primary: 1 },
+    { id: 3, hostname: 'stay.4lsg.com', is_primary: 0, redirect_to_primary: 0 },
+  ];
+  beforeEach(() => seedPublicHosts(HOSTS));
+  afterEach(() => seedPublicHosts('4lsg.com'));
+  const stay = (p, opts) => onHost('stay.4lsg.com', p, opts);
+
+  test('flag off: an allowlisted path is served in place — no redirect', async () => {
+    const page = await stay('/p/mypage?x=1');
+    expect([page.status, page.headers.get('location')]).toEqual([200, null]);
+    expect(await page.text()).toContain('MYPAGE');
+    const book = await stay('/b/consult');
+    expect([book.status, book.headers.get('location')]).toEqual([200, null]);
+    expect(await book.json()).toEqual({ probe: 'BOOKSHELL', slug: 'consult' });
+    expect(book.headers.get('x-robots-tag')).toBe('noindex, nofollow');   // step 2 ran: the allowlist's own header
+    const head = await stay('/p/mypage', { method: 'HEAD' });
+    expect([head.status, head.headers.get('location')]).toEqual([200, null]);
+  });
+
+  test('flag off: a root-slug page serves in place too', async () => {
+    const res = await stay('/mypage');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('MYPAGE');
+  });
+
+  test('flag off is still GATED: the app surface dead-ends there, it is never served', async () => {
+    for (const p of ['/login', '/api/firm-data', '/', '/settings']) {
+      const res = await stay(p);
+      expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, FIRM]);
+    }
+    const post = await stay('/login', { method: 'POST' });
+    expect([post.status, post.headers.get('location')]).toEqual([303, FIRM]);
+  });
+
+  test('flag on: the same paths 302 to the primary, query intact; POST is answered in place', async () => {
+    for (const p of ['/p/mypage?x=1', '/b/consult', '/mypage', '/login']) {
+      const res = await onHost('www.4lsg.com', p);
+      expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, 'https://4lsg.com' + p]);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+    }
+    const post = await onHost('www.4lsg.com', '/p/mypage', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=x' });
+    expect([post.status, post.headers.get('location')]).toEqual([303, '/p/mypage?submitted=1']);
+  });
+
+  test('the primary never redirects to itself, even if its own row carries the flag', async () => {
+    seedPublicHosts([{ ...HOSTS[0], redirect_to_primary: 1 }, HOSTS[1]]);
+    const res = await landing('/p/mypage');
+    expect([res.status, res.headers.get('location')]).toEqual([200, null]);
+  });
+
+  test('the app host redirects the migrated surface to the PRIMARY, whichever row is listed first by id', async () => {
+    seedPublicHosts([
+      { id: 1, hostname: 'www.4lsg.com', is_primary: 0, redirect_to_primary: 1 },
+      { id: 2, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0 },
+    ]);
+    const res = await appHost('/p/mypage?x=1');
+    expect([res.status, res.headers.get('location')]).toEqual([302, 'https://4lsg.com/p/mypage?x=1']);
+  });
+
+  test('a page on a host that serves in place is noindex unless the address is the host\'s site', async () => {
+    // (host_routes rows 50/51 sit on go.4lsg.com: the root is_site, /offer not)
+    seedPublicHosts([HOSTS[0], { id: 4, hostname: 'go.4lsg.com', is_primary: 0, redirect_to_primary: 0 }]);
+    const site = await onHost('go.4lsg.com', '/');
+    expect([site.status, site.headers.get('x-robots-tag')]).toEqual([200, null]);
+    const offer = await onHost('go.4lsg.com', '/offer');
+    expect([offer.status, offer.headers.get('x-robots-tag')]).toEqual([200, 'noindex, nofollow']);
   });
 });

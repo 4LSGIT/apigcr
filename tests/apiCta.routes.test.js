@@ -35,6 +35,7 @@ jest.mock('../lib/alerting', () => ({ alert: jest.fn(async () => {}) }));
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const { mintElevationToken, _resetRateLimits } = require('../lib/auth.superuser');
 const ctaLinks = require('../lib/ctaLinks');
 const { makeCtaWorld, decodeAudit } = require('./helpers/ctaWorld');
@@ -48,7 +49,7 @@ let W;
 let server;
 let base;
 beforeAll((done) => {
-  process.env.LANDING_HOSTS = '4lsg.com';
+  seedPublicHosts('4lsg.com');
   firmConfig._test({ resetCache: true });
   const app = express();
   app.use(express.json());
@@ -60,7 +61,7 @@ beforeAll((done) => {
   });
 });
 afterAll((done) => {
-  delete process.env.LANDING_HOSTS;
+  resetPublicHosts();
   firmConfig._test({ resetCache: true });
   if (server.closeAllConnections) server.closeAllConnections();
   server.close(done);

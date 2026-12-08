@@ -28,11 +28,33 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Hosts — the `hosts` table (hosts-routes S3a, 12-08):** the firm's public hosts are
+  rows, not a setting (`landing_hosts` is no longer read; its row is deleted by
+  `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
+  `role` public | app, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
+  active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
+  `role = 'public' AND status = 'active' ORDER BY is_primary DESC, id`; `list()`,
+  `primary()`, `redirectsToPrimary(host)`. Everything that decides "is this a public
+  host" reads it: `pageHostMiddleware`'s gate, `hostRouteService`'s host rule,
+  `firmConfig.publicUrl()` (the primary, else `app_url`). Invariants: (1) a failed
+  refresh — or a load that has not answered in 5 s — KEEPS the last good rows (retry in 5 s) — an empty list un-gates every public
+  host, so nothing may empty it on an error; (2) before the first successful load the
+  list is empty, so the middleware awaits `ready()` (the first load attempt finished;
+  bounded at 3 s) and `server.js` primes at boot — a first load that FAILS, or outlasts
+  the bound, still leaves that instance ungated until a refresh succeeds; (3) a
+  secondary host 302s GET / HEAD to the primary only when its row has
+  `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
+  serves in place under the same allowlist; (4) two primaries or none never throw —
+  the first row by that ORDER BY leads, and the reader logs it; (5) `role = 'app'`
+  rows and `brand_id` are stored and NOT read. No editor: rows change in the SU db
+  console (other instances converge within 60 s). `landing_redirect` stays a setting.
+  Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
+  `--retire-setting` after it is live).
 - **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
   a public (landing) host to what the platform already serves at a canonical path:
   kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →
   `/r/<slug>`; `target` is that natural key (no FK — a renamed target leaves the address
-  dead). `mode` serve | redirect (302 to the canonical path on `landing_hosts[0]`).
+  dead). `mode` serve | redirect (302 to the canonical path on the primary public host).
   `services/hostRouteService.js` owns the rules, the CRUD (`/api/host-routes`,
   jwtOrApiKey) and the lookup cache (all active rows in one Map, 60 s, dropped on
   write); `pageHostMiddleware` → `servePin` serves. Invariants: (1) the ALLOWLIST still
@@ -47,7 +69,7 @@ body. Governing migrations in `ref/migrations/`.*
   the meta before its pathname; never hand an EMBED a redirect-mode address (the
   iframe leaves the origin its host page checks); (6) form and redirect kinds are
   served by rewriting `req.url` to the canonical path — one implementation; (7) a page
-  on a host other than `landing_hosts[0]` is `noindex` unless the row is `is_site`.
+  on a host other than the primary public host is `noindex` unless the row is `is_site`.
   `pages.host` / `pages.path` are retired (always NULL; a write with a value is a 400;
   no query names the two columns since S2c — `scripts/pagesHostPathDrop.js` drops
   them, after that code is live). The tag shape is `lib/bookingSrc.js`, shared with
@@ -1475,7 +1497,7 @@ cannot repaint a later run. Execution remains in the top shell. Operator view: m
 - *No authored-executable MIME on the app origin:* operator-authored bytes
   never execute on app.4lsg.com. Authored page HTML serves only on
   registered landing hosts — enforced in code: hostRouteService refuses any
-  `host_routes.host` outside `landing_hosts` and the `app_url` host, and the
+  `host_routes.host` that is not an active public row of `hosts`, and the `app_url` host, and the
   pageLanding host gate looks addresses up on landing hosts only;
   asset/video uploads serve from the GCS origin; the one
   app-origin route serving variable-mime bytes (documents raw) allowlists

@@ -336,7 +336,7 @@ iframe's own `src`: a link inside the box can navigate it to another site, and
 time, so the script names no domain and works on any vanity domain. One embed
 per view per page (the id is per slug). An iframe whose `src` redirects never
 matches (its messages come from the address it ended on): an embed code copied
-before a change of the firm's public host (`landing_hosts`) stops redirecting,
+before a change of the firm's primary public host (the `hosts` table) stops redirecting,
 and its visitors stay on the thank-you message until the code is re-copied.
 
 `book.html` sets `<meta name="referrer" content="strict-origin">`: a prefill

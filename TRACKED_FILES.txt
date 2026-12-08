@@ -124,6 +124,7 @@ lib/parseName.js
 lib/portalCardEngine.js
 lib/processAlertMeta.js
 lib/promotionalSendGate.js
+lib/publicHosts.js
 lib/rateLimiter.js
 lib/rawBodyFallback.js
 lib/reportSchema/customFieldsAppendix.js
@@ -729,6 +730,7 @@ ref/migrations/2026-12-02_issn_template_v5.json
 ref/migrations/2026-12-03_casey_web_lookup_seed.sql
 ref/migrations/2026-12-07_brands_br1.sql
 ref/migrations/2026-12-07_host_routes_s2.sql
+ref/migrations/2026-12-08_hosts_s3a.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -997,6 +999,7 @@ scripts/hookAsyncReceiverS0.js
 scripts/hookDedupS3.js
 scripts/hookExecutionsHeaderScrub.js
 scripts/hostRoutesS2Migrate.js
+scripts/hostsS3aMigrate.js
 scripts/ingestRuleEditStampAndChangeLog.js
 scripts/keyRenewalRequestsMigrate.js
 scripts/launcherC3MoreAdminPages.js
@@ -1799,6 +1802,7 @@ tests/helpers/mailboxS3World.js
 tests/helpers/optoutFake.js
 tests/helpers/phoneConsentWorld.js
 tests/helpers/phoneSPHWorld.js
+tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/scriptGuard.js
@@ -1837,6 +1841,7 @@ tests/hooksSlugGenerate.test.js
 tests/hostRouteService.test.js
 tests/hostRoutes.api.test.js
 tests/hostRoutes.mysql.test.js
+tests/hostsS3aMigrate.mysql.test.js
 tests/iconPickerS6a.test.js
 tests/impersonation.test.js
 tests/ingestCodeGate.routes.test.js
@@ -1986,6 +1991,7 @@ tests/optout.routes.test.js
 tests/optoutAck.test.js
 tests/optoutContactColumnsDrop.test.js
 tests/orphanAdoptDialog.opts.test.js
+tests/pageLanding.coldStart.test.js
 tests/pageLanding.landingAssets.test.js
 tests/pageLanding.originsep.test.js
 tests/pageLanding.submitQueue.test.js
@@ -2039,6 +2045,7 @@ tests/processAlertMeta.test.js
 tests/processJobs.longJobConnection.test.js
 tests/processJobs.settingRefs.test.js
 tests/processJobs.targeted.test.js
+tests/publicHosts.test.js
 tests/publicOriginLinks.test.js
 tests/queryAiLoadOrder.test.js
 tests/queryDbBlockedColumns.test.js

@@ -41,7 +41,7 @@ Deferred from the arc:
   16's classification: firm / vocab = tenant-configured, system =
   platform-provisioned, state = starts empty, secret = per-tenant credentials.
   A per-key seed value lands with the provisioning slice — never 4LSG's
-  values. `app_url` / `landing_hosts` / `landing_redirect` become
+  values. `app_url` / `landing_redirect` and the rows of `hosts` become
   `tenant_hosts` data then, not settings.
 - **Rollout flags still at their final value** (kept, Fred 2026-10-17):
   `landing_redirect` (the instant revert until `tenant_hosts`),
@@ -149,7 +149,7 @@ go-to-market (legal first). Principles, not commitments.
   the access-control arc, never a mid-tier role); if authoring ever opens
   below SU, that content moves to the pages treatment. Any-user-authored
   landing pages serve only from the sessionless **pages origin** (Tenancy
-  plan below) — the generalization of today's landing_hosts/pageLanding
+  plan below) — the generalization of today's public-hosts/pageLanding
   origin split (`routes/pageLanding.js:314-336` documents the security
   property to carry over).
 
@@ -242,7 +242,7 @@ managed cert — never redirects. Current state
 (registrar-verified 2026-10-05): `app.4lsg.com` (CNAME
 `ghs.googlehosted.com`) and the `4lsg.com` apex (Google anycast A/AAAA set)
 are both direct Cloud Run domain mappings, no proxy/CDN in front — and
-`4lsg.com`/`www.4lsg.com` are already `landing_hosts` rows (pages role in
+`4lsg.com`/`www.4lsg.com` are already public rows of `hosts` (pages role in
 today's terms) with dead-ends redirecting to `fe-firm_site_url`. Front door:
 Cloudflare in front of every host (ruled 2026-11-29 — "Front door, hosts and
 routes" below). Direct Cloud Run domain mappings remain only for the two 4lsg
@@ -417,7 +417,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   header says to revisit on this change; `routes/pageLanding.js` still has the
   inline `cf-connecting-ip || req.ip` copy); (c) an unknown host is a hard
   failure, never the staff app (today a host mapped to Cloud Run but absent
-  from `landing_hosts` gets `/login`).
+  from the public rows of `hosts` gets `/login`).
 - Accepted: Cloudflare terminates TLS for app traffic too. A tenant apex only
   works where the tenant's DNS flattens CNAMEs; otherwise `www` + an apex
   redirect.
@@ -434,8 +434,8 @@ hosts: an app host (`app.acme.com`) and a **primary public host**
 are the same resource.
 
 **Link minting = primary public host, platform host as fallback.**
-`firmConfig.publicUrl()` already has this shape (`landing_hosts[0]`, else
-`app_url`): it becomes "the tenant's primary public host when its status is
+`firmConfig.publicUrl()` already has this shape (the primary public row of
+`hosts`, else `app_url`): it becomes "the tenant's primary public host when its status is
 active, else `<slug>.yisrapage.com`". Both always answer every token path, so
 a link minted on a custom domain that later lapses still has a working twin.
 
@@ -462,12 +462,22 @@ them is live — the reverse of the usual order) and this replaces
 amendment 5's `pages.site_id`. A page on an additional host is `noindex`
 unless its row is marked as that host's real site (doorway-page risk).
 The Addresses screen is the second view of the Landing Pages pane (S2b); a
-launcher tile of its own is a later choice. Still to build:
-S3's hosts table — until then a host is "registered" by being in
-`landing_hosts`, and an allowlisted path on a secondary host (`/b/…`,
-`/api/book/…` GETs) still canonicalizes to the first host, so a booking form
-served at a secondary host's address makes its API reads through a
-cross-origin redirect (CORS is `*`; S3 decides whether those serve in place).
+launcher tile of its own is a later choice.
+
+**The hosts table (`hosts`).** Built (hosts-routes S3a; contract in
+AI_CONTEXT §0 "Hosts"): a host is "registered" by being an active row —
+`hostname`, `role` (public | app), `is_primary`, `redirect_to_primary`,
+`brand_id`, `status` — and `lib/publicHosts.js` is the one reader; the
+`landing_hosts` setting is no longer read (its row is deleted by
+`scripts/hostsS3aMigrate.js --retire-setting`). Still to build: an editor (rows change in
+the SU db console), reading `role = 'app'` rows and `brand_id` (stored, not
+read), and a hard failure for a cold instance whose first load of the table
+fails (it serves ungated, as an unknown host, until a refresh succeeds). An
+allowlisted path on a secondary host (`/b/…`, `/api/book/…` GETs)
+canonicalizes to the primary only while that host's row has
+`redirect_to_primary` — every seeded secondary does, so a booking form served
+at a secondary host's address still makes its API reads through a
+cross-origin redirect (CORS is `*`); with the flag off they serve in place.
 
 **The portal stays on the app host** (Fred, 2026-11-29: "app host for now"):
 `<slug>.yisracase.com/portal`, or `app.acme.com/portal` when the tenant has a
@@ -2642,7 +2652,7 @@ edge; position-only loss, accepted.
   sub-surface in `scripts/mobile-survey/survey.js` (fixture views with a long
   title and redirect) would keep it checked.
 - **Embed codes and a change of public host.** The host script matches the
-  message's origin to its iframe's `src`; after a `landing_hosts[0]` change an
+  message's origin to its iframe's `src`; after a change of the primary public host an
   old code's iframe redirects and never matches (fails safe: the visitor stays
   on the thank-you). Re-copy codes from Embed help after any such change.
 - **A link may never name its post-booking target.** `?ty=` was built and

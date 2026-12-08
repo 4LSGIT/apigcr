@@ -1370,27 +1370,6 @@
       "category": "Platform"
     },
     {
-      "key": "landing_hosts",
-      "value": "example-firm.test,www.example-firm.test,landing-alias-with-a-long-hostname.example-firm.test",
-      "updated_at": "{{TODAY}}T08:00:00.000Z",
-      "exists": true,
-      "registered": true,
-      "kind": "system",
-      "home": "system",
-      "section": "platform",
-      "type": "csv",
-      "options": null,
-      "label": "Landing hosts",
-      "description": "Hostnames served as the public landing origin (pages, /f, /r, /api/ext only). First entry = canonical redirect target. Empty = off. A security boundary: SU console only.",
-      "sort_order": 90,
-      "edit": "console",
-      "editor": null,
-      "env": "LANDING_HOSTS",
-      "required": false,
-      "can_edit": false,
-      "category": "Platform"
-    },
-    {
       "key": "landing_redirect",
       "value": "1",
       "updated_at": "{{TODAY}}T08:00:00.000Z",

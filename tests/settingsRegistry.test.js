@@ -164,7 +164,6 @@ describe('classification snapshot', () => {
     "lead_followup_assignee": "firm firm routing ui user",
     "internal_api_key": "secret console console ui string",
     "internal_api_key_prev": "secret console console ui string",
-    "landing_hosts": "system system platform console csv",
     "landing_redirect": "system system platform console bool",
     "lead_channel_field": "firm firm routing ui string",
     "lead_summary_to": "firm firm routing ui csv",
@@ -377,7 +376,7 @@ describe('lookups', () => {
   test('automationMayWrite', () => {
     expect(reg.automationMayWrite('clio_login_code', 0)).toEqual({ ok: true });
     expect(reg.automationMayWrite('intake_banner_text', 0)).toEqual({ ok: true });
-    for (const k of ['landing_hosts', 'comms_archive_admins', 'firm_name', 'min_client_build',
+    for (const k of ['landing_redirect', 'comms_archive_admins', 'firm_name', 'min_client_build',
                      'portal_sms_counter', 'fe-case_types', 'unified_singleton_enabled', 'payment_failed_cooldown_days']) {
       const r = reg.automationMayWrite(k, 0);
       expect([k, r.ok]).toEqual([k, false]);

@@ -36,7 +36,6 @@ const FIRM_CONFIG = Object.freeze({
   firm_email: 'office@firm.example',
   'fe-firm_logo_url': 'https://firm.example/logo.png',
   'fe-firm_site_url': 'https://firm.example',
-  landing_hosts: 'pub.firm.example',
   app_url: 'https://app.firm.example',
 });
 
@@ -63,14 +62,20 @@ function brandWithout(...fields) {
 
 const PK = { contacts: 'contact_id', appts: 'appt_id', users: 'user' };
 
+// The firm's primary public host (the `hosts` table — lib/publicHosts.js):
+// what firmConfig.publicUrl() mints client links on.
+const PUBLIC_HOST = 'pub.firm.example';
+
 async function primeFirm(rows = FIRM_CONFIG) {
   const firmConfig = require('../../lib/firmConfig');
+  require('../../lib/publicHosts')._test({ db: null, resetCache: true, rows: [{ id: 1, hostname: PUBLIC_HOST, is_primary: 1, redirect_to_primary: 0 }] });
   firmConfig._test({ db: { query: async () => [Object.entries(rows).map(([key, value]) => ({ key, value }))] }, resetCache: true });
   await firmConfig.prime();
 }
 
 function resetFirm() {
   require('../../lib/firmConfig')._test({ db: null, resetCache: true });
+  require('../../lib/publicHosts')._test({ db: null, resetCache: true });
 }
 
 /**

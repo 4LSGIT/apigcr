@@ -48,6 +48,7 @@ const express = require('express');
 const hookService = require('../services/hookService');
 const taskQueue = require('../lib/taskQueue');
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const pageService = require('../services/pageService');
 
 const HOOK = { id: 31, slug: 'lp-ch7', auth_type: 'none', capture_mode: 'off', targets: [] };
@@ -79,7 +80,7 @@ const db = {
 let server, base, ipSeq = 0;
 
 beforeAll((done) => {
-  process.env.LANDING_HOSTS = '4lsg.com';
+  seedPublicHosts('4lsg.com');
   firmConfig._test({ resetCache: true });
   require('../services/hostRouteService')._reset();
   const pageLanding = require('../routes/pageLanding');
@@ -92,7 +93,7 @@ beforeAll((done) => {
   server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
 });
 afterAll((done) => {
-  delete process.env.LANDING_HOSTS;
+  resetPublicHosts();
   delete process.env.HOOK_ASYNC_ACK;
   firmConfig._test({ resetCache: true });
   if (server.closeAllConnections) server.closeAllConnections();

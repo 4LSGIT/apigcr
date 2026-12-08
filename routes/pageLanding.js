@@ -18,7 +18,8 @@
  *   middleware is a closure over the db pool because it runs before the
  *   req.db-attaching middleware. Two jobs (origin separation — see the
  *   block comment above pageHostMiddleware):
- *     1. LANDING HOSTS (landing_hosts setting): serve ONLY the public
+ *     1. LANDING HOSTS (the active public rows of `hosts`, read through
+ *        lib/publicHosts.js): serve ONLY the public
  *        allowlist + pages (prefix or root-slug) + the firm's own addresses
  *        (host_routes — services/hostRouteService.js: a host + path bound to
  *        a page, booking view, form or short link); dead-end all else,
@@ -58,6 +59,7 @@ const hookService = require('../services/hookService');
 const hostRouteService = require('../services/hostRouteService');
 const bookShell = require('../lib/bookShell');
 const taskQueue = require('../lib/taskQueue');
+const publicHosts = require('../lib/publicHosts');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -308,10 +310,14 @@ router.post('/p/:slug', async (req, res) => {
 // read the app-origin JWT, ever. See ref/EXTERNAL_CODE_CSS_DECISION.md
 // (residual #1 → resolved by this slice).
 //
-// Config (lib/firmConfig — app_settings rows, env fallback, 60s cache):
-//   landing_hosts    CSV; first entry = canonical. Empty = feature OFF.
-//   landing_redirect '1' → non-landing hosts 302 the migrated GET surface
-//                    (/p/*, /f/*, ext-mode render) to the canonical host.
+// Config:
+//   the landing hosts — the `hosts` table, role public + status active
+//                    (lib/publicHosts.js, 60s cache that keeps its last good
+//                    rows). The is_primary row = canonical. None = feature OFF.
+//   landing_redirect (lib/firmConfig — app_settings row, env fallback, 60s
+//                    cache) '1' → non-landing hosts 302 the migrated GET
+//                    surface (/p/*, /f/*, ext-mode render) to the canonical
+//                    host.
 //
 // ON A LANDING HOST only the public allowlist responds:
 //   /p, /p/:slug (GET/POST)      — landing pages (prefix form)
@@ -385,10 +391,27 @@ function normalizeHostValue(raw) {
     .replace(/:\d+$/, '');
 }
 
-/** CSV from config, normalized. First entry = canonical redirect target. */
+/** The public hosts, normalized. First entry = canonical redirect target. */
 function landingHosts() {
-  const { cfgList } = require('../lib/firmConfig');
-  return cfgList('landing_hosts').map(normalizeHostValue).filter(Boolean);
+  return publicHosts.list();
+}
+
+// A cold instance has no host list until the first load of `hosts` returns,
+// and with no list a request on a public host is not gated at all. So the
+// middleware holds a request until that first load has FINISHED (success or
+// failure) — bounded, so nothing hangs on a database that never answers.
+// After the bound, or after a failed first load, the request goes on with
+// the list as it is — EMPTY, and with an empty list NOTHING is gated: a
+// request on a public host falls through to next() and the app answers it
+// there (/login included), and the app host does not redirect the migrated
+// paths. That is the behaviour before this wait existed; lib/publicHosts.js
+// ends a load that does not answer after 5 s and retries, so the state lasts
+// until a load succeeds.
+const HOSTS_READY_WAIT_MS = 3000;
+function hostsReady(waitMs = HOSTS_READY_WAIT_MS) {
+  let timer;
+  const bound = new Promise((resolve) => { timer = setTimeout(resolve, waitMs); });
+  return Promise.race([publicHosts.ready(), bound]).finally(() => clearTimeout(timer));
 }
 
 function redirectsEnabled() {
@@ -796,13 +819,19 @@ async function servePin(req, res, next, db, pin, lHosts, host) {
 // runs BEFORE the req.db-attaching middleware in server.js)
 // ─────────────────────────────────────────────────────────────
 
-function pageHostMiddleware(db) {
+function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
   return async function pageHost(req, res, next) {
     try {
       const host = effectiveHost(req);
       if (!host) return next();
 
+      // Cold start only: wait (bounded) for the first load of the host list.
+      if (!publicHosts.isReady()) await hostsReady(readyWaitMs);
+
+      // One reading of the host list for the whole request: both calls are
+      // synchronous over the same cached rows.
       const lHosts = landingHosts();
+      const canonicalize = publicHosts.redirectsToPrimary(host);
       const isLanding = isLandingRequest(req, lHosts);
 
       if (!isLanding) {
@@ -811,7 +840,7 @@ function pageHostMiddleware(db) {
         // branch used to serve any live host+path pin first, on any host that
         // had one — so any staff login could pin a page to the app host's '/'
         // and replace the shell on the origin holding every staff JWT.
-        // Addresses bind to landing_hosts at write (hostRouteService) and are
+        // Addresses bind to a public host at write (hostRouteService) and are
         // looked up only in the landing branch below; a row on a host that is
         // not (or no longer) a landing host is inert. Test-locked in
         // tests/pageLanding.originsep.test.js.
@@ -846,7 +875,7 @@ function pageHostMiddleware(db) {
       //
       //    `host` is effectiveHost(), which a client can set (x-original-host),
       //    so the lookup is held to landing hosts: a row on any other host —
-      //    an old one, or one whose host left landing_hosts — never serves.
+      //    an old one, or one whose host is no longer a public host — never serves.
       //    The lookup is a Map read while its cache is fresh (60 s).
       if (!allowed && lHosts.includes(host)) {
         const pinPath = pageService.normalizePath(req.path);   // null = the root
@@ -860,8 +889,10 @@ function pageHostMiddleware(db) {
       // 1. Canonicalize. Secondary landing hosts (www today; a reclaimed
       //    `go` later) exist so the browser gets a real certificate on the
       //    name people actually type — NOT so links fragment across two
-      //    origins. GET/HEAD move to the canonical host (landing_hosts[0]),
-      //    query string intact. POST is served in place: a 302 would turn it
+      //    origins. On a host whose `hosts` row has redirect_to_primary = 1,
+      //    GET/HEAD move to the canonical host (the primary), query string
+      //    intact; a public host with the flag off serves in place, under
+      //    the same allowlist. POST is served in place: a 302 would turn it
       //    into a GET and drop the body (same reasoning as the app-host
       //    redirect above), and canonicalized navigation means a POST can
       //    only arrive here from a page loaded before the switch.
@@ -870,10 +901,7 @@ function pageHostMiddleware(db) {
       //    this is a cosmetic/link-hygiene decision, not an access decision.
       //    A forged header can at worst cause one extra redirect hop; the
       //    gate above already ran on the union.
-      if (
-        host !== lHosts[0] && lHosts.includes(host) &&
-        (req.method === 'GET' || req.method === 'HEAD')
-      ) {
+      if (canonicalize && (req.method === 'GET' || req.method === 'HEAD')) {
         res.set('Cache-Control', 'no-store');
         return res.redirect(302, 'https://' + lHosts[0] + req.originalUrl);
       }

@@ -48,7 +48,7 @@ const SESSION_MSG = 'Your session predates a permissions change — sign out and
 const USERS = [{ user: 1, user_name: 'Stuart', user_type: 1, active: true }];
 const ERROR_SWEEP = '{"system_alerts":12,"email_log":{"id":40,"at":"2026-10-17"}}';
 const VALUES = {
-  app_url: 'https://app.acme.example', gcs_bucket: 'acme-uploads', landing_hosts: 'acme.example',
+  app_url: 'https://app.acme.example', gcs_bucket: 'acme-uploads', landing_redirect: '1',
   cloud_tasks_enabled: '1', mail_send_daily_budget: '{"gmail": 1500, "smtp": 300}',
   documents_sync_enabled: '1', court_ingest_live: '0',
   alert_email_min_severity: 'error', alert_cooldown_hours: '6',
@@ -127,7 +127,7 @@ describe('the sections: one GET, the registry\'s sections, every row in its own'
 
   test('console-posture rows are read-only with the SU-console note; ui rows get their control and History; the credential pickers share ONE /api/credentials', async () => {
     const t = await boot();
-    for (const k of ['app_url', 'gcs_bucket', 'landing_hosts', 'gcontacts_credential_id', 'comms_stt_credential_id', 'comms_summary_model']) {
+    for (const k of ['app_url', 'gcs_bucket', 'landing_redirect', 'gcontacts_credential_id', 'comms_stt_credential_id', 'comms_summary_model']) {
       const r = t.row(k);
       expect([k, r.querySelectorAll('input, select, textarea, button').length, r.querySelector('.ycsr-posture').textContent])
         .toEqual([k, 0, 'Changed from the SU db console only.']);

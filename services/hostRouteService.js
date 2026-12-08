@@ -17,7 +17,8 @@
  * rules a row must meet, the CRUD, and the lookup cache.
  *
  * Rules, enforced at write (single source of truth):
- *   host   : a registered public host (landing_hosts, any of them), never the
+ *   host   : a registered public host (an active public row of `hosts`, any
+ *            of them — lib/publicHosts.js), never the
  *            app host — authored page HTML must not serve on the origin that
  *            holds every staff JWT (AI_CONTEXT §3).
  *   path   : '' for the host root, else pageService's pinned-path grammar
@@ -68,10 +69,9 @@ function bad(msg) { const e = new Error(msg); e.status = 400; return e; }
 // Field rules
 // ─────────────────────────────────────────────────────────────
 
-/** The registered public hosts, normalized (landing_hosts; first = primary). */
+/** The registered public hosts, normalized (the `hosts` table; first = primary). */
 function publicHosts() {
-  const { cfgList } = require('../lib/firmConfig');
-  return cfgList('landing_hosts').map(pageService.normalizeHost).filter(Boolean);
+  return require('../lib/publicHosts').list();
 }
 
 function parseHost(raw) {

@@ -147,6 +147,10 @@ app.use(express.urlencoded({ extended: true }));
 // mapped domain's root doesn't fall into public/index.html.
 // (`db` is required at the top of the file — the build-header middleware needs it.)
 app.use(require("./routes/pageLanding").pageHostMiddleware(db));
+// Load the public host list now, so the first request rarely has to wait for
+// it (the middleware above holds a request until this first load finishes).
+// Not awaited: listen() must not depend on the database. Never rejects.
+require("./lib/publicHosts").prime();
 app.use(
   express.static(path.join(__dirname, "public"), {
     setHeaders: (res, path, stat) => {

@@ -26,6 +26,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts } = require('./helpers/publicHostsSeed');
 const svc = require('../services/hostRouteService');
 const migrate = require('../scripts/hostRoutesS2Migrate');
 
@@ -53,8 +54,8 @@ suite('host_routes on the real engine', () => {
   beforeAll(async () => {
     const url = new URL(URL_);
     if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    for (const k of ['LANDING_HOSTS', 'APP_URL']) saved[k] = process.env[k];
-    process.env.LANDING_HOSTS = '4lsg.com,www.4lsg.com';
+    for (const k of ['APP_URL']) saved[k] = process.env[k];
+    seedPublicHosts('4lsg.com,www.4lsg.com');
     process.env.APP_URL = 'https://app.4lsg.com';
     firmConfig._test({ resetCache: true });
 

@@ -93,7 +93,7 @@
  * ── Landing host (2026-08-16 follow-up slice) ───────────────────────
  * These routes are allowlisted on the landing origin (routes/pageLanding.js)
  * and the app host 302s GET /book/* and /b/* there when landing_redirect='1'.
- * A secondary landing host (www) canonicalizes GETs to landing_hosts[0]
+ * A secondary landing host (www) canonicalizes GETs to the primary public host
  * first, so a booking link always ends on one origin.
  * Nothing in this file is host-aware and nothing needs to be: public/book.html
  * builds every API URL relative, so the shell always talks to the host that

@@ -522,7 +522,7 @@ describe('the forward scan has not rotted', () => {
     expect(via('alert_recipients', /lib\/alerting\.js _getSetting\(\)/)).toBe(true);
     expect(via('email_it', / cfg\(\)$/)).toBe(true);
     expect(via('firm_address', / cfgJson\(\)$/)).toBe(true);
-    expect(via('landing_hosts', / cfgList\(\)$/)).toBe(true);
+    expect(via('casey_web_lookup_blocked_domains', / cfgList\(\)$/)).toBe(true);
     expect(via('gcontacts_exclude_email_domains', /services\/gContactsService\.js SQL$/)).toBe(true);   // joined across +
     expect(via('internal_api_key_prev', /routes\/admin\.apiKeys\.js SQL$/)).toBe(true);
     expect(via('gcontacts_group', /SQL$/)).toBe(true);                                             // INSERT … VALUES ('k'

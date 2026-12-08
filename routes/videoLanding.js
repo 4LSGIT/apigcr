@@ -32,7 +32,7 @@
  * host 302s GET /v/* there when landing_redirect='1'. This one is a SECURITY
  * migration, not the booking-style coherence move: title/description/actions
  * are staff-authored and rendered into HTML, which is the content class
- * origin separation exists for. og:url pins to landing_hosts[0] (see below).
+ * origin separation exists for. og:url pins to the primary public host (see below).
  * Deliberately NOT in isCredentialedPath: these pages are marketing surface
  * built to be shared, and the query-aware decision is made in the route below.
  */

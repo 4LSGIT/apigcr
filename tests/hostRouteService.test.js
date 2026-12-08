@@ -17,6 +17,7 @@
 'use strict';
 
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts } = require('./helpers/publicHostsSeed');
 const svc = require('../services/hostRouteService');
 
 const TARGETS = {
@@ -49,7 +50,7 @@ function fakeDb(existing = null) {
   };
 }
 
-const ENV_KEYS = ['LANDING_HOSTS', 'APP_URL'];
+const ENV_KEYS = ['APP_URL'];
 const saved = {};
 beforeAll(() => { for (const k of ENV_KEYS) saved[k] = process.env[k]; });
 afterAll(() => {
@@ -57,7 +58,7 @@ afterAll(() => {
   firmConfig._test({ resetCache: true });
 });
 function setCfg({ landing = '4lsg.com,www.4lsg.com', app = 'https://app.4lsg.com' } = {}) {
-  process.env.LANDING_HOSTS = landing;
+  seedPublicHosts(landing);
   process.env.APP_URL = app;
   firmConfig._test({ resetCache: true });
 }
@@ -119,7 +120,7 @@ describe('host: a registered public host, never the app host', () => {
     const db = fakeDb(existing);
     await refused(svc.update(db, 9, { host: 'app.4lsg.com' }), /app host/);
     expect(db.writes).toHaveLength(0);
-    // a row whose host has since left landing_hosts can still be switched off
+    // a row whose host is no longer a public host can still be switched off
     setCfg({ landing: 'other.example' });
     await svc.update(db, 9, { active: false }, 6);
     expect(db.writes[0].data).toEqual({ active: 0, updated_by: 6 });

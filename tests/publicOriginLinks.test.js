@@ -9,7 +9,7 @@
  * pasted embed, named the wrong host.
  *
  * Fix: GET /api/firm-data carries `publicUrl` (lib/firmConfig publicUrl() =
- * https://<landing_hosts[0]>, else app_url), and the five panes build on
+ * https://<the primary public host>, else app_url), and the five panes build on
  * window.top.firmData.publicUrl: bookingviewsmanager (/b/ — the short alias),
  * pageManager (/p/), formBuilder + formBuilderSimple (/f/, /p/form),
  * videoManager (/v/, was a hard-coded literal).
@@ -22,6 +22,7 @@ process.env.JWT_SECRET = 'public-origin-links-test-secret';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { seedPublicHosts } = require('./helpers/publicHostsSeed');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 
@@ -55,7 +56,7 @@ describe('GET /api/firm-data publicUrl', () => {
   const saved = {};
   let server;
   beforeAll(async () => {
-    for (const k of ['LANDING_HOSTS', 'APP_URL']) saved[k] = process.env[k];
+    for (const k of ['APP_URL']) saved[k] = process.env[k];
     const app = express();
     app.use((req, _res, next) => {
       req.db = { query: async (sql) => {
@@ -83,7 +84,7 @@ describe('GET /api/firm-data publicUrl', () => {
   };
 
   test('the first landing host, with scheme', async () => {
-    process.env.LANDING_HOSTS = '4lsg.com,www.4lsg.com';
+    seedPublicHosts('4lsg.com,www.4lsg.com');
     process.env.APP_URL = 'https://app.4lsg.com';
     const r = await get();
     expect(r.status).toBe(200);
@@ -91,7 +92,7 @@ describe('GET /api/firm-data publicUrl', () => {
   });
 
   test('no landing host configured → app_url (links still work)', async () => {
-    process.env.LANDING_HOSTS = '';
+    seedPublicHosts('');
     process.env.APP_URL = 'https://app.example.test/';
     const r = await get();
     expect(r.body.publicUrl).toBe('https://app.example.test');

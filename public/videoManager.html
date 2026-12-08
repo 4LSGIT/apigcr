@@ -827,7 +827,7 @@
 // origin-separation slice). Staff run this page on app.4lsg.com, but every
 // copied landing URL / embed snippet is destined for a CLIENT, and the
 // public video surface lives on the landing host: firmData.publicUrl
-// (routes/api.firmData.js → lib/firmConfig publicUrl() = landing_hosts[0]),
+// (routes/api.firmData.js → lib/firmConfig publicUrl() = the primary public host),
 // read per call so it is never the shell's pre-boot placeholder. The literal
 // is the fallback when firmData has not arrived.
 function publicVideoOrigin() {

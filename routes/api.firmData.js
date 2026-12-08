@@ -36,7 +36,7 @@
  *                  user: { … } }. user only for a staff JWT caller ({} for an
  *                  x-api-key one). Fail-SOFT to { firm: {}, user: {} }.
  *   publicUrl    — the client-facing origin (lib/firmConfig publicUrl():
- *                  https://<landing_hosts[0]>, else app_url). Panes that copy
+ *                  https://<the primary public host>, else app_url). Panes that copy
  *                  a public link (/b/, /p/, /f/, /v/) build it on this, never
  *                  on their own location.origin — that is the staff host.
  *

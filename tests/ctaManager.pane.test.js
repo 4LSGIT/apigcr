@@ -1145,6 +1145,7 @@ describe('clicker inputs (§12, S2i)', () => {
   const express = require('express');
   const jwt = require('jsonwebtoken');
   const firmConfig = require('../lib/firmConfig');
+  const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
   const { mintElevationToken, _resetRateLimits } = require('../lib/auth.superuser');
   const { makeCtaWorld } = require('./helpers/ctaWorld');
   const SU_ID = 6;   // the su role in the world
@@ -1152,7 +1153,7 @@ describe('clicker inputs (§12, S2i)', () => {
 
   const SRV = { db: null, base: null, server: null };
   beforeAll((done) => {
-    process.env.LANDING_HOSTS = '4lsg.com';
+    seedPublicHosts('4lsg.com');
     firmConfig._test({ resetCache: true });
     const app = express();
     app.use(express.json());
@@ -1161,7 +1162,7 @@ describe('clicker inputs (§12, S2i)', () => {
     SRV.server = app.listen(0, '127.0.0.1', () => { SRV.base = `http://127.0.0.1:${SRV.server.address().port}`; done(); });
   });
   afterAll((done) => {
-    delete process.env.LANDING_HOSTS;
+    resetPublicHosts();
     firmConfig._test({ resetCache: true });
     if (SRV.server.closeAllConnections) SRV.server.closeAllConnections();
     SRV.server.close(done);

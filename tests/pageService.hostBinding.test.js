@@ -5,7 +5,7 @@
 // host carrying a live pin — so any staff login could pin a page to
 // app.4lsg.com '/' and replace the shell on the origin that holds every staff
 // JWT. The write half of the fix lives here: a non-null host must be a
-// registered landing host (landing_hosts, the list the middleware gates on),
+// registered landing host (the public rows of `hosts`, the list the middleware gates on),
 // and the app_url host is refused even if it were misregistered there. The
 // serve half is locked in tests/pageLanding.originsep.test.js ("pinned pages
 // serve ONLY on landing hosts").
@@ -16,6 +16,7 @@
 'use strict';
 
 const firmConfig = require('../lib/firmConfig');
+const { seedPublicHosts } = require('./helpers/publicHostsSeed');
 const pageService = require('../services/pageService');
 
 const EXISTING = {
@@ -39,7 +40,7 @@ function fakeDb(existing = EXISTING) {
   };
 }
 
-const ENV_KEYS = ['LANDING_HOSTS', 'APP_URL'];
+const ENV_KEYS = ['APP_URL'];
 const saved = {};
 beforeAll(() => { for (const k of ENV_KEYS) saved[k] = process.env[k]; });
 afterAll(() => {
@@ -47,7 +48,7 @@ afterAll(() => {
   firmConfig._test({ resetCache: true });
 });
 function setCfg({ landing = '4lsg.com,www.4lsg.com', app = 'https://app.4lsg.com' } = {}) {
-  process.env.LANDING_HOSTS = landing;
+  seedPublicHosts(landing);
   process.env.APP_URL = app;
   firmConfig._test({ resetCache: true });
 }
