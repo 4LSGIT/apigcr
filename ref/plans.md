@@ -2808,15 +2808,17 @@ with the other two tabs".
 
 ## From the brands arc — BR2 (2026-12-07)
 
-- **Campaign preview and send disagree on `{{firm.*}}`.** `campaignService.
-  previewCampaign` resolves with refs `{contacts}` only, so the resolver serves
-  its live merged firm identity — since BR2 that includes `email`, `logo_url`,
-  `site_url`, `public_url`, `sms_from`, `email_from`. The send (`renderMarketing`)
-  passes the six-field `firmValues()` snapshot as `refs.firm`, strict, so those
-  six extra placeholders are unresolved there and the send refuses the body. A
-  preview can look right for a body that will not send. Fix on the campaign
-  side: the preview passes the same `refs.firm` snapshot the send does (then
-  both refuse alike), or the snapshot grows the fields. YisraMail's lane.
+- **A marketing campaign cannot name the firm's `email`, `logo_url`, `site_url`,
+  `public_url`, `sms_from` or `email_from`.** The marketing send resolves
+  `{{firm.X}}` from the six-field `firmValues()` snapshot
+  (`campaigns.send_snapshot`), strict, and the preview now does the same, so
+  both refuse alike. Letting a marketing body carry the logo and the site link
+  means the snapshot holds the firm's public identity too. That overturns a
+  standing rule — `firmValues()` is the snapshot's shape and does not grow
+  (ref/BRANDS_DESIGN.md, the caller-supplied `refs.firm` bullet; AI_CONTEXT's
+  resolver pseudo-tables paragraph) — unless the snapshot takes the extra
+  fields under a key of its own. It changes the stored snapshot's shape either
+  way, so it is its own slice. Fred rules.
 
 ## From the Casey v2 arc — S0 review (2026-11-22)
 

@@ -1440,6 +1440,7 @@ tests/campaignCaseTypeFilter.test.js
 tests/campaignDesigner.browser.test.js
 tests/campaignDesigner.test.js
 tests/campaignPreviewEscape.test.js
+tests/campaignPreviewFirm.test.js
 tests/capabilities.test.js
 tests/captureBeforePublish.test.js
 tests/caseCaption.adopt.test.js

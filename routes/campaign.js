@@ -192,6 +192,7 @@ router.patch('/api/campaigns/segments/:id', jwtOrApiKey, async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 router.post('/api/campaigns/preview', jwtOrApiKey, async (req, res) => {
   const { body, subject, contactId, type } = req.body;
+  const klass = req.body.class;
 
   if (!body || !contactId) {
     return res.status(400).json({ error: 'body and contactId are required' });
@@ -200,7 +201,8 @@ router.post('/api/campaigns/preview', jwtOrApiKey, async (req, res) => {
   try {
     // type: 'email' (default — values HTML-escaped) | 'sms' (verbatim text)
     const result = await campaignService.previewCampaign(req.db, {
-      body, subject, contactId, type: type === 'sms' ? 'sms' : 'email'
+      body, subject, contactId, type: type === 'sms' ? 'sms' : 'email',
+      class: klass === 'marketing' ? 'marketing' : 'operational'
     });
     res.json(result);
   } catch (err) {

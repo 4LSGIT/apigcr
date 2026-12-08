@@ -1111,10 +1111,16 @@ function bodyEscapeFor(type) {
  * @param {string} [opts.subject]
  * @param {number} opts.contactId  — sample contact to resolve against
  * @param {string} [opts.type]     — 'email' (default) | 'sms'
+ * @param {string} [opts.class]    — 'marketing' previews {{firm.X}} as the send
+ *   resolves it: from the firmValues() snapshot only (renderMarketing), so a
+ *   firm field the send would refuse shows as unresolved here too. Anything
+ *   else is operational: the resolver's live firm identity, as executeSend's.
+ *   {{send.X}} exists only at send — unresolved in every preview.
  * @returns {{ body, subject, unresolved }}
  */
-async function previewCampaign(db, { body, subject, contactId, type = 'email' }) {
+async function previewCampaign(db, { body, subject, contactId, type = 'email', class: klass }) {
   const refs = { contacts: { contact_id: contactId } };
+  if (klass === 'marketing' && type !== 'sms') refs.firm = complianceFooter.firmValues();
 
   const resolvedBody = await resolve({ db, text: body, refs, escape: bodyEscapeFor(type) });
 

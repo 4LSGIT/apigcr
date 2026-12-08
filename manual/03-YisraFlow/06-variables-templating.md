@@ -208,7 +208,7 @@ Two more names that look like tables and are not. They exist where the resolver 
 
 The brand is the appointment's (`appts.brand_id`): in a sequence, the appointment the enrollment was started for (`trigger_data.appt_id`). A text with no appointment takes the brand of its case (`cases.brand_id`; in a sequence, `trigger_data.case_id`) when the case has one; otherwise it gets the firm, and an empty `{{brand.X}}`. An appointment always decides: one without a brand is the firm's, even on a branded case.
 
-**Campaigns are narrower.** A campaign has no brand and only six fields, always the firm's: `{{firm.name}}`, `{{firm.postal_address}}`, `{{firm.phone}}`, `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}`, `{{firm.ad_label}}`. The others — `email`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from` — and every `{{brand.X}}` do not exist in a campaign: a message whose body uses one is not sent. The campaign *preview* does fill the other `firm` fields in, so a preview that looks right is not proof; keep to the six.
+**Marketing campaigns are narrower.** A campaign has no brand, and a marketing campaign has only six fields, always the firm's: `{{firm.name}}`, `{{firm.postal_address}}`, `{{firm.phone}}`, `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}`, `{{firm.ad_label}}`. The others — `email`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from` — and every `{{brand.X}}` do not exist in a marketing campaign: a message whose body uses one is not sent. The preview of a marketing campaign shows such a field as unresolved, the same as the send.
 
 E-sign prefill expressions and portal cards refuse both families. The full field table and what a brand does and does not change: [Brands](../05-Subsystems/18-brands.md).
 

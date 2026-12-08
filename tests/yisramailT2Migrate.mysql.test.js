@@ -69,7 +69,9 @@ maybe('the T2 migration on real MySQL', () => {
 
   test('C: CHECK on the pre-T2 table → GO, next --apply; nothing changed; the row count printed', async () => {
     const before = await colNames();
-    expect(before).toEqual(m.BASE_COLUMNS);
+    // the dump's table minus T2: the pre-T2 columns, then the LATER slices' (C6), which the script tolerates
+    expect(before).toEqual([...m.BASE_COLUMNS, ...m.LATER_COLUMNS]);
+    expect(m.LATER_COLUMNS.length).toBeGreaterThan(0);
     const r = await m.run(conn, quiet);
     expect(r).toEqual({ ok: true, altered: false, line: 'CHECK OK — GO. Next: node scripts/yisramailT2Migrate.js --apply' });
     expect(lines).toContain('campaign_results: 2 row(s)');
@@ -80,7 +82,7 @@ maybe('the T2 migration on real MySQL', () => {
   test('A: --apply adds the columns + index exactly as the file says; existing rows unknown / NULL; a second --apply is a no-op GO', async () => {
     const r = await m.run(conn, { ...quiet, apply: true });
     expect(r).toEqual({ ok: true, altered: true, line: 'APPLIED — campaign_results T2 columns verified. GO. Next: the backend deploy.' });
-    expect(await colNames()).toEqual([...m.BASE_COLUMNS, ...ALL]);
+    expect(await colNames()).toEqual([...m.BASE_COLUMNS, ...m.LATER_COLUMNS, ...ALL]);
     expect(await indexCols()).toEqual(['provider_message_id']);
     const cols = Object.fromEntries((await q(`SELECT COLUMN_NAME n, COLUMN_TYPE t, IS_NULLABLE nl, COLUMN_DEFAULT d, COLUMN_COMMENT cm FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'campaign_results'`)).map((c) => [c.n, c]));

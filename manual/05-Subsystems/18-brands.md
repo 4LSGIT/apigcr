@@ -121,12 +121,12 @@ brand never changes an appointment that already exists.
   Cancel it and create it again under the right one.
 - **The manage page without a valid link** (`/m/` with a bad or missing token)
   shows the firm: there is no appointment to read a brand from.
-- **Campaigns** and their compliance footer — the firm's identity. A campaign
-  body has six `{{firm.X}}` fields only: `name`, `postal_address`, `phone`,
-  `attorney_name`, `debt_relief_statement`, `ad_label`. The other `firm`
-  fields in the table below and every `{{brand.X}}` do not exist in a
-  campaign, and a message whose body uses one is not sent (the preview fills the
-  `firm` ones in anyway — do not rely on it).
+- **Campaigns** and their compliance footer — the firm's identity. A marketing
+  campaign's body has six `{{firm.X}}` fields only: `name`, `postal_address`,
+  `phone`, `attorney_name`, `debt_relief_statement`, `ad_label`; the other
+  `firm` fields in the table below do not exist in it. No campaign has a
+  `{{brand.X}}`. A message whose body uses a field it does not have is not
+  sent, and the preview shows the field as unresolved.
 - The **client portal**, **e-sign** documents and **form PDFs** — the firm's
   identity. `{{brand.*}}` is refused in e-sign fields and portal cards.
 - **Workflow steps.** `{{firm.*}}` and `{{brand.*}}` do not exist there. One

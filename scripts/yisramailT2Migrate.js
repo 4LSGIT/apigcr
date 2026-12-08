@@ -42,6 +42,13 @@ const BIG_TABLE = 100000;
 /** The live columns before T2 (verified 2026-11-02), in order. */
 const BASE_COLUMNS = Object.freeze(['result_id', 'campaign_id', 'contact_id', 'status', 'error', 'sent_at', 'result_meta']);
 
+/**
+ * Columns a LATER slice adds to this table — tolerated when present (never
+ * checked or touched here), so this CHECK and its twin keep passing once the
+ * dump carries them: C6 (scripts/yisramailC6Migrate.js).
+ */
+const LATER_COLUMNS = Object.freeze(['opened_at', 'clicked_at']);
+
 /** T2 columns: name → [COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLLATION_NAME | null]; comments come from the file. */
 const EXPECTED_COLUMNS = Object.freeze({
   provider_message_id: ['varchar(128)', 'YES', null, 'utf8mb4_general_ci'],
@@ -97,7 +104,7 @@ async function state(conn) {
   const problems = [];
   for (const b of BASE_COLUMNS) if (!have.has(b)) problems.push(`pre-T2 column ${b} is missing`);
   for (const name of have.keys()) {
-    if (!BASE_COLUMNS.includes(name) && !EXPECTED_COLUMNS[name]) problems.push(`unexpected column ${name}`);
+    if (!BASE_COLUMNS.includes(name) && !EXPECTED_COLUMNS[name] && !LATER_COLUMNS.includes(name)) problems.push(`unexpected column ${name}`);
   }
   const c = clauses();
   const missing = [];
@@ -184,7 +191,7 @@ async function run(conn, { apply = false, say = console.log } = {}) {
   return { ok: true, line, altered };
 }
 
-module.exports = { run, clauses, commentOf, alterSql, state, MIGRATION, TABLE, INDEX, BASE_COLUMNS, EXPECTED_COLUMNS, SQL };
+module.exports = { run, clauses, commentOf, alterSql, state, MIGRATION, TABLE, INDEX, BASE_COLUMNS, LATER_COLUMNS, EXPECTED_COLUMNS, SQL };
 
 // ─────────────────────────────────────────────────────────────
 // CLI

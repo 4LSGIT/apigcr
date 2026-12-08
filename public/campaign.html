@@ -1424,7 +1424,8 @@ async function previewCampaign() {
       body,
       subject: subject || null,
       contactId: selectedContacts[0].contact_id,
-      type: channel === 'sms' ? 'sms' : 'email'
+      type: channel === 'sms' ? 'sms' : 'email',
+      class: campaignClass()
     });
 
     // The resolved body is NEVER concatenated into this markup. An SMS body is

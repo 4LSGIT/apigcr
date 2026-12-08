@@ -254,7 +254,7 @@ A segment is a **named filter** — exactly the contact-selection filters below,
 |--------|----------|-------------|
 | `POST` | `/api/campaigns/preview` | Resolve placeholders for one contact |
 
-**Body:** `{ body, subject, contactId }`
+**Body:** `{ body, subject, contactId, type?, class? }` — `type` is `email` (default) or `sms`; `class` is exactly `marketing`, anything else is operational, and marketing applies to email only
 
 **Response:** `{ body: "resolved text", subject: "resolved subject", unresolved: ["{{contacts.bad_field}}"] }`
 
@@ -408,7 +408,7 @@ Campaigns use the universal resolver (`resolverService`). In campaign context, o
 
 All resolver modifiers work: `|phone`, `|upper`, `|cap`, `|email_mask`, `|default:fallback`, etc.
 
-The preview endpoint (`POST /api/campaigns/preview`) resolves against a sample contact so staff can verify placeholders before sending.
+The preview endpoint (`POST /api/campaigns/preview`) resolves against a sample contact so staff can verify placeholders before sending. It takes the campaign's `class`: a marketing preview resolves `{{firm.X}}` from the same six fields the marketing send has, so a field the send would refuse shows as unresolved. `{{send.X}}` (the unsubscribe links) exists only in the send — use the test send to see those.
 
 Contact values are always inserted as text. In an email body they are HTML-escaped — a name containing `<` or `&` shows those characters, never markup — both in the preview and in the email that goes out, and the email preview renders inside a sandboxed frame. Subjects and SMS bodies are plain text and are inserted as typed.
 
