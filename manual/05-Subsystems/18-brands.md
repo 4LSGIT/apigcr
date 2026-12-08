@@ -90,6 +90,16 @@ it" link is on the brand's public address. The suggestion appears a moment
 after the dialog opens and never replaces what you have already typed. Read it
 before you send, as always.
 
+### Messages about a case
+
+A case can carry a brand of its own. A sequence message that is about a case
+and has no appointment uses the case's brand for `{{firm.*}}` and
+`{{brand.*}}`. Write the step's sender as `{{firm.sms_from}}` (or
+`{{brand.sms_from|default:…}}`) so the text also leaves from the brand's line —
+a sender typed as a number stays that number. A message about an appointment always follows the appointment:
+an appointment without a brand is the firm's, even on a branded case. A case's
+brand never changes an appointment that already exists.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the

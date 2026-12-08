@@ -97,6 +97,9 @@ body. Governing migrations in `ref/migrations/`.*
   `brand_id` through `brandService.stampable` (null or an ACTIVE brand, read fresh; else 400),
   handed over after the body spread. No route changes an existing appointment's brand.
   `brands` and `appts.brand_id` are in the report manifest.
+  `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
+  `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
+  already holds, retired or not). Not in the report manifest yet.
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
   a RETIRED brand still brands the appointments stamped with it. There is no one
@@ -1710,7 +1713,9 @@ only when the text names one the brand does not supply. `brand.*` is RAW — the
 brand's own stored values, unresolved with no brand; never from `refs.brand`.
 The send's brand: `refs.brand_id` when the key is present (null = the firm, no
 lookup); else, only when the text holds a `firm.*` / `brand.*` placeholder and
-`refs.appts` is anchored on `appt_id`, one `SELECT brand_id FROM appts`.
+`refs.appts` is anchored on `appt_id`, one `SELECT brand_id FROM appts`; with no
+appointment and `refs.cases` anchored on `case_id`, one `SELECT brand_id FROM
+cases` (BR5b — an appointment in the send decides alone, even an unbranded one).
 `buildRefsForStep` gives sequence steps `refs.appts`, so a step's `from` may be
 `{{brand.sms_from|default:{{users.default_phone}}}}`. Workflow steps do not use
 the resolver (one exception: a `send_email` design's merge tags, contacts-only

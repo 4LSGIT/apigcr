@@ -584,6 +584,22 @@ const NOW_FIRM = Object.freeze({ __firmNow: true });
  *   rule: `'42.5000'`, `1`/`0`, a DATE — not the JSON forms), `{}` when nothing
  *   was stamped. Spread it into the caller's `case.created` `data`.
  */
+/**
+ * The one key of a write that names cases.brand_id, in whatever letter case
+ * the caller used (MySQL column names are case-insensitive), or undefined.
+ * Two spellings in one write are a 400: each would be its own SET clause, the
+ * last one wins in MySQL, and only one of them would have been checked.
+ */
+function brandIdKey(keys) {
+  const hits = keys.filter(k => k.toLowerCase() === 'brand_id');
+  if (hits.length > 1) {
+    const e = new Error('brand_id is named more than once.');
+    e.status = 400;
+    throw e;
+  }
+  return hits[0];
+}
+
 async function createCase(db, fields = {}, { attempts = 10 } = {}) {
   const given = { ...(fields || {}) };
   for (const k of Object.keys(given)) if (given[k] === undefined) delete given[k];
@@ -615,6 +631,11 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
       throw e;
     }
   }
+
+  // The case's brand: NULL (the firm) or an ACTIVE brand — a malformed id, an
+  // unknown brand and a retired one are a 400 (brandService.stampable).
+  const brandKey = brandIdKey(keys);
+  if (brandKey) given[brandKey] = await require('./brandService').stampable(db, given[brandKey]);   // lazy require (convention)
 
   // The firm-local-now sentinel leaves the bound set; everything else gets the
   // write safeties updateCase applies. blankDatesToNull would not recognise a
@@ -787,6 +808,23 @@ async function updateCase(db, caseId, fields, { userId = null, source = null } =
   // The folder link's prior value is the binding's (the diff and the envelope
   // read `case_dropbox` from priorRow like any field).
   priorRow.case_dropbox = await _folderLink(db, caseId);
+
+  // The case's brand (cases.brand_id): NULL / '' = the firm, else an ACTIVE
+  // brand, checked fresh (brandService.stampable — 400 on a malformed id, an
+  // unknown brand, a retired one). The value the case already holds is kept
+  // as it is, so a form that sends every field back still saves on a case
+  // whose brand has since been retired.
+  {
+    const brandKey = brandIdKey(keys);
+    if (brandKey) {
+      const v = safeFields[brandKey];
+      const isId = typeof v === 'number' || (typeof v === 'string' && /^\d{1,10}$/.test(v));
+      const unchanged = isId && priorRow.brand_id != null && Number(v) === Number(priorRow.brand_id);
+      safeFields[brandKey] = unchanged
+        ? Number(priorRow.brand_id)
+        : await require('./brandService').stampable(db, v);   // lazy require (convention)
+    }
+  }
 
   // ── contact-role twins (slice 6) ────────────────────────────────────────
   // When a write touches case_judge / case_number_full / case_trustee, the

@@ -54,7 +54,8 @@
 //   The send's brand: refs.brand_id when the caller passes the key (null = the
 //   firm, no lookup); else, only when the text holds a firm.* / brand.*
 //   placeholder and refs.appts is anchored on appt_id, one query for
-//   appts.brand_id. With a refs.firm snapshot there is no brand at all: no
+//   appts.brand_id; with no appointment and refs.cases anchored on case_id,
+//   one query for cases.brand_id. With a refs.firm snapshot there is no brand at all: no
 //   lookup, firm.* is the snapshot, brand.* is unresolved (campaigns).
 //   {{setting.KEY}}              — an app_settings value, read once per resolve
 //   {{setting.KEY.email}}          through lib/settingRefs (get_setting's gate:
@@ -678,8 +679,8 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   // ── Step 4b: the send's brand (header) ──
   //
   // Only for a text that holds a firm.* / brand.* placeholder, and never beside
-  // a refs.firm snapshot. `brand` stays null for the firm itself, an unknown id
-  // and an unbranded appointment alike. DB errors propagate, like the row query.
+  // a refs.firm snapshot. `brand` stays null for the firm itself, an unknown id,
+  // an unbranded appointment and an unbranded case alike. DB errors propagate, like the row query.
   let brand = null;
   let firmSenders = null;
   const snapshot = refs.firm != null;
@@ -691,6 +692,12 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
     } else if (isUsableRef('appts') && Object.keys(refs.appts)[0] === 'appt_id') {
       const [[appt]] = await db.query('SELECT brand_id FROM appts WHERE appt_id = ? LIMIT 1', [refs.appts.appt_id]);
       brandId = appt ? appt.brand_id : null;
+    } else if (isUsableRef('cases') && Object.keys(refs.cases)[0] === 'case_id') {
+      // No appointment in the send: the case's own brand (cases.brand_id).
+      // An appointment, when there is one, decides alone — its brand is
+      // stamped, and an unbranded appointment on a branded case is the firm's.
+      const [[kase]] = await db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [refs.cases.case_id]);
+      brandId = kase ? kase.brand_id : null;
     }
     if (brandId != null) brand = await brandService.getCached(db, brandId);
     const sms = firmFields.has('sms_from');

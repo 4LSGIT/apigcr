@@ -730,6 +730,7 @@ ref/migrations/2026-12-02_issn_template_v5.json
 ref/migrations/2026-12-03_casey_web_lookup_seed.sql
 ref/migrations/2026-12-07_brands_br1.sql
 ref/migrations/2026-12-07_host_routes_s2.sql
+ref/migrations/2026-12-08_brands_br5a_cases_brand_id.sql
 ref/migrations/2026-12-08_hosts_s3a.sql
 ref/migrations/2026-12-08_hosts_s3c_comments.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
@@ -1408,6 +1409,8 @@ tests/brandsBr3a.test.js
 tests/brandsBr3b.test.js
 tests/brandsBr4a.test.js
 tests/brandsBr5a.mysql.test.js
+tests/brandsBr5b.mysql.test.js
+tests/brandsBr5b.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js
