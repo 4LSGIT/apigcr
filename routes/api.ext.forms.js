@@ -36,8 +36,8 @@
  *
  * Rate limiting: lib/rateLimiter (makeLimiter + getClientIp — the
  * post-hardening pattern; NOT express-rate-limit keyed on req.ip, which
- * collapses external traffic into one global bucket on this chain — see the
- * lib's doc block, verified 2026-08-05). Per-instance in-memory, accepted
+ * knows nothing of the front door — behind it req.ip is the proxy's egress
+ * address, one bucket for everybody; see the lib's doc block). Per-instance in-memory, accepted
  * best-effort posture. Plus a per-case submit cap against link-holder spam.
  */
 

@@ -359,6 +359,75 @@ describe('landing host — everything else is dead', () => {
   });
 });
 
+// Whether a path is dead depends on the host, and a cache in front that keys
+// on the origin's URL (a Cloudflare Worker's fetch) would hand one host's
+// answer to another: every such answer says no-store.
+describe('landing host — the answers the host router itself generates are never cacheable', () => {
+  const noStore = (res) => expect(res.headers.get('cache-control')).toBe('no-store');
+
+  test('a dead path with a cacheable extension: 302 (GET, HEAD) and 303 (POST), no-store', async () => {
+    for (const p of ['/scripts.js', '/style.css', '/login', '/']) {
+      const g = await landing(p);
+      expect([p, g.status, g.headers.get('location')]).toEqual([p, 302, FIRM]);
+      noStore(g);
+      const h = await landing(p, { method: 'HEAD' });
+      expect(h.status).toBe(302);
+      noStore(h);
+      const post = await landing(p, { method: 'POST' });
+      expect(post.status).toBe(303);
+      noStore(post);
+    }
+  });
+
+  test('with no firm site to send to: the 404 is no-store too', async () => {
+    process.env.FIRM_URL = '';
+    firmConfig._test({ resetCache: true });
+    try {
+      const res = await landing('/scripts.js');
+      expect(res.status).toBe(404);
+      expect(await res.text()).toBe('Not found');
+      noStore(res);
+    } finally {
+      process.env.FIRM_URL = FIRM;
+      firmConfig._test({ resetCache: true });
+    }
+  });
+
+  test('/p with no live page: the dead answer of the /p router itself is no-store, on either host', async () => {
+    const g = await landing('/p/draftpage');
+    expect([g.status, g.headers.get('location')]).toEqual([302, FIRM]);
+    noStore(g);
+    const post = await appHost('/p/draftpage', { method: 'POST' });   // a POST is never moved to the landing host
+    expect([post.status, post.headers.get('location')]).toEqual([303, FIRM]);
+    noStore(post);
+  });
+
+  test('the 405s are no-store: a dead path and an address', async () => {
+    const dead = await landing('/scripts.js', { method: 'DELETE' });
+    expect(dead.status).toBe(405);
+    noStore(dead);
+    const addr = await landing('/booknow', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'a=1' });
+    expect(addr.status).toBe(405);
+    noStore(addr);
+  });
+
+  test('a page submit\'s 303 is no-store', async () => {
+    const res = await landing('/mypage', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=a' });
+    expect(res.status).toBe(303);
+    noStore(res);
+  });
+
+  test('the redirects to another host are no-store: canonical address, migrated path', async () => {
+    const pin = await landing('/go/offer');
+    expect(pin.status).toBe(302);
+    noStore(pin);
+    const migrated = await appHost('/p/mypage?x=1');
+    expect(migrated.status).toBe(302);
+    expect(migrated.headers.get('location')).toBe('https://4lsg.com/p/mypage?x=1');
+    noStore(migrated);
+  });
+});
+
 // ── app host: redirects ────────────────────────────────────────────────────
 describe('app host — migrated GET surface redirects, query intact', () => {
   test('/p/* and /f/* 302 to the landing host with the full query string', async () => {

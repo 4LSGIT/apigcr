@@ -31,6 +31,7 @@
 const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
+const { getClientIp } = require('../lib/rateLimiter');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const requireAuth = require('../lib/auth.requireAuth');
 const { can } = require('../lib/capabilities');
@@ -46,11 +47,13 @@ const hookSpool = require('../lib/hookSpool');
 const taskQueue = require('../lib/taskQueue');
 
 
-// Rate limit the public receiver endpoint: 120 req/min per slug+IP
+// Rate limit the public receiver endpoint: 120 req/min per slug+IP. The IP
+// is lib/rateLimiter.getClientIp — the visitor's address behind the front
+// door, the last X-Forwarded-For element (what req.ip is) otherwise.
 const hookReceiveLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,
-  keyGenerator: (req) => `${req.params.slug}:${req.ip}`,
+  keyGenerator: (req) => `${req.params.slug}:${getClientIp(req)}`,
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 'error', message: 'Too many requests' },

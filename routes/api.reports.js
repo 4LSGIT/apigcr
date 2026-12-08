@@ -97,8 +97,8 @@ function actorOf(req) {
 //
 // NOT keyed on IP: all four staff sit behind one office connection, so an
 // IP-keyed limiter would let one person's drafting spree lock out the firm
-// (and lib/rateLimiter's own notes show req.ip is a constant on this chain
-// anyway). requireUser runs first, so every caller here has a userId.
+// (the IP itself is real: req.ip is the caller's address in production,
+// see lib/rateLimiter's notes). requireUser runs first, so every caller here has a userId.
 // Buckets are per-instance process memory (effective cap = max × instance
 // count) — accepted best-effort, same posture as every other limiter here.
 // ─────────────────────────────────────────────────────────────────────────────

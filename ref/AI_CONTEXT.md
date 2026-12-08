@@ -60,9 +60,10 @@ body. Governing migrations in `ref/migrations/`.*
   console (other instances converge within 60 s). `landing_redirect` stays a setting.
   Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
   `--retire-setting` after it is live).
-- **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08):** the one place that decides
+- **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
+  `cloudflare/front-door/` (S4b1, 12-08; built, NOT deployed):** the one place that decides
   whether a request came through the firm's own proxy, and so which of its headers are believed.
-  The proxy (the Cloudflare Worker, S4b — not built) proves itself with a shared secret in the
+  The proxy (the Cloudflare Worker) proves itself with a shared secret in the
   header `x-yc-front-door`, compared in constant time against `front_door_secret` /
   `front_door_secret_prev` (kind `secret`, dual slot like the internal key; an empty slot matches
   nothing; stored values are compared trimmed, the header as sent). The MODE: the env var
@@ -81,8 +82,9 @@ body. Governing migrations in `ref/migrations/`.*
   seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
   the evidence for turning `accept` on. **accept** — nothing is refused; from the front door the host is
   `x-original-host` (the raw `Host` when missing or blank) and the client IP is
-  `cf-connecting-ip`; from anyone else the host is the raw `Host` ONLY and the IP the last XFF
-  element. **enforce** — `accept`, and a request without the secret is refused (403) unless its
+  `x-yc-client-ip`, else `cf-connecting-ip` (each only when it parses as an IP); from anyone else
+  the host is the raw `Host` ONLY and the IP the last XFF element — neither client-IP header is
+  read. **enforce** — `accept`, and a request without the secret is refused (403) unless its
   SOCKET is loopback (the MCP tools and Casey's `api_get` call `127.0.0.1`) or its path is on
   `DIRECT_PATHS`; a front-door request whose host is neither public nor app
   (`kindOfHost`: a public row | the `app_url` host or an app row | unknown) is refused (421).
@@ -91,10 +93,48 @@ body. Governing migrations in `ref/migrations/`.*
   that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
   `clientIpOf`) and `lib/rateLimiter.getClientIp` (= `clientIpOf`, the key of every limiter built
   on `lib/rateLimiter` — pageLanding's own limiter too, which until S4a keyed on
-  `cf-connecting-ip || req.ip`). NOT through it: four limiters key on `req.ip` —
-  `routes/api.hooks.js` (`<slug>:<req.ip>`), `routes/api.esign.js`, `routes/api.emailIngest.js`
-  (express-rate-limit `keyGenerator`) and `routes/ringcentral.js`; behind the Worker `req.ip` is
-  Cloudflare's egress address, one shared bucket (`ref/plans.md`, before `accept`).
+  `cf-connecting-ip || req.ip`). The four throttles that keyed on `req.ip` call `getClientIp`
+  too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js`,
+  `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`) and `routes/ringcentral.js`
+  (the legacy-route alert throttle). Under `trust proxy 1` `req.ip` IS the last XFF element, so
+  a request not from the front door keys as before (`tests/frontDoorLimiterKeys.test.js` holds
+  the comparison; the one differing input, a tab or a no-break space straight after the last
+  comma — `String.trim` strips both, express keeps both — cannot come through Google's front
+  end). In production `req.ip` is the caller's address (measured 12-08 in
+  `email_ingest_executions.remote_ip`: 29,173 rows of public IPv4 over 199 addresses, 21 IPv6,
+  4 `0.0.0.0`, 9 `::1` in one four-minute burst on 05-27). `req.ip` written to LOG rows (`hook_executions.remote_ip`, the
+  email ingest rows) is unchanged: behind the Worker it is Cloudflare's egress address.
+  **The Worker** (`cloudflare/front-door/src/handler.js`, plain CommonJS so jest requires it;
+  `src/index.mjs` is the module entry, run by no test; `README.md` there is the contract): every
+  request goes to `ORIGIN_URL` + the visitor's path and query, sliced from the URL string — the
+  handler rewrites nothing, but the `fetch` it hands that string to parses it (node sends
+  `/a/../b` as `/b`; `%2F` stays; the Workers runtime is unverified). It SETS three headers — `x-yc-front-door` (the secret), `x-original-host` (the
+  visitor's URL host, lower-case, no port), `x-yc-client-ip` (the incoming `CF-Connecting-IP`;
+  none when there is none) — after STRIPPING four from the visitor's request: those three and
+  `x-forwarded-host`; `host` is not copied; every other header passes untouched. Why its own
+  client-IP header and not `cf-connecting-ip`: what an origin receives there on a Worker
+  subrequest depends on the origin's kind (a non-Cloudflare origin gets what the Worker
+  forwards, another Cloudflare zone a fixed Worker address). The body is handed on as the
+  stream it arrived as (never read — uploads); `redirect: 'manual'`, so the origin's 302s reach
+  the visitor unfollowed; the origin's response is returned as it is. `cache: 'no-store'` on
+  every subrequest: a Worker's fetch otherwise reads through its zone's cache keyed on the
+  SUBREQUEST's hostname — the origin URL, one key for every visitor host — so a public host's
+  302 / 404 for `/scripts.js` would be served to the app host, and a cacheable 200 from behind a
+  login without reaching the origin (needs compatibility date ≥ 2024-11-11,
+  `cache_option_enabled`). The origin's half of that: every answer `routes/pageLanding.js`
+  itself generates that depends on the host says `Cache-Control: no-store` (`deadPage`'s 302 /
+  303 / 404, the canonical and migrated-path redirects, the 405s, the submit 303). Its own answers are fixed
+  plain text, `no-store`, never the secret or the origin URL: 503 (`ORIGIN_URL` /
+  `FRONT_DOOR_SECRET` missing, or `ORIGIN_URL` not a bare https origin), 508 (the request is for
+  the origin's own host), 400, 502 (the subrequest threw). `ORIGIN_URL` and the secret are
+  Worker secrets set at deploy and the routes are per host — none is in `wrangler.toml`
+  (`ORIGIN_URL` because a secret survives `wrangler deploy` and keeps a project number out of
+  the file, NOT because the URL is unknown: it is not a secret in fact, and only `enforce`
+  closes the direct path); `workers_dev` /
+  `preview_urls` are off. The header names are constants on both sides
+  (`frontDoor.HEADER` / `HOST_HEADER` / `CLIENT_IP_HEADER`) and
+  `tests/frontDoorWorker.test.js` sends the Worker's request over a socket to the real
+  middleware, so a rename on either side fails. `cloudflare/` is in `.dockerignore`.
   Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
   anything that reads the host, keys a limiter or records headers, and DELETES the secret header
   (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook
@@ -110,10 +150,12 @@ body. Governing migrations in `ref/migrations/`.*
   Cloud Tasks `/process-job/<id>`, `/process-domain-event/<id>`, `/process-hook-execution/<id>`,
   `/internal/hook-replay`) — never a prefix; an exemption opens nothing, each route keeps its
   own credential; a new direct machine caller adds its path there in the same slice; (5) a new
-  reader of the request host or of `cf-connecting-ip` goes through this module, never the
-  headers. Before `enforce` may be used: the loopback exemption is likely unsound on Cloud Run
-  (an external request's socket may itself be loopback) and is to be replaced by a per-process
-  token (`ref/plans.md`). The `hosts.role` column comment is corrected by
+  reader of the request host or of the client IP (`x-yc-client-ip`, `cf-connecting-ip`) goes
+  through this module, never the headers, and a new limiter keys on `getClientIp`, never
+  `req.ip`. Before `enforce` may be used: the loopback exemption is UNMEASURED on Cloud Run
+  (which socket address the container sees for an outside request is not known) — measure it,
+  and replace it with a per-process token if an outside request can arrive on a loopback socket
+  (`ref/plans.md`). The `hosts.role` column comment is corrected by
   `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`).
 - **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
   a public (landing) host to what the platform already serves at a canonical path:

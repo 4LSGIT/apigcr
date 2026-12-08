@@ -321,8 +321,8 @@ to `/api/ext/*`** without redoing the arithmetic in the entropy note at the top
 of `services/extFormService.js`.
 
 **Rate limits** (`lib/rateLimiter`, keyed on `getClientIp` — *not* `req.ip`,
-which collapses all external traffic into one bucket behind Cloud Run's proxy
-chain):
+which behind the firm's front door is the proxy's address, one bucket for
+everybody):
 
 | Route | Budget |
 |-------|--------|

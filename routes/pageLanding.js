@@ -121,10 +121,17 @@ setInterval(() => {
  * 302'd (303 for POSTs — covers stale open tabs) to the firm site
  * (fe-firm_site_url setting → FIRM_URL env) when set, else a plain 404.
  * Better to land a lost lead on the firm's main site than a bare error.
+ *
+ * no-store, both answers: whether a path is dead depends on the HOST, and a
+ * cache in front that keys on the origin's URL (a Cloudflare Worker's fetch
+ * does) would hand a public host's 302 / 404 for /scripts.js to the app
+ * host asking for the same path. Every answer this file generates that
+ * depends on the host says no-store (the redirects below, the 405s).
  */
 function deadPage(res, { post = false } = {}) {
   const { cfg } = require('../lib/firmConfig');
   const url = (cfg('fe-firm_site_url') || '').trim();
+  res.set('Cache-Control', 'no-store');
   if (/^https?:\/\//i.test(url)) return res.redirect(post ? 303 : 302, url);
   return res.status(404).type('text').send('Not found');
 }
@@ -231,6 +238,7 @@ function asyncAckEnabled() {
  */
 async function handleSubmit(req, res, page) {
   const location = thankyouLocation(page, req);
+  res.set('Cache-Control', 'no-store');
 
   try {
     const ip = clientIp(req);
@@ -787,7 +795,7 @@ async function servePin(req, res, next, db, pin, groupPrimary, host) {
   const search = q >= 0 ? req.originalUrl.slice(q) : '';
   const canonical = hostRouteService.canonicalPath(pin);
   const notAllowed = (allow) => {
-    res.status(405).set('Allow', allow).type('text').send('Method Not Allowed');
+    res.status(405).set('Allow', allow).set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');
     return true;
   };
 
@@ -968,7 +976,7 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       //    next(): nothing below this middleware may answer on this host.
       if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res);
       if (req.method === 'POST') return deadPage(res, { post: true });
-      return res.status(405).set('Allow', 'GET, HEAD, POST').type('text').send('Method Not Allowed');
+      return res.status(405).set('Allow', 'GET, HEAD, POST').set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');
     } catch (err) {
       console.error('[pages] host middleware error:', err);
       // Fail-open ONLY off the landing boundary: on a landing request a

@@ -9,6 +9,10 @@ Dockerfile.base
 Pasted 2026-10-09 at 12.32.09 AM.textClipping
 TRACKED_FILES.txt
 cloudbuild.yaml
+cloudflare/front-door/README.md
+cloudflare/front-door/src/handler.js
+cloudflare/front-door/src/index.mjs
+cloudflare/front-door/wrangler.toml
 docs_review_2_2026-09-25.patch
 jest.config.js
 lib/actionDispatchers.js
@@ -1798,6 +1802,8 @@ tests/formtemplates.d4schema.test.js
 tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
 tests/frontDoor.test.js
+tests/frontDoorLimiterKeys.test.js
+tests/frontDoorWorker.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
 tests/guestCodeLanes.test.js

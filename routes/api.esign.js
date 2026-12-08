@@ -55,6 +55,7 @@
 const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
+const { getClientIp } = require('../lib/rateLimiter');
 
 const esignWebhookService = require('../services/esignWebhookService');
 // Already on this file's boot path via esignWebhookService, which requires it
@@ -80,7 +81,7 @@ const WEBHOOK_DOWN_KEY = 'webhook-down';
 const esignWebhookLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 240,
-  keyGenerator: (req) => `esign:${req.ip}`,
+  keyGenerator: (req) => `esign:${getClientIp(req)}`,   // behind the front door: the sender, not Cloudflare
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 'error' },

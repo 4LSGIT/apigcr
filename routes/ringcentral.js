@@ -28,6 +28,7 @@ const router       = express.Router();
 const phoneService = require("../services/phoneService");
 const emailService = require("../services/emailService");
 const trap         = require("../lib/legacyTrap");
+const { getClientIp } = require("../lib/rateLimiter");
 
 // In-memory throttle so a misconfigured cron can't bury IT in 1500
 // emails overnight. 1 hour per (route, ip, user-agent) tuple.
@@ -44,7 +45,7 @@ function checkApiKey(req, res, next) {
 
 function alertOnce(req, kind) {
   const ua = req.get("user-agent") || "unknown";
-  const ip = req.ip || "unknown";
+  const ip = getClientIp(req);   // behind the front door: the caller, not Cloudflare
   const k  = `${kind}|${ip}|${ua}`;
   const now = Date.now();
   if ((now - (lastAlertAt.get(k) || 0)) < ALERT_THROTTLE_MS) return;

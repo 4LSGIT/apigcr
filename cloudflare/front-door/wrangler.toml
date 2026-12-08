@@ -1,0 +1,31 @@
+# cloudflare/front-door/wrangler.toml — the front-door Worker (hosts-routes S4b1).
+#
+# NOT IN THIS FILE, on purpose — all three are set at deploy (the S4b2 runbook):
+#   routes             which hosts the Worker answers for. Added one host at a
+#                      time, so the crossover is a step that can be undone.
+#   ORIGIN_URL         the https origin of the Cloud Run service. Set as a
+#                      Worker SECRET (`wrangler secret put ORIGIN_URL`), not a
+#                      [vars] entry, for two plain reasons: a secret survives
+#                      `wrangler deploy` (which replaces [vars] with what this
+#                      file holds), and it keeps a project number out of this
+#                      file. NOT because the URL is unknown to anyone — it is
+#                      not a secret in fact. Only the origin's `enforce` mode
+#                      closes the direct path to the service.
+#   FRONT_DOOR_SECRET  the shared secret the origin checks
+#                      (`wrangler secret put FRONT_DOOR_SECRET`); the same
+#                      value as the app's front_door_secret setting.
+# No account_id either: wrangler reads CLOUDFLARE_ACCOUNT_ID or asks.
+#
+# Without both secrets the Worker answers 503 and calls nothing.
+
+name = "yc-front-door"
+main = "src/index.mjs"
+# On or after 2024-11-11: the handler passes `cache: 'no-store'` to fetch, and
+# before that date (flag cache_option_enabled) the runtime throws on the field.
+compatibility_date = "2026-11-01"
+
+# With no route in this file wrangler would default workers_dev to true and
+# publish the Worker at <name>.<subdomain>.workers.dev — a second way in that
+# nobody routed. Both off: the Worker answers only on the routes it is given.
+workers_dev = false
+preview_urls = false

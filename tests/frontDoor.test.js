@@ -30,6 +30,7 @@ const SECRET = 'test-front-door-secret-AAAA';
 const PREV = 'test-front-door-secret-BBBB';
 const WRONG_SAME_LENGTH = 'test-front-door-secret-AAAB';
 const H = frontDoor.HEADER;
+const CIP = frontDoor.CLIENT_IP_HEADER;
 
 let SETTINGS = {};
 const settingsDb = {
@@ -406,6 +407,11 @@ describe('clientIpOf (and lib/rateLimiter.getClientIp, which is it)', () => {
     test('an X-Forwarded-For that ends empty falls to req.ip', () => {
       expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '6.6.6.6, ', ...extra }))).toBe('10.0.0.1');
     });
+    test('x-yc-client-ip is not read either, with or without cf-connecting-ip', () => {
+      expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '8.8.8.8', ...extra }))).toBe('7.7.7.7');
+      expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '8.8.8.8', 'cf-connecting-ip': '9.9.9.9', ...extra }))).toBe('7.7.7.7');
+      expect(frontDoor.clientIpOf(reqOf({ [CIP]: '8.8.8.8', ...extra }))).toBe('10.0.0.1');
+    });
   });
 
   describe.each(['accept', 'enforce'])('mode %s, from the front door', (mode) => {
@@ -423,6 +429,29 @@ describe('clientIpOf (and lib/rateLimiter.getClientIp, which is it)', () => {
       });
     test('the previous secret earns it too', () => {
       expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '7.7.7.7', 'cf-connecting-ip': '9.9.9.9', [H]: PREV }))).toBe('9.9.9.9');
+      expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '7.7.7.7', [CIP]: '8.8.8.8', [H]: PREV }))).toBe('8.8.8.8');
+    });
+
+    test('the header is named x-yc-client-ip, once', () => {
+      expect(CIP).toBe('x-yc-client-ip');
+    });
+    test.each([['198.51.100.8', '198.51.100.8'], [' 198.51.100.8 ', '198.51.100.8'], ['2001:db8::8', '2001:db8::8']])(
+      'x-yc-client-ip %j is the client IP, and beats cf-connecting-ip', (own, expected) => {
+        expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: own, ...door }))).toBe(expected);
+        expect(frontDoor.clientIpOf(reqOf({ 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: own, 'cf-connecting-ip': '9.9.9.9', ...door }))).toBe(expected);
+      });
+    test.each([[''], ['  '], ['not-an-ip'], ['198.51.100.8, 1.1.1.1'], ['198.51.100.8:443'], ['999.1.1.1'], ['[2001:db8::8]']])(
+      'x-yc-client-ip %j is not an IP: cf-connecting-ip when that is one, else the last X-Forwarded-For element', (own) => {
+        const h = { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: own, ...door };
+        expect(frontDoor.clientIpOf(reqOf({ ...h, 'cf-connecting-ip': '9.9.9.9' }))).toBe('9.9.9.9');
+        expect(frontDoor.clientIpOf(reqOf({ ...h, 'cf-connecting-ip': 'nor-this' }))).toBe('7.7.7.7');
+        expect(frontDoor.clientIpOf(reqOf(h))).toBe('7.7.7.7');
+      });
+    test('a repeated x-yc-client-ip (an array) is not an IP', () => {
+      const h = { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', ...door };
+      const req = reqOf(h);
+      req.headers[CIP] = ['198.51.100.8', '198.51.100.9'];
+      expect(frontDoor.clientIpOf(req)).toBe('7.7.7.7');
     });
   });
 });
@@ -879,6 +908,13 @@ describe('through the middleware chain (server.js order)', () => {
       expect((await call('app.4lsg.com', '/login', { headers: h })).json.ip).toBe('7.7.7.7');
       expect((await call('app.4lsg.com', '/login', { headers: { ...h, [H]: WRONG_SAME_LENGTH } })).json.ip).toBe('7.7.7.7');
       expect((await call('svc-1.run.app', '/login', { headers: { ...h, 'x-original-host': 'app.4lsg.com', ...door } })).json.ip).toBe('203.0.113.50');
+    });
+
+    test('the rate-limit key: x-yc-client-ip, the same way — forged without the secret it changes nothing; with it, it is the key', async () => {
+      const h = { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', 'X-Yc-Client-Ip': '203.0.113.60', 'cf-connecting-ip': '203.0.113.50' };
+      expect((await call('app.4lsg.com', '/login', { headers: h })).json.ip).toBe('7.7.7.7');
+      expect((await call('app.4lsg.com', '/login', { headers: { ...h, [H]: WRONG_SAME_LENGTH } })).json.ip).toBe('7.7.7.7');
+      expect((await call('svc-1.run.app', '/login', { headers: { ...h, 'x-original-host': 'app.4lsg.com', ...door } })).json.ip).toBe('203.0.113.60');
     });
 
     test('pageLanding\'s own limiter uses that key: 11 posts from one front-door visitor are limited, whatever X-Forwarded-For says', async () => {

@@ -408,12 +408,13 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   signup; the tenant adds a CNAME, we poll until active. 100 hostnames are
   included on the Free plan, $0.10/mo each beyond (checked 2026-11-29).
 - One Worker forwards every request to the single Cloud Run URL with
-  `x-original-host` + the shared secret (invariant 1). No domain mappings, no
+  `x-original-host`, `x-yc-client-ip` + the shared secret (invariant 1). No domain mappings, no
   load balancer, no Certificate Manager.
 - Binding requirements: (a) the origin FAILS CLOSED
   — a request without the secret never gets a tenant from a header, and the
   bare `run.app` URL serves nothing; (b) `lib/rateLimiter.getClientIp` reads
-  `cf-connecting-ip` when, and only when, the secret is present; (c) an unknown host is a hard
+  `x-yc-client-ip` / `cf-connecting-ip` when, and only when, the secret is
+  present; (c) an unknown host is a hard
   failure, never the staff app (today a host mapped to Cloud Run but absent
   from the public rows of `hosts` gets `/login`).
 - **Built (hosts-routes S4a; contract in AI_CONTEXT §0 "Front door"):** the
@@ -431,20 +432,73 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   (it was `cf-connecting-ip || req.ip`). `lib/publicHosts.appHosts()` reads
   the `role = 'app'` rows; `scripts/hostsS4aComments.js` (CHECK / `--apply`)
   corrects the `hosts.role` column comment.
-- **Still to do, in order:** (1) the Worker (S4b): forwards every request to
-  the Cloud Run URL with the secret, `x-original-host` and Cloudflare's
-  `cf-connecting-ip`; the interim `vmc-booking-proxy` Worker sends none of
-  them (its visitors share one limiter bucket until it does). (2) Set the
+- **Built, not deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
+  door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
+  request to `ORIGIN_URL` with the secret, `x-original-host` and
+  `x-yc-client-ip` (the visitor's address, from the incoming
+  `CF-Connecting-IP`), strips a visitor's own copies of those and of
+  `x-forwarded-host`, streams the body and never follows a redirect. The
+  origin reads `x-yc-client-ip` before `cf-connecting-ip`, and the four
+  throttles that keyed on `req.ip` (hooks receiver, e-sign webhook, email
+  ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest
+  on node's `Request` / `fetch` against the real middleware — NOT on
+  Cloudflare.
+- **Still to do, in order:** (1) **S4b2 — deploy the Worker + the runbook**:
+  the two Worker secrets (`ORIGIN_URL`, `FRONT_DOOR_SECRET`), a route on
+  `4lsg.yisracase.com/*` first, the app's `front_door_secret` row. The interim
+  `vmc-booking-proxy` Worker sends none of the headers (its visitors share one
+  limiter bucket until it is replaced). **S4b2's first live test must prove
+  what jest could not** — each is unverified on the Workers runtime today:
+  - `src/index.mjs` bundles and runs: the default import of the CommonJS
+    `handler.js` is its `module.exports` (wrangler's esbuild interop); no test
+    executes that file.
+  - A streamed upload through the Worker: a multi-megabyte `POST` (a document
+    upload) arrives whole, the Worker's memory and CPU stay flat, and
+    `content-length` survives. The handler passes `body: request.body` with
+    `duplex: 'half'` — the Fetch standard's requirement and what node needs;
+    Cloudflare's `Request` / `fetch` pages (read 2026-12-08) do not mention
+    `duplex`, so that the runtime accepts it is assumed, not read. Nor do
+    they promise a `content-length` on a streamed body.
+  - The client IP the origin actually sees: `x-yc-client-ip` is the visitor's
+    real address (compare with a known address), for IPv4 and IPv6.
+  - A 302 passes unfollowed (`www` → apex, a `/p` redirect) and `Set-Cookie`
+    survives: login works through the Worker.
+  - What path reaches the origin for `%2F`, `//`, `/a/../b`: the handler
+    hands `fetch` the visitor's path as a string, and `fetch` parses it (node
+    sends `/a/../b` as `/b` and keeps `%2F`; pinned in
+    `tests/frontDoorWorker.test.js` as node's behaviour).
+  - The Worker does not read through Cloudflare's cache: `cf-cache-status` is
+    absent, `BYPASS` or `DYNAMIC` on a `.js` path, and a public host's 404 /
+    302 for `/scripts.js` does not reach the app host asking for the same
+    path. The handler passes `cache: 'no-store'`; add a zone Cache Rule
+    "bypass cache" for the routed hosts as the second net.
+  - The `Host` the origin receives is the service's own (the handler does not
+    copy the visitor's `host`), and Google's front end routes it.
+  - `wrangler deploy` with no route in `wrangler.toml` leaves routes added
+    elsewhere alone, and `workers_dev = false` / `preview_urls = false` leave
+    the Worker with no address but its routes.
+  - Cloudflare's own limits on the zone's plan: the 100 MB request body cap
+    against the app's largest upload.
+  Runbook notes for S4b2:
+  - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
+    Worker every limiter keys on Cloudflare's egress address — one bucket for
+    all visitors of the routed host.
+  - **Pin the wrangler version** in every command (`npx wrangler@<x.y.z>`).
+  - **`wrangler secret put` deploys a new Worker version at once.** Rotation
+    order: the app's row first (`front_door_secret`, old value into `_prev`),
+    wait 60 s, then the Worker.
+  - **IPv6 limiter keys are full addresses**: a visitor with a /64 rotates
+    buckets at will. Decide before the crossover whether keys group by prefix.
+  - **Logged `req.ip` names Cloudflare while the limiter key names the
+    visitor**: the hook receiver's `meta.remote_ip`, the email-ingest rows,
+    the legacy-route alert's log row.
+  (2) Set the
   secret, read the `[frontDoor] client-sent host header` log lines that mode
   `off` writes — anything legitimate still sending `x-original-host` /
   `X-Forwarded-Host` without the secret stops being believed — then turn
   `accept` on. Before `accept`:
-  - **Four limiters key on `req.ip`, not on `clientIpOf`:**
-    `routes/api.hooks.js` (`<slug>:<req.ip>`), `routes/api.esign.js`,
-    `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`) and
-    `routes/ringcentral.js`. Behind the Worker `req.ip` is Cloudflare's egress
-    address — one shared bucket per hook slug, for every sender. Route the
-    four through `frontDoor.clientIpOf`.
+  - **Decide whether log rows should record `getClientIp`** instead of
+    `req.ip` (the runbook note above; also `legacy_route_log`).
   - **`accept` serves the staff app for an unknown `x-original-host` from the
     front door** (only `enforce` answers 421). The Worker is routed only on
     hosts that are public rows, app rows or the `app_url` host.
@@ -452,14 +506,18 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
   reads the row as unset and runs `off`. Before `enforce`:
-  - **The loopback exemption is likely unsound on Cloud Run — plan on
-    replacing it.** It reads `req.socket.remoteAddress`. `lib/rateLimiter.js`
-    recorded `req.ip` reading `::1` for external traffic (2026-08-05), so the
-    container most likely sees external requests on a loopback socket; the
-    exemption would then admit everything and `enforce` would refuse nothing.
-    Replace it with a per-process random token the three loopback callers
-    send (`services/mcp/tools.js`, `services/casey/tools/api_get.js`,
-    `issueReportPost.js`); measure the socket address first only to confirm.
+  - **The loopback exemption is UNMEASURED on Cloud Run — measure it before
+    `enforce`.** It reads `req.socket.remoteAddress`, and which socket address
+    the container sees for an outside request is not known. `req.ip` is no
+    evidence either way: in production it is the caller's address (measured
+    2026-12-08 in `email_ingest_executions.remote_ip`: 29,173 rows of public
+    IPv4 over 199 addresses, 21 IPv6, 4 `0.0.0.0`, and 9 `::1` — one burst
+    inside four minutes on 2026-05-27), but under `trust proxy 1` it comes
+    from X-Forwarded-For, not the socket. If an outside request can arrive on
+    a loopback socket the exemption admits everything and `enforce` refuses
+    nothing: replace it then with a per-process random token the three
+    loopback callers send (`services/mcp/tools.js`,
+    `services/casey/tools/api_get.js`, `issueReportPost.js`).
   - **A cold `enforce` instance holds a front-door request up to 3 s**
     (`READY_WAIT_MS`) for the host list. `POST /hooks/:slug` must answer
     RingCentral inside 3 s. Judge the `app_url` host without waiting for the
