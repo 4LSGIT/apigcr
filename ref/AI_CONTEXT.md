@@ -154,6 +154,45 @@ body. Governing migrations in `ref/migrations/`.*
   over 64 MB → 413, 30 s idle → 408). It is what the front door's live proofs read, and how the
   socket address Cloud Run presents is measured before `enforce` (whose loopback exemption
   rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
+  **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; built, NOT
+  run):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
+  `secret` | `rotate` | `host` | `prove`, each read-only without `--apply`, no prompt, a time
+  limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
+  through one masker; the Cloud Run env var, the Worker route and the zone Cache Rule are by
+  hand, from the runbook. Invariants: (1) the secret lives in the row and on the Worker only and
+  reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
+  then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
+  only on a request at least 60 s after its own last settings read and answers that request
+  from the old cache, so after a rotation the Worker's first request to an instance is
+  expected to be judged a stranger's (`ref/plans.md`, before enforce: the re-read on a
+  mismatch); (2) wrangler
+  cannot read a secret back, so nothing asks whether the Worker has it: `secret` never makes a
+  second secret — it re-sends the stored one, and is the repair for any doubt — and `rotate`
+  ALWAYS sends the stored one first and rotates only when the locked row still holds exactly
+  that value (`writeSecret` refuses otherwise, and decides young-or-old — 600 s — from its own
+  locked read), so the Worker's value is the current or the previous slot at every moment;
+  between that put and the rotation it waits 30 s, never skipped (Cloudflare's locations take a
+  new Worker version up one after another; the number is ours, Cloudflare documents none);
+  (3) `secret` / `rotate` hold `GET_LOCK('yc_front_door_secret')`; a first secret is refused
+  while the service carries a `FRONT_DOOR_SECRET` env var; (4) never run `wrangler secret put`
+  on a Worker that may not exist (it creates a draft unasked) and never add a route to
+  `wrangler.toml` (a deploy would replace the hand-made ones); (5) wrangler gets an ALLOWLISTED
+  environment (a shell `CLOUDFLARE_API_TOKEN` / `WRANGLER_*` never reaches it), its config by
+  `--config` (it would otherwise take a `wrangler.json(c)` from any directory above), and
+  `cloudflare/front-door/` is listed before every call — a stray `.env` there (gitignored, so
+  invisible to git) would be loaded into wrangler's environment; (6) every `--apply` runs from a
+  clean checkout of a commit on origin/main; (7) `prove` sends the session key only to an active
+  `hosts` row or the `app_url` host, and `--app-url` must repeat the row; (8) the wrong-account
+  guard is the ZONE: `FRONT_DOOR_APP_ZONE` must be a zone of `CLOUDFLARE_ACCOUNT_ID` by
+  Cloudflare's own answer — ✗ in `check`, a refusal in `deploy` / `secret` / `rotate` — because
+  wrangler's login lists every account and `FRONT_DOOR_OTHER_ACCOUNT_ID` only feeds the masker;
+  (9) SIGINT / SIGTERM / SIGHUP kill the child's process group and end on one NO-GO line.
+  Config: `local/front-door.env` of the main checkout (`CLOUDFLARE_ACCOUNT_ID`,
+  `FRONT_DOOR_OTHER_ACCOUNT_ID`, `WRANGLER_VERSION`, `FRONT_DOOR_APP_ZONE`).
+  Rehearsal (the real pinned wrangler against a stand-in API and a scratch database):
+  `node scripts/front-door/stubRun.js`. Tests: `tests/frontDoorScript.test.js`, and the
+  real-engine twin `tests/frontDoorScript.mysql.test.js` on its OWN variable
+  `YC_TEST_MYSQL_URL_FRONTDOOR` (database `yc_frontdoor_test`).
   Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
   anything that reads the host, keys a limiter or records headers, and DELETES the secret header
   (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook
@@ -171,9 +210,11 @@ body. Governing migrations in `ref/migrations/`.*
   own credential; a new direct machine caller adds its path there in the same slice; (5) a new
   reader of the request host or of the client IP (`x-yc-client-ip`, `cf-connecting-ip`) goes
   through this module, never the headers, and a new limiter keys on `getClientIp`, never
-  `req.ip`. Before `enforce` may be used: the loopback exemption is UNMEASURED on Cloud Run
-  (which socket address the container sees for an outside request is not known) — measure it,
-  and replace it with a per-process token if an outside request can arrive on a loopback socket
+  `req.ip`. Before `enforce` may be used: the loopback exemption is measured on ONE path only — an
+  outside request through the `app.4lsg.com` domain mapping reaches the container on a link-local
+  socket (`::ffff:169.254.169.126`), not loopback (`GET /api/readonly/front-door`, 2026-12-08).
+  The run.app URL and the path through the Worker are still to be measured (`prove`); replace
+  the exemption with a per-process token if either can arrive on a loopback socket
   (`ref/plans.md`). The `hosts.role` column comment is corrected by
   `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`).
 - **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on

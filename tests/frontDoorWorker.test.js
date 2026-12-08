@@ -21,10 +21,35 @@
 // The secrets and the origin below are fixtures, plainly not real ones.
 // Every wait is bounded (the http server closes in afterAll; fetches carry a
 // timeout signal; nothing polls).
+//
+// NO TEST HERE REACHES A REAL HOST. Real host NAMES appear only as inert
+// strings (a visitor's URL handed to the handler, a Host value, a seed); every
+// target a fetch could go to is the local server. The contract app's redirect
+// once pointed at a real site: with the handler changed to FOLLOW redirects
+// (the mutation that test exists for) node's fetch went there, carrying the
+// test's headers — production logged the requests (2026-12-08). It points at
+// the local server now, and as the net under that, a name that is not an
+// address is never resolved: dns.lookup is replaced for the whole file,
+// records the name, and an afterEach fails the test that asked.
 'use strict';
 
+const dns = require('dns');
+const net = require('net');
 const http = require('http');
 const express = require('express');
+
+const resolved = [];
+beforeAll(() => {
+  const realLookup = dns.lookup;
+  jest.spyOn(dns, 'lookup').mockImplementation((hostname, options, callback) => {
+    // an address literal is not a name (server.listen and net.connect both pass theirs through here)
+    if (net.isIP(String(hostname))) return realLookup(hostname, options, callback);
+    resolved.push(String(hostname));
+    (typeof options === 'function' ? options : callback)(Object.assign(new Error('this test file resolves no names'), { code: 'ENOTFOUND' }));
+  });
+});
+afterAll(() => { dns.lookup.mockRestore(); });
+afterEach(() => { const names = resolved.splice(0); expect(names).toEqual([]); });
 
 const worker = require('../cloudflare/front-door/src/handler');
 const frontDoor = require('../lib/frontDoor');
@@ -442,6 +467,7 @@ describe('the contract with lib/frontDoor (accept mode, a real express origin)',
   let server;
   let base;
   let SETTINGS = {};
+  let followed = 0;          // requests for the redirect's TARGET: the handler must never make one
   const settingsDb = {
     query: jest.fn(async (sql, params) => {
       if (/FROM app_settings WHERE `key` IN/.test(sql)) {
@@ -476,7 +502,9 @@ describe('the contract with lib/frontDoor (accept mode, a real express origin)',
     const app = express();
     app.set('trust proxy', 1);
     app.use(frontDoor.middleware());
-    app.all('/redirect', (req, res) => res.redirect(302, 'https://4lsg.com/elsewhere'));
+    // the target is this server: a handler that follows the redirect lands here, not on a real site
+    app.all('/redirect', (req, res) => res.redirect(302, `${base}/redirect-target`));
+    app.all('/redirect-target', (req, res) => { followed += 1; res.status(200).type('text/plain').send('the redirect was followed'); });
     app.all('/boom', (req, res) => res.status(500).type('text/plain').send('origin exploded'));
     app.all('*', (req, res) => {
       const parts = [];
@@ -594,7 +622,8 @@ describe('the contract with lib/frontDoor (accept mode, a real express origin)',
   test('the origin\'s 302 reaches the visitor unfollowed', async () => {
     const res = await worker.handle(visitor('https://www.4lsg.com/redirect'), ENV, toOrigin());
     expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toBe('https://4lsg.com/elsewhere');
+    expect(res.headers.get('location')).toBe(`${base}/redirect-target`);
+    expect(followed).toBe(0);
   });
 
   test('the origin\'s 500 reaches the visitor as it is', async () => {

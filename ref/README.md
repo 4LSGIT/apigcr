@@ -17,6 +17,9 @@ Reference material that lives next to the code. Three tiers:
 - `INFRA_GCP.md` — the Google Cloud setup that lives nowhere in git (service
   config, Cloud SQL, schedulers, queues), its rebuild runbook, the
   maintenance-mode procedure, and new-machine setup for local development.
+- `FRONT_DOOR_RUNBOOK.md` — putting a host behind the Cloudflare Worker,
+  step by step: the stages of `scripts/frontDoor.js` and the three steps done
+  by hand (the Cloud Run env var, the Worker route, the Cache Rule).
 - `AI_CONTEXT.md` — deep context for AI sessions. Read its CURRENCY header
   first: §0 carries the newest deltas and OVERRIDES the body sections where
   they conflict, so a section found by grep alone can be out of date.

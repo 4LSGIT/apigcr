@@ -1,0 +1,202 @@
+// scripts/front-door/stubCloudflareApi.js
+//
+/**
+ * A local stand-in for the part of Cloudflare's API that wrangler 4.168.0
+ * calls for `whoami`, `deploy`, `secret put`, `secret list` and
+ * `auth token`, plus the three GETs scripts/frontDoor.js makes itself. It
+ * RECORDS every request (method, URL, headers, body) so a rehearsal can
+ * assert what the real CLI sent (scripts/front-door/stubRun.js).
+ *
+ * WHERE EACH SHAPE COMES FROM. A stand-in modelled on memory mirrors its
+ * author's mistakes (CLAUDE.md, phone-delivery S2), so every answer below is
+ * one of:
+ *   [src]  what wrangler 4.168.0 itself reads from the answer
+ *          (wrangler-dist/cli.js; the function is named at the route)
+ *   [live] what the real API answered to a read-only call on 2026-12-08
+ *   [doc]  developers.cloudflare.com/api
+ * Fields wrangler does not read are left out rather than invented. What the
+ * REAL API would refuse that this accepts is unknown by construction: the
+ * rehearsal proves what wrangler SENDS and that the script handles what
+ * wrangler reports — not that Cloudflare accepts it.
+ *
+ * Envelope [live][doc]: { success, errors: [{ code, message }], messages, result }.
+ * A missing Worker [live]: HTTP 404, code 10007,
+ * "This Worker does not exist on your account."; the services endpoint
+ * [src isWorkerNotFoundError]: 10090.
+ */
+'use strict';
+
+const http = require('http');
+const crypto = require('crypto');
+
+function createStub({ accountId, otherAccountId, zoneName = 'example-platform.test', appCommit = 'stubstubstubstubstubstubstubstubstubstub' } = {}) {
+  const requests = [];                 // every request, in order
+  const unmodelled = [];               // requests no route below knows
+  const scripts = new Map();           // name → { secrets: Map, versions: [], subdomain, uploads: [], lastDeployedFrom }
+  const fail = { secretPut: 0, secretPutSkip: 0 };   // after secretPutSkip more PUT …/secrets, the next secretPut of them answer an error
+  const routes = [];                   // zone routes: { id, pattern, script }
+  const zoneId = 'c'.repeat(32);
+  const uuid = () => crypto.randomUUID();
+
+  const ok = (result, extra = {}) => ({ status: 200, body: { success: true, errors: [], messages: [], result, ...extra } });
+  const err = (status, code, message) => ({ status, body: { success: false, errors: [{ code, message }], messages: [], result: null } });
+  const missing = () => err(404, 10007, 'This Worker does not exist on your account.');
+
+  function handle(method, url, bodyBuf, headers) {
+    const u = new URL(url, 'http://stub');
+    const p = u.pathname;
+
+    // ── the stand-in for the app itself (the origin URL is proven before it is stored) ──
+    if (p === '/api/version') return { status: 200, body: { commit: appCommit }, raw: true };
+    if (p === '/api/readonly/front-door') return { status: 401, body: { error: 'no key' }, raw: true };
+    if (!p.startsWith('/client/v4')) return { status: 404, body: { error: 'not found' }, raw: true };
+    const api = p.slice('/client/v4'.length);
+
+    // ── whoami [src getUserInfo / fetchAllAccounts: /user/tokens/verify, /user, /accounts, /memberships] ──
+    if (method === 'GET' && api === '/user/tokens/verify') return ok({ id: 'f'.repeat(32), status: 'active' });
+    if (method === 'GET' && api === '/user') return ok({ id: 'e'.repeat(32), email: 'stub-user@example.test' });
+    if (method === 'GET' && api === '/accounts') {
+      return ok([{ id: accountId, name: 'Stub IT account' }, { id: otherAccountId, name: 'Stub other account' }], { result_info: { page: 1, per_page: 50, count: 2, total_count: 2, total_pages: 1 } });
+    }
+    if (method === 'GET' && api === '/memberships') {
+      return ok([{ id: 'm1', account: { id: accountId, name: 'Stub IT account' } }, { id: 'm2', account: { id: otherAccountId, name: 'Stub other account' } }], { result_info: { page: 1, per_page: 50, count: 2, total_count: 2, total_pages: 1 } });
+    }
+
+    // ── zones and routes: the script's own GETs [live 2026-12-08: result[].id / .name / .plan.name; routes result[].pattern / .script] ──
+    if (method === 'GET' && api === '/zones') {
+      const hit = u.searchParams.get('name') === zoneName && u.searchParams.get('account.id') === accountId;
+      return ok(hit ? [{ id: zoneId, name: zoneName, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
+    }
+    if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
+
+    const m = /^\/accounts\/([^/]+)\/workers\/(services|scripts|workers)\/([^/]+)(\/.*)?$/.exec(api);
+    if (!m) return null;
+    const [, acct, kind, name, tail = ''] = m;
+    if (acct !== accountId) return err(403, 10000, 'Authentication error');
+    const s = scripts.get(name);
+
+    // [src deploy: `const { default_environment: { script } } = serviceMetaData`, script.tag / .tags / .last_deployed_from]
+    if (kind === 'services' && method === 'GET' && !tail) {
+      if (!s) return err(404, 10090, 'workers.api.error.service_not_found');
+      return ok({ id: name, default_environment: { environment: 'production', script: { tag: s.tag, tags: [], last_deployed_from: s.lastDeployedFrom } } });
+    }
+    // [src getWorkerSubdomain: GET /workers/workers/:name → .subdomain; 404 + 10007 falls back to …/scripts/:name/subdomain]
+    if (kind === 'workers' && method === 'GET' && !tail) {
+      if (!s) return missing();
+      return ok({ id: s.tag, name, subdomain: { ...s.subdomain } });
+    }
+    if (kind !== 'scripts') return null;
+
+    // ── upload: the first deploy [src deploy: PUT …/scripts/:name?excludeScript=true&bindings_inherit=strict, multipart;
+    //    reads startup_time_ms, deployment_id, id, etag] ──
+    if (method === 'PUT' && !tail) {
+      const first = !s;
+      const sc = s || { secrets: new Map(), versions: [], uploads: [], subdomain: { enabled: true, previews_enabled: true }, tag: uuid().replace(/-/g, ''), lastDeployedFrom: 'wrangler' };
+      const versionId = uuid();
+      sc.uploads.push({ via: 'PUT script', body: bodyBuf, contentType: headers['content-type'] || '' });
+      sc.versions.unshift({ id: versionId, number: sc.versions.length + 1, secrets: [...sc.secrets.keys()] });
+      scripts.set(name, sc);
+      return ok({ id: name, etag: 'stub-etag', deployment_id: versionId.replace(/-/g, ''), startup_time_ms: 1, created: first });
+    }
+    if (!s) return missing();
+
+    // [src fetchLatestDeployments: `const { deployments } = …`; each .versions[{version_id, percentage}]]
+    if (method === 'GET' && tail === '/deployments') {
+      return ok({ deployments: s.versions.length ? [{ id: uuid(), source: 'wrangler', strategy: 'percentage', author_email: 'stub-user@example.test', created_on: new Date().toISOString(), versions: [{ version_id: s.versions[0].id, percentage: 100 }] }] : [] });
+    }
+    // [src createDeployment: POST …/deployments { strategy, versions:[{version_id, percentage}] }]
+    if (method === 'POST' && tail === '/deployments') return ok({ id: uuid() });
+    // [src deploy (Worker exists): POST …/versions multipart; reads .id, .startup_time_ms, .resources.script.etag]
+    if (method === 'POST' && tail === '/versions') {
+      const versionId = uuid();
+      s.uploads.push({ via: 'POST versions', body: bodyBuf, contentType: headers['content-type'] || '' });
+      s.versions.unshift({ id: versionId, number: s.versions.length + 1, secrets: [...s.secrets.keys()] });
+      return ok({ id: versionId, number: s.versions.length, startup_time_ms: 1, resources: { script: { etag: 'stub-etag' }, bindings: [] }, metadata: { source: 'wrangler' } });
+    }
+    // [src fetchDeployableVersions: `const { items: versions } = …`]
+    if (method === 'GET' && tail === '/versions') return ok({ items: s.versions.map((v) => ({ id: v.id, number: v.number, metadata: { source: 'wrangler', created_on: new Date().toISOString() } })) });
+    if (method === 'GET' && /^\/versions\/[^/]+$/.test(tail)) {
+      const v = s.versions.find((x) => x.id === tail.split('/')[2]);
+      return v ? ok({ id: v.id, number: v.number, metadata: { source: 'wrangler', created_on: new Date().toISOString() }, resources: { bindings: [], script: { etag: 'stub-etag' }, script_runtime: {} } }) : err(404, 10021, 'version not found');
+    }
+    // [src patchNonVersionedScriptSettings: PATCH …/script-settings; failure is caught and warned]
+    if (tail === '/script-settings' && (method === 'PATCH' || method === 'GET')) return ok({ logpush: false, tags: [], observability: { enabled: false } });
+    // [src: GET …/settings is read for bindings / tags before an upload]
+    if (method === 'GET' && tail === '/settings') return ok({ bindings: [...s.secrets.keys()].map((n) => ({ name: n, type: 'secret_text' })), compatibility_date: '2026-11-01', compatibility_flags: [], tags: [] });
+    // [src subdomainDeploy: POST …/subdomain { enabled, previews_enabled } with header Cloudflare-Workers-Script-Api-Date; reads .enabled / .previews_enabled]
+    if (tail === '/subdomain' && method === 'POST') {
+      let b = {};
+      try { b = JSON.parse(bodyBuf.toString('utf8')); } catch (_) { /* recorded as sent */ }
+      s.subdomain = { enabled: !!b.enabled, previews_enabled: !!b.previews_enabled };
+      return ok({ ...s.subdomain });
+    }
+    if (tail === '/subdomain' && method === 'GET') return ok({ ...s.subdomain });
+    // [src secret put: PUT …/secrets { name, text, type: 'secret_text' }; secret list: GET → [{ name, type }]]
+    if (tail === '/secrets' && method === 'PUT') {
+      if (fail.secretPutSkip > 0) fail.secretPutSkip -= 1;
+      else if (fail.secretPut > 0) { fail.secretPut -= 1; return err(500, 10013, 'An unknown error has occurred. (stand-in failure)'); }
+      let b;
+      try { b = JSON.parse(bodyBuf.toString('utf8')); } catch (_) { return err(400, 10021, 'bad body'); }
+      s.secrets.set(b.name, b.text);
+      return ok({ name: b.name, type: 'secret_text' });
+    }
+    if (tail === '/secrets' && method === 'GET') return ok([...s.secrets.keys()].map((n) => ({ name: n, type: 'secret_text' })));
+    // a route written by wrangler: nothing in this slice may do it — recorded, and refused
+    if (tail === '/routes') return err(400, 10020, 'stand-in: no route is ever written by this script');
+    return null;
+  }
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const rec = { method: req.method, url: req.url, headers: { ...req.headers }, body };
+      requests.push(rec);
+      let out = null;
+      try { out = handle(req.method, req.url, body, req.headers); } catch (e) { out = { status: 500, body: { success: false, errors: [{ code: 1, message: 'stub threw: ' + e.message }], messages: [], result: null } }; }
+      if (!out) {
+        unmodelled.push(`${req.method} ${req.url}`);
+        out = err(404, 7003, 'stand-in: this request is not modelled');
+      }
+      rec.status = out.status;
+      res.statusCode = out.status;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(out.body));
+    });
+  });
+
+  return {
+    requests, unmodelled, scripts, fail, routes, zoneId, zoneName,
+    listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+  };
+}
+
+/** The parts of a multipart/form-data body: [{ name, filename, type, data: Buffer }]. */
+function parseMultipart(body, contentType) {
+  const m = /boundary=("?)([^";]+)\1/.exec(contentType || '');
+  if (!m) return [];
+  const delim = Buffer.from('--' + m[2]);
+  const parts = [];
+  let at = body.indexOf(delim);
+  while (at >= 0) {
+    const next = body.indexOf(delim, at + delim.length);
+    if (next < 0) break;
+    const part = body.subarray(at + delim.length + 2, next - 2);     // skip CRLF after the boundary, drop CRLF before the next
+    const split = part.indexOf('\r\n\r\n');
+    if (split >= 0) {
+      const head = part.subarray(0, split).toString('utf8');
+      parts.push({
+        name: (/name="([^"]*)"/.exec(head) || [])[1] || null,
+        filename: (/filename="([^"]*)"/.exec(head) || [])[1] || null,
+        type: (/content-type:\s*([^\r\n]+)/i.exec(head) || [])[1] || null,
+        data: part.subarray(split + 4),
+      });
+    }
+    at = next;
+  }
+  return parts;
+}
+
+module.exports = { createStub, parseMultipart };

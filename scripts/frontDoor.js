@@ -1,0 +1,1216 @@
+#!/usr/bin/env node
+// scripts/frontDoor.js
+//
+/**
+ * Hosts-routes S4b2 — putting the front door in front of a host, in short
+ * stages that can each be run again (ref/FRONT_DOOR_RUNBOOK.md is the order
+ * and the steps that are Fred's own hands; ref/plans.md "Front door" the why).
+ *
+ *   node scripts/frontDoor.js check                       read-only: where things stand
+ *   node scripts/frontDoor.js deploy  --apply             wrangler deploy of cloudflare/front-door
+ *   node scripts/frontDoor.js secret  --apply             the shared secret, both sides (makes one only when none is stored)
+ *   node scripts/frontDoor.js rotate  --apply             a NEW shared secret, both sides
+ *   node scripts/frontDoor.js host    --apply --host H    the hosts row (role app) for H
+ *   node scripts/frontDoor.js prove   --host H            read-only: what the origin sees through H
+ *   node scripts/frontDoor.js prove   --direct            read-only: what the origin sees with no Worker
+ *   (status = check)
+ *
+ * EVERY STAGE: no prompt; a time limit on every external call; read-only
+ * without --apply (it says what --apply would do); asserts the state it
+ * expects before it changes anything; a finished stage run again is a GO and
+ * writes nothing new; ends on exactly ONE line, `GO — … Next: …` (exit 0) or
+ * `NO-GO — …` (exit 1). It never prints a secret, the Cloudflare token, an
+ * account id (last 4 characters at most), the origin URL or an email address:
+ * every line, the children's output included, goes through one masker.
+ *
+ * NOT HERE, on purpose (Fred's hands, from the runbook): the Cloud Run env
+ * var FRONT_DOOR_MODE, the Worker route, the zone Cache Rule, anything DNS.
+ *
+ * CONFIG: --config <path>, default <main checkout>/local/front-door.env where
+ * the main checkout is the directory holding this worktree's shared .git
+ * (`git rev-parse --git-common-dir`) — so a detached verify worktree finds the
+ * one gitignored file without a copy. The path used is printed; there is no
+ * second place it looks. Keys: CLOUDFLARE_ACCOUNT_ID (the only account the
+ * Worker may go to), FRONT_DOOR_OTHER_ACCOUNT_ID (must differ; masked in
+ * every line — it proves nothing by itself), WRANGLER_VERSION (exact),
+ * FRONT_DOOR_APP_ZONE (the platform domain app hosts live under). The
+ * database comes from .env next to scripts/, as every migration script here.
+ *
+ * THE WRONG-ACCOUNT GUARD is the zone: FRONT_DOOR_APP_ZONE must be a zone OF
+ * the configured account (one GET; Cloudflare names the zone's account).
+ * With the two ids swapped in the config file wrangler's login still lists
+ * the account, and only this refuses. `check` marks it ✗; `deploy`, `secret`
+ * and `rotate` ask before they change anything.
+ *
+ * THE SECRET (`secret`, `rotate`) — the order ref/plans.md gives: the app's
+ * row first, one settings TTL, then the Worker. The wait does NOT mean every
+ * instance knows the new value: lib/firmConfig answers from its cache and
+ * re-reads only on a request that comes at least 60 s after that instance's
+ * own last settings read — and answers that request from the old cache. A
+ * first secret with no route loses nothing by that. After a ROTATION, on a
+ * firm this small, the Worker's first request to an instance being judged
+ * against the old cache (and so taken for a stranger's) is the expected case;
+ * the origin re-reading its settings on a mismatch is what makes a rotation
+ * seamless (ref/plans.md, before enforce; front-door/lib.js, SETTINGS_WAIT_S).
+ * wrangler cannot read a secret back, so nothing here ever asks "does the
+ * Worker have it?". Instead:
+ *   - `secret` never makes a second secret: with one stored it only sends the
+ *     stored one to the Worker again (the same value put twice is harmless).
+ *     It is the repair for every half-finished state.
+ *   - `rotate` ALWAYS sends the STORED secret to the Worker first — finishing
+ *     whatever an earlier run left — and stores a new one (old into
+ *     front_door_secret_prev) only when the locked row still holds exactly
+ *     the value it has just sent. So what the Worker sends is the current or
+ *     the previous slot at every moment, whichever step fails. Between that
+ *     put and the rotation it waits 30 s (lib.js WORKER_SPREAD_WAIT_S): a
+ *     Cloudflare location still running the Worker's older version may be
+ *     sending the value the rotation pushes out of both slots.
+ *   - a `rotate` run again within ten minutes of the last new secret makes no
+ *     other one: it finishes that one. Young or old is decided once, inside
+ *     the write's transaction, from the row it has locked.
+ * The value lives in the row and in the Worker and nowhere else; it reaches
+ * wrangler on stdin.
+ *
+ * WHAT WRANGLER IS GIVEN: an environment built from a short allowlist (a
+ * shell CLOUDFLARE_API_TOKEN or WRANGLER_* never reaches it), its config by
+ * --config (a wrangler.json anywhere above the directory would otherwise
+ * outrank wrangler.toml), and a directory whose listing is checked before
+ * every call (front-door/lib.js assertWorkerDir). Every --apply stage runs
+ * only from a clean checkout of a commit on origin/main.
+ *
+ * Ctrl-C / SIGTERM / SIGHUP (a closed terminal, a dropped session): the
+ * running child's process group is killed, the temp log directory removed,
+ * and ONE NO-GO line says what may be half-done.
+ *
+ * Tests: tests/frontDoorScript.test.js, tests/frontDoorScript.mysql.test.js;
+ * the real wrangler against a local stand-in for Cloudflare's API:
+ * node scripts/front-door/stubRun.js
+ */
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+const L = require('./front-door/lib');
+
+const { go, noGo, Stop } = L;
+const ROOT = path.join(__dirname, '..');
+const WORKER_DIR = path.join(ROOT, 'cloudflare', 'front-door');
+const WORKER = 'yc-front-door';
+const SERVICE = { name: 'svpcac', region: 'us-east1', project: 'lsg-api-425223' };
+const DIAG = '/api/readonly/front-door';
+const CMD = 'node scripts/frontDoor.js';
+const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'prove'];
+const UPLOAD_BYTES = 20 * 1024 * 1024;
+const LOG_LIMIT = 1000;
+// Not application/octet-stream: a pathless express.raw for that type, mounted by
+// another route file, may buffer the body (12 MB cap) before the route sees it.
+const PROOF_TYPE = 'application/vnd.yisracase.proof';
+const T = { wrangler: 120000, deploy: 180000, gcloud: 60000, git: 30000, http: 20000, upload: 120000 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Arguments
+// ─────────────────────────────────────────────────────────────────────────────
+
+function parseArgs(argv) {
+  const a = { stage: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false };
+  const rest = [...argv];
+  while (rest.length) {
+    const x = rest.shift();
+    const val = (name) => {
+      const v = rest.shift();
+      if (v == null || v.startsWith('--')) throw new Stop(`${name} needs a value`);
+      return v;
+    };
+    if (x === '--apply') a.apply = true;
+    else if (x === '--direct') a.direct = true;
+    else if (x === '--allow-other-zone') a.allowOtherZone = true;
+    else if (x === '--allow-unlanded') a.allowUnlanded = true;
+    else if (x === '--host') a.host = val('--host');
+    else if (x === '--config') a.config = val('--config');
+    else if (x === '--app-url') a.appUrl = val('--app-url');
+    else if (x.startsWith('--')) throw new Stop(`unknown argument ${x.slice(0, 40)}`);
+    else if (a.stage == null) a.stage = x;
+    else throw new Stop(`one stage at a time — got a second word "${x.slice(0, 40)}"`);
+  }
+  if (!a.stage) throw new Stop(`name a stage: ${STAGES.join(' | ')}`);
+  if (!STAGES.includes(a.stage)) throw new Stop(`unknown stage "${a.stage.slice(0, 40)}" — the stages are ${STAGES.join(' | ')}`);
+  if (a.stage === 'status') a.stage = 'check';
+  if (a.apply && (a.stage === 'check' || a.stage === 'prove')) throw new Stop(`${a.stage} is read-only and takes no --apply`);
+  if (a.direct && a.stage !== 'prove') throw new Stop('--direct belongs to prove');
+  if (a.host != null && !L.isHostname(a.host)) throw new Stop('--host is not a lower-case DNS host name (no scheme, port, path or capitals)');
+  if (a.stage === 'host' && !a.host) throw new Stop('host needs --host <hostname>');
+  if (a.stage === 'prove' && !a.host && !a.direct) throw new Stop('prove needs --host <hostname> or --direct');
+  if (a.stage === 'prove' && a.host && a.direct) throw new Stop('prove takes --host or --direct, not both');
+  return a;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HTTP with a time limit, the path sent as written, no redirect followed
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * `body`: a Buffer (sent with content-length) or { stream: Readable } (sent
+ * chunked). `rawPath` replaces the URL's path + query verbatim — node's
+ * http.request does not normalise it, which fetch would.
+ * → { status, headers, body: Buffer }; rejects on a network error or timeout.
+ */
+function request(url, { method = 'GET', headers = {}, body, family, timeoutMs = T.http, rawPath } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const mod = u.protocol === 'http:' ? http : https;
+    const h = { 'user-agent': 'yc-front-door-script', ...headers };
+    if (Buffer.isBuffer(body)) h['content-length'] = String(body.length);
+    const req = mod.request({
+      protocol: u.protocol, hostname: u.hostname, port: u.port || undefined, method,
+      path: rawPath != null ? rawPath : u.pathname + u.search, headers: h, family: family || undefined,
+    });
+    const timer = setTimeout(() => req.destroy(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+    req.on('error', (e) => { clearTimeout(timer); reject(e); });
+    req.on('response', (res) => {
+      const chunks = [];
+      let size = 0;
+      res.on('data', (d) => { size += d.length; if (size <= 4 * 1024 * 1024) chunks.push(d); });
+      res.on('error', (e) => { clearTimeout(timer); reject(e); });
+      res.on('end', () => { clearTimeout(timer); resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }); });
+    });
+    if (body && body.stream) body.stream.pipe(req);
+    else req.end(Buffer.isBuffer(body) ? body : undefined);
+  });
+}
+
+const json = (r) => { try { return JSON.parse(r.body.toString('utf8')); } catch (_) { return null; } };
+const isLoopbackUrl = (u) => u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The context every stage runs in
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Everything a stage touches outside this process comes through `deps`, so a
+ * test replaces exactly that: { env, write, runChild, request, sleep, connect }.
+ */
+function makeContext(args, deps = {}) {
+  const env = deps.env || process.env;
+  const masker = L.makeMasker();
+  const rawWrite = deps.write || ((s) => process.stdout.write(s + '\n'));
+  // after an interrupt has printed its verdict, nothing more is printed
+  const write = (s) => { if (!live.interrupted) rawWrite(s); };
+  const out = (s = '') => String(s).split('\n').forEach((l) => write(masker.mask(L.stripAnsi(l))));
+  const run = deps.runChild || L.runChild;
+  const req = deps.request || request;
+  const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const stub = env.FRONT_DOOR_STUB === '1';
+  const workerDir = deps.workerDir || WORKER_DIR;
+
+  // A stand-in for Cloudflare's API and a scratch database belong together
+  // and to a rehearsal only; neither may leak into a real run, nor a real
+  // database into a rehearsal.
+  const base = env.CLOUDFLARE_API_BASE_URL || '';
+  if (stub) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(base)) throw new Stop('FRONT_DOOR_STUB=1 needs CLOUDFLARE_API_BASE_URL on http://127.0.0.1:<port>/');
+    if (!env.FRONT_DOOR_TEST_DB_URL) throw new Stop('FRONT_DOOR_STUB=1 needs FRONT_DOOR_TEST_DB_URL — a rehearsal never opens the real database');
+    L.assertTestUrl(env.FRONT_DOOR_TEST_DB_URL);
+  } else {
+    if (base) throw new Stop('CLOUDFLARE_API_BASE_URL is set in the environment — wrangler would talk to something that is not Cloudflare; unset it');
+    if (env.FRONT_DOOR_TEST_DB_URL) throw new Stop('FRONT_DOOR_TEST_DB_URL is set without FRONT_DOOR_STUB=1 — unset it');
+    if (args.allowUnlanded) throw new Stop('--allow-unlanded is for the rehearsal against the stand-in API only');
+  }
+
+  const ctx = {
+    args, env, out, masker, run, req, sleep, stub, cfg: null, configPath: null, conn: null,
+    uploadBytes: deps.uploadBytes || UPLOAD_BYTES, tmpDirs: new Set(), inFlight: null, workerDir,
+  };
+
+  ctx.git = async (gitArgs) => {
+    const r = await run('git', ['-C', ROOT, ...gitArgs], { env, timeoutMs: T.git });
+    return { ok: r.code === 0 && !r.timedOut, text: r.stdout.trim(), r };
+  };
+
+  ctx.loadConfig = async () => {
+    if (ctx.cfg) return ctx.cfg;
+    let file = args.config;
+    if (!file) {
+      const g = await ctx.git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+      if (!g.ok || !g.text) throw new Stop('cannot find the main checkout (git rev-parse --git-common-dir failed) — pass --config <path to front-door.env>');
+      file = path.join(path.dirname(g.text), 'local', 'front-door.env');
+    }
+    ctx.configPath = path.resolve(file);
+    let cfg;
+    try { cfg = L.loadConfig(ctx.configPath); } catch (e) { throw new Stop(e.message); }
+    masker.add(cfg.account, { label: 'account', tail: 4 });
+    masker.add(cfg.other, { label: 'other account', tail: 4 });
+    ctx.cfg = cfg;
+    return cfg;
+  };
+
+  /** The pinned wrangler, in the Worker's directory, never interactive. */
+  ctx.wrangler = async (wArgs, { input, timeoutMs = T.wrangler, show = false } = {}) => {
+    const cfg = await ctx.loadConfig();
+    // at the moment it has to hold: the directory wrangler is about to read
+    L.assertWorkerDir(workerDir);
+    const logDir = fs.mkdtempSync(path.join(env.TMPDIR || os.tmpdir(), 'yc-front-door-wlog-'));
+    ctx.tmpDirs.add(logDir);
+    const childEnv = L.wranglerEnv(env, { account: cfg.account, logDir, rehearsal: stub });
+    const filter = show ? masker.lines((l) => { const t = L.stripAnsi(l).trimEnd(); if (t.trim()) write(masker.mask('    │ ' + t)); }) : null;
+    ctx.inFlight = wArgs.join(' ');
+    let r;
+    try {
+      // --config: without it wrangler looks for wrangler.json, then .jsonc, then
+      // .toml, each in this directory AND every directory above it
+      r = await run('npx', ['--yes', `wrangler@${cfg.version}`, '--config', path.join(workerDir, 'wrangler.toml'), ...wArgs], {
+        env: childEnv, cwd: workerDir, input: input == null ? '' : input, timeoutMs,
+        onChunk: filter ? (_s, d) => filter.push(d) : undefined,
+      });
+    } finally {
+      ctx.inFlight = null;
+      fs.rmSync(logDir, { recursive: true, force: true });
+      ctx.tmpDirs.delete(logDir);
+    }
+    if (filter) filter.end();
+    r.text = L.stripAnsi(r.stdout + '\n' + r.stderr);
+    r.ok = r.code === 0 && !r.timedOut;
+    r.notFound = /\[code: 10007\]|\[code: 10090\]|Worker "[^"]+" not found|does not exist on your account/.test(r.text);
+    return r;
+  };
+
+  /** Why a child failed, safe to print: its last lines, masked. */
+  ctx.why = (r) => {
+    if (r.timedOut) return `no answer within ${Math.round(r.ms / 1000)} s (killed)`;
+    if (r.error) return `could not start: ${r.error}`;
+    const tail = L.stripAnsi(r.stdout + '\n' + r.stderr).split('\n').map((l) => l.trim()).filter((l) => l && !/Logs were written|If you think this is a bug|^[─━]+$/.test(l)).slice(-3).join(' / ');
+    return masker.mask(`exit ${r.code}${tail ? `: ${tail.slice(0, 400)}` : ''}`);
+  };
+
+  ctx.gcloud = async (gArgs, { timeoutMs = T.gcloud } = {}) => {
+    const r = await run('gcloud', gArgs, { env: { ...env, CLOUDSDK_CORE_DISABLE_PROMPTS: '1' }, timeoutMs });
+    r.ok = r.code === 0 && !r.timedOut;
+    return r;
+  };
+
+  /** The Cloud Run service as gcloud describes it (read-only), or { error }. */
+  ctx.service = async () => {
+    if (ctx._service) return ctx._service;
+    if (stub) {
+      const url = env.FRONT_DOOR_STUB_ORIGIN_URL || '';
+      masker.add(url, { label: 'origin' });
+      ctx._service = { stub: true, url, urls: [url], env: {} };
+      return ctx._service;
+    }
+    const r = await ctx.gcloud(['run', 'services', 'describe', SERVICE.name, '--region', SERVICE.region, '--project', SERVICE.project, '--format=json']);
+    if (!r.ok) { ctx._service = { error: ctx.why(r) }; return ctx._service; }
+    let j;
+    try { j = JSON.parse(r.stdout); } catch (_) { ctx._service = { error: 'gcloud did not answer JSON' }; return ctx._service; }
+    const url = (j.status && j.status.url) || '';
+    let urls = [];
+    try { urls = JSON.parse(((j.metadata || {}).annotations || {})['run.googleapis.com/urls'] || '[]'); } catch (_) { /* older services have none */ }
+    for (const u of [url, ...urls]) {
+      masker.add(u, { label: 'origin' });
+      try { masker.add(new URL(u).host, { label: 'origin' }); } catch (_) { /* not a URL */ }
+    }
+    const c = (((j.spec || {}).template || {}).spec || {}).containers || [];
+    const envList = (c[0] && c[0].env) || [];
+    ctx._service = { url, urls, env: Object.fromEntries(envList.map((e) => [e.name, e.value == null ? '(from a secret)' : e.value])) };
+    return ctx._service;
+  };
+
+  /** Cloudflare's API, GET only, with wrangler's own token. → { status, body } | { error } */
+  ctx.cfGet = async (apiPath) => {
+    if (!ctx._token) {
+      const r = await ctx.wrangler(['auth', 'token', '--json']);
+      let tok = null;
+      try { tok = JSON.parse(r.stdout.slice(r.stdout.indexOf('{'))).token; } catch (_) { /* below */ }
+      if (!r.ok || typeof tok !== 'string' || !tok) return { error: 'wrangler gave no token to read with' };
+      masker.add(tok, { label: 'token' });
+      ctx._token = tok;
+    }
+    const baseUrl = stub ? base : 'https://api.cloudflare.com/client/v4';
+    try {
+      const r = await req(baseUrl.replace(/\/$/, '') + apiPath, { headers: { authorization: 'Bearer ' + ctx._token } });
+      return { status: r.status, body: json(r) };
+    } catch (e) {
+      return { error: e.message };
+    }
+  };
+
+  ctx.db = async () => {
+    if (ctx.conn) return ctx.conn;
+    if (deps.connect) { ctx.conn = await deps.connect(); return ctx.conn; }
+    const mysql = require('mysql2');
+    if (stub) {
+      ctx.conn = mysql.createConnection({ uri: env.FRONT_DOOR_TEST_DB_URL, timezone: 'Z', connectTimeout: 15000 }).promise();
+      ctx.dbLabel = `the scratch database ${L.TEST_DB}`;
+    } else {
+      require('dotenv').config({ path: path.join(ROOT, '.env') });
+      const { ensureSqlProxy } = require('./ensure-sql-proxy');
+      const proxy = await ensureSqlProxy();
+      if (proxy.status === 'failed') throw new Stop(`the Cloud SQL proxy is not working: ${proxy.reason}`);
+      for (const k of ['host', 'user', 'password', 'database']) {
+        if (!process.env[k]) throw new Stop(`missing env var "${k}" (is .env present next to scripts/?)`);
+      }
+      masker.add(process.env.password, { label: 'db password' });
+      ctx.conn = mysql.createConnection({
+        host: process.env.host, user: process.env.user, password: process.env.password,
+        database: process.env.database, timezone: 'Z', connectTimeout: 15000,
+      }).promise();
+      ctx.dbLabel = 'the database of .env (production)';
+    }
+    await ctx.conn.query('SET SESSION max_execution_time = 15000');   // SELECTs only
+    await L.sessionSetup(ctx.conn);
+    return ctx.conn;
+  };
+
+  ctx.close = async () => {
+    if (ctx.conn && !deps.connect) await ctx.conn.end().catch(() => {});
+    ctx.conn = null;
+  };
+
+  /**
+   * The app's own URL: the app_url row of the database the script is
+   * connected to — the only place it comes from. `--app-url` may repeat it
+   * and is refused when it says anything else: `prove` sends a session key
+   * there. In a rehearsal it is FRONT_DOOR_STUB_APP_URL, and must be loopback.
+   */
+  ctx.appUrl = async () => {
+    if (ctx._appUrl) return ctx._appUrl;
+    const originOf = (u) => { try { return new URL(u); } catch (_) { return null; } };
+    let parsed;
+    if (stub) {
+      parsed = originOf(env.FRONT_DOOR_STUB_APP_URL || '');
+      if (!parsed || !isLoopbackUrl(parsed)) throw new Stop('a rehearsal talks to this machine only: FRONT_DOOR_STUB_APP_URL must be http on 127.0.0.1 or localhost');
+    } else {
+      const conn = await ctx.db();
+      const [rows] = await conn.query("SELECT `value` AS v FROM app_settings WHERE `key` = 'app_url'");
+      parsed = originOf(rows[0] && rows[0].v ? String(rows[0].v).trim() : '');
+      if (!parsed) throw new Stop('the app URL is not known: the app_url row is empty or not a URL');
+      if (parsed.protocol !== 'https:') throw new Stop('the app URL (the app_url row) must be https');
+    }
+    if (args.appUrl) {
+      const given = originOf(args.appUrl);
+      if (!given || given.origin !== parsed.origin) throw new Stop('--app-url is not the app this database names in its app_url row — nothing was sent there. Leave --app-url out');
+    }
+    ctx._appUrl = parsed.origin;
+    return ctx._appUrl;
+  };
+
+  return ctx;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Facts several stages read
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** wrangler runs, is the pinned version, and its login lists the one account. Throws Stop. */
+async function assertWrangler(ctx) {
+  const cfg = await ctx.loadConfig();
+  const v = await ctx.wrangler(['--version']);
+  const got = (/(\d+\.\d+\.\d+)/.exec(v.stdout) || [])[1];
+  if (!v.ok || got !== cfg.version) throw new Stop(`wrangler@${cfg.version} did not run as that version (${v.ok ? `it says ${got || 'nothing'}` : ctx.why(v)})`);
+  const w = await ctx.wrangler(['whoami', '--json']);
+  let who = null;
+  try { who = JSON.parse(w.stdout.slice(w.stdout.indexOf('{'))); } catch (_) { /* below */ }
+  if (!w.ok || !who || who.loggedIn !== true) throw new Stop(`wrangler is not logged in (${w.ok ? 'whoami says so' : ctx.why(w)}) — run \`npx wrangler@${cfg.version} login\` in a terminal`);
+  const ids = (who.accounts || []).map((a) => String(a.id).toLowerCase());
+  if (!ids.includes(cfg.account)) throw new Stop(`wrangler's login does not list the configured account (${ctx.masker.mask(cfg.account)}) — it lists ${ids.length} other(s)`);
+  const toml = fs.readFileSync(path.join(ctx.workerDir, 'wrangler.toml'), 'utf8');
+  if (/^\s*account_id\s*=/m.test(toml)) throw new Stop('cloudflare/front-door/wrangler.toml names an account_id — the account comes from the config file only');
+  if (/^\s*(routes?|\[\[routes\]\])\s*=?/m.test(toml)) throw new Stop('cloudflare/front-door/wrangler.toml names a route — routes are added per host by hand; wrangler would REPLACE every route of the Worker with the file\'s');
+  if (!/^\s*workers_dev\s*=\s*false\s*$/m.test(toml) || !/^\s*preview_urls\s*=\s*false\s*$/m.test(toml)) throw new Stop('cloudflare/front-door/wrangler.toml must say workers_dev = false and preview_urls = false');
+  return { version: got, accounts: ids.length, authType: who.authType || 'unknown' };
+}
+
+/**
+ * What runs is what landed: a clean checkout of a commit on origin/main.
+ * Every --apply stage calls this before it changes anything (the script and
+ * the Worker's directory are part of that tree). → the short HEAD. Throws Stop.
+ */
+async function assertLandedTree(ctx, what) {
+  const head = await ctx.git(['rev-parse', '--short', 'HEAD']);
+  if (!head.ok) throw new Stop('git rev-parse failed — is this a checkout?');
+  if (ctx.stub && ctx.args.allowUnlanded) {
+    ctx.out(`  ! ${head.text}: not checked against git (--allow-unlanded, rehearsal only)`);
+    return head.text;
+  }
+  // wrangler leaves a build directory behind (.wrangler/); it is not part of the tree
+  const dirty = await ctx.git(['status', '--porcelain', '--', '.', ':(exclude)cloudflare/front-door/.wrangler']);
+  if (!dirty.ok) throw new Stop('git status failed');
+  if (dirty.text) throw new Stop(`this checkout (${head.text}) has uncommitted changes — ${what} only from a clean checkout of a landed commit; nothing was changed`);
+  const f = await ctx.git(['fetch', '--quiet', 'origin', 'main']);
+  if (!f.ok) throw new Stop('git fetch origin main failed — cannot tell whether this commit is on main; nothing was changed');
+  // the remote-tracking ref by its full name: a local branch or tag named origin/main cannot stand in for it
+  const anc = await ctx.git(['merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/origin/main']);
+  if (!anc.ok) throw new Stop(`this checkout (${head.text}) is not on origin/main — ${what} only what has landed; nothing was changed`);
+  ctx.out(`  ✓ a clean checkout of ${head.text}, which is on origin/main`);
+  return head.text;
+}
+
+/**
+ * The wrong-account guard: FRONT_DOOR_APP_ZONE is a zone OF the configured
+ * account. One read-only GET, asked for by name and account, and the answer's
+ * own `account.id` compared too. wrangler's login listing the account proves
+ * nothing (it lists every account of the login): with the two ids swapped in
+ * the config file this is the only thing that differs.
+ * → { ok: true } | { ok: false, why }   (why is safe to print)
+ */
+async function accountZone(ctx) {
+  const cfg = await ctx.loadConfig();
+  if (!cfg.zone) return { ok: false, why: `FRONT_DOOR_APP_ZONE is not in ${ctx.configPath} — without it nothing shows that the configured account is the right one; add the line FRONT_DOOR_APP_ZONE=<the platform domain app hosts live under>` };
+  const z = await ctx.cfGet(`/zones?name=${encodeURIComponent(cfg.zone)}&account.id=${cfg.account}`);
+  if (z.error || !z.body || z.body.success !== true || !Array.isArray(z.body.result)) {
+    return { ok: false, why: `Cloudflare did not say whether the zone ${cfg.zone} is in the configured account (${z.error || 'HTTP ' + z.status})` };
+  }
+  const hit = z.body.result.filter((r) => r && r.name === cfg.zone);
+  if (!hit.length) return { ok: false, why: `the zone ${cfg.zone} is NOT a zone of the configured account (${cfg.account}) — CLOUDFLARE_ACCOUNT_ID in ${ctx.configPath} names the wrong account` };
+  if (String((hit[0].account || {}).id || '').toLowerCase() !== cfg.account) {
+    return { ok: false, why: `Cloudflare lists the zone ${cfg.zone} under another account than the configured one (${cfg.account})` };
+  }
+  return { ok: true };
+}
+
+/** The guard as a precondition of a stage that changes something. Throws Stop. */
+async function assertAccountZone(ctx) {
+  const az = await accountZone(ctx);
+  if (!az.ok) throw new Stop(`${az.why} — nothing was changed`);
+  ctx.out(`  ✓ the zone ${ctx.cfg.zone} is a zone of the configured account`);
+}
+
+/** → { deployed: false } | { deployed: true, secrets: [names], versions: n } ; throws Stop when it cannot tell. */
+async function workerState(ctx) {
+  const s = await ctx.wrangler(['secret', 'list', '--format', 'json']);
+  if (!s.ok) {
+    if (s.notFound) return { deployed: false, secrets: [] };
+    throw new Stop(`could not ask Cloudflare whether the Worker exists (${ctx.why(s)})`);
+  }
+  let names;
+  try { names = JSON.parse(s.stdout.slice(s.stdout.indexOf('['))).map((x) => x.name); } catch (_) {
+    throw new Stop('wrangler secret list did not answer JSON');
+  }
+  return { deployed: true, secrets: names };
+}
+
+/** Routes of the zone that name `host`, and the Worker's workers.dev switch — by API GET. */
+async function cloudflareTriggers(ctx, host) {
+  const cfg = await ctx.loadConfig();
+  const res = { zone: null, routes: null, subdomain: null, notes: [] };
+  const sub = await ctx.cfGet(`/accounts/${cfg.account}/workers/scripts/${WORKER}/subdomain`);
+  if (sub.error || !sub.body) res.notes.push(`workers.dev state unread (${sub.error || 'HTTP ' + sub.status})`);
+  else if (sub.body.success) res.subdomain = { enabled: !!sub.body.result.enabled, previews: !!sub.body.result.previews_enabled };
+  const zoneName = cfg.zone && host && L.isUnderZone(host, cfg.zone) ? cfg.zone : (host ? host.split('.').slice(-2).join('.') : cfg.zone);
+  if (!zoneName) { res.notes.push('no zone to look in (FRONT_DOOR_APP_ZONE unset)'); return res; }
+  const z = await ctx.cfGet(`/zones?name=${encodeURIComponent(zoneName)}&account.id=${cfg.account}`);
+  if (z.error || !z.body || !z.body.success || !Array.isArray(z.body.result)) { res.notes.push(`zone ${zoneName} unread (${z.error || 'HTTP ' + z.status})`); return res; }
+  if (!z.body.result.length) { res.notes.push(`zone ${zoneName} is not in the configured account`); return res; }
+  res.zone = { name: zoneName, id: z.body.result[0].id, plan: (z.body.result[0].plan || {}).name || null };
+  const r = await ctx.cfGet(`/zones/${res.zone.id}/workers/routes`);
+  if (r.error || !r.body || !r.body.success || !Array.isArray(r.body.result)) { res.notes.push(`routes of ${zoneName} unread (${r.error || 'HTTP ' + r.status})`); return res; }
+  res.routes = r.body.result.map((x) => ({ pattern: x.pattern, script: x.script || null }));
+  return res;
+}
+
+/** The routes whose pattern covers `host` — an exact host or a leading wildcard (lib routeCoversHost). */
+const routesFor = (routes, host) => (routes || []).filter((r) => L.routeCoversHost(r.pattern, host));
+
+/**
+ * What `check` says comes next, from the facts it gathered. Pure.
+ * st: { accountProven, host, worker: { deployed }, secretSet, workerReady, mode, hosts, routed, log: { unread, incomplete } }
+ */
+function nextStep(st) {
+  const hostArg = st.host || '<hostname>';
+  if (st.accountProven !== true) return noGo('the platform zone was not shown to be a zone of the configured account — no stage runs until it is (the "account guard" line).');
+  if (!st.worker || !st.worker.deployed) return go('ready for the deploy stage (the Worker does not exist yet).', `${CMD} deploy --apply`);
+  if (!st.secretSet || !st.workerReady) return go('ready for the secret stage.', `${CMD} secret --apply`);
+  if (st.mode == null) return go('the Worker and the secret are in place; the mode could not be read (gcloud).', 'log gcloud in and run check again');
+  if (st.mode === 'off') {
+    // `accept` is decided on what mode off logged; an unread log is not "nothing logged"
+    if (st.log && st.log.unread) return noGo(`the Worker and the secret are in place and the app runs mode off, but the off-mode log was not read (${st.log.unread}). Runbook step 4 (accept) waits on that log: put it right and run ${CMD} check again.`);
+    if (st.log && st.log.incomplete) return noGo(`the Worker and the secret are in place and the app runs mode off, but the off-mode log is incomplete (${st.log.incomplete}). Runbook step 4 (accept) waits on a complete log: find what sends those headers (the pairs that were logged are above), then run ${CMD} check again.`);
+    return go('the Worker and the secret are in place; the app still runs mode off.', `Fred: runbook step 4 (FRONT_DOOR_MODE=accept on the service), then ${CMD} check`);
+  }
+  if (!(st.hosts || []).some((h) => h.role === 'app' && h.status === 'active' && h.hostname === hostArg)) return go(`mode ${st.mode}; no app host row for the host yet.`, `${CMD} host --apply --host ${hostArg}`);
+  if (!st.routed) return go(`mode ${st.mode}, ${hostArg} is an app host; the Worker has no route for it.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${hostArg}/*), then ${CMD} check --host ${hostArg}`);
+  return go(`mode ${st.mode}, ${hostArg} is routed to the Worker.`, `${CMD} prove --host ${hostArg}`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// check
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function stageCheck(ctx) {
+  const { out, args } = ctx;
+  const rows = [];
+  const row = (what, value, mark = ' ') => { rows.push([mark, what, value]); };
+  const st = {};
+  let cfg;
+
+  // 1. config + wrangler — without these nothing else can be trusted
+  cfg = await ctx.loadConfig();
+  row('config file', `${ctx.configPath} (account ${ctx.masker.mask(cfg.account)}, wrangler ${cfg.version}, app zone ${cfg.zone || 'NOT SET'})`, cfg.zone ? '✓' : '!');
+  const w = await assertWrangler(ctx);
+  row('wrangler', `${w.version}, logged in (${w.authType}), lists the configured account among ${w.accounts}`, '✓');
+  const az = await accountZone(ctx);
+  st.accountProven = az.ok;
+  row('account guard', az.ok ? `the zone ${cfg.zone} is a zone of the configured account` : az.why, az.ok ? '✓' : '✗');
+
+  // 2. the live app
+  let appUrl = null;
+  try { appUrl = await ctx.appUrl(); } catch (e) { row('app URL', e.message, '✗'); }
+  if (appUrl) {
+    try {
+      const v = json(await ctx.req(appUrl + '/api/version'));
+      st.commit = v && v.commit ? String(v.commit) : null;
+      row('live app', `${new URL(appUrl).host} runs commit ${st.commit ? st.commit.slice(0, 7) : 'unknown'}`, st.commit ? '✓' : '!');
+      if (st.commit && !ctx.stub) {
+        const anc = await ctx.git(['merge-base', '--is-ancestor', 'e38b21e', st.commit]);
+        st.hasOrigin = anc.ok;
+        row('origin half (lib/frontDoor + x-yc-client-ip, S4b1)', anc.ok ? 'in the live commit' : 'NOT provable from this checkout (commit unknown here — git fetch) or not live', anc.ok ? '✓' : '!');
+      }
+      const d = await ctx.req(appUrl + DIAG);
+      st.diag = d.status === 401;
+      row('diagnostic route ' + DIAG, st.diag ? 'live (answers 401 without a key)' : d.status === 404 ? 'NOT live (404) — prove cannot run yet' : `answers ${d.status} without a key (401 = live, 404 = not deployed) — prove may not run`, st.diag ? '✓' : '!');
+    } catch (e) {
+      row('live app', `no answer (${e.message})`, '✗');
+    }
+  }
+
+  // 3. Cloud Run: the mode by env, read-only
+  const svc = await ctx.service();
+  if (svc.error) {
+    row('Cloud Run service', `unread — gcloud: ${svc.error}. Continuing without it`, '!');
+  } else if (!svc.stub) {
+    const m = svc.env.FRONT_DOOR_MODE;
+    st.envMode = m == null ? null : String(m).trim().toLowerCase();
+    row('FRONT_DOOR_MODE (env, wins)', m == null ? 'unset' : `"${m}"`, ' ');
+    if (svc.env.FRONT_DOOR_SECRET != null) row('FRONT_DOOR_SECRET (env)', 'SET on the service — it is the secret while the row is empty; the row replaces it', '!');
+    row('service URL', `gcloud gives ${svc.urls.length || 1} URL(s) for the service (not shown)`, '✓');
+  }
+
+  // 4. the database
+  const conn = await ctx.db();
+  await L.assertSettingsShape(conn);
+  const [srows] = await conn.query(
+    "SELECT `key` AS k, (`value` IS NOT NULL AND TRIM(`value`) <> '') AS is_set, is_secret AS s, TIMESTAMPDIFF(SECOND, updated_at, NOW()) AS age " +
+    "FROM app_settings WHERE `key` IN ('front_door_secret', 'front_door_secret_prev')");
+  const slot = (k) => srows.find((r) => r.k === k);
+  const cur = slot(L.KEY_CUR);
+  const prev = slot(L.KEY_PREV);
+  st.secretSet = !!(cur && Number(cur.is_set) === 1);
+  row('front_door_secret (row)', st.secretSet ? `set, ${cur.age} s old${Number(cur.s) === 1 ? '' : ' — is_secret is 0!'}` : (cur ? 'row present, EMPTY' : 'no row'), st.secretSet ? '✓' : ' ');
+  row('front_door_secret_prev (row)', prev && Number(prev.is_set) === 1 ? 'set' : 'empty');
+  const [mrows] = await conn.query("SELECT `value` AS v FROM app_settings WHERE `key` = 'front_door_mode'");
+  st.rowMode = mrows[0] && mrows[0].v ? String(mrows[0].v).trim().toLowerCase() : null;
+  row('front_door_mode (row)', st.rowMode ? `"${st.rowMode}"` : 'unset');
+  const known = (m) => (['off', 'accept', 'enforce'].includes(m) ? m : null);
+  st.mode = svc.error ? null : (known(st.envMode) || known(st.rowMode) || 'off');
+  row('the mode in effect', st.mode ? st.mode : `unknown (the env var is unread); the row alone would give ${known(st.rowMode) || 'off'}`, st.mode && st.mode !== 'off' ? '✓' : ' ');
+  await L.assertHostsShape(conn);
+  const hosts = await L.readHosts(conn);
+  st.hosts = hosts;
+  row('hosts rows', hosts.length ? hosts.map((h) => `${h.hostname} [${h.role}${h.is_primary ? ', primary' : ''}${h.status === 'active' ? '' : ', ' + h.status}]`).join('; ') : 'none');
+
+  // 5. the Worker
+  const ws = await workerState(ctx);
+  st.worker = ws;
+  if (!ws.deployed) row(`Worker ${WORKER}`, 'not deployed');
+  else {
+    const need = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'];
+    const miss = need.filter((n) => !ws.secrets.includes(n));
+    row(`Worker ${WORKER}`, `deployed; secrets: ${ws.secrets.join(', ') || 'none'}${miss.length ? ` — MISSING ${miss.join(', ')} (it answers 503 and calls nothing)` : ''}`, miss.length ? '!' : '✓');
+    st.workerReady = miss.length === 0;
+  }
+  const host = args.host || (hosts.find((h) => h.role === 'app' && h.status === 'active') || {}).hostname || null;
+  const trig = await cloudflareTriggers(ctx, host);
+  st.trig = trig;
+  if (trig.subdomain) row('workers.dev address', trig.subdomain.enabled || trig.subdomain.previews ? 'ENABLED — the Worker has an address nobody routed' : 'off (and preview URLs off)', trig.subdomain.enabled || trig.subdomain.previews ? '✗' : '✓');
+  if (trig.zone) row(`zone ${trig.zone.name}`, `in the configured account, plan ${trig.zone.plan || 'unknown'}`, '✓');
+  if (trig.routes) {
+    const mine = host ? routesFor(trig.routes, host) : [];
+    st.routed = mine.some((r) => r.script === WORKER);
+    row('Worker routes of the zone', trig.routes.length ? trig.routes.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ') : 'none');
+    // "the most specific route pattern wins": with our exact <host>/* in place, a
+    // wildcard-hostname /* route loses to it — a thing to read, not a fault.
+    // Every other covering route to another Worker (or to none) is not known to lose.
+    const ours = mine.some((r) => r.script === WORKER && L.routeParts(r.pattern).host === host && L.routeParts(r.pattern).path === '/*');
+    const foreign = mine.filter((r) => r.script !== WORKER);
+    const loses = ours ? foreign.filter((r) => L.exactRouteOutranks(r.pattern)) : [];
+    const wins = foreign.filter((r) => !loses.includes(r));
+    const show = (list) => list.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ');
+    if (wins.length) row(`route covering ${host}`, `${show(wins)} — not ${WORKER}${ours ? `, and not known to lose to ${host}/*` : `, and there is no ${host}/* → ${WORKER} route to outrank it`}; look at it in the dashboard`, '✗');
+    if (loses.length) row(`less specific route covering ${host}`, `${show(loses)} — not ${WORKER}; ${host}/* → ${WORKER} is the more specific pattern and wins for this host`, '!');
+  }
+  for (const n of trig.notes) row('Cloudflare (read)', n, '!');
+
+  // 6. what the host answers now
+  if (host) {
+    try {
+      const r = await ctx.req(`https://${host}/api/version`);
+      const viaCf = !!r.headers['cf-ray'];
+      st.hostStatus = r.status;
+      row(`https://${host}/api/version`, `${r.status}${viaCf ? ', through Cloudflare' : ', NOT through Cloudflare (no cf-ray)'}${r.status === 522 ? ' — proxied, nothing behind it (no route yet)' : ''}${r.status === 503 ? ' — the Worker is routed but not configured' : ''}`);
+    } catch (e) {
+      row(`https://${host}`, `no answer (${e.message})`, '!');
+    }
+  } else row('host', 'no app host row yet and no --host given: nothing to probe');
+
+  // 7. the evidence for `accept`: what mode off has logged
+  st.log = { unread: null, incomplete: null };
+  if (!ctx.stub && !svc.error) {
+    const g = await ctx.gcloud(['logging', 'read',
+      `resource.type="cloud_run_revision" AND resource.labels.service_name="${SERVICE.name}" AND (textPayload:"[frontDoor] client-sent host header" OR textPayload:"client-sent host header pairs not shown")`,
+      '--project', SERVICE.project, '--freshness=7d', `--limit=${LOG_LIMIT}`, '--format=json']);
+    let entries = null;
+    if (g.ok) { try { entries = JSON.parse(g.stdout || '[]'); } catch (_) { /* below */ } }
+    if (!g.ok) st.log.unread = `gcloud: ${ctx.why(g)}`;
+    else if (!Array.isArray(entries)) st.log.unread = 'gcloud did not answer JSON';
+    else if (entries.length >= LOG_LIMIT) st.log.unread = `the answer stopped at its limit of ${LOG_LIMIT} lines — there are more than were read`;
+    if (st.log.unread) row('off-mode log (7 d)', `UNREAD — ${st.log.unread}`, '!');
+    else {
+      const pairs = new Map();
+      let pairLines = 0;
+      let overflow = 0;
+      let notShown = 0;
+      for (const e of entries) {
+        const text = String(e.textPayload || '');
+        // the app logs at most so many pairs an hour and then only counts them
+        const more = /\[frontDoor\] (\d+) more client-sent host header pairs not shown/.exec(text);
+        if (more) { overflow += 1; notShown += Number(more[1]); continue; }
+        const m = /Host=(\S+)\s+(x-original-host|x-forwarded-host)=(\S+)/i.exec(text);
+        if (!m) continue;
+        pairLines += 1;
+        const k = `Host=${m[1]} ${m[2].toLowerCase()}=${m[3]}`;
+        pairs.set(k, (pairs.get(k) || 0) + 1);
+      }
+      st.logPairs = pairs.size;
+      if (overflow) st.log.incomplete = `${overflow} line(s) say ${notShown} more pair(s) were sent than the app logged`;
+      row('off-mode log (7 d): client-sent host headers', pairLines
+        ? `${pairLines} line(s) (one per pair per instance-hour), ${pairs.size} distinct: ${[...pairs].map(([k, n]) => `${k} ×${n}`).join('; ')}`
+        : (overflow ? 'no pair line' : 'no line — nothing sends x-original-host / X-Forwarded-Host without the secret'), pairLines || overflow ? '!' : '✓');
+      if (overflow) row('off-mode log (7 d): INCOMPLETE', `${st.log.incomplete} — the pairs above are not all of them`, '!');
+    }
+  }
+
+  out('');
+  const wide = Math.max(...rows.map((r) => r[1].length));
+  for (const [mark, what, value] of rows) out(`  ${mark} ${what.padEnd(wide)}  ${value}`);
+  out('');
+  out('  ✓ as it should be   ! read this   ✗ wrong   (blank) a fact');
+  out('');
+  if (rows.some((r) => r[0] === '✗')) return noGo('a line above is marked ✗ — put that right before any stage.');
+
+  st.host = host;
+  return nextStep(st);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// deploy
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function stageDeploy(ctx) {
+  const { out, args } = ctx;
+  await assertWrangler(ctx);
+  out('  ✓ wrangler is the pinned version and its login lists the configured account');
+  await assertAccountZone(ctx);
+
+  // the tree that is uploaded is a clean checkout of something on main —
+  // checked for the dry run too: it bundles the same tree
+  const head = { text: await assertLandedTree(ctx, 'deploy') };
+
+  const before = await workerState(ctx);
+  out(`  ${before.deployed ? `✓ the Worker exists (secrets: ${before.secrets.join(', ') || 'none'}) — this uploads the code again; secrets and routes are kept` : '· the Worker does not exist yet — this creates it'}`);
+
+  if (!args.apply) {
+    const d = await ctx.wrangler(['deploy', '--dry-run'], { timeoutMs: T.deploy, show: true });
+    if (!d.ok) return noGo(`the dry run of wrangler deploy failed (${ctx.why(d)}) — nothing was uploaded.`);
+    return go(`CHECK passed, nothing uploaded: wrangler bundles ${head.text} without error.`, `${CMD} deploy --apply`);
+  }
+
+  out('  → wrangler deploy');
+  const d = await ctx.wrangler(['deploy'], { timeoutMs: T.deploy, show: true });
+  if (!d.ok) {
+    return noGo(`wrangler deploy failed (${ctx.why(d)}). ${before.deployed ? 'The Worker keeps the version it had.' : 'Whether the Worker was created is unknown:'} run ${CMD} check, then this stage again.`);
+  }
+  if (/workers\.dev/i.test(d.text.replace(/workers_dev/g, '')) && !/No deploy targets|no triggers|No targets/i.test(d.text)) {
+    out('  ! wrangler\'s output names workers.dev — checking the switch');
+  }
+  const after = await workerState(ctx);
+  if (!after.deployed) return noGo('wrangler deploy ended without error but Cloudflare does not list the Worker — run check.');
+  const trig = await cloudflareTriggers(ctx, null);
+  if (!trig.subdomain) return noGo(`the Worker is deployed, but its workers.dev switch could not be read (${trig.notes.join('; ') || 'no answer'}) — run ${CMD} check; it must say "off".`);
+  if (trig.subdomain.enabled || trig.subdomain.previews) return noGo('the Worker is deployed and has a workers.dev or preview address — wrangler.toml says it must not; look at Settings → Domains & Routes in the dashboard.');
+  out('  ✓ the Worker is listed; workers.dev and preview URLs are off');
+  const miss = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'].filter((n) => !after.secrets.includes(n));
+  if (miss.length) {
+    return go(`${WORKER} is deployed from ${head.text} with no address and no route. Without ${miss.join(' and ')} it answers 503 and calls nothing.`, `${CMD} secret --apply`);
+  }
+  return go(`${WORKER} is deployed from ${head.text}; its secrets and routes are as they were.`, `${CMD} check`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// secret / rotate
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The origin's URL from gcloud, proven to be the app. Never printed. */
+async function originUrl(ctx) {
+  const svc = await ctx.service();
+  if (svc.error) throw new Stop(`the origin URL comes from gcloud, and gcloud did not answer (${svc.error}) — log in (gcloud auth login) and run the stage again; nothing was written`);
+  let u;
+  try { u = new URL(svc.url); } catch (_) { throw new Stop('gcloud gave no service URL'); }
+  const bare = u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password;
+  if ((u.protocol !== 'https:' && !ctx.stub) || !bare) throw new Stop('the service URL gcloud gave is not a bare https origin');
+  try {
+    const r = await ctx.req(u.origin + '/api/version');
+    const v = json(r);
+    if (r.status !== 200 || !v || !v.commit) throw new Error(`it answers ${r.status} to /api/version`);
+  } catch (e) {
+    throw new Stop(`the service URL gcloud gave does not answer as the app (${e.message}) — nothing was written`);
+  }
+  ctx.masker.add(u.origin, { label: 'origin' });
+  ctx.masker.add(u.host, { label: 'origin' });
+  return u.origin;
+}
+
+async function putSecret(ctx, name, value) {
+  ctx.out(`  → wrangler secret put ${name}   (the value on stdin)`);
+  const r = await ctx.wrangler(['secret', 'put', name], { input: value, show: true });
+  if (!r.ok || !/Success! Uploaded secret/.test(r.text)) return { ok: false, why: ctx.why(r) };
+  return { ok: true };
+}
+
+async function stageSecret(ctx, { rotate }) {
+  const { out, args } = ctx;
+  const me = rotate ? 'rotate' : 'secret';
+  const waitMs = (s) => (ctx.stub && ctx.env.FRONT_DOOR_STUB_WAIT_MS != null ? Math.min(s * 1000, Number(ctx.env.FRONT_DOOR_STUB_WAIT_MS)) : s * 1000);
+  await assertWrangler(ctx);
+  await assertAccountZone(ctx);
+
+  // The Worker must exist BEFORE anything is written: `wrangler secret put`
+  // on a missing Worker creates an empty draft Worker without asking.
+  const ws = await workerState(ctx);
+  if (!ws.deployed) throw new Stop(`the Worker ${WORKER} is not deployed — run ${CMD} deploy --apply first; nothing was written`);
+  out(`  ✓ the Worker exists (secrets: ${ws.secrets.join(', ') || 'none'})`);
+  const needOrigin = !ws.secrets.includes('ORIGIN_URL');
+  const origin = needOrigin ? await originUrl(ctx) : null;
+  out(needOrigin ? '  ✓ ORIGIN_URL is not on the Worker yet; gcloud gave the service URL and it answers as the app' : '  ✓ ORIGIN_URL is on the Worker already (left alone)');
+
+  const conn = await ctx.db();
+  await L.assertSettingsShape(conn);
+  const st = await L.readSecrets(conn);
+  out(`  · ${ctx.dbLabel || 'the database'}: front_door_secret ${st.cur ? `set (${st.curAge} s old)` : 'empty'}, front_door_secret_prev ${st.prev ? 'set' : 'empty'}`);
+  if (!st.cur && st.prev) throw new Stop('front_door_secret_prev holds a value while front_door_secret is empty — a state this script never leaves; look at both rows in the SU db console; nothing was written');
+  if (rotate && !st.cur) throw new Stop(`there is no secret to rotate — run ${CMD} secret --apply; nothing was written`);
+  if (!st.cur) {
+    // While the row is empty the service's FRONT_DOOR_SECRET env var IS the
+    // secret (lib/firmConfig falls back to it), and a Worker may be sending
+    // it. A new row would replace it at once: that Worker's value would be in
+    // neither slot. Refused rather than adopted — moving a secret from an env
+    // var into a row is a decision, not a repair.
+    const svc = await ctx.service();
+    if (svc.error) throw new Stop(`a first secret needs gcloud: the service may carry a FRONT_DOOR_SECRET env var, which is the secret while the row is empty, and gcloud did not answer (${svc.error}) — nothing was written`);
+    if (svc.env && svc.env.FRONT_DOOR_SECRET != null) throw new Stop('the Cloud Run service carries a FRONT_DOOR_SECRET env var — it is the secret while the row is empty, and a new row would replace it under any Worker that sends it. Remove the env var from the service (or put its value in the row by hand) and run the stage again; nothing was written');
+    out('  ✓ the service carries no FRONT_DOOR_SECRET env var for a new row to replace');
+  }
+  // for the read-only plan only: --apply decides this again, under the lock
+  const young = rotate && st.curAge != null && st.curAge < L.ROTATE_MIN_AGE_S;
+
+  if (!args.apply) {
+    const plan = [];
+    if (needOrigin) plan.push('put ORIGIN_URL on the Worker');
+    if (!st.cur) plan.push('store a new secret in front_door_secret', `wait ${L.SETTINGS_WAIT_S} s`, 'put it on the Worker');
+    else if (!rotate) plan.push('put the STORED secret on the Worker again (no new secret)');
+    else if (young) plan.push(`finish the secret stored ${st.curAge} s ago: put it on the Worker (no new secret — under ${L.ROTATE_MIN_AGE_S} s old; decided again at the moment of the write)`);
+    else plan.push('put the stored secret on the Worker (finishing any earlier run)', `wait ${L.WORKER_SPREAD_WAIT_S} s`, 'move it to front_door_secret_prev and store a new one', `wait ${L.SETTINGS_WAIT_S} s`, 'put the new one on the Worker');
+    return go(`CHECK passed, nothing written. --apply will: ${plan.join('; ')}.`, `${CMD} ${me} --apply`);
+  }
+
+  await assertLandedTree(ctx, me);
+  if (!(await L.takeLock(conn))) throw new Stop(`another run of this stage holds the lock (it may be in its ${L.SETTINGS_WAIT_S} s wait) — let it finish, then run ${CMD} check; nothing was written by this run`);
+  out('  ✓ this run holds the lock');
+  const finishHint = `The row is ahead of the Worker or equal to it, never behind: the Worker's value is the current or the previous slot. Finish with: ${CMD} secret --apply`;
+
+  const holdsLock = async () => {
+    const [[lk]] = await conn.query('SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS mine', [L.LOCK_NAME]);
+    return Number(lk.mine) === 1;
+  };
+
+  /** Wait one settings TTL from the moment the secret was stored, re-read it, send it. → the value sent */
+  const push = async (what) => {
+    const ready = await L.secretReadiness(conn);
+    if (!ready.secret) throw new Stop('front_door_secret is empty where a value was expected — nothing was sent');
+    ctx.masker.add(ready.secret, { label: 'secret' });
+    if (ready.wait > 0) {
+      out(`  … waiting ${ready.wait} s: the secret was stored ${ready.age} s ago, and an instance reads its settings again only on a request at least 60 s after its last read. Sent sooner, the Worker's requests would be strangers to every instance; after the wait, to each one once at most.`);
+      await ctx.sleep(waitMs(ready.wait));
+    }
+    // the moment it has to hold: the row still says what is about to be sent
+    const again = await L.readSecrets(conn);
+    if (again.cur !== ready.secret) throw new Stop(`front_door_secret changed during the wait — nothing was sent. ${finishHint}`);
+    if (!(await holdsLock())) throw new Stop(`this run lost its lock during the wait — nothing was sent. ${finishHint}`);
+    const p = await putSecret(ctx, 'FRONT_DOOR_SECRET', ready.secret);
+    if (!p.ok) throw new Stop(`the ${what} is stored in the row but wrangler did not take it (${p.why}). ${finishHint}`);
+    out(`  ✓ the Worker has the ${what}`);
+    return ready.secret;
+  };
+
+  if (needOrigin) {
+    const p = await putSecret(ctx, 'ORIGIN_URL', origin);
+    if (!p.ok) return noGo(`wrangler did not take ORIGIN_URL (${p.why}); the database was not touched. Run the stage again.`);
+    out('  ✓ the Worker has ORIGIN_URL');
+  }
+
+  let summary;
+  if (rotate) {
+    // ALWAYS: finish whatever an earlier run left. Only a run that has just
+    // put the locked current value on the Worker may rotate — writeSecret
+    // refuses anything else, and decides young-or-old from its own locked read.
+    const sent = await push('stored secret');
+    // The put made a new Worker version, and Cloudflare's locations take it up
+    // one after another: one still on the older version may be sending the
+    // value a rotation pushes out of both slots. Never skipped — wrangler
+    // cannot say whether the put changed anything.
+    out(`  … waiting ${L.WORKER_SPREAD_WAIT_S} s before the rotation: the Worker version carrying the stored secret has to reach every Cloudflare location first`);
+    await ctx.sleep(waitMs(L.WORKER_SPREAD_WAIT_S));
+    // the moment it has to hold: still the lock, still the row that was sent
+    if (!(await holdsLock())) throw new Stop(`this run lost its lock during the wait — nothing was rotated. ${finishHint}`);
+    if ((await L.readSecrets(conn)).cur !== sent) throw new Stop(`front_door_secret changed during the wait — nothing was rotated. ${finishHint}`);
+    const w = await L.writeSecret(conn, { mode: 'rotate', proven: sent });
+    ctx.masker.add(w.secret, { label: 'secret' });
+    out(`  ✓ row: ${w.reason}`);
+    if (w.wrote === 'rotated') {
+      await push('new secret');
+      summary = 'a new secret is in the row and on the Worker; the one before it is in front_door_secret_prev and still accepted.';
+    } else summary = 'the stored secret is on the Worker; no new one was made (it is too young — see above).';
+  } else {
+    const w = await L.writeSecret(conn, { mode: 'ensure' });
+    ctx.masker.add(w.secret, { label: 'secret' });
+    out(`  ✓ row: ${w.reason}`);
+    await push(w.wrote === 'first' ? 'new secret' : 'stored secret');
+    summary = w.wrote === 'first' ? 'a new secret is in the row and on the Worker.' : 'the stored secret is on the Worker (no new one was made).';
+  }
+
+  const after = await workerState(ctx);
+  const miss = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'].filter((n) => !after.secrets.includes(n));
+  if (miss.length) return noGo(`wrangler reported success but the Worker does not list ${miss.join(', ')} — run ${CMD} secret --apply again.`);
+  return go(`${summary} The Worker lists FRONT_DOOR_SECRET and ORIGIN_URL.`, `${CMD} check`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// host
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function stageHost(ctx) {
+  const { out, args } = ctx;
+  const cfg = await ctx.loadConfig();
+  const host = args.host;
+  if (!cfg.zone) throw new Stop(`FRONT_DOOR_APP_ZONE is not in ${ctx.configPath} — add the line FRONT_DOOR_APP_ZONE=<the platform domain app hosts live under>; nothing was written`);
+  if (!L.isUnderZone(host, cfg.zone)) {
+    if (!args.allowOtherZone) throw new Stop(`${host} is not under the platform domain ${cfg.zone} — a firm's own domain takes --allow-other-zone; nothing was written`);
+    out(`  ! ${host} is outside ${cfg.zone} (--allow-other-zone)`);
+  }
+  const conn = await ctx.db();
+  await L.assertHostsShape(conn);
+  const rows = await L.readHosts(conn);
+  out(`  · ${ctx.dbLabel || 'the database'}: hosts holds ${rows.length ? rows.map((h) => `${h.hostname} [${h.role}]`).join(', ') : 'no row'}`);
+  const have = rows.find((r) => r.hostname === host);
+  if (!args.apply) {
+    if (have && have.role === 'app' && have.status === 'active' && have.brand_id == null) return go(`CHECK passed: ${host} is an active app host already (id ${have.id}); nothing left to write.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*)`);
+    if (have) return noGo(`${host} is already a row (id ${have.id}, role '${have.role}', status '${have.status}'${have.brand_id != null ? `, brand ${have.brand_id}` : ''}) that this stage will not change.`);
+    return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'app', active, the firm's, not primary.`, `${CMD} host --apply --host ${host}`);
+  }
+  await assertLandedTree(ctx, 'host');
+  const r = await L.ensureAppHost(conn, host);
+  if (!r.wrote) return go(`${host} is an active app host already (id ${r.row.id}); nothing was written.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
+  out(`  ✓ inserted ${host} as an app host (id ${r.row.id})`);
+  return go(`${host} is an app host (id ${r.row.id}). Every instance reads the host list again within 60 s — wait a minute before routing.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// prove
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Cloudflare's published address ranges (plain text, one CIDR per line). */
+async function cloudflareRanges(ctx) {
+  if (ctx.stub) return null;
+  try {
+    const [a, b] = await Promise.all([ctx.req('https://www.cloudflare.com/ips-v4'), ctx.req('https://www.cloudflare.com/ips-v6')]);
+    const list = (a.body.toString() + '\n' + b.body.toString()).split(/\s+/).filter((c) => /^[0-9a-f:.]+\/\d+$/i.test(c));
+    return list.length >= 10 ? list : null;
+  } catch (_) { return null; }
+}
+
+async function diag(ctx, base, key, opts = {}) {
+  const r = await ctx.req(base + DIAG, { ...opts, headers: { 'x-readonly-api-key': key, ...(opts.headers || {}) } });
+  const j = json(r);
+  return { status: r.status, j: j && j.ok === true && j.seen ? j : null, headers: r.headers };
+}
+
+const keyHint = (status) => (status === 401 ? 'YC_SESSION_KEY is not a live session key' : status === 403 ? 'the session key in YC_SESSION_KEY lacks the sql.ro scope the route needs' : 'is YC_SESSION_KEY a live session key holding sql.ro?');
+
+function sessionKey(ctx) {
+  const key = String(ctx.env.YC_SESSION_KEY || '').trim();
+  if (!key) throw new Stop('prove needs a session key holding the sql.ro scope in the environment variable YC_SESSION_KEY (never as an argument)');
+  ctx.masker.add(key, { label: 'session key' });
+  return key;
+}
+
+function socketLines(ctx, label, j) {
+  const s = j.socket || {};
+  const xff = Array.isArray(j.seen.x_forwarded_for) ? j.seen.x_forwarded_for : [];
+  ctx.out(`  · ${label}: socket ${L.describeIp(s.address)}, loopback=${s.loopback === true}; req_ip ${L.describeIp(j.req_ip)}; client_ip ${L.describeIp(j.client_ip)}; X-Forwarded-For ${xff.length} element(s) [${xff.map(L.describeIp).join(', ')}]`);
+}
+
+async function stageProveDirect(ctx) {
+  const { out } = ctx;
+  const key = sessionKey(ctx);
+  const app = await ctx.appUrl();
+  let d;
+  try { d = await diag(ctx, app, key); } catch (e) { return noGo(`${new URL(app).host} did not answer (${e.message}).`); }
+  if (d.status === 404) return noGo(`${DIAG} is not live on ${new URL(app).host} (404) — the diagnostic route has not been deployed.`);
+  if (!d.j) return noGo(`${DIAG} answered ${d.status} without the expected body — ${keyHint(d.status)}.`);
+  const j = d.j;
+  out(`  · ${new URL(app).host}, commit ${String(j.commit || '').slice(0, 7)}, mode ${j.mode}, from_front_door=${j.from_front_door}, host_kind=${j.host_kind}`);
+  socketLines(ctx, 'direct', j);
+  if (d.headers['cf-ray']) out('  ! this answer came through Cloudflare (cf-ray): the app host is proxied, so this is not the bare direct path');
+  const sock = L.classifyIp(j.socket && j.socket.address);
+  if (j.socket && j.socket.loopback === true) {
+    return noGo('MEASURED: an outside request arrives on a LOOPBACK socket. The loopback exemption of enforce would admit every request — enforce must not be turned on until it is replaced (ref/plans.md, before enforce).');
+  }
+  if (!sock.family) return noGo('the origin reported no socket address — the measurement cannot be judged.');
+  return go(`MEASURED: an outside request arrives on a ${sock.kind} IPv${sock.family} socket, not loopback — the loopback exemption does not admit it. req_ip is ${L.describeIp(j.req_ip)}.`, 'record this line in ref/plans.md (before enforce)');
+}
+
+/**
+ * Where `prove --host` may send the session key: a host this database names —
+ * an active hosts row, or the app's own host. A typo, or a look-alike name,
+ * gets no request at all. In a rehearsal: FRONT_DOOR_STUB_HOST_URL, loopback
+ * only. There is no flag that widens this; a test replaces the database
+ * (deps.connect), which the command line cannot.
+ */
+async function proveTarget(ctx, host) {
+  const app = await ctx.appUrl();
+  if (ctx.stub) {
+    let u = null;
+    try { u = new URL(ctx.env.FRONT_DOOR_STUB_HOST_URL || ''); } catch (_) { /* below */ }
+    if (!u || !isLoopbackUrl(u)) throw new Stop('a rehearsal talks to this machine only: FRONT_DOOR_STUB_HOST_URL must be http on 127.0.0.1 or localhost');
+    return { app, via: u.origin };
+  }
+  if (new URL(app).hostname !== host) {
+    const conn = await ctx.db();
+    await L.assertHostsShape(conn);
+    const rows = await L.readHosts(conn);
+    if (!rows.some((r) => r.hostname === host && r.status === 'active')) {
+      throw new Stop(`${host} is not an active row of the hosts table, nor the app's own host — a session key is sent only to a host this database names (a typo?). Nothing was sent`);
+    }
+  }
+  return { app, via: `https://${host}` };
+}
+
+async function stageProve(ctx) {
+  const { out, args } = ctx;
+  if (args.direct) return stageProveDirect(ctx);
+  const host = args.host;
+  const key = sessionKey(ctx);
+  const { app, via } = await proveTarget(ctx, host);
+  const UP = ctx.uploadBytes;
+  const fails = [];
+  const fail = (name, why) => { fails.push(name); out(`  ✗ ${name}: ${why}`); };
+  const pass = (text) => out(`  ✓ ${text}`);
+
+  // 1. the headline facts
+  let w;
+  try { w = await diag(ctx, via, key); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
+  if (!w.j) {
+    const hint = w.status === 522 ? 'no Worker route yet' : w.status === 503 ? 'the Worker is routed but lacks a secret' : w.status === 404 ? 'the diagnostic route is not live' : w.status === 401 || w.status === 403 ? keyHint(w.status) : 'unexpected';
+    return noGo(`${host}${DIAG} answered ${w.status} (${hint}).`);
+  }
+  const j = w.j;
+  out(`  · through ${host}: commit ${String(j.commit || '').slice(0, 7)}, mode ${j.mode}`);
+  if (j.mode === 'accept' || j.mode === 'enforce') pass(`the mode is ${j.mode}`); else fail('mode', `the origin runs mode "${j.mode}" — it believes nothing the Worker sends (runbook step 4)`);
+  if (j.from_front_door === true) pass('the origin recognises the Worker (the secrets match)'); else fail('from_front_door', 'the origin does not recognise the Worker — the two secrets differ, or the mode is off');
+  if (j.host === host) pass(`the origin's host is ${host}`); else fail('host', `the origin's host is "${String(j.host).slice(0, 80)}"`);
+  if (j.host_kind === 'app') pass('the host is an app host'); else fail('host_kind', `the origin calls the host "${j.host_kind}" (the hosts row is missing or not yet read — wait a minute)`);
+  if (j.seen.secret_header_present === false) pass('the secret header is gone before any route sees it'); else fail('secret_header_present', 'the secret header reached the route');
+  if (j.seen.cf_worker) pass(`cf-worker is "${j.seen.cf_worker}"`); else fail('cf_worker', 'the request carried no cf-worker header — it did not come from a Worker');
+  if (j.seen.x_original_host === host) pass('x-original-host is the host'); else fail('x_original_host', `x-original-host is "${String(j.seen.x_original_host).slice(0, 80)}"`);
+  if (j.seen.host_header && j.seen.host_header !== host) pass('the Host the origin received is its own, not the visitor\'s'); else fail('host_header', 'the origin received the visitor\'s Host');
+  socketLines(ctx, 'through the Worker', j);
+
+  // 2. the client address, per family, against the direct path
+  const ranges = await cloudflareRanges(ctx);
+  if (!ranges && !ctx.stub) out('  ! Cloudflare\'s address ranges could not be fetched — "not a Cloudflare address" is unchecked');
+  let families = 0;
+  for (const fam of [4, 6]) {
+    let dw; let dd;
+    try { dw = await diag(ctx, via, key, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
+    try { dd = await diag(ctx, app, key, { family: fam }); } catch (e) { dd = null; }
+    if (!dw.j) { fail(`client_ip IPv${fam}`, `through the Worker the route answered ${dw.status}`); continue; }
+    families += 1;
+    const ip = dw.j.client_ip;
+    const c = L.classifyIp(ip);
+    const isCf = ranges ? ranges.some((r) => L.inCidr(ip, r)) : false;
+    if (c.kind !== 'public') { fail(`client_ip IPv${fam}`, `the origin's client address is ${L.describeIp(ip)}`); continue; }
+    if (isCf) { fail(`client_ip IPv${fam}`, 'the origin\'s client address is one of Cloudflare\'s — the visitor\'s was not passed on'); continue; }
+    if (dw.j.seen.x_yc_client_ip !== ip) { fail(`client_ip IPv${fam}`, 'the client address is not the one in x-yc-client-ip'); continue; }
+    if (dd && dd.j && L.classifyIp(dd.j.client_ip).family === c.family) {
+      if (dd.j.client_ip === ip) pass(`IPv${fam}: the client address through the Worker is this machine's public address, the same one the direct path reports`);
+      else fail(`client_ip IPv${fam}`, 'the direct path and the Worker path report DIFFERENT addresses of the same family for this machine');
+    } else {
+      pass(`IPv${fam}: the client address through the Worker is public, not Cloudflare's, and equals x-yc-client-ip (${dd && dd.j ? `the direct path reported ${L.describeIp(dd.j.client_ip)} — another family, so equality is untestable` : 'the direct path gave nothing to compare over this family'})`);
+    }
+  }
+  if (!families) fail('client_ip', 'no address family reached the host');
+
+  // 3. uploads: 20 MB, once with a length and once streamed
+  const bytes = crypto.randomBytes(UP);
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  const { Readable } = require('stream');
+  const chunked = () => ({ stream: Readable.from((function* slices() { for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536); })()) });
+  for (const [name, body] of [['with content-length', bytes], ['streamed (chunked)', chunked()]]) {
+    try {
+      const u = await diag(ctx, via, key, { method: 'POST', body, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
+      const b = u.j && u.j.body;
+      if (!b) { fail(`upload ${name}`, `answered ${u.status} with no body report`); continue; }
+      if (b.note) { fail(`upload ${name}`, `the body did not stream to the route: the origin says "${String(b.note).slice(0, 60)}"`); continue; }
+      if (b.bytes === UP && b.sha256 === sha) pass(`upload ${name}: ${UP} bytes arrived whole (sha256 equal); the origin saw content-length=${u.j.seen.content_length == null ? 'none' : u.j.seen.content_length}, transfer-encoding=${u.j.seen.transfer_encoding || 'none'}`);
+      else fail(`upload ${name}`, `the origin received ${b.bytes} bytes, sha256 ${b.sha256 === sha ? 'equal' : 'DIFFERENT'}`);
+    } catch (e) { fail(`upload ${name}`, e.message); }
+  }
+
+  // 3b. a REFUSED upload (no key): the route answers 401 at once and closes the
+  //     socket about a second later. What the client receives is a report, not a proof.
+  for (const [name, base] of [['through the Worker', via], ['direct', app]]) {
+    try {
+      const r = await ctx.req(base + DIAG, { method: 'POST', body: bytes, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
+      out(`  · a refused ${UP}-byte POST (no key) ${name}: the client received ${r.status}`);
+    } catch (e) {
+      out(`  · a refused ${UP}-byte POST (no key) ${name}: the client received no status — ${e.code || e.message}`);
+    }
+  }
+
+  // 4. what path reaches the origin (a report, except the first row)
+  out('  · paths — sent → what the origin saw (through the Worker | direct):');
+  const forms = [`${DIAG}?x=%2F`, `/${DIAG}`, `/api/readonly/a/../front-door`, `${DIAG}/%2e%2e/front-door`, `/api/readonly/%66ront-door`, `${DIAG}?a=1&a=2&b=%20x`];
+  for (const [i, p] of forms.entries()) {
+    const cell = async (base) => {
+      try {
+        const r = await ctx.req(base, { rawPath: p, headers: { 'x-readonly-api-key': key } });
+        const b = json(r);
+        return b && b.seen ? `${r.status} ${b.seen.path}` : `${r.status} (not the route)`;
+      } catch (e) { return `error ${e.code || e.message}`; }
+    };
+    const a = await cell(via);
+    const b = await cell(app);
+    out(`      ${p}  →  ${a}  |  ${b}${a === b ? '' : '   ← differs'}`);
+    if (i === 0 && a !== `200 ${p}`) fail('path %2F', `the origin saw "${a}" for ${p}`);
+  }
+
+  // 5. a redirect passes unfollowed
+  try {
+    const rw = await ctx.req(via + '/p');
+    const rd = await ctx.req(app + '/p');
+    if (rw.status >= 300 && rw.status < 400 && rw.headers.location) {
+      if (rw.status === rd.status && rw.headers.location === rd.headers.location) pass(`GET /p: ${rw.status} with the same Location as the direct path — passed on unfollowed`);
+      else pass(`GET /p: ${rw.status} passed on unfollowed (direct: ${rd.status}; the Location differs or the direct path does not redirect — both are the origin's own answer for their host)`);
+    } else if (rd.status >= 300 && rd.status < 400) fail('redirect', `GET /p is ${rd.status} direct but ${rw.status} through the Worker — the Worker followed it or the origin answered otherwise`);
+    else out(`  · GET /p redirects on neither path (${rw.status} | ${rd.status}) — no public host exists to redirect to; untested`);
+  } catch (e) { fail('redirect', e.message); }
+
+  // 6. the cache: the same .js twice
+  try {
+    const seen = [];
+    let first = null;
+    for (let i = 0; i < 2; i++) {
+      const r = await ctx.req(via + '/scripts.js');
+      seen.push(String(r.headers['cf-cache-status'] || 'absent').toUpperCase());
+      if (i === 0) first = r;
+    }
+    const okSet = ['ABSENT', 'BYPASS', 'DYNAMIC'];
+    if (seen.every((s) => okSet.includes(s))) pass(`/scripts.js twice: cf-cache-status ${seen.join(', ')} — not served from Cloudflare's cache`);
+    else fail('cache', `/scripts.js twice: cf-cache-status ${seen.join(', ')} — Cloudflare's cache is in the path (the Cache Rule, runbook step 6)`);
+    const d = await ctx.req(app + '/scripts.js');
+    const h = (r) => crypto.createHash('sha256').update(r.body).digest('hex');
+    if (first.status === d.status && h(first) === h(d)) pass('/scripts.js through the Worker is byte-for-byte the direct answer');
+    else fail('cache', `/scripts.js differs from the direct answer (${first.status} | ${d.status})`);
+    out('  · NOT testable with one routed host: that a PUBLIC host\'s 404 / 302 for /scripts.js never reaches an app host asking for the same path. Run prove again when a public host is routed.');
+  } catch (e) { fail('cache', e.message); }
+
+  // 7. the direct path's socket, for the record
+  try {
+    const d = await diag(ctx, app, key);
+    if (d.j) socketLines(ctx, 'direct (no Worker)', d.j);
+  } catch (_) { /* reported by prove --direct */ }
+  out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
+
+  if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.`);
+  return go(`every proof passed through ${host}.`, 'Fred: sign in at the host by hand (runbook step 8)');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// main
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+/** The stage that is running, for interrupt(). */
+const live = { ctx: null, interrupted: false };
+
+/**
+ * SIGINT / SIGTERM / SIGHUP (a closed terminal or a dropped session sends
+ * the last; node's default for it is to die at once, children left running).
+ * The children run in their own process groups, so the terminal's Ctrl-C
+ * never reaches them: kill them here, remove wrangler's
+ * temp log directories, and end on ONE NO-GO line that does not pretend to
+ * know whether a call in flight completed. The database lock and any open
+ * transaction end with the connection, i.e. with this process.
+ * Synchronous throughout: nothing may run between the line and the exit.
+ */
+function interrupt(signal, { write = (s) => fs.writeSync(1, s + '\n'), exit = (c) => process.exit(c) } = {}) {
+  if (live.interrupted) return;
+  live.interrupted = true;
+  const ctx = live.ctx;
+  const doing = ctx && ctx.inFlight ? `wrangler ${ctx.inFlight}` : null;
+  const pids = L.killActive();
+  if (ctx) for (const d of ctx.tmpDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) { /* best effort */ } }
+  const line = noGo(`interrupted (${signal})${doing ? ` during \`${doing}\`` : ''}; ${pids.length} child process(es) killed; the database lock ends with this process. Whatever was in flight may or may not have completed — a \`wrangler secret put\` included: the row is never behind the Worker, and the repair is ${CMD} secret --apply (it sends the stored secret again and makes no new one). Run ${CMD} check first. A ✓ above is what was done.`).line;
+  write('');
+  write((ctx ? ctx.masker : L.makeMasker()).mask(line));
+  exit(1);
+}
+
+/** Run one stage. → { ok, line }; the line is already printed, last. Never throws. */
+async function main(argv, deps = {}) {
+  const write = deps.write || ((s) => process.stdout.write(s + '\n'));
+  let ctx = null;
+  let result;
+  try {
+    const args = parseArgs(argv);
+    ctx = makeContext(args, deps);
+    live.ctx = ctx;
+    live.interrupted = false;
+    ctx.out(`front door — ${args.stage}${args.apply ? ' --apply' : ' (read-only)'}${args.host ? ` — ${args.host}` : ''}${ctx.stub ? '   [REHEARSAL: stand-in Cloudflare API, scratch database]' : ''}`);
+    const cfg = await ctx.loadConfig();
+    ctx.out(`  · config: ${ctx.configPath}; account ${ctx.masker.mask(cfg.account)}`);
+    const fn = { check: stageCheck, deploy: stageDeploy, secret: (c) => stageSecret(c, { rotate: false }), rotate: (c) => stageSecret(c, { rotate: true }), host: stageHost, prove: stageProve }[args.stage];
+    result = await fn(ctx);
+  } catch (err) {
+    const safe = ctx ? ctx.masker.mask(err && err.message) : L.makeMasker().mask(err && err.message);
+    result = err instanceof Stop ? noGo(safe) : noGo(`stopped on an error: ${String(safe).slice(0, 400)}. A ✓ above is what was done; the stage can be run again.`);
+  } finally {
+    if (ctx) await ctx.close().catch(() => {});
+    if (live.ctx === ctx) live.ctx = null;
+  }
+  // one line, the last one, and nothing in it that the masker would have caught
+  const line = (ctx ? ctx.masker.mask(result.line) : L.makeMasker().mask(result.line)).replace(/\s*\n\s*/g, ' ');
+  // an interrupt has printed the verdict already: there is only ever one
+  if (live.interrupted) return { ok: false, line: 'interrupted' };
+  write('');
+  write(line);
+  return { ok: result.ok, line };
+}
+
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+
+if (require.main === module) {
+  for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));
+  main(process.argv.slice(2)).then((r) => { process.exit(r.ok ? 0 : 1); }, () => { process.stdout.write('\nNO-GO — the script itself failed.\n'); process.exit(1); });
+}

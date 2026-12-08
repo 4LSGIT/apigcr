@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+// scripts/front-door/stubRun.js
+//
+/**
+ * The rehearsal: scripts/frontDoor.js run as Fred would run it — the same
+ * process, the same command text, the REAL pinned wrangler — against a local
+ * stand-in for Cloudflare's API (stubCloudflareApi.js) and the scratch
+ * database yc_frontdoor_test. It asserts from the stand-in's record what
+ * wrangler actually sent, and from the database what the stages left.
+ *
+ *   node scripts/front-door/stubRun.js
+ *   (FRONT_DOOR_TEST_DB_URL=mysql://root@127.0.0.1:<port>/yc_frontdoor_test
+ *    to use another scratch server; default port 3379)
+ *
+ * Needs: the scratch MySQL and network for `npx wrangler@<version>` the first
+ * time. Every --apply stage is run with --allow-unlanded (a flag the script
+ * accepts in a rehearsal only): the tree is not asked of git, so the
+ * rehearsal can run before a commit exists.
+ * It never touches Cloudflare, gcloud or the real database: the script is
+ * started with FRONT_DOOR_STUB=1, which refuses anything else. Ends on one
+ * line: REHEARSAL GO / REHEARSAL NO-GO, exit 0 / 1.
+ *
+ * WHAT IT DOES NOT REHEARSE:
+ *   - what Cloudflare itself would refuse (see the stand-in's header); the
+ *     stand-in accepts any secret name and any size;
+ *   - the OAuth login: wrangler is given CLOUDFLARE_API_TOKEN here, so the
+ *     login's refresh and expiry never run (the read-only `check` against the
+ *     real API is what shows the login works with the script's environment);
+ *   - a Worker last changed in the dashboard: the stand-in always answers
+ *     last_deployed_from 'wrangler', so wrangler's "the dashboard version
+ *     differs" branch never runs;
+ *   - the git tree check (--allow-unlanded) — tests/frontDoorScript.test.js;
+ *   - the two waits at their real length (75 s after a new secret, 30 s
+ *     before a rotation): FRONT_DOOR_STUB_WAIT_MS cuts both to 0.3 s.
+ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { createStub, parseMultipart } = require('./stubCloudflareApi');
+const testDb = require('./testDb');
+const L = require('./lib');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SCRIPT = path.join(ROOT, 'scripts', 'frontDoor.js');
+const ACCOUNT = 'a1'.repeat(16);
+const OTHER = 'b2'.repeat(16);
+const ZONE = 'example-platform.test';
+const HOST = 'firm.' + ZONE;
+const DB_URL = process.env.FRONT_DOOR_TEST_DB_URL || 'mysql://root@127.0.0.1:3379/yc_frontdoor_test';
+
+let failed = 0;
+let checks = 0;
+const say = (s) => process.stdout.write(s + '\n');
+function check(name, cond, detail) {
+  checks += 1;
+  if (cond) say(`    ok   ${name}`);
+  else { failed += 1; say(`    FAIL ${name}${detail ? ' — ' + detail : ''}`); }
+}
+
+function runStage(args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 300000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const lines = out.trim().split('\n');
+      resolve({ code, out, last: lines[lines.length - 1] || '', verdicts: lines.filter((l) => /^(GO|NO-GO) — /.test(l)) });
+    });
+  });
+}
+
+(async () => {
+  const stub = createStub({ accountId: ACCOUNT, otherAccountId: OTHER, zoneName: ZONE });
+  const port = await stub.listen();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-front-door-rehearsal-'));
+  const cfgFile = path.join(tmp, 'front-door.env');
+  const version = process.env.WRANGLER_VERSION || '4.168.0';
+  fs.writeFileSync(cfgFile, `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${OTHER}\nWRANGLER_VERSION=${version}\nFRONT_DOOR_APP_ZONE=${ZONE}\n`);
+  const origin = `http://127.0.0.1:${port}`;
+  const TOKEN = 'stub-token-' + 'Z'.repeat(30);
+  const env = {
+    PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR || os.tmpdir(),
+    FRONT_DOOR_STUB: '1', FRONT_DOOR_TEST_DB_URL: DB_URL, FRONT_DOOR_STUB_WAIT_MS: '300',
+    FRONT_DOOR_STUB_ORIGIN_URL: origin, FRONT_DOOR_STUB_APP_URL: `http://localhost:${port}`,   // two names for one stand-in, so the ORIGIN's can be looked for in the output
+    CLOUDFLARE_API_BASE_URL: `${origin}/client/v4`, CLOUDFLARE_API_TOKEN: TOKEN,
+    // variables a shell might hold; none may reach wrangler
+    WRANGLER_OUTPUT_FILE_PATH: path.join(tmp, 'wrangler-output.json'), WRANGLER_LOG: 'debug', WRANGLER_LOG_SANITIZE: 'false',
+    CLOUDFLARE_ACCOUNT_ID: OTHER,
+  };
+  const conn = await testDb.connect(DB_URL);
+  await testDb.rebuild(conn);
+  const slot = async (k) => { const [r] = await conn.query('SELECT `value` AS v, is_secret AS s FROM app_settings WHERE `key` = ?', [k]); return r[0] ? r[0] : null; };
+  const age = () => conn.query("UPDATE app_settings SET updated_at = NOW() - INTERVAL 1 HOUR WHERE `key` = 'front_door_secret'");
+  const worker = () => stub.scripts.get('yc-front-door');
+  const cfg = ['--config', cfgFile];
+  const transcript = [];
+  const stage = async (title, args, expectOk, cfgArgs = cfg) => {
+    const mark = stub.requests.length;
+    say(`\n── ${title}\n   $ node scripts/frontDoor.js ${args.filter((a) => a !== cfgFile && a !== '--config').join(' ')}`);
+    const r = await runStage([...args, ...cfgArgs], env);
+    say(r.out.trim().split('\n').map((l) => '   | ' + l).join('\n'));
+    transcript.push(r.out);
+    check('exactly one GO / NO-GO line, and it is the last', r.verdicts.length === 1 && r.last === r.verdicts[0], `${r.verdicts.length} verdict line(s)`);
+    check(expectOk ? 'GO, exit 0' : 'NO-GO, exit 1', expectOk ? (r.code === 0 && r.last.startsWith('GO — ')) : (r.code === 1 && r.last.startsWith('NO-GO — ')), `exit ${r.code}: ${r.last.slice(0, 160)}`);
+    return { ...r, reqs: stub.requests.slice(mark), mark };
+  };
+  const mutating = (reqs) => reqs.filter((q) => q.method !== 'GET' && q.url.startsWith('/client/v4'));
+
+  try {
+    // ── 1. check on nothing ──────────────────────────────────────────────────
+    let r = await stage('check: nothing exists yet', ['check'], true);
+    check('says the Worker is not deployed and names deploy next', /not deployed/.test(r.out) && /Next: node scripts\/frontDoor\.js deploy --apply/.test(r.last));
+    check('check sent no changing request', mutating(r.reqs).length === 0);
+
+    // ── 2. secret before deploy is refused, and writes nothing ─────────────────
+    r = await stage('secret --apply before the Worker exists', ['secret', '--apply', '--allow-unlanded'], false);
+    check('refused: the Worker is not deployed', /not deployed/.test(r.last));
+    check('no draft Worker was created (wrangler would create one unasked)', !worker() && mutating(r.reqs).length === 0);
+    check('no row was written', (await slot('front_door_secret')) === null);
+
+    // ── 3. deploy: dry run, then the real one ─────────────────────────────────
+    r = await stage('deploy (read-only): wrangler bundles', ['deploy', '--allow-unlanded'], true);
+    check('the dry run uploaded nothing', mutating(r.reqs).length === 0 && !worker());
+
+    r = await stage('deploy --apply: the first deploy', ['deploy', '--apply', '--allow-unlanded'], true);
+    const up = worker() && worker().uploads[0];
+    check('the Worker was created by ONE upload', !!up && worker().uploads.length === 1 && up.via === 'PUT script');
+    const put = r.reqs.find((q) => q.method === 'PUT' && /\/workers\/scripts\/yc-front-door\?/.test(q.url));
+    check('the upload went to the configured account', !!put && put.url.includes(`/accounts/${ACCOUNT}/`));
+    const sub = r.reqs.filter((q) => q.method === 'POST' && q.url.endsWith('/subdomain'));
+    check('workers.dev and preview URLs were switched OFF, never on', sub.length >= 1 && sub.every((q) => { const b = JSON.parse(q.body.toString()); return b.enabled === false && b.previews_enabled === false; }), sub.map((q) => q.body.toString()).join(' '));
+    check('no route was written', !r.reqs.some((q) => /\/routes/.test(q.url) && q.method !== 'GET') && !r.reqs.some((q) => /\/workers\/domains/.test(q.url)));
+    check('GO names the secret stage and the 503', /answers 503 and calls nothing/.test(r.last) && /secret --apply/.test(r.last));
+
+    // the bundle wrangler uploaded
+    const parts = up ? parseMultipart(up.body, up.contentType) : [];
+    const meta = parts.find((p) => p.name === 'metadata');
+    const metaJson = meta ? JSON.parse(meta.data.toString('utf8')) : {};
+    const mod = parts.find((p) => p.name === metaJson.main_module);
+    const code = mod ? mod.data.toString('utf8') : '';
+    check('the upload is a module Worker whose main module is index.js', metaJson.main_module === 'index.js' && !!mod && /javascript\+module/.test(mod.type || ''), `main_module=${metaJson.main_module} type=${mod && mod.type}`);
+    check('the bundle holds the handler (its three headers)', ['x-yc-front-door', 'x-original-host', 'x-yc-client-ip'].every((h) => code.includes(h)));
+    check('metadata: compatibility date from wrangler.toml, no binding, no var', metaJson.compatibility_date === '2026-11-01' && Array.isArray(metaJson.bindings) && metaJson.bindings.length === 0, JSON.stringify({ d: metaJson.compatibility_date, b: metaJson.bindings }));
+    const interop = /__toESM\(/.test(code) ? '__toESM(require_handler()) — esbuild\'s CommonJS interop: the default import is module.exports' : /__commonJS/.test(code) ? '__commonJS wrapper' : 'unknown';
+    say(`    note the default import of handler.js was compiled as: ${interop}`);
+    // run the uploaded bundle: does its default export forward a request?
+    const bundleFile = path.join(tmp, 'uploaded-index.mjs');
+    fs.writeFileSync(bundleFile, code);
+    const bundle = await import(bundleFile);
+    const realFetch = global.fetch;
+    let sent = null;
+    global.fetch = async (u, init) => { sent = { url: String(u), init }; return new Response('from-origin', { status: 200 }); };
+    let ans;
+    try {
+      ans = await bundle.default.fetch(new Request('https://firm.example-platform.test/a/b?c=1', { headers: { 'cf-connecting-ip': '203.0.113.9', 'x-original-host': 'evil.test' } }), { ORIGIN_URL: 'https://origin.example.test', FRONT_DOOR_SECRET: 'S'.repeat(43) });
+    } finally { global.fetch = realFetch; }
+    const h = sent && new Headers(sent.init.headers);
+    check('the uploaded bundle runs (node): its default export forwards with the three headers', !!sent && ans.status === 200 && sent.url === 'https://origin.example.test/a/b?c=1' && h.get('x-yc-front-door') === 'S'.repeat(43) && h.get('x-original-host') === 'firm.example-platform.test' && h.get('x-yc-client-ip') === '203.0.113.9', sent ? sent.url : 'no call');
+    const unconf = await bundle.default.fetch(new Request('https://firm.example-platform.test/'), {});
+    check('the uploaded bundle answers 503 without its secrets', unconf.status === 503);
+
+    // ── 4. secret ─────────────────────────────────────────────────────────────
+    r = await stage('secret (read-only): the plan', ['secret'], true);
+    check('nothing written, nothing sent', mutating(r.reqs).length === 0 && (await slot('front_door_secret')) === null);
+
+    r = await stage('secret --apply: the first secret', ['secret', '--apply', '--allow-unlanded'], true);
+    const s1 = await slot('front_door_secret');
+    const puts1 = r.reqs.filter((q) => q.method === 'PUT' && q.url.endsWith('/secrets'));
+    check('row: a 43-character secret, is_secret = 1; the previous slot untouched', !!s1 && /^[A-Za-z0-9_-]{43}$/.test(s1.v) && Number(s1.s) === 1 && (await slot('front_door_secret_prev')) === null);
+    check('wrangler sent ORIGIN_URL then FRONT_DOOR_SECRET, each as { name, text, type: secret_text } in the BODY', puts1.length === 2 && JSON.parse(puts1[0].body).name === 'ORIGIN_URL' && JSON.parse(puts1[1].body).name === 'FRONT_DOOR_SECRET' && JSON.parse(puts1[1].body).type === 'secret_text');
+    check('the Worker\'s secret is the row\'s, byte for byte (no newline added)', worker().secrets.get('FRONT_DOOR_SECRET') === s1.v);
+    check('the Worker\'s ORIGIN_URL is the service URL', worker().secrets.get('ORIGIN_URL') === origin);
+    check('every secret request went to the configured account', puts1.every((q) => q.url.includes(`/accounts/${ACCOUNT}/`)));
+
+    r = await stage('secret --apply again: no second secret', ['secret', '--apply', '--allow-unlanded'], true);
+    const puts2 = r.reqs.filter((q) => q.method === 'PUT' && q.url.endsWith('/secrets'));
+    check('the row is unchanged', (await slot('front_door_secret')).v === s1.v && (await slot('front_door_secret_prev')) === null);
+    check('the same value was put once more; ORIGIN_URL was left alone', puts2.length === 1 && JSON.parse(puts2[0].body).text === s1.v);
+
+    // ── 5. rotate ─────────────────────────────────────────────────────────────
+    r = await stage('rotate --apply straight after: finishes, makes no other', ['rotate', '--apply', '--allow-unlanded'], true);
+    check('the row is unchanged (the secret is too young)', (await slot('front_door_secret')).v === s1.v && (await slot('front_door_secret_prev')) === null);
+
+    await age();
+    r = await stage('rotate --apply (the secret is an hour old)', ['rotate', '--apply', '--allow-unlanded'], true);
+    const s2 = await slot('front_door_secret');
+    const p2 = await slot('front_door_secret_prev');
+    const puts3 = r.reqs.filter((q) => q.method === 'PUT' && q.url.endsWith('/secrets')).map((q) => JSON.parse(q.body).text);
+    check('row: a new current secret, the old one in the previous slot', s2.v !== s1.v && /^[A-Za-z0-9_-]{43}$/.test(s2.v) && p2 && p2.v === s1.v && Number(p2.s) === 1);
+    check('the Worker was sent the old one first (finish), then the new one', puts3.length === 2 && puts3[0] === s1.v && puts3[1] === s2.v, `${puts3.length} put(s)`);
+    check('the Worker holds the new one', worker().secrets.get('FRONT_DOOR_SECRET') === s2.v);
+
+    // ── 6. the failure at the heart of it: the row written, wrangler refused ──
+    await age();
+    // let the first put (the finish) through and refuse the second (the new secret)
+    stub.fail.secretPutSkip = 1;
+    stub.fail.secretPut = 5;
+    r = await stage('rotate --apply, and Cloudflare refuses the NEW secret', ['rotate', '--apply', '--allow-unlanded'], false);
+    stub.fail.secretPut = 0;
+    stub.fail.secretPutSkip = 0;
+    const s3 = await slot('front_door_secret');
+    const p3 = await slot('front_door_secret_prev');
+    const onWorker = worker().secrets.get('FRONT_DOOR_SECRET');
+    check('row: a third secret is current, the second in the previous slot', s3.v !== s2.v && p3.v === s2.v);
+    check('the Worker still sends the second — which the origin accepts (previous slot)', onWorker === s2.v && [s3.v, p3.v].includes(onWorker));
+    check('NO-GO names the command that finishes it', /secret --apply/.test(r.last));
+
+    r = await stage('rotate --apply run again by mistake: no fourth secret', ['rotate', '--apply', '--allow-unlanded'], true);
+    check('the row did not change', (await slot('front_door_secret')).v === s3.v && (await slot('front_door_secret_prev')).v === s2.v);
+    check('the Worker now holds the current secret', worker().secrets.get('FRONT_DOOR_SECRET') === s3.v);
+
+    stub.scripts.get('yc-front-door').secrets.set('FRONT_DOOR_SECRET', 'something-else-entirely');
+    r = await stage('secret --apply: the repair when the Worker holds anything else', ['secret', '--apply', '--allow-unlanded'], true);
+    check('the Worker holds the current secret again; the row did not change', worker().secrets.get('FRONT_DOOR_SECRET') === s3.v && (await slot('front_door_secret')).v === s3.v);
+
+    // ── 6b. a stray .env in the Worker's directory: wrangler would load it ────
+    const strayEnv = path.join(ROOT, 'cloudflare', 'front-door', '.env');
+    const hadEnv = fs.existsSync(strayEnv);
+    check('(setup) the Worker directory holds no .env of its own', !hadEnv);
+    if (!hadEnv) {
+      fs.writeFileSync(strayEnv, 'CLOUDFLARE_API_BASE_URL=http://127.0.0.1:1/elsewhere\n');
+      try {
+        r = await stage('secret --apply with a stray .env in cloudflare/front-door', ['secret', '--apply', '--allow-unlanded'], false);
+        check('refused, naming the file; wrangler was never started (no request at all)', /\.env/.test(r.last) && /did not put there/.test(r.last) && r.reqs.length === 0, `${r.reqs.length} request(s)`);
+      } finally { fs.rmSync(strayEnv, { force: true }); }
+    }
+
+    // ── 6c. the two account ids swapped in the config file ────────────────────
+    // wrangler's login lists both accounts; the zone belongs to one of them
+    const swappedFile = path.join(tmp, 'front-door-swapped.env');
+    fs.writeFileSync(swappedFile, `CLOUDFLARE_ACCOUNT_ID=${OTHER}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${ACCOUNT}\nWRANGLER_VERSION=${version}\nFRONT_DOOR_APP_ZONE=${ZONE}\n`);
+    for (const st of ['deploy', 'secret', 'rotate']) {
+      const uploads = worker().uploads.length;
+      const held = worker().secrets.get('FRONT_DOOR_SECRET');
+      r = await stage(`${st} --apply with the account ids SWAPPED in the config`, [st, '--apply', '--allow-unlanded'], false, ['--config', swappedFile]);
+      check('refused: the zone is not a zone of that account', /is NOT a zone of the configured account/.test(r.last) && /nothing was changed$/.test(r.last));
+      check('no changing request, none under /accounts/ of the other account; the Worker and the row are as they were',
+        mutating(r.reqs).length === 0 && !r.reqs.some((q) => q.url.includes(`/accounts/${OTHER}/`)) && worker().uploads.length === uploads && worker().secrets.get('FRONT_DOOR_SECRET') === held && (await slot('front_door_secret')).v === s3.v,
+        r.reqs.map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')).join(', '));
+      // these GETs name the other account by design (the question asked); kept out of the whole-run sweep below
+      stub.requests.splice(r.mark);
+    }
+
+    // ── 7. a second deploy keeps secrets and writes no route ──────────────────
+    stub.routes.push({ id: 'd'.repeat(32), pattern: `${HOST}/*`, script: 'yc-front-door' });
+    r = await stage('deploy --apply again (the Worker exists, a route was added by hand)', ['deploy', '--apply', '--allow-unlanded'], true);
+    check('uploaded as a new version, through the versions API', worker().uploads.length === 2 && worker().uploads[1].via === 'POST versions');
+    check('no route request of any kind; the hand-made route is still there', !r.reqs.some((q) => /\/routes/.test(q.url) && q.method !== 'GET') && stub.routes.length === 1);
+    check('the secrets are still on the Worker', worker().secrets.get('FRONT_DOOR_SECRET') === s3.v && worker().secrets.has('ORIGIN_URL'));
+    const sub2 = r.reqs.filter((q) => q.method === 'POST' && q.url.endsWith('/subdomain'));
+    check('workers.dev stays off', sub2.every((q) => JSON.parse(q.body.toString()).enabled === false) && worker().subdomain.enabled === false);
+
+    // ── 8. host ───────────────────────────────────────────────────────────────
+    r = await stage('host (read-only)', ['host', '--host', HOST], true);
+    const [h0] = await conn.query('SELECT COUNT(*) AS n FROM hosts');
+    check('nothing written', Number(h0[0].n) === 0);
+    r = await stage('host --apply', ['host', '--apply', '--allow-unlanded', '--host', HOST], true);
+    const [h1] = await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts');
+    check('one row: app, active, the firm\'s, not primary', h1.length === 1 && h1[0].hostname === HOST && h1[0].role === 'app' && h1[0].status === 'active' && h1[0].brand_id === null && Number(h1[0].is_primary) === 0 && Number(h1[0].redirect_to_primary) === 0);
+    r = await stage('host --apply again', ['host', '--apply', '--allow-unlanded', '--host', HOST], true);
+    const [h2] = await conn.query('SELECT COUNT(*) AS n FROM hosts');
+    check('still one row', Number(h2[0].n) === 1);
+    r = await stage('host --apply for a name outside the platform domain', ['host', '--apply', '--allow-unlanded', '--host', 'app.elsewhere.test'], false);
+    check('refused, nothing written', /not under the platform domain/.test(r.last) && Number((await conn.query('SELECT COUNT(*) AS n FROM hosts'))[0][0].n) === 1);
+
+    // ── 9. check at the end ───────────────────────────────────────────────────
+    r = await stage('check: everything in place', ['check', '--host', HOST], true);
+    check('lists both secrets, workers.dev off, the route', /FRONT_DOOR_SECRET/.test(r.out) && /off \(and preview URLs off\)/.test(r.out) && r.out.includes(`${HOST}/* → yc-front-door`));
+
+    // ── across the whole run ──────────────────────────────────────────────────
+    say('\n── across the whole run');
+    const all = stub.requests;
+    const everSecret = [s1.v, s2.v, s3.v];
+    const out = transcript.join('\n');
+    check('every /accounts/ URL names the configured account; none names the other', all.filter((q) => q.url.includes('/accounts/')).every((q) => q.url.includes(`/accounts/${ACCOUNT}`)) && !all.some((q) => q.url.includes(OTHER)));
+    check('no secret ever appeared in a URL', !all.some((q) => everSecret.some((s) => q.url.includes(s))));
+    check('no secret ever appeared in a header', !all.some((q) => everSecret.some((s) => JSON.stringify(q.headers).includes(s))));
+    check('a secret appeared in a request body only on PUT …/secrets', all.filter((q) => everSecret.some((s) => q.body.includes(s))).every((q) => q.method === 'PUT' && q.url.endsWith('/secrets')));
+    check('the script printed no secret', !everSecret.some((s) => out.includes(s)));
+    check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
+    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
+    check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));
+    check('the stand-in knew every request wrangler made', stub.unmodelled.length === 0, [...new Set(stub.unmodelled)].join(' ; '));
+    say('    requests by kind: ' + Object.entries(all.reduce((a, q) => { const k = q.method + ' ' + q.url.replace('/client/v4', '').replace(ACCOUNT, ':account').replace(stub.zoneId, ':zone').replace(/\?.*/, '').replace(/versions\/[0-9a-f-]{36}/, 'versions/:id'); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join('; '));
+  } catch (e) {
+    failed += 1;
+    say(`\n    FAIL the rehearsal itself threw: ${e.stack || e.message}`);
+  } finally {
+    await conn.end().catch(() => {});
+    await stub.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  say(`\n${failed ? 'REHEARSAL NO-GO' : 'REHEARSAL GO'} — ${checks - failed}/${checks} assertions held against the real wrangler ${version} and a stand-in API.`);
+  process.exit(failed ? 1 : 0);
+})();

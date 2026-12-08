@@ -489,6 +489,7 @@ ref/EMAIL_PROVIDER_PLAN.md
 ref/EXTERNAL_CODE_CSS_DECISION.md
 ref/EXTERNAL_FORMS_DESIGN.md
 ref/FORM_TEMPLATE_SCHEMA_V1.md
+ref/FRONT_DOOR_RUNBOOK.md
 ref/INFRA_GCP.md
 ref/MAILBOX_GMAIL_PARITY.console.js
 ref/MAILBOX_GMAIL_PARITY.md
@@ -1005,6 +1006,11 @@ scripts/ensure-sql-proxy.js
 scripts/esign_e2e_check.js
 scripts/esign_zoho_smoke.js
 scripts/formDraftUpdatedAtMs.js
+scripts/front-door/lib.js
+scripts/front-door/stubCloudflareApi.js
+scripts/front-door/stubRun.js
+scripts/front-door/testDb.js
+scripts/frontDoor.js
 scripts/genTypeKeyBackfill.js
 scripts/gen_signatures.js
 scripts/hookAsyncReceiverS0.js
@@ -1805,6 +1811,8 @@ tests/formtemplates.x1visibility.test.js
 tests/frontDoor.test.js
 tests/frontDoorEcho.test.js
 tests/frontDoorLimiterKeys.test.js
+tests/frontDoorScript.mysql.test.js
+tests/frontDoorScript.test.js
 tests/frontDoorWorker.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js

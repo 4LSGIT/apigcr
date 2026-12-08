@@ -443,12 +443,40 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest
   on node's `Request` / `fetch` against the real middleware — NOT on
   Cloudflare.
-- **Still to do, in order:** (1) **S4b2 — deploy the Worker + the runbook**:
-  the two Worker secrets (`ORIGIN_URL`, `FRONT_DOOR_SECRET`), a route on
-  `4lsg.yisracase.com/*` first, the app's `front_door_secret` row. The interim
+- **Built, not run (hosts-routes S4b2):** `scripts/frontDoor.js` — the
+  stages `check`, `deploy`, `secret`, `rotate`, `host`, `prove` — and
+  `ref/FRONT_DOOR_RUNBOOK.md`, the order they run in with the three steps that
+  are done by hand (the Cloud Run env var, the Worker route, the zone Cache
+  Rule). The stages were rehearsed with the real pinned wrangler against a
+  local stand-in for Cloudflare's API (`node scripts/front-door/stubRun.js`):
+  that shows what wrangler sends and that the script handles what it reports,
+  not what Cloudflare would refuse. From it and from wrangler 4.168.0's own
+  source: a first `wrangler deploy` with `workers_dev = false` /
+  `preview_urls = false` posts both switches off; with no route in
+  `wrangler.toml` it makes no route call, so routes added by hand are left
+  alone; the uploaded bundle's default import of `handler.js` is esbuild's
+  CommonJS interop and the bundle forwards a request when run in node.
+  Not rehearsed: a Worker last changed in the dashboard (the stand-in always
+  answers `last_deployed_from: 'wrangler'`), the OAuth login's refresh and
+  expiry (the rehearsal hands wrangler a token), the git check of `--apply`.
+- **Still to do, in order:** (1) **Run the runbook for `4lsg.yisracase.com`**:
+  the Worker, its two secrets (`ORIGIN_URL`, `FRONT_DOOR_SECRET`) and the app's
+  `front_door_secret` row, `accept` by env, the `hosts` row, the Cache Rule,
+  the route, then `prove`. The interim
   `vmc-booking-proxy` Worker sends none of the headers (its visitors share one
-  limiter bucket until it is replaced). **S4b2's first live test must prove
-  what jest could not** — each is unverified on the Workers runtime today:
+  limiter bucket until it is replaced). Mode `off`'s log so far holds one
+  pair, `Host=4lsg.com x-original-host=www.4lsg.com`, 2 lines (2026-12-08
+  11:44 and 12:04 UTC): our own test suite, not a caller —
+  `tests/frontDoorWorker.test.js`'s contract app redirected to a real URL on
+  `4lsg.com`, and a handler mutated to follow redirects went there. That
+  redirect now points at the test's own server, and the file resolves no
+  names. Before the route of a host
+  with real traffic, find out which Workers plan the IT account is on: the
+  Free plan allows 100,000 requests a day and 10 ms of CPU per request
+  (Cloudflare's pricing page, read 2026-12-08), and what the account answers
+  past the daily limit is not known. **The `prove` stage is the first live
+  test, and must prove what jest could not** — each is unverified on the
+  Workers runtime today:
   - `src/index.mjs` bundles and runs: the default import of the CommonJS
     `handler.js` is its `module.exports` (wrangler's esbuild interop); no test
     executes that file.
@@ -478,15 +506,33 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     elsewhere alone, and `workers_dev = false` / `preview_urls = false` leave
     the Worker with no address but its routes.
   - Cloudflare's own limits on the zone's plan: the 100 MB request body cap
-    against the app's largest upload.
-  Runbook notes for S4b2:
+    (the zone is on the Free plan). Cloud Run's own cap is lower and applies
+    with or without the Worker: 32 MiB per HTTP/1 request (Cloud Run quotas,
+    read 2026-12-08). Client documents go from the browser to Dropbox and never
+    pass through the app; assets and videos do, and their routes allow 500 MB
+    — whether an upload above 32 MiB works today is unmeasured.
+  - Not provable by `prove`: a login through the host (`Set-Cookie`) — by
+    hand; and, with one routed host, that a public host's answer for a path
+    never reaches an app host asking for the same path — run `prove` again
+    when a public host is routed.
+  Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):
   - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
     Worker every limiter keys on Cloudflare's egress address — one bucket for
     all visitors of the routed host.
   - **Pin the wrangler version** in every command (`npx wrangler@<x.y.z>`).
-  - **`wrangler secret put` deploys a new Worker version at once.** Rotation
+  - **`wrangler secret put` deploys a new Worker version at once**, and on a
+    Worker that does not exist it creates an empty one without asking (the
+    `secret` stage checks first). Rotation
     order: the app's row first (`front_door_secret`, old value into `_prev`),
-    wait 60 s, then the Worker.
+    wait 60 s, then the Worker — the `rotate` stage, which always sends the
+    stored secret first and rotates only when the locked row still holds that
+    value, so that the Worker's value is the current or the previous slot
+    whichever step fails.
+  - **wrangler is given an allowlisted environment, its config by `--config`,
+    and a directory whose listing is checked before every call**: wrangler
+    4.168.0 loads `.env` / `.env.local` from its working directory into its
+    own environment, and looks for `wrangler.json`, then `.jsonc`, then
+    `.toml` in that directory and every one above it.
   - **IPv6 limiter keys are full addresses**: a visitor with a /64 rotates
     buckets at will. Decide before the crossover whether keys group by prefix.
   - **Logged `req.ip` names Cloudflare while the limiter key names the
@@ -505,10 +551,21 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   (3) The crossover: every host behind Cloudflare, an app row (or
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
-  reads the row as unset and runs `off`. Before `enforce`:
-  - **The loopback exemption is UNMEASURED on Cloud Run — measure it before
-    `enforce`.** It reads `req.socket.remoteAddress`, and which socket address
-    the container sees for an outside request is not known. `req.ip` is no
+  reads the row as unset and runs `off`. A PUBLIC host behind the Worker needs
+  its own proof, to be written with the crossover: `scripts/frontDoor.js prove`
+  passes only for an app host (`host_kind === 'app'`, `/scripts.js` equal to
+  the app's own). Before `enforce`:
+  - **The loopback exemption: measured sound on ONE of three paths — measure
+    the other two before `enforce`.** It reads `req.socket.remoteAddress`.
+    Measured 2026-12-08 (the manager, `/api/readonly/front-door` through the
+    direct `app.4lsg.com` path): `socket.address` is link-local
+    `::ffff:169.254.169.126`, `loopback: false`; X-Forwarded-For has exactly
+    one element, the caller; `client_ip === req_ip`; a 2 MB proof body
+    streamed with its `content-length` intact; an `application/octet-stream`
+    body was NOT buffered upstream. So on that path an outside request does
+    not arrive on a loopback socket and the exemption admits nothing it
+    should not. Still to be measured, by `prove`: the service's own `run.app`
+    URL (what the Worker calls) and the path through the Worker. `req.ip` is no
     evidence either way: in production it is the caller's address (measured
     2026-12-08 in `email_ingest_executions.remote_ip`: 29,173 rows of public
     IPv4 over 199 addresses, 21 IPv6, 4 `0.0.0.0`, and 9 `::1` — one burst
@@ -524,9 +581,24 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     list (it needs no row); wait only for a host that is not it.
   - **Secret rotation order:** the new value into the row
     (`front_door_secret`, the old one into `_prev`) FIRST, wait one 60 s
-    settings TTL so every instance knows it, THEN the Worker — or add a
-    refresh-on-miss like the internal key's. The other order refuses the
-    Worker's requests for up to a minute.
+    settings TTL, THEN the Worker (the `rotate` stage). The other order
+    refuses the Worker's requests for up to a minute.
+  - **A rotation is not seamless until `frontDoor.secretMatches` re-reads on a
+    mismatch.** `lib/firmConfig` is stale-while-revalidate, and `refresh()`
+    returns at once while the cache is under 60 s old: an instance learns a
+    new value only on a request that comes at least 60 s after ITS OWN last
+    settings read, and answers that request from the old cache. So the
+    script's 75 s wait does not mean every instance knows the new secret —
+    not even every instance that served requests during it. On a firm this
+    small, the Worker's first request to an instance after a rotation being
+    judged against the old cache (which holds neither the new secret nor its
+    slot) is the EXPECTED case: in `accept` that request is served with the
+    raw Host and Cloudflare's address; in `enforce` it is a 403. The fix, a
+    separate slice, is what makes rotation seamless: on a mismatch, force ONE
+    awaited re-read of the settings and compare again (as
+    `lib/auth.jwtOrApiKey.js` does for `yci_` keys), throttled so a stranger's
+    requests cannot turn it into a query per request. A first secret with no
+    route is unaffected.
   - **The Scheduler job URLs must stay exact**: `DIRECT_PATHS` is
     case-sensitive with no trailing slash (`/process-jobs/` is refused).
   - **Callers that reach the service directly and are NOT known from the
@@ -544,6 +616,12 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     it once before the crossover.
   - No health path exists in the repo (Cloud Run's default startup probe is
     TCP); a configured HTTP probe would need a `DIRECT_PATHS` entry.
+  - A JSON / urlencoded POST to /api/readonly/front-door is read by the global
+    parsers before key auth (10 MB / 100 KB caps) and their 413/400 carries no
+    no-store; `server.js` loads routes in unsorted readdir order and
+    `routes/badge-ask-route.js` mounts pathless `express.raw` / `express.json`
+    parsers that therefore apply to every route loaded after it — scoping
+    those is a server-wide cleanup, not this arc's.
 - **The three `front_door_*` keys are PLATFORM settings, not a firm's choice**
   (Fred, 2026-12-08). They live in `app_settings` only because, with one
   tenant, that is the only store that changes without a deploy (and the mode

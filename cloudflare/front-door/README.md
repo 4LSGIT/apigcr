@@ -10,9 +10,11 @@ the Docker image leaves it out (`.dockerignore`).
 
 ## Status
 
-Built, not deployed (hosts-routes S4b1). Deploying it, routing a first host
-and the checks that follow are the S4b2 runbook — nothing here has run on
-Cloudflare yet. `src/index.mjs`, the module entry, is executed by no test.
+Built, not deployed. Deploying it, routing a first host and the checks that
+follow are `ref/FRONT_DOOR_RUNBOOK.md` (the stages of `scripts/frontDoor.js`)
+— nothing here has run on Cloudflare yet. `src/index.mjs`, the module entry,
+is executed by no test; the rehearsal `scripts/front-door/stubRun.js` runs the
+bundle wrangler uploads, in node.
 
 ## The header contract
 
@@ -86,10 +88,10 @@ Two Worker secrets, set at deploy with `wrangler secret put`:
 - `FRONT_DOOR_SECRET` — the same value as the app's `front_door_secret`
   setting. Rotation order is in `ref/plans.md` ("Front door").
 
-Routes are not in `wrangler.toml` either; they are added per host at deploy.
+Routes are not in `wrangler.toml` either; they are added per host by hand.
 `workers_dev` and `preview_urls` are off so the Worker has no address nobody
-routed. Deploying is `wrangler deploy` from this directory, by the S4b2
-runbook.
+routed. Deploying, and setting both secrets, is `scripts/frontDoor.js` by
+`ref/FRONT_DOOR_RUNBOOK.md` — not a bare `wrangler` command.
 
 ## Files
 
