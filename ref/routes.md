@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-07T16:03:09.256Z_  
-_894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL: 3_
+_Generated 2026-12-08T14:24:00.798Z_  
+_896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -642,6 +642,8 @@ _894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL:
 | GET | `/api/readonly-keys/renewal-requests` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/readonly-keys/renewal-requests/:id/approve` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/readonly-keys/renewal-requests/:id/deny` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
+| GET | `/api/readonly/front-door` | `readonlyApiKeyAuth`, `keyScopeCheck` | `frontDoorEcho` |
+| POST | `/api/readonly/front-door` | `readonlyApiKeyAuth`, `keyScopeCheck` | `frontDoorEcho` |
 | GET | `/api/readonly/renewal-request` | `readonlyApiKeyAuthAllowExpired` | — |
 | POST | `/api/readonly/renewal-request` | `readonlyApiKeyAuthAllowExpired` | — |
 | GET | `/api/readonly/settings` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
@@ -1174,4 +1176,4 @@ _894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL:
 
 ---
 
-_894 routes total — DELETE: 74, GET: 368, PATCH: 62, POST: 345, PUT: 42, _ALL: 3_
+_896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL: 3_

@@ -12,6 +12,16 @@
 // GET /api/readonly/whoami — the calling key's own scopes and expiry (below).
 // Key auth, deliberately no scope; one readonly_query_log row per call.
 //
+// GET | POST /api/readonly/front-door — what the origin saw of THIS request:
+// the front-door mode, whether the request proved itself, the host and client
+// IP the app derives, the socket address, the forwarding headers as they
+// arrived, and (POST, sent as `Content-Type: application/vnd.yisracase.proof`)
+// the byte count and SHA-256 of the body (below). Header
+// values and the values derived from them are cut at 300 characters, the path
+// at 2000.
+// Key auth + the sql.ro scope; one readonly_query_log row per AUTHENTICATED
+// call (a 401 / 403 writes admin_audit_log instead, as on every key route).
+//
 // Safety layers (in order):
 //   1. DB user `yc_readonly` has only SELECT — hard guarantee, can't
 //      DDL/DML regardless of any bug above.
@@ -28,6 +38,7 @@
 //      naming the scope). Every readonly_query_log row records whether the
 //      key held that scope (`sensitive_key`).
 
+const crypto  = require("crypto");
 const express = require("express");
 const router  = express.Router();
 const roPool  = require("../startup/dbReadonly");
@@ -35,6 +46,8 @@ const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
 const { isReadOnlyQuery, hasFileExfilClause, deniedTable } = require("../lib/sqlGuard");
 const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
 const reg = require("../lib/settingsRegistry");
+const frontDoor = require("../lib/frontDoor");
+const appBuild = require("../lib/appBuild");
 
 const SENSITIVE_SCOPE = "sql.ro.sensitive";
 // Explicit scope: a legacy NULL-scopes key does not hold it (lib/capabilities).
@@ -267,5 +280,224 @@ router.get("/api/readonly/whoami", readonlyApiKeyAuth, (req, res) => {
   });
 });
 
+// ─── GET | POST /api/readonly/front-door ─────────────────────────────
+// What the origin saw of THIS request (hosts-routes S4b2a). The front door's
+// live proofs (cloudflare/front-door/, ref/FRONT_DOOR_RUNBOOK.md) need the
+// origin to say what reached it: the mode, whether the secret was accepted,
+// the host and client IP every route derives through lib/frontDoor, the
+// socket address Cloud Run presents (what `enforce`'s loopback exemption
+// rests on), and for a POST the size and SHA-256 of the body as it arrived.
+//
+// WHY THIS IS SAFE TO SERVE TO A sql.ro KEY, IN EVERY MODE. It echoes the
+// caller's OWN request back: every `seen` value is a header or request line
+// the caller (or the proxies it came through) sent, and host / client_ip /
+// req_ip are derived from those alone. The infrastructure facts it adds are
+// the build commit (public at GET /api/version), the mode (observable from
+// outside: in `enforce` a direct request is a 403), the host's kind (the
+// public surface answers differently per host already) and the socket's peer
+// address — the proxy hop in front of this container, not another caller.
+// Never echoed: the key header, authorization, cookies, the front-door secret
+// (only `secret_header_present`, which must read false — the middleware
+// deleted the header before any route ran; this is the live proof of that).
+// Gated on sql.ro like the two routes above: whoami stays the one unscoped
+// mount (tests/keyScopes.test.js).
+//
+// THE BODY (POST) is counted and hashed as it streams — never buffered whole,
+// never stored. The contract is `Content-Type: application/vnd.yisracase.proof`
+// (ECHO_PROOF_TYPE): a type no parser in the app claims. The parsers that can
+// run ahead of this route, i.e. every one mounted without a path (inventory
+// 2026-12-08; tests/frontDoorEcho.test.js fails when one is added):
+//   server.js              express.json        application/json
+//   server.js              express.urlencoded  application/x-www-form-urlencoded
+//   routes/badge-ask-route.js  express.raw     audio/*, application/octet-stream (12 MB)
+//   routes/badge-ask-route.js  express.json    application/json (a no-op second)
+// The last two are a pathless router.use, so they see every request that
+// reaches a route file loaded after theirs — and server.js loads routes/ in
+// fs.readdirSync order, which is the filesystem's, not the alphabet's. So
+// whether `application/octet-stream` reaches this handler unread depends on
+// the directory order of the deployed image: do not send it as the proof.
+// (Scoped parsers — /hooks, /webhooks, the per-route multer / busboy /
+// express.text mounts — never see this path.)
+// What a body some parser did take is answered as:
+//   a Buffer in req.body (express.raw)  { bytes, sha256, note: "buffered upstream" }
+//                                       — the bytes are all there, so they are
+//                                       still hashed; it was not streamed
+//   anything else (JSON, urlencoded)    { bytes: null, sha256: null, note:
+//                                       "parsed upstream" } — never a wait on a
+//                                       drained stream
+// Unclaimed types (the proof type, multipart, text/plain, none, and
+// octet-stream when nothing took it) are streamed. More than 64 MB → 413;
+// 30 s without a chunk → 408.
+//
+// AN UNREAD BODY. Auth and the scope gate run before anything reads the body, so a refused POST
+// leaves it on the wire; node would then read and discard ALL of it to keep
+// the connection alive (IncomingMessage._dump). Here every answer that leaves
+// a body unfinished — the auth 401, the scope 403, the 413, the 408 — is followed by a short
+// lingering close: the rest is discarded for at most `lingerMs` (so the client
+// can read the answer; an immediate close resets the connection under it),
+// then the socket is destroyed. A request that finishes inside that window
+// keeps its connection.
+const ECHO_LIMITS = {
+  maxBodyBytes: 64 * 1024 * 1024,
+  idleMs: 30_000,      // no chunk for this long → 408
+  lingerMs: 1_000,     // after an answer, how long an unfinished body is still discarded
+};
+const ECHO_PROOF_TYPE = "application/vnd.yisracase.proof";
+const ECHO_HEADER_CHARS = 300;
+const ECHO_PATH_CHARS = 2000;
+const ECHO_XFF_MAX = 20;
+
+const cutTo = (v, n) => (typeof v === "string" ? v.slice(0, n) : null);
+const cutHeader = (v) => cutTo(v, ECHO_HEADER_CHARS);
+
+// Mounted on the path, ahead of the routes, so it also covers the answers
+// readonlyApiKeyAuth and the scope gate give (the route's first handler stays
+// the auth itself). `no-transform`: server.js's compression() honours it and
+// leaves the answer as written — the proof is never re-encoded on the way out.
+function frontDoorEchoGuard(req, res, next) {
+  res.set("Cache-Control", "no-store, no-transform");
+  res.once("finish", () => {
+    if (req.complete) return;
+    const socket = req.socket;
+    req.resume();                                  // discard, never buffer
+    setTimeout(() => {
+      if (!req.complete && socket && !socket.destroyed) socket.destroy();
+    }, ECHO_LIMITS.lingerMs).unref();
+  });
+  next();
+}
+
+// → { bytes, sha256 } | { error: 'too_large' | 'idle' | 'aborted' }. Never
+// rejects, and leaves no listener or timer behind on any outcome.
+function hashRequestBody(req) {
+  // A client that left while the key lookup was awaited has ALREADY emitted
+  // aborted / close: no listener attached now would hear it, and only the idle
+  // timer would end the wait — a 408 written to nobody. A request that is
+  // merely complete (its body all here, unread) is not destroyed and is read.
+  if (req.destroyed || req.aborted || !req.socket || req.socket.destroyed) {
+    return Promise.resolve({ error: "aborted" });
+  }
+  return new Promise((resolve) => {
+    const hash = crypto.createHash("sha256");
+    let bytes = 0;
+    let timer = null;
+    let settled = false;
+    const settle = (out) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener("data", onData);
+      req.removeListener("end", onEnd);
+      req.removeListener("aborted", onGone);
+      req.removeListener("close", onGone);
+      req.removeListener("error", onGone);
+      resolve(out);
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => settle({ error: "idle" }), ECHO_LIMITS.idleMs);
+    };
+    function onData(chunk) {
+      bytes += chunk.length;
+      if (bytes > ECHO_LIMITS.maxBodyBytes) return settle({ error: "too_large" });
+      hash.update(chunk);
+      arm();
+    }
+    function onEnd() { settle({ bytes, sha256: hash.digest("hex") }); }
+    function onGone() { settle({ error: "aborted" }); }
+    arm();
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("aborted", onGone);
+    req.on("close", onGone);
+    req.on("error", onGone);
+  });
+}
+
+function frontDoorSeen(req) {
+  const h = req.headers;
+  const xff = typeof h["x-forwarded-for"] === "string" ? h["x-forwarded-for"].split(",") : [];
+  const raw = Array.isArray(req.rawHeaders) ? req.rawHeaders : [];
+  return {
+    method: req.method,
+    path: cutTo(req.originalUrl, ECHO_PATH_CHARS),
+    host_header: cutHeader(h.host),
+    x_original_host: cutHeader(h[frontDoor.HOST_HEADER]),
+    x_forwarded_host: cutHeader(h["x-forwarded-host"]),
+    x_yc_client_ip: cutHeader(h[frontDoor.CLIENT_IP_HEADER]),
+    cf_connecting_ip: cutHeader(h["cf-connecting-ip"]),
+    // the LAST elements when there are more: the trusted hop appends at the end
+    x_forwarded_for: xff.slice(-ECHO_XFF_MAX).map((s) => s.trim().slice(0, ECHO_HEADER_CHARS)),
+    x_forwarded_proto: cutHeader(h["x-forwarded-proto"]),
+    cf_worker: cutHeader(h["cf-worker"]),
+    cf_ray_present: typeof h["cf-ray"] === "string",
+    content_length: cutHeader(h["content-length"]),
+    transfer_encoding: cutHeader(h["transfer-encoding"]),
+    content_type: cutHeader(h["content-type"]),
+    secret_header_present: frontDoor.HEADER in h
+      || raw.some((name, i) => i % 2 === 0 && String(name).toLowerCase() === frontDoor.HEADER),
+  };
+}
+
+async function frontDoorEcho(req, res) {
+  const started = Date.now();
+  const what = `${req.method} /api/readonly/front-door`;
+  const refuse = (status, error) => {
+    logQuery(req, { sql_text: what, duration_ms: Date.now() - started, status: "error", error_text: error });
+    res.status(status).json({ ok: false, error });
+  };
+
+  let body = null;
+  if (req.method === "POST") {
+    if (Buffer.isBuffer(req.body)) {
+      // a raw parser ahead of this route (routes/badge-ask-route.js) buffered it whole
+      body = {
+        bytes: req.body.length,
+        sha256: crypto.createHash("sha256").update(req.body).digest("hex"),
+        note: "buffered upstream",
+      };
+    } else if (req._body === true || req.readableEnded) {
+      // a global parser (server.js: express.json / express.urlencoded) consumed it
+      body = { bytes: null, sha256: null, note: "parsed upstream" };
+    } else {
+      const declared = Number(req.headers["content-length"]);
+      if (Number.isFinite(declared) && declared > ECHO_LIMITS.maxBodyBytes) {
+        return refuse(413, `Body too large (limit ${ECHO_LIMITS.maxBodyBytes} bytes)`);
+      }
+      const out = await hashRequestBody(req);
+      if (out.error === "aborted") {
+        // the client is gone: nobody to answer
+        logQuery(req, { sql_text: what, duration_ms: Date.now() - started, status: "error", error_text: "upload aborted" });
+        return undefined;
+      }
+      if (out.error === "too_large") return refuse(413, `Body too large (limit ${ECHO_LIMITS.maxBodyBytes} bytes)`);
+      if (out.error === "idle") return refuse(408, `No body data for ${ECHO_LIMITS.idleMs} ms`);
+      body = out;
+    }
+  }
+
+  const host = frontDoor.hostOf(req);
+  logQuery(req, { sql_text: what, row_count: 1, duration_ms: Date.now() - started, status: "success" });
+  return res.json({
+    ok: true,
+    commit: appBuild.commit || null,
+    mode: frontDoor.modeOf(req),
+    from_front_door: frontDoor.isFromFrontDoor(req),
+    host: cutHeader(String(host)),
+    host_kind: frontDoor.kindOfHost(host),
+    client_ip: cutHeader(String(frontDoor.clientIpOf(req))),
+    req_ip: cutHeader(req.ip == null ? null : String(req.ip)),
+    socket: { address: req.socket?.remoteAddress ?? null, loopback: frontDoor.isLoopback(req) },
+    seen: frontDoorSeen(req),
+    body,
+  });
+}
+
+router.use("/api/readonly/front-door", frontDoorEchoGuard);
+router.get("/api/readonly/front-door", readonlyApiKeyAuth, requireKeyScope("sql.ro"), frontDoorEcho);
+router.post("/api/readonly/front-door", readonlyApiKeyAuth, requireKeyScope("sql.ro"), frontDoorEcho);
+
 module.exports = router;
 module.exports.aiReadableSetting = aiReadableSetting;
+module.exports.ECHO_LIMITS = ECHO_LIMITS;      // test seam (tests/frontDoorEcho.test.js)
+module.exports.ECHO_PROOF_TYPE = ECHO_PROOF_TYPE;

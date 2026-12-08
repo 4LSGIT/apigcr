@@ -141,6 +141,13 @@ at once, and so does a manager key losing a scope its child held. A key can only
 see itself. A dead key gets the usual 401, and each call appears in the key's
 usage log.
 
+A key holding `sql.ro` can also ask what the server saw of its own request:
+`GET /api/readonly/front-door` returns the host and client address the app
+worked out, whether the request came through the firm's front door, and the
+forwarding headers as they arrived. A `POST` with
+`Content-Type: application/vnd.yisracase.proof` also returns the size and
+SHA-256 of the body. It is a diagnostic for the front door's set-up.
+
 ## When a key expires: renewal requests
 
 A session whose key has expired (or is about to) can ask for it back instead of

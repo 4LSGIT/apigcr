@@ -135,6 +135,25 @@ body. Governing migrations in `ref/migrations/`.*
   (`frontDoor.HEADER` / `HOST_HEADER` / `CLIENT_IP_HEADER`) and
   `tests/frontDoorWorker.test.js` sends the Worker's request over a socket to the real
   middleware, so a rename on either side fails. `cloudflare/` is in `.dockerignore`.
+  **What the origin saw — `GET` | `POST /api/readonly/front-door`** (`routes/api.readonly.js`,
+  S4b2a): a session key holding `sql.ro` (`X-Readonly-Api-Key`, gated like
+  `GET /api/readonly/settings`, so a legacy NULL-scope key passes; no staff JWT path), one
+  `readonly_query_log` row per AUTHENTICATED call (a 401 / 403 writes `admin_audit_log`, as on
+  every key route), `Cache-Control: no-store, no-transform` on every answer
+  (`compression()` honours `no-transform`, so the answer leaves as written). It echoes the caller's OWN request as the origin judged it: `mode`,
+  `from_front_door`, `host` / `host_kind`, `client_ip`, `req_ip`, `socket.address` /
+  `socket.loopback`, the forwarding headers under `seen` (header values and the values derived from
+  them cut at 300 characters, `seen.path` at 2000; never a credential;
+  `secret_header_present` must read false), the build `commit`, and for a POST the body's
+  `bytes` + `sha256`, hashed as it streams (send `application/vnd.yisracase.proof`, a type no
+  parser claims — NOT `application/octet-stream`: `routes/badge-ask-route.js` mounts a pathless
+  `express.raw` for it, and `server.js` loads `routes/` in `readdirSync` order, so whether it
+  runs ahead of this route depends on the image's directory order; a body it buffered reads
+  `bytes` + `sha256` + `note: "buffered upstream"`, a JSON or urlencoded body the global
+  parsers consumed reads nulls + `note: "parsed upstream"`;
+  over 64 MB → 413, 30 s idle → 408). It is what the front door's live proofs read, and how the
+  socket address Cloud Run presents is measured before `enforce` (whose loopback exemption
+  rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
   Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
   anything that reads the host, keys a limiter or records headers, and DELETES the secret header
   (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook

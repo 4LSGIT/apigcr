@@ -1803,6 +1803,7 @@ tests/formtemplates.d4schema.test.js
 tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
 tests/frontDoor.test.js
+tests/frontDoorEcho.test.js
 tests/frontDoorLimiterKeys.test.js
 tests/frontDoorWorker.test.js
 tests/genTypeKeyBackfill.test.js
