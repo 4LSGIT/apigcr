@@ -63,6 +63,7 @@ lib/emailDesignRules.js
 lib/errorMiddleware.js
 lib/escapeLike.js
 lib/firmConfig.js
+lib/frontDoor.js
 lib/guestCode.js
 lib/hookCredentialHeaders.js
 lib/hookDrain.js
@@ -733,6 +734,7 @@ ref/migrations/2026-12-07_host_routes_s2.sql
 ref/migrations/2026-12-08_brands_br5a_cases_brand_id.sql
 ref/migrations/2026-12-08_hosts_s3a.sql
 ref/migrations/2026-12-08_hosts_s3c_comments.sql
+ref/migrations/2026-12-08_hosts_s4a_comments.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1004,6 +1006,7 @@ scripts/hookExecutionsHeaderScrub.js
 scripts/hostRoutesS2Migrate.js
 scripts/hostsS3aMigrate.js
 scripts/hostsS3cComments.js
+scripts/hostsS4aComments.js
 scripts/ingestRuleEditStampAndChangeLog.js
 scripts/keyRenewalRequestsMigrate.js
 scripts/launcherC3MoreAdminPages.js
@@ -1787,6 +1790,7 @@ tests/formsubmissions.x4.test.js
 tests/formtemplates.d4schema.test.js
 tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
+tests/frontDoor.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
 tests/guestCodeLanes.test.js

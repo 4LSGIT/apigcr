@@ -410,14 +410,89 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
 - One Worker forwards every request to the single Cloud Run URL with
   `x-original-host` + the shared secret (invariant 1). No domain mappings, no
   load balancer, no Certificate Manager.
-- Binding requirements, same slice as the Worker: (a) the origin FAILS CLOSED
+- Binding requirements: (a) the origin FAILS CLOSED
   — a request without the secret never gets a tenant from a header, and the
   bare `run.app` URL serves nothing; (b) `lib/rateLimiter.getClientIp` reads
-  `cf-connecting-ip` when, and only when, the secret is present (its own
-  header says to revisit on this change; `routes/pageLanding.js` still has the
-  inline `cf-connecting-ip || req.ip` copy); (c) an unknown host is a hard
+  `cf-connecting-ip` when, and only when, the secret is present; (c) an unknown host is a hard
   failure, never the staff app (today a host mapped to Cloud Run but absent
   from the public rows of `hosts` gets `/login`).
+- **Built (hosts-routes S4a; contract in AI_CONTEXT §0 "Front door"):** the
+  origin's half. `lib/frontDoor.js` recognises the secret header
+  `x-yc-front-door`; `routes/pageLanding.js` reads the request host through it,
+  and `lib/rateLimiter.getClientIp` (the key of every limiter built on
+  `lib/rateLimiter`) the client IP. The mode is off | accept | enforce: the
+  env var `FRONT_DOOR_MODE` wins when it names one (there before the first
+  settings load; changeable with gcloud when the app is unreachable), else the
+  row `front_door_mode`; the secrets are rows (`front_door_secret` /
+  `front_door_secret_prev`, compared trimmed). All of it is inert while the
+  mode is unset — the production state. (b) holds in `accept` and `enforce`
+  for those limiters; (a) and (c) hold in `enforce` only.
+  `routes/pageLanding.js`'s limiter keys on that same client IP in every mode
+  (it was `cf-connecting-ip || req.ip`). `lib/publicHosts.appHosts()` reads
+  the `role = 'app'` rows; `scripts/hostsS4aComments.js` (CHECK / `--apply`)
+  corrects the `hosts.role` column comment.
+- **Still to do, in order:** (1) the Worker (S4b): forwards every request to
+  the Cloud Run URL with the secret, `x-original-host` and Cloudflare's
+  `cf-connecting-ip`; the interim `vmc-booking-proxy` Worker sends none of
+  them (its visitors share one limiter bucket until it does). (2) Set the
+  secret, read the `[frontDoor] client-sent host header` log lines that mode
+  `off` writes — anything legitimate still sending `x-original-host` /
+  `X-Forwarded-Host` without the secret stops being believed — then turn
+  `accept` on. Before `accept`:
+  - **Four limiters key on `req.ip`, not on `clientIpOf`:**
+    `routes/api.hooks.js` (`<slug>:<req.ip>`), `routes/api.esign.js`,
+    `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`) and
+    `routes/ringcentral.js`. Behind the Worker `req.ip` is Cloudflare's egress
+    address — one shared bucket per hook slug, for every sender. Route the
+    four through `frontDoor.clientIpOf`.
+  - **`accept` serves the staff app for an unknown `x-original-host` from the
+    front door** (only `enforce` answers 421). The Worker is routed only on
+    hosts that are public rows, app rows or the `app_url` host.
+  (3) The crossover: every host behind Cloudflare, an app row (or
+  `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
+  only by the row: a cold instance, or one whose first settings load fails,
+  reads the row as unset and runs `off`. Before `enforce`:
+  - **The loopback exemption is likely unsound on Cloud Run — plan on
+    replacing it.** It reads `req.socket.remoteAddress`. `lib/rateLimiter.js`
+    recorded `req.ip` reading `::1` for external traffic (2026-08-05), so the
+    container most likely sees external requests on a loopback socket; the
+    exemption would then admit everything and `enforce` would refuse nothing.
+    Replace it with a per-process random token the three loopback callers
+    send (`services/mcp/tools.js`, `services/casey/tools/api_get.js`,
+    `issueReportPost.js`); measure the socket address first only to confirm.
+  - **A cold `enforce` instance holds a front-door request up to 3 s**
+    (`READY_WAIT_MS`) for the host list. `POST /hooks/:slug` must answer
+    RingCentral inside 3 s. Judge the `app_url` host without waiting for the
+    list (it needs no row); wait only for a host that is not it.
+  - **Secret rotation order:** the new value into the row
+    (`front_door_secret`, the old one into `_prev`) FIRST, wait one 60 s
+    settings TTL so every instance knows it, THEN the Worker — or add a
+    refresh-on-miss like the internal key's. The other order refuses the
+    Worker's requests for up to a minute.
+  - **The Scheduler job URLs must stay exact**: `DIRECT_PATHS` is
+    case-sensitive with no trailing slash (`/process-jobs/` is refused).
+  - **Callers that reach the service directly and are NOT known from the
+    repo** (each would get 403 under `enforce` unless it goes through the front
+    door or joins `DIRECT_PATHS`): whether `CLOUD_TASKS_TARGET_URL` is set on
+    the service (the task paths are exempt either way); which host every
+    webhook sender is configured with in its own console (`/hooks/:slug` —
+    RingCentral, Jotform, Calendly, SES and the rest; `/webhooks/*` e-sign;
+    `/api/email/ingest` — `ref/gas.js` posts to `app.4lsg.com`; Pabbly; OAuth
+    redirect URIs); any Pub/Sub or Eventarc push (none in the repo or
+    `ref/INFRA_GCP.md`); uptime checks.
+  - **Turning `enforce` off when the front door is down** is
+    `gcloud run services update … --update-env-vars FRONT_DOOR_MODE=off`: the
+    env var wins over the row, and the SU console is behind the gate. Rehearse
+    it once before the crossover.
+  - No health path exists in the repo (Cloud Run's default startup probe is
+    TCP); a configured HTTP probe would need a `DIRECT_PATHS` entry.
+- **The three `front_door_*` keys are PLATFORM settings, not a firm's choice**
+  (Fred, 2026-12-08). They live in `app_settings` only because, with one
+  tenant, that is the only store that changes without a deploy (and the mode
+  already prefers the env var). (1) After the
+  crossover `enforce` is the only behaviour: retire `front_door_mode` and the
+  off / accept code paths. (2) With tenancy (YCv3 P0) the secret pair moves to
+  platform-level config; it must never be a row a tenant can read or write.
 - Accepted: Cloudflare terminates TLS for app traffic too. A tenant apex only
   works where the tenant's DNS flattens CNAMEs; otherwise `www` + an apex
   redirect.
@@ -471,7 +546,7 @@ AI_CONTEXT §0 "Hosts"): a host is "registered" by being an active row —
 `landing_hosts` setting is no longer read (its row is deleted by
 `scripts/hostsS3aMigrate.js --retire-setting`). The Addresses screen lists them read-only (S3b: `host_rows` on
 `GET /api/host-routes`). Still to build: an editor (rows change in
-the SU db console), reading `role = 'app'` rows (stored, not read), a brand's host in production
+the SU db console), a brand's host in production
 (S3c built the mechanism — `brand_id` groups the hosts, `primaryFor` /
 `brandOf` / `publicUrlFor` — but no row carries a brand until S4's Worker
 passes the real host; `brandService`'s `public_url` fallback reads it, and Host → brand

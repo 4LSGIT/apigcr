@@ -22,6 +22,15 @@ var corsOptions = {
 app.use(cors(corsOptions));
 app.set('trust proxy', 1);//google cloud run
 
+// The front door (lib/frontDoor.js): judges whether the request came through
+// the firm's own proxy (the shared secret in x-yc-front-door) and deletes that
+// header. Inert while front_door_mode is unset / 'off'. Position is
+// load-bearing: after cors (a refusal is readable cross-origin) and trust
+// proxy; BEFORE everything that reads the host (pageHostMiddleware), keys a
+// limiter on the client IP, or records request headers (the /hooks receiver,
+// the audit log) — the secret must be gone before any of them runs.
+app.use(require("./lib/frontDoor").middleware());
+
 // Response compression. Nothing in front of app.4lsg.com compresses (requests
 // hit Cloud Run's Google Frontend directly, and GFE passes bodies through
 // as-is), so without this every byte ships identity-encoded — index.html alone

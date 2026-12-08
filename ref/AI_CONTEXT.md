@@ -33,7 +33,7 @@ body. Governing migrations in `ref/migrations/`.*
   `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
   `role` public | app, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
   active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
-  `role = 'public' AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`; `list()`,
+  `role IN ('public', 'app') AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`, the public rows kept apart from the app rows; `list()`,
   `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
   first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
   brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
@@ -54,10 +54,67 @@ body. Governing migrations in `ref/migrations/`.*
   `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
   serves in place under the same allowlist; (4) two primaries or none never throw —
   the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
-  rows are stored and NOT read. No editor: rows change in the SU db
+  rows are read for ONE caller — `appHosts()` (names only), for `lib/frontDoor.kindOfHost` — and are
+  never in `list()` / `rows()`; a public row is never in `appHosts()`; any other role is ignored
+  (S4a). No editor: rows change in the SU db
   console (other instances converge within 60 s). `landing_redirect` stays a setting.
   Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
   `--retire-setting` after it is live).
+- **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08):** the one place that decides
+  whether a request came through the firm's own proxy, and so which of its headers are believed.
+  The proxy (the Cloudflare Worker, S4b — not built) proves itself with a shared secret in the
+  header `x-yc-front-door`, compared in constant time against `front_door_secret` /
+  `front_door_secret_prev` (kind `secret`, dual slot like the internal key; an empty slot matches
+  nothing; stored values are compared trimmed, the header as sent). The MODE: the env var
+  `FRONT_DOOR_MODE`, when it is `off` / `accept` / `enforce`, IS the mode and the row is not
+  consulted; only otherwise does the row `front_door_mode` decide (console-only; unset, blank or
+  anything else = `off`). Env first because it is there before the first settings load and can be
+  changed with gcloud when the app cannot be reached (the way out of an `enforce` lockout); the
+  row is the no-deploy convenience for off / accept. An `enforce` set ONLY by the row has a
+  cold-start window — a cold instance, or one whose first settings load fails, reads the row as
+  unset and runs `off` — so the crossover sets `enforce` by env. The modes:
+  **off** — today's behaviour, and a correct secret changes nothing: the host is
+  `x-original-host`, else `req.hostname` (both client-suppliable, hence pageLanding's union
+  rule), the client IP the last X-Forwarded-For element; the middleware only logs a client-sent
+  `x-original-host` / `X-Forwarded-Host` that differs from the raw `Host` (`[frontDoor]
+  client-sent host header …`, one line per (Host, header name) per hour showing the first value
+  seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
+  the evidence for turning `accept` on. **accept** — nothing is refused; from the front door the host is
+  `x-original-host` (the raw `Host` when missing or blank) and the client IP is
+  `cf-connecting-ip`; from anyone else the host is the raw `Host` ONLY and the IP the last XFF
+  element. **enforce** — `accept`, and a request without the secret is refused (403) unless its
+  SOCKET is loopback (the MCP tools and Casey's `api_get` call `127.0.0.1`) or its path is on
+  `DIRECT_PATHS`; a front-door request whose host is neither public nor app
+  (`kindOfHost`: a public row | the `app_url` host or an app row | unknown) is refused (421).
+  `enforce` is for the crossover only, once every host is behind the front door. All three keys
+  are PLATFORM settings, not a firm's choice (they are rows only because that is the one store
+  that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
+  `clientIpOf`) and `lib/rateLimiter.getClientIp` (= `clientIpOf`, the key of every limiter built
+  on `lib/rateLimiter` — pageLanding's own limiter too, which until S4a keyed on
+  `cf-connecting-ip || req.ip`). NOT through it: four limiters key on `req.ip` —
+  `routes/api.hooks.js` (`<slug>:<req.ip>`), `routes/api.esign.js`, `routes/api.emailIngest.js`
+  (express-rate-limit `keyGenerator`) and `routes/ringcentral.js`; behind the Worker `req.ip` is
+  Cloudflare's egress address, one shared bucket (`ref/plans.md`, before `accept`).
+  Invariants: (1) the middleware is mounted in `server.js` right after `trust proxy`, before
+  anything that reads the host, keys a limiter or records headers, and DELETES the secret header
+  (and its `rawHeaders` pair) in every mode; the name is also on the audit log's and the hook
+  receiver's credential-header lists as a net; (2) the request is judged once (`{mode,
+  fromDoor}` on a Symbol) and that never throws — if reading the settings THROWS, the request is
+  "not from the front door" under the last mode read. That covers a throw only: `firmConfig.cfg`
+  does not throw for a registered key, so an empty settings cache reads as "row unset", and a
+  secret not loaded yet matches nothing (under env `enforce` a cold instance refuses, it does
+  not open); the env var is what holds the mode; (3) the
+  gate's own error lets the request through in `off` / `accept` and refuses it (503) in
+  `enforce`; (4) `DIRECT_PATHS` is exact paths / anchored bounded patterns of the machine
+  callers that reach Cloud Run directly (Cloud Scheduler `/process-jobs`, `/mailbox-ingest`;
+  Cloud Tasks `/process-job/<id>`, `/process-domain-event/<id>`, `/process-hook-execution/<id>`,
+  `/internal/hook-replay`) — never a prefix; an exemption opens nothing, each route keeps its
+  own credential; a new direct machine caller adds its path there in the same slice; (5) a new
+  reader of the request host or of `cf-connecting-ip` goes through this module, never the
+  headers. Before `enforce` may be used: the loopback exemption is likely unsound on Cloud Run
+  (an external request's socket may itself be loopback) and is to be replaced by a per-process
+  token (`ref/plans.md`). The `hosts.role` column comment is corrected by
+  `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`).
 - **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
   a public (landing) host to what the platform already serves at a canonical path:
   kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →

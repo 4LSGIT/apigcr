@@ -67,12 +67,12 @@ afterEach(() => {
 });
 
 describe('what it reads', () => {
-  test('one statement: the active public rows, primary first, then by id', async () => {
+  test('one statement: the active rows of both roles, primary first, then by id', async () => {
     db.answers.push(ROWS);
     await publicHosts.prime();
     expect(db.calls).toEqual([publicHosts.SELECT_SQL]);
-    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role = 'public' AND status = 'active' ORDER BY \(brand_id IS NULL\) DESC, is_primary DESC, id$/);
-    expect(publicHosts.SELECT_SQL).toMatch(/^SELECT id, hostname, is_primary, redirect_to_primary, brand_id FROM hosts /);
+    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role IN \('public', 'app'\) AND status = 'active' ORDER BY \(brand_id IS NULL\) DESC, is_primary DESC, id$/);
+    expect(publicHosts.SELECT_SQL).toMatch(/^SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id FROM hosts /);
   });
 
   test('list() is the hostnames in that order; primary() the first; rows() carries booleans', async () => {
@@ -432,6 +432,95 @@ describe('a load that never answers is ended after its time limit', () => {
     expect(clr).toHaveBeenCalledWith(timers[0]);       // cleared when the query settled
     await wait(LIMIT + 40);
     expect(errSpy.mock.calls.map((c) => c[0]).filter((m) => /did not answer/.test(m))).toEqual([]);
+  });
+});
+
+// hosts-routes S4a: the app rows are read, and kept apart.
+describe('app rows (role app) are read apart from the public hosts', () => {
+  const MIXED = [
+    { id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 2, hostname: 'App.4LSG.com:443', role: 'app', is_primary: 1, redirect_to_primary: 1, brand_id: null },
+    { id: 3, hostname: 'www.4lsg.com', role: 'public', is_primary: 0, redirect_to_primary: 1, brand_id: null },
+    { id: 4, hostname: 'staff.vmc.example', role: 'app', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+    { id: 5, hostname: 'api.4lsg.com', role: 'api', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 6, hostname: 'blank-role.example', role: '', is_primary: 0, redirect_to_primary: 0, brand_id: null },
+  ];
+
+  test('appHosts(): the app rows\' names, normalized, id order', async () => {
+    db.answers.push([MIXED[3], ...MIXED.slice(0, 3), ...MIXED.slice(4)]);
+    await publicHosts.prime();
+    expect(publicHosts.appHosts()).toEqual(['app.4lsg.com', 'staff.vmc.example']);
+  });
+
+  test('an app row is NEVER a public host: not in list() / rows(), no primary, no brand, no redirect', async () => {
+    db.answers.push(MIXED);
+    await publicHosts.prime();
+    expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com']);
+    expect(publicHosts.rows().map((r) => r.id)).toEqual([1, 3]);
+    expect(publicHosts.primary()).toBe('4lsg.com');
+    expect(publicHosts.primaryFor(7)).toBeNull();                 // brand 7 has an app row only
+    expect(publicHosts.brandOf('staff.vmc.example')).toBeNull();
+    expect(publicHosts.primaryOfGroup('app.4lsg.com')).toBeNull();
+    expect(publicHosts.redirectsToPrimary('app.4lsg.com')).toBe(false);   // its row is flagged — and is not a public row
+    expect(errSpy).not.toHaveBeenCalled();                        // the app rows' is_primary are not counted as a second primary
+  });
+
+  test('a public row is NEVER an app host; a row of any other role is neither', async () => {
+    db.answers.push(MIXED);
+    await publicHosts.prime();
+    const app = publicHosts.appHosts();
+    for (const h of ['4lsg.com', 'www.4lsg.com', 'api.4lsg.com', 'blank-role.example']) expect(app).not.toContain(h);
+    for (const h of ['api.4lsg.com', 'blank-role.example']) expect(publicHosts.list()).not.toContain(h);
+  });
+
+  test('the role is matched as the column\'s collation would: case and trailing spaces ignored', async () => {
+    db.answers.push([
+      { id: 1, hostname: 'a.example', role: 'PUBLIC', is_primary: 1, redirect_to_primary: 0 },
+      { id: 2, hostname: 'b.example', role: 'App ', is_primary: 0, redirect_to_primary: 0 },
+      { id: 3, hostname: 'c.example', role: ' app', is_primary: 0, redirect_to_primary: 0 },
+      { id: 4, hostname: 'd.example', role: 'apps', is_primary: 0, redirect_to_primary: 0 },
+    ]);
+    await publicHosts.prime();
+    expect(publicHosts.list()).toEqual(['a.example']);
+    expect(publicHosts.appHosts()).toEqual(['b.example']);
+  });
+
+  test('app rows: a blank name is skipped, a repeated one counted once, the caller gets a copy', async () => {
+    db.answers.push([
+      { id: 3, hostname: 'app.4lsg.com', role: 'app' }, { id: 1, hostname: '  ', role: 'app' },
+      { id: 2, hostname: 'APP.4lsg.com', role: 'app' }, { id: 9, hostname: 'z.example', role: 'app' }, { hostname: 'noid.example', role: 'app' },
+    ]);
+    await publicHosts.prime();
+    expect(publicHosts.appHosts()).toEqual(['noid.example', 'app.4lsg.com', 'z.example']);
+    publicHosts.appHosts().push('evil.example');
+    expect(publicHosts.appHosts()).toEqual(['noid.example', 'app.4lsg.com', 'z.example']);
+  });
+
+  test('a failed refresh keeps the last app rows; a reset empties them; a seed sets them', async () => {
+    db.answers.push(MIXED);
+    await publicHosts.prime();
+    db.answers.push(new Error('blip'));
+    await publicHosts.prime();
+    expect(publicHosts.appHosts()).toEqual(['app.4lsg.com', 'staff.vmc.example']);
+    publicHosts._test({ resetCache: true });
+    publicHosts._test({ db: null });
+    expect(publicHosts.appHosts()).toEqual([]);
+    publicHosts._test({ rows: [{ id: 1, hostname: '4lsg.com', is_primary: 1 }, { id: 2, hostname: 'app.4lsg.com', role: 'app' }] });
+    expect(publicHosts.appHosts()).toEqual(['app.4lsg.com']);
+    expect(publicHosts.list()).toEqual(['4lsg.com']);              // a seed row without a role is a public row
+    publicHosts._test({ rows: [{ id: 1, hostname: '4lsg.com', is_primary: 1 }] });
+    expect(publicHosts.appHosts()).toEqual([]);                    // a later load without app rows clears them
+  });
+
+  test('appHosts() starts a refresh when the copy is stale, like every other read', async () => {
+    db.answers.push(MIXED);
+    await publicHosts.prime();
+    now += publicHosts.TTL_MS;
+    db.answers.push([MIXED[0]]);
+    expect(publicHosts.appHosts()).toEqual(['app.4lsg.com', 'staff.vmc.example']);   // the current copy
+    await settle();
+    expect(db.calls).toHaveLength(2);
+    expect(publicHosts.appHosts()).toEqual([]);
   });
 });
 

@@ -26,10 +26,13 @@
  *     2. non-landing hosts: never serve a page; 302 the migrated public GET
  *        surface to the canonical landing host when landing_redirect = '1'.
  *
- *   Effective host = x-original-host header (set by the Cloudflare Worker /
- *   proxy in front of mapped domains) falling back to req.hostname
- *   (X-Forwarded-Host aware — trust proxy is 1). Non-landing hosts never
- *   touch the DB here.
+ *   Effective host = lib/frontDoor.hostOf(req). With front_door_mode off
+ *   (today): the x-original-host header falling back to req.hostname
+ *   (X-Forwarded-Host aware — trust proxy is 1), both client-suppliable,
+ *   which is why the gate reads the union of every candidate
+ *   (isLandingRequest). In accept / enforce: x-original-host only from a
+ *   request that carried the front-door secret, the raw Host from anyone
+ *   else. Non-landing hosts never touch the DB here.
  *
  * Submission envelope (FLAT — deliberately not the {body,headers,...} shape
  * the /hooks/:slug HTTP receiver builds):
@@ -45,7 +48,11 @@
  * Anti-spam (this slice, all in-memory / per-instance):
  *   - Honeypot: non-empty `website` field → silently drop, still 303.
  *   - Rate limit: 10 POSTs/min/IP (fixed window) → silently drop, still 303.
- *   Client IP = cf-connecting-ip header falling back to req.ip.
+ *   Client IP = lib/frontDoor.clientIpOf(req), the key of every limiter
+ *   built on lib/rateLimiter (getClientIp): the last X-Forwarded-For element, or
+ *   cf-connecting-ip on a request that came through the front door. Until
+ *   hosts-routes S4a this was `cf-connecting-ip || req.ip`, so any client
+ *   could name its own bucket.
  *
  * Auto-mounts via the routes/ scan in server.js. `/p/:slug` is two segments,
  * so the single-segment `GET /:page` static catch-all doesn't intercept it
@@ -60,19 +67,25 @@ const hostRouteService = require('../services/hostRouteService');
 const bookShell = require('../lib/bookShell');
 const taskQueue = require('../lib/taskQueue');
 const publicHosts = require('../lib/publicHosts');
+const frontDoor = require('../lib/frontDoor');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
 
+/** The rate-limit key: never a header the client chose (lib/frontDoor.js). */
 function clientIp(req) {
-  return req.headers['cf-connecting-ip'] || req.ip;
+  return frontDoor.clientIpOf(req);
 }
 
-/** Effective host: proxy-supplied original host, else Express's (XFH-aware). */
+/**
+ * Effective host (lib/frontDoor.hostOf). front_door_mode off: the
+ * proxy-supplied original host, else Express's (XFH-aware) — a client can set
+ * either. accept / enforce: x-original-host from the front door, the raw
+ * Host from anyone else.
+ */
 function effectiveHost(req) {
-  const raw = req.headers['x-original-host'] || req.hostname || '';
-  return String(raw).toLowerCase().replace(/:\d+$/, '');
+  return frontDoor.hostOf(req);
 }
 
 // ── Rate limiter: fixed 60s window, 10 POSTs per IP, in-memory ──
@@ -427,7 +440,8 @@ function redirectsEnabled() {
 
 /**
  * LANDING MEMBERSHIP IS A SECURITY DECISION, so it must not rest on a single
- * client-suppliable header. effectiveHost() prefers x-original-host, and
+ * client-suppliable header. With front_door_mode off, effectiveHost() prefers
+ * x-original-host, and
  * under trust proxy req.hostname prefers X-Forwarded-Host — both arrive from
  * the client on this chain (see lib/rateLimiter's XFF note: only the LAST
  * XFF element is GFE-appended; named host headers are pass-through). Without
@@ -441,14 +455,16 @@ function redirectsEnabled() {
  * therefore only ever RESTRICT a request (harmless), never widen it: the raw
  * Host on a request that truly arrived via the landing domain mapping is the
  * landing host, and no header removes it from the candidate set.
+ *
+ * The candidates come from lib/frontDoor.hostCandidates: those three while
+ * front_door_mode is off. In accept / enforce the set is ONE name — the
+ * x-original-host of a request that proved it came through the front door,
+ * else the raw Host — because the two headers are then not read from anyone
+ * else, so there is nothing left for a client to forge.
  */
 function isLandingRequest(req, lHosts) {
   if (!lHosts.length) return false;
-  const candidates = [
-    req.headers['x-original-host'],
-    String(req.headers['x-forwarded-host'] || '').split(',')[0],
-    req.headers.host,
-  ];
+  const candidates = frontDoor.hostCandidates(req);
   return candidates.some((c) => c && lHosts.includes(normalizeHostValue(c)));
 }
 
@@ -883,8 +899,8 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       //    segment is one character is reserved (pageService.isReservedPath):
       //    refused at write, and never looked up here.
       //
-      //    `host` is effectiveHost(), which a client can set (x-original-host),
-      //    so the lookup is held to landing hosts: a row on any other host —
+      //    `host` is effectiveHost(), which a client can set (x-original-host)
+      //    while front_door_mode is off, so the lookup is held to landing hosts: a row on any other host —
       //    an old one, or one whose host is no longer a public host — never serves.
       //    The lookup is a Map read while its cache is fresh (60 s).
       if (!allowed && lHosts.includes(host)) {

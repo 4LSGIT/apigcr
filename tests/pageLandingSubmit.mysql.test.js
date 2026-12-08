@@ -73,7 +73,7 @@ maybe('a landing-page submission on real MySQL', () => {
   const q = async (sql, p) => (await pool.query(sql, p))[0];
   const submit = (slug, body) => fetch(`${base}/p/${slug}`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': `10.1.1.${++ipSeq}` },
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': `10.1.1.${++ipSeq}` },   // the limiter's key: the last X-Forwarded-For element (lib/frontDoor.clientIpOf)
     body,
   });
 

@@ -698,6 +698,34 @@ suite('hosts on the real engine', () => {
       expect([publicHosts.redirectsToPrimary('www.vmc.example'), publicHosts.primaryOfGroup('www.vmc.example')]).toEqual([true, 'vmc.example']);
     });
 
+    // hosts-routes S4a: the statement reads both roles; the reader keeps them apart.
+    test('app rows on the real engine: appHosts() has them, list() never does; off rows and other roles are in neither', async () => {
+      await conn.query(migrate.CREATE_HOSTS);
+      await conn.query(`INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES
+        ('app.4lsg.com', 'app', 1, 1, NULL, 'active'),
+        ('4lsg.com', 'public', 1, 0, NULL, 'active'),
+        ('old-app.4lsg.com', 'app', 0, 0, NULL, 'off'),
+        ('4lsg.yisracase.com', 'APP', 0, 0, NULL, 'active'),
+        ('api.4lsg.com', 'api', 1, 0, NULL, 'active'),
+        ('www.4lsg.com', 'public', 0, 1, NULL, 'active'),
+        ('staff.vmc.example', 'app', 1, 0, 7, 'active')`);
+      const [raw] = await conn.query(publicHosts.SELECT_SQL);
+      // what the engine returns: both roles (matched by its collation), active only, no other role
+      expect(raw.map((r) => `${r.hostname}/${r.role}`).sort()).toEqual(
+        ['4lsg.com/public', '4lsg.yisracase.com/APP', 'app.4lsg.com/app', 'staff.vmc.example/app', 'www.4lsg.com/public']);
+      const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await publicHosts.prime();
+        expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com']);
+        expect(publicHosts.appHosts()).toEqual(['app.4lsg.com', '4lsg.yisracase.com', 'staff.vmc.example']);
+        expect(publicHosts.primary()).toBe('4lsg.com');
+        expect(publicHosts.primaryFor(7)).toBeNull();
+        expect(publicHosts.redirectsToPrimary('app.4lsg.com')).toBe(false);
+        expect(publicHosts.rows().map((r) => r.hostname)).toEqual(['4lsg.com', 'www.4lsg.com']);
+        expect(spy).not.toHaveBeenCalled();     // the app rows marked primary are not a second primary of any group
+      } finally { spy.mockRestore(); }
+    });
+
     test('no table yet (the backend ahead of the migration): the first load fails, the list is empty, ready() still settles', async () => {
       const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
       try {
@@ -857,6 +885,179 @@ suite('hosts on the real engine', () => {
         expect(() => comments.assertTestUrl(url)).toThrow(/HOSTS_S3C_TEST_DB_URL must name a local \*_test database on a port other than 3306/);
       }
       expect(comments.assertTestUrl('mysql://root@127.0.0.1:3379/yc_hosts_test').port).toBe('3379');
+    });
+  });
+
+  // hosts-routes S4a — scripts/hostsS4aComments.js rewrites the one column
+  // comment S4a made false (hosts.role: the app rows are read now). Same
+  // database, same file, for the same reason as the S3c block above.
+  describe('the S4a comment script (hosts.role)', () => {
+    const s4a = require('../scripts/hostsS4aComments');
+    const S4A_SCRIPT = path.join(ROOT, 'scripts', 'hostsS4aComments.js');
+    const [NAME, DDL, SHORT, OLD, NEW] = s4a.TARGETS[0];
+    const crun = async (opts = {}) => {
+      const log = [];
+      let err = null;
+      try { await s4a.run(conn, { log: (x) => log.push(x), ...opts }); } catch (e) { err = e; }
+      return { log: log.join('\n'), err };
+    };
+    const cols = async () => (await conn.query(
+      "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, EXTRA AS extra, ORDINAL_POSITION AS pos, CHARACTER_SET_NAME AS cs, COLLATION_NAME AS collation, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' ORDER BY ORDINAL_POSITION"))[0];
+    const keys = async () => (await conn.query(
+      "SELECT INDEX_NAME AS n, NON_UNIQUE AS nu, SEQ_IN_INDEX AS q, COLUMN_NAME AS c FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' ORDER BY INDEX_NAME, SEQ_IN_INDEX"))[0];
+    const noComment = (rows) => rows.map(({ comment, ...rest }) => rest);
+    const s4aCli = (args) => {
+      const r = spawnSync(process.execPath, [S4A_SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 20000, env: { ...process.env, HOSTS_S4A_TEST_DB_URL: URL_ } });
+      return { code: r.status, out: String(r.stdout || ''), lastLine: String(r.stdout || '').trim().split('\n').pop() };
+    };
+    beforeEach(async () => { await run({ apply: true }); });       // the table as S3a's --apply leaves it
+
+    test('one target, role; the old comment it expects is the one S3a\'s CREATE wrote and the one ref/database.sql carries', async () => {
+      expect(s4a.TARGETS).toHaveLength(1);
+      expect([NAME, SHORT]).toEqual(['role', 'varchar(16)|NO|public']);
+      const live = (await cols()).find((c) => c.name === 'role');
+      expect(live.comment).toBe(OLD);
+      expect(OLD).toMatch(/Only public rows are read today \(lib\/publicHosts\.js\)$/);
+      expect(NEW).not.toMatch(/Only public rows/);
+      expect(NEW).toMatch(/appHosts\(\)/);
+      expect(NEW.startsWith(OLD.slice(0, OLD.indexOf(' Only public rows')))).toBe(true);     // the first two sentences stand
+      expect(NEW.length).toBeLessThanOrEqual(1024);
+      // the dump: the column as production has it — the definition the MODIFY restates, and (until --apply runs there) the old comment
+      const line = tableDdl('hosts').split('\n').find((l) => l.trim().startsWith('`role` '));
+      const m = /^\s*`role` varchar\(16\) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT '(.*)',$/.exec(line);
+      expect(m).not.toBeNull();
+      expect([OLD, NEW]).toContain(m[1].replace(/''/g, "'"));
+      expect(DDL).toBe("varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public'");
+      expect([live.type, live.nullable, live.dflt, live.cs, live.collation]).toEqual(['varchar(16)', 'NO', 'public', 'utf8mb4', 'utf8mb4_general_ci']);
+    });
+
+    test('CHECK writes nothing and names the column', async () => {
+      const before = await cols();
+      const r = await crun();
+      expect(r.err).toBeNull();
+      expect(r.log).toMatch(/comments to rewrite — role$/m);
+      expect(r.log).toMatch(/GO — CHECK passed, nothing written\. --apply rewrites the comment of role \(no other change\)\. Next: node scripts\/hostsS4aComments\.js --apply$/);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('--apply rewrites exactly that comment: every shape, collation, position, key and row is as before', async () => {
+      await conn.query("INSERT INTO hosts (hostname, role, is_primary) VALUES ('app.4lsg.com', 'app', 1)");
+      const [before, keysBefore, rowsBefore] = [await cols(), await keys(), await hosts()];
+      const r = await crun({ apply: true });
+      expect(r.err).toBeNull();
+      expect(r.log).toMatch(/GO — the comment of role now describes S4a; nothing else changed\.$/);
+      const after = await cols();
+      expect(noComment(after)).toEqual(noComment(before));
+      expect(await keys()).toEqual(keysBefore);
+      expect(await hosts()).toEqual(rowsBefore);
+      for (const c of after) {
+        const was = before.find((b) => b.name === c.name).comment;
+        expect([c.name, c.comment]).toEqual([c.name, c.name === 'role' ? NEW : was]);
+      }
+      // the default still applies, and the reader reads both roles
+      await conn.query("INSERT INTO hosts (hostname) VALUES ('dflt.4lsg.com')");
+      expect((await hosts()).find((h) => h.hostname === 'dflt.4lsg.com').role).toBe('public');
+      publicHosts._test({ db: conn, resetCache: true });
+      try {
+        await publicHosts.prime();
+        expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com', 'dflt.4lsg.com']);
+        expect(publicHosts.appHosts()).toEqual(['app.4lsg.com']);
+      } finally { publicHosts._test({ db: null, resetCache: true }); }
+    });
+
+    test('a second run has nothing to do — CHECK and --apply', async () => {
+      expect((await crun({ apply: true })).err).toBeNull();
+      const before = await cols();
+      for (const apply of [false, true]) {
+        const again = await crun({ apply });
+        expect(again.err).toBeNull();
+        expect(again.log).toMatch(/comments to rewrite — none/);
+        expect(again.log).toMatch(/GO — the comment of hosts\.role already describes S4a; nothing to do\.$/);
+      }
+      expect(await cols()).toEqual(before);
+    });
+
+    test('it runs after the S3c script and before it alike: each leaves the other\'s columns alone', async () => {
+      const s3c = require('../scripts/hostsS3cComments');
+      expect((await crun({ apply: true })).err).toBeNull();
+      await s3c.run(conn, { apply: true, log: () => {} });
+      const live = new Map((await cols()).map((c) => [c.name, c.comment]));
+      expect(live.get('role')).toBe(NEW);
+      for (const t of s3c.TARGETS) expect([t[0], live.get(t[0])]).toEqual([t[0], t[4]]);
+      expect((await crun({ apply: true })).log).toMatch(/comments to rewrite — none/);
+    });
+
+    test('a comment that is neither the old nor the new one is refused, nothing rewritten — CHECK and --apply', async () => {
+      await conn.query(`ALTER TABLE hosts MODIFY COLUMN \`role\` ${DDL} COMMENT 'someone edited this by hand'`);
+      const before = await cols();
+      for (const apply of [false, true]) {
+        const r = await crun({ apply });
+        expect(r.err && r.err.message).toMatch(/hosts\.role has a comment that is neither S3a's nor S4a's/);
+        expect(r.log).not.toMatch(/GO —/);
+        expect(await cols()).toEqual(before);
+      }
+    });
+
+    test('a column of another shape is refused, nothing rewritten', async () => {
+      await conn.query("ALTER TABLE hosts MODIFY COLUMN `role` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'app' COMMENT ?", [OLD]);
+      const before = await cols();
+      const r = await crun({ apply: true });
+      expect(r.err && r.err.message).toMatch(/hosts\.role is varchar\(16\)\|NO\|app, expected varchar\(16\)\|NO\|public/);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('the new comment is the one the migration record carries, word for word', () => {
+      const record = fs.readFileSync(path.join(ROOT, 'ref', 'migrations', '2026-12-08_hosts_s4a_comments.sql'), 'utf8');
+      const stmt = 'ALTER TABLE `hosts` MODIFY COLUMN `role` ' + DDL + "\n  COMMENT '" + NEW.replace(/'/g, "''") + "';";
+      expect(record.includes(stmt)).toBe(true);
+      expect(record.match(/^ALTER TABLE/gm)).toHaveLength(1);
+    });
+
+    test.each([
+      ['the default', "varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'app'"],
+      ['the collation', "varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT 'public'"],
+      ['the length', "varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public'"],
+      ['the nullability', "varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT 'public'"],
+    ])('an ALTER that changed more than the comment (%s) is caught by the script itself', async (_what, bad) => {
+      const t = s4a.TARGETS[0];
+      t[1] = bad;
+      try {
+        const r = await crun({ apply: true });
+        expect(r.err && r.err.message).toMatch(/hosts changed shape at role/);
+        expect(r.log).not.toMatch(/GO —/);
+      } finally { t[1] = DDL; }
+    });
+
+    test('no hosts table: refused', async () => {
+      await conn.query('DROP TABLE hosts');
+      const r = await crun({ apply: true });
+      expect(r.err && r.err.message).toMatch(/no hosts table here/);
+    });
+
+    test('as Fred runs it: CHECK, --apply, CHECK each end on ONE GO line; an unknown flag is refused, not read as CHECK', async () => {
+      const chk = s4aCli([]);
+      expect([chk.code, chk.lastLine]).toEqual([0, 'GO — CHECK passed, nothing written. --apply rewrites the comment of role (no other change). Next: node scripts/hostsS4aComments.js --apply']);
+      expect((await cols()).find((c) => c.name === 'role').comment).toBe(OLD);
+      const typo = s4aCli(['--aply']);
+      expect([typo.code, typo.lastLine]).toEqual([1, 'NO-GO — stopped. A ✓ above is what landed; rerun to resume.']);
+      expect(typo.out).toMatch(/unknown argument --aply/);
+      expect((await cols()).find((c) => c.name === 'role').comment).toBe(OLD);
+      const app = s4aCli(['--apply']);
+      expect([app.code, app.lastLine]).toEqual([0, 'GO — the comment of role now describes S4a; nothing else changed.']);
+      expect((await cols()).find((c) => c.name === 'role').comment).toBe(NEW);
+      const chk2 = s4aCli([]);
+      expect([chk2.code, chk2.lastLine]).toEqual([0, 'GO — the comment of hosts.role already describes S4a; nothing to do.']);
+      for (const r of [chk, typo, app, chk2]) expect(r.out.match(/^(GO|NO-GO) — /gm)).toHaveLength(1);
+    });
+
+    test('its test override cannot name production', () => {
+      for (const url of ['mysql://root@127.0.0.1:3306/yc_hosts_test', 'mysql://root@127.0.0.1/yc_hosts_test', 'mysql://root@127.0.0.1:3379/yc_hosts', 'mysql://root@db.example.com:3379/yc_hosts_test', 'nope']) {
+        expect(() => s4a.assertTestUrl(url)).toThrow(/HOSTS_S4A_TEST_DB_URL must name a local \*_test database on a port other than 3306/);
+      }
+      expect(s4a.assertTestUrl('mysql://root@127.0.0.1:3379/yc_hosts_test').port).toBe('3379');
+      const src = fs.readFileSync(S4A_SCRIPT, 'utf8');
+      expect(src).toMatch(/SET SESSION lock_wait_timeout = 5/);
+      expect(src).toMatch(/if \(testUrl\) \{\n\s+assertTestUrl\(testUrl\);/);
     });
   });
 });

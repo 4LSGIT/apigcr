@@ -264,8 +264,10 @@ The config endpoint deliberately never exposes `buffer_min`, `min_notice_min`,
 | Read rate limit exceeded | Real `429` |
 
 Client IP is the **last** `X-Forwarded-For` element (the GFE-appended peer), not
-`cf-connecting-ip` — `app.4lsg.com` is direct Cloud Run, so that header is
-client-suppliable and keying on it gave every request its own bucket.
+`cf-connecting-ip` — a request that reaches Cloud Run directly can set that header
+itself, and keying on it gave every request its own bucket. `cf-connecting-ip` is
+read only from a request that carries the front-door secret, and only once
+`front_door_mode` is `accept` or `enforce` (`lib/frontDoor.js`; unset today).
 
 ### Concurrency
 

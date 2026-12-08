@@ -108,12 +108,15 @@ beforeEach(() => {
   taskQueue.enqueueHookExecutionDispatch.mockReset().mockResolvedValue(true);
 });
 
-// Each post gets its own client IP (cf-connecting-ip) so the per-IP rate
-// limit never trips unless a test means it to.
-function post(path, body = 'name=Ann+Lee&phone=5551234', { host, ip } = {}) {
+// Each post gets its own client IP so the per-IP rate limit never trips
+// unless a test means it to: the LAST X-Forwarded-For element, the limiter's
+// key (lib/frontDoor.clientIpOf). cf-connecting-ip was the key until
+// hosts-routes S4a; without the front-door secret it is no longer read.
+function post(path, body = 'name=Ann+Lee&phone=5551234', { host, ip, headers: extra } = {}) {
   const headers = {
     'content-type': 'application/x-www-form-urlencoded',
-    'cf-connecting-ip': ip || `10.0.0.${++ipSeq % 250}`,
+    'x-forwarded-for': ip || `10.0.0.${++ipSeq % 250}`,
+    ...(extra || {}),
   };
   if (host) headers['x-original-host'] = host;
   return fetch(base + path, { method: 'POST', headers, body, redirect: 'manual' });
@@ -304,6 +307,24 @@ describe('nothing to record — still the 303', () => {
     const res = await post('/p/ch7', 'name=a', { ip: '10.7.7.7' });
     expect(res.status).toBe(303);
     expect(hookService.recordExecution).not.toHaveBeenCalled();
+  });
+
+  // hosts-routes S4a: the key was `cf-connecting-ip || req.ip`, so a client
+  // that changed that header per request never met the limit.
+  test('rate limited whatever cf-connecting-ip the client sends: the header does not pick the bucket', async () => {
+    for (let i = 0; i < 10; i++) {
+      expect((await post('/p/ch7', 'name=a', { ip: '10.8.8.8', headers: { 'cf-connecting-ip': `10.9.9.${i}` } })).status).toBe(303);
+    }
+    expect(hookService.recordExecution).toHaveBeenCalledTimes(10);
+    hookService.recordExecution.mockClear();
+    const res = await post('/p/ch7', 'name=a', { ip: '10.8.8.8', headers: { 'cf-connecting-ip': '10.9.9.200' } });
+    expect(res.status).toBe(303);
+    expect(hookService.recordExecution).not.toHaveBeenCalled();
+  });
+
+  test('the submission\'s _ip is the limiter\'s key, not a client-sent cf-connecting-ip', async () => {
+    await post('/p/ch7', 'name=a', { ip: '203.0.113.9, 10.8.8.77', headers: { 'cf-connecting-ip': '198.51.100.1' } });
+    expect(hookService.recordExecution.mock.calls[0][3]._ip).toBe('10.8.8.77');
   });
 
   test('page without a hook: no lookup, no row', async () => {
