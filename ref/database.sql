@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-08T01:05:34.432Z
+-- Generated: 2026-12-08T01:28:15.720Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:35faf85d5132a424efeec955781bc290
+-- Fingerprint: sha256:714471210c78a392c5d28aa8b0d410c4
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2593,7 +2593,7 @@ CREATE TABLE `hooks` (
 DROP TABLE IF EXISTS `host_routes`;
 CREATE TABLE `host_routes` (
   `id` int unsigned NOT NULL,
-  `host` varchar(255) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'a registered public host, lower-case, no scheme or port (landing_hosts today); never the app host',
+  `host` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'an active public host (`hosts`), lower-case, no scheme or port; never the app host',
   `path` varchar(255) COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT 'empty string = the host root; else /a or /a/b: lower-case [a-z0-9-] segments, no trailing slash, first segment never one character (reserved). Empty, not NULL, so UNIQUE(host, path) holds for the root too',
   `kind` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'page | booking | form | redirect (app-validated): what the address serves',
   `target` varchar(100) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'the natural key of what is served: pages.slug, booking_views.slug, form_templates.form_key or redirects.slug, by kind. Not an id and not an FK: renaming the target leaves the address dead until it is re-pointed',
@@ -2606,6 +2606,25 @@ CREATE TABLE `host_routes` (
   `created_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
   `updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Addresses: host + path on a public host bound to a page, booking view, form or short link (services/hostRouteService.js; served by routes/pageLanding.js before any canonical-host redirect). The platform allowlist (/p /b /m ...) always wins over a row here.';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `hosts`
+--
+
+DROP TABLE IF EXISTS `hosts`;
+CREATE TABLE `hosts` (
+  `id` int unsigned NOT NULL,
+  `hostname` varchar(255) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'lower-case host name, no scheme, port or path; unique',
+  `role` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT 'public | app (app-validated). public = a host the firm''s client-facing surface is served on (the landing origin); app = a host of the staff app. Only public rows are read today (lib/publicHosts.js)',
+  `is_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the host client-facing links are minted on (lib/firmConfig publicUrl) and the target of every redirect to the canonical host. Exactly one active public row should carry it (app-validated); if several or none do, the first by is_primary DESC, id is used and the reader logs it',
+  `redirect_to_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = GET and HEAD on this host answer 302 to the same URL on the primary host (routes/pageLanding.js); POST is answered in place. 0 = the host serves in place. Ignored on the primary itself',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this host belongs to; NULL = the firm. NOT READ by any code yet. No FK: brands are deactivated, never deleted',
+  `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active' COMMENT 'active | off (app-validated). off = kept but not a host of the firm: requests on it are treated as on any unknown host',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are changed in the SU db console; the app picks a change up within 60 s.';
 
 -- --------------------------------------------------------
 
@@ -5369,6 +5388,14 @@ ALTER TABLE `host_routes`
   ADD UNIQUE KEY `uq_host_routes_host_path` (`host`,`path`);
 
 --
+-- Indexes for table `hosts`
+--
+ALTER TABLE `hosts`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_hosts_hostname` (`hostname`),
+  ADD KEY `idx_hosts_brand_id` (`brand_id`);
+
+--
 -- Indexes for table `image_library`
 --
 ALTER TABLE `image_library`
@@ -6536,6 +6563,12 @@ ALTER TABLE `hooks`
 -- AUTO_INCREMENT for table `host_routes`
 --
 ALTER TABLE `host_routes`
+  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `hosts`
+--
+ALTER TABLE `hosts`
   MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
 
 --

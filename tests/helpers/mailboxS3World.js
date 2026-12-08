@@ -135,11 +135,11 @@ function makeWorld() {
     }
 
     // ── mailboxSendService: identity, credential, parent ──
-    if (sql === 'SELECT id, address, display_name, active, send_credential_id, ingest_enabled, ingest_folders FROM mailboxes WHERE id = ? LIMIT 1') {
+    if (sql === 'SELECT id, address, display_name, active, send_credential_id, ingest_enabled, ingest_folders, alias_of FROM mailboxes WHERE id = ? LIMIT 1') {
       rec();
       const b = mailboxRow(p[0]);
       return [b ? [{ id: b.id, address: b.address, display_name: b.display_name, active: b.active, send_credential_id: b.send_credential_id ?? null,
-        ingest_enabled: b.ingest_enabled ?? 1, ingest_folders: parseJsonCol(b.ingest_folders) }] : []];
+        ingest_enabled: b.ingest_enabled ?? 1, ingest_folders: parseJsonCol(b.ingest_folders), alias_of: b.alias_of ?? null }] : []];
     }
     if (sql === 'SELECT * FROM email_credentials WHERE id = ? LIMIT 1') {
       rec();

@@ -166,6 +166,20 @@ describe('G — the Case field at send time', () => {
     expect(data).toMatchObject({ type: 'mail_sent_case_link', send_id: 1, user: SENDER, case_id: 'CaseA1', provider_id: '1a2b3c4d5e6f7081', message_id: null });
   });
 
+  test('a send-as box of a plain IMAP mailbox + case: "will a copy be stored" is the PARENT\'s answer — the parent does not poll Sent, so the log row is written at send', async () => {
+    // The alias row itself names INBOX.Sent and has Ingest on; only the parent (box 1, INBOX only) counts.
+    W.cred(8, { email: 'fred@firm.test', from_name: 'Fred R', smtp_user: 'fred@firm.test' });
+    W.mailbox(9, { address: 'fred@firm.test', send_credential_id: 8, ingest_enabled: 1, imap_secret: null, imap_host: 'imap.firm.test',
+      imap_user: 'billing@firm.test', alias_of: 1, alias_label: null, ingest_folders: JSON.stringify({ 'INBOX.Sent': { emit_to_rules: false } }) });
+    W.grant(SENDER, 9, { read: 1, send: 1 });
+    const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: MSG({ mailbox_id: 9, case_id: 'CaseA1' }) });
+    expect(r.status).toBe(200);
+    expect(transport.appendSent.mock.calls[0][0]).toMatchObject({ id: 1 });
+    expect(r.json.case_link.state).toBe('linked');
+    expect(linkJobs()).toEqual([]);
+    expect(W.T.mail_sends[0]).toMatchObject({ mailbox_id: 9, case_link_state: 'linked' });
+  });
+
   test('smtp whose APPEND lands in an UNPOLLED folder + case → the log row is written AT SEND (about = the case, by = the sender); state linked', async () => {
     const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: MSG({ case_id: 'CaseA1' }) });
     expect(r.status).toBe(200);

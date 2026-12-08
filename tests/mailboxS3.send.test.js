@@ -687,6 +687,47 @@ describe('send-only identities — a Google alias as its own box (S3.1; alias_of
     expect(transport.appendSent).not.toHaveBeenCalled();
   });
 
+  // A send-as box on a NON-Google parent (2026-12-08, a Migadu identity): nobody files the
+  // copy for us, and the alias row holds no IMAP secret — the copy goes to the PARENT's
+  // Sent through the parent's login, and "is the folder polled" is asked of the parent.
+  describe('a send-as box of a plain IMAP mailbox', () => {
+    const PLAIN_ALIAS = 9;
+    function seedPlainAlias(over = {}) {
+      W.cred(8, { email: 'fred@firm.test', from_name: 'Fred R', smtp_user: 'fred@firm.test' });
+      W.mailbox(PLAIN_ALIAS, { address: 'fred@firm.test', send_credential_id: 8, ingest_enabled: 0, imap_secret: null,
+        imap_host: 'imap.firm.test', imap_user: 'billing@firm.test', alias_of: 1, alias_label: null,
+        ingest_folders: JSON.stringify({ INBOX: { emit_to_rules: true } }), ...over });
+      W.grant(SS, PLAIN_ALIAS, { read: 0, send: 1 });
+    }
+    const send = () => call('POST', '/api/mail/send', { t: tok(SS), body: { mailbox_id: PLAIN_ALIAS, to: ['client@outside.test'], subject: 'Hello', body_text: 'Hi' } });
+
+    test('the copy is APPENDed through the PARENT box login; the parent polls that folder, so the seed is scheduled', async () => {
+      seedPlainAlias();
+      const r = await send();
+      expect(r.status).toBe(200);
+      expect(transport.appendSent).toHaveBeenCalledTimes(1);
+      expect(transport.appendSent.mock.calls[0][0]).toMatchObject({ id: 1, imap_user: 'billing@firm.test', imap_secret: 'ENCv1:secret' });
+      expect(transport.appendSent.mock.calls[0][1].toString('utf8')).toMatch(/^From: "?Fred R"? <fred@firm\.test>/m);
+      expect(r.json).toMatchObject({ from: 'fred@firm.test', append: { appended: true, folder: 'INBOX.Sent' }, read_seed: { scheduled: true }, warnings: [] });
+    });
+
+    test('polled is the PARENT\'s answer: a folder only the alias row names schedules no seed', async () => {
+      seedPlainAlias({ ingest_enabled: 1, ingest_folders: JSON.stringify({ 'Sent Items': { emit_to_rules: false } }) });
+      transport.appendSent.mockResolvedValueOnce({ appended: true, folder: 'Sent Items', uid: 1, reason: null });
+      const r = await send();
+      expect([r.status, r.json.append.appended, r.json.read_seed.scheduled]).toEqual([200, true, false]);
+    });
+
+    test('a parent with no IMAP login: the copy is skipped with the warning, the mail still went', async () => {
+      seedPlainAlias();
+      W.T.mailboxes.find((m) => m.id === 1).imap_secret = null;
+      const r = await send();
+      expect(r.status).toBe(200);
+      expect(transport.appendSent).not.toHaveBeenCalled();
+      expect(r.json.warnings).toEqual([{ code: 'append_skipped', message: expect.stringMatching(/no IMAP login/) }]);
+    });
+  });
+
   // S3.2 — internal mail between two addresses of ONE Google account is stored once, in the
   // account's box, as a Sent copy (\Sent + the alias label): "own" must be judged against
   // the identity that is replying.

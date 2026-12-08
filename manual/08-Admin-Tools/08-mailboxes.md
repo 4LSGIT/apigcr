@@ -733,6 +733,25 @@ What that gives:
   mail** count Stuart's Inbox once and never add the address's slice on
   top.
 
+### A send-as address on a mailbox that is not Google
+
+The same kind of box works on an ordinary mail host — for example
+fred@ as a second address of an office@ mailbox:
+
+- **At the mail host**, make the address able to send and have its mail
+  delivered into the mailbox. On Migadu that is an **identity** on the
+  mailbox with **its own password** (the mailbox's password is refused for
+  it, and the mailbox's login may not send as it).
+- **Connections → Email Senders**: a sender for the address that signs in
+  as the address itself, with that password.
+- **Admin → Mailboxes → Add → Send-as address of an existing box**: Of
+  mailbox = the real mailbox; **Gmail label** blank; Send credential = the
+  new sender.
+- **The real mailbox must list its Sent folder under Folders** (Emit to
+  rules unticked). YisraCase saves the copy of what the address sends into
+  that mailbox's Sent folder, using the mailbox's own login; it shows under
+  **Sent** only when the folder is read. A new mailbox reads `INBOX` only.
+
 ## Phone lines — Comms
 
 The **Phone** tab of Comms shows the texts and calls the phone system

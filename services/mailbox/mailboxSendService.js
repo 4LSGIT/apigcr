@@ -56,7 +56,10 @@
  * connection. Anything else ('smtp') → APPEND the same message (same
  * Message-ID, Bcc kept) to the mailbox's Sent folder through
  * imapTransport.appendSent, which independently refuses any X-GM-EXT-1 server
- * (a Gmail mailbox reached over another relay). An APPEND that fails or
+ * (a Gmail mailbox reached over another relay). A send-as box (alias_of)
+ * has no IMAP login of its own: its copy goes to its PARENT box's Sent folder
+ * through the parent's login, and the seed / case-link "will a copy be
+ * stored" test reads the parent's folders. An APPEND that fails or
  * finds no Sent folder is a WARNING in the response — the mail was sent; the
  * send is never reported as failed for it.
  *
@@ -542,7 +545,7 @@ async function fetchAttachments(db, docs) {
 // Identity: can this caller send as this mailbox, and through what
 // ─────────────────────────────────────────────────────────────────────────────
 
-const SEND_MAILBOX_COLS = 'id, address, display_name, active, send_credential_id, ingest_enabled, ingest_folders';
+const SEND_MAILBOX_COLS = 'id, address, display_name, active, send_credential_id, ingest_enabled, ingest_folders, alias_of';
 
 function whyNot(mb, cred) {
   if (!mb.active) return 'inactive';
@@ -1014,11 +1017,17 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn) {
   try { emailLogId = await findLogRow(db, source, providerMessageId); } catch (_) { /* reported as null */ }
 
   const append = { attempted: false, appended: false, folder: null, reason: null };
+  // A send-as box (alias_of) holds no IMAP login of its own — its mail lives
+  // in its PARENT box, so the copy goes to the parent's Sent folder through
+  // the parent's login, and "is that folder polled" is asked of the parent.
+  const copyBoxId = mailbox.alias_of != null ? Number(mailbox.alias_of) : Number(mailbox.id);
+  let copyBox = mailbox;
   if (cred.provider === 'gmail') {
     append.reason = 'gmail_files_sent';
   } else {
     let conn = null;
-    try { conn = await loadConnectionRow(db, mailbox.id); } catch (_) { conn = null; }
+    try { conn = await loadConnectionRow(db, copyBoxId); } catch (_) { conn = null; }
+    if (conn && copyBoxId !== Number(mailbox.id)) copyBox = conn;
     if (!conn || !conn.imap_host || !conn.imap_secret) {
       append.reason = 'no_imap';
       warnings.push({ code: 'append_skipped', message: 'Sent, but no copy was saved to the mailbox\'s Sent folder (it has no IMAP login).' });
@@ -1069,7 +1078,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn) {
   const readSeed = { scheduled: false, job_id: null };
   let seedKey = null;
   if (cred.provider === 'gmail' && providerMessageId && GMAIL_ID_RE.test(providerMessageId)) seedKey = { provider_id: providerMessageId };
-  else if (append.appended && folderPolled(mailbox, append.folder)) seedKey = { message_id: rfcId };
+  else if (append.appended && folderPolled(copyBox, append.folder)) seedKey = { message_id: rfcId };
   if (seedKey) {
     try {
       readSeed.job_id = await scheduleSeed(db, {
@@ -1101,7 +1110,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn) {
     case_log_id: null,
     sent_at: sentAt,
   };
-  const noCopyEver = cred.provider === 'smtp' && !(append.appended && folderPolled(mailbox, append.folder));
+  const noCopyEver = cred.provider === 'smtp' && !(append.appended && folderPolled(copyBox, append.folder));
   if (caseRow) {
     if (seedKey) {
       sendRow.case_link_state = 'pending';

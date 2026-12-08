@@ -1133,6 +1133,10 @@ body. Governing migrations in `ref/migrations/`.*
     counts (the sidebar badge counts them — except next to a readable
     parent: the totals skip an alias whose parent is in the set, as the
     list does), and the sent-copy read seed probes the alias's parent.
+    A send AS an alias whose sender is not the Gmail API APPENDs its copy
+    to the PARENT's Sent folder through the parent's connection row (the
+    alias row holds no secret), and the seed / case-link "will a copy be
+    stored" test reads the parent's polled folders.
     Engine twin `tests/mailboxS3R.mysql.test.js` holds `sliceMatchJs` (the
     JS twin loadVisible + the part route apply) to the SQL. Reply identity = the address the mail came from / was sent to,
     before its box — over an SU's explicit grant rows first (S3.2); "own"
