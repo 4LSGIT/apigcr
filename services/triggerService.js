@@ -134,6 +134,7 @@ const CALENDAR_DATA_FIELDS = [
   { path: 'data.type_key',     label: 'Registry key (calendar_item_types); null when unmapped' },
   { path: 'data.kind',         label: "'hearing'|'meeting'|'deadline'|'conference'|'other' (appts are 'meeting' by table)" },
   { path: 'data.label',        label: 'Raw type string as stored (appt_type | event_type)' },
+  { path: 'data.title',        label: "The item's own title (events.event_title); null on appt rows" },
   { path: 'data.appt_type',    label: 'LEGACY dual-carry of data.label — appt rows only' },
   { path: 'data.event_type',   label: 'LEGACY dual-carry of data.label — event rows only' },
   { path: 'data.starts_at',    label: "Firm-local 'YYYY-MM-DD HH:mm' ('YYYY-MM-DD' when all-day)" },

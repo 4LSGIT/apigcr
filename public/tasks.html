@@ -696,6 +696,11 @@ function openLinked(title, type, id) {
   try {
     // an email link (comms-polish-2 C2) opens the Comms hub at that message; everything else is a file
     if (type === 'email') { window.top.openCommsMessage(id); return; }
+    // a calendar event / appointment opens in the shell's own modal — these
+    // used to fall through to addFile as a CASE, which opened nothing useful
+    if (type === 'event') { window.top.showEvent(id); return; }
+    if (type === 'appt')  { window.top.showAppt(id);  return; }
+    if (type !== 'case' && type !== 'contact') return;   // bill: no file to open from here
     window.top.addFile(title, type === 'contact' ? 'client' : 'case', id);
   } catch (_) { }
 }
@@ -707,6 +712,9 @@ document.addEventListener('click', (e) => {
   const a = e.target.closest ? e.target.closest('a.tk-linked') : null;
   if (!a) return;
   e.preventDefault();
+  // From the task's own modal: close it first, so it is not left open in this
+  // frame behind the file / event the click goes to.
+  if (a.closest('.swal2-container') && window.Swal) Swal.close();
   openLinked(a.dataset.linkTitle, a.dataset.linkType, a.dataset.linkId);
 }, true);
 
@@ -878,7 +886,11 @@ async function viewTask(taskId) {
         <table style="font-size:13px;border-collapse:collapse">
           ${meta('Assigned by', esc(task.from?.name || ''))}
           ${meta('Assigned to', esc(task.to?.name || ''))}
-          ${meta('Linked to', task.link?.id ? esc(task.link.title || task.link.id) : '')}
+          ${meta('Linked to', task.link?.id
+            ? (['case', 'contact', 'event', 'appt', 'email'].includes(task.link.type)
+                ? `<a href="#" class="tk-linked" data-link-title="${escAttr(task.link.title || '')}" data-link-type="${escAttr(task.link.type)}" data-link-id="${escAttr(task.link.id)}">${esc(task.link.title || task.link.id)}</a>`
+                : esc(task.link.title || task.link.id))
+            : '')}
           ${meta('Starts', task.start ? fmtDue(task.start) + (isDeferred(task) ? ' — not in play yet, and held back from the daily digest until then' : '') : '')}
           ${meta('Due date', task.due ? fmtDue(task.due) : '')}
           ${meta('Created', created)}

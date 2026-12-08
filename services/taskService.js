@@ -144,6 +144,38 @@ function renderDescHtml(desc) {
     .join('<br>');
 }
 
+/**
+ * The staff-shell URL a shaped task's link opens, or null when the link type
+ * has no deep link (bill, email) or the id is unusable. RAW url — escape it
+ * once in the href.
+ */
+function taskLinkUrl(link) {
+  if (!link || link.id == null || link.id === '') return null;
+  if (link.type === 'case')    return shellLinks.caseLink(APP_URL(), link.id);
+  if (link.type === 'contact') return shellLinks.contactLink(APP_URL(), link.id);
+  if (link.type === 'event' && /^\d+$/.test(String(link.id))) return shellLinks.eventLink(APP_URL(), link.id);
+  if (link.type === 'appt'  && /^\d+$/.test(String(link.id))) return shellLinks.apptLink(APP_URL(), link.id);
+  return null;
+}
+
+/**
+ * The "Linked to: …" line of the single-task emails (assignment, start, due).
+ * A link the shell can open is an anchor to it — a deadline task's event, a
+ * case, a contact — so the assignee can go straight from the email to the
+ * thing the task is about. Anything else stays the plain bold title.
+ */
+function linkedToLine(task) {
+  if (!task.link) return '';
+  const url   = taskLinkUrl(task.link);
+  const title = htmlEscape(task.link.title);
+  const inner = url
+    ? `<a href="${htmlEscape(url)}" style="color:#4f46e5;font-weight:700;text-decoration:underline">${title}</a>`
+    : `<strong style="color:#4f46e5">${title}</strong>`;
+  return `<p style="margin:0 0 16px;font-size:13px;color:#6b7280">
+         Linked to: ${inner}
+       </p>`;
+}
+
 /** Random url-safe action token (22-char base62 via lib/token; legacy rows
  *  base64url), stored in tasks.task_action_token. */
 function newActionToken() {
@@ -358,11 +390,7 @@ function buildActionBlock(task) {
  * @param {string} [verb] - "assigned" | "transferred to you"
  */
 function buildAssignmentEmail(task, verb = 'assigned') {
-  const linkLine = task.link
-    ? `<p style="margin:0 0 16px;font-size:13px;color:#6b7280">
-         Linked to: <strong style="color:#4f46e5">${htmlEscape(task.link.title)}</strong>
-       </p>`
-    : '';
+  const linkLine = linkedToLine(task);
 
   const descBlock = task.desc
     ? `<div style="margin:16px 0;padding:14px 16px;background:#f5f3ff;border-left:3px solid ${TASK_COLOR};
@@ -410,11 +438,7 @@ function buildAssignmentEmail(task, verb = 'assigned') {
  *                         matters, so it renders when present.
  */
 function buildCompletionEmail(task, completedByName, note) {
-  const linkLine = task.link
-    ? `<p style="margin:0 0 16px;font-size:13px;color:#6b7280">
-         Linked to: <strong style="color:#4f46e5">${htmlEscape(task.link.title)}</strong>
-       </p>`
-    : '';
+  const linkLine = linkedToLine(task);
 
   // Same block pattern as buildAssignmentEmail's descBlock.
   // ORDER: htmlEscape FIRST, then newline→<br> (see htmlEscape's doc).
@@ -463,11 +487,7 @@ function buildCompletionEmail(task, completedByName, note) {
  * the due date may be days or months later, or absent entirely.
  */
 function buildStartReminderEmail(task) {
-  const linkLine = task.link
-    ? `<p style="margin:0 0 16px;font-size:13px;color:#6b7280">
-         Linked to: <strong style="color:#4f46e5">${htmlEscape(task.link.title)}</strong>
-       </p>`
-    : '';
+  const linkLine = linkedToLine(task);
 
   const descBlock = task.desc
     ? `<div style="margin:14px 0;padding:14px 16px;background:#eef2ff;border-left:3px solid #4f46e5;
@@ -501,11 +521,7 @@ function buildStartReminderEmail(task) {
 
 
 function buildDueReminderEmail(task) {
-  const linkLine = task.link
-    ? `<p style="margin:0 0 16px;font-size:13px;color:#6b7280">
-         Linked to: <strong style="color:#4f46e5">${htmlEscape(task.link.title)}</strong>
-       </p>`
-    : '';
+  const linkLine = linkedToLine(task);
 
   const descBlock = task.desc
     ? `<div style="margin:14px 0;padding:14px 16px;background:#fff7ed;border-left:3px solid #f97316;
@@ -553,11 +569,15 @@ function buildDigestEmail(user, overdue, dueToday, pending, dayName) {
 
   function taskRow(t, color) {
     let linkHtml = '';
-    const linkName = t.contact_name || t.case_number_full || t.case_number || '';
+    // An event-linked task (deadline reminders) names its event and opens it;
+    // the digest query supplies event_id / event_title for those rows.
+    const linkName = t.contact_name || t.case_number_full || t.case_number
+      || (t.event_id != null ? (t.event_title || `Event #${t.event_id}`) : '');
     if (linkName) {
       let href = APP_URL();
       if (t.contact_name) href = shellLinks.contactLink(APP_URL(), t.contact_id);
       else if (t.case_number_full || t.case_number|| t.case_id) href = shellLinks.caseLink(APP_URL(), t.case_id);
+      else if (t.event_id != null) href = shellLinks.eventLink(APP_URL(), t.event_id);
       linkHtml = `<a href="${htmlEscape(href)}" style="color:#4f46e5;text-decoration:none">${htmlEscape(linkName)}</a>`;
     }
     // One-click complete link (requires the digest query to SELECT t.task_action_token)
@@ -929,10 +949,11 @@ async function listTasks(db, {
       t.task_title LIKE ? OR t.task_desc LIKE ?
       OR co.contact_name LIKE ?
       OR ca.case_number LIKE ? OR ca.case_number_full LIKE ?
+      OR ev.event_title LIKE ?
       ${idMatch ? 'OR t.task_id = ?' : ''}
     )`);
     const q = `%${escapeLike(query)}%`;
-    params.push(q, q, q, q, q);
+    params.push(q, q, q, q, q, q);
     if (idMatch) params.push(Number(query.trim()));
   }
 
@@ -941,7 +962,29 @@ async function listTasks(db, {
   if (assigned_to) { where.push('t.task_to = ?');   params.push(assigned_to); }
   if (assigned_by) { where.push('t.task_from = ?');  params.push(assigned_by); }
 
-  if (link_type && link_id) {
+  if (link_type === 'case' && link_id) {
+    // A case's tasks are its own PLUS the tasks linked to one of its calendar
+    // events (deadline reminders: task_link_type='event'). An event belongs
+    // to the case by direct link, or by docket — the same equality
+    // eventService's RESOLVED_CASE_SUBQUERY uses, so a docket-anchored event
+    // joins the case as soon as the case carries that docket. The blank guard
+    // keeps an unlinked event from matching a case with no docket yet.
+    where.push(`(
+      (t.task_link_type = ? AND t.task_link_id = ?)
+      OR (t.task_link_type IS NULL AND t.task_link = ?)
+      OR (t.task_link_type = 'event' AND EXISTS (
+            SELECT 1 FROM events sev
+             WHERE sev.event_id = CAST(t.task_link_id AS UNSIGNED)
+               AND (
+                 (sev.event_link_type = 'case' AND sev.event_link_id = ?)
+                 OR (sev.event_link_type = 'case_number' AND sev.event_link_id <> '' AND EXISTS (
+                       SELECT 1 FROM cases sc
+                        WHERE sc.case_id = ?
+                          AND (sc.case_number = sev.event_link_id OR sc.case_number_full = sev.event_link_id)))
+               )))
+    )`);
+    params.push(link_type, String(link_id), String(link_id), String(link_id), String(link_id));
+  } else if (link_type && link_id) {
     where.push(`(
       (t.task_link_type = ? AND t.task_link_id = ?)
       OR (t.task_link_type IS NULL AND t.task_link = ?)
@@ -959,7 +1002,7 @@ async function listTasks(db, {
   const BY_DUE = 't.task_due IS NULL, t.task_due ASC, t.task_id DESC';
   const TASK_SORTS = {
     title: 't.task_title', to: 'ut.user_name', by: 'uf.user_name',
-    link:  "COALESCE(co.contact_name, NULLIF(ca.case_number_full, ''), ca.case_number)",
+    link:  "COALESCE(co.contact_name, NULLIF(ca.case_number_full, ''), ca.case_number, ev.event_title)",
   };
   const orderParams = [];
   let orderSQL;
@@ -997,6 +1040,7 @@ async function listTasks(db, {
      FROM tasks t
      LEFT JOIN contacts co ON (t.task_link_type = 'contact' AND t.task_link_id = co.contact_id)
      LEFT JOIN cases    ca ON (t.task_link_type = 'case'    AND t.task_link_id = ca.case_id)
+     LEFT JOIN events   ev ON (t.task_link_type = 'event'   AND ev.event_id = CAST(t.task_link_id AS UNSIGNED))
      ${whereSQL}`,
     params
   );
@@ -1008,12 +1052,14 @@ async function listTasks(db, {
        ut.user AS to_id,   ut.user_name AS to_name,
        co.contact_id, co.contact_name,
        ca.case_id, ca.case_number, ca.case_number_full,
-       mm.subject AS mail_subject
+       mm.subject AS mail_subject,
+       ev.event_title
      FROM tasks t
      LEFT JOIN users    uf ON t.task_from = uf.user
      LEFT JOIN users    ut ON t.task_to   = ut.user
      LEFT JOIN contacts co ON (t.task_link_type = 'contact' AND t.task_link_id = co.contact_id)
      LEFT JOIN cases    ca ON (t.task_link_type = 'case'    AND t.task_link_id = ca.case_id)
+     LEFT JOIN events   ev ON (t.task_link_type = 'event'   AND ev.event_id = CAST(t.task_link_id AS UNSIGNED))
      LEFT JOIN mail_messages mm ON (t.task_link_type = 'email' AND mm.id = CAST(t.task_link_id AS UNSIGNED))
      ${whereSQL}
      ${orderSQL}
@@ -1044,7 +1090,8 @@ function shapeRow(r) {
   else if (r.task_link_type === 'bill')
     link = { type: 'bill', id: r.task_link_id, title: `Bill #${r.task_link_id}` };
   else if (r.task_link_type === 'event')
-    link = { type: 'event', id: r.task_link_id, title: `Event #${r.task_link_id}` };
+    // the event's own title; a deleted / unknown event keeps its id
+    link = { type: 'event', id: r.task_link_id, title: r.event_title ? String(r.event_title) : `Event #${r.task_link_id}` };
   else if (r.task_link_type === 'email')   // the message's subject; a pruned / unknown message keeps its id
     link = { type: 'email', id: r.task_link_id, title: r.mail_subject != null ? (String(r.mail_subject) || '(no subject)') : `Email #${r.task_link_id}` };
 
@@ -1078,11 +1125,13 @@ async function getTask(db, taskId) {
        ut.user AS to_id,   ut.user_name AS to_name,
        co.contact_id, co.contact_name,
        ca.case_id, ca.case_number, ca.case_number_full,
-       mm.subject AS mail_subject
+       mm.subject AS mail_subject,
+       ev.event_title
      FROM tasks t
      LEFT JOIN users    uf ON t.task_from = uf.user
      LEFT JOIN users    ut ON t.task_to   = ut.user
      LEFT JOIN mail_messages mm ON (t.task_link_type = 'email' AND mm.id = CAST(t.task_link_id AS UNSIGNED))
+     LEFT JOIN events   ev ON (t.task_link_type = 'event'   AND ev.event_id = CAST(t.task_link_id AS UNSIGNED))
      LEFT JOIN contacts co ON (
        (t.task_link_type = 'contact' AND t.task_link_id = co.contact_id)
        OR (t.task_link_type IS NULL AND t.task_link = co.contact_id)
@@ -1596,6 +1645,8 @@ module.exports = {
   buildDueReminderEmail,
   buildStartReminderEmail,
   buildDigestEmail,
+  taskLinkUrl,
+  linkedToLine,   // the single-task emails' "Linked to" line (exported for tests)
   renderDescHtml,
   getFromEmail,
   getSmsFrom,

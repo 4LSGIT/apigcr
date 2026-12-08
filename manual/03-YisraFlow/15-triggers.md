@@ -201,6 +201,14 @@ Three things to know before writing a rule on one:
 carried for one release beside `data.label`. New rules should read `data.label`
 (or better, `data.type_key`).
 
+`data.title` is the item's own title (`events.event_title`, e.g. *Proofs of
+Claims Due — Ariel Kramer (26-50408)*); it is null on appointment rows. A rule
+that writes staff-facing text — a reminder task's title — should use it rather
+than `data.label`, which on court-created events is the bare type key. The two
+deadline-reminder rules on `calendar.approaching` do, and they link the task
+to the event itself (`link_type: 'event'`), so the task opens the event, shows
+on the case's Tasks tab, and is cleared when the event is resolved.
+
 #### Keys vs labels (Unified Events U5)
 
 A calendar item has two names. The **label** is free text a human typed — the

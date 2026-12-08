@@ -254,6 +254,11 @@ function _calendarEnvelope(row, { source = null, actingUserId = 0, extra = null 
       type_key:     row.type_key == null ? null : String(row.type_key),
       kind,
       label,
+      // The item's own human title (events.event_title), e.g. "Proofs of
+      // Claims Due — Ariel Kramer (26-50408)". `label` is the raw type string,
+      // which for court-created rows is the bare type_key — a rule composing
+      // staff-facing text (a reminder task's title) wants this instead.
+      title:        (row.event_title == null || row.event_title === '') ? null : String(row.event_title),
       // LEGACY dual-carry for one release (v0.5 §7.1 rule 4).
       event_type:   label,
       starts_at:    _calendarStartsAt(row),

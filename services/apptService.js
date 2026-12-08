@@ -569,6 +569,9 @@ function _calendarEnvelope(appt, { source = null, actingUserId = 0, extra = null
       type_key:     appt.type_key == null ? null : String(appt.type_key),
       kind:         'meeting',
       label,
+      // Appts carry no title column; the key exists so both sources share one
+      // data shape (events: events.event_title).
+      title:        null,
       // LEGACY dual-carry for one release (v0.5 §7.1 rule 4).
       appt_type:    label,
       starts_at:    wallClockStr(appt.appt_date),

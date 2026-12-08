@@ -8767,6 +8767,11 @@ async function initAuth() {
       if (params.appt && /^\d+$/.test(params.appt)) {
         showAppt(params.appt);
       }
+      // ?event=<id>: the same for a calendar event (lib/shellLinks eventLink —
+      // the "Linked to" link in a deadline task's emails). Digits only.
+      if (params.event && /^\d+$/.test(params.event)) {
+        showEvent(params.event);
+      }
       // Populate all user-list selects in the parent shell.
       // A select can opt into filtering by adding data-userlist-filter="<column>",
       // e.g. data-userlist-filter="user_does_appts" to only include users
