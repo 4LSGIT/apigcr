@@ -93,3 +93,26 @@ test('the schema notes Casey reads explain brand_id and the brands table', () =>
   expect(ctx).toMatch(/A NULL column means the brand uses the firm's own value/);
   expect(ctx).toMatch(/sms_from[^\n]*NULL = the firm's default line/);
 });
+
+test('BR5d: a case\'s brand and staff, and a brand\'s default person, are columns Casey and reports can read', () => {
+  const { TABLES, isDeniedColumn, toPromptContext } = require('../lib/reportSchema/manifest');
+  const ctx = toPromptContext();
+  for (const [table, col, join, nul] of [
+    ['cases', 'brand_id', 'brands.id', 'NULL = the firm itself'],
+    ['cases', 'staff_user', 'users.user', 'NULL = nobody set'],
+    ['brands', 'staff_user', 'users.user', "NULL = the firm's default"],
+  ]) {
+    const c = TABLES[table].columns[col];
+    expect(c).toBeTruthy();
+    expect(c.note).toContain(join);
+    expect(c.note).toContain(nul);
+    expect(isDeniedColumn(col)).toBe(false);
+    expect(ctx).toContain(c.note);
+  }
+  // the case's person is not the appointment's: the note says where that one lives
+  expect(TABLES.cases.columns.staff_user.note).toMatch(/appts\.appt_with/);
+  const text = require('../lib/caseyPrompt')._TEXT;
+  expect(text).toMatch(/cases\.brand_id/);
+  expect(text).toMatch(/cases\.staff_user/);
+  expect(text).toMatch(/brands\.staff_user/);
+});

@@ -255,7 +255,7 @@ body. Governing migrations in `ref/migrations/`.*
   view edited later cannot re-brand a booking. `POST /api/appts` takes the staff pick: the body's
   `brand_id` through `brandService.stampable` (null or an ACTIVE brand, read fresh; else 400),
   handed over after the body spread. No route changes an existing appointment's brand.
-  `brands` and `appts.brand_id` are in the report manifest.
+  `brands` (with `staff_user`), `appts.brand_id`, `cases.brand_id` and `cases.staff_user` are in the report manifest.
   `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
   `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
   already holds, retired or not). The case page's Brand box writes it (BR5c), and

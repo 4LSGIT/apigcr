@@ -121,6 +121,10 @@ who is later deactivated stays on the case, marked *(inactive)*, but no longer
 signs its messages: the next in line does. Setting a case's staff changes
 nothing else — not its tasks, its appointments or who may open it.
 
+Reports and Casey can read both boxes: a case's `brand_id` (empty = the firm)
+and its `staff_user` (empty = nobody set), so "open cases by brand" or "cases
+Fred carries" is a question you can ask.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the
