@@ -165,6 +165,7 @@ lib/userRefs.js
 lib/versionDiff.js
 lib/webhookExecutor.js
 lib/withTransaction.js
+lib/workflowBrandRefs.js
 lib/workflow_engine.js
 manual/01-YisraCase-overview/01-introduction.md
 manual/01-YisraCase-overview/02-contacts.md
@@ -743,6 +744,7 @@ ref/migrations/2026-12-08_hosts_s3a.sql
 ref/migrations/2026-12-08_hosts_s3c_comments.sql
 ref/migrations/2026-12-08_hosts_s4a_comments.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
+ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -942,6 +944,7 @@ scripts/bookingRedirectColumn.js
 scripts/brandsBr1Migrate.js
 scripts/brandsBr5CasesBrandId.js
 scripts/brandsBr6aStaffColumns.js
+scripts/brandsBr6dWorkflowLinks.js
 scripts/buildFaIconCatalog.js
 scripts/calendarTypeOptionsSeed.js
 scripts/calendarTypeSeed.js
@@ -1432,6 +1435,10 @@ tests/brandsBr6a.mysql.test.js
 tests/brandsBr6b.mysql.test.js
 tests/brandsBr6b.test.js
 tests/brandsBr6c.test.js
+tests/brandsBr6d.mysql.test.js
+tests/brandsBr6d.test.js
+tests/brandsBr6dEngine.mysql.test.js
+tests/brandsBr6dUi.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js

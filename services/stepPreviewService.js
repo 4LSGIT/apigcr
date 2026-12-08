@@ -20,7 +20,7 @@ const internalFunctions = require('../lib/internal_functions');
 // The shared core. `config` must already be the parsed object form. Returns
 // { context, resolvedConfig, preview } — the route's live path keeps using
 // context/resolvedConfig; preview carries the dry-run fields.
-function buildStepPreview({ step, config, variables = {}, env = {}, settings = null, users = null, settingsError = null }) {
+function buildStepPreview({ step, config, variables = {}, env = {}, settings = null, users = null, brandRefs = null, settingsError = null }) {
   const context = {
     variables,
     this: {},
@@ -32,6 +32,7 @@ function buildStepPreview({ step, config, variables = {}, env = {}, settings = n
     },
     settings,
     users,      // {{user(PATH).FIELD}} values (lib/userRefs.js), loaded by the caller too
+    brandRefs,  // {{firm.X}} / {{brand.X}} / {{staff.X}} values (lib/workflowBrandRefs.js), likewise
   };
   const resolvedConfig = resolvePlaceholders(config, context);
   const preview = {

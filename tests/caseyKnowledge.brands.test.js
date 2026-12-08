@@ -78,7 +78,10 @@ test('the system prompt names both placeholder families, where they work, and th
   const text = require('../lib/caseyPrompt')._TEXT;
   expect(text).toMatch(/\{\{firm\.FIELD\}\}/);
   expect(text).toMatch(/\{\{brand\.FIELD\}\}/);
-  expect(text).toMatch(/not in workflow steps/);
+  // workflow steps: bare tokens, anchored on the run (BR6d)
+  expect(text).toMatch(/not in e-sign fields or portal cards/);
+  expect(text).toMatch(/In workflow steps they work bare \(no \|default: or other modifier\) and read the RUN's own appointment, else its case/);
+  expect(text).not.toMatch(/not in workflow steps/);
   // campaigns: the firm's six snapshot fields exist; the brand and the merge do not
   expect(text).toMatch(/A campaign has no brand: only \{\{firm\.name\}\}/);
   expect(text).not.toMatch(/not in workflow steps, campaigns/);

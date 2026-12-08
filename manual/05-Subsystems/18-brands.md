@@ -146,9 +146,15 @@ Fred carries" is a question you can ask.
   sent, and the preview shows the field as unresolved.
 - The **client portal**, **e-sign** documents and **form PDFs** — the firm's
   identity. `{{brand.*}}` is refused in e-sign fields and portal cards.
-- **Workflow steps.** `{{firm.*}}` and `{{brand.*}}` do not exist there. One
+- **Workflow steps** in a run that is tied to no appointment and no case. A workflow
+  step can use `{{firm.*}}`, `{{brand.*}}` and `{{staff.*}}`, but the brand
+  and the person come from the run's own appointment or case — set on the
+  workflow under *Edit Workflow → What a run is about*
+  ([Workflows](../03-YisraFlow/02-workflows.md#what-a-run-is-about--its-contact-case-and-appointment)).
+  A run tied to neither is the firm's. No `|default:` or `|phone` there. One
   near miss: a `send_email` step that uses a *design* fills the design's merge
-  tags for the contact only, so `{{firm.*}}` there is always the firm's.
+  tags for the contact only, so `{{firm.*}}` inside the design is always the
+  firm's.
 - **The responsible attorney, the debt-relief statement and the "Advertisement"
   label** are the law firm's and cannot be set per brand. Do not use
   `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}` or

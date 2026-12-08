@@ -264,9 +264,19 @@ body. Governing migrations in `ref/migrations/`.*
   `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
   `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The
   two `staff_user` columns take NULL or an active user through `caseService` / `brandService`
-  only (an update keeps the held value). Resolver only — not workflow steps yet. Screens (BR6c): the
+  only (an update keeps the held value). In workflow steps since BR6d (next bullet). Screens (BR6c): the
   case page's Staff box and the Brands tab's Default person, both from `firmData.users`
   (ref/BRANDS_DESIGN.md "The person a message is from").
+- **Brands BR6d — a workflow run knows its case and appointment (12-08):**
+  `workflow_executions.case_id` / `appt_id`, stamped at creation by
+  `workflow_engine.resolveExecutionLinks` (explicit > `init_data[workflows.default_case_id_from
+  / default_appt_id_from]` > a sequence enrollment's `appt_id` > NULL) at all four creation
+  sites — a fifth site joins the helper AND `tests/brandsBr6d.test.js`'s INSERT sweep. They
+  list the run on the case page (`listCaseWorkflows`), move on a case merge, and anchor
+  `{{firm.X}}` / `{{brand.X}}` / `{{staff.X}}` in step configs (`lib/workflowBrandRefs.js` →
+  the resolver, one bare token at a time, read AFTER the run's variables; unfillable → `''`).
+  `PUT /workflows/:id` is the only writer of the three `default_*_id_from` keys
+  (ref/BRANDS_DESIGN.md "Workflow steps").
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
   a RETIRED brand still brands the appointments stamped with it. There is no one
@@ -1884,9 +1894,10 @@ lookup); else, only when the text holds a `firm.*` / `brand.*` placeholder and
 appointment and `refs.cases` anchored on `case_id`, one `SELECT brand_id FROM
 cases` (BR5b — an appointment in the send decides alone, even an unbranded one).
 `buildRefsForStep` gives sequence steps `refs.appts`, so a step's `from` may be
-`{{brand.sms_from|default:{{users.default_phone}}}}`. Workflow steps do not use
-the resolver (one exception: a `send_email` design's merge tags, contacts-only
-refs). Unset → unresolved, `|default:` fills. `scanExpressionRefs` still reports
+`{{brand.sms_from|default:{{users.default_phone}}}}`. Workflow steps reach the
+resolver for the bare `firm.` / `brand.` / `staff.` tokens only (BR6d, refs from
+the run's own appointment and case), plus a `send_email` design's merge tags
+(contacts-only refs). Unset → unresolved, `|default:` fills. `scanExpressionRefs` still reports
 `send` / `firm` / `brand` as table refs, so its two whitelist validators (esign
 expressions, portal cards) refuse them.
 `setting.*` (fourth pseudo-table, 2026-11-30) — see App settings below.

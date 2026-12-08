@@ -74,6 +74,8 @@ description              text
 created_at               datetime
 updated_at               datetime
 default_contact_id_from  varchar(100)    -- name of init_data key for contact-tying
+default_case_id_from     varchar(100)    -- …for the run's case (→ workflow_executions.case_id)
+default_appt_id_from     varchar(100)    -- …for the run's appointment (→ workflow_executions.appt_id)
 test_input               json            -- saved test payload for the Test tab
 current_version          int             -- published version; 0 = never published (ch. 16)
 draft_version            int NULL        -- unpublished draft, NULL = no pending changes
@@ -115,6 +117,8 @@ created_at, updated_at
 id                    bigint  PK
 workflow_id           int     FK → workflows(id)   ON DELETE RESTRICT
 contact_id            int                          -- nullable; from explicit override or template default
+case_id               varchar(20)                  -- nullable; the case the run is about (same rule); indexed, lists the run on the case page
+appt_id               int                          -- nullable; the appointment the run is about; decides {{firm.*}} / {{brand.*}} / {{staff.*}} ahead of case_id
 status                enum('pending','active','processing','delayed',
                           'completed','completed_with_errors','failed','cancelled')
 init_data             json                         -- snapshot from POST body

@@ -39,13 +39,13 @@ function routeDb(over = {}) {
   };
   const conn = {
     async query(sql, params = []) {
-      if (/SELECT id, active, default_contact_id_from, capture_mode, current_version, draft_version FROM workflows WHERE id = \?/.test(sql)) {
+      if (/SELECT id, active, default_contact_id_from, default_case_id_from, default_appt_id_from, capture_mode, current_version, draft_version FROM workflows WHERE id = \?/.test(sql)) {
         return [params[0] === state.wf.id ? [{ ...state.wf }] : []];
       }
       if (/UPDATE workflows[\s\S]*captured_input/.test(sql)) return [{ affectedRows: 0 }];
       if (/INSERT INTO workflow_executions/.test(sql)) {
         const id = state.nextExec++;
-        state.executions.push({ id, workflow_id: params[0], contact_id: params[1], init_data: params[2], version: params[4] });
+        state.executions.push({ id, workflow_id: params[0], contact_id: params[1], case_id: params[2], appt_id: params[3], init_data: params[4], version: params[6] });
         return [{ insertId: id, affectedRows: 1 }];
       }
       throw new Error(`unscripted txn query: ${sql}`);
@@ -129,7 +129,7 @@ describe('POST /workflows/:id/start — optional Idempotency-Key (scope workflow
     const b = await send(db, REQ);
     await flush();
     expect([a.status, b.status]).toEqual([202, 202]);
-    expect(a.body).toEqual({ success: true, executionId: 900, workflowId: 5, contactId: null, status: 'processing',
+    expect(a.body).toEqual({ success: true, executionId: 900, workflowId: 5, contactId: null, caseId: null, apptId: null, status: 'processing',
       message: 'Workflow execution started and is now processing' });
     expect(state.executions.map((e) => e.id)).toEqual([900, 901]);
     expect(state.executions[0]).toMatchObject({ init_data: '{}', version: 3, contact_id: null });

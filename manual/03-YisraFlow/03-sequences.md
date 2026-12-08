@@ -354,7 +354,7 @@ For escalating a sequence into a multi-step branching workflow:
 }
 ```
 
-With `tie_to_contact: true` (default), the started workflow's `contact_id` column is stamped with `enrollment.contact_id`, so the workflow appears on that contact's Automations tab even if the workflow template has no `default_contact_id_from`.
+With `tie_to_contact: true` (default), the started workflow's `contact_id` column is stamped with `enrollment.contact_id`, so the workflow appears on that contact's Automations tab even if the workflow template has no `default_contact_id_from`. The run also takes the enrollment's appointment (`appt_id`) unless the workflow's own Appointment box finds one in `init_data` — so `{{firm.X}}` and `{{staff.X}}` in its steps speak for the same brand and provider as the sequence's own messages.
 
 To untie (e.g. fire a workflow about the spouse rather than the enrolled contact):
 ```json

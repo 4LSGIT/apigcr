@@ -268,6 +268,7 @@ const M1_TABLES = [
   'entity_folders',
   'portal_access_log',
   'trigger_executions',
+  'workflow_executions',   // BR6d: the run's case link
 ];
 
 describe('M1 — every case-keyed table is repointed', () => {
@@ -279,7 +280,7 @@ describe('M1 — every case-keyed table is repointed', () => {
 
     for (const table of ['case_stage_log', 'case_requirement_overrides',
                          'case_stage_aged_emitted', 'portal_access_log',
-                         'trigger_executions']) {
+                         'trigger_executions', 'workflow_executions']) {
       const call = oneCall(db, new RegExp(`^UPDATE ${table} SET case_id`, 'i'));
       expect(call.sql).toBe(`UPDATE ${table} SET case_id = ? WHERE case_id = ?`);
       expect(call.params).toEqual([SURVIVOR, LOSER]);
@@ -369,6 +370,16 @@ describe('M1 — every case-keyed table is repointed', () => {
 
     const call = oneCall(db, /^UPDATE trigger_executions/i);
     expect(call.sql).not.toMatch(/envelope|outcomes|JSON_/i);
+    expect(call.params).toEqual([SURVIVOR, LOSER]);
+  });
+
+  test('workflow_executions moves the case_id COLUMN and not the run\'s stored data (BR6d)', async () => {
+    // init_data / variables are what the starter sent; like the trigger envelope they are history.
+    const db = stubDb();
+    await caseService.mergeCases(db, SURVIVOR, LOSER);
+
+    const call = oneCall(db, /^UPDATE workflow_executions/i);
+    expect(call.sql).not.toMatch(/init_data|variables|JSON_/i);
     expect(call.params).toEqual([SURVIVOR, LOSER]);
   });
 

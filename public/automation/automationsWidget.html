@@ -265,7 +265,9 @@
     case mode     GET /api/cases/:id/sequences|workflows
                   (union across the case's related contacts —
                    Primary/Secondary/Other via case_relate; rows carry
-                   contact_id + contact_name, surfaced in the Contact column)
+                   contact_id + contact_name, surfaced in the Contact column —
+                   plus the workflow runs tied to the case itself, which may
+                   name no contact: "This case")
     contact mode  GET /api/contacts/:id/sequences|workflows
                   (Contact column hidden — see body.mode-contact CSS)
 
@@ -517,9 +519,13 @@ function cseqToast(icon, title, text) {
 function contactCellHtml(r) {
   if (MODE !== 'case') return '';
   const name = r.contact_name || (r.contact_id != null ? `#${r.contact_id}` : '—');
+  // A workflow run tied to the case itself and to no contact (Brands BR6d:
+  // workflow_executions.case_id) says so, where a blank would read as a gap.
+  // Case ids compare without letter case, as the database does (general_ci).
+  const ownRun = r.contact_id == null && r.case_id != null && String(r.case_id).toLowerCase() === String(CASE_ID).toLowerCase();
   const link = (r.contact_id != null)
     ? `<a href="#" onclick="openAutomationContact(${r.contact_id});return false">${cseqEsc(name)}</a>`
-    : '—';
+    : (ownRun ? 'This case' : '—');
   return `<td class="wcol-contact">${link}</td>`;
 }
 function openAutomationContact(contactId) {

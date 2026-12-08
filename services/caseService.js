@@ -1819,9 +1819,10 @@ async function listCaseSequences(db, caseId, {
  * Workflow executions across the case's related contacts.
  * Params + envelope mirror contactService.listContactWorkflows:
  *   { workflows, total, active_total } — rows add contact_id, contact_name.
- * Executions that were never contact-tied (contact_id NULL — see
- * lib/workflow_engine.js resolveExecutionContactId) don't appear here,
- * exactly as on the contact view.
+ * …and the runs that are about THIS case (workflow_executions.case_id, stamped
+ * at creation — lib/workflow_engine.js resolveExecutionLinks), whether or not
+ * they name a contact; such a row's contact_id / contact_name may be null.
+ * A run tied to neither a related contact nor the case does not appear.
  */
 async function listCaseWorkflows(db, caseId, {
   limit  = 50,
@@ -1831,14 +1832,16 @@ async function listCaseWorkflows(db, caseId, {
 } = {}) {
   const clientIds = await _caseAutomationContactIds(db, caseId);
   if (clientIds === null) return null;
-  if (!clientIds.length)  return { workflows: [], total: 0, active_total: 0 };
 
   // 'held' (intercept-parked, capture slice) is excluded on purpose — it's an
   // operator diagnostic state, not client automation in flight.
   const NON_TERMINAL = ['active', 'processing', 'delayed'];
 
-  const whereParts  = ['we.contact_id IN (?)'];
-  const whereParams = [clientIds];
+  // The case's own runs, plus its related contacts' (none related → the case's alone).
+  const scopeSQL    = clientIds.length ? '(we.case_id = ? OR we.contact_id IN (?))' : 'we.case_id = ?';
+  const scopeParams = clientIds.length ? [caseId, clientIds] : [caseId];
+  const whereParts  = [scopeSQL];
+  const whereParams = [...scopeParams];
   if (status) {
     whereParts.push('we.status = ?');
     whereParams.push(status);
@@ -1854,6 +1857,8 @@ async function listCaseWorkflows(db, caseId, {
        we.workflow_id,
        we.contact_id,
        co.contact_name,
+       we.case_id,
+       we.appt_id,
        we.status,
        we.current_step_number,
        we.steps_executed_count,
@@ -1878,9 +1883,9 @@ async function listCaseWorkflows(db, caseId, {
 
   const [[{ active_total }]] = await db.query(
     `SELECT COUNT(*) AS active_total
-       FROM workflow_executions
-      WHERE contact_id IN (?) AND status IN (?)`,
-    [clientIds, NON_TERMINAL]
+       FROM workflow_executions we
+      WHERE ${scopeSQL} AND we.status IN (?)`,
+    [...scopeParams, NON_TERMINAL]
   );
 
   return { workflows, total, active_total };
@@ -1980,6 +1985,8 @@ async function listCaseWorkflows(db, caseId, {
  *                                own (survivor-wins) would contradict.
  *   portal_access_log          — case_id. Client-access audit follows the
  *                                surviving case.
+ *   workflow_executions        — the case_id COLUMN ONLY (BR6d); init_data and
+ *                                variables keep what the starter sent.
  *   trigger_executions         — the case_id COLUMN ONLY. The stored event
  *                                envelope JSON is an immutable historical
  *                                record and is left byte-untouched.
@@ -2514,6 +2521,12 @@ async function mergeCases(db, survivorId, loserId, { dryRun = false, force = fal
     ['trigger_executions',
       `SELECT COUNT(*) AS c FROM trigger_executions WHERE case_id = ?`,
       `UPDATE trigger_executions SET case_id = ? WHERE case_id = ?`],
+    // workflow_executions.case_id (Brands BR6d) — the same rule: the indexed
+    // column the case page lists by moves; init_data / variables, which may
+    // also hold the loser's id as the starter sent it, are left byte-untouched.
+    ['workflow_executions',
+      `SELECT COUNT(*) AS c FROM workflow_executions WHERE case_id = ?`,
+      `UPDATE workflow_executions SET case_id = ? WHERE case_id = ?`],
   ];
 
   // ── tagged-checklist consolidation ──

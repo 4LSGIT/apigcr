@@ -47,7 +47,7 @@ When a `{{table.column}}` placeholder doesn't resolve (the contact doesn't exist
 | **Workflow variables** | `lib/workflow_engine.js` `resolveSingle` | workflow step configs, and nothing else | **none** | becomes `''` |
 | **Universal resolver** | `services/resolverService.js` | sequences, hooks, scheduled jobs, campaigns, portal cards, e-sign templates, appts, booking | `default:`, `date:`, `phone`, `upper`, … | left visible as `{{table.column}}` |
 
-**A workflow step's config is NOT run through both.** `lib/workflow_engine.js` never requires `resolverService` — verify with a grep before believing otherwise. A workflow step config gets exactly one pass, the variable pass, and that pass **consumes every `{{…}}` token it sees**: anything it can't resolve is replaced with an empty string. So a `{{table.column}}` written into a workflow step is not "left for the universal resolver later" — it is destroyed on the way past (one carrying a `|modifier` is refused at save, above).
+**A workflow step's config is NOT run through both.** A workflow step config gets exactly one pass — with one exception, three placeholder families the engine asks the resolver for one token at a time: `{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` ([below](#the-firm-and-the-brand--firmx-and-brandx)). Everything else gets exactly one pass, the variable pass, and that pass **consumes every `{{…}}` token it sees**: anything it can't resolve is replaced with an empty string. So a `{{table.column}}` written into a workflow step is not "left for the universal resolver later" — it is destroyed on the way past (one carrying a `|modifier` is refused at save, above).
 
 Practical consequences for workflow step configs:
 
@@ -194,7 +194,7 @@ Forms:
 
 ### The firm and the brand — `{{firm.X}}` and `{{brand.X}}`
 
-Two more names that look like tables and are not. They exist where the resolver fills a text in: sequence steps, a booking view's confirmation template, the staff appointment confirmation, the manage-page texts, `POST /resolve` — and, for six `firm` fields only, campaign bodies (below). **Not in workflow steps.**
+Two more names that look like tables and are not. They exist where the resolver fills a text in: sequence steps, a booking view's confirmation template, the staff appointment confirmation, the manage-page texts, `POST /resolve` — and, for six `firm` fields only, campaign bodies (below). **In workflow steps** they work as bare tokens, read from the run's own appointment and case ([In a workflow step](#in-a-workflow-step)).
 
 - `{{firm.X}}` — the firm's public identity: `name`, `phone`, `email`, `postal_address`, `logo_url`, `site_url`, `public_url` (the address client links are built on), `sms_from` / `email_from` (the default senders), and `attorney_name`, `debt_relief_statement`, `ad_label`.
 - When the text is about an **appointment that has a [brand](../05-Subsystems/18-brands.md)** — or, with no appointment, about a **case that has one** — `{{firm.X}}` gives the brand's value wherever the brand has one, and the firm's otherwise (`public_url` tries the brand's main public host in between). The last three are always the firm's.
@@ -224,7 +224,7 @@ Call or text me at {{staff.phone|phone|default:{{firm.phone|phone}}}}.
 - **Who it is**, the first of these that is an **active** user: the appointment's provider (`appts.appt_with`), the case's staff (`cases.staff_user`), the brand's default person, the firm's (**Default staff** in the firm settings). A user who has been deactivated is passed over and the next in line signs.
 - **Fields:** `id`, `fname`, `lname`, `name` (the stored full name, else first and last), `initials`, `email`, `phone`. `email` and `phone` are the user's default sender when one is set, else their own; many users have no phone at all, so give `{{staff.phone}}` a default.
 - With nobody in line every `{{staff.X}}` is left as written — use `|default:`.
-- **Where:** the same places as `{{firm.X}}` — sequence steps, confirmation templates, the manage-page texts, `POST /resolve`. **Not in workflow steps.** In a campaign there is no appointment, case or brand, so it is the firm's default person — and a campaign does not send a message with a placeholder left in it, so with **Default staff** blank a `{{staff.X}}` without a `|default:` fails every recipient (the preview shows it as written). E-sign prefill expressions and portal cards refuse it.
+- **Where:** the same places as `{{firm.X}}` — sequence steps, confirmation templates, the manage-page texts, `POST /resolve`, and workflow steps ([In a workflow step](#in-a-workflow-step)). In a campaign there is no appointment, case or brand, so it is the firm's default person — and a campaign does not send a message with a placeholder left in it, so with **Default staff** blank a `{{staff.X}}` without a `|default:` fails every recipient (the preview shows it as written). E-sign prefill expressions and portal cards refuse it.
 - `{{users.*}}` is still there and still means the enrollment's user (in an appointment sequence, the provider); it has no fallback and reads raw columns. Prefer `{{staff.*}}` for anything a client reads.
 
 ### Staff lookups — `{{user(PATH).FIELD}}`
@@ -302,6 +302,18 @@ Nothing validates `set_vars` keys — any string is stored and merged. Stick to 
 - A key containing `}` can never be referenced (the placeholder scanner stops at the first `}`), and one containing `|` is only reachable by writing the `|` literally — it is a name character here, not a modifier.
 - Names are case-sensitive.
 
+#### In a workflow step
+
+`{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` work in a workflow step's config, with three differences from a sequence step:
+
+- **Whose values** comes from the **run**, not from the text: the run's appointment and case ([What a run is about](02-workflows.md#what-a-run-is-about--its-contact-case-and-appointment)). The appointment decides the brand and the person alone when the run has one; otherwise the case; a run tied to neither gives the firm's own values, no brand, and the firm's **Default staff**.
+- **No modifiers.** `{{firm.phone|phone}}` and `{{brand.name|default:…}}` are refused when the step is saved, like any `|` in a workflow step. Use `{{firm.X}}`, which already falls back to the firm's value where the brand has none; format a phone number in a later step.
+- **Nothing to fill it is empty, not an error.** `{{brand.X}}` on a run with no brand, `{{staff.X}}` with nobody in line, or a field that does not exist becomes `''`, as an unknown variable does.
+
+A workflow variable of the same name wins outright: in a run that has a variable called `firm`, `brand` or `staff` (or one named exactly `firm.name`), `{{staff.phone}}` is that variable's own field — empty if it has none — and never the run's person.
+
+The step tester has no run, so it shows the firm's own values unless the request names a case or appointment (`links: { case_id, appt_id }` on `POST /workflows/test-step`).
+
 #### Order of resolution
 
 For workflow steps, `resolveSingle` tries each placeholder key in this order and takes the first hit:
@@ -310,12 +322,13 @@ For workflow steps, `resolveSingle` tries each placeholder key in this order and
 1. {{varName}}     → a workflow variable whose name is exactly the key
 1b.{{setting.K}}   → an app setting (see "App settings" above)
 2. {{a.b.c}}       → a dot / [n] path into the workflow variables
+2b.{{firm.X}} {{brand.X}} {{staff.X}} → the run's brand and person (above) — skipped when the run has a variable named firm / brand / staff
 3. {{this.x}}      → output of the just-executed step
 4. {{env.x}}       → executionId, stepNumber, now
    anything else   → ''
 ```
 
-There is no step 5: the universal resolver is never consulted (see "Two systems, one syntax" above), so a `{{table.col}}` placeholder only resolves if a variable path happens to match it, and a `|modifier` makes the key match nothing.
+There is no step 5: apart from 2b the universal resolver is never consulted (see "Two systems, one syntax" above), so a `{{table.col}}` placeholder only resolves if a variable path happens to match it, and a `|modifier` makes the key match nothing.
 
 To reshape a value — shift a date, pull a field out of a payload, compute a
 flag — without a code step, use the [`transform` function](05-internal-functions.md#transform-workflow-only):

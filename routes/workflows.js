@@ -11,6 +11,8 @@ const {
   resolveSingle,
   resolveExecutionContactId,
   InvalidContactIdError,
+  resolveExecutionLinks,
+  InvalidExecutionLinkError,
   captureWorkflowInput,
   captureRefusedStart,
 } = require("../lib/workflow_engine");
@@ -658,6 +660,9 @@ router.post("/workflows/:id/start", jwtOrApiKey, async (req, res) => {
   // produce an explicit override; they can still be contact-tied via the
   // template default.
   const explicitContactId = isWrapped ? body.contact_id : undefined;
+  // …and the same for the run's case and appointment (Brands BR6d).
+  const explicitCaseId = isWrapped ? body.case_id : undefined;
+  const explicitApptId = isWrapped ? body.appt_id : undefined;
 
   // Versioning (S3): the editor's Run button targets the DRAFT (decision 6 —
   // authors iterate on the draft and test-run it before publishing). Honored
@@ -693,7 +698,7 @@ router.post("/workflows/:id/start", jwtOrApiKey, async (req, res) => {
     // Load id + default_contact_id_from in one shot. Adding the column to the
     // SELECT is cheap; skipping it would force a separate round-trip.
     const [wfRows] = await connection.query(
-      `SELECT id, active, default_contact_id_from, capture_mode, current_version, draft_version FROM workflows WHERE id = ?`,
+      `SELECT id, active, default_contact_id_from, default_case_id_from, default_appt_id_from, capture_mode, current_version, draft_version FROM workflows WHERE id = ?`,
       [workflowId]
     );
     if (wfRows.length === 0) {
@@ -761,16 +766,32 @@ router.post("/workflows/:id/start", jwtOrApiKey, async (req, res) => {
       throw e;
     }
 
+    // The run's case and appointment, same precedence (explicit wrapped
+    // body.case_id / body.appt_id > the workflow's default_*_id_from key > NULL).
+    let links;
+    try {
+      links = resolveExecutionLinks({
+        explicitCaseId, explicitApptId, initData,
+        caseKey: workflow.default_case_id_from,
+        apptKey: workflow.default_appt_id_from,
+      });
+    } catch (e) {
+      if (e instanceof InvalidExecutionLinkError) {
+        return { respond: { status: 400, body: { error: `Invalid ${e.field}`, message: e.message } } };
+      }
+      throw e;
+    }
+
     const [result] = await connection.query(
       `
       INSERT INTO workflow_executions
-      (workflow_id, contact_id, status, init_data, variables, current_step_number, workflow_version)
-      VALUES (?, ?, 'active', ?, ?, 1, ?)
+      (workflow_id, contact_id, case_id, appt_id, status, init_data, variables, current_step_number, workflow_version)
+      VALUES (?, ?, ?, ?, 'active', ?, ?, 1, ?)
       `,
-      [workflowId, contactId, JSON.stringify(initData), JSON.stringify(initData), runVersion]
+      [workflowId, contactId, links.caseId, links.apptId, JSON.stringify(initData), JSON.stringify(initData), runVersion]
     );
 
-      return { executionId: result.insertId, contactId };
+      return { executionId: result.insertId, contactId, caseId: links.caseId, apptId: links.apptId };
     });
 
     // A refusal is thrown (not returned) so the idempotency claim is released
@@ -786,6 +807,8 @@ router.post("/workflows/:id/start", jwtOrApiKey, async (req, res) => {
       executionId: outcome.executionId,
       workflowId,
       contactId: outcome.contactId,     // echo back so callers can verify the resolved value
+      caseId: outcome.caseId,
+      apptId: outcome.apptId,
       status: "processing",
       message: "Workflow execution started and is now processing"
     };
@@ -1162,6 +1185,7 @@ router.get("/workflows", jwtOrApiKey, async (req, res) => {
       SELECT 
         id, name, description, active, test_input, capture_mode, captured_at, created_at, updated_at,
         current_version, draft_version,
+        default_contact_id_from, default_case_id_from, default_appt_id_from,
         (SELECT COUNT(*) FROM workflow_steps WHERE workflow_id = w.id AND version = COALESCE(w.draft_version, w.current_version)) as step_count
       FROM workflows w
       WHERE 1=1
@@ -1242,6 +1266,7 @@ router.get("/workflows/:id", jwtOrApiKey, async (req, res) => {
       SELECT 
         id, name, description, active, test_input, capture_mode, captured_at, created_at, updated_at,
         current_version, draft_version,
+        default_contact_id_from, default_case_id_from, default_appt_id_from,
         (SELECT COUNT(*) FROM workflow_steps WHERE workflow_id = w.id AND version = COALESCE(w.draft_version, w.current_version)) as step_count,
         -- Renumber-safety slice — the editor warns before a reorder/delete on a
         -- workflow that has executions mid-flight. Those carry RAW STEP NUMBERS
@@ -2384,6 +2409,16 @@ router.patch("/workflows/:id/steps/reorder", jwtOrApiKey, async (req, res) => {
  * Slice 2.1: `test_input` is accepted as a partial-update field. Pass `null`
  * to explicitly clear it. Omit from body to leave unchanged.
  */
+const LINK_KEY_FIELDS = Object.freeze(['default_contact_id_from', 'default_case_id_from', 'default_appt_id_from']);
+/** A default_*_id_from value → the key to store, null to clear, undefined when it is not a field name. */
+function cleanLinkKey(v) {
+  if (v === null) return null;
+  if (typeof v !== 'string') return undefined;
+  const s = v.trim();
+  if (s === '') return null;
+  return /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(s) ? s : undefined;
+}
+
 router.put("/workflows/:id", jwtOrApiKey, async (req, res) => {
   const db = req.db;
   const { id } = req.params;
@@ -2394,9 +2429,21 @@ router.put("/workflows/:id", jwtOrApiKey, async (req, res) => {
     return res.status(400).json({ error: "Invalid workflow ID" });
   }
 
+  // What a run is about (Brands BR6d): the init_data key that holds the
+  // contact / case / appointment id of a new run. null or '' clears it.
+  const linkKeys = {};
+  for (const f of LINK_KEY_FIELDS) {
+    if (req.body[f] === undefined) continue;
+    const v = cleanLinkKey(req.body[f]);
+    if (v === undefined) {
+      return res.status(400).json({ error: `Invalid ${f}`, message: `${f} is the name of a starting-data field: up to 100 letters, numbers and underscores (or null to clear it).` });
+    }
+    linkKeys[f] = v;
+  }
+
   // At least one field must be provided for a meaningful update
-  if (name === undefined && description === undefined && test_input === undefined && active === undefined) {
-    return res.status(400).json({ error: "At least one field (name, description, test_input, or active) is required" });
+  if (name === undefined && description === undefined && test_input === undefined && active === undefined && !Object.keys(linkKeys).length) {
+    return res.status(400).json({ error: "At least one field (name, description, test_input, active, or a default_*_id_from key) is required" });
   }
 
   // Slice 2.1 — test_input shape validation (only if present in body).
@@ -2436,6 +2483,10 @@ router.put("/workflows/:id", jwtOrApiKey, async (req, res) => {
     if (active !== undefined) {
       updates.push("active = ?");
       params.push(active ? 1 : 0);
+    }
+    for (const [f, v] of Object.entries(linkKeys)) {
+      updates.push(`${f} = ?`);   // f is one of LINK_KEY_FIELDS, never the caller's text
+      params.push(v);
     }
 
     const query = `
@@ -2775,7 +2826,8 @@ router.post("/workflows/:id/duplicate", jwtOrApiKey, async (req, res) => {
     // Slice 2.1: also SELECT test_input so the duplicate carries over the
     // authorial init_data shape doc. Symmetric with description carry-over.
     const [wfRows] = await connection.query(
-      `SELECT name, description, test_input, captured_input, captured_at, current_version, draft_version FROM workflows WHERE id = ?`,
+      `SELECT name, description, test_input, captured_input, captured_at, current_version, draft_version,
+              default_contact_id_from, default_case_id_from, default_appt_id_from FROM workflows WHERE id = ?`,
       [originalId]
     );
     if (wfRows.length === 0) {
@@ -2796,8 +2848,9 @@ router.post("/workflows/:id/duplicate", jwtOrApiKey, async (req, res) => {
     const sourceVersion = original.current_version || original.draft_version || 0;
 
     const [newWfResult] = await connection.query(
-      `INSERT INTO workflows (name, description, test_input, captured_input, captured_at, current_version, draft_version) VALUES (?, ?, ?, ?, ?, 0, 1)`,
-      [newName, original.description || "", toJson(original.test_input), toJson(original.captured_input), original.captured_at ?? null]
+      `INSERT INTO workflows (name, description, test_input, captured_input, captured_at, default_contact_id_from, default_case_id_from, default_appt_id_from, current_version, draft_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
+      [newName, original.description || "", toJson(original.test_input), toJson(original.captured_input), original.captured_at ?? null,
+       original.default_contact_id_from ?? null, original.default_case_id_from ?? null, original.default_appt_id_from ?? null]
     );
     const newWorkflowId = newWfResult.insertId;
 
@@ -3177,11 +3230,16 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // {{setting.…}} references load here (async) — the preview core is sync.
   // …and so do {{user(PATH).FIELD}} lookups: the engine's own loader, run on
   // the same variables the preview resolves against.
-  const refCtx = { variables, this: {}, env: { executionId: 'test', stepNumber: 1, ...env } };
+  // {{firm.X}} / {{brand.X}} / {{staff.X}} read the RUN's case and appointment;
+  // a test has no run, so the caller may name them (`links`), else they are
+  // the firm's own values.
+  const bodyLinks = (req.body.links && typeof req.body.links === 'object' && !Array.isArray(req.body.links)) ? req.body.links : {};
+  const refCtx = { variables, this: {}, env: { executionId: 'test', stepNumber: 1, ...env },
+    links: { case_id: bodyLinks.case_id ?? null, appt_id: bodyLinks.appt_id ?? null } };
   await require("../lib/workflow_engine").attachSettingRefs(refCtx, config, req.db);
   const settings = refCtx.settings, settingsError = refCtx.settingsError || null;
   const { context, resolvedConfig, preview } =
-    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env, settings, users: refCtx.users, settingsError });
+    require("../services/stepPreviewService").buildStepPreview({ step, config, variables, env, settings, users: refCtx.users, brandRefs: refCtx.brandRefs, settingsError });
 
   // ── Dry run: resolve-only preview. No executeJob call, no side effects
   // for any step type. Always 200 — validation problems are surfaced as

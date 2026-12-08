@@ -3569,6 +3569,54 @@ async function wfNew() {
   }
 }
 
+// What a run is about (Brands BR6d): the starting-data field that holds the
+// run's contact / case / appointment id (workflows.default_*_id_from). The
+// server stamps the run from them when it starts; a run that names a case
+// lists on that case's Automations tab, and its appointment and case decide
+// the brand and person behind {{firm.…}}, {{brand.…}} and {{staff.…}}.
+const WF_LINK_KEYS = [
+  { f: 'default_contact_id_from', label: 'Contact', eg: 'contact_id' },
+  { f: 'default_case_id_from',    label: 'Case',    eg: 'case_id' },
+  { f: 'default_appt_id_from',    label: 'Appointment', eg: 'appt_id' },
+];
+
+function wfLinkKeysHtml(wf) {
+  const rows = WF_LINK_KEYS.map(k => `
+        <label for="swal-wf-${k.f}" style="font-size:12px;color:var(--text-2)">${k.label}</label>
+        <input id="swal-wf-${k.f}" type="text" maxlength="100" autocomplete="off" spellcheck="false"
+               placeholder="${k.eg}" value="${esc((wf && wf[k.f]) || '')}"
+               style="min-width:0;width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid var(--border);border-radius:4px;font-family:'SF Mono','Consolas',monospace;font-size:12px">`).join('');
+  return `
+      <div style="text-align:left;font-size:12px;color:var(--text-2);margin:14px .875em 4px">
+        <strong>What a run is about</strong>
+        <span style="color:var(--text-muted)">— optional</span>
+      </div>
+      <div id="swal-wf-linkkeys" style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;margin:0 .875em;text-align:left">${rows}
+      </div>
+      <div style="text-align:left;font-size:11px;color:var(--text-2);margin:6px .875em 0">
+        The name of the starting-data field that holds each id. A run that
+        names a case shows on that case's Automations tab; its appointment and
+        case decide the brand and person behind {{firm.…}}, {{brand.…}} and
+        {{staff.…}}. Leave a box blank and runs are tied to none.
+      </div>`;
+}
+
+// → { values } to send, or { error } to show. Only a box that was CHANGED is
+// sent (a blank one as null, which clears its key): a rename never rewrites —
+// or re-validates — a key the workflow already holds.
+function wfReadLinkKeys(wf) {
+  const values = {};
+  for (const k of WF_LINK_KEYS) {
+    const raw = document.getElementById(`swal-wf-${k.f}`).value.trim();
+    if (raw === String((wf && wf[k.f]) || '').trim()) continue;
+    if (raw && !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(raw)) {
+      return { error: `${k.label}: a field name is letters, numbers and underscores (for example ${k.eg})` };
+    }
+    values[k.f] = raw || null;
+  }
+  return { values };
+}
+
 async function wfEdit() {
   // Slice 2.1 — fuller edit Swal covering name + test_input. Replaces the
   // single-input rename path. Description is not surfaced here because it was
@@ -3606,7 +3654,7 @@ async function wfEdit() {
         Document what init_data this workflow expects. The Test tab pre-fills
         from this value; you can still edit test data at test time without
         affecting this field.
-      </div>`,
+      </div>${wfLinkKeysHtml(WF.activeWf)}`,
     showCancelButton: true,
     confirmButtonText: 'Save',
     preConfirm: () => {
@@ -3627,7 +3675,9 @@ async function wfEdit() {
         }
       }
       const description = document.getElementById('swal-wf-desc').value.trim();
-      return { name, description, test_input, active: document.getElementById('swal-wf-active').checked };
+      const linkKeys = wfReadLinkKeys(WF.activeWf);
+      if (linkKeys.error) { Swal.showValidationMessage(linkKeys.error); return false; }
+      return { name, description, test_input, active: document.getElementById('swal-wf-active').checked, ...linkKeys.values };
     }
   });
   if (!vals) return;

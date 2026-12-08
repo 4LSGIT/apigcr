@@ -133,7 +133,7 @@ describe('S3 versioning endpoints — wiring', () => {
     expect(src).toMatch(/INSERT INTO workflows \(name, description, test_input, current_version\)\s+VALUES \(\?, \?, \?, 0\)/);
     expect(src).toMatch(/INSERT INTO workflows \(name, description, test_input, current_version, draft_version\) VALUES \(\?, \?, \?, 0, 1\)/);
     // duplicate lands unpublished too
-    expect(src).toMatch(/current_version, draft_version\) VALUES \(\?, \?, \?, \?, \?, 0, 1\)/);
+    expect(src).toMatch(/current_version, draft_version\) VALUES \(\?, \?, \?, \?, \?, \?, \?, \?, 0, 1\)/);
     // no creation path stamps published_by anymore — publish is the only place
     expect(src).not.toMatch(/'create'\)/);
     expect(src).not.toMatch(/'bulk-import'\)/);

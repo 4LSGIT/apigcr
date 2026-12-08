@@ -372,7 +372,7 @@ This means a misconfigured hook target failing to deliver is *our* problem, surf
 
 ### Explicit-then-default contact-tying
 
-Workflow `POST /workflows/:id/start` accepts an explicit `contact_id` (wrapped body only) that overrides the workflow template's `default_contact_id_from`. Sequence `POST /sequences/enroll` always requires explicit `contact_id`. Hook workflow targets resolve via the workflow's template default only.
+Workflow `POST /workflows/:id/start` accepts an explicit `contact_id`, `case_id` and `appt_id` (wrapped body only), each overriding the workflow's own `default_contact_id_from` / `default_case_id_from` / `default_appt_id_from` (set with `PUT /workflows/:id`: a starting-data field name of letters, numbers and underscores, or `null` to clear); the response echoes `contactId`, `caseId`, `apptId`. A bad explicit id is a 400. Sequence `POST /sequences/enroll` always requires explicit `contact_id`. Hook workflow targets resolve via the workflow's template default only.
 
 ### Pagination
 

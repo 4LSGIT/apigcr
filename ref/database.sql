@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-08T11:52:01.349Z
+-- Generated: 2026-12-08T22:50:59.314Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:65a7ce7c2b380404cb8724901b564a90
+-- Fingerprint: sha256:618d2e6108ea37fb5572e0c18df7c255
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4518,6 +4518,8 @@ CREATE TABLE `workflow_executions` (
   `id` bigint NOT NULL,
   `workflow_id` int NOT NULL,
   `contact_id` int DEFAULT NULL,
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id (FK by convention) this run is about; NULL = none. Stamped when the run is created (explicit, else init_data[workflows.default_case_id_from]) and never changed. Lists the run on the case page; with appt_id it decides the brand and person behind {{firm.*}}, {{brand.*}} and {{staff.*}} in the run''s steps',
+  `appt_id` int DEFAULT NULL COMMENT 'appts.appt_id (FK by convention) this run is about; NULL = none. Stamped when the run is created (explicit, else init_data[workflows.default_appt_id_from]) and never changed. An appointment decides the brand and person of the run''s steps ahead of case_id',
   `status` enum('pending','active','processing','delayed','completed','completed_with_errors','failed','cancelled','held') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT 'pending',
   `init_data` json DEFAULT NULL,
   `variables` json DEFAULT NULL,
@@ -4585,6 +4587,8 @@ CREATE TABLE `workflows` (
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `default_contact_id_from` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `default_case_id_from` varchar(100) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'init_data key holding the case id of a new run (→ workflow_executions.case_id); NULL = runs are tied to no case. Same convention as default_contact_id_from',
+  `default_appt_id_from` varchar(100) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'init_data key holding the appointment id of a new run (→ workflow_executions.appt_id); NULL = runs are tied to no appointment. Same convention as default_contact_id_from',
   `test_input` json DEFAULT NULL,
   `capture_mode` enum('off','capturing','intercept') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'off',
   `captured_input` json DEFAULT NULL,
@@ -6044,7 +6048,8 @@ ALTER TABLE `workflow_executions`
   ADD KEY `idx_workflow_status` (`workflow_id`,`status`),
   ADD KEY `idx_status` (`status`),
   ADD KEY `idx_wf_exec_contact` (`contact_id`),
-  ADD KEY `idx_wf_exec_created` (`created_at`);
+  ADD KEY `idx_wf_exec_created` (`created_at`),
+  ADD KEY `idx_wf_exec_case` (`case_id`);
 
 --
 -- Indexes for table `workflow_steps`

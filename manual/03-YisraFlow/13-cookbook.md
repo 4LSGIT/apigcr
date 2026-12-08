@@ -831,11 +831,8 @@ Workflow executions optionally tie to a contact via `workflow_executions.contact
    ```
    wins over the template default. **Wrapped-only** — flat bodies are left alone so that `contact_id` inside init_data isn't silently stripped for legacy callers.
 
-2. **Template-level default.** `workflows.default_contact_id_from` names the init_data key to copy:
-   ```sql
-   UPDATE workflows SET default_contact_id_from = 'contact_id' WHERE id = 5;
-   ```
-   Reads `init_data['contact_id']`; positive integer → stamped, other values → NULL silently.
+2. **Template-level default.** `workflows.default_contact_id_from` names the init_data key to copy — the **Contact** box under *Edit Workflow → What a run is about* (or `PUT /workflows/:id {"default_contact_id_from": "contact_id"}`).
+   Reads `init_data['contact_id']`; positive integer → stamped, other values → NULL silently. The run's case and appointment follow the same three rules (`case_id` / `appt_id`, `default_case_id_from` / `default_appt_id_from`).
 
 3. **NULL** if neither applies.
 

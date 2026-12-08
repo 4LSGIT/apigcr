@@ -2956,6 +2956,33 @@ with the other two tabs".
   fields under a key of its own. It changes the stored snapshot's shape either
   way, so it is its own slice. Fred rules.
 
+## From the brands arc — BR6d (2026-12-08)
+
+- **A run's case and appointment are read only from its starting data.** A
+  workflow that looks its case up in a later step (a lead-intake run that
+  creates the case in step 4) starts untied and stays untied:
+  `workflow_executions.case_id` / `appt_id` are stamped at creation and never
+  change. A `link_execution` step (set the run's own case / appointment once,
+  from a variable) would cover it; it needs the engine to hand a step its own
+  execution id and a rule for what a second call does.
+- **No modifiers on `{{firm.X}}` / `{{brand.X}}` / `{{staff.X}}` in a workflow
+  step** — the engine's token grammar has none, and a `|` is refused at save.
+  `lib/workflowBrandRefs.js` already hands each token to the resolver, which
+  has them; opening `|phone` and `|default:` for these three families only
+  means a second token grammar in `resolvePlaceholders` and in the save-time
+  check, and nested `{{…|default:{{…}}}}` does not fit the engine's regex.
+- **The step tester shows the firm's values.** `POST /workflows/test-step`
+  takes `links: { case_id, appt_id }`, but the editor's Test tab does not send
+  it. Reading them from the test variables through the workflow's own
+  "What a run is about" boxes is a few lines in `wfRunTest`.
+- **`start_workflow` has no `case_id_override` / `appt_id_override`**, and a
+  child does not inherit its parent's links: both go through the child's
+  `init_data` and its own boxes. The contact has an override param; the other
+  two were left out until a workflow needs them.
+- **The contact page lists a run only by its contact.** A run tied to a case
+  shows on the case; a contact related to that case sees it only when the run
+  names the contact too.
+
 ## From the Casey v2 arc — S0 review (2026-11-22)
 
 - **Mount-prefix read truncates a multi-segment prefix.** `scripts/updateRoutes.js`

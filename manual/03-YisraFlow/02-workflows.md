@@ -396,32 +396,59 @@ emails in 9½ minutes. Two layers enforce the rule:
   rejected at publish too — use a foreach, or a `wait_for` of at least a
   minute.
 
-### Contact-tying a workflow execution
+### What a run is about — its contact, case and appointment
 
-A workflow execution can optionally be tied to a contact via `workflow_executions.contact_id`. Contact-tied executions show up on the contact's Automations tab in `contact.html`; untied ones don't appear on any contact page (this is the historical default).
+A run can be tied to a **contact**, a **case** and an **appointment**
+(`workflow_executions.contact_id`, `case_id`, `appt_id`). All three are
+optional, stamped once when the run is created, and never changed after.
 
-**Two ways to set `contact_id`:**
+- A run with a **contact** shows on that contact's Automations tab, and on the
+  Automations tab of every case the contact is related to.
+- A run with a **case** shows on that case's Automations tab — marked *This
+  case* when it names no contact.
+- A run's **appointment and case** decide whose name is on what its steps
+  send: `{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` in a step read them
+  ([Variables & templating](06-variables-templating.md#the-firm-and-the-brand--firmx-and-brandx)).
+  The appointment decides alone when there is one; otherwise the case.
+- A run with none of the three is tied to nothing: it shows on no contact or
+  case page, and those placeholders give the firm's own values. That was every
+  run before these links existed, and it is still a legitimate run (a campaign
+  helper, a nightly job).
 
-1. **Template-level default.** Set `workflows.default_contact_id_from` to the name of an `init_data` key:
-   ```sql
-   UPDATE workflows
-      SET default_contact_id_from = 'contact_id'
-    WHERE id = 5;
-   ```
-   On every start, the engine reads `init_data['contact_id']`. If it's a positive integer, it stamps it; otherwise NULL.
+**Setting them — once per workflow.** *Edit Workflow* (the pencil beside the
+workflow's name) has three boxes under **What a run is about**: Contact, Case,
+Appointment. In each, type the name of the starting-data field that holds the
+id — for example `contact_id`, `case_id`, `appt_id`. Every run then reads its
+own starting data at that name. A value that is not an id (a blank, a word, a
+list) is skipped without an error and the run starts untied to that thing.
+Leave a box blank and no run of the workflow is tied to it. (The columns are
+`workflows.default_contact_id_from`, `default_case_id_from`,
+`default_appt_id_from`; the API field names are the same, on
+`PUT /workflows/:id`.)
 
-2. **Execution-level override** (wrapped body only):
-   ```json
-   {
-     "init_data": { "campaignId": 42, "message": "..." },
-     "contact_id": 123
-   }
-   ```
-   The explicit `contact_id` wins over the template default for this one execution.
+**Or once per start** (wrapped body only): the caller names them beside
+`init_data`, and what it names wins over the workflow's boxes for that run.
 
-**Precedence:** explicit body `contact_id` > template default > NULL.
+```json
+{
+  "init_data": { "campaignId": 42, "message": "..." },
+  "contact_id": 123,
+  "case_id": "AbC12xyz",
+  "appt_id": 4040
+}
+```
 
-**NULL is legitimate.** Workflows that operate on a case, a campaign, or nothing in particular leave `contact_id` NULL. The Automations tab simply doesn't surface them, which is the intended behaviour.
+An explicit value that is not an id is a 400 and nothing starts.
+
+**Precedence, each of the three on its own:** explicit > the workflow's box > none.
+A workflow started by a **sequence step** adds one rule: with no appointment
+named either way, the run takes the enrollment's appointment.
+
+A started child workflow (`start_workflow` step) does not inherit its parent's
+links: pass the ids in the child's `init_data` and set the child's boxes.
+
+When two cases are merged, the runs tied to the case that goes away move to
+the one that stays.
 
 ### Recovery
 
