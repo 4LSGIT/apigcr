@@ -279,6 +279,13 @@
       <select id="caseTypeSelect" onchange="caseTypeChanged(this.value)"></select>
       <select id="caseSubtypeSelect" onchange="caseSubtypeChanged(this.value)" style="display:none"></select
       ><br />
+      <!-- The case's brand (cases.brand_id). Hidden until GET /api/brands
+           returns an active brand or the case already carries one
+           (renderCaseBrand is the only writer of its visibility). -->
+      <div id="caseBrandRow" style="display:none">
+        <label class="input-label" for="caseBrandSelect">Brand</label>
+        <select id="caseBrandSelect" onchange="caseBrandChanged(this.value)"></select>
+      </div>
       <label class="input-label">Stage</label>
       <select
         id="caseStageSelect"
@@ -758,7 +765,8 @@
           relate_type:  cl.relate_type || cl.case_relate_type || ''
         }));
         newApptDialog({
-          caseFixed:    { id: caseID, label: caseLabel, case_type: c.case_type || null },   // U2b: scopes the type picker
+          caseFixed:    { id: caseID, label: caseLabel, case_type: c.case_type || null,   // U2b: scopes the type picker
+                          brand_id: c.brand_id == null ? null : c.brand_id },              // the Brand box starts on the case's brand
           contactList,
           contactDefaultPrimary: true,
           onCreated: async () => {
@@ -1752,6 +1760,7 @@ function updateHeader() {
 
   // Overview form fields
   syncCaseTypeSelects(c);
+  if (caseBrands) renderCaseBrand(c); else loadCaseBrand(c);
   E("caseStageSelect").value = c.case_stage  || "";
   E("caseStatusInput").value = c.case_status || "N/A";
   E("caseRecInput").value    = c.case_rec    || "N/A";
@@ -1877,6 +1886,52 @@ function syncSubtypeSelect(type, curSub) {
     `<option value=""${curSub ? "" : " selected"}>— subtype —</option>` +
     subs.map(s => `<option${s === curSub ? " selected" : ""}>${escAttr(s)}</option>`).join("");
   sel.style.display = subs.length ? "" : "none";
+}
+// ── Brand (cases.brand_id) ──────────────────────────────────────────────────
+// The firm, or one of its brands. The list is GET /api/brands, loaded once per
+// page; a failed load leaves the row hidden. Active brands are offered; the
+// brand the case already carries is listed even when retired, so the box never
+// shows a case as the firm's when it is not. Names are written as text.
+let caseBrands = null;
+function renderCaseBrand(c) {
+  const row = E('caseBrandRow'), sel = E('caseBrandSelect');
+  if (!row || !sel || !caseBrands) return;
+  const cur = c.brand_id == null ? '' : String(c.brand_id);
+  const list = caseBrands.filter(b => b && (b.active || String(b.id) === cur));
+  const add = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    sel.appendChild(o);
+  };
+  sel.textContent = '';
+  add('', 'The firm (no brand)');
+  for (const b of list) add(String(b.id), b.active ? b.name : b.name + ' (retired)');
+  if (cur && !list.some(b => String(b.id) === cur)) add(cur, 'Brand ' + cur);
+  sel.value = cur;
+  row.style.display = (list.length || cur) ? '' : 'none';
+}
+async function loadCaseBrand(c) {
+  try {
+    const r = await P.apiSend('/api/brands', 'GET');
+    caseBrands = r && Array.isArray(r.brands) ? r.brands : [];
+  } catch (_) { caseBrands = null; return; }
+  // the page's current case when it has one by now (a write may have landed
+  // while the list loaded), else the row this render was given
+  renderCaseBrand((window.entityData && window.entityData.case) || c);
+}
+async function caseBrandChanged(value) {
+  const brandId = value ? Number(value) : null;
+  try {
+    await P.apiSend('/api/cases/' + caseID, 'PATCH', { brand_id: brandId });
+    window.entityData.case.brand_id = brandId;
+    Toast.fire({ icon: 'success', title: 'Brand updated' });
+  } catch (e) {
+    Toast.fire({ icon: 'error', title: 'Error', text: e.message });
+  }
+  // Either way the box shows what the case holds: the new brand, or — after a
+  // refusal — the one it still has. A retired brand just left is offered no more.
+  renderCaseBrand(window.entityData.case);
 }
 async function caseTypeChanged(type) {
   // Changing the category resets the subtype — a refinement never carries
@@ -3309,6 +3364,8 @@ function applyFieldsToOverview(fields) {
     syncCaseTypeSelects(c);
     E('type').innerHTML = fmtCaseType(c) || 'N/A';
   }
+
+  if (has('brand_id')) renderCaseBrand(c);
 }
 
 

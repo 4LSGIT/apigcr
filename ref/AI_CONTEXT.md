@@ -99,7 +99,8 @@ body. Governing migrations in `ref/migrations/`.*
   `brands` and `appts.brand_id` are in the report manifest.
   `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
   `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
-  already holds, retired or not). Not in the report manifest yet.
+  already holds, retired or not). The case page's Brand box writes it (BR5c), and
+  `newApptDialog` opened from a case starts on it. Not in the report manifest yet.
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;
   a RETIRED brand still brands the appointments stamped with it. There is no one

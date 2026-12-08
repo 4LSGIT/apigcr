@@ -2386,7 +2386,9 @@ function CasePicker(hostEl, options = {}) {
    shows that brand. A booking page stamps its own; here staff pick it. The
    row stays hidden until GET /api/brands returns at least one ACTIVE brand —
    a firm with no brand, and a failed load, show nothing and send no brand_id
-   (the firm). ycBrandPick.manageLink() is the link the confirmation
+   (the firm). fill(id, preselect) starts the box on an active brand — the
+   brand of the case the dialog was opened on (cases.brand_id); staff can
+   still change it. ycBrandPick.manageLink() is the link the confirmation
    auto-fill uses: the firm's literal address with no brand picked (the text
    it always had), {{firm.public_url}} with one (the resolver fills in the
    brand's public address, else the firm's).
@@ -2396,7 +2398,7 @@ const ycBrandPick = {
     return `<span id="${id}Row" style="display:none"><label class="yc-flabel" for="${id}">Brand</label>
       <select id="${id}" style="width:${width}px"><option value="">The firm (no brand)</option></select><br></span>`;
   },
-  async fill(id) {
+  async fill(id, preselect) {
     let brands = [];
     try {
       const r = await P.apiSend('/api/brands', 'GET');
@@ -2413,6 +2415,14 @@ const ycBrandPick = {
       sel.appendChild(o);
     }
     row.style.display = '';
+    // `preselect` (the case's brand, when the dialog is opened on a case): the
+    // box starts on it when it is one of the ACTIVE brands just listed — a
+    // retired or unknown id leaves the firm. The change event lets the form
+    // rewrite what depends on the brand (the confirmation's link).
+    if (preselect != null && brands.some(b => String(b.id) === String(preselect))) {
+      sel.value = String(preselect);
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   },
   value(id) {
     const v = E(id) ? E(id).value : '';
@@ -3149,7 +3159,9 @@ function newContact(prefill = {}, onSuccess = null) {
        (legacy: contactId/contactLabel ⇒ contactFixed; caseContacts ⇒ list.)
 
      CASE side (optional):
-       caseFixed: { id, label }      — locked, shown as a line.
+       caseFixed: { id, label }      — locked, shown as a line. Its optional
+                                       brand_id (the case's brand) is what the
+                                       Brand box starts on.
        caseList:  [ {case_id, case_number, case_number_full, case_type}, … ]
          caseRequired: true → no '— none —' option (default false = optional).
        casePick:  true               — typeahead CasePicker.
@@ -3647,7 +3659,7 @@ function newApptDialog(opts = {}) {
     didOpen: () => {
       newApptDialog._recompute = recompute;
       if (defaultWith && E('naWith')) E('naWith').value = defaultWith;
-      ycBrandPick.fill('naBrand');
+      ycBrandPick.fill('naBrand', opts.caseFixed ? opts.caseFixed.brand_id : null);
       // U2b — registry-fed type picker (fallback list on failure). renderCaseSide
       // above also calls naLoadTypes() for list mode; this covers fixed / pick.
       naLoadTypes();

@@ -77,7 +77,9 @@ first message on — its confirmation leaves from the brand's line, its reminder
 follow the brand wherever a step uses the idiom below, and its manage page shows
 the brand. The suggested confirmation text then links to
 `{{firm.public_url}}/m/…`, which is the brand's public address (the firm's when
-the brand has none). A retired brand is not offered. Nothing picks the brand
+the brand has none). A retired brand is not offered. Opened from a **case that
+has an active brand**, Schedule Appointment starts on that brand — check it, and change
+it if this appointment is not the brand's. Anywhere else nothing picks the brand
 for you: a mediation entered by hand is the firm's unless you choose the brand.
 
 **Cancelling or rescheduling a branded appointment yourself.** The suggested
@@ -90,9 +92,15 @@ it" link is on the brand's public address. The suggestion appears a moment
 after the dialog opens and never replaces what you have already typed. Read it
 before you send, as always.
 
-### Messages about a case
+### A case's brand
 
-A case can carry a brand of its own. A sequence message that is about a case
+A case can carry a brand of its own: on the case page's **Overview** tab, the
+**Brand** box under Case Type (shown once the firm has an active brand, or
+when the case already has a brand). It
+starts on *The firm (no brand)*. A retired brand is not offered, but a case
+that already has one keeps it, marked *(retired)*, until you change it. Setting
+a case's brand does two things, and only these: Schedule Appointment opened
+from that case starts on the brand, and messages about the case follow it. A sequence message that is about a case
 and has no appointment uses the case's brand for `{{firm.*}}` and
 `{{brand.*}}`. Write the step's sender as `{{firm.sms_from}}` (or
 `{{brand.sms_from|default:…}}`) so the text also leaves from the brand's line —
