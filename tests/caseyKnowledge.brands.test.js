@@ -68,7 +68,7 @@ test('the brands chapter carries the facts in indexed prose (not only in code bl
     'users.default_phone',                                   // the sender idiom, named outside its code block
     'No brand = the firm',
     'Each detail falls back **on its own**',
-    'Staff-created appointments', 'Campaigns', 'Workflow steps', 'Opt-outs',
+    '### Appointments staff create', 'The firm (no brand)', 'Campaigns', 'Workflow steps', 'Opt-outs',
     'firm.attorney_name',
     'appts.brand_id',
   ]) expect(md).toContain(fact);

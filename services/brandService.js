@@ -36,6 +36,7 @@
  *   create(db, body, userId)     → the stored row
  *   update(db, id, body, userId) → the stored row (partial: only keys present)
  *   exists(db, id)               for writers of a brand_id column
+ *   stampable(db, v)             the brand a staff write may stamp on a new appointment
  *
  * There is no delete. Rows on other tables point at a brand without a foreign
  * key (booking_views.brand_id, appts.brand_id), so a brand is retired with
@@ -352,6 +353,23 @@ async function exists(db, id) {
   return !!row;
 }
 
+/**
+ * The brand a STAFF write may stamp on a new appointment (POST /api/appts):
+ * null / '' / absent → null (the firm); else the id of an ACTIVE brand. A
+ * malformed id, an unknown brand and a retired one are each a 400 — a retired
+ * brand keeps the appointments it has and takes no new ones. Read fresh, not
+ * from the cache: a brand retired a moment ago must not be stamped.
+ */
+async function stampable(db, v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = (typeof v === 'number' || (typeof v === 'string' && /^\d{1,10}$/.test(v))) ? validId(v) : null;
+  if (!n) throw bad('brand_id must be a brand id or null.');
+  const [[row]] = await db.query('SELECT id, active FROM brands WHERE id = ? LIMIT 1', [n]);
+  if (!row) throw bad(`Brand ${n} does not exist.`);
+  if (!Number(row.active)) throw bad('That brand is retired — pick an active brand or the firm.');
+  return n;
+}
+
 function dupSlug(err) {
   return err && err.code === 'ER_DUP_ENTRY' ? bad('A brand with this slug already exists.', 409) : err;
 }
@@ -395,7 +413,7 @@ async function update(db, id, body, userId) {
 }
 
 module.exports = {
-  list, get, getCached, exists, create, update, invalidate,
+  list, get, getCached, exists, stampable, create, update, invalidate,
   sendersFor, sendersOf, firmIdentity, mergeTemplateIdentity, rawBrandValues,
   FIELDS, JSON_FIELDS, TTL_MS, RAW_FIELDS,
   _test: { cleanField, assertSenders, rowOut },

@@ -53,7 +53,9 @@ appointment has, then which sender the message used:
    client booked*. If the brand was put on the view afterwards, the appointment
    did not get it and never will: its texts are the firm's. If the wrong brand
    was on the view, the appointment keeps that wrong brand. An appointment staff
-   entered by hand has no brand.
+   entered by hand has the brand they picked in the **Brand** box when they
+   created it — *The firm (no brand)* unless they chose one — and it cannot be
+   changed afterwards.
 2. **The brand's *Texts come from*.** Blank means the firm's default text line,
    so a brand with no line of its own texts from the firm's number under the
    brand's name. The same for *Email comes from*.
@@ -66,6 +68,18 @@ appointment has, then which sender the message used:
 A message already sent cannot be changed; fix the view, the brand or the
 template for the next one.
 
+### Appointments staff create
+
+**Schedule Appointment** and the first-appointment box of **New Contact** have
+a **Brand** box once the firm has at least one active brand. It starts on *The
+firm (no brand)*; pick a brand and the appointment is that brand's from the
+first message on — its confirmation leaves from the brand's line, its reminders
+follow the brand wherever a step uses the idiom below, and its manage page shows
+the brand. The suggested confirmation text then links to
+`{{firm.public_url}}/m/…`, which is the brand's public address (the firm's when
+the brand has none). A retired brand is not offered. Nothing picks the brand
+for you: a mediation entered by hand is the firm's unless you choose the brand.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the
@@ -73,9 +87,10 @@ template for the next one.
 - **Opt-outs.** A STOP to any line stops automated texts from every brand's
   line and the firm's: consent belongs to the client's number, not to the line.
 - **Notices to staff** — the office and provider texts about an appointment.
-- **Staff-created appointments** have no brand: there is no control for it yet,
-  so an appointment entered by hand in YisraCase is the firm's. Reschedule a
-  branded appointment and the new one keeps the brand.
+- **An existing appointment's brand.** It is chosen once, when the appointment
+  is made, and there is no control to change it. Reschedule a branded
+  appointment and the new one keeps the brand. Booked under the wrong one?
+  Cancel it and create it again under the right one.
 - **The manage page without a valid link** (`/m/` with a bad or missing token)
   shows the firm: there is no appointment to read a brand from.
 - **Campaigns** and their compliance footer — the firm's identity. A campaign
@@ -228,6 +243,7 @@ stamped with that brand, and keep it if the view is later edited — see
 |---|---|---|
 | `/api/brands` | GET, POST | Every brand, active first / create. Any staff member reads; writes need *firm settings*. |
 | `/api/brands/:id` | GET, PATCH | One brand / partial update. Retire is `PATCH {"active": false}`. There is no DELETE. |
+| `/api/appts` | POST | `brand_id` in the body stamps the new appointment: `null` or absent is the firm; an active brand's id; a retired or unknown brand is a 400. |
 
 Send `null` (or an empty string) for a field to clear it. Errors are
 `{status:"error", message}` with 400 (a refused value), 403, 404 or 409 (a

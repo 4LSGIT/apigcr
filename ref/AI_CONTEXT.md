@@ -87,8 +87,9 @@ body. Governing migrations in `ref/migrations/`.*
   `appts.brand_id` is STAMPED, never derived: `createAppt` stores what it is handed
   (bind 17, last), the booking widget hands its view's brand, and the two successor
   paths — `rescheduleAppt` and the manage-page rebook — hand the PREDECESSOR's, so a
-  view edited later cannot re-brand a booking. `POST /api/appts` pins `brand_id: null` after
-  its body spread: a staff-created appointment has no brand control yet.
+  view edited later cannot re-brand a booking. `POST /api/appts` takes the staff pick: the body's
+  `brand_id` through `brandService.stampable` (null or an ACTIVE brand, read fresh; else 400),
+  handed over after the body spread. No route changes an existing appointment's brand.
   `brands` and `appts.brand_id` are in the report manifest.
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;

@@ -2379,6 +2379,51 @@ function CasePicker(hostEl, options = {}) {
 
 
 /* ──────────────────────────────────────────────────────────────────────────
+   Brand picker of the two appointment dialogs   (Brands BR3a)
+
+   An appointment carries the brand it was made under (appts.brand_id): its
+   confirmation and reminders come from that brand's line and its manage page
+   shows that brand. A booking page stamps its own; here staff pick it. The
+   row stays hidden until GET /api/brands returns at least one ACTIVE brand —
+   a firm with no brand, and a failed load, show nothing and send no brand_id
+   (the firm). ycBrandPick.manageLink() is the link the confirmation
+   auto-fill uses: the firm's literal address with no brand picked (the text
+   it always had), {{firm.public_url}} with one (the resolver fills in the
+   brand's public address, else the firm's).
+   ────────────────────────────────────────────────────────────────────────── */
+const ycBrandPick = {
+  html(id, width) {
+    return `<span id="${id}Row" style="display:none"><label class="yc-flabel" for="${id}">Brand</label>
+      <select id="${id}" style="width:${width}px"><option value="">The firm (no brand)</option></select><br></span>`;
+  },
+  async fill(id) {
+    let brands = [];
+    try {
+      const r = await P.apiSend('/api/brands', 'GET');
+      brands = (r && Array.isArray(r.brands) ? r.brands : []).filter(b => b && b.active);
+    } catch (_) { brands = []; }
+    const sel = E(id), row = E(id + 'Row');
+    // sel.options.length > 1: a dialog closed and reopened before the first
+    // load returned gets two fills on the one new select — fill it once.
+    if (!sel || !row || !brands.length || sel.options.length > 1) return;
+    for (const b of brands) {
+      const o = document.createElement('option');
+      o.value = String(b.id);
+      o.textContent = b.name;
+      sel.appendChild(o);
+    }
+    row.style.display = '';
+  },
+  value(id) {
+    const v = E(id) ? E(id).value : '';
+    return v ? Number(v) : null;
+  },
+  manageLink(id) {
+    return (ycBrandPick.value(id) ? '{{firm.public_url}}' : 'https://4lsg.com') + '/m/{{appts.appt_manage_token|default:}}';
+  },
+};
+
+/* ──────────────────────────────────────────────────────────────────────────
    Appointment-type picker source   (Unified Events U2b)
 
    The two appointment dialogs below (newContact's inline first-appt box and
@@ -2683,6 +2728,7 @@ function newContact(prefill = {}, onSuccess = null) {
     <div id="NCApptBox" style="display:none; border:1px solid var(--border); border-radius:5px; padding:8px; margin:4px 0;">
       <form onchange="newContact._recompute && newContact._recompute()">
       <select id="NCApptWith" style="width:320px;">${withOptions}</select><br>
+      ${ycBrandPick.html('NCApptBrand', 320)}
       <!-- U2b: options come from the registry, surface=new_client (see
            ycApptTypeOptions above; filled in didOpen). Which types appear
            here — and that "Initial Strategy Session" appears ONLY here, being
@@ -2776,6 +2822,7 @@ function newContact(prefill = {}, onSuccess = null) {
       if (hasPhoneStart && E("NCPhoneStart")) E("NCPhoneStart").value = prefill.phone_start_date;
       if (hasEmailStart && E("NCEmailStart")) E("NCEmailStart").value = prefill.email_start_date;
       if (defaultWith && E("NCApptWith")) E("NCApptWith").value = defaultWith;
+      ycBrandPick.fill('NCApptBrand');
       // U2b — registry-fed type picker (fallback list on failure), scoped by
       // the chosen case type; re-fetched when that changes.
       // Cascading subtype + the 'Other' free-text override. The subtype select
@@ -2855,7 +2902,7 @@ function newContact(prefill = {}, onSuccess = null) {
           const len  = E("NCApptLen") ? E("NCApptLen").value : '';
           const plat = (document.querySelector('input[name="NCApptPlatform"]:checked') || {}).value || '';
           const type = E("NCApptType") ? E("NCApptType").value : '';
-          box.value = `This is to confirm that I scheduled you for a ${len} minute ${plat} ${type} on ${date}.  To view or cancel it: https://4lsg.com/m/{{appts.appt_manage_token|default:}}`;
+          box.value = `This is to confirm that I scheduled you for a ${len} minute ${plat} ${type} on ${date}.  To view or cancel it: ${ycBrandPick.manageLink('NCApptBrand')}`;
         }
       };
     },
@@ -3037,6 +3084,8 @@ function newContact(prefill = {}, onSuccess = null) {
           confirm_email:   E("NCApptEmail") ? E("NCApptEmail").checked : false,
           confirm_message: E("NCApptConfirmMsg") ? E("NCApptConfirmMsg").value : '',
         };
+        const apptBrand = ycBrandPick.value('NCApptBrand');
+        if (apptBrand) apptBody.brand_id = apptBrand;
         if (caseResult && caseResult.id != null) apptBody.case_id = caseResult.id;
         apptResult = await P.apiSend("/api/appts", "POST", apptBody);
       }
@@ -3450,7 +3499,7 @@ function newApptDialog(opts = {}) {
         const len  = E('naLen') ? E('naLen').value : '';
         const plat = (document.querySelector('input[name="naPlatform"]:checked') || {}).value || '';
         const type = E('naType') ? E('naType').value : '';
-        E('naConfirmMsg').value = `This is to confirm that I scheduled you for a ${len} minute ${plat} ${type} on ${date}.  To view or cancel it: https://4lsg.com/m/{{appts.appt_manage_token|default:}}`;
+        E('naConfirmMsg').value = `This is to confirm that I scheduled you for a ${len} minute ${plat} ${type} on ${date}.  To view or cancel it: ${ycBrandPick.manageLink('naBrand')}`;
       }
     }
   }
@@ -3552,6 +3601,7 @@ function newApptDialog(opts = {}) {
       <div class="na-section-label">With</div>
       <select id="naWith" style="width:300px;">${withOptions}</select><br>
       <form onchange="newApptDialog._recompute && newApptDialog._recompute()">
+      ${ycBrandPick.html('naBrand', 300)}
       <!-- U2b: options from the registry, surface=follow_up (filled in
            didOpen; hardcoded fallback on failure — see ycApptTypeOptions). -->
       <select id="naTypeSelect" style="width:300px"
@@ -3597,6 +3647,7 @@ function newApptDialog(opts = {}) {
     didOpen: () => {
       newApptDialog._recompute = recompute;
       if (defaultWith && E('naWith')) E('naWith').value = defaultWith;
+      ycBrandPick.fill('naBrand');
       // U2b — registry-fed type picker (fallback list on failure). renderCaseSide
       // above also calls naLoadTypes() for list mode; this covers fixed / pick.
       naLoadTypes();
@@ -3670,6 +3721,8 @@ function newApptDialog(opts = {}) {
         confirm_email:   E('naEmail') ? E('naEmail').checked : false,
         confirm_message: E('naConfirmMsg') ? E('naConfirmMsg').value : '',
       };
+      const naBrand = ycBrandPick.value('naBrand');
+      if (naBrand) body.brand_id = naBrand;
       const useCaseId = caseSide.selectedId;
       if (useCaseId != null && useCaseId !== '') body.case_id = useCaseId;
 

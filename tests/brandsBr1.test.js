@@ -541,30 +541,7 @@ describe('the manage-page rebook carries the canceled row\'s brand', () => {
   });
 });
 
-describe('POST /api/appts — a request body cannot stamp a brand', () => {
-  let app, apptService;
-  beforeAll(() => {
-    jest.resetModules();
-    jest.doMock('../lib/auth.jwtOrApiKey', () => (req, _res, next) => { req.auth = { userId: 5 }; next(); });
-    jest.doMock('../services/apptService', () => ({ createAppt: jest.fn(async () => ({ appt_id: 900 })) }));
-    apptService = require('../services/apptService');
-    app = express();
-    app.use(express.json());
-    app.use((req, _res, next) => { req.db = { query: async () => { throw new Error('no query expected'); } }; next(); });
-    app.use(require('../routes/api.appts'));
-  });
-  afterAll(() => { jest.dontMock('../lib/auth.jwtOrApiKey'); jest.dontMock('../services/apptService'); });
-  beforeEach(() => jest.clearAllMocks());
-
-  test.each([[3], ['3'], [true], [[3]]])('brand_id %j in the body reaches createAppt as null', async (v) => {
-    const r = await request(app, 'POST', '/api/appts', { body: { contact_id: 77, appt_date: '2027-03-01 10:00:00', appt_length: 30, brand_id: v } });
-    expect(r.status).toBe(200);
-    expect(apptService.createAppt).toHaveBeenCalledTimes(1);
-    const arg = apptService.createAppt.mock.calls[0][1];
-    expect(arg).toMatchObject({ contact_id: 77, source: 'staff', actingUserId: 5 });
-    expect(arg.brand_id).toBeNull();
-  });
-});
+// POST /api/appts: staff pick the brand since BR3a — tests/brandsBr3a.test.js.
 
 describe('the booking widget hands createAppt its view\'s brand', () => {
   test('routes/booking.js passes view.brand_id beside appt_view_id', () => {

@@ -26,6 +26,7 @@ const { checkNoteLengths } = require('../lib/noteLimits');
 const router       = express.Router();
 const jwtOrApiKey  = require('../lib/auth.jwtOrApiKey');
 const apptService  = require('../services/apptService');
+const brandService = require('../services/brandService');           // BR3a — brand_id on POST
 const calendarTypeService = require('../services/calendarTypeService');   // U2 — type_key on PATCH
 const { escapeLike } = require('../lib/escapeLike');
 const { DateTime } = require('luxon');
@@ -354,14 +355,16 @@ router.post('/api/appts', jwtOrApiKey, async (req, res) => {
     // claim is committed before createAppt opens its own transaction, so a
     // second tab's submission is refused rather than booked twice (this create
     // also syncs Google Calendar and can enrol a sequence post-commit).
+    // Brands BR3a — the appointment's brand, picked by staff: null (the firm)
+    // or an ACTIVE brand, checked here because createAppt stores what it is
+    // handed, unchecked. Refused before the idempotency claim: a 400 holds no key.
+    const brandId = await brandService.stampable(req.db, req.body && req.body.brand_id);
     const { value: result, replayed } = await idempotentRequest(req, 'appts.create', () =>
       apptService.createAppt(req.db, {
         ...req.body,
         actingUserId: req.auth?.userId || 0,
         source:       'staff',  // after spread — staff shell, body can't override
-        // Brands BR1 — likewise: this route has no brand control yet, so a body
-        // cannot stamp one (createAppt stores what it is handed, unchecked).
-        brand_id:     null
+        brand_id:     brandId   // after spread — the checked value, never the body's
       })
     );
     res.json({
