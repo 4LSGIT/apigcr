@@ -245,7 +245,11 @@ describe('hookService.authenticateRequest', () => {
       const h = hook('hmac', wrap({ secret: SECRET, header: 'x-signature', algorithm: 'sha256' }, 'secret'));
       const sig = crypto.createHmac('sha256', SECRET).update(body).digest('hex');
       expect(hookService.authenticateRequest(h, { headers: { 'x-signature': sig }, rawBodyBuf: body }).valid).toBe(true);
-      expect(hookService.authenticateRequest(h, { headers: { 'x-signature': 'ab' + sig.slice(2) }, rawBodyBuf: body }).valid).toBe(false);
+      // A wrong signature that is wrong for EVERY secret: SECRET is random, and a fixed prefix ('ab' + …) was the
+      // real signature once in 256 runs — a land refused on a clean commit (2026-12-08).
+      const wrong = (sig[0] === 'a' ? 'b' : 'a') + sig.slice(1);
+      expect(wrong).not.toBe(sig);
+      expect(hookService.authenticateRequest(h, { headers: { 'x-signature': wrong }, rawBodyBuf: body }).valid).toBe(false);
     });
 
     test(`hmac Calendly-timestamped (${stored}): a real signature passes`, () => {
