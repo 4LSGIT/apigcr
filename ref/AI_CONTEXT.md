@@ -204,7 +204,8 @@ body. Governing migrations in `ref/migrations/`.*
   `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
   `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The
   two `staff_user` columns take NULL or an active user through `caseService` / `brandService`
-  only (an update keeps the held value). Resolver only — not workflow steps yet, no screen yet
+  only (an update keeps the held value). Resolver only — not workflow steps yet. Screens (BR6c): the
+  case page's Staff box and the Brands tab's Default person, both from `firmData.users`
   (ref/BRANDS_DESIGN.md "The person a message is from").
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is
   `brand value ?? firm value`, per field; no brand (null, unknown id) = the firm exactly;

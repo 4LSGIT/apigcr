@@ -61,7 +61,7 @@ const pageHtml = (swal = true) => HTML
   .replace(/<link [^>]*>/g, '');
 
 // ── Fixtures (synthetic) ───────────────────────────────────────────────────
-const NULLS = { logo_url: null, phone: null, site_url: null, email: null, postal_address: null, sms_from: null, email_from: null,
+const NULLS = { logo_url: null, phone: null, site_url: null, email: null, postal_address: null, sms_from: null, email_from: null, staff_user: null,
   manage_cancel_template: null, manage_reschedule_template: null, manage_fallback_url: null, public_url: null, favicon_url: null };
 const VMC = { ...NULLS, id: 1, slug: 'vmc', name: 'Virtual Mediation Center', active: 1,
   phone: '2485550100', site_url: 'https://vmc.example/', email: 'office@vmc.example',
@@ -75,6 +75,8 @@ const FIRM_DATA = {
   phoneLines: [{ phone_number: '5555550100', display_name: 'Main Line' }, { phone_number: '+1 (555) 555-0101', display_name: 'Automations' }],
   emailFrom: [{ email: 'Office@Example.com', from_name: 'Example Law' }, { email: 'auto@example.com', from_name: '' }],
   settings: { firm_phone: '5555550177', firm_logo_url: 'https://firm.example/fe-logo.png' },
+  users: [{ user: 0, user_name: 'Automation', active: true }, { user: 1, user_name: 'Ann <b>Smith</b>', active: true },
+    { user: 6, user_name: 'Fred', active: true }, { user: 9, user_name: 'Gone', active: false }],
 };
 const LONG = 'Sorry to see you go. '.repeat(20).trim();
 const FIRM_SETTINGS = [
@@ -174,7 +176,7 @@ async function boot(opts = {}) {
   return t;
 }
 
-const FORM_IDS = ['br-name', 'br-slug', 'br-phone', 'br-email', 'br-logo_url', 'br-site_url', 'br-postal_address', 'br-sms_from', 'br-email_from',
+const FORM_IDS = ['br-name', 'br-slug', 'br-phone', 'br-email', 'br-logo_url', 'br-site_url', 'br-postal_address', 'br-sms_from', 'br-email_from', 'br-staff_user',
   'br-manage_cancel_template', 'br-manage_reschedule_template', 'br-fallback-url', 'br-fallback-text', 'br-public_url', 'br-favicon_url'];
 const WRITE_IDS = ['br-new', 'br-save', 'br-cancel', 'br-retire'];
 
@@ -229,7 +231,7 @@ describe('the editor: a brand opens with its values; blank fields say what they 
     expect(Object.fromEntries(FORM_IDS.map((id) => [id, t.$('#' + id).value]))).toEqual({
       'br-name': 'Virtual Mediation Center', 'br-slug': 'vmc', 'br-phone': '2485550100', 'br-email': 'office@vmc.example',
       'br-logo_url': '', 'br-site_url': 'https://vmc.example/', 'br-postal_address': '1 Main St\nTroy, MI 48084',
-      'br-sms_from': '5555550101', 'br-email_from': '', 'br-manage_cancel_template': '',
+      'br-sms_from': '5555550101', 'br-email_from': '', 'br-staff_user': '', 'br-manage_cancel_template': '',
       'br-manage_reschedule_template': 'Hi {{contacts.contact_fname}}, moved.',
       'br-fallback-url': 'https://vmc.example/book', 'br-fallback-text': 'Book again',
       'br-public_url': 'https://vmc.example', 'br-favicon_url': '',
@@ -357,7 +359,7 @@ describe('create', () => {
     await t.click(t.$('#br-save'));
     expect(t.writes()).toEqual([['POST /api/brands', {
       name: 'Michigan Tax Prep', slug: 'mich-tax', logo_url: null, phone: '(248) 555-0142', site_url: null, email: null,
-      postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null,
+      postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
       manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null,
     }]]);
@@ -559,6 +561,73 @@ describe('clear to inherit', () => {
     t.setVal('br-fallback-text', ' ');
     await t.click(t.$('#br-save'));
     expect(t.writes()).toEqual([['PATCH /api/brands/1', { manage_fallback_url: { url: 'https://vmc.example/book' } }]]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('the default person (brands.staff_user)', () => {
+  const options = (t, id) => [...t.$('#' + id).options].map((o) => [o.value, o.textContent]);
+  const withStaff = (id) => [{ ...VMC, staff_user: id }, OLD, ALPHA];
+
+  test('a select of the shell\'s active people — the firm first, never user 0 or an inactive one; names as text', async () => {
+    const t = await boot();
+    await t.open(1);
+    expect(t.$('#br-staff_user').tagName).toBe('SELECT');
+    expect(options(t, 'br-staff_user')).toEqual([['', "The firm's (no override)"], ['1', 'Ann <b>Smith</b>'], ['6', 'Fred']]);
+    expect(t.$('#br-staff_user').value).toBe('');
+    expect(t.$('#br-staff_user').querySelector('b')).toBeNull();
+    expect(t.$('label[for="br-staff_user"]').textContent).toBe('Default person');
+  });
+
+  test('the brand\'s person is selected (the id arrives as a number); one no longer active or unknown stays, marked', async () => {
+    const a = await boot({ brands: withStaff(6) });
+    await a.open(1);
+    expect(a.$('#br-staff_user').value).toBe('6');
+    expect(a.$('#br-status').textContent).not.toBe('Unsaved changes');
+    const b = await boot({ brands: withStaff(9) });
+    await b.open(1);
+    expect(options(b, 'br-staff_user').slice(-1)).toEqual([['9', 'Gone (inactive)']]);
+    expect(b.$('#br-staff_user').value).toBe('9');
+    const c = await boot({ brands: withStaff(55) });
+    await c.open(1);
+    expect(options(c, 'br-staff_user').slice(-1)).toEqual([['55', 'User 55']]);
+    expect(c.$('#br-staff_user').value).toBe('55');
+    await c.open(3);                                   // another brand: the stray option does not follow
+    expect(options(c, 'br-staff_user').map((o) => o[0])).toEqual(['', '1', '6']);
+  });
+
+  test('picking a person PATCHes staff_user alone; picking the firm sends null', async () => {
+    const t = await boot({ brands: withStaff(6) });
+    await t.open(1);
+    t.setVal('br-staff_user', '1');
+    expect(t.$('#br-status').textContent).toBe('Unsaved changes');
+    await t.click(t.$('#br-save'));
+    t.setVal('br-staff_user', '');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { staff_user: '1' }], ['PATCH /api/brands/1', { staff_user: null }]]);
+  });
+
+  test('the hint names the firm\'s default person when the page can read it, and says so plainly when it cannot', async () => {
+    const t = await boot({ settings: [...FIRM_SETTINGS, { key: 'firm_default_staff', value: ' 6 ', type: 'user' }] });
+    await t.open(1);
+    expect(t.hint('staff_user')).toBe("Blank = the firm's: Fred");
+    const u = await boot({ settings: [...FIRM_SETTINGS, { key: 'firm_default_staff', value: '55', type: 'user' }] });
+    await u.open(1);
+    expect(u.hint('staff_user')).toBe("Blank = use the firm's.");
+    const n = await boot();
+    await n.open(1);
+    expect(n.hint('staff_user')).toBe("Blank = use the firm's.");
+    const g = await boot({ settings: [...FIRM_SETTINGS, { key: 'firm_default_staff', value: '9', type: 'user' }] });   // deactivated: signs nothing
+    await g.open(1);
+    expect(g.hint('staff_user')).toBe("Blank = use the firm's.");
+    expect(g.$('[data-inherit="staff_user"] + .yc-hint').textContent).toBe('Who a message is from ({{staff.name}}) when it has no appointment and its case names nobody.');
+  });
+
+  test('without a staff list from the shell the box still shows what the brand holds', async () => {
+    const t = await boot({ brands: withStaff(6), firmData: {} });
+    await t.open(1);
+    expect(options(t, 'br-staff_user')).toEqual([['', "The firm's (no override)"], ['6', 'User 6']]);
+    expect(t.$('#br-staff_user').value).toBe('6');
   });
 });
 

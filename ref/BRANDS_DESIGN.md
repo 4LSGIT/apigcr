@@ -68,7 +68,9 @@ The resolver's `staff` pseudo-table is filled from it, only when the text names 
 
 Writers: `caseService.createCase` / `updateCase` and `brandService.create` / `update` store NULL or an ACTIVE user (`staffRef.assignable`, 400 otherwise); an update keeps the user the row already holds, deactivated or not (`assignableKeeping`). Both columns are `tinyint` like `users.user`, added by `scripts/brandsBr6aStaffColumns.js` (applied 2026-12-08, `ref/migrations/2026-12-08_brands_br6a_staff_columns.sql`; proven on the real table definitions by `tests/brandsBr6a.mysql.test.js`). The contract is pinned in memory by `tests/brandsBr6b.test.js` and on the engine by `tests/brandsBr6b.mysql.test.js`.
 
-Still to build: the Staff box on the case page and the Default person box on the Brands tab (BR6c); `firm.*`, `brand.*` and `staff.*` in workflow steps (BR6d); the report manifest entries, with BR5d's regrant.
+The screens (BR6c): the case page's Overview tab has a Staff box under Brand (`renderCaseStaff` / `caseStaffChanged` in `public/case.html`: the shell's `firmData.users`, active people and never user 0, plus the user the case holds; `PATCH /api/cases/:id {staff_user}`; repainted by the sync reader), and the Brands tab a Default person select (`drawStaff` in `public/caseconfig/brands.html`, the same list, `staff_user` in `SEND_FIELDS`; its hint names the firm's `firm_default_staff`). Tests: `tests/brandsBr6c.test.js`, `tests/configBrandsTab.test.js`.
+
+Still to build: `firm.*`, `brand.*` and `staff.*` in workflow steps (BR6d); the report manifest entries, with BR5d's regrant.
 
 ### Where the placeholders exist
 

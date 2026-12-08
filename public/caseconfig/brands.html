@@ -197,6 +197,12 @@
               <span id="br-email_from-host"></span>
               <span class="yc-hint" data-inherit="email_from"></span>
             </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-staff_user">Default person</label>
+              <select id="br-staff_user" data-f="staff_user"></select>
+              <span class="yc-hint" data-inherit="staff_user"></span>
+              <span class="yc-hint">Who a message is from (<code>{{staff.name}}</code>) when it has no appointment and its case names nobody.</span>
+            </div>
           </div>
         </div>
 
@@ -372,6 +378,7 @@ const OVERRIDES = [
   { f: 'postal_address', firm: 'firm_address',  show: (v) => (Array.isArray(v) ? v.join(', ') : '') },
   { f: 'sms_from',    firm: 'sms_default_from', show: fmtPhone },
   { f: 'email_from',  firm: 'email_default_from' },
+  { f: 'staff_user',  firm: 'firm_default_staff', show: (v) => staffName(v) },
   { f: 'manage_cancel_template',     firm: 'manage_cancel_template' },
   { f: 'manage_reschedule_template', firm: 'manage_reschedule_template' },
   { f: 'manage_fallback_url', firm: 'manage_fallback_url',
@@ -379,9 +386,9 @@ const OVERRIDES = [
   { f: 'public_url',  plain: "Blank = this brand's main public host if it has one, else the firm's site address." },
   { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
 ];
-const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from',
+const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url'];
-const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from',
+const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url'];
 const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];
 
@@ -440,6 +447,27 @@ function drawSender(field, current) {
     + (cur && !known ? `<option value="${esc(cur)}">${esc(field === 'sms_from' ? fmtPhone(cur) : cur)} (not offered any more)</option>` : '')
     + `</select>`;
   E(`br-${field}`).value = cur;
+}
+
+// ── The default person (the shell's firmData.users) ────────────
+function staffUsers() { const u = firmData().users; return Array.isArray(u) ? u.filter((x) => isObj(x) && Number(x.user) > 0) : []; }
+/** The name of an ACTIVE user, else '' — a deactivated person signs nothing (lib/staffRef), so the hint does not name one. */
+function staffName(id) {
+  const u = staffUsers().find((x) => String(x.user) === String(id).trim());
+  return u && u.active ? String(u.user_name || 'User ' + u.user) : '';
+}
+/** Fill the Default person select: active people, plus the one the brand
+ *  holds even when no longer active or unknown — opening a brand never
+ *  re-points it. Names are written as text. */
+function drawStaff(current) {
+  const sel = E('br-staff_user');
+  const cur = current || '';
+  const list = staffUsers().filter((u) => u.active || String(u.user) === cur);
+  const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+  sel.textContent = '';
+  add('', "The firm's (no override)");
+  for (const u of list) add(String(u.user), (u.user_name || 'User ' + u.user) + (u.active ? '' : ' (inactive)'));
+  if (cur && !list.some((u) => String(u.user) === cur)) add(cur, 'User ' + cur);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -534,6 +562,7 @@ const Page = {
     E('br-ed-title').textContent = b ? b.name + (b.active ? '' : ' (retired)') : 'New brand';
     drawSender('sms_from', this.base.sms_from);
     drawSender('email_from', this.base.email_from);
+    drawStaff(this.base.staff_user);
     for (const f of TEXT_FIELDS) if (f !== 'sms_from' && f !== 'email_from') E(`br-${f}`).value = this.base[f] || '';
     E('br-postal_address').value = (this.base.postal_address || []).join('\n');
     E('br-fallback-url').value = this.base.manage_fallback_url ? this.base.manage_fallback_url.url : '';

@@ -286,6 +286,12 @@
         <label class="input-label" for="caseBrandSelect">Brand</label>
         <select id="caseBrandSelect" onchange="caseBrandChanged(this.value)"></select>
       </div>
+      <!-- The case's staff (cases.staff_user): who carries the case, and who a
+           message about it is from when it has no appointment ({{staff.*}}). -->
+      <div id="caseStaffRow">
+        <label class="input-label" for="caseStaffSelect">Staff</label>
+        <select id="caseStaffSelect" onchange="caseStaffChanged(this.value)"></select>
+      </div>
       <label class="input-label">Stage</label>
       <select
         id="caseStageSelect"
@@ -1761,6 +1767,7 @@ function updateHeader() {
   // Overview form fields
   syncCaseTypeSelects(c);
   if (caseBrands) renderCaseBrand(c); else loadCaseBrand(c);
+  renderCaseStaff(c);
   E("caseStageSelect").value = c.case_stage  || "";
   E("caseStatusInput").value = c.case_status || "N/A";
   E("caseRecInput").value    = c.case_rec    || "N/A";
@@ -1886,6 +1893,42 @@ function syncSubtypeSelect(type, curSub) {
     `<option value=""${curSub ? "" : " selected"}>— subtype —</option>` +
     subs.map(s => `<option${s === curSub ? " selected" : ""}>${escAttr(s)}</option>`).join("");
   sel.style.display = subs.length ? "" : "none";
+}
+// ── Staff (cases.staff_user) ────────────────────────────────────────────────
+// Who carries the case. The list is the shell's firmData.users: active people
+// are offered (never user 0, the automation account); the user the case
+// already holds is listed even when no longer active, so the box never shows
+// a case as nobody's when it is not. Names are written as text.
+function renderCaseStaff(c) {
+  const sel = E('caseStaffSelect');
+  if (!sel) return;
+  const users = (window.firmData && Array.isArray(window.firmData.users)) ? window.firmData.users : [];
+  const cur = c.staff_user == null ? '' : String(c.staff_user);
+  const list = users.filter(u => u && Number(u.user) > 0 && (u.active || String(u.user) === cur));
+  const add = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    sel.appendChild(o);
+  };
+  sel.textContent = '';
+  add('', 'Nobody set');
+  for (const u of list) add(String(u.user), (u.user_name || 'User ' + u.user) + (u.active ? '' : ' (inactive)'));
+  if (cur && !list.some(u => String(u.user) === cur)) add(cur, 'User ' + cur);
+  sel.value = cur;
+}
+async function caseStaffChanged(value) {
+  const staffUser = value ? Number(value) : null;
+  try {
+    await P.apiSend('/api/cases/' + caseID, 'PATCH', { staff_user: staffUser });
+    window.entityData.case.staff_user = staffUser;
+    Toast.fire({ icon: 'success', title: 'Staff updated' });
+  } catch (e) {
+    Toast.fire({ icon: 'error', title: 'Error', text: e.message });
+  }
+  // Either way the box shows what the case holds: the new person, or — after
+  // a refusal — the one it still has.
+  renderCaseStaff(window.entityData.case);
 }
 // ── Brand (cases.brand_id) ──────────────────────────────────────────────────
 // The firm, or one of its brands. The list is GET /api/brands, loaded once per
@@ -3366,6 +3409,7 @@ function applyFieldsToOverview(fields) {
   }
 
   if (has('brand_id')) renderCaseBrand(c);
+  if (has('staff_user')) renderCaseStaff(c);
 }
 
 
