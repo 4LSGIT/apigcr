@@ -3437,6 +3437,18 @@ function canSendAny() { return !!(state.me && state.me.can_send) || state.mailbo
 function convoOf(threadKey, messageId) { return threadKey ? `k:${threadKey}` : `m:${messageId}`; }
 const sendableIdentities = () => (state.identities || []).filter((i) => i.sendable);
 const identityById = (id) => (state.identities || []).find((i) => i.id === id) || null;
+/**
+ * A NEW message's From (Fred, 2026-12-08): the first sendable identity among
+ * the mailboxes the list is showing — one box ticked or soloed, or a view's
+ * set — in the picker's own order. Every box shown, or none of the shown ones
+ * able to send: the first sendable identity, as before. A reply never comes
+ * here (the server picks its From), nor does a kept draft (it keeps its own).
+ */
+function newMessageIdentity() {
+  const able = sendableIdentities();
+  const sel = selectedIds();
+  return (sel && able.find((i) => sel.includes(i.id))) || able[0] || null;
+}
 
 async function ensureIdentities() {
   if (state.identities) return state.identities;
@@ -3508,7 +3520,7 @@ function makeComposer(opts) {
   const key = opts.kind === 'reply' ? `reply:${opts.parentId}` : 'new';
   const saved = state.drafts.get(key);
   const d = opts.defaults || {};
-  const firstSendable = sendableIdentities()[0] || null;
+  const firstSendable = newMessageIdentity();
   const c = saved ? { ...saved, to: [...saved.to], cc: [...saved.cc], bcc: [...saved.bcc], caseSugg: [...(saved.caseSugg || [])], attachments: [...(saved.attachments || [])] } : {
     kind: opts.kind, key,
     parentId: opts.parentId || null, threadKey: opts.threadKey || null, convo: opts.convo || null, all: !!opts.all,

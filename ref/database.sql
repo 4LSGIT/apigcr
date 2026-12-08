@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-07T16:03:18.245Z
+-- Generated: 2026-12-08T01:05:34.432Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:9acc867f0f4453157e8e70c4e69a3606
+-- Fingerprint: sha256:35faf85d5132a424efeec955781bc290
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2979,8 +2979,6 @@ DROP TABLE IF EXISTS `pages`;
 CREATE TABLE `pages` (
   `id` int unsigned NOT NULL,
   `slug` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-  `host` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `path` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `html` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `status` enum('draft','live') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'draft',
   `hook_slug` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -5500,8 +5498,7 @@ ALTER TABLE `mailboxes`
 --
 ALTER TABLE `pages`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `uq_pages_slug` (`slug`),
-  ADD KEY `idx_pages_host_path` (`host`,`path`);
+  ADD UNIQUE KEY `uq_pages_slug` (`slug`);
 
 --
 -- Indexes for table `payment_failed`

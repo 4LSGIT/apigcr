@@ -198,6 +198,105 @@ describe('compose (S3)', () => {
     expect(calls.filter((c) => c.url === '/api/mail/identities')).toHaveLength(1);
   });
 
+  // A new message starts from the mailbox the list is showing (Fred, 2026-12-08).
+  // Mutation-checked 2026-12-08: newMessageIdentity returning able[0] always →
+  // the solo, several and view cases; `sel.includes` over ALL identities (not
+  // the sendable ones) → the read-only case (no From pressed); makeComposer
+  // overriding a kept draft's identity → the draft case; the pick applied to a
+  // reply → the reply case.
+  describe('a new message\'s From follows the mailboxes the list shows', () => {
+    const MB4 = [
+      MB[0], MB[1],
+      { id: 4, address: 'court@firm.test', display_name: 'Court', color: '#2f9e44', active: true, can_send: true, can_manage: false, inbox_total: 0, inbox_unread: 0 },
+      { id: 5, address: 'docs@firm.test', display_name: null, color: '#e8590c', active: true, can_send: true, can_manage: false, inbox_total: 0, inbox_unread: 0 },
+    ];
+    const ID4 = {
+      max_recipients: 10,
+      identities: [
+        IDENTITIES.identities[0],
+        { id: 2, address: 'intake@firm.test', display_name: null, color: '#fff3bf', active: true, sendable: false, reason: 'no_send_credential', reason_text: 'Read-only: no send credential', signature: false },
+        { id: 4, address: 'court@firm.test', display_name: 'Court', color: '#2f9e44', active: true, sendable: true, reason: null, reason_text: null, signature: false },
+        { id: 5, address: 'docs@firm.test', display_name: null, color: '#e8590c', active: true, sendable: true, reason: null, reason_text: null, signature: true },
+      ],
+    };
+    const boot4 = (over = {}) => boot({ mailboxes: MB4, handler: standard({ 'GET /api/mail/identities': () => fresh(ID4), ...over }) });
+    const pressed = (doc, scope = '.composer') => [...doc.querySelectorAll(`${scope} .ident`)].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.id);
+    const rail = (doc, id, cls) => doc.querySelector(`#rail-boxes .bitem[data-id="${id}"] .${cls}`);
+    const solo = async (window, doc, id) => { rail(doc, id, 'bname').click(); await tick(window, 40); };
+    const untick = async (window, doc, id) => { rail(doc, id, 'btick').click(); await tick(window, 40); };
+
+    test('every mailbox shown: the first sendable identity, as before', async () => {
+      const { window, doc, errors } = await boot4();
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['1']);
+      expect(errors).toEqual([]);
+    });
+
+    test('one mailbox shown: that mailbox, with its own signature default', async () => {
+      const { window, doc, errors } = await boot4();
+      await solo(window, doc, 4);
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['4']);
+      expect(doc.querySelector('.composer .sig-box').checked).toBe(false);   // court has no signature; billing (the old default) has
+      doc.getElementById('compose-close').click();
+      await solo(window, doc, 5);                                            // untouched composer, no draft kept: the next one follows the list again
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['5']);
+      expect(doc.querySelector('.composer .sig-box').checked).toBe(true);
+      expect(errors).toEqual([]);
+    });
+
+    test('several shown: the first of THEM that can send — not the first overall, not a read-only one', async () => {
+      const { window, doc, errors } = await boot4();
+      await untick(window, doc, 1);                                          // list shows 2 (read-only), 4, 5
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['4']);
+      expect(errors).toEqual([]);
+    });
+
+    test('a saved view\'s mailboxes count the same way', async () => {
+      const views = { views: [{ id: 9, name: 'Docs', mailbox_ids: [5], filters: {}, is_default: true }] };
+      const { window, doc, errors } = await boot4({ 'GET /api/mail/views': () => fresh(views) });
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['5']);
+      expect(errors).toEqual([]);
+    });
+
+    test('only a read-only mailbox shown: falls back to the first sendable identity', async () => {
+      const { window, doc, errors } = await boot4();
+      await solo(window, doc, 2);
+      await openCompose(window, doc);
+      expect(pressed(doc)).toEqual(['1']);
+      expect(errors).toEqual([]);
+    });
+
+    test('a kept draft keeps the From it had', async () => {
+      const { window, doc, errors } = await boot4();
+      await solo(window, doc, 4);
+      await openCompose(window, doc);
+      const body = doc.querySelector('.composer .cf-body');
+      body.value = 'half written';
+      body.dispatchEvent(new window.Event('input', { bubbles: true }));
+      doc.getElementById('compose-close').click();
+      await solo(window, doc, 5);
+      await openCompose(window, doc);
+      expect(doc.querySelector('.composer .cf-body').value).toBe('half written');
+      expect(pressed(doc)).toEqual(['4']);
+      expect(errors).toEqual([]);
+    });
+
+    test('a reply is untouched: the server\'s From, whatever the list shows', async () => {
+      const { window, doc, errors } = await boot4();
+      await solo(window, doc, 5);
+      doc.querySelector('#msg-list .msg').click();
+      await tick(window, 80);
+      doc.querySelector('.mhead .reply-btn').click();
+      await tick(window, 80);
+      expect(pressed(doc, '.reply-box')).toEqual(['1']);                      // REPLY().mailbox_id
+      expect(errors).toEqual([]);
+    });
+  });
+
   test('recipient chips: Enter / comma / paste (a quoted comma stays one), duplicates once, Backspace, a non-address refused', async () => {
     const { window, doc } = await boot({ handler: standard() });
     await openCompose(window, doc);

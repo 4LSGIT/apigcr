@@ -557,7 +557,12 @@ anyone who may send from at least one box.
 - **From** lists the boxes you can send as, in their colours. A box that
   cannot send right now is greyed out with the reason — no send credential
   (read-only), switched off, a Pabbly sender, or a Google sender for a
-  different address. A reply starts from the address the email was sent
+  different address. A new email starts from the mailbox the list is
+  showing: with one mailbox chosen, that one; with several, the first of
+  them you can send from; with every mailbox shown, or none of the chosen
+  ones able to send, the first in the list. Pick another under **From** at
+  any time. A message you closed without sending keeps the **From** it had.
+  A reply starts from the address the email was sent
   to — its **To**, then its **Cc** — when you may send as it (so mail to
   it@4lsg.com is answered from it@4lsg.com, not stuart@), else from the box
   the email sits in; a reply to mail your own box sent starts from the
