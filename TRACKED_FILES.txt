@@ -929,6 +929,7 @@ scripts/backfillCaseRoleIds.js
 scripts/backfill_court_event_calendars_2026_08.js
 scripts/bookingRedirectColumn.js
 scripts/brandsBr1Migrate.js
+scripts/brandsBr5CasesBrandId.js
 scripts/buildFaIconCatalog.js
 scripts/calendarTypeOptionsSeed.js
 scripts/calendarTypeSeed.js
@@ -1403,6 +1404,7 @@ tests/brandsBr2.test.js
 tests/brandsBr2c.bookingPage.test.js
 tests/brandsBr3a.test.js
 tests/brandsBr3b.test.js
+tests/brandsBr5a.mysql.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js
