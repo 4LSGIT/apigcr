@@ -71,7 +71,8 @@ describe('what it reads', () => {
     db.answers.push(ROWS);
     await publicHosts.prime();
     expect(db.calls).toEqual([publicHosts.SELECT_SQL]);
-    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role = 'public' AND status = 'active' ORDER BY is_primary DESC, id$/);
+    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role = 'public' AND status = 'active' ORDER BY \(brand_id IS NULL\) DESC, is_primary DESC, id$/);
+    expect(publicHosts.SELECT_SQL).toMatch(/^SELECT id, hostname, is_primary, redirect_to_primary, brand_id FROM hosts /);
   });
 
   test('list() is the hostnames in that order; primary() the first; rows() carries booleans', async () => {
@@ -80,9 +81,9 @@ describe('what it reads', () => {
     expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com', 'go.4lsg.com']);
     expect(publicHosts.primary()).toBe('4lsg.com');
     expect(publicHosts.rows()).toEqual([
-      { id: 1, hostname: '4lsg.com', is_primary: true, redirect_to_primary: false },
-      { id: 2, hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true },
-      { id: 3, hostname: 'go.4lsg.com', is_primary: false, redirect_to_primary: false },
+      { id: 1, hostname: '4lsg.com', is_primary: true, redirect_to_primary: false, brand_id: null },
+      { id: 2, hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true, brand_id: null },
+      { id: 3, hostname: 'go.4lsg.com', is_primary: false, redirect_to_primary: false, brand_id: null },
     ]);
   });
 
@@ -152,14 +153,14 @@ describe('two primaries, or none', () => {
     await publicHosts.prime();
     expect(publicHosts.list()).toEqual(['a.example', 'b.example', 'c.example']);
     expect(publicHosts.primary()).toBe('a.example');
-    expect(errSpy.mock.calls.map((c) => c[0])).toEqual(['[publicHosts] 2 active public hosts are marked primary (expected 1) — using a.example']);
+    expect(errSpy.mock.calls.map((c) => c[0])).toEqual(['[publicHosts] 2 active public hosts of the firm are marked primary (expected 1) — using a.example']);
   });
 
   test('none: the lowest id leads, logged once', async () => {
     db.answers.push([ROWS[2], ROWS[1]]);
     await publicHosts.prime();
     expect(publicHosts.primary()).toBe('www.4lsg.com');
-    expect(errSpy.mock.calls.map((c) => c[0])).toEqual(['[publicHosts] 0 active public hosts are marked primary (expected 1) — using www.4lsg.com']);
+    expect(errSpy.mock.calls.map((c) => c[0])).toEqual(['[publicHosts] 0 active public hosts of the firm are marked primary (expected 1) — using www.4lsg.com']);
   });
 
   test('exactly one — and an empty table — log nothing', async () => {
@@ -450,6 +451,111 @@ describe('the test seam', () => {
     d.resolve([ROWS]);
     await settle();
     expect(publicHosts.list()).toEqual(['4lsg.com']);
+  });
+});
+
+// hosts-routes S3c: hosts.brand_id groups the hosts — the firm's (NULL) and
+// each brand's — with one primary per group.
+describe('brand groups', () => {
+  const B = [
+    { id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 2, hostname: 'www.4lsg.com', is_primary: 0, redirect_to_primary: 1, brand_id: null },
+    { id: 3, hostname: 'www.vmc.example', is_primary: 0, redirect_to_primary: 1, brand_id: 7 },
+    { id: 4, hostname: 'vmc.example', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+    { id: 5, hostname: 'other.example', is_primary: 0, redirect_to_primary: 1, brand_id: '9' },   // a brand with no primary marked, and alone
+    { id: 6, hostname: 'second.other.example', is_primary: 0, redirect_to_primary: 1, brand_id: 9 },
+  ];
+  const load = async (rows = B) => { db.answers.push(rows); await publicHosts.prime(); };
+
+  test('list(): every active public host, the firm\'s first — a brand\'s primary never leads', async () => {
+    await load([B[3], B[2], B[1], B[0]]);
+    expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com', 'vmc.example', 'www.vmc.example']);
+    expect(publicHosts.primary()).toBe('4lsg.com');
+    expect(errSpy).not.toHaveBeenCalled();           // one primary in each group
+  });
+
+  test('primary() is the FIRM\'s; with only brand hosts there is none', async () => {
+    await load([B[2], B[3]]);
+    expect(publicHosts.list()).toEqual(['vmc.example', 'www.vmc.example']);
+    expect(publicHosts.primary()).toBeNull();
+  });
+
+  test('primaryFor(brand): that brand\'s primary; the lowest id when none is marked; null for the firm, an unknown brand, or junk', async () => {
+    await load();
+    expect(publicHosts.primaryFor(7)).toBe('vmc.example');
+    expect(publicHosts.primaryFor('7')).toBe('vmc.example');
+    expect(publicHosts.primaryFor(9)).toBe('other.example');
+    for (const v of [null, undefined, '', 0, -7, 8, 'vmc', NaN, 7.5, {}, true, '0x7', '7e0', [7], ' 7', '7 ', Infinity]) expect([v, publicHosts.primaryFor(v)]).toEqual([v, null]);
+  });
+
+  test('a brand id is a whole number or a string of digits — nothing Number() would merely coerce', async () => {
+    await load([B[0], { id: 9, hostname: 'one.example', is_primary: 1, redirect_to_primary: 0, brand_id: 1 }]);
+    expect([publicHosts.primaryFor(1), publicHosts.primaryFor('1')]).toEqual(['one.example', 'one.example']);
+    for (const v of [true, '0x1', '1e0', [1], ' 1', '1.0', '+1']) expect([v, publicHosts.primaryFor(v)]).toEqual([v, null]);
+    // the same rule shapes a row: a row whose brand_id is such a value is the firm's
+    await load([B[0], { id: 9, hostname: 'one.example', is_primary: 0, redirect_to_primary: 1, brand_id: true }]);
+    expect(publicHosts.brandOf('one.example')).toBeNull();
+  });
+
+  test('brandOf(host): the brand id, matched normalized; null for a firm host and for a host that is not public', async () => {
+    await load();
+    expect(publicHosts.brandOf('vmc.example')).toBe(7);
+    expect(publicHosts.brandOf('HTTPS://WWW.VMC.example:443/m/x')).toBe(7);
+    expect(publicHosts.brandOf('other.example')).toBe(9);
+    for (const h of ['4lsg.com', 'www.4lsg.com', 'app.4lsg.com', '', null, undefined]) expect([h, publicHosts.brandOf(h)]).toEqual([h, null]);
+  });
+
+  test('primaryOfGroup(host): its own group\'s primary; null for a host that is not public', async () => {
+    await load();
+    expect(['4lsg.com', 'www.4lsg.com', 'vmc.example', 'www.vmc.example', 'second.other.example', 'app.4lsg.com', ''].map((h) => publicHosts.primaryOfGroup(h)))
+      .toEqual(['4lsg.com', '4lsg.com', 'vmc.example', 'vmc.example', 'other.example', null, null]);
+  });
+
+  test('redirectsToPrimary is judged inside the group: a brand\'s primary does not redirect, its flagged sibling does', async () => {
+    await load();
+    expect(['4lsg.com', 'www.4lsg.com', 'vmc.example', 'www.vmc.example', 'other.example', 'second.other.example'].map((h) => publicHosts.redirectsToPrimary(h)))
+      .toEqual([false, true, false, true, false, true]);
+  });
+
+  test('a brand id that is not a positive integer is the firm\'s group', async () => {
+    await load([{ id: 1, hostname: 'a.example', is_primary: 1, redirect_to_primary: 0, brand_id: 0 }, { id: 2, hostname: 'b.example', is_primary: 0, redirect_to_primary: 1, brand_id: 'x' },
+      { id: 3, hostname: 'c.example', is_primary: 0, redirect_to_primary: 1, brand_id: 7.5 }, { id: 4, hostname: 'd.example', is_primary: 0, redirect_to_primary: 0, brand_id: -2 }]);
+    expect(publicHosts.rows().map((r) => r.brand_id)).toEqual([null, null, null, null]);
+    expect(publicHosts.primaryOfGroup('c.example')).toBe('a.example');
+    expect(publicHosts.primary()).toBe('a.example');
+    expect(publicHosts.redirectsToPrimary('b.example')).toBe(true);
+  });
+
+  test('one primary per group is checked per group, and logged per group', async () => {
+    await load([B[0], B[3], { ...B[2], is_primary: 1 }, B[4]]);
+    expect(errSpy.mock.calls.map((c) => c[0])).toEqual([
+      '[publicHosts] 2 active public hosts of brand 7 are marked primary (expected 1) — using www.vmc.example',
+      '[publicHosts] 0 active public hosts of brand 9 are marked primary (expected 1) — using other.example',
+    ]);
+  });
+
+  describe('firmConfig.publicUrlFor(brand)', () => {
+    const saved = process.env.APP_URL;
+    beforeEach(() => { process.env.APP_URL = 'https://app.example.test/'; firmConfig._test({ db: null, resetCache: true }); });
+    afterAll(() => { if (saved === undefined) delete process.env.APP_URL; else process.env.APP_URL = saved; });
+
+    test('the brand\'s primary host; the firm\'s publicUrl() for no brand, an unknown one, or one with no host', async () => {
+      await load();
+      expect(firmConfig.publicUrlFor(7)).toBe('https://vmc.example');
+      for (const v of [null, undefined, 8, 'x', 0]) expect([v, firmConfig.publicUrlFor(v)]).toEqual([v, 'https://4lsg.com']);
+      expect(firmConfig.publicUrl()).toBe('https://4lsg.com');
+    });
+
+    test('never null: with no public host at all it is app_url, like publicUrl()', async () => {
+      await load([]);
+      expect(firmConfig.publicUrlFor(7)).toBe('https://app.example.test');
+    });
+
+    test('a reader that throws still gives the firm\'s', async () => {
+      await load();
+      jest.spyOn(publicHosts, 'primaryFor').mockImplementation(() => { throw new Error('boom'); });
+      expect(firmConfig.publicUrlFor(7)).toBe('https://4lsg.com');
+    });
   });
 });
 

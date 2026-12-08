@@ -98,12 +98,31 @@ test('create → list (with the public hosts, primary first) → patch → delet
 
   const listed = await call('GET', '/api/host-routes');
   expect(listed.body.hosts).toEqual(['4lsg.com', 'www.4lsg.com']);
-  // S3b: what each host does, primary first, and nothing else of the row (no id, no brand)
+  // what each host does, the firm's primary first; never the row's id or status
   expect(listed.body.host_rows).toEqual([
-    { hostname: '4lsg.com', is_primary: true, redirect_to_primary: false },
-    { hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true },
+    { hostname: '4lsg.com', is_primary: true, redirect_to_primary: false, redirects_to: null, brand_id: null },
+    { hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true, redirects_to: '4lsg.com', brand_id: null },
   ]);
   expect(listed.body.routes.map((r) => r.id)).toEqual([1]);
+
+  // S3c: a brand's hosts lead and redirect inside their own group
+  seedPublicHosts([
+    { id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 2, hostname: 'www.4lsg.com', is_primary: 0, redirect_to_primary: 1, brand_id: null },
+    { id: 3, hostname: 'www.vmc.example', is_primary: 0, redirect_to_primary: 1, brand_id: 7 },
+    { id: 4, hostname: 'vmc.example', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+    { id: 5, hostname: 'solo.example', is_primary: 0, redirect_to_primary: 1, brand_id: 9 },
+  ]);
+  try {
+    const branded = await call('GET', '/api/host-routes');
+    expect(branded.body.hosts).toEqual(['4lsg.com', 'www.4lsg.com', 'vmc.example', 'www.vmc.example', 'solo.example']);
+    expect(branded.body.host_rows.slice(2)).toEqual([
+      { hostname: 'vmc.example', is_primary: true, redirect_to_primary: false, redirects_to: null, brand_id: 7 },
+      { hostname: 'www.vmc.example', is_primary: false, redirect_to_primary: true, redirects_to: 'vmc.example', brand_id: 7 },
+      // alone in its group it leads it, whatever its flags say
+      { hostname: 'solo.example', is_primary: true, redirect_to_primary: true, redirects_to: null, brand_id: 9 },
+    ]);
+  } finally { seedPublicHosts('4lsg.com,www.4lsg.com'); }
 
   mockAuth = { userId: 5 };
   const patched = await call('PATCH', '/api/host-routes/1', { mode: 'redirect', active: false });

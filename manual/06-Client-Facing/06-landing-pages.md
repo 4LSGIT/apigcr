@@ -112,7 +112,8 @@ second of the two buttons at the top, next to **Pages**).
 
 Above the list, **Public hosts** names the firm's public domains and what
 each one does: the one links are made on, and any that send visitors on to
-it. The line is for reference — a domain is added or changed by IT.
+it. A brand with a domain of its own has its own such pair. The line is for
+reference — a domain is added or changed by IT.
 
 1. Click **+ New Address** — or, on the **Pages** view, **Address…** on a
    page's row, which opens the same form already pointing at that page.

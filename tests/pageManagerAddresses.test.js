@@ -282,6 +282,23 @@ describe('the address editor', () => {
       const t = await boot({ hostRows: [{ hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true }] });
       expect(t.E('addr-hosts').textContent).toBe('Public hosts: www.4lsg.com');
     });
+    test('a brand\'s hosts: its primary is named as a brand\'s, and its sibling sends visitors to IT (the server says where)', async () => {
+      const t = await boot({ hostRows: [
+        { hostname: '4lsg.com', is_primary: true, redirect_to_primary: false, redirects_to: null, brand_id: null },
+        { hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true, redirects_to: '4lsg.com', brand_id: null },
+        { hostname: 'vmc.example', is_primary: true, redirect_to_primary: false, redirects_to: null, brand_id: 7 },
+        { hostname: 'www.vmc.example', is_primary: false, redirect_to_primary: true, redirects_to: 'vmc.example', brand_id: 7 },
+        { hostname: 'plain.example', is_primary: false, redirect_to_primary: true, redirects_to: null, brand_id: null },
+      ] });
+      expect(t.E('addr-hosts').textContent).toBe(
+        'Public hosts: 4lsg.com (links are made on this one) · www.4lsg.com (sends visitors on to 4lsg.com) · '
+        + "vmc.example (a brand's links are made on this one) · www.vmc.example (sends visitors on to vmc.example) · plain.example");
+    });
+    test('where a host sends visitors is text too', async () => {
+      const t = await boot({ hostRows: [{ hostname: 'a.example', is_primary: false, redirect_to_primary: true, redirects_to: '<b>x</b>.example' }, { hostname: 'b.example', redirects_to: 7 }] });
+      expect(t.E('addr-hosts').querySelector('b')).toBeNull();
+      expect(t.E('addr-hosts').textContent).toBe('Public hosts: a.example (sends visitors on to <b>x</b>.example) · b.example');
+    });
     test('no host at all: says an address cannot be added yet', async () => {
       const t = await boot({ hosts: [], hostRows: [] });
       expect(t.E('addr-hosts').textContent).toBe('No public host is set up, so an address cannot be added yet.');

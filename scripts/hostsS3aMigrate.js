@@ -65,8 +65,15 @@ const CREATE_HOSTS = `CREATE TABLE \`hosts\` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
   COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are changed in the SU db console; the app picks a change up within 60 s.'`;
 
-// The app's own read (lib/publicHosts.js) — the end state is proven with it.
-const { SELECT_SQL, normalize } = require('../lib/publicHosts');
+// The app's own read as it was at S3a — the end state was proven with it.
+const { normalize } = require('../lib/publicHosts');
+// FROZEN at S3a: the reader's statement as it was when this script ran. S3c
+// changed the live one (brand groups); this script's checks count ONE primary
+// over every public row and compare the order with the setting, which is the
+// S3a table — no brand rows. It stays the record of its run.
+const SELECT_SQL =
+  "SELECT id, hostname, is_primary, redirect_to_primary FROM hosts " +
+  "WHERE role = 'public' AND status = 'active' ORDER BY is_primary DESC, id";
 
 async function tableExists(conn, name) {
   const [[r]] = await conn.query(

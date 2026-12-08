@@ -781,10 +781,13 @@ function addrRow(r) {
 // The firm's public hosts and what each does. Read-only: hosts are set up by IT.
 function hostsLine() {
   if (!addr.hostRows.length) return 'No public host is set up, so an address cannot be added yet.';
-  const primary = (addr.hostRows.find(h => h.is_primary) || {}).hostname;
+  const primary = (addr.hostRows.find(h => h.is_primary && !h.brand_id) || {}).hostname;
   return 'Public hosts: ' + addr.hostRows.map(h => {
-    const what = h.is_primary ? ' (links are made on this one)'
-      : h.redirect_to_primary && primary ? ` (sends visitors on to ${esc(primary)})` : '';
+    // redirects_to is the server's answer (a brand's host goes to its brand's primary);
+    // a server that does not send it has only the firm's hosts
+    const to = h.redirects_to !== undefined ? h.redirects_to : (h.redirect_to_primary ? primary : null);
+    const what = h.is_primary ? (h.brand_id ? " (a brand's links are made on this one)" : ' (links are made on this one)')
+      : typeof to === 'string' && to ? ` (sends visitors on to ${esc(to)})` : '';
     return `<span class="slug-cell">${esc(h.hostname)}</span>${what}`;
   }).join(' · ');
 }

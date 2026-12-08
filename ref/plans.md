@@ -471,8 +471,11 @@ AI_CONTEXT §0 "Hosts"): a host is "registered" by being an active row —
 `landing_hosts` setting is no longer read (its row is deleted by
 `scripts/hostsS3aMigrate.js --retire-setting`). The Addresses screen lists them read-only (S3b: `host_rows` on
 `GET /api/host-routes`). Still to build: an editor (rows change in
-the SU db console), reading `role = 'app'` rows and `brand_id` (stored, not
-read), and a hard failure for a cold instance whose first load of the table
+the SU db console), reading `role = 'app'` rows (stored, not read), a brand's host in production
+(S3c built the mechanism — `brand_id` groups the hosts, `primaryFor` /
+`brandOf` / `publicUrlFor` — but no row carries a brand until S4's Worker
+passes the real host; `brandService`'s `public_url` fallback and Host → brand
+on the manage and booking config are the brands arc's to wire), and a hard failure for a cold instance whose first load of the table
 fails (it serves ungated, as an unknown host, until a refresh succeeds). An
 allowlisted path on a secondary host (`/b/…`, `/api/book/…` GETs)
 canonicalizes to the primary only while that host's row has

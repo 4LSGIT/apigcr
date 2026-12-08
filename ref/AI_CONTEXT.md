@@ -33,11 +33,17 @@ body. Governing migrations in `ref/migrations/`.*
   `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
   `role` public | app, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
   active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
-  `role = 'public' AND status = 'active' ORDER BY is_primary DESC, id`; `list()`,
-  `primary()`, `redirectsToPrimary(host)`. Everything that decides "is this a public
+  `role = 'public' AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`; `list()`,
+  `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
+  first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
+  brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
+  to the primary of ITS group, and so does a redirect-mode address. `firmConfig.publicUrlFor(brandId)`
+  = that brand's primary else `publicUrl()`, never null. These key on the host row's status only — a
+  retired brand's host keeps resolving. No production row carries a brand yet (S4: the app cannot see
+  a brand's host until the front-door Worker passes it). Everything that decides "is this a public
   host" reads it: `pageHostMiddleware`'s gate, `hostRouteService`'s host rule,
   `firmConfig.publicUrl()` (the primary, else `app_url`). `GET /api/host-routes` hands them to the
-  Addresses screen as `hosts` (names) and `host_rows` (name + the two flags; its read-only
+  Addresses screen as `hosts` (names) and `host_rows` (name, `is_primary` = leads its group, `redirect_to_primary`, `redirects_to`, `brand_id`; its read-only
   "Public hosts" line, S3b). Invariants: (1) a failed
   refresh — or a load that has not answered in 5 s — KEEPS the last good rows (retry in 5 s) — an empty list un-gates every public
   host, so nothing may empty it on an error; (2) before the first successful load the
@@ -47,8 +53,8 @@ body. Governing migrations in `ref/migrations/`.*
   secondary host 302s GET / HEAD to the primary only when its row has
   `redirect_to_primary` (the seed sets it on every secondary); with the flag off it
   serves in place under the same allowlist; (4) two primaries or none never throw —
-  the first row by that ORDER BY leads, and the reader logs it; (5) `role = 'app'`
-  rows and `brand_id` are stored and NOT read. No editor: rows change in the SU db
+  the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
+  rows are stored and NOT read. No editor: rows change in the SU db
   console (other instances converge within 60 s). `landing_redirect` stays a setting.
   Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
   `--retire-setting` after it is live).

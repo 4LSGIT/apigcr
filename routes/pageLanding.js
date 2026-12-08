@@ -391,7 +391,13 @@ function normalizeHostValue(raw) {
     .replace(/:\d+$/, '');
 }
 
-/** The public hosts, normalized. First entry = canonical redirect target. */
+/**
+ * The public hosts, normalized: the firm's first, its primary leading. The
+ * first entry is where the APP host sends the migrated paths; a public host's
+ * own redirects go to the primary of its group (publicHosts.primaryOfGroup).
+ * With no firm host at all the first entry is a brand's — still a public
+ * host, which is the point of that redirect: off the app origin.
+ */
 function landingHosts() {
   return publicHosts.list();
 }
@@ -758,7 +764,7 @@ function isMigratedPath(req) {
  * A page on a host other than the primary public host is noindex unless the
  * row is marked is_site (look-alike pages across domains).
  */
-async function servePin(req, res, next, db, pin, lHosts, host) {
+async function servePin(req, res, next, db, pin, groupPrimary, host) {
   if (!hostRouteService.isServable(pin)) return false;
   const isRead = req.method === 'GET' || req.method === 'HEAD';
   const q = req.originalUrl.indexOf('?');
@@ -776,7 +782,7 @@ async function servePin(req, res, next, db, pin, lHosts, host) {
       qs = (qs.length > 1 ? qs + '&' : '?') + 'src=' + encodeURIComponent(pin.src_tag);
     }
     res.set('Cache-Control', 'no-store');
-    res.redirect(302, 'https://' + lHosts[0] + canonical + qs);
+    res.redirect(302, 'https://' + groupPrimary + canonical + qs);
     return true;
   }
 
@@ -784,7 +790,7 @@ async function servePin(req, res, next, db, pin, lHosts, host) {
     if (!isRead && req.method !== 'POST') return notAllowed('GET, HEAD, POST');
     const page = await pageService.getPageBySlug(db, pin.target);
     if (!page || page.status !== 'live') return false;
-    if (host !== lHosts[0] && !pin.is_site) res.set('X-Robots-Tag', 'noindex, nofollow');
+    if (host !== groupPrimary && !pin.is_site) res.set('X-Robots-Tag', 'noindex, nofollow');
     if (req.method === 'POST') {
       if (!req.db) req.db = db;
       await handleSubmit(req, res, page);
@@ -832,6 +838,10 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       // synchronous over the same cached rows.
       const lHosts = landingHosts();
       const canonicalize = publicHosts.redirectsToPrimary(host);
+      // The primary of this host's own group — the firm's hosts, or its
+      // brand's (hosts.brand_id). A host that is not public has none; the
+      // firm's leads then (only the landing branch below reads it).
+      const groupPrimary = publicHosts.primaryOfGroup(host) || lHosts[0];
       const isLanding = isLandingRequest(req, lHosts);
 
       if (!isLanding) {
@@ -882,7 +892,7 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
         if (!pageService.isReservedPath(pinPath)) {
           // (the lookup matches host and path case-insensitively)
           const pin = await hostRouteService.lookup(db, host, pinPath === null ? '' : pinPath);
-          if (pin && await servePin(req, res, next, db, pin, lHosts, host)) return;
+          if (pin && await servePin(req, res, next, db, pin, groupPrimary, host)) return;
         }
       }
 
@@ -903,7 +913,7 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       //    gate above already ran on the union.
       if (canonicalize && (req.method === 'GET' || req.method === 'HEAD')) {
         res.set('Cache-Control', 'no-store');
-        return res.redirect(302, 'https://' + lHosts[0] + req.originalUrl);
+        return res.redirect(302, 'https://' + groupPrimary + req.originalUrl);
       }
 
       // 2. Allowlist → normal routing (f.js, pageLanding router, api.ext,

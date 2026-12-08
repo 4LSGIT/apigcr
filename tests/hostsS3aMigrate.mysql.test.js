@@ -131,6 +131,17 @@ describe('the code check: does a firmConfig still read the setting', () => {
   });
 });
 
+// The script is the record of its run: it keeps the reader's statement as it
+// was at S3a instead of importing the live one, which S3c changed.
+describe('the S3a script reads with its own frozen statement', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'hostsS3aMigrate.js'), 'utf8');
+  test('it does not import SELECT_SQL from the live reader, and its own is the S3a one', () => {
+    expect(src).not.toMatch(/SELECT_SQL[^\n]*require\('\.\.\/lib\/publicHosts'\)/);
+    expect(src).toContain(`"SELECT id, hostname, is_primary, redirect_to_primary FROM hosts " +\n  "WHERE role = 'public' AND status = 'active' ORDER BY is_primary DESC, id";`);
+    expect(publicHosts.SELECT_SQL).toMatch(/brand_id/);       // the live one has moved on
+  });
+});
+
 describe('the twin refuses any database but its own', () => {
   test.each([
     ['another twin family\'s database', 'mysql://root@127.0.0.1:3379/yc_hostroutes_test'],
@@ -504,7 +515,7 @@ suite('hosts on the real engine', () => {
 
     test('ref/database.sql still has the column in the shape the script restates', () => {
       const line = tableDdl('host_routes').split('\n').find((l) => l.trim().startsWith('`host`'));
-      expect(line).toMatch(/^\s*`host` varchar\(255\) COLLATE utf8mb4_general_ci NOT NULL COMMENT '/);
+      expect(line).toMatch(/^\s*`host` varchar\(255\) (CHARACTER SET utf8mb4 )?COLLATE utf8mb4_general_ci NOT NULL COMMENT '/);
     });
 
     test('CHECK reports it as pending and changes nothing', async () => {
@@ -646,8 +657,8 @@ suite('hosts on the real engine', () => {
       expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com']);
       expect(publicHosts.primary()).toBe('4lsg.com');
       expect(publicHosts.rows()).toEqual([
-        { id: 1, hostname: '4lsg.com', is_primary: true, redirect_to_primary: false },
-        { id: 2, hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true },
+        { id: 1, hostname: '4lsg.com', is_primary: true, redirect_to_primary: false, brand_id: null },
+        { id: 2, hostname: 'www.4lsg.com', is_primary: false, redirect_to_primary: true, brand_id: null },
       ]);
       expect(publicHosts.redirectsToPrimary('www.4lsg.com')).toBe(true);
       expect(publicHosts.redirectsToPrimary('4lsg.com')).toBe(false);
@@ -666,6 +677,25 @@ suite('hosts on the real engine', () => {
       expect(publicHosts.redirectsToPrimary('stay.4lsg.com')).toBe(false);
       expect(publicHosts.redirectsToPrimary('old.4lsg.com')).toBe(false);
       expect(publicHosts.redirectsToPrimary('app.4lsg.com')).toBe(false);
+    });
+
+    // hosts-routes S3c: brand_id from the engine (NULL / an unsigned int), and
+    // the statement's own order — the firm's rows before any brand's.
+    test('brand groups on the real engine: the firm\'s hosts first whatever the ids; each group\'s primary; a host\'s brand', async () => {
+      await conn.query(migrate.CREATE_HOSTS);
+      await conn.query(`INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES
+        ('vmc.example', 'public', 1, 0, 7, 'active'),
+        ('www.vmc.example', 'public', 0, 1, 7, 'active'),
+        ('gone.vmc.example', 'public', 1, 0, 7, 'off'),
+        ('www.4lsg.com', 'public', 0, 1, NULL, 'active'),
+        ('4lsg.com', 'public', 1, 0, NULL, 'active')`);
+      const [raw] = await conn.query(publicHosts.SELECT_SQL);
+      expect(raw.map((r) => [r.hostname, r.brand_id])).toEqual([['4lsg.com', null], ['www.4lsg.com', null], ['vmc.example', 7], ['www.vmc.example', 7]]);
+      await publicHosts.prime();
+      expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com', 'vmc.example', 'www.vmc.example']);
+      expect([publicHosts.primary(), publicHosts.primaryFor(7), publicHosts.primaryFor(8)]).toEqual(['4lsg.com', 'vmc.example', null]);
+      expect([publicHosts.brandOf('www.vmc.example'), publicHosts.brandOf('4lsg.com'), publicHosts.brandOf('gone.vmc.example')]).toEqual([7, null, null]);
+      expect([publicHosts.redirectsToPrimary('www.vmc.example'), publicHosts.primaryOfGroup('www.vmc.example')]).toEqual([true, 'vmc.example']);
     });
 
     test('no table yet (the backend ahead of the migration): the first load fails, the list is empty, ready() still settles', async () => {
@@ -703,6 +733,130 @@ suite('hosts on the real engine', () => {
       expect(typo.code).toBe(1);
       expect(typo.out).toMatch(/unknown argument --aply/);
       expect(await hasHosts()).toBe(false);
+    });
+  });
+
+  // hosts-routes S3c — scripts/hostsS3cComments.js rewrites the three column
+  // comments S3c made false. Here (same database, same file) because two twin
+  // files on one database would run side by side.
+  describe('the S3c comment script', () => {
+    const comments = require('../scripts/hostsS3cComments');
+    const crun = async (opts = {}) => {
+      const log = [];
+      let err = null;
+      try { await comments.run(conn, { log: (x) => log.push(x), ...opts }); } catch (e) { err = e; }
+      return { log: log.join('\n'), err };
+    };
+    const cols = async () => (await conn.query(
+      "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, EXTRA AS extra, ORDINAL_POSITION AS pos, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' ORDER BY ORDINAL_POSITION"))[0];
+    const keys = async () => (await conn.query(
+      "SELECT INDEX_NAME AS n, NON_UNIQUE AS nu, SEQ_IN_INDEX AS q, COLUMN_NAME AS c FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' ORDER BY INDEX_NAME, SEQ_IN_INDEX"))[0];
+    const noComment = (rows) => rows.map(({ comment, ...rest }) => rest);
+    const NAMES = comments.TARGETS.map((t) => t[0]);
+    beforeEach(async () => { await run({ apply: true }); });       // the table as S3a's --apply leaves it
+
+    test('the old comments it expects are the ones S3a\'s CREATE wrote', async () => {
+      expect(NAMES).toEqual(['is_primary', 'redirect_to_primary', 'brand_id']);
+      const live = new Map((await cols()).map((c) => [c.name, c.comment]));
+      for (const [name, , , oldComment, newComment] of comments.TARGETS) {
+        expect([name, live.get(name)]).toEqual([name, oldComment]);
+        expect(newComment).not.toBe(oldComment);
+        expect(newComment.length).toBeLessThanOrEqual(1024);       // MySQL's limit for a column comment
+      }
+    });
+
+    test('CHECK writes nothing and names the three', async () => {
+      const before = await cols();
+      const r = await crun();
+      expect(r.err).toBeNull();
+      expect(r.log).toMatch(/comments to rewrite — is_primary, redirect_to_primary, brand_id/);
+      expect(r.log).toMatch(/GO — CHECK passed, nothing written\./);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('--apply rewrites exactly those three comments: every shape, position, key and row is as before', async () => {
+      const [before, keysBefore, rowsBefore] = [await cols(), await keys(), await hosts()];
+      const r = await crun({ apply: true });
+      expect(r.err).toBeNull();
+      expect(r.log).toMatch(/GO — the comments of is_primary, redirect_to_primary, brand_id now describe S3c/);
+      const after = await cols();
+      expect(noComment(after)).toEqual(noComment(before));
+      expect(await keys()).toEqual(keysBefore);
+      expect(await hosts()).toEqual(rowsBefore);
+      const want = new Map(comments.TARGETS.map((t) => [t[0], t[4]]));
+      for (const c of after) {
+        const was = before.find((b) => b.name === c.name).comment;
+        expect([c.name, c.comment]).toEqual([c.name, want.has(c.name) ? want.get(c.name) : was]);
+      }
+      // and the reader still reads it
+      publicHosts._test({ db: conn, resetCache: true });
+      await publicHosts.prime();
+      expect(publicHosts.list()).toEqual(['4lsg.com', 'www.4lsg.com']);
+      publicHosts._test({ db: null, resetCache: true });
+    });
+
+    test('a second run has nothing to do; a run after one column was done finishes the rest', async () => {
+      const [name, ddl, , , newComment] = comments.TARGETS[1];
+      await conn.query(`ALTER TABLE hosts MODIFY COLUMN \`${name}\` ${ddl} COMMENT ?`, [newComment]);
+      const part = await crun();
+      expect(part.log).toMatch(/comments to rewrite — is_primary, brand_id$/m);
+      expect((await crun({ apply: true })).err).toBeNull();
+      const again = await crun({ apply: true });
+      expect(again.err).toBeNull();
+      expect(again.log).toMatch(/comments to rewrite — none/);
+      expect(again.log).toMatch(/GO — the three comments of hosts already describe S3c; nothing to do\./);
+    });
+
+    test('a comment that is neither the old nor the new one is refused, nothing rewritten — CHECK and --apply', async () => {
+      await conn.query("ALTER TABLE hosts MODIFY COLUMN `brand_id` int unsigned DEFAULT NULL COMMENT 'someone edited this by hand'");
+      const before = await cols();
+      for (const apply of [false, true]) {
+        const r = await crun({ apply });
+        expect(r.err && r.err.message).toMatch(/hosts\.brand_id has a comment that is neither S3a's nor S3c's/);
+        expect(r.log).not.toMatch(/GO —/);
+        expect(await cols()).toEqual(before);
+      }
+    });
+
+    test('a column of another shape is refused, nothing rewritten', async () => {
+      await conn.query(`ALTER TABLE hosts MODIFY COLUMN \`is_primary\` tinyint(1) NOT NULL DEFAULT '1' COMMENT ?`, [comments.TARGETS[0][3]]);
+      const before = await cols();
+      const r = await crun({ apply: true });
+      expect(r.err && r.err.message).toMatch(/hosts\.is_primary is tinyint\(1\)\|NO\|1, expected tinyint\(1\)\|NO\|0/);
+      expect(await cols()).toEqual(before);
+    });
+
+    test('the new comments are the ones the migration record carries, word for word', () => {
+      const record = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-08_hosts_s3c_comments.sql'), 'utf8');
+      for (const [name, ddl, , , newComment] of comments.TARGETS) {
+        const stmt = 'ALTER TABLE `hosts` MODIFY COLUMN `' + name + '` ' + ddl + "\n  COMMENT '" + newComment.replace(/'/g, "''") + "';";
+        expect([name, record.includes(stmt)]).toEqual([name, true]);
+      }
+      expect(comments.TARGETS[2][4]).not.toMatch(/NOT READ/);
+    });
+
+    test('an ALTER that changed more than the comment is caught by the script itself', async () => {
+      const t = comments.TARGETS[0];
+      const ddl = t[1];
+      t[1] = "tinyint(1) NOT NULL DEFAULT '1'";
+      try {
+        const r = await crun({ apply: true });
+        expect(r.err && r.err.message).toMatch(/hosts changed shape at is_primary/);
+        expect(r.log).not.toMatch(/GO —/);
+      } finally { t[1] = ddl; }
+    });
+
+    test('no hosts table: refused', async () => {
+      await conn.query('DROP TABLE hosts');
+      const r = await crun({ apply: true });
+      expect(r.err && r.err.message).toMatch(/no hosts table here/);
+    });
+
+    test('its test override cannot name production either', () => {
+      for (const url of ['mysql://root@127.0.0.1:3306/yc_hosts_test', 'mysql://root@127.0.0.1/yc_hosts_test', 'mysql://root@127.0.0.1:3379/yc_hosts', 'mysql://root@db.example.com:3379/yc_hosts_test', 'nope']) {
+        expect(() => comments.assertTestUrl(url)).toThrow(/HOSTS_S3C_TEST_DB_URL must name a local \*_test database on a port other than 3306/);
+      }
+      expect(comments.assertTestUrl('mysql://root@127.0.0.1:3379/yc_hosts_test').port).toBe('3379');
     });
   });
 });

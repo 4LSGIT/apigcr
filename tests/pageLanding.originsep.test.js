@@ -1009,6 +1009,91 @@ describe('addresses: mode redirect sends to the canonical path on the primary ho
   });
 });
 
+// hosts-routes S3c: a host that carries a brand (hosts.brand_id) belongs to
+// that brand's group. "The primary" is then its own group's: where a flagged
+// sibling sends GET / HEAD, where a redirect-mode address goes, and the host
+// whose pages are indexable.
+describe('a brand\'s hosts are their own group', () => {
+  const withBrand = async (fn) => {
+    seedPublicHosts([
+      { id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+      { id: 2, hostname: 'www.4lsg.com', is_primary: 0, redirect_to_primary: 1, brand_id: null },
+      { id: 3, hostname: 'go.4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+      { id: 4, hostname: 'www.go.4lsg.com', is_primary: 0, redirect_to_primary: 1, brand_id: 7 },
+    ]);
+    try { await fn(); } finally { seedPublicHosts('4lsg.com'); }
+  };
+  const go = (p, opts) => onHost('go.4lsg.com', p, opts);
+
+  test('a flagged brand host sends GET to ITS brand\'s primary, not the firm\'s; the firm\'s www still goes to the firm\'s', async () => {
+    await withBrand(async () => {
+      for (const p of ['/', '/b/consult?c=1', '/login']) {
+        const res = await onHost('www.go.4lsg.com', p);
+        expect([p, res.status, res.headers.get('location')]).toEqual([p, 302, 'https://go.4lsg.com' + p]);
+      }
+      const www = await onHost('www.4lsg.com', '/p/mypage?x=1');
+      expect([www.status, www.headers.get('location')]).toEqual([302, 'https://4lsg.com/p/mypage?x=1']);
+    });
+  });
+
+  test('the brand\'s primary serves the public surface in place, and is gated like any public host', async () => {
+    await withBrand(async () => {
+      const page = await go('/p/mypage');
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('MYPAGE');
+      const login = await go('/login');
+      expect([login.status, login.headers.get('location')]).toEqual([302, FIRM]);
+      expect(await login.text()).not.toContain('LOGIN');
+    });
+  });
+
+  test('a redirect-mode address on a brand host goes to that brand\'s primary', async () => {
+    await withBrand(async () => {
+      const res = await go('/go?x=1');
+      expect([res.status, res.headers.get('location')]).toEqual([302, 'https://go.4lsg.com/p/pin-landing?x=1']);
+    });
+  });
+
+  test('robots: a page at an address on the brand\'s primary is indexable, like one on the firm\'s primary', async () => {
+    await withBrand(async () => {
+      expect((await go('/offer')).headers.get('x-robots-tag')).toBeNull();
+      expect((await landing('/pinned-page')).headers.get('x-robots-tag')).toBeNull();
+    });
+  });
+
+  test('a brand\'s secondary host that serves in place (flag off): its addresses serve, and a page there is noindex', async () => {
+    seedPublicHosts([
+      { id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+      { id: 3, hostname: 'vmc.example', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+      { id: 4, hostname: 'go.4lsg.com', is_primary: 0, redirect_to_primary: 0, brand_id: 7 },
+    ]);
+    try {
+      const page = await go('/offer');
+      expect(page.status).toBe(200);
+      expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow');     // not its group's primary
+      const red = await go('/go?x=1');                                        // redirect mode → the brand's primary
+      expect([red.status, red.headers.get('location')]).toEqual([302, 'https://vmc.example/p/pin-landing?x=1']);
+      const plain = await go('/p/mypage');                                    // no canonicalize: served here
+      expect(plain.status).toBe(200);
+    } finally { seedPublicHosts('4lsg.com'); }
+  });
+
+  test('only brand hosts, no firm host: the app host still sends the migrated paths off the app origin — to the first public host', async () => {
+    seedPublicHosts([{ id: 3, hostname: 'go.4lsg.com', is_primary: 1, redirect_to_primary: 0, brand_id: 7 }]);
+    try {
+      const res = await appHost('/p/mypage?x=1');
+      expect([res.status, res.headers.get('location')]).toEqual([302, 'https://go.4lsg.com/p/mypage?x=1']);
+    } finally { seedPublicHosts('4lsg.com'); }
+  });
+
+  test('the app host still sends the migrated paths to the FIRM\'s primary', async () => {
+    await withBrand(async () => {
+      const res = await appHost('/p/mypage?x=1');
+      expect([res.status, res.headers.get('location')]).toEqual([302, 'https://4lsg.com/p/mypage?x=1']);
+    });
+  });
+});
+
 describe('addresses on a secondary landing host are served BEFORE the canonical redirect', () => {
   const withGo = async (fn) => {
     seedPublicHosts('4lsg.com,go.4lsg.com');

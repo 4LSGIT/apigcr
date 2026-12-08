@@ -76,9 +76,17 @@ function publicHosts() {
 
 /** The same hosts with what each one does, primary first — for the Addresses screen. */
 function publicHostRows() {
-  return require('../lib/publicHosts').rows().map((r) => ({
-    hostname: r.hostname, is_primary: !!r.is_primary, redirect_to_primary: !!r.redirect_to_primary,
-  }));
+  const publicHosts = require('../lib/publicHosts');
+  // is_primary = leads its group (the firm's hosts, or one brand's);
+  // redirects_to = the host this one sends visitors on to, or null.
+  return publicHosts.rows().map((r) => {
+    const lead = publicHosts.primaryOfGroup(r.hostname);
+    return {
+      hostname: r.hostname, is_primary: lead === r.hostname, redirect_to_primary: !!r.redirect_to_primary,
+      redirects_to: publicHosts.redirectsToPrimary(r.hostname) ? lead : null,
+      brand_id: r.brand_id == null ? null : r.brand_id,
+    };
+  });
 }
 
 function parseHost(raw) {
