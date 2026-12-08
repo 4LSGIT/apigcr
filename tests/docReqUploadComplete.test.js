@@ -55,6 +55,9 @@ const DB = {
   }),
 };
 const app = express();
+// The limiter tests name their client in X-Forwarded-For (postFrom below), so
+// this app trusts it. A request without the header is still the socket's.
+app.set('trust proxy', true);
 app.use(express.json());
 app.use((req, res, next) => { req.db = DB; next(); });
 app.use(router);
@@ -67,8 +70,8 @@ beforeAll(done => {
 afterAll(done => { server.closeAllConnections?.(); server.close(() => done()); });
 
 // One client address for the whole suite: its few requests sit well inside the
-// route's 10/min limiter (express-rate-limit keys on the socket here — no
-// trust-proxy app setting, so no X-Forwarded-For either).
+// route's 10/min limiter (no X-Forwarded-For on these, so express-rate-limit
+// keys on the socket, 127.0.0.1).
 async function complete(body) {
   const res = await fetch(`${base}/api/public/upload-complete`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -77,17 +80,19 @@ async function complete(body) {
 }
 
 /**
- * POST from a chosen loopback source address. express-rate-limit keys on the
- * socket (no trust-proxy here), so each limiter test gets its own bucket by
- * connecting from its own 127.x address (Linux routes all of 127/8 to lo).
+ * POST as a chosen client address. express-rate-limit keys on req.ip, which
+ * this app takes from X-Forwarded-For (trust proxy above), so each limiter
+ * test gets its own bucket by naming its own address. Not a bound source
+ * address: Linux routes all of 127/8 to lo, macOS only 127.0.0.1, so binding
+ * 127.0.0.10 failed every one of these tests on a Mac (EADDRNOTAVAIL).
  */
 function postFrom(localAddress, path, body) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? '' : JSON.stringify(body);
     const u = new URL(base + path);
     const req = http.request({
-      host: u.hostname, port: u.port, path: u.pathname, method: 'POST', localAddress,
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+      host: u.hostname, port: u.port, path: u.pathname, method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), 'x-forwarded-for': localAddress },
     }, (res) => {
       let data = '';
       res.on('data', (c) => { data += c; });
