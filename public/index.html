@@ -6391,6 +6391,42 @@
               </div>`;
     }
 
+    /* Brands BR3b — the staff Cancel dialog's suggested confirmation, for an
+       appointment that carries a brand (appts.brand_id). The firm's text ends
+       on the firm's own booking page, which is the wrong place to send another
+       brand's client: for a branded appointment the suggestion becomes the
+       brand's own "after a client cancels" text (brands.manage_cancel_template),
+       else the firm's sentence ending on the brand's fallback link, else it
+       stays the firm's. Looked up after the dialog opens (two GETs, only for a
+       branded appointment the second), and written only into the textarea of
+       THIS appointment's dialog while it still holds the untouched firm text —
+       never over what staff typed, never into a later dialog. A failed lookup
+       leaves the firm's text (the function never rejects). The dialog keeps
+       the promise and its Cancel button waits for it before reading the text. No brand = nothing changes.
+       (The Reschedule dialog needs none of this: its link is
+       {{firm.public_url}}/m/…, which the send resolves to the appointment's
+       brand's public address, else the firm's.) */
+    const APPT_CANCEL_MSG = 'Hi {{contacts.contact_fname}}, this is to confirm that your appointment on {{appts.appt_date|date:dddd MMMM Do}} at {{appts.appt_date|time:h:mm A}} has been canceled. To book a new time: ';
+    const APPT_CANCEL_FIRM_LINK = 'https://4lsg.com/book/consult';
+    async function apptCancelBrandMsg(appt) {
+      let text = null;
+      try {
+        const a = await apiSend(`/api/appts/${appt}`, 'GET');
+        const brandId = a && a.data ? a.data.brand_id : null;
+        if (brandId == null) return;
+        const b = await apiSend(`/api/brands/${brandId}`, 'GET');
+        const brand = b && b.brand ? b.brand : null;
+        if (!brand) return;
+        const own = typeof brand.manage_cancel_template === 'string' ? brand.manage_cancel_template.trim() : '';
+        const fb = brand.manage_fallback_url && typeof brand.manage_fallback_url.url === 'string' ? brand.manage_fallback_url.url.trim() : '';
+        text = own || (fb ? APPT_CANCEL_MSG + fb : null);
+      } catch (_) { return; }
+      const box = E('cancelConfirmMessage');
+      if (!text || !box || box.dataset.appt !== String(appt)) return;
+      if (box.value !== APPT_CANCEL_MSG + APPT_CANCEL_FIRM_LINK) return;
+      box.value = text;
+    }
+
     async function apptUpdate(appt, action, date, onSuccess, currentStatus) {
 
       if (action === "Cancel") {
@@ -6409,12 +6445,17 @@
             onchange="E('cancelConfirmMessage').style.display=(this.checked||E('cancelConfirmSMS').checked)?'':'none'"
             name="confirmEmail">
           <label for="cancelConfirmEmail">Email</label><br>
-          <textarea id="cancelConfirmMessage" style="display:none;height:60px;width:300px;resize:none;">Hi {{contacts.contact_fname}}, this is to confirm that your appointment on {{appts.appt_date|date:dddd MMMM Do}} at {{appts.appt_date|time:h:mm A}} has been canceled. To book a new time: https://4lsg.com/book/consult</textarea>`,
+          <textarea id="cancelConfirmMessage" data-appt="${appt}" style="display:none;height:60px;width:300px;resize:none;">${APPT_CANCEL_MSG}${APPT_CANCEL_FIRM_LINK}</textarea>`,
+          didOpen: () => { apptCancelBrandMsg.pending = apptCancelBrandMsg(appt); },
           confirmButtonText: "Yes, Cancel it!",
           cancelButtonText: "No, leave it alone!",
           showCancelButton: true,
           showLoaderOnConfirm: true,
           preConfirm: async () => {
+            // The brand lookup may still be in flight: wait for it, so a quick
+            // click never sends the firm's text for a brand's appointment.
+            // Bounded: a lookup that hangs must not hold the cancel.
+            await Promise.race([apptCancelBrandMsg.pending, new Promise((r) => setTimeout(r, 4000))]);
             const note = E("cancelNote").value;
             const sms = E("cancelConfirmSMS").checked;
             const email = E("cancelConfirmEmail").checked;
@@ -6471,7 +6512,7 @@
             <label for="apptRescEmail"><input type="checkbox" id="apptRescEmail" style="width:auto;"
               onchange="rescheduledConfMsg()"> Email</label>
           </div>
-          <textarea id="rescheduleConfirmMessage" style="display:none;height:60px;width:300px;max-width:100%;resize:none;">Hi {{contacts.contact_fname}}, this is to confirm that your appointment is now {{appts.appt_date|date:dddd MMMM Do}} at {{appts.appt_date|time:h:mm A}}. To view or cancel it: https://4lsg.com/m/{{appts.appt_manage_token|default:}}</textarea>`,
+          <textarea id="rescheduleConfirmMessage" style="display:none;height:60px;width:300px;max-width:100%;resize:none;">Hi {{contacts.contact_fname}}, this is to confirm that your appointment is now {{appts.appt_date|date:dddd MMMM Do}} at {{appts.appt_date|time:h:mm A}}. To view or cancel it: {{firm.public_url}}/m/{{appts.appt_manage_token|default:}}</textarea>`,
           showCancelButton: true,
           confirmButtonText: "Reschedule",
           showDenyButton: true,

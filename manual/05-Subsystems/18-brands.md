@@ -80,6 +80,16 @@ the brand. The suggested confirmation text then links to
 the brand has none). A retired brand is not offered. Nothing picks the brand
 for you: a mediation entered by hand is the firm's unless you choose the brand.
 
+**Cancelling or rescheduling a branded appointment yourself.** The suggested
+confirmation follows the appointment's brand. In **Cancel**, the suggestion is
+the brand's own *Text after a client cancels*; a brand without one gets the
+usual sentence ending on the brand's *Fallback link*; a brand with neither
+keeps the firm's sentence, which points at the firm's booking page — so give
+every brand at least a fallback link. In **Reschedule**, the "view or cancel
+it" link is on the brand's public address. The suggestion appears a moment
+after the dialog opens and never replaces what you have already typed. Read it
+before you send, as always.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the
