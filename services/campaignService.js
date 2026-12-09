@@ -2225,7 +2225,7 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
     const refs = { contacts: { contact_id: contactId } };
     // The campaign's brand (BR7): {{firm.X}} / {{brand.X}} / {{staff.X}} are
     // that brand's. Operational only — a marketing send resolves from its
-    // snapshot (renderMarketing) and createCampaign refuses a brand on one. An
+    // snapshot (renderMarketing), where its brand is already frozen (BR9). An
     // unbranded campaign passes no key: refs exactly as before the column.
     if (!marketing && campaign.brand_id != null) refs.brand_id = campaign.brand_id;
 

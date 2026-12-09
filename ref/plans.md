@@ -2985,10 +2985,13 @@ with the other two tabs".
 
 ## From the brands arc — BR7 (2026-12-09)
 
-- **`campaigns.brand_id`'s column COMMENT is stale since BR9.** It still says
-  "OPERATIONAL campaigns only (campaignService.createCampaign refuses it on a
-  marketing one…)"; a marketing campaign takes a brand now. A COMMENT-only
-  `ALTER … MODIFY` (node script, short lock wait) fixes it and the dump.
+- **`campaigns.send_snapshot`'s column COMMENT does not name the brand keys.**
+  It lists `firm (complianceFooter.firmValues at send start)`; a branded
+  marketing campaign's snapshot also holds `brand_id` and `omit`, and its
+  `firm` is `brandService.marketingValues`. Not a one-line fix:
+  `scripts/yisramailC2Migrate.js` verifies that comment against its own
+  migration file, so the comment, that file and the real-engine suites that
+  run the script move together.
 - **A brand's marketing email (BR9, 2026-12-09) — what is still the firm's.**
   The unsubscribe / preferences page its links open (`routes/unsubActions.js`)
   names the firm; the Reply-To is `marketing_reply_to`, not the brand's email;
