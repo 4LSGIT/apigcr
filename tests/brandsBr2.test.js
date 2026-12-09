@@ -551,9 +551,9 @@ describe('send site: the booking confirmation (routes/booking.js fireSideEffects
   test('REGRESSION no brand: the firm senders, the same text, the same three statements', async () => {
     const db = world();
     await fire(db, view(), 701);
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Hi Dana, your Consult is booked.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Hi Dana, your Consult is booked.', { sentBy: 0 }]]);
     expect(emailService.sendEmail.mock.calls).toEqual([[db, {
-      from: 'firm-sender@firm.example', to: 'dana@example.com', subject: 'Free consult', text: 'Hi Dana, your Consult is booked.' }]]);
+      from: 'firm-sender@firm.example', to: 'dana@example.com', subject: 'Free consult', text: 'Hi Dana, your Consult is booked.', sent_by: 0 }]]);
     expect(db.sql).toEqual([
       'SELECT `contacts`.`contact_id` AS `contacts__contact_id`, `contacts`.`contact_fname` AS `contacts__contact_fname`, `appts`.`appt_id` AS `appts__appt_id`, `appts`.`appt_type` AS `appts__appt_type` FROM `contacts` LEFT JOIN `appts` ON `appts`.`appt_id` = ? WHERE `contacts`.`contact_id` = ? LIMIT 1',
       'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)',
@@ -574,7 +574,7 @@ describe('send site: the booking confirmation (routes/booking.js fireSideEffects
     const db = world();
     await fire(db, view({ brand_id: 3, confirm_template: '{{firm.name}}: hi {{contacts.contact_fname}} — manage at {{firm.public_url}}/m/x, call {{firm.phone|phone}} ({{brand.slug}})' }), 700);
     const text = 'Mediation Center: hi Dana — manage at https://vmc.example/m/x, call (248) 783-2000 (vmc)';
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', text]]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', text, { sentBy: 0 }]]);
     expect(emailService.sendEmail.mock.calls[0][1]).toMatchObject({ from: 'send@vmc.example', text });
     expect(db.count(BRAND_LOOKUP)).toBe(0);        // the view names the brand; no appts lookup
   });
@@ -583,7 +583,7 @@ describe('send site: the booking confirmation (routes/booking.js fireSideEffects
     // appt 700 is stamped with brand 3 in the fixture; an unbranded view must not pick that up.
     const db = world();
     await fire(db, view({ confirm_template: '{{firm.name}}' }), 700);
-    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2485550001', '3135550155', 'Firm LLP']);
+    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2485550001', '3135550155', 'Firm LLP', { sentBy: 0 }]);
   });
 
   test.each([
@@ -622,9 +622,9 @@ describe('send site: the staff confirmation (services/apptService.js sendApptCon
   test('REGRESSION no brand: the firm senders, the same text; the ONE new statement is the brand lookup', async () => {
     const db = world();
     await send(db, 701, 'Hi {{contacts.contact_fname}}, see you for your {{appts.appt_type}}.', { subject: 'Your visit' });
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Hi Dana, see you for your Consult.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Hi Dana, see you for your Consult.', { sentBy: 0 }]]);
     expect(emailService.sendEmail.mock.calls).toEqual([[db, {
-      from: 'firm-sender@firm.example', to: 'dana@example.com', subject: 'Your visit', text: 'Hi Dana, see you for your Consult.' }]]);
+      from: 'firm-sender@firm.example', to: 'dana@example.com', subject: 'Your visit', text: 'Hi Dana, see you for your Consult.', sent_by: 0 }]]);
     // Before brands: the resolver's JOIN, the settings read, the contact read.
     expect(db.sql.filter((s) => !BRAND_LOOKUP.test(s))).toEqual([
       'SELECT `contacts`.`contact_id` AS `contacts__contact_id`, `contacts`.`contact_fname` AS `contacts__contact_fname`, `appts`.`appt_id` AS `appts__appt_id`, `appts`.`appt_type` AS `appts__appt_type` FROM `contacts` LEFT JOIN `appts` ON `appts`.`appt_id` = ? WHERE `contacts`.`contact_id` = ? LIMIT 1',
@@ -644,7 +644,7 @@ describe('send site: the staff confirmation (services/apptService.js sendApptCon
     const db = world();
     await send(db, 700, 'From {{firm.name}}: hi {{contacts.contact_fname}}. Reply to {{firm.sms_from|phone}}.');
     const text = 'From Mediation Center: hi Dana. Reply to (248) 783-2000.';
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', text]]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', text, { sentBy: 0 }]]);
     expect(emailService.sendEmail.mock.calls[0][1]).toMatchObject({ from: 'send@vmc.example', subject: 'Appointment Confirmation', text });
   });
 

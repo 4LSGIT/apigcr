@@ -385,6 +385,7 @@ describe('SMTP send (an APPEND host)', () => {
     const logs = W.T.email_log.filter((l) => l.source === 'outbound-smtp');
     expect(logs).toHaveLength(1);
     expect(r.json.email_log_id).toBe(logs[0].id);
+    expect(logs[0].sent_by).toBe(SENDER);   // F1b: the signed-in sender typed it
     expect(r.json.rfc_message_id).toBe(opts.messageId.slice(1, -1));
     expect(r.json.thread_key).toBe(r.json.rfc_message_id);
     // carry #1: nothing else logged — no timeline row, no second email_log row
@@ -492,9 +493,22 @@ describe('SMTP send (an APPEND host)', () => {
     const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: NEW_MSG() });
     expect([r.status, r.json.message]).toEqual([502, expect.stringMatching(/not sent: Invalid login: 535/)]);
     expect(W.T.email_log.map((l) => l.message_id)).toEqual([expect.stringMatching(/^FAILED-/)]);
+    expect(W.T.email_log[0].sent_by).toBe(SENDER);   // F1b: the FAILED row names its sender too
     expect(transport.appendSent).not.toHaveBeenCalled();
     expect(W.T.scheduled_jobs).toEqual([]);
     expect(W.T.admin_audit_log.map((a) => a.status)).toEqual(['send_failed']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('who sent it (Follow-ups F1b)', () => {
+  test('a live View-as send records the ACTOR on its email_log row, not the target it was sent as', async () => {
+    const t = jwt.sign({ sub: String(SENDER), username: 'u' + SENDER, user_auth: 'authorized', roles: [], aud: 'staff',
+      view_as: true, view_as_mode: 'live', act: { sub: String(SU), username: 'u' + SU } }, process.env.JWT_SECRET);
+    const r = await call('POST', '/api/mail/send', { t, body: NEW_MSG() });
+    expect(r.status).toBe(200);
+    const logs = W.T.email_log.filter((l) => l.source === 'outbound-smtp');
+    expect(logs.map((l) => l.sent_by)).toEqual([SU]);
   });
 });
 
@@ -511,6 +525,7 @@ describe('Gmail send (Gmail files its own Sent)', () => {
     const logs = W.T.email_log;
     expect(logs.map((l) => [l.source, l.message_id])).toEqual([['outbound-gmail', '1a2b3c4d5e6f7081']]);
     expect(r.json.email_log_id).toBe(logs[0].id);
+    expect(logs[0].sent_by).toBe(SS);   // F1b: the signed-in sender typed it
     expect(JSON.parse(W.T.scheduled_jobs[0].data)).toMatchObject({ provider_id: '1a2b3c4d5e6f7081', message_id: null, user: SS });
     // the Gmail API reads recipients from the raw headers: the Bcc must be in it
     expect(gmailRaw()).toMatch(/^Bcc: b@outside\.test/m);

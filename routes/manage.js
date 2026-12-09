@@ -473,7 +473,7 @@ function fireManageSms(db, template, { contactId, apptId, kind, brandId = null }
         console.log(`[manage] ${kind} SMS skipped — contact ${contactId}'s number opted out (appt ${apptId})`);
         return;
       }
-      await phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message);
+      await phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message, { sentBy: 0 });
     }
   })().catch(err => alert(db, {
     source: 'app', kind: `manage_${kind}_sms_failed`, severity: 'error',

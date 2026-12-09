@@ -57,7 +57,7 @@ function userId(req) {
  * Fire-and-forget email. Never throws — logs failures to console only.
  */
 function sendEmail(db, opts) {
-  emailService.sendEmail(db, { from: FROM_ADDR(), ...opts })
+  emailService.sendEmail(db, { from: FROM_ADDR(), ...opts, sent_by: 0 })
     .catch(err => console.error('[feature-requests] email failed:', err.message));
 }
 

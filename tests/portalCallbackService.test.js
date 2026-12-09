@@ -443,7 +443,7 @@ describe('cancelRequest', () => {
     });
     expect(phoneService.sendSms).toHaveBeenCalledWith(
       db, '2485550000', '2485559999',
-      expect.stringContaining('Callback request canceled: Test Client'));
+      expect.stringContaining('Callback request canceled: Test Client'), { sentBy: 0 });
     expect(emailService.sendEmail).not.toHaveBeenCalled();
   });
 });

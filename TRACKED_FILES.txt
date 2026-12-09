@@ -122,6 +122,7 @@ lib/internal_functions/video.js
 lib/job_executor.js
 lib/legacyTrap.js
 lib/logMeta.js
+lib/logWriteAlert.js
 lib/maintenance.js
 lib/multipartBody.js
 lib/noteLimits.js
@@ -142,6 +143,7 @@ lib/routeFamilies.js
 lib/safeCodeRunner.js
 lib/schemaDump.js
 lib/secretAtRest.js
+lib/sentBy.js
 lib/sequenceEngine.js
 lib/settingRefs.js
 lib/settingsRegistry.js
@@ -749,6 +751,7 @@ ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
 ref/migrations/2026-12-09_brands_br7a_campaigns_brand_id.sql
 ref/migrations/2026-12-09_brands_br9a_marketing_footer.sql
 ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
+ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1021,6 +1024,7 @@ scripts/followupsF0WebAckCompose.guest.js
 scripts/followupsF0Wf27V13.js
 scripts/followupsF0Wf27V13Draft.snippet.js
 scripts/followupsF0Wf27V13Publish.snippet.js
+scripts/followupsF1bSentBy.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
 scripts/front-door/stubCloudflareApi.js
@@ -1800,6 +1804,8 @@ tests/fixtures/wf27_v12_steps.json
 tests/followupsF0.mysql.test.js
 tests/followupsF0.test.js
 tests/followupsF0SurveyFixture.test.js
+tests/followupsF1bSentBy.mysql.test.js
+tests/followupsF1bSentByCallers.test.js
 tests/formBuilder.redirectWhen.test.js
 tests/formBuilderSimpleHandoff.test.js
 tests/formBuilder_phaseA.test.js
@@ -1877,6 +1883,7 @@ tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/scriptGuard.js
+tests/helpers/sendCallScan.js
 tests/helpers/settingsApiFake.js
 tests/helpers/sharedValuesEngine.js
 tests/helpers/shellHtml.js

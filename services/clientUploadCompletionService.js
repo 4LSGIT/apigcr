@@ -189,7 +189,7 @@ async function completeClientUpload(db, o = {}) {
       const { cfg } = require('../lib/firmConfig');   // lazy (convention)
       await require('./emailService').sendEmail(db, {
         from: cfg('email_automations') || 'automations@4lsg.com',
-        to: who.email, subject: n.subject, html: n.html, text: n.text,
+        to: who.email, subject: n.subject, html: n.html, text: n.text, sent_by: 0,
       });
       out.sent = true;
     } catch (err) {

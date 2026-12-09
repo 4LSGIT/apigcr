@@ -17,6 +17,7 @@
 
 process.env.IT_EMAIL = 'it@4lsg.com';
 process.env.APP_URL = 'https://app.4lsg.com';
+process.env.INTERNAL_API_KEY = 'yci_issue_reply_f1b_internal';   // secret-scan: allow — F1b: a real internal-key request in the respond test
 
 jest.mock('../services/emailService', () => ({ sendEmail: jest.fn() }));
 
@@ -281,6 +282,38 @@ describe('api.issueReports — the notification buttons and the respond gate', (
     expect(await call(app, 'POST', '/api/issue-reports/abc/respond', { outcome: 'fixed' }, ['su']))
       .toEqual({ status: 400, body: { error: 'bad id' } });
     expect(emailService.sendEmail).not.toHaveBeenCalled();
+  });
+
+  // Follow-ups F1b review: the reply is an admin's own typed message → email_log.sent_by is that admin.
+  test('F1b: the reply records who typed it — the SU\'s own id; an API key never gets that far (403, nothing sent), so 0 cannot come from here', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.db = { query: async (sql) => {
+        const s = String(sql);
+        if (/FROM issue_reports r/.test(s)) return [[{ id: 9, kind: 'problem', note: 'n', user_id: 5, created_at: null, user_email: 'a@example.test', user_fname: 'A' }], []];
+        if (/SELECT resolved_at/.test(s)) return [[{ resolved_at: null }], []];
+        if (/^\s*UPDATE issue_reports/.test(s)) return [{ affectedRows: 1 }, []];
+        if (/INSERT INTO jwt_api_audit_log/.test(s)) return [{ affectedRows: 1 }, []];   // the auth audit
+        throw new Error('unexpected ' + s);
+      } };
+      next();
+    });
+    app.use(require('../routes/api.issueReports'));
+    expect(await call(app, 'POST', '/api/issue-reports/9/respond', { outcome: 'fixed' }, ['su'], 6)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await call(app, 'POST', '/api/issue-reports/9/respond', { outcome: 'fixed' }, ['staff', 'su'], 22)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(emailService.sendEmail.mock.calls.map((c) => c[1].sent_by)).toEqual([6, 22]);
+    const viaKey = await new Promise((resolve, reject) => {
+      const srv = http.createServer(app).listen(0, async () => {
+        try {
+          const res = await fetch(`http://127.0.0.1:${srv.address().port}/api/issue-reports/9/respond`, { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.INTERNAL_API_KEY }, body: JSON.stringify({ outcome: 'fixed' }) });
+          resolve(res.status);
+        } catch (e) { reject(e); } finally { srv.close(); }
+      });
+    });
+    expect(viaKey).toBe(403);   // an authenticated API key: requireAdmin is SU-JWT only
+    expect(emailService.sendEmail).toHaveBeenCalledTimes(2);
   });
 });
 

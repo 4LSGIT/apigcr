@@ -1215,6 +1215,7 @@ maybe('email attachments S1/S2 on real MySQL', () => {
       const [[, m1], [, m2]] = emailSvc.sendEmail.mock.calls;
       expect(m1).toMatchObject({ from: 'automations@4lsg.com', to: 'sb@4lsg.com',
         subject: 'Filed from Comms — Michele Boren (2 files from 2 emails) — filed to case PVXC1RMM' });
+      expect([m1.sent_by, m2.sent_by]).toEqual([0, 0]);   // F1b: a generated notice is an automation's (ruled)
       expect(m1.html).toContain('Filed by Fred');
       expect(m1.html).toContain('>stub.pdf</a>');
       expect(m1.html).toContain('>w2.pdf</a>');

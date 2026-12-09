@@ -1099,14 +1099,16 @@ async function firstSeen(db, userId, party) {
  * No phone_event_log write (the provider's webhook echo records it); the
  * caller re-reads the conversation. phoneService stays grant-blind (D6).
  * Provider/adapter failures come back as a 502 whose message the sender sees.
+ * sentBy (Follow-ups F1b) goes to phoneService as is — the route passes the
+ * signed-in sender (lib/sentBy.sentByOf); omitted → NULL.
  */
-async function sendSms(db, line, body = {}) {
+async function sendSms(db, line, body = {}, { sentBy } = {}) {
   if (!line.active) throw httpError(409, 'This phone line is inactive — it cannot send');
   const to = normalizeTo(body.to);
   const message = validateMessage(body.message);
   let result;
   try {
-    result = await phoneService.sendSms(db, line.phone_number, to.e164, message);
+    result = await phoneService.sendSms(db, line.phone_number, to.e164, message, { sentBy });
   } catch (err) {
     throw httpError(502, `The message was not sent: ${err && err.message ? err.message : 'provider error'}`, { expose: true });
   }

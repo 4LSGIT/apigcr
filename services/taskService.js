@@ -824,6 +824,7 @@ async function notifyAssignment(db, task, verb = 'assigned') {
       from,
       to:      toUser.email,
       subject: `New Task Assigned: ${task.title}`,
+      sent_by: 0,
       html
     });
 
@@ -833,7 +834,8 @@ async function notifyAssignment(db, task, verb = 'assigned') {
         const url  = taskActionUrl(task);
         const tail = url ? ` Mark complete: ${url}` : ' Log in to YisraCase.';
         await smsSvc().sendSms(db, smsFrom, toUser.phone,
-          `New task assigned to you: "${task.title}".${task.due ? ` Due ${fmtDate(task.due)}.` : ''}${tail}`
+          `New task assigned to you: "${task.title}".${task.due ? ` Due ${fmtDate(task.due)}.` : ''}${tail}`,
+          { sentBy: 0 }
         );
       }
     }
@@ -861,6 +863,7 @@ async function notifyCompletion(db, task, completedByName, note) {
       from,
       to:      fromUser.email,
       subject: `Task Completed: ${task.title}`,
+      sent_by: 0,
       html
     });
   } catch (err) {

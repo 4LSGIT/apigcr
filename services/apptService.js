@@ -812,7 +812,7 @@ function notifyStaffOfClientAction(db, { event, source, apptId, oldStart = null,
         console.warn(`[APPT SERVICE] office alert: user ${uid} has no phone — skipped`);
         continue;
       }
-      smsService.sendSms(db, smsFrom, phone, body)
+      smsService.sendSms(db, smsFrom, phone, body, { sentBy: 0 })
         .catch(err => console.error(`[APPT SERVICE] office alert SMS to user ${uid} failed:`, err.message));
     }
   })().catch(err => alert(db, {
@@ -877,7 +877,7 @@ function notifyProviderOfUnattendedCancel(db, { appt, actingUserId, source, note
     const body    = `Appt canceled: ${client}, ${type}${when ? ` ${when}` : ''}.` +
                     (cleaned ? ` ${cleaned.slice(0, PROVIDER_NOTE_MAX)}` : '');
 
-    await smsService.sendSms(db, smsFrom, user.phone, body);
+    await smsService.sendSms(db, smsFrom, user.phone, body, { sentBy: 0 });
   })().catch(err => alert(db, {
     source: 'app', kind: 'provider_cancel_notice_failed', severity: 'warning',
     group_key: 'provider_cancel_notice',
@@ -945,7 +945,7 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
     if (emailOptedOut) console.log(`[APPT SERVICE] Confirmation email skipped — contact ${contactId}'s address opted out (appt ${apptId})`);
 
     if (sms && !smsOptedOut && contact?.contact_phone && senders.sms_from) {
-      smsService.sendSms(db, senders.sms_from, contact.contact_phone, resolvedMessage)
+      smsService.sendSms(db, senders.sms_from, contact.contact_phone, resolvedMessage, { sentBy: 0 })
         .catch(err => console.error('[APPT SERVICE] Confirmation SMS failed:', err.message));
     }
 
@@ -955,6 +955,7 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
         to:      contact.contact_email,
         subject: subject || 'Appointment Confirmation',
         text:    resolvedMessage,
+        sent_by: 0,
       }).catch(err => console.error('[APPT SERVICE] Confirmation email failed:', err.message));
     }
   } catch (err) {

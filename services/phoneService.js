@@ -2,8 +2,12 @@
 //
 // Telecom router — single chokepoint for all SMS/MMS sends.
 // Public API:
-//   sendSms(db, from, to, message)
-//   sendMms(db, from, to, text, attachmentUrl)
+//   sendSms(db, from, to, message, { sentBy } = {})
+//   sendMms(db, from, to, text, attachmentUrl, { sentBy } = {})
+//     sentBy → rc_messages_log.sent_by: a users.user when a signed-in person
+//     typed it, 0 for an automation or an API-key caller; omitted → NULL (no
+//     default here). lib/sentBy.js; every caller's value is pinned in
+//     tests/followupsF1bSentByCallers.test.js.
 //   getProviderMetadata() → public-facing per-provider metadata map
 //   credentialMatchesRequirements(cred, requirements) → bool
 //   normalizeE164(num) → '+1XXXXXXXXXX' | the '+…' input as-is | null
@@ -34,6 +38,8 @@
 // capability checks, credential load, and logging are all queue-agnostic.
 
 const { loadCredential } = require('../lib/credentialInjection');
+const { checkSentBy } = require('../lib/sentBy');
+const { reportLogWriteFailure } = require('../lib/logWriteAlert');
 
 // Whitelist of provider → adapter. Avoids dynamic require() based on a
 // DB-controlled string. Add a new entry to onboard a new provider.
@@ -98,8 +104,8 @@ async function resolveLine(db, from) {
 //     Provider-specific identifiers go inside rc_response. ────────────
 
 function logToTable(db, kind, status, fields) {
-  const cols = ['type', 'from_number', 'to_number', 'message'];
-  const vals = [kind, fields.from, fields.to, fields.message ?? null];
+  const cols = ['type', 'from_number', 'to_number', 'message', 'sent_by'];
+  const vals = [kind, fields.from, fields.to, fields.message ?? null, fields.sentBy ?? null];
 
   if (kind === 'mms') {
     cols.push('attachment_filename', 'attachment_url');
@@ -121,7 +127,10 @@ function logToTable(db, kind, status, fields) {
     `INSERT INTO rc_messages_log (${cols.join(',')})
      VALUES (${cols.map(() => '?').join(',')})`,
     vals
-  ).catch(e => console.error('[phoneService] log write failed:', e.message));
+  ).catch(e => {
+    console.error('[phoneService] log write failed:', e.message);
+    reportLogWriteFailure(db, 'rc_messages_log', e, 'phoneService logToTable');   // F1b review: a missing column alerts once a day
+  });
 }
 
 // ─── Filename parsing for MMS log (best-effort metadata) ──────────────
@@ -137,10 +146,11 @@ function filenameFromUrl(url) {
 
 // ─── Public: sendSms ──────────────────────────────────────────────────
 
-async function sendSms(db, from, to, message) {
+async function sendSms(db, from, to, message, opts) {
   if (!from)    throw new Error('phoneService.sendSms requires from');
   if (!to)      throw new Error('phoneService.sendSms requires to');
   if (!message) throw new Error('phoneService.sendSms requires message');
+  const sentBy = checkSentBy(opts == null ? undefined : opts.sentBy, 'phoneService.sendSms');
 
   const toE164 = normalizeE164(to);
   if (!toE164) throw new Error(`Invalid to number: ${to}`);
@@ -160,12 +170,12 @@ async function sendSms(db, from, to, message) {
       credential: ctx.credential,
     });
     logToTable(db, 'sms', 'success', {
-      from: ctx.fromClean, to: toE164, message, providerResult: result,
+      from: ctx.fromClean, to: toE164, message, providerResult: result, sentBy,
     });
     return result;
   } catch (err) {
     logToTable(db, 'sms', 'error', {
-      from: ctx.fromClean, to: toE164, message, errorMessage: err.message,
+      from: ctx.fromClean, to: toE164, message, errorMessage: err.message, sentBy,
     });
     throw err;
   }
@@ -173,10 +183,11 @@ async function sendSms(db, from, to, message) {
 
 // ─── Public: sendMms ──────────────────────────────────────────────────
 
-async function sendMms(db, from, to, text, attachmentUrl) {
+async function sendMms(db, from, to, text, attachmentUrl, opts) {
   if (!from)          throw new Error('phoneService.sendMms requires from');
   if (!to)            throw new Error('phoneService.sendMms requires to');
   if (!attachmentUrl) throw new Error('phoneService.sendMms requires attachmentUrl');
+  const sentBy = checkSentBy(opts == null ? undefined : opts.sentBy, 'phoneService.sendMms');
 
   const toE164 = normalizeE164(to);
   if (!toE164) throw new Error(`Invalid to number: ${to}`);
@@ -203,13 +214,13 @@ async function sendMms(db, from, to, text, attachmentUrl) {
     });
     logToTable(db, 'mms', 'success', {
       from: ctx.fromClean, to: toE164, message: text || null,
-      attachmentFilename, attachmentUrl, providerResult: result,
+      attachmentFilename, attachmentUrl, providerResult: result, sentBy,
     });
     return result;
   } catch (err) {
     logToTable(db, 'mms', 'error', {
       from: ctx.fromClean, to: toE164, message: text || null,
-      attachmentFilename, attachmentUrl, errorMessage: err.message,
+      attachmentFilename, attachmentUrl, errorMessage: err.message, sentBy,
     });
     throw err;
   }

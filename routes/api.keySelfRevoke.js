@@ -164,7 +164,7 @@ async function notifyCreator(db, mail) {
     if (!from) return false;
     const { subject, text, html } = buildEmail(mail);
     const emailService = require('../services/emailService');   // lazy (circular-dep convention)
-    await emailService.sendEmail(db, { from, to, subject, text, html });
+    await emailService.sendEmail(db, { from, to, subject, text, html, sent_by: 0 });
     return true;
   } catch (err) {
     console.warn('[key self-revoke] creator notice failed:', err.message);

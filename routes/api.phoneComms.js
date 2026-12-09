@@ -107,6 +107,7 @@ const { auditAdminAction, verifyElevationToken, stepupEnabled } = require('../li
 const { makeLimiter } = require('../lib/rateLimiter');
 const mbx = require('../services/mailboxService');
 const phone = require('../services/phoneCommsService');
+const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const archiveView = require('../services/commsArchiveView');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
 const optout = require('../services/optoutService');
@@ -541,7 +542,7 @@ router.post('/api/phone-lines/:id/sms', jwtOrApiKey, requireJwt, async (req, res
       return res.status(429).json({ status: 'error', message: 'Too many texts from you in a few minutes — wait a little and try again.' });
     }
     const { value: out, replayed } = await idempotentRequest(req, 'phone_lines.sms_send',
-      () => phone.sendSms(req.db, line, body), { releaseOnError: releaseOnRefusalOnly });
+      () => phone.sendSms(req.db, line, body, { sentBy: sentByOf(req) }), { releaseOnError: releaseOnRefusalOnly });
     // A replay sent nothing, so it is not audited as a send.
     if (!replayed) {
       audit(req, 'sent', {

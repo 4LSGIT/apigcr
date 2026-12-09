@@ -17,12 +17,18 @@
 //   - Array of URL strings
 //   - Legacy comma-separated string of URLs
 
-function logEmail(db, messageId, from, to, subject, body) {
+const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
+
+// sentBy (Follow-ups F1b): users.user | 0 | null, from emailService.
+function logEmail(db, messageId, from, to, subject, body, sentBy = null) {
   db.query(
-    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, processed_at)
-     VALUES ('outbound-pabbly', ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body]
-  ).catch(e => console.error('Failed to log email:', e));
+    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, sent_by, processed_at)
+     VALUES ('outbound-pabbly', ?, ?, ?, ?, ?, ?, NOW())`,
+    [messageId, from, to, subject, body, sentBy ?? null]
+  ).catch(e => {
+    console.error('Failed to log email:', e);
+    reportLogWriteFailure(db, 'email_log', e, 'pabbly adapter logEmail');   // F1b review: a missing column alerts once a day
+  });
 }
 
 // Normalizes mixed attachment input into parallel comma-separated lists
@@ -50,6 +56,7 @@ function parseAttachments(attachment_urls, attachment_names) {
 async function sendEmail(db, {
   from, fromName, to, subject, text, html,
   attachmentUrls, attachmentNames,
+  sentBy = null,   // F1b: written on the email_log row
   // attachments, credential, emailRow.credential_id: unused for Pabbly
 }) {
   const [[row]] = await db.query(
@@ -78,7 +85,7 @@ async function sendEmail(db, {
     }),
   }).catch(err => console.error('Pabbly email call failed:', err.message));
 
-  logEmail(db, messageId, from, to, subject, text);
+  logEmail(db, messageId, from, to, subject, text, sentBy);
   return { messageId, provider: 'pabbly' };
 }
 

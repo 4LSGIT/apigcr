@@ -31,6 +31,7 @@ const express = require("express");
 const router = express.Router();
 const jwtOrApiKey = require("../../lib/auth.jwtOrApiKey");
 const phoneService = require("../../services/phoneService");
+const { sentByOf } = require("../../lib/sentBy");   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const { staffSendGate } = require("../../services/phoneCommsService");
 const { optoutGate, overrideLine } = require("../../services/optoutService");
 
@@ -55,7 +56,7 @@ router.post("/internal/sms/send", jwtOrApiKey, async (req, res) => {
     });
     if (opt.refusal) return res.status(opt.refusal.status).json(opt.refusal.body);
     if (opt.overridden.length) console.log(`[internal/sms] user ${req.auth.userId} acknowledged opt-out for ${overrideLine(opt.overridden)}`);
-    const result = await phoneService.sendSms(req.db, from, to, message);
+    const result = await phoneService.sendSms(req.db, from, to, message, { sentBy: sentByOf(req) });
     res.json({ status: "success", data: result });
   } catch (err) {
     console.error("Internal SMS error:", err);

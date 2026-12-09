@@ -30,6 +30,7 @@ const router  = express.Router();
 
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const phoneService = require('../services/phoneService');
+const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 
 const TOOL = 'connections';
 
@@ -471,7 +472,7 @@ router.post('/api/phone-lines/admin/:id/test-sms', superuserOnlyFor(TOOL), async
 
     // phoneService.sendSms resolves the line by its 10-digit `from`, runs
     // capability checks, calls the adapter, and writes to rc_messages_log.
-    const result = await phoneService.sendSms(req.db, line.phone_number, to, message);
+    const result = await phoneService.sendSms(req.db, line.phone_number, to, message, { sentBy: sentByOf(req) });
     audit(req.db, req, 'success', {
       action: 'test_sms',
       line_id: id,

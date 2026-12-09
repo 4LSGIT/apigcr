@@ -53,6 +53,7 @@ const { resolve }    = require('./resolverService');
 const complianceFooter = require('../lib/complianceFooter');
 const phoneService = require('./phoneService');
 const emailService = require('./emailService');
+const { sentByOfAuth } = require('../lib/sentBy');   // F1b: the test send's sender
 const { localToUTC } = require('./timezoneService');
 const { can } = require('../lib/capabilities');
 // Consent is read ONLY through optoutService (YisraMail P1: the destination's
@@ -1884,7 +1885,8 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   if (attachmentUrl) opts.attachment_urls = attachmentUrl;   // once (see executeSend); https-checked above
   let res;
   try {
-    res = await emailService.sendEmailDirect(db, row, opts);
+    // F1b: a person sent this test to themselves (an API key → 0).
+    res = await emailService.sendEmailDirect(db, row, { ...opts, sent_by: sentByOfAuth(auth) });
   } catch (err) {
     throw new CampaignError(502, 'send_failed', `The test send failed: ${String(err.message || err).slice(0, 500)}`);
   }
@@ -1987,7 +1989,7 @@ async function sendPromotional(db, { sender = null, to, subject, body, topicKey,
   };
   let res;
   try {
-    res = await emailService.sendEmailDirect(db, row, opts);
+    res = await emailService.sendEmailDirect(db, row, { ...opts, sent_by: 0 });
   } catch (sendErr) {
     // The provider refused at the ACCOUNT level (§6.4): hold the transport —
     // every campaign on it pauses at its next send — then fail THIS step (the
@@ -2402,14 +2404,16 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
             campaign.sender,
             contact.contact_phone,
             resolvedBody.text,
-            campaign.attachment_url
+            campaign.attachment_url,
+            { sentBy: 0 }
           );
         } else {
           sendResult = await phoneService.sendSms(
             db,
             campaign.sender,
             contact.contact_phone,
-            resolvedBody.text
+            resolvedBody.text,
+            { sentBy: 0 }
           );
         }
       } else {
@@ -2452,13 +2456,15 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
             ...(snapshot.reply_to ? { reply_to: snapshot.reply_to } : {}),
             tags: { campaign_id: String(campaignId), result_id: String(resultId) },
             log_body: false,
+            sent_by: 0,   // F1b: last in the literal — no spread after it can override it
           })
           : bulkRow
           ? await emailService.sendEmailDirect(db, bulkRow, {
             ...emailOpts, bulk: true,
             ...(resultId ? { tags: { campaign_id: String(campaignId), result_id: String(resultId) } } : {}),
+            sent_by: 0,   // F1b: last in the literal — no spread after it can override it
           })
-          : await emailService.sendEmail(db, emailOpts);
+          : await emailService.sendEmail(db, { ...emailOpts, sent_by: 0 });
       }
     } catch (sendErr) {
       // Only a DEFINITE refusal: an error that is also ambiguous (no reply —

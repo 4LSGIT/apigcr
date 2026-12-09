@@ -52,6 +52,7 @@ const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const emailService = require('../services/emailService');
 const { escapeLike } = require('../lib/escapeLike');
 const issueReportService = require('../services/issueReportService');
+const { sentByOf } = require('../lib/sentBy');
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
@@ -364,7 +365,7 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
         pageUrl, context: parsedCtx,
       });
 
-      await emailService.sendEmail(db, { from: FROM_ADDR(), to, subject, html, text });
+      await emailService.sendEmail(db, { from: FROM_ADDR(), to, subject, html, text, sent_by: 0 });
       emailed = true;
       await db.query('UPDATE issue_reports SET emailed_at = NOW() WHERE id = ?', [id])
         .catch((e) => console.error('[issue-reports] emailed_at stamp failed:', e.message));
@@ -537,6 +538,7 @@ router.post('/api/issue-reports/:id/respond', jwtOrApiKey, requireAdmin, async (
       message: req.body?.message,
       resolve: req.body?.resolve === true,
       by: req.auth?.username || `#${req.auth?.userId}`,
+      sentBy: sentByOf(req),   // F1b: the SU typing the reply (requireAdmin refuses API keys, so never 0 here)
     });
     res.json(out);
   } catch (err) {

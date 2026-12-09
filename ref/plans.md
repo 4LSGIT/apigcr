@@ -2177,6 +2177,32 @@ the native-side leftovers it surfaced.)
   needs `deliverWorkflow` to surface the job id. Fred accepted the hop for
   S1; build only if inbound-SMS latency is felt.
 
+## From the Follow-ups arc — F1b who-sent-it (2026-12-09) — deferred
+
+(`rc_messages_log.sent_by` / `email_log.sent_by`, `lib/sentBy.js`; AI_CONTEXT
+"Who sent it".)
+
+- **`services/ringcentralService.js` is dead** — its `sendSms` / `sendMms`
+  still INSERT into `rc_messages_log` (without `sent_by`) and nothing calls
+  them: every send goes through `phoneService`. Delete the two functions (or
+  the file, after a sweep for its other exports) so no future caller writes
+  an unattributed row through it.
+- **A scheduled mail send under live View-as is the target's** — the job
+  stores `req.auth.userId` at scheduling time, and `runScheduledSend` sends
+  as that user; an immediate send records the actor. Live View-as is SU-only,
+  so this is rare; store the actor in the job data if it ever matters. Fred
+  was told on 2026-12-09.
+- **Fallback log `message_id`s collide within one millisecond** — the pabbly
+  adapter logs `PABBLY-<Date.now()>` and the smtp / gmail failure rows
+  `FAILED-<Date.now()>`; `email_log` is UNIQUE on (source, message_id), so a
+  second row of the same source in the same millisecond is refused and that
+  send has no log row (pre-existing, not F1b's; live has no pabbly rows).
+  Append a random suffix or use the provider's id.
+- **`scripts/yisramailT1Acceptance.js` sends with no sender** — its
+  `emailService.sendEmailDirect(db, row, msg)` writes `email_log.sent_by` NULL
+  (scripts are outside the caller sweep). Pass `sent_by: 0` (or the operator's
+  id) the next time the script is touched.
+
 ## SaaS-readiness (deferred indefinitely)
 
 Abstractions that would matter for offering YC to a second firm. Not relevant to 4LSG-only operation. Each can be picked up independently when a second customer is real.

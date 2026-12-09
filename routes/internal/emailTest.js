@@ -43,6 +43,7 @@ const express      = require('express');
 const router       = express.Router();
 const jwtOrApiKey  = require('../../lib/auth.jwtOrApiKey');
 const emailService = require('../../services/emailService');
+const { sentByOf } = require('../../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 
 const BULK_REFUSED = 'bulk_sender_refused: that row is a marketing (bulk) transport — the diagnostic sender never sends from it';
 
@@ -206,6 +207,7 @@ router.post('/internal/email-test/send', jwtOrApiKey, async (req, res) => {
         html,
         attachments,
         attachment_urls: attachmentUrls,
+        sent_by:         sentByOf(req),
       });
 
       return res.json({ ok: true, result });
@@ -273,6 +275,7 @@ router.post('/internal/email-test/send', jwtOrApiKey, async (req, res) => {
       html,
       attachments,
       attachment_urls: attachmentUrls,
+      sent_by:         sentByOf(req),
     });
 
     return res.json({

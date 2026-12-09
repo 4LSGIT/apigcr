@@ -1084,6 +1084,7 @@ router.post('/api/email-credentials/:id/test', superuserOnlyFor(TOOL), async (re
         subject,
         text,
         html,
+        sent_by: 0,   // F1b: canned test text — nobody typed it (FOLLOW_MAN ruling 2026-12-09)
       });
     } catch (sendErr) {
       console.error('[email-test]', sendErr);

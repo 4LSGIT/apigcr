@@ -192,7 +192,8 @@ describe('cancelAppt → provider notice', () => {
     expect(smsService.sendSms).toHaveBeenCalledWith(
       db, FROM, SS_PHONE,
       'Appt canceled: test tester, Initial Strategy Session Fri Oct 30, 3:00 PM. ' +
-      'Canceled via Calendly by invitee - reason: not bored!'
+      'Canceled via Calendly by invitee - reason: not bored!',
+      { sentBy: 0 }
     );
     expect(alert).not.toHaveBeenCalled();
     expect(db.unmatched).toEqual([]);

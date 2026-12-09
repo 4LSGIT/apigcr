@@ -63,6 +63,7 @@ function alertOnce(req, kind) {
     from,
     to,
     subject: `[YisraCase] Legacy route hit: /ringcentral/${kind}`,
+    sent_by: 0,
     text:
       `Deprecated route /ringcentral/${kind} was called.\n\n` +
       `Environment:  ${process.env.ENVIRONMENT || "unknown"}\n` +

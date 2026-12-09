@@ -73,6 +73,7 @@ const nodemailer = require('nodemailer');
 /** email_log.body of a marketing send (logBody:false) — the body is not stored. */
 const LOG_BODY_OMITTED = '[marketing send: body not stored; campaigns.send_snapshot holds the copy]';
 const { decrypt, isEncrypted } = require('../../../lib/credentialCrypto');
+const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
 
 function urlToNodemailerAttachment(item) {
   if (typeof item === 'string' && item) {
@@ -102,12 +103,16 @@ function buildAttachments(attachments, attachmentUrls) {
   return out;
 }
 
-function logEmail(db, messageId, from, to, subject, body, deliveryInfo = null) {
+// sentBy (Follow-ups F1b): users.user | 0 | null, from emailService.
+function logEmail(db, messageId, from, to, subject, body, deliveryInfo = null, sentBy = null) {
   db.query(
-    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, delivery_info, processed_at)
-     VALUES ('outbound-smtp', ?, ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body, deliveryInfo]
-  ).catch(e => console.error('Failed to log email:', e));
+    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, delivery_info, sent_by, processed_at)
+     VALUES ('outbound-smtp', ?, ?, ?, ?, ?, ?, ?, NOW())`,
+    [messageId, from, to, subject, body, deliveryInfo, sentBy ?? null]
+  ).catch(e => {
+    console.error('Failed to log email:', e);
+    reportLogWriteFailure(db, 'email_log', e, 'smtp adapter logEmail');   // F1b review: a missing column alerts once a day
+  });
 }
 
 // What nodemailer hands back on a RESOLVED send. `response` is the relay's
@@ -162,6 +167,7 @@ async function sendEmail(db, {
   attachments, attachmentUrls,
   // attachmentNames, credential, emailRow.credential_id: ignored for SMTP
   emailRow,
+  sentBy = null,   // F1b: written on the email_log row
   // hub-only (S3) — see the header
   cc, bcc, inReplyTo, references, messageId,
   // bulk sends (T1; logBody C2) — see the header
@@ -222,7 +228,7 @@ async function sendEmail(db, {
     info = await transporter.sendMail(mailOptions);
   } catch (err) {
     logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `SEND FAILED: ${err.message}`,
-             describeError(err));
+             describeError(err), sentBy);
     throw err;
   }
 
@@ -235,7 +241,7 @@ async function sendEmail(db, {
     );
   }
   logEmail(db, info.messageId || `SENT-${Date.now()}`, from, to, subject,
-           logBody === false ? LOG_BODY_OMITTED : text, describeSend(info));
+           logBody === false ? LOG_BODY_OMITTED : text, describeSend(info), sentBy);
   info.providerMessageId = driver ? driver.messageIdFromResponse(info.response) : null;
   return info;
 }

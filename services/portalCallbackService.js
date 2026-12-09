@@ -522,7 +522,7 @@ async function fireCancelSideEffects(db, ctx) {
     if (u.allow_sms && u.phone) {
       const smsFrom = await taskService.getSmsFrom(db);
       if (smsFrom) {
-        await phoneService.sendSms(db, smsFrom, u.phone, line);
+        await phoneService.sendSms(db, smsFrom, u.phone, line, { sentBy: 0 });
         return;
       }
     }
@@ -532,6 +532,7 @@ async function fireCancelSideEffects(db, ctx) {
         from,
         to: u.email,
         subject: `Callback request canceled — ${ctx.name}`,
+        sent_by: 0,
         html: `<p>${escapeHtml(line)}</p>`,
       });
     }

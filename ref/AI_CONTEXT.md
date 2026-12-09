@@ -1650,9 +1650,34 @@ ref/plans.md).
 `res.json()` — never block the response. Consequence: the UI can report
 success while a post-commit side effect fails; verify via DB, not UI.
 
-**Signature quirks:** `phoneService.sendSms(db, from, to, message)` positional;
-`emailService.sendEmail(db, {from,to,subject,text?,html?,attachments?})`
-object. `/internal/mms/send` takes singular `attachment_url`.
+**Signature quirks:** `phoneService.sendSms(db, from, to, message, { sentBy })`
+and `sendMms(db, from, to, text, attachmentUrl, { sentBy })` positional plus a
+trailing options object; `emailService.sendEmail(db,
+{from,to,subject,text?,html?,attachments?,sent_by?})` object (`sendEmailDirect`
+takes `sent_by` too). `/internal/mms/send` takes singular `attachment_url`.
+
+**Who sent it (Follow-ups F1b, 2026-12):** `rc_messages_log.sent_by` /
+`email_log.sent_by` (signed tinyint, = `users.user`): a staff id when a
+signed-in person typed it (`lib/sentBy.sentByOf(req)` — the ACTOR under live
+View-as), `0` for an automation or an API-key caller, NULL = before F1b or a
+path that states nothing (the legacy `/ringcentral` shims). Omitted → NULL,
+never defaulted inside a service; a value that is not a users.user throws
+before dispatch. The email ADAPTERS write it (emailService hands them
+`sentBy`). Ingest rows (gmail-firm, mailbox-imap) are always NULL — even mail
+staff sent from Gmail itself — and a text sent from the provider's own app
+reaches only `phone_event_log`. A new call of the four send functions adds its
+row to the INVENTORY in `tests/followupsF1bSentByCallers.test.js`, whose sweep
+fails otherwise — and in the form it can see: a `name(` call with the sender in
+the LAST argument and no spread after it (bracket access, aliases, renamed
+destructures and `.call/.apply/.bind` of these names fail a second sweep).
+Nothing reads the column yet (the follow-ups sweep, F1, will).
+ORDER: the migration (`scripts/followupsF1bSentBy.js --apply`) runs BEFORE the
+backend. Without the column every log INSERT is refused — the sends still go
+out, with no `rc_messages_log` / `email_log` row, and the comms hub's daily send
+cap (`checkBudget` counts `email_log`) fails open. Any `ER_BAD_FIELD_ERROR` on
+those log writes raises ONE error alert per table per UTC day
+(`lib/logWriteAlert.js`, never throws into the send); it is a backstop, not
+the order.
 
 **Pabbly** is a retiring bridge (`pabblyService.send`, fire-and-forget):
 still carries Gmail sends, GCal for appts, some Dropbox ops. Replace

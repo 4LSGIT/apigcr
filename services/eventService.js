@@ -105,6 +105,7 @@ function alertGcalFailure(db, kind, detail) {
     from,
     to,
     subject: `[YisraCase] Google Calendar sync failed (event): ${kind}`,
+    sent_by: 0,
     text:
       `A Google Calendar operation failed in eventService.\n\n` +
       `Operation:    ${kind}\n` +
@@ -2927,6 +2928,7 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
         from:    fromEmail,
         to:      rcpt.email,
         subject: `Upcoming Events — ${windowLabel}`,
+        sent_by: 0,
         html,
       });
       sent++;
@@ -2937,7 +2939,8 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
     if (rcpt.allow_sms && rcpt.phone && smsFrom) {
       try {
         await phoneSvc.sendSms(db, smsFrom, rcpt.phone,
-          `${rows.length} upcoming event(s) ${windowLabel}. Log in to YisraCase.`
+          `${rows.length} upcoming event(s) ${windowLabel}. Log in to YisraCase.`,
+          { sentBy: 0 }
         );
       } catch (smsErr) {
         console.error(`[EVENT DIGEST] SMS failed for ${rcpt.phone}:`, smsErr.message);

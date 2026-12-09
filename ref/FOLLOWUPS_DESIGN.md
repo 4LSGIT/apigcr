@@ -270,3 +270,7 @@ wf 27 v13 sends a website lead one automated email, and a text when its switch i
 **Replay** (`tests/followupsF0.mysql.test.js`, stored submissions walked through v13 on a real engine, sends stubbed). The 11 v12 runs: 5 reached 51 and all 5 were acknowledged (5 emails, 4 texts; the fifth asked for email); the 6 spam drops, walked from 51 anyway, got none. 30 earlier runs (v5–v8, verdict mapped): 26 reached 51, 23 acknowledged (23 emails, 14 texts); 2 suspicious and 1 yisracase.com submission got none. No spam drop and no re-entry was acknowledged.
 
 Tests: `tests/followupsF0.test.js`, `tests/followupsF0.mysql.test.js`.
+
+### F1b — who sent each outgoing text and email (2026-12-09)
+
+`rc_messages_log.sent_by` and `email_log.sent_by` record who sent each outgoing text and email — the `users.user` of the signed-in staff member who typed it (the actor under live View-as), 0 for an automation or an API-key caller, NULL for rows written before F1b and for the legacy `/ringcentral` shims. Every call of `phoneService.sendSms` / `sendMms` and `emailService.sendEmail` / `sendEmailDirect` is pinned with its value in `tests/followupsF1bSentByCallers.test.js`, and a log write refused for a missing column raises one error alert per table per day (`lib/logWriteAlert.js`). Nothing reads the column in this slice; F1's reply rule does (`sent_by >= 1`, never `IS NOT NULL`).

@@ -73,7 +73,7 @@ describe('smtp adapter delivery_info', () => {
     expect(row.__cols).toContain('delivery_info');
     // Guards the params/columns alignment that a positional INSERT depends on.
     expect(row.__cols).toEqual(
-      ['source', 'message_id', 'from_email', 'to_email', 'subject', 'body', 'delivery_info', 'processed_at']
+      ['source', 'message_id', 'from_email', 'to_email', 'subject', 'body', 'delivery_info', 'sent_by', 'processed_at']
     );
   });
 

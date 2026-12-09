@@ -97,6 +97,7 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       from: FROM_EMAIL(),
       to: user.email,
       subject: "Password Reset Request",
+      sent_by: 0,
       html: `
         <p>Hello,</p>
         <p>A password reset was requested for the account <strong>${user.username}</strong>.</p>
@@ -111,6 +112,7 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       from: FROM_EMAIL(),
       to: IT_EMAIL(),
       subject: `Password Reset Requested: ${user.username}`,
+      sent_by: 0,
       text: `User "${user.username}" (email: ${user.email}) requested a password reset at ${new Date().toISOString()}.`
     }).catch(err => console.error("Failed to send IT notification:", err.message));
 

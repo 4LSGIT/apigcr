@@ -1399,7 +1399,7 @@ async function _tryNotifyRecall(db, row, reason) {
     const failed = [];
     for (const to of recipients) {
       try {
-        await emailService.sendEmail(db, { from, to, subject, text, html });
+        await emailService.sendEmail(db, { from, to, subject, text, html, sent_by: 0 });
       } catch (err) {
         failed.push({ to, error: err && err.message });
       }

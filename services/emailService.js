@@ -17,6 +17,13 @@
  *                         //   sender's email_credentials.signature_html/_text
  *                         //   are appended to the bodies after normalization.
  *                         //   No-op when the sender row has no signature.
+ *     sent_by,            // email_log.sent_by (Follow-ups F1b): a users.user
+ *                         //   when a signed-in person typed it, 0 for an
+ *                         //   automation or an API-key caller; omitted → NULL
+ *                         //   (no default here). Checked before dispatch
+ *                         //   (lib/sentBy.checkSentBy), handed to the adapter
+ *                         //   as `sentBy`, which writes it on its log row.
+ *                         //   sendEmailDirect takes it too (the comms hub).
  *   })
  *
  * Internal entry point added in Slice 2:
@@ -127,6 +134,7 @@
  *       attachmentNames,     // raw legacy csv, may be undefined
  *       credential,          // credentials row, null when emailRow.credential_id is null
  *       emailRow,            // full email_credentials row (or synthesized one)
+ *       sentBy,              // users.user | 0 | null → its email_log row's sent_by
  *       // bulk:true sends only (absent otherwise):
  *       headers, replyTo, tags,
  *       logBody,             // false only (C2 marketing); absent = log the body
@@ -150,6 +158,7 @@
  */
 
 const { loadCredential } = require('../lib/credentialInjection');
+const { checkSentBy } = require('../lib/sentBy');
 
 // Whitelist of provider → adapter module. Avoids dynamic require() based
 // on a DB-controlled string. Mirrors phoneService.
@@ -427,6 +436,8 @@ async function sendEmailDirect(db, emailRow, {
   attachment_urls,
   attachment_names,
   signature = false,
+  // Follow-ups F1b (header): who sent it → email_log.sent_by; absent → NULL.
+  sent_by,
   // HUB-ONLY OPTIONS (header) — absent for every caller but the comms hub.
   cc, bcc, in_reply_to, references, message_id, thread_id,
   // MARKETING-ONLY OPTIONS (header, T1) — campaign bulk sends only.
@@ -435,6 +446,7 @@ async function sendEmailDirect(db, emailRow, {
   if (!from || !to || !subject) {
     throw new Error('Missing required email fields (from, to, subject)');
   }
+  const sentBy = checkSentBy(sent_by, 'emailService.sendEmailDirect');
   // If sendEmail already normalized, this is a cheap no-op (both fields set).
   const bodies = normalizeBodies(text, html);
 
@@ -488,6 +500,8 @@ async function sendEmailDirect(db, emailRow, {
     attachmentNames: attachment_names,
     credential,
     emailRow,
+    // F1b: the adapter writes it on its email_log row (null = not stated).
+    sentBy,
     // Hub-only (S3): undefined for every other caller, and each adapter sets
     // a header only when its value is present.
     cc,
@@ -542,6 +556,7 @@ function withoutDirectOnlyOptions(opts) {
  * @param {*}      [opts.attachment_urls]  - URLs (string | object | array)
  * @param {string} [opts.attachment_names] - legacy csv string of filenames (Pabbly)
  * @param {boolean} [opts.signature=false] - append the sender's stored signature
+ * @param {number} [opts.sent_by]          - email_log.sent_by (header); omitted → NULL
  */
 async function sendEmail(db, opts) {
   const { from, to, subject, text, html } = opts || {};
@@ -552,6 +567,7 @@ async function sendEmail(db, opts) {
   if (!from || !to || !subject) {
     throw new Error('Missing required email fields (from, to, subject)');
   }
+  checkSentBy(opts.sent_by, 'emailService.sendEmail');   // F1b: refused here, under this name, before the lookup
   const bodies = normalizeBodies(text, html);
 
   const [[emailRow]] = await db.query(

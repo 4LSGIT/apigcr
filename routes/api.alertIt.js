@@ -202,7 +202,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
     // Lazy require — circular-dep safety convention (see lib/alerting.js).
     const emailService = require("../services/emailService");
     // text-only: textToHtml escapes, so message markup renders inert.
-    await emailService.sendEmail(db, { from, to, subject: prefixed, text: message });
+    await emailService.sendEmail(db, { from, to, subject: prefixed, text: message, sent_by: 0 });
     sent.email = true;
   } catch (err) {
     failures.push(`email: ${err.message}`);
@@ -232,7 +232,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
           const smsErrors = [];
           for (const to of recipients) {
             try {
-              await phoneService.sendSms(db, from, to, smsBody);
+              await phoneService.sendSms(db, from, to, smsBody, { sentBy: 0 });
             } catch (err) {
               smsErrors.push(`${to}: ${err.message}`);
             }

@@ -182,7 +182,7 @@ async function notify(db, request, key, caps) {
     const { subject, text, html } = buildEmail({ request, key, caps });
     // Lazy require — circular-dep safety convention (see lib/alerting.js).
     const emailService = require("../services/emailService");
-    await emailService.sendEmail(db, { from, to, subject, text, html });
+    await emailService.sendEmail(db, { from, to, subject, text, html, sent_by: 0 });
   } catch (err) {
     error = String(err.message || err).slice(0, 500);
   }

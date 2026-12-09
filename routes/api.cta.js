@@ -81,6 +81,7 @@ const router = express.Router();
 const ctaService = require('../services/ctaService');
 const ctaLinks = require('../lib/ctaLinks');
 const optout = require('../services/optoutService');
+const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 
 const TOOL = 'cta';   // admin_audit_log tag + SU rate-limit bucket
@@ -478,10 +479,10 @@ router.post('/api/cta/:id/send', guard, async (req, res) => {
         const emailService = require('../services/emailService');
         const mail = { from, to, subject: msg.subject, html: msg.html };
         if (msg.text) mail.text = msg.text;
-        await emailService.sendEmail(req.db, mail);
+        await emailService.sendEmail(req.db, { ...mail, sent_by: sentByOf(req) });
       } else {
         const phoneService = require('../services/phoneService');
-        await phoneService.sendSms(req.db, from, to, msg.text);
+        await phoneService.sendSms(req.db, from, to, msg.text, { sentBy: sentByOf(req) });
       }
     } catch (err) {
       await audit(req, auditBase, { status: 'error', errorMessage: String(err.message || err).slice(0, 500) });

@@ -7,7 +7,9 @@
  *   OUTCOMES                       per report kind: what a reply can say
  *   outcomesFor(kind)              that list, client-shaped (labels + texts)
  *   buildReplyEmail({...})         the email the reporter gets
- *   respond(db, {id, outcome, message, resolve, by})
+ *   respond(db, {id, outcome, message, resolve, by, sentBy})
+ *                                  sentBy = email_log.sent_by (Follow-ups F1b): the
+ *                                  admin who typed the reply (the route's sentByOf(req))
  *
  * ONE REPLY = generic text for the outcome + the admin's optional message +
  * the reporter's own note quoted back. Sent FROM the email_it setting
@@ -175,7 +177,7 @@ function fail(status, error) {
  * Throws an Error with .status (400/404/409/422) for a request that cannot
  * proceed; resolves { ok, resolved, to | reply_error } once a claim was made.
  */
-async function respond(db, { id, outcome: outcomeKey, message, resolve, by }) {
+async function respond(db, { id, outcome: outcomeKey, message, resolve, by, sentBy }) {
   const rid = Number(id);
   if (!Number.isInteger(rid) || rid <= 0) throw fail(400, 'bad id');
 
@@ -223,7 +225,7 @@ async function respond(db, { id, outcome: outcomeKey, message, resolve, by }) {
 
   let sendErr = null;
   try {
-    await emailService.sendEmail(db, { from, to, ...mail });
+    await emailService.sendEmail(db, { from, to, ...mail, sent_by: sentBy });   // F1b: a person typed it
   } catch (e) {
     sendErr = clamp(e && e.message ? e.message : String(e), 255);
     console.error(`[issue-reports] reply to #${rid} failed:`, sendErr);

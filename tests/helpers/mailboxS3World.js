@@ -209,15 +209,15 @@ function makeWorld() {
     }
 
     // ── the adapters' own email_log rows ──
-    if (sql === "INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, delivery_info, processed_at) VALUES ('outbound-smtp', ?, ?, ?, ?, ?, ?, NOW())") {
+    if (sql === "INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, delivery_info, sent_by, processed_at) VALUES ('outbound-smtp', ?, ?, ?, ?, ?, ?, ?, NOW())") {
       rec();
-      const row = { id: ++seq.email_log, source: 'outbound-smtp', message_id: p[0], from_email: p[1], to_email: p[2], subject: p[3], body: p[4], delivery_info: p[5], processed_at: new Date() };
+      const row = { id: ++seq.email_log, source: 'outbound-smtp', message_id: p[0], from_email: p[1], to_email: p[2], subject: p[3], body: p[4], delivery_info: p[5], sent_by: p[6], processed_at: new Date() };
       T.email_log.push(row);
       return [{ affectedRows: 1, insertId: row.id }];
     }
-    if (sql === "INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, processed_at) VALUES ('outbound-gmail', ?, ?, ?, ?, ?, NOW())") {
+    if (sql === "INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, sent_by, processed_at) VALUES ('outbound-gmail', ?, ?, ?, ?, ?, ?, NOW())") {
       rec();
-      const row = { id: ++seq.email_log, source: 'outbound-gmail', message_id: p[0], from_email: p[1], to_email: p[2], subject: p[3], body: p[4], delivery_info: null, processed_at: new Date() };
+      const row = { id: ++seq.email_log, source: 'outbound-gmail', message_id: p[0], from_email: p[1], to_email: p[2], subject: p[3], body: p[4], delivery_info: null, sent_by: p[5], processed_at: new Date() };
       T.email_log.push(row);
       return [{ affectedRows: 1, insertId: row.id }];
     }

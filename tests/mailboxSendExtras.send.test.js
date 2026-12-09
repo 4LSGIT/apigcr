@@ -498,6 +498,7 @@ describe('the mail_scheduled_send job (runScheduledSend through lib/job_executor
     const job = await scheduled({ attachments: [{ document_id: 1 }], case_id: 'CaseA1' });
     const out = await run(job);
     expect(out).toMatchObject({ state: 'sent', replayed: false, email_log_id: expect.any(Number), send_row_id: 1 });
+    expect(W.T.email_log.find((l) => l.id === out.email_log_id).sent_by).toBe(SENDER);   // F1b: the user who scheduled it
     expect(clientSends()).toHaveLength(1);
     expect(clientSends()[0][0].attachments[0].filename).toBe('Document 1.pdf');
     expect(download).toHaveBeenCalledTimes(1); // fetched at send time, not at scheduling
@@ -527,6 +528,8 @@ describe('the mail_scheduled_send job (runScheduledSend through lib/job_executor
     expect(alert.message).not.toMatch(/client@outside/); // IT: counts and the reason, never the addresses
     expect(notices()).toHaveLength(1);
     expect(notices()[0]).toMatchObject({ from: expect.stringMatching(/automations@firm\.test/), subject: expect.stringMatching(/may not have gone out: Hello/) });
+    await settle();
+    expect(W.T.email_log.filter((l) => l.to_email === 'sender8@firm.test').map((l) => l.sent_by)).toEqual([0]);   // F1b: the notice is an automation's
     expect(notices()[0].html).toMatch(/client@outside\.test/);
     expect(notices()[0].html).toMatch(/Check the mailbox's Sent folder/);
     // a second run of the same job: still stopped, alert deduped, the sender told again

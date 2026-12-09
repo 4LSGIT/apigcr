@@ -249,7 +249,7 @@ async function requestPin(db, { identifier, ip = null }) {
   (async () => {
     if (channel === 'sms') {
       const from = await getSetting(db, 'sms_default_from');
-      await phoneService.sendSms(db, from, normalized, message);
+      await phoneService.sendSms(db, from, normalized, message, { sentBy: 0 });
     } else {
       // portal_email_from falls back to email_default_from ONLY when the
       // setting row is missing — never on a send failure (a failing
@@ -260,6 +260,7 @@ async function requestPin(db, { identifier, ip = null }) {
         from,
         to: normalized,
         subject: 'Your client portal login code',
+        sent_by: 0,
         text: message,
       });
     }

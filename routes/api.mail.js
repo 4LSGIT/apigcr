@@ -145,6 +145,7 @@ const { makeLimiter } = require('../lib/rateLimiter');
 const svc = require('../services/mailbox/mailReadService');
 const filingComms = require('../services/emailAttachmentCommsService');
 const send = require('../services/mailbox/mailboxSendService');
+const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const sched = require('../services/mailbox/mailboxScheduledSendService');
 const optout = require('../services/optoutService');
 const mbx = require('../services/mailboxService');
@@ -443,7 +444,7 @@ router.post('/api/mail/send', ...guard, async function sendMail(req, res) {
       return res.status(429).json({ status: 'error', message: 'Too many sends from you in a few minutes — wait a little and try again.' });
     }
     const { value: out, replayed } = await idempotentRequest(req, 'mail.send',
-      () => send.sendFromMailbox(req.db, uid, body.mailbox_id, body), { releaseOnError: releaseBeforeDispatch });
+      () => send.sendFromMailbox(req.db, uid, body.mailbox_id, body, { sentBy: sentByOf(req) }), { releaseOnError: releaseBeforeDispatch });
     // A replay sent nothing, so it is not audited as a send.
     if (replayed) return res.json({ status: 'success', ...out, replayed: true });
     auditSend(req, 'sent', {

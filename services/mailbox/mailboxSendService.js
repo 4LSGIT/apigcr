@@ -922,7 +922,11 @@ async function scheduleSeed(db, data) {
  * emailService.sendEmailDirect + the credential's adapter; then the
  * best-effort tail (email_log id, Sent APPEND, read-state seed).
  */
-async function sendFromMailbox(db, userId, mailboxId, bodyIn) {
+async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
+  // email_log.sent_by (Follow-ups F1b): a person typed this — the route passes
+  // the signed-in sender (lib/sentBy.sentByOf: the actor under View-as); a
+  // scheduled send passes nothing and the user who scheduled it is the sender.
+  const sentBy = opts.sentBy !== undefined ? opts.sentBy : Number(userId);
   const body = validateSendBody({ ...(bodyIn || {}), mailbox_id: mailboxId });
   const { mailbox, cred } = await resolveIdentity(db, userId, body.mailbox_id);
   const warnings = [];
@@ -996,6 +1000,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn) {
       ...(threading && { references: threading.references }),
       ...(rfcId && { message_id: `<${rfcId}>` }),
       ...(threadId && { thread_id: threadId }),
+      sent_by: sentBy,   // F1b: last in the literal — no spread after it can override it
     });
   } catch (err) {
     const e = httpError(502, `The message was not sent: ${oneLine(err && err.message).slice(0, 300) || 'the mail provider refused it'}`);

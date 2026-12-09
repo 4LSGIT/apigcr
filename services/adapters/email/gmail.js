@@ -49,6 +49,7 @@
 
 const MailComposer = require('nodemailer/lib/mail-composer');
 const { buildHeadersForCredential } = require('../../../lib/credentialInjection');
+const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
 
 const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 
@@ -235,12 +236,16 @@ function base64UrlEncode(buf) {
 // email_log (kept symmetric with SMTP / Pabbly adapters)
 // ─────────────────────────────────────────────────────────────
 
-function logEmail(db, messageId, from, to, subject, body) {
+// sentBy (Follow-ups F1b): users.user | 0 | null, from emailService.
+function logEmail(db, messageId, from, to, subject, body, sentBy = null) {
   db.query(
-    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, processed_at)
-     VALUES ('outbound-gmail', ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body]
-  ).catch(e => console.error('Failed to log email:', e));
+    `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, sent_by, processed_at)
+     VALUES ('outbound-gmail', ?, ?, ?, ?, ?, ?, NOW())`,
+    [messageId, from, to, subject, body, sentBy ?? null]
+  ).catch(e => {
+    console.error('Failed to log email:', e);
+    reportLogWriteFailure(db, 'email_log', e, 'gmail adapter logEmail');   // F1b review: a missing column alerts once a day
+  });
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -252,6 +257,7 @@ async function sendEmail(db, {
   attachments, attachmentUrls,
   credential,
   emailRow,
+  sentBy = null,   // F1b: written on every email_log row below
   // attachmentNames: ignored — Gmail uses real MIME; names come from
   // {url, name} entries or {filename} on inline attachments.
   // hub-only (S3) — see the header
@@ -285,7 +291,7 @@ async function sendEmail(db, {
   try {
     await materializeAttachments(mergedAttachments);
   } catch (err) {
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `ATTACHMENT FAILED: ${err.message}`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `ATTACHMENT FAILED: ${err.message}`, sentBy);
     throw err;
   }
 
@@ -308,7 +314,7 @@ async function sendEmail(db, {
     mimeBuffer = await compileMime(mailOptions, { keepBcc: !!bcc });
   } catch (err) {
     const wrapped = new Error(`Gmail adapter: MIME compilation failed: ${err.message}`);
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `MIME COMPILE FAILED: ${err.message}`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `MIME COMPILE FAILED: ${err.message}`, sentBy);
     throw wrapped;
   }
 
@@ -321,7 +327,7 @@ async function sendEmail(db, {
       `Gmail adapter: assembled message is ${sizeMb} MB which exceeds the ` +
       `${limitMb} MB Gmail API limit (post-compile check; budget math drifted).`
     );
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `OVERSIZE-POST: ${sizeMb}MB`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `OVERSIZE-POST: ${sizeMb}MB`, sentBy);
     throw err;
   }
 
@@ -332,7 +338,7 @@ async function sendEmail(db, {
       `${credential.id} (${credential.name}). Check Connections UI — ` +
       `oauth_status may not be 'connected' or token refresh may have failed.`
     );
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `AUTH FAILED: ${err.message}`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `AUTH FAILED: ${err.message}`, sentBy);
     throw err;
   }
 
@@ -347,7 +353,7 @@ async function sendEmail(db, {
       body: JSON.stringify({ raw: base64UrlEncode(mimeBuffer), ...(threadId && { threadId: String(threadId) }) }),
     });
   } catch (err) {
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `NETWORK FAILED: ${err.message}`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `NETWORK FAILED: ${err.message}`, sentBy);
     throw err;
   }
 
@@ -372,13 +378,13 @@ async function sendEmail(db, {
 
     const err = new Error(finalMsg);
     err.status = res.status;
-    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `SEND FAILED: ${finalMsg}`);
+    logEmail(db, `FAILED-${Date.now()}`, from, to, subject, `SEND FAILED: ${finalMsg}`, sentBy);
     throw err;
   }
 
   const result = await res.json();
   const messageId = result?.id || `SENT-${Date.now()}`;
-  logEmail(db, messageId, from, to, subject, text);
+  logEmail(db, messageId, from, to, subject, text, sentBy);
 
   return {
     messageId,

@@ -230,6 +230,7 @@ describe('docs@ intake on the real engine', () => {
     expect(emailService.sendEmail.mock.calls[0][1]).toEqual({
       from: 'automations@4lsg.com', to: 'it@4lsg.com',
       subject: out.notice_subject, html: out.notice_html, text: out.notice_text,
+      sent_by: 0,
     });
     expect(decisionCalls).toEqual([]);
     expect(filingSvc.refileMessageAttachments).not.toHaveBeenCalled();
@@ -444,6 +445,7 @@ describe('v3 — one notice per burst (S2d)', () => {
     expect(emailService.sendEmail.mock.calls[0][1]).toEqual({
       from: 'automations@4lsg.com', to: 'shoshana@metrodetroitbankruptcylaw.com',
       subject: sent.notice_subject, html: sent.notice_html, text: sent.notice_text,
+      sent_by: 0,
     });
     expect(W.exec.variables.needs_decision).toBe('false');
   });

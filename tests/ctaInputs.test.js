@@ -817,7 +817,7 @@ describe('click — escape-on-substitute (§12)', () => {
       { to: '248-555-0100', msg: 'Fish & <chips>' },
     );
     expect(r.ok).toBe(true);
-    expect(phoneService.sendSms).toHaveBeenCalledWith(db, '2485559999', '+12485550100', 'Fish & <chips>');
+    expect(phoneService.sendSms).toHaveBeenCalledWith(db, '2485559999', '+12485550100', 'Fish & <chips>', { sentBy: 0 });
   });
 
   test('result_template [[input:x]] renders the normalized value — escaped in html, raw in text', async () => {

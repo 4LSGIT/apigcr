@@ -326,6 +326,7 @@ async function tellSender(db, { job, data, outcome }) {
       to: u.email,
       subject: unknown ? `Scheduled email may not have gone out: ${subject}` : `Scheduled email was NOT sent: ${subject}`,
       html,
+      sent_by: 0,
     });
   })().catch(err => console.error(`[mailSchedule] job ${job.id}: sender notice failed:`, err && err.message));
 }

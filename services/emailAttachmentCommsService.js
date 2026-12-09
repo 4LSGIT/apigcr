@@ -654,6 +654,7 @@ async function sendNotice(db, userId, body) {
     const out = await D.digestOutput(db, rows);
     await require('./emailService').sendEmail(db, {         // lazy (convention)
       from, to: reviewer.email, subject: out.notice_subject, html: out.notice_html, text: out.notice_text,
+      sent_by: 0,   // F1b: a generated notice from the automations address (FOLLOW_MAN ruling 2026-12-09)
     });
     notices++;
   }

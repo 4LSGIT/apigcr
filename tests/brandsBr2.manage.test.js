@@ -216,7 +216,7 @@ describe('the cancel text', () => {
     world();
     expect((await post('cancel')).status).toBe(200);
     await smsSent();
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Firm: Dana, your visit is canceled.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Firm: Dana, your visit is canceled.', { sentBy: 0 }]]);
     expect(db.sql.filter((s) => !TOKEN_SELECT.test(s))).toEqual([
       'SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)',
       'SELECT `contacts`.`contact_id` AS `contacts__contact_id`, `contacts`.`contact_fname` AS `contacts__contact_fname` FROM `contacts` WHERE `contacts`.`contact_id` = ? LIMIT 1',
@@ -231,7 +231,7 @@ describe('the cancel text', () => {
     world({ appt: { brand_id: 3 } });
     await post('cancel');
     await smsSent();
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', 'VMC: Dana, your mediation is canceled.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', 'VMC: Dana, your mediation is canceled.', { sentBy: 0 }]]);
     expect(db.count(BRAND_LOOKUP)).toBe(0);
   });
 
@@ -239,14 +239,14 @@ describe('the cancel text', () => {
     world({ appt: { brand_id: 3 }, brands: { 3: brandWithout('manage_cancel_template') } });
     await post('cancel');
     await smsSent();
-    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2487832000', '3135550155', 'Firm: Dana, your visit is canceled.']);
+    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2487832000', '3135550155', 'Firm: Dana, your visit is canceled.', { sentBy: 0 }]);
   });
 
   test('a brand without its own line: the brand\'s text from sms_default_from', async () => {
     world({ appt: { brand_id: 3 }, brands: { 3: brandWithout('sms_from') } });
     await post('cancel');
     await smsSent();
-    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2485550001', '3135550155', 'VMC: Dana, your mediation is canceled.']);
+    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2485550001', '3135550155', 'VMC: Dana, your mediation is canceled.', { sentBy: 0 }]);
   });
 
   test('the firm\'s template resolves {{firm.*}} as the brand for a branded appointment, with no appts lookup', async () => {
@@ -276,7 +276,7 @@ describe('the reschedule text', () => {
   test('REGRESSION no brand: the firm\'s template from sms_default_from', async () => {
     world();
     await reschedule();
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Firm: Dana, your new time is set.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Firm: Dana, your new time is set.', { sentBy: 0 }]]);
     expect(db.settingsAsked[db.settingsAsked.length - 1]).toEqual(['sms_default_from']);
     expect(db.count(BRAND_ROW) + db.count(BRAND_LOOKUP)).toBe(0);
   });
@@ -284,14 +284,14 @@ describe('the reschedule text', () => {
   test('the brand\'s template from the brand\'s line — the successor is the predecessor\'s brand, not looked up', async () => {
     world({ appt: { brand_id: 3 } });
     await reschedule();
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', 'VMC: Dana, your mediation moved.']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2487832000', '3135550155', 'VMC: Dana, your mediation moved.', { sentBy: 0 }]]);
     expect(db.count(BRAND_LOOKUP)).toBe(0);
   });
 
   test('a brand without its own reschedule text: the firm\'s, from the brand\'s line', async () => {
     world({ appt: { brand_id: 3 }, brands: { 3: brandWithout('manage_reschedule_template') } });
     await reschedule();
-    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2487832000', '3135550155', 'Firm: Dana, your new time is set.']);
+    expect(phoneService.sendSms.mock.calls[0].slice(1)).toEqual(['2487832000', '3135550155', 'Firm: Dana, your new time is set.', { sentBy: 0 }]);
   });
 });
 
@@ -319,6 +319,6 @@ describe('fireManageSms called without a brand (an older caller shape) is the fi
     world();
     manage._test.fireManageSms(db, 'Plain text', { contactId: 55, apptId: 700, kind: 'cancel' });
     await smsSent();
-    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Plain text']]);
+    expect(phoneService.sendSms.mock.calls).toEqual([[db, '2485550001', '3135550155', 'Plain text', { sentBy: 0 }]]);
   });
 });
