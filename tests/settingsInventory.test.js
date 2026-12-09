@@ -103,6 +103,15 @@ const SCAN_BLIND = {
   appt_report_to: 'read by the Daily Appointment Report workflow ({{setting…}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
   feedback_notify_to: 'read by the Client Feedback Survey notify workflow ({{setting…}}), not by code',
+  web_ack_email_on: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_sms_on: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_sites: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_response_time: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_email_subject: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_email_body: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_sms_body: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_email_from: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
+  web_ack_sms_from: 'read by the website-lead workflow ({{setting…}}, Follow-ups F0), not by code',
 };
 
 /** (b) Registered, non-retired keys with no quoted literal anywhere, and why. */
@@ -115,6 +124,15 @@ const EXEMPT = {
   appt_report_to: 'read by automation definitions only ({{setting.appt_report_to.*}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
   feedback_notify_to: 'read by automation definitions only ({{setting.feedback_notify_to.email}}), not by code',
+  web_ack_email_on: 'read by automation definitions only ({{setting.web_ack_email_on}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_sms_on: 'read by automation definitions only ({{setting.web_ack_sms_on}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_sites: 'read by automation definitions only ({{setting.web_ack_sites}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_response_time: 'read by automation definitions only ({{setting.web_ack_response_time}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_email_subject: 'read by automation definitions only ({{setting.web_ack_email_subject}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_email_body: 'read by automation definitions only ({{setting.web_ack_email_body}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_sms_body: 'read by automation definitions only ({{setting.web_ack_sms_body}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_email_from: 'read by automation definitions only ({{setting.web_ack_email_from}}, the website-lead workflow — Follow-ups F0), not by code',
+  web_ack_sms_from: 'read by automation definitions only ({{setting.web_ack_sms_from}}, the website-lead workflow — Follow-ups F0), not by code',
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -398,6 +398,26 @@ body. Governing migrations in `ref/migrations/`.*
   non-client category or a known abuse range, no only for a clean client inquiry,
   suspicious otherwise — and the gate (step 3) reads it. Replayed over all 104 stored
   submissions before publish (0/48 real dropped, 41/41 spam dropped).
+- **wf 27 web acknowledgement v13 (12-09, Follow-ups F0, definition —
+  `ref/migrations/2026-12-09_wf27_v13_web_ack.json`, built by
+  `scripts/followupsF0Wf27V13.js`; ref/FOLLOWUPS_DESIGN.md §13):** step 7's
+  created / updated branches go to 51 (were 8); 51 acks only `spam_final == 'no'`
+  without `spam_override`; 52 is a SAFE-mode compose step that reads the nine
+  `web_ack_*` settings (Config → Firm → Automated acknowledgements, registry section
+  `acks`) and fills `{{first_name}}`, `{{firm.name}}`, `{{firm.phone}}`,
+  `{{response_time}}` in ONE pass — the engine's resolution is single-pass
+  (`lib/settingRefs.js`), so a token inside a setting's text would otherwise reach
+  the lead literally. Its code holds no double braces (the engine resolves `code` too;
+  tokens are concatenated). 54 `send_email` / 56 `send_sms`; 52/54/56 ignore, no
+  retries; 57 → 8, so intake always continues. A missing `web_ack_*` row fails 52 →
+  nothing sent; seed with `scripts/followupsF0AckSettings.js --apply` before publish.
+  An empty value a text uses turns its channel off (`ack_note` names it); `first_name`
+  is used only when it is 1–30 letters / apostrophes / hyphens (lead-controlled, sent to
+  a lead-chosen address), else "Hello,". One per RUN, not per person (F5 adds the guard).
+  The registry refuses an ack text with any other token (`ackTemplateCheck`,
+  `ACK_TOKENS` — pinned equal to the guest's list). No `contact_id` on the send: the
+  Log tab gets the message through ingest, by address. Tests:
+  `tests/followupsF0.test.js`, `tests/followupsF0.mysql.test.js`.
 - **The blocked-pattern rules ARE the web lookup's check (Casey v2 S10 → S11 →
   S13, 12-03; ref/CASEY_V2_DESIGN.md §9 S11, S13):** `casey_web_lookup_blocked_patterns`
   (json: up to 20 rules, each `{pattern, label, answer?, paused?}` or a BUILT-IN

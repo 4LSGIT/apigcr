@@ -41,7 +41,8 @@ Reference material that lives next to the code. Three tiers:
   2026-11-06; both move to `archive/` with the step-6 kit),
   `EMAIL_ATTACHMENTS_DESIGN.md` (email attachments → Dropbox, docs@ first),
   `EMAIL_PROVIDER_PLAN.md` (draft), `BRANDS_DESIGN.md` (separately branded
-  businesses on the one account, VMC first), `CHAT_DESIGN.md`
+  businesses on the one account, VMC first), `FOLLOWUPS_DESIGN.md` (the
+  live list of people waiting on an answer — design, nothing built), `CHAT_DESIGN.md`
   (design only), `DOCUMENTS_V3_DESIGN.md` (YCv3 storage providers,
   folders and onboarding — ratified 2026-11-17, no arc open), and `AUDIT_TENANCY.md` (the tenancy arc's input inventory).
 - `gas.js` — deployed Apps Script source, kept byte-identical to the live

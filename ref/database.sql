@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-09T13:03:31.277Z
+-- Generated: 2026-12-09T14:12:10.877Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:877f477e224669c6874ca2c8d3999467
+-- Fingerprint: sha256:036a79b64f11dc2f7d3242597718c03e
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2239,7 +2239,8 @@ CREATE TABLE `email_log` (
   `body` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   `attachments` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   `delivery_info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci COMMENT 'Outbound SMTP only: JSON of what the transport said at handoff — {response, accepted, rejected, envelope}, or {error, responseCode, response, command} on the FAILED path. A row WITHOUT this proves nothing about delivery: it means the relay returned 250 and no more. response holds the relay queue id, the only handle that traces the message further. rejected can be non-empty on a RESOLVED send (nodemailer does not throw if one recipient was accepted). NULL for inbound/ingest rows and non-SMTP adapters.',
-  `processed_at` datetime NOT NULL COMMENT 'MIXED wall clock BY WRITER (found 2026-10-09): ingest rows (services/emailIngestService.js — gmail-firm, mailbox-imap, siteground...) write Eastern via CONVERT_TZ(NOW(), @@session.time_zone, EST5EDT); outbound-* rows (services/adapters/email/gmail|smtp|pabbly.js) write NOW() = pool UTC. Cross-source time arithmetic is off by 4-5 h — compare within one source, or normalize per source first'
+  `processed_at` datetime NOT NULL COMMENT 'MIXED wall clock BY WRITER (found 2026-10-09): ingest rows (services/emailIngestService.js — gmail-firm, mailbox-imap, siteground...) write Eastern via CONVERT_TZ(NOW(), @@session.time_zone, EST5EDT); outbound-* rows (services/adapters/email/gmail|smtp|pabbly.js) write NOW() = pool UTC. Cross-source time arithmetic is off by 4-5 h — compare within one source, or normalize per source first',
+  `sent_by` tinyint DEFAULT NULL COMMENT 'Who sent this outgoing message (Follow-ups F1b, 2026-12): users.user of the signed-in staff member who typed and sent it; 0 = an automation or an API-key caller (users.user 0 = Automations); NULL = written before F1b, or a send path that states nothing (the legacy /ringcentral shims) - never read as staff or as automation. lib/sentBy.js. Outbound rows only, written by the email adapters from emailService''s sent_by; ingest rows (gmail-firm, mailbox-imap, ...) are always NULL, even mail staff sent from Gmail itself.'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -2410,6 +2411,76 @@ CREATE TABLE `firm_blocks` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `followup_cursors`
+--
+
+DROP TABLE IF EXISTS `followup_cursors`;
+CREATE TABLE `followup_cursors` (
+  `source` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'mail_messages | phone_event_log | comms_transcripts',
+  `last_id` bigint unsigned NOT NULL DEFAULT '0' COMMENT 'the last processed row''s id (PRIMARY KEY of the source; for comms_transcripts the id half of (updated_at, id))',
+  `last_ts` datetime DEFAULT NULL COMMENT 'comms_transcripts only: updated_at (UTC) of the last processed row. NULL for the id-keyed sources',
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: the sweep''s position per source. Written with each applied event in one transaction (exactly once); moved back only by scripts/followupsF1Migrate.js --backfill-days';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `followup_events`
+--
+
+DROP TABLE IF EXISTS `followup_events`;
+CREATE TABLE `followup_events` (
+  `id` bigint unsigned NOT NULL,
+  `item_id` int unsigned NOT NULL COMMENT 'followup_items.id (FK by convention)',
+  `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC: when it was written (the pool runs UTC)',
+  `actor` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep) | cta (a digest button, F6) | user:<users.user> (the page, F4) — app-validated',
+  `action` varchar(24) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1, services/followupSweepService.js EVENT_ACTIONS); later slices add theirs — app-validated',
+  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: every state change of a followup_items row — the cross-check against yesterday. Comms metadata — lib/sqlGuard sensitive tier';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `followup_items`
+--
+
+DROP TABLE IF EXISTS `followup_items`;
+CREATE TABLE `followup_items` (
+  `id` int unsigned NOT NULL,
+  `party_key` varchar(300) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'who is waiting: contact:<contacts.contact_id> when an ACTIVE contact_phones / contact_emails row (end_date IS NULL) holds the identifier, else phone:<10 digits>, else email:<lowercased bare address>. The sweep re-keys an unknown identifier that became a contact (event rekeyed) or folds it into the contact''s open item (close_reason merged)',
+  `contact_id` int unsigned DEFAULT NULL COMMENT 'contacts.contact_id (FK by convention) when party_key is contact:<id>; NULL = an unknown number or address',
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id (FK by convention): the best linked matter. NULL until F2 links it',
+  `state` varchar(10) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'open' COMMENT 'open | snoozed | done | dismissed — app-validated (services/followupSweepService.js STATES)',
+  `open_uniq` varchar(300) COLLATE utf8mb4_general_ci GENERATED ALWAYS AS (if((`state` in (_utf8mb4'open',_utf8mb4'snoozed')),`party_key`,NULL)) VIRTUAL COMMENT 'GENERATED: party_key while open or snoozed, else NULL. UNIQUE uk_followup_open = at most ONE open item per party (the contact_phones.is_primary_uniq pattern): a racing second insert fails ER_DUP_ENTRY and the writer re-runs against the winner. Writers lock the open item with SELECT … WHERE open_uniq = ? FOR UPDATE',
+  `opened_at` datetime NOT NULL COMMENT 'UTC: the first inbound''s time (mail LEAST(date, ingested_at), texts processed_at, calls raw_extra.started_at) — never log.log_date, which is firm-local naive',
+  `last_inbound_at` datetime DEFAULT NULL COMMENT 'UTC: the latest inbound. An outbound later than this, sent outside YisraCase, closes the item replied',
+  `last_outbound_at` datetime DEFAULT NULL COMMENT 'UTC: the latest outbound seen to the party while the item was open',
+  `channels` set('email','sms','call','voicemail','web') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT 'every channel the party used since the item opened; voicemail is marked from a transcript, never opens an item',
+  `inbound_count` int unsigned NOT NULL DEFAULT '0' COMMENT 'inbound messages / calls since opened (a merge adds the loser''s)',
+  `category` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: client | lead | counsel | court_trustee | vendor | staff | spam | personal | unknown. NULL = not triaged',
+  `needs_reply` tinyint(1) DEFAULT NULL COMMENT 'F2 triage; NULL = not triaged',
+  `want` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: one line, what the person wants (comms content — the table is in the sqlGuard sensitive tier)',
+  `suggested_action` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: one line',
+  `priority` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage + rules',
+  `due_at` datetime DEFAULT NULL COMMENT 'UTC; F2 rules / F5 the promised response time',
+  `owner_user_id` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention); F2 routing',
+  `snooze_until` datetime DEFAULT NULL COMMENT 'UTC; set with state snoozed (F4). A new inbound re-opens a snoozed item and clears it',
+  `closed_at` datetime DEFAULT NULL COMMENT 'UTC: when it closed (for replied, the reply''s own time)',
+  `closed_by` tinyint DEFAULT NULL COMMENT 'users.user who closed it; NULL with closed_at set = the system',
+  `close_reason` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'replied | manual | dismissed | no_reply_needed | merged — app-validated (CLOSE_REASONS)',
+  `ack_sent_at` datetime DEFAULT NULL COMMENT 'UTC; F5 acknowledgement bookkeeping',
+  `ack_channel` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F5: email | sms',
+  `source_refs` json DEFAULT NULL COMMENT 'the newest 10 sources: [{t: table, id, at: ISO UTC}], newest first',
+  `ai_call_id` int DEFAULT NULL COMMENT 'ai_calls.id of the latest triage (F2)',
+  `triaged_at` datetime DEFAULT NULL COMMENT 'UTC (F2)',
+  `triage_hash` char(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2: hash of the triage inputs; re-triage only when it changes',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups (ref/FOLLOWUPS_DESIGN.md §4): one row per party waiting on the firm, kept by services/followupSweepService.js. Comms content — lib/sqlGuard sensitive tier';
 
 -- --------------------------------------------------------
 
@@ -3383,7 +3454,8 @@ CREATE TABLE `rc_messages_log` (
   `status` enum('success','error') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `rc_response` json DEFAULT NULL,
   `error_message` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
-  `timestamp` timestamp NULL DEFAULT CURRENT_TIMESTAMP
+  `timestamp` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `sent_by` tinyint DEFAULT NULL COMMENT 'Who sent this outgoing message (Follow-ups F1b, 2026-12): users.user of the signed-in staff member who typed and sent it; 0 = an automation or an API-key caller (users.user 0 = Automations); NULL = written before F1b, or a send path that states nothing (the legacy /ringcentral shims) - never read as staff or as automation. lib/sentBy.js. Written by phoneService.sendSms / sendMms.'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -5007,6 +5079,7 @@ ALTER TABLE `comms_transcripts`
   ADD KEY `idx_comms_transcripts_event` (`phone_event_id`),
   ADD KEY `idx_comms_transcripts_work` (`state`,`next_attempt_at`),
   ADD KEY `idx_comms_transcripts_month` (`transcribed_at`),
+  ADD KEY `idx_ct_updated` (`updated_at`,`id`),
   ADD FULLTEXT KEY `ft_comms_transcripts` (`full_text`,`summary_text`);
 
 --
@@ -5328,6 +5401,30 @@ ALTER TABLE `firm_blocks`
   ADD PRIMARY KEY (`block_id`),
   ADD UNIQUE KEY `uq_fb_source_for` (`source`,`generated_for`),
   ADD KEY `idx_fb_start` (`active`,`block_start`);
+
+--
+-- Indexes for table `followup_cursors`
+--
+ALTER TABLE `followup_cursors`
+  ADD PRIMARY KEY (`source`);
+
+--
+-- Indexes for table `followup_events`
+--
+ALTER TABLE `followup_events`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `idx_fe_item` (`item_id`,`at`),
+  ADD KEY `idx_fe_at` (`at`);
+
+--
+-- Indexes for table `followup_items`
+--
+ALTER TABLE `followup_items`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uk_followup_open` (`open_uniq`),
+  ADD KEY `idx_followup_state` (`state`,`last_inbound_at`),
+  ADD KEY `idx_followup_contact` (`contact_id`),
+  ADD KEY `idx_followup_case` (`case_id`);
 
 --
 -- Indexes for table `form_submissions`
@@ -6520,6 +6617,18 @@ ALTER TABLE `field_defs`
 --
 ALTER TABLE `firm_blocks`
   MODIFY `block_id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `followup_events`
+--
+ALTER TABLE `followup_events`
+  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `followup_items`
+--
+ALTER TABLE `followup_items`
+  MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `form_submissions`

@@ -87,6 +87,32 @@ email, phone, message, case number, stage) narrow the list instantly. Only
 A row reading *Re-entry link disabled* (or *cancelled*) was switched off on
 purpose in Admin → Action links; re-enable it there.
 
+## Automated acknowledgement
+
+A website submission that passes the spam screen gets one automated message
+right after its contact is created or matched: an email, and a text when the
+text is switched on. Both say they are automated, promise a response time
+and give the firm's phone number. No message goes to:
+
+- a submission the screen dropped, or one it marked suspicious;
+- a submission re-entered with **Not spam** (the person was not answered the
+  first time; staff call instead);
+- a site not in *Website acknowledgement: sites* (yisracase.com is not);
+- the text, when the form says the person prefers email, or the phone number
+  is not 10 digits.
+
+The wording, the switches, the sites and the senders are in YisraCase Config →
+Firm → Automated acknowledgements ([Firm and System
+settings](../05-Subsystems/15-firm-and-system-settings.md)). The greeting uses
+the first word of the name the person typed when it is a plain name (letters,
+apostrophes or hyphens, up to 30 characters); with no name, or anything else
+there — a web address, digits — it reads "Hello,". If a text uses a value
+that is empty (the promised response time, the firm's name or phone), that
+message is not sent. Each submission is acknowledged, so someone who sends
+the form twice gets two acknowledgements.
+The messages appear on the lead's Log tab like any other email or text sent
+to them. A send that fails is noted in the run's history and intake goes on.
+
 ## Setting it up
 
 - **Lead workflows** — YisraCase Config → Firm → Notifications & routing: the

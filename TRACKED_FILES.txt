@@ -489,6 +489,7 @@ ref/EMAIL_ATTACHMENTS_DESIGN.md
 ref/EMAIL_PROVIDER_PLAN.md
 ref/EXTERNAL_CODE_CSS_DECISION.md
 ref/EXTERNAL_FORMS_DESIGN.md
+ref/FOLLOWUPS_DESIGN.md
 ref/FORM_TEMPLATE_SCHEMA_V1.md
 ref/FRONT_DOOR_RUNBOOK.md
 ref/INFRA_GCP.md
@@ -748,6 +749,7 @@ ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
 ref/migrations/2026-12-09_brands_br7a_campaigns_brand_id.sql
 ref/migrations/2026-12-09_brands_br9a_marketing_footer.sql
 ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
+ref/migrations/2026-12-09_wf27_v13_web_ack.json
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1014,6 +1016,11 @@ scripts/encrypt-smtp-passwords.js
 scripts/ensure-sql-proxy.js
 scripts/esign_e2e_check.js
 scripts/esign_zoho_smoke.js
+scripts/followupsF0AckSettings.js
+scripts/followupsF0WebAckCompose.guest.js
+scripts/followupsF0Wf27V13.js
+scripts/followupsF0Wf27V13Draft.snippet.js
+scripts/followupsF0Wf27V13Publish.snippet.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
 scripts/front-door/stubCloudflareApi.js
@@ -1788,6 +1795,10 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/fixtures/wf27_v12_steps.json
+tests/followupsF0.mysql.test.js
+tests/followupsF0.test.js
+tests/followupsF0SurveyFixture.test.js
 tests/formBuilder.redirectWhen.test.js
 tests/formBuilderSimpleHandoff.test.js
 tests/formBuilder_phaseA.test.js

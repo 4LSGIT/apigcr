@@ -1,0 +1,272 @@
+# Follow-ups — design
+
+A live list of people who contacted the firm and are still waiting on an answer, across email, texts, calls and the website. One engine, four surfaces: a page, a daily digest email, an automated acknowledgement, and (for free) Casey / MCP reads.
+
+Status: design; F0 (the website acknowledgement) built, awaiting its settings seed and publish (§13). Written against repo `f86aa62` and the live DB on 2026-12-09. §3 and §12 hold what was verified, each from the source file or a live read. §13 records each slice as built. Arc state: scratch `fred/followups_arc_state`.
+
+## 1. Why
+
+On 2026-12-08 SS asked SB to go through the shared inbox and list who was looking for him. SB found 6 people from email. A manual pass over email + phone logs + call transcripts found about 35, including 6 prospective clients nobody had called back, two of whom Sona had told to expect a call. The data to do this automatically is already in YisraCase.
+
+## 2. Rulings (Fred, 2026-12-09)
+
+1. Build it inside YisraCase, not as an external Claude scheduled task.
+2. Constantly updated list; the daily email is a snapshot of it.
+3. A real page with settings, not a tool. Not tasks: closer to a list, with buttons to mark things off.
+4. SS wants an automated message to people who reach out by website, call, text or email, marked as automated. Mention the specifics (text-back to callers, promised response time) to SS before go-live.
+5. Auto-reply on email only to clients and leads; AI decides who is what.
+6. Must pass the YCv3 test: generic engine, firm specifics in config.
+7. The Leads page is absorbed later as a view of this list.
+8. Page name: "Follow-ups" (working name).
+9. IT / system-health alerts are a separate concern (the ops triage of 2026-09-14), not part of this list.
+10. Acknowledgement wording: the engine ships default wording (§7). It goes to SS for comment; if he does not answer, the default stands.
+11. Every email, call and text passes the same kind of spam screen as website leads (the wf 27 gate): §5 "Spam screen".
+12. The sweep's mail drops are label and sender settings; headers are not stored on `mail_messages` (§5).
+13. The acknowledgement is a fixed template, not text an AI writes per message (§7).
+14. The website acknowledgement texts as well as emails by default. Every detail of an acknowledgement is a setting: each channel on or off, the subject, the text, the promised response time, the sender.
+
+Unruled, defaults proposed: digest days and time are per-user settings (4LSG: Sun–Thu 6 PM ET, non-workdays skipped, so Sunday covers Friday–Sunday); SB gets her own list, not a copy of SS's; digest sends from the automations sender.
+
+## 3. What exists (verified 2026-12-09)
+
+| Fact | Where |
+|---|---|
+| Shared inbox stored with bodies, minutes fresh | `mail_messages` (mailbox 2 = stuart@4lsg.com, aliases it@/rena@/billing@ via `alias_of`); `body_text`, `thread_key`, `in_inbox`, `gmail_labels`. No headers are stored on the row |
+| Every firm line's calls and texts, including lines marked inactive | `phone_event_log` (`event_type`, `direction` incoming / outgoing, `other_party`, `line_number`, `body`, `raw_extra`); 20 `phone_lines` rows, RingCentral and Quo |
+| Call recordings and voicemails | `comms_media` (`kind` call_recording / voicemail, `source_table`, `party`, `captured_at`) |
+| Call transcripts and summaries, RC and Quo (Sona calls included) | `comms_transcripts` by `phone_event_id`; the summary queue is its own table, `comms_summaries`; the summary JSON carries `reached_voicemail` |
+| Identity | `contact_phones`, `contact_emails`, `contacts`, `case_relate` |
+| Consent / opt-out | `comm_consent_state` (the truth sends read, keyed by channel + destination + scope), `comm_consent_events`, `services/optoutService.js`, `services/phoneConsentService.js` |
+| Layer-3 rules on ingest | `email_ingest_rules` (24), `phone_ingest_rules` (3); actions `workflow`, `sequence`, `hook`, `internal_function`, `http` |
+| AI call with spend cap and logging; prompt registry with a per-firm context setting | `services/aiService.js`, `lib/aiPrompts/` (`commsSummary` reads `comms_summary_firm_context`) |
+| Website-lead spam gate | wf 27 (v12): the model proposes a category, a code step sets `spam_final`, dropped submissions are mailed with a "Not spam" button and listed by `lead_summary` |
+| Leads page: one row per person, live twin of the lead-summary email | `services/leadsService.js`, `routes/api.leads.js`, `public/leads.html`; sources = `lead_workflow_ids` runs + intake-pipeline entrants. It reads no communications |
+| Per-entity comms feed | `services/entityCommsService.js` — loads all rows and filters in JS (plans.md, communications-feeds). Do NOT build the sweep on it. |
+| Recurring jobs, digests | `scheduled_jobs` rows of `type 'recurring'` whose `data` names an internal function; `run_task_digest`, `lead_summary`, `comms_summarize_sweep` as patterns |
+| MCP server | `routes/mcp.js`, `services/mcp/tools.js` — S5a live for `ycro_` session keys only. Staff identity (S5b) waits on a user-bound credential (access-control Phase B). Capped scopes (`sql.ro.sensitive`, `casey.review`) are ≤ 24 h. |
+
+Traps found while doing the manual pass:
+
+- `log.log_date` is firm-local naive; `phone_event_log.processed_at` and `raw_extra.started_at` are UTC. Mixing them shifts calls 5 h against texts. The sweep reads texts and calls from `phone_event_log` only (`raw_extra.started_at` for calls, `processed_at` for texts) and never from `log`.
+- RingCentral inbound calls all carry `provider_status = 'Accepted'`: the row cannot tell a live answer from voicemail. Only the transcript can. Quo gives `no-answer` / `completed`.
+- Personal calls on firm lines get transcribed. They must never reach a digest or the page.
+- One-word texts ("Ok", "Ty") are inbound but need no answer.
+- SS also answers from his own mobile, WhatsApp and ssandweiss@gmail.com. YisraCase cannot see those; the list will show false "waiting" rows unless someone can mark them done.
+
+## 4. Model
+
+An **item** is one party waiting on the firm. One open item per party, whatever the channel count.
+
+`followup_items` (tenant-local)
+
+| Column | Notes |
+|---|---|
+| `id` | |
+| `party_key` | `contact:<id>`, else `phone:<10 digits>`, else `email:<addr>` |
+| `contact_id`, `case_id` | nullable; `case_id` = best linked matter |
+| `state` | `open`, `snoozed`, `done`, `dismissed` |
+| `open_uniq` | generated: `party_key` when state in (open, snoozed), else NULL; UNIQUE (the `contact_phones.is_primary_uniq` pattern) |
+| `opened_at`, `last_inbound_at`, `last_outbound_at` | UTC |
+| `channels` | set: email, sms, call, voicemail, web |
+| `inbound_count` | since opened |
+| `category` | client, lead, counsel, court_trustee, vendor, staff, spam, personal, unknown |
+| `needs_reply` | AI: false for "Ok / thanks" and for calls handled live |
+| `want`, `suggested_action` | AI, one line each |
+| `priority`, `due_at` | AI + rules (next event on the matter, promised response time) |
+| `owner_user_id` | from routing rules |
+| `snooze_until`, `closed_at`, `closed_by`, `close_reason` | `replied`, `manual`, `dismissed`, `no_reply_needed`, `merged` |
+| `ack_sent_at`, `ack_channel` | auto-reply bookkeeping |
+| `source_refs` | JSON: last N `{table, id}` |
+| `ai_call_id`, `triaged_at`, `triage_hash` | re-triage only when the inputs change |
+
+`followup_events`: `item_id`, `at`, `actor` (system / user id / cta), `action`, `detail` JSON. This is the "cross-check against yesterday": days open, who closed what, what the digest showed.
+
+`followup_cursors`: one row per source with the last processed id / timestamp.
+
+Both item tables hold comms content, so they join the `sqlGuard` sensitive tier.
+
+## 5. Engine
+
+**Sweep** (`followup_sweep`, recurring, every 10 min; also poked from ingest when cheap):
+
+1. Read new rows past each cursor, keyset in SQL, never the JS feed path:
+   - `mail_messages` by `id` (primary key), for the mailboxes a setting names. Inbound = no `\Sent` label and a sender that is not one of the firm's own addresses; `in_inbox` or user-labelled.
+   - `phone_event_log` by `id` (primary key), for the lines a setting names.
+   - `comms_transcripts` by `(updated_at, id)` — F1 adds that index; the live table has none on `updated_at` and the read is a full scan with a filesort without it.
+2. Resolve each row to a `party_key`. An unknown number or address that later becomes a contact is merged on the next sweep (`close_reason = merged` on the loser).
+3. Inbound → upsert the party's open item (`last_inbound_at`, `channels`, `inbound_count`, `source_refs`). A snoozed item that gets a new inbound re-opens.
+4. Outbound to any identifier of the party after `last_inbound_at` → close with `replied`. For mail, outbound = a `mail_messages` row carrying the `\Sent` label (Gmail: every send-as address and every client, since the mailbox mirrors `[Gmail]/All Mail`) or sitting in a Sent folder (`mailReadService`'s `SENT_WHERE` is the existing definition). An outgoing call counts when connected for a configurable minimum.
+5. Hard drops before any AI, all narrow and all logged:
+   - short codes, the firm's own lines and addresses (every `mailboxes.address`, aliases included, plus the firm domains of `emailIngestService.firmDomains`);
+   - phone events with `suppressed = 1`;
+   - mail whose `gmail_labels` include a label listed in a setting (4LSG: Court Notices, Cash App, the Marketing/ and Clio/ families — the filing SS's own Gmail filters already do), or whose sender matches a setting's pattern list (no-reply, mailer-daemon and the like).
+   There is no "machine mail" mark on an ingest rule and no stored header on `mail_messages`, so the sweep cannot drop on `Auto-Submitted` / `List-Id` or on "a rule claimed it". Those headers exist only in the ingest envelope: `followup_touch` reads them there (§7). Everything the drops miss is triage's to classify.
+
+**Triage** (AI, `lib/aiPrompts/followupTriage.js`): runs on items whose `triage_hash` changed. Input per item: party and roles, linked matter with stage and events in the next 14 days, open tasks, the last few inbound snippets and call summaries (with each summary's `reached_voicemail`), our last outbound. Firm context from a setting (`followup_firm_context`), like `comms_summary_firm_context`. Output is strict JSON: `category`, `needs_reply`, `handled_live`, `want`, `suggested_action`, `priority`, `owner_role`, `ack_eligible`. All message content is wrapped as untrusted data. The AI never sends anything; it only fills fields.
+
+A call with a transcript in `transcribed` (no summary yet, or its summary skipped) is triaged from the transcript text; a recording skipped as `short` or a call with no recording is triaged from the row alone (direction, status, duration) and is never assumed handled.
+
+`needs_reply = false` or `category in (spam, personal, vendor-pitch)` → item closes itself (`no_reply_needed` / `dismissed`) and stays in `followup_events`. `personal` items keep no `want` text.
+
+**Spam screen** — the wf 27 contract, applied to every channel:
+
+- the model proposes `category`; code decides the close (the rule above), never the model's free text;
+- a dropped item is not gone: the page has a "Dropped" view with a one-click restore, and a restore is remembered for that party (a restored party is never auto-dropped again);
+- the rule is replayed over the stored reference week (2026-12-01…09) before F3 sends anything: real people dropped must be zero;
+- the acknowledgement reads the same verdict: nothing is sent to a party triage called spam.
+
+**Routing**: `owner_role` → user via settings (the RG→SB pattern, `{{setting.KEY}}`-style keys), not user ids in code.
+
+## 6. Surfaces
+
+**Page** (`public/followups.html`, `routes/api.followups.js`): one row per item — who, channels, want, matter and next event, owner, days open. Filters: mine / all, category, state, dropped. Actions: Done, Snooze, Not needed, Reassign, Make task (creates a task linked to the item and closes it), Restore (dropped view). Live through the existing sync bus. Registration is what Leads has: an entry in `public/js/featureRegistry.js` (`FEATURE_REGISTRY` + `DEFAULT_LAYOUTS`), the tab block and title in `public/index.html`; the route file mounts itself.
+
+**Digest** (`followup_digest` internal function, recurring job): per recipient, the open items they own plus unowned ones their role covers, grouped as due soon / new since last digest / still open (N days). Per-user settings: on/off, time, days. There is no per-user settings table: these are new columns on `users`, written by `POST /api/auth/update-profile` and edited in My Settings (`public/settings.html`), as `task_remind_freq` is. Workday-aware through `calendarService`. Rendering shares the page's read model so the two cannot disagree (the Leads page / lead-summary rule).
+
+**Buttons in the digest** (CTA tool): Done / Snooze 2d / Not needed, hitting the same routes.
+
+**Casey / MCP**: nothing to build. The routes are in the catalog, so Casey reads and proposes actions; a session key reads the tables under `sql.ro.sensitive`.
+
+**Leads**: later, the Leads page shows this list filtered to `category = lead` beside its own rows. Leads is built from workflow runs, cases, the stage log and appointments and reads no communications, so this is two read models joined on the case / contact, not Leads re-based onto `followup_items`. Until then both exist.
+
+## 7. Automated acknowledgement
+
+Engine pieces are generic; the message itself is tenant config.
+
+- **Trigger**: on ingest, not on the sweep (it must go out within a minute or two). An email or phone ingest rule starts a workflow directly (action type `workflow`; the workflow's init data is the message envelope — for mail it includes `headers` and `mailbox.message_row_id`); the website path is steps in the lead workflow (wf 27 at 4LSG, which today sends the lead nothing).
+- **One new generic function** (`followup_touch`): upserts the item for this inbound and returns the facts a workflow needs — `is_first_in_window`, `category`, `ack_eligible`, `consent_ok`, `office_open`, `next_open_at`. The workflow's own condition and send steps do the rest with the existing send functions and templates. No single-purpose "send ack" function. Email needs a category before it may answer (ruling 5), so the touch triages the item in the same call when it has none.
+- **Hard guards in code** (the AI can only narrow, never widen):
+  - at most one acknowledgement per party per open item; none if staff replied within a configurable window;
+  - email: never to a message whose envelope carries `Auto-Submitted`, `List-Id` or a no-reply sender; ours carries `Auto-Submitted: auto-replied`. The send path cannot set that header today (`emailService` allows three list headers, on bulk sends only): F5 adds one generic option to `send_email` for it;
+  - never to contacts holding a court, trustee, judge or opposing-counsel role, or to their domains;
+  - texts honour opt-out and consent state: `consent_ok` is `optoutService.findOptedOut` for the destination, and `send_sms` refuses an opted-out number on its own (`assertNotOptedOut`); a text-back to someone who only called is its own switch (default off until SS rules);
+  - nothing to `spam` or `personal`.
+- **Content**: a fixed template per channel with variables, marked automated; no legal advice; says when the office reopens when it is closed (Shabbos / Yom Tov aware); states the promised response time. That time becomes the item's `due_at`, so the promise is tracked on the page and in the digest. Not AI-written per message: the text carries a promise and a disclaimer the firm signs off on once, and a model that writes from the inbound message can be steered by it.
+- **Calls**: Sona already answers the office line. This covers voicemails on direct lines.
+
+Default wording (ruling 10). Each text, its subject, the response time it promises, its sender and each channel's on / off switch are registered settings the workflow steps read (`{{setting.KEY}}`), so a change is made in Config and not in the workflow. At the website acknowledgement the run has no case or appointment, so `{{firm.name}}` and `{{firm.phone}}` are the firm's own: every listed site is acknowledged in the firm's name. A site's own name needs a brand on the run, which is not built.
+
+The website acknowledgement goes only to submissions from the sites a setting lists (`web_ack_sites`, csv of `lead_site_short` values; seeded `LSG,MDBL`, so yisracase.com sends none), and only to a submission the final spam verdict cleared (`spam_final = no`). Its texts may hold four placeholders and no others: `{{first_name}}` (the first word of the name the lead typed, when it is 1–30 letters, apostrophes or hyphens; otherwise, or with no name, the greeting reads "Hello,"), `{{firm.name}}`, `{{firm.phone}}` and `{{response_time}}` (the `web_ack_response_time` setting). Each channel has its own sender setting; blank means the firm default (`email_automations`, `sms_default_from`). The text is not sent when the form's preferred contact is email; the email always is. As built: §13.
+
+Website, email (F0):
+
+> Subject: We received your message
+>
+> Hello {{first_name}},
+>
+> Thank you for contacting {{firm.name}}. This is an automated message to confirm that your inquiry reached us.
+>
+> Someone from our office will contact you within {{response_time}}. If it is urgent, please call us at {{firm.phone}}.
+>
+> Please do not reply with confidential details. This message is not legal advice and does not make us your attorneys.
+>
+> {{firm.name}}
+
+Website, text (F0):
+
+> {{firm.name}}: we received your inquiry and will contact you within {{response_time}}. Urgent? Call {{firm.phone}}. This is an automated message. Reply STOP to opt out.
+
+Email reply, voicemail and text acknowledgements (F5) use the same sentences with the first line changed ("We received your email / voicemail / text").
+
+Before go-live SS is asked about: the wording, the text-back-to-callers switch, the promised response time (default: one business day), and which lines send.
+
+## 8. Access
+
+- New capabilities `followups.view` and `followups.manage`, declared in `lib/capabilities.js` (`CAPABILITIES`, `ROLE_CAPS`; `tests/capabilities.test.js` pins the set). Leads has none today.
+- An item's `want` and snippets are comms content. v1 shows them to anyone who may open the page, which matches the Log tab: the 2026-10-22 ruling (`ref/plans.md`) leaves logged-only rows ungated and defers the real decision to a roles / access arc. Per-channel hiding (`channel_grants`, `comms.read_all`) joins when that arc rules.
+
+## 9. YCv3 conformance
+
+| In code (generic) | In config (per tenant) |
+|---|---|
+| Sources via phone and mailbox adapters | Which mailboxes and lines count; drop labels and sender patterns |
+| Items, auto-close, snooze, merge, events | Close thresholds (min connected call seconds, reply window) |
+| Triage prompt skeleton and JSON contract | Firm context text; category → owner-role map |
+| "Next event on the linked matter" from unified events | Look-ahead days |
+| Digest renderer | Per-user time / days; sender |
+| `followup_touch` and the guards | Acknowledgement workflows, templates, promised response time, text-back switch |
+
+Tenant-local tables, no module-scope caches, jobs ride `scheduled_jobs`. No user ids, line numbers, label names, "341" or "SS" in code.
+
+## 10. Slices
+
+| Slice | Contents | Result |
+|---|---|---|
+| F0 | Website acknowledgement: send steps + templates in the lead workflow | Ships alone, on the default wording |
+| F1 | Migration (three tables, the `comms_transcripts (updated_at, id)` index, the sensitive tier), `followup_sweep`, party resolution, reply detection, cursors, drop settings, 14-day dark backfill; real-MySQL twin | Table fills; nothing visible |
+| F2 | `followupTriage` prompt, firm-context setting, routing settings, the spam-screen contract; eval against 2026-12-01…09 (the hand-built list is the reference) | Items are classified |
+| F3 | Digest function + per-user columns + My Settings + recurring job | SS gets the 6 PM email; the manual pass ends |
+| F4 | Page, actions, dropped view, feature registry, sync bus, capabilities | Staff can work the list |
+| F5 | `followup_touch`, guards, the `send_email` auto-reply header option, acknowledgement workflows for text / voicemail / email; SS gate; ships dark behind a setting | Automated replies live |
+| F6 | CTA buttons in the digest; Leads beside the list; Casey note | |
+
+F0 and F1 run in parallel. Go / no-go after F2: if triage quality on the reference week is poor, fix the prompt before anyone receives an email.
+
+## 11. Risks
+
+| Risk | Mitigation |
+|---|---|
+| False "waiting" rows (SS replied from his own phone) | Done button in page and email; show days open so stale rows are obvious; consider a weekly "still open?" sweep |
+| A missed item (worse than a false one) | Hard drops are narrow and logged; AI dismissals stay in `followup_events` and in the Dropped view; F2 eval measures recall against the reference week |
+| Personal content in a digest | `personal` category closes the item and stores no text; eval includes the two personal calls from the reference week |
+| Acknowledgement sent to a court, trustee or opposing counsel | Role and domain guards in code, not AI |
+| Mail loop | `Auto-Submitted` in and out; one per item |
+| Prompt injection from inbound mail | AI output is fields only; no send or write depends on free text; the acknowledgement is a fixed template |
+| Cost | Triage only on changed items; `ai_calls` + spend cap |
+| Sweep load | Keyset by primary key on `mail_messages` and `phone_event_log` (EXPLAIN: range on PRIMARY); the transcripts read needs the F1 index |
+| A voicemail the archive never fetched | The item still opens from the call row; triage has no transcript and never assumes it was handled |
+
+## 12. Verified from code and the live DB (2026-12-09)
+
+1. **Mail direction.** `mail_messages` has no direction column. Mailbox 2 mirrors `[Gmail]/All Mail` only; sent mail is there with the `\Sent` label whatever client sent it (212 such rows 12/1–12/9, from stuart@, it@ and automations@). `mailReadService` (`SENT_WHERE`, `placeOf`) is the existing "is this sent" rule; an alias box uses the From address instead, because Gmail labels every send-as address `\Sent`. Non-Gmail mailboxes show sent mail only where their Sent folder is configured (mailboxes 7–9 are). Reply detection works.
+2. **Transcripts.** States: pending, transcribing, transcribed, summarized, skipped (`restricted`, `no_transcribe`, `short`, `over_cap`), failed, purged. `transcribed` without a summary means the summary queue (`comms_summaries`) skipped it, failed, hit the AI cap or is off — the text is still there. Since 11/25: 112 summarized, 98 transcribed, 13 skipped short. A row exists only for an archived recording or voicemail.
+3. **Machine mail.** No such mark exists. A rule match is recorded only in `email_ingest_executions.metadata.matched_rules`, linked to a mirror row by message id; no rule type, category or flag says "machine". `mail_messages` stores no headers. The sweep's mail drops are therefore label- and sender-based (§5); header checks happen at the touch (§7).
+4. **Consent.** Keyed by destination, not contact or line. `optoutService.findOptedOut(db, channel, dest, opts)` answers "is this number opted out"; `assertNotOptedOut` is the automation gate and the workflow `send_sms` / `send_email` functions call it. `phoneService.sendSms` itself checks nothing. Operational email is never blocked; only marketing mail reads a scope.
+5. **Rule → workflow.** Both email and phone ingest rules can start a workflow with the message as init data (`lib/actionDispatchers.js`). Email test replays skip workflow actions; phone has no such gate.
+6. **Leads.** Read model in `leadsService.buildLeadRows` / `getLeads`: runs of the lead workflows plus intake-pipeline entrants, keyed `case:<id>` or `run:<id>`. No communications are read (§6).
+7. **Page and user settings.** §6.
+8. **Capabilities and the comms grant.** §8.
+9. **Sona transfers.** Nothing in the data marks a call as Sona-answered or transferred. A Quo call that was answered and then went to voicemail is `completed` and can hold both a recording and a voicemail. Only the transcript tells; the summary's `reached_voicemail` is the usable signal.
+
+Also found:
+
+- RingCentral voicemails are not in the data as voicemails: `comms_media` holds 6 `rc_message` voicemails, the newest from 2024. An RC voicemail is visible only as an `Accepted` call whose recording, if any, holds the message.
+- 41 Quo voicemails captured 12/2–12/8 sit in `comms_media` as `pending` (not archived, so not transcribed); before 12/2 they were archived within the day.
+- `phone_event_log.id` is `int unsigned`; `comms_transcripts.phone_event_id` and `comms_media.source_id` are `bigint unsigned`.
+
+## 13. As built
+
+### F0 — the website acknowledgement (2026-12-09)
+
+wf 27 v13 sends a website lead one automated email, and a text when its switch is on, after the final verdict clears the submission and after step 7 has the contact. Definition payload: `ref/migrations/2026-12-09_wf27_v13_web_ack.json`, built by `scripts/followupsF0Wf27V13.js` (the one source; it also writes both console snippets and fails `tests/followupsF0.test.js` when they drift).
+
+**Steps.** Base v12 (50 steps). Seven steps are appended and two targets move; nothing is renumbered.
+
+| Step | What | Next |
+|---|---|---|
+| 7 contact ok? | unchanged but its targets | created → 51, updated → 51 (both were 8); else 27 |
+| 51 ack: clean lead? | `evaluate_condition` | `spam_override` set → 8 (a "Not spam" re-entry gets none); `spam_final == 'no'` → 52; else → 8 |
+| 52 ack: compose | `custom_code`, safe mode (`scripts/followupsF0WebAckCompose.guest.js`) | sets `ack_*` |
+| 53 ack: email? | `ack_email == '1'` | 54, else 55 |
+| 54 ack: send email | `send_email` from `ack_from` to `ack_to`, plain text | 55 |
+| 55 ack: text? | `ack_sms == '1'` | 56, else 57 |
+| 56 ack: send text | `send_sms` from `ack_sms_from` to `ack_sms_to` | 57 |
+| 57 → lead case | `set_next` | 8 |
+
+52, 54 and 56 are error policy ignore, no retries: a failed compose sets no variables, so 53 and 55 skip both sends; a failed send falls through; intake always reaches 8. A retry could send twice once a provider has taken the message. An opted-out number is a skip, not a failure.
+
+**Why a compose step.** The engine resolves placeholders in one pass (`lib/settingRefs.js` header), so a `{{firm.name}}` inside the text of a `{{setting.KEY}}` would reach the lead literally. Step 52 reads the settings and fills the four placeholders itself, once: a value is never scanned again, so a lead who types a placeholder into the name field gets it back verbatim. The step's own code holds no double braces, because the engine resolves the code too. A general expansion in the engine is deferred to F5 (`ref/plans.md`, Follow-ups).
+
+**Compose rules.** Each channel needs: its switch (anything but `'0'` is on), the site in `web_ack_sites` (case-insensitive), an address, a sender (the setting, else the firm default), and a text with only the four placeholders, each with a value. A text holding any other placeholder, or a stray brace pair, turns its channel off; the registry refuses such a text on save (`ackTemplateCheck`). A placeholder the text uses whose value is empty (`{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`) also turns that channel off, so "within ." is never sent. `{{first_name}}` is the one exception: the lead chooses both the name and the address it goes to, so the first word is used only when it is 1–30 letters (any script, with their marks), apostrophes or hyphens; anything else (a URL, an address, digits) and a blank name drop the placeholder and the space before it ("Hello,"). The text also needs a lead phone of 10 digits, or 11 starting with 1, and a preferred contact that is not exactly `email`. `{{firm.phone}}` is written `(248) 555-0100` when it has 10 digits. `ack_note` records why a channel is off, for the run history.
+
+**One per run.** The acknowledgement is per run, not per person: a second submission from the same person is acknowledged again. The per-party guard (one per open item) arrives with F5's `followup_touch`.
+
+**Settings.** Nine keys, Config → Firm → Automated acknowledgements (`lib/settingsRegistry.js` section `acks`): `web_ack_email_on`, `web_ack_sms_on`, `web_ack_sites`, `web_ack_response_time`, `web_ack_email_subject`, `web_ack_email_body`, `web_ack_sms_body`, `web_ack_email_from`, `web_ack_sms_from`. A missing row fails step 52 (`settingRefs`), so nothing is sent until `scripts/followupsF0AckSettings.js --apply` has seeded them (inserts missing rows only, with the wording above; a row already there is kept).
+
+**Logging.** `send_email` and `send_sms` do not write the contact's log. The lead's Log tab shows the acknowledgement through ingest: the automations mailbox and the office line are ingested, and the row is matched to the contact by the lead's address and phone, as any outbound message is.
+
+**Order.** Deploy the backend (the registry; v12 reads none of these keys, and a row seeded before the registry knows it would show under Automation variables), seed the settings (`--apply`; the script checks registration against its own checkout, not the live backend), run `scripts/followupsF0Wf27V13Draft.snippet.js` in the YisraCase console (asserts every v12 step, writes the draft, re-reads it), then `scripts/followupsF0Wf27V13Publish.snippet.js` (asserts the draft and that the live backend holds every setting, registered — the live check — then publishes; a rerun once v13 is live ends on GO, nothing to do).
+
+**Replay** (`tests/followupsF0.mysql.test.js`, stored submissions walked through v13 on a real engine, sends stubbed). The 11 v12 runs: 5 reached 51 and all 5 were acknowledged (5 emails, 4 texts; the fifth asked for email); the 6 spam drops, walked from 51 anyway, got none. 30 earlier runs (v5–v8, verdict mapped): 26 reached 51, 23 acknowledged (23 emails, 14 texts); 2 suspicious and 1 yisracase.com submission got none. No spam drop and no re-entry was acknowledged.
+
+Tests: `tests/followupsF0.test.js`, `tests/followupsF0.mysql.test.js`.

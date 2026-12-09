@@ -26,7 +26,7 @@ Every setting has exactly one place where it is changed:
 
 | Where | What |
 |---|---|
-| Config → **Firm** | Firm identity, senders, notifications & routing, client self-service & booking, document storage, E-Sign, marketing email & consent, and the firm's automation variables |
+| Config → **Firm** | Firm identity, senders, notifications & routing, client self-service & booking, document storage, E-Sign, marketing email & consent, automated acknowledgements, and the firm's automation variables |
 | Portal Manager → **Settings** | The client portal's switch, branding, senders and assignees — see [the client portal](../06-Client-Facing/02-client-portal.md) |
 | Config → **Lists** | The lead sources offered on a case, and the legacy event-type list |
 | Config → **Types & Subtypes** | Case types (with usage checks and pipeline repointing) |
@@ -55,6 +55,7 @@ first.
 | **Document storage** | Where the firm's documents live (*Documents live in* — Dropbox today; the credential it connects with is under System → Integrations); the folder templates (a case folder per stage; optionally a folder per contact) and the "unsorted" folders for uploads, forms, generated and signed documents and unfiled court documents; what Comms' File attachments may file (below) |
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
 | **Marketing email & consent** | Who gets consent follow-up tasks (unsubscribe-page notes, clients who opted out of texts, possible text opt-outs), the marketing footer's advertisement label and debt-relief-agency statement, the marketing reply-to address, and the campaign cap and paced rate — see [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md) and [Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md) |
+| **Automated acknowledgements** | The automated email and text a website lead gets after the form: each one's on/off switch, which sites send one, the promised response time, the subject and texts, and each one's sender — see [Leads](../01-YisraCase-overview/18-leads.md#automated-acknowledgement) |
 | **Automation variables** | Settings the firm made for its own workflows (below) |
 
 **Marketing email & consent** holds six settings: *Consent follow-up
@@ -68,6 +69,19 @@ marketing send), *Operational campaign recipient cap* and *Paced send rate*
 ([Campaign Manager](../01-YisraCase-overview/11-campaign-manager.md)). The
 marketing footer also reads the firm's name, mailing address, phone and
 signing attorney from **Firm identity**.
+
+**Automated acknowledgements** holds nine settings: *Website
+acknowledgement: email* and *Website acknowledgement: text* (on/off),
+*Website acknowledgement: sites* (the short site names the lead workflow
+gives the website forms, comma-separated — `LSG,MDBL`; a site not listed, or
+a blank list, sends nothing), *Promised response time* (the words that fill
+`{{response_time}}`, e.g. "one business day"), *Acknowledgement email:
+subject* and *: text*, *Acknowledgement text message*, and the two senders
+(blank = the automations sender and the default texting line from
+**Senders**). The subject
+and texts may use four placeholders and no others — `{{first_name}}`,
+`{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`; saving a text with any
+other is refused.
 
 **Email attachments** (Document storage) — what a person may file with Comms'
 **File attachments** ([Mailboxes → Reading mail](../08-Admin-Tools/08-mailboxes.md#reading-mail--comms)):

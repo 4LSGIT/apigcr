@@ -837,6 +837,23 @@ async function walk(page, W, record) {
         const hm = await measure(page, fr);
         if (!histOk) hm.boxes = [{ sel: '[data-key="firm_name"] History (did not open)', missing: true }];
         await record('panel:caseConfigDiv:firm-setting-history', hm, await shot('panel_caseconfig_firm_setting_history'));
+        // Follow-ups F0: the Automated acknowledgements section, three stops so the
+        // screenshots show all of it — its head and switches, the response-time row
+        // (a long description) with the subject, and the email-body template (the
+        // longest description and the seeded wording) with the text template. Fewer
+        // than its 9 rows, or a stop that is not there, is a FAILURE (a missing box).
+        for (const [stop, sel] of [['', '#fm-sec-acks'], ['-response-time', '#fm-sec-acks [data-key="web_ack_response_time"]'], ['-email-body', '#fm-sec-acks [data-key="web_ack_email_body"]']]) {
+          const ackRows = ff ? await ff.evaluate((q) => {
+            const el = document.querySelector(q);
+            if (!el) return -1;
+            el.scrollIntoView();
+            return document.querySelectorAll('#fm-sec-acks .ycsr-row').length;
+          }, sel) : -1;
+          await sleep(400);
+          const am = await measure(page, fr);
+          if (ackRows !== 9) am.boxes = [{ sel: `${sel} (${ackRows < 0 ? 'not there' : ackRows + ' rows, expected 9'})`, missing: true }];
+          await record('panel:caseConfigDiv:firm-acks' + stop, am, await shot('panel_caseconfig_firm_acks' + stop.replace('-', '_')));
+        }
 
         const subs = await fr.evaluate(() => SUB_PAGES.map((p) => p.id).filter((x) => x !== 'firm'));
         const openSub = async (sub) => {

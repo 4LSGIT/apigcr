@@ -211,6 +211,16 @@ describe('classification snapshot', () => {
     "sms_staff_from": "firm firm senders ui phone",
     "trustee_validation_live": "system system switches ui bool",
     "unified_singleton_enabled": "retired console console ui bool",
+    // Follow-ups F0: the website acknowledgement (read by the lead workflow only)
+    "web_ack_email_on": "firm firm acks ui bool",
+    "web_ack_sms_on": "firm firm acks ui bool",
+    "web_ack_sites": "firm firm acks ui csv",
+    "web_ack_response_time": "firm firm acks ui string",
+    "web_ack_email_subject": "firm firm acks ui string",
+    "web_ack_email_body": "firm firm acks ui template",
+    "web_ack_sms_body": "firm firm acks ui template",
+    "web_ack_email_from": "firm firm acks ui email",
+    "web_ack_sms_from": "firm firm acks ui phone",
   };
 
   test('every registered key, exactly as reviewed', () => {

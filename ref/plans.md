@@ -3231,3 +3231,19 @@ with the other two tabs".
   before the checkpoint comparison; whether the firm's API account enforces
   the preserved-thinking binding is unknown (accounts from 2026-08-31 do) —
   the code is written for the enforced case either way.
+
+## Follow-ups (2026-12-09) — deferred
+
+- **Placeholders inside a setting's text (approach B, deferred to F5).** A
+  `{{setting.KEY}}` whose stored text holds `{{firm.name}}` delivers that
+  token literally: every substitution is single-pass by design
+  (`lib/settingRefs.js` header, "EVERY substitution is SINGLE-PASS … a
+  substituted value is never scanned again"), which is what keeps a form
+  field or an inbound subject from expanding. F0 works around it with a
+  safe-mode compose step in wf 27 that fills four named placeholders itself
+  (`ref/FOLLOWUPS_DESIGN.md` §13). F5 needs the same for the email, text and
+  voicemail acknowledgements; the choice there is a second compose step per
+  workflow, or a resolver option that expands the tokens of a REGISTERED
+  template setting only (the registry knows which are templates and their
+  allowed tokens — `ackTemplateCheck` in `lib/settingsRegistry.js`), never the
+  data a run carries. No generic internal function renders a template today.
