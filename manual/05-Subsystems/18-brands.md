@@ -36,8 +36,8 @@ exactly as before brands existed.**
 | The **booking confirmation** text / email (a view's *confirmation template*) | The view's | Sent from the brand's text line / email address. `{{firm.*}}` in the template is the brand's. |
 | The **confirmation staff send** when they create, reschedule or cancel an appointment | The appointment's | The same: the brand's line and address, the brand's `{{firm.*}}`. |
 | The **text after the client cancels or reschedules** on the manage page | The appointment's | The brand's own message (else the firm's), from the brand's line. |
-| The **booking page** itself | The view's | The logo and where it links, when the view has none of its own: the brand's logo and website. A view's own logo wins. |
-| The **manage page** opened from a link (`/m/<token>`) | The appointment's | The phone number in "call us", the logo and where it links, and the fallback button. A booking view's own logo still wins over the brand's. |
+| The **booking page** itself | The view's | The logo and where it links, when the view has none of its own: the brand's logo and website. A view's own logo wins. The browser-tab icon, when the brand has one. |
+| The **manage page** opened from a link (`/m/<token>`) | The appointment's | The phone number in "call us", the logo and where it links, the fallback button, and the browser-tab icon. A booking view's own logo still wins over the brand's. |
 | **Sequence steps** — reminders, follow-ups | The appointment the sequence was started for | Nothing by itself: a step sends from whatever its *From* says. Use the placeholders below to make one template serve every brand. |
 
 Each detail falls back **on its own**: a brand with a phone line but no email
@@ -235,8 +235,9 @@ follows it. A document already sent keeps what it said.
   `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}` and
   `{{firm.ad_label}}` are the law firm's, whatever the brand's marketing footer
   says. Do not use them in such a message for a brand that is not the law firm.
-- **The browser-tab icon** of the booking and manage pages (the field is stored
-  for it).
+- **The browser-tab icon of a dead link.** A booking link whose view is gone
+  and a manage link with a bad token show the firm's icon, like the rest of
+  that page.
 
 ## Placeholders: `{{firm.*}}` and `{{brand.*}}`
 
@@ -340,7 +341,7 @@ opens a blank one.
 | **Text after a client cancels / reschedules** | The message sent after a client uses the manage page, from the brand's text line. `{{placeholders}}` work, as in the firm's own messages. Up to 2000 characters. | The firm's message |
 | **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
 | **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The brand's main public host, when the Addresses screen lists one for it; otherwise the firm's own site address |
-| **Browser-tab icon URL** | The small icon a browser shows on the tab. Stored; the pages do not use it yet. | The pages' built-in icon |
+| **Browser-tab icon URL** | The small icon a browser shows on the tab of the brand's booking pages and of the manage page of its appointments. One image file serves every size, so use a square PNG of 180 pixels or more (a phone's home-screen icon ignores an `.ico` or SVG), at an `https://` address — the pages are served over https and a browser will not load an `http://` icon on them. | The pages' built-in icon (the firm's) |
 | **Marketing email footer** — responsible attorney, debt-relief statement, Advertisement label | What a marketing email sent as this brand says in each of the three closing lines: the firm's, none, or the brand's own text (up to 150, 500 and 60 characters). See "A brand's marketing emails". | These are not blanks: each line is the firm's until you choose otherwise |
 
 Under each field the tab shows what a blank inherits — *Blank = the firm's:

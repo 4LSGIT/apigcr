@@ -116,7 +116,7 @@ describe('GET /api/m/:token', () => {
     canceled_on: null, cutoff_min: 0, horizon_days: 30, others: [],
     fallback: { kind: 'book', url: 'https://firm.example/book', button_text: 'Book with the firm' },
     logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example',
-    accent_color: null, firm_phone: '(248) 555-0100',
+    accent_color: null, firm_phone: '(248) 555-0100', favicon_url: null,
   });
 
   test('REGRESSION no brand: the firm\'s response, key for key, and no brand statement', async () => {
@@ -133,14 +133,19 @@ describe('GET /api/m/:token', () => {
     expect(await getSummary()).toEqual(FIRM_RESPONSE());
   });
 
-  test('the appointment\'s brand: phone, logo, logo link and fallback — the same keys, nothing else moved', async () => {
+  test('the appointment\'s brand: phone, logo, logo link, fallback and tab icon — the same keys, nothing else moved', async () => {
     world({ appt: { brand_id: 3 } });
     expect(await getSummary()).toEqual({
       ...FIRM_RESPONSE(),
       fallback: { kind: 'book', url: 'https://vmc.example/book', button_text: 'Book a mediation' },
       logo_url: 'https://vmc.example/logo.png', logo_link_url: 'https://vmc.example/',
-      firm_phone: '(248) 783-2000',
+      firm_phone: '(248) 783-2000', favicon_url: 'https://vmc.example/favicon.ico',
     });
+  });
+
+  test('a brand without a tab icon: null, the page keeps its own', async () => {
+    world({ appt: { brand_id: 3 }, brands: { 3: brandWithout('favicon_url') } });
+    expect((await getSummary()).favicon_url).toBeNull();
   });
 
   test('the VIEW\'s logo and link still win — over the brand and over the firm', async () => {
@@ -199,7 +204,7 @@ describe('GET /api/m/:token', () => {
   test('GET /api/manage-config (no token) stays the firm and reads no brand', async () => {
     world({ appt: { brand_id: 3 } });
     const r = await (await fetch(`${base}/api/manage-config`, { headers: headers() })).json();
-    expect(r).toMatchObject({ logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example', firm_phone: '(248) 555-0100' });
+    expect(r).toMatchObject({ logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example', firm_phone: '(248) 555-0100', favicon_url: null });
     expect(JSON.stringify(r)).not.toMatch(/vmc/);
     expect(db.count(BRAND_ROW)).toBe(0);
   });

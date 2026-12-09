@@ -4,8 +4,8 @@
  * footer; a branded view with no logo of its own showed none).
  *
  *   GET /api/book/:slug/config   logo_url / logo_link_url: the view's own, else
- *                                its brand's logo / website. An unbranded view,
- *                                and a view that has both, read no brand. A
+ *                                its brand's logo / website. An unbranded view
+ *                                reads no brand. A
  *                                brand that cannot be read costs the logo, never
  *                                the page.
  *   public/book.html             on success the thank-you carries the view's
@@ -105,10 +105,10 @@ describe('GET /api/book/:slug/config — the logo: the view\'s own, else its bra
     expect(brandReads(r.sql)).toBe(1);
   });
 
-  test('a branded view with both of its own: the view wins, and the brand is not read', async () => {
+  test('a branded view with both of its own: the view wins (its brand is still read, for the tab icon — BR10)', async () => {
     const r = await config({ ...VIEW, brand_id: 3, logo_url: 'https://view.example/v.png', logo_link_url: 'https://view.example' });
     expect([r.body.logo_url, r.body.logo_link_url]).toEqual(['https://view.example/v.png', 'https://view.example']);
-    expect(brandReads(r.sql)).toBe(0);
+    expect(brandReads(r.sql)).toBe(1);
   });
 
   test('each falls back on its own: the view\'s logo with the brand\'s link, and the reverse', async () => {
@@ -138,7 +138,7 @@ describe('GET /api/book/:slug/config — the logo: the view\'s own, else its bra
     } finally { warn.mockRestore(); }
   });
 
-  test('nothing of the brand but those two values reaches the public answer', async () => {
+  test('nothing of the brand but those values (and its tab icon, BR10) reaches the public answer', async () => {
     const r = await config({ ...VIEW, brand_id: 3 }, { brand: { ...BRAND, sms_from: '2487832000', email_from: 'send@vmc.example' } });
     const text = JSON.stringify(r.body);
     for (const leak of ['2487832000', 'send@vmc.example', '"slug"', 'brand_id', 'Mediation Center']) {

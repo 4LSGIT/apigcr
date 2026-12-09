@@ -32,7 +32,7 @@ What each used before brands was verified against `49423ab` and the live DB on 2
 | Manage page, valid token | `GET /api/m/:token` | Logo and link: the view's, then the appointment's brand's, then the firm's. Phone and fallback: the brand's, else the firm's |
 | Booking page | `GET /api/book/:slug/config`, `public/book.html` | Logo and link: the view's, then the view's brand's (logo, website); no firm fallback, as before brands. The booked screen keeps the logo above the thank-you |
 | Manage page, bad token | `GET /api/manage-config` | Still the firm: firm logo, firm phone, `manage_fallback_url` |
-| Booking/manage page favicon | `public/book.html`, `public/manage.html` | Still the hardcoded firm favicon |
+| Booking/manage page favicon | `favicon_url` in `GET /api/book/:slug/config` (the view's brand) and `GET /api/m/:token` (the appointment's brand); `applyBrandIcon` in `public/book.html`, `public/manage.html` | The brand's `favicon_url` replaces the pages' three built-in firm icon links when it is an http(s) URL; null leaves them. A view has no icon of its own. `GET /api/manage-config` carries the key too, always null until it is branded by Host — both pages already apply it on a dead slug / token |
 | Links in confirmations | per-view `confirm_template`; `firmConfig.publicUrl()` | `{{firm.public_url}}` is the brand's `public_url`, else `firmConfig.publicUrlFor(brand.id)` — the brand's primary public host, else `publicUrl()` (`mergeTemplateIdentity`). A template that types the firm's host still shows it |
 
 Staff-facing sends stay on the firm identity and are not brand surfaces: `apptService.staffSmsFrom` and the office/provider notices, `taskService`, `lib/alerting.js`, alert-IT, CTA staff sends, the decisions function, the event digest.
@@ -117,7 +117,7 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
    - Confirmation links use `{{firm.public_url}}/m/…`.
    - Console scripts assert their base and end state.
 4. **BR6 — the person a message is from.** BR6a the two `staff_user` columns; BR6b `lib/staffRef.js`, the resolver's `staff` pseudo-table, the checked writers, the firm setting; BR6c the two screens; BR6d the run's case and appointment, and the three families in workflow steps.
-5. **BR4 — later.** Hosts tie-in, the portal (e-sign and form PDFs take the case's brand since BR8), the code that reads `cases.brand_id` (BR5), a favicon swap in book/manage.html (the interim proxy does it today).
+5. **BR4 — later.** Hosts tie-in, the portal (e-sign and form PDFs take the case's brand since BR8), the code that reads `cases.brand_id` (BR5). The favicon swap in book/manage.html is BR10 (the pages do it themselves; the interim proxy's swap is no longer needed).
 
 ## Coordination with the hosts-routes arc
 

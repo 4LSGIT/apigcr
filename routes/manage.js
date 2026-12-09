@@ -216,13 +216,16 @@ async function loadManageSettings(db) {
     // fe-firm_phone is stored digits-canonical (e.g. 2484179800); format
     // here so manage/book pages render "(248) 417-9800" in "call us" copy.
     firm_phone:          formatDisplayPhone(s['fe-firm_phone']),   // optional — null when unset
+    // The tab icon (BR10). The firm has no setting for it: the pages carry the
+    // firm's icons themselves, and null leaves them. Only a brand sets it.
+    favicon_url:         null,
   };
 }
 
 /**
  * Manage settings for ONE appointment: the firm's (above), with the
  * appointment's brand laid over the brandable ones — the two texts, the
- * fallback link, logo, site and phone. A brand's blank inherits the firm's.
+ * fallback link, logo, site, phone and tab icon. A brand's blank inherits the firm's.
  * The allow flags, the cutoff and the horizon are firm-wide and never branded.
  * No brand (or a brand_id naming no row) → loadManageSettings' result as is.
  * A retired brand still applies: the appointment carries it.
@@ -242,6 +245,7 @@ async function loadManageSettingsFor(db, appt) {
     firm_logo_url:       brand.logo_url || cfg.firm_logo_url,
     firm_site_url:       brand.site_url || cfg.firm_site_url,
     firm_phone:          formatDisplayPhone(brand.phone) || cfg.firm_phone,
+    favicon_url:         brand.favicon_url || cfg.favicon_url,
   };
 }
 
@@ -530,6 +534,7 @@ router.get('/api/manage-config', async (req, res) => {
       logo_url:      cfg.firm_logo_url,   // firm logo (no view to brand from on a bad token)
       logo_link_url: cfg.firm_site_url,
       firm_phone:    cfg.firm_phone,
+      favicon_url:   cfg.favicon_url,     // null → the page's built-in icons
     });
   } catch (err) {
     console.error('GET /api/manage-config error:', err);
@@ -620,6 +625,7 @@ router.get('/api/m/:token', async (req, res) => {
       logo_link_url: appt.view_logo_link_url || cfg.firm_site_url,
       accent_color:  appt.view_accent_color  || null,   // null → page default
       firm_phone:    cfg.firm_phone,               // null → page omits the number
+      favicon_url:   cfg.favicon_url,              // the appointment's brand's; null → built-in icons
     });
   } catch (err) {
     console.error('GET /api/m/:token error:', err);

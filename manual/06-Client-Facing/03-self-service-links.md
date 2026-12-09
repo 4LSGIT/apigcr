@@ -226,8 +226,8 @@ GET https://4lsg.com/api/m/<token>
 ```
 
 Returns the status plus the resolved flags: `can_cancel`, `can_reschedule`,
-`can_rebook`, and the `fallback` object, `firm_phone`, `logo_url` and
-`logo_link_url` — already the brand's for a branded appointment. If the flags say `false`, the
+`can_rebook`, and the `fallback` object, `firm_phone`, `logo_url`,
+`logo_link_url` and `favicon_url` — already the brand's for a branded appointment. If the flags say `false`, the
 buttons cannot appear and the actions cannot succeed, whatever the page
 looks like in a stale browser tab (a cached page might *show* a button, but
 the server rejects the action).

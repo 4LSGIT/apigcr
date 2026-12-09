@@ -617,6 +617,22 @@
     E('unavailable-call').textContent = phone ? ('Need help? Call us at ' + phone + '.') : '';
   }
 
+  // The tab icon (Brands BR10): a brand's favicon_url replaces the built-in
+  // firm icons; anything but an http(s) URL leaves them. One file serves all
+  // three links, so the sizes and type hints of the firm's PNGs are dropped.
+  // Each link is REPLACED by a new element, not edited: Safari does not
+  // re-read an icon link whose href changes in place.
+  function applyBrandIcon(url) {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+    var links = document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]');
+    for (var i = 0; i < links.length; i++) {
+      var fresh = document.createElement('link');
+      fresh.setAttribute('rel', links[i].getAttribute('rel'));
+      fresh.setAttribute('href', url);
+      links[i].parentNode.replaceChild(fresh, links[i]);
+    }
+  }
+
   function showUnavailable() {
     hide('state-loading');
     show('state-unavailable');
@@ -628,6 +644,7 @@
       .then(function (r) {
         var c = (r.ok && r.body) ? r.body : {};
         if (c.logo_url) { E('unavailable-logo').src = c.logo_url; show('unavailable-logo'); }
+        applyBrandIcon(c.favicon_url);
         applyBookingFallback(c);
       })
       .catch(function () {});
@@ -639,6 +656,7 @@
     if (cfg.accent_color && /^#?[a-zA-Z0-9(),.% #-]{1,20}$/.test(cfg.accent_color)) {
       document.documentElement.style.setProperty('--accent', cfg.accent_color);
     }
+    applyBrandIcon(cfg.favicon_url);
     // Logo: linked when logo_link_url is configured, plain otherwise.
     // (logo_link_url is additive in the config response — absent on an older
     // backend, the plain path just renders.)

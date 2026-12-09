@@ -313,9 +313,10 @@ body. Governing migrations in `ref/migrations/`.*
   the manage settings (`sms_default_from`, `email_default_from` and `manage_*` are NOT in
   firmConfig's REGISTRY — `cfg()` throws on them). So `routes/manage.js` overlays the
   brand row on `loadManageSettings` (`loadManageSettingsFor`): texts, fallback link,
-  logo, site, phone; the view's logo still wins; allow flags / cutoff / horizon stay
-  firm-wide; `/api/manage-config` (no token) stays the firm (Host-branding is the
-  hosts arc's). `getCached` hands out copies and a generation counter stops a read in
+  logo, site, phone, tab icon (`favicon_url`, null = the pages' built-in firm icons —
+  also in the booking config, from the view's brand; BR10); the view's logo still wins;
+  allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) stays
+  the firm, `favicon_url` null (Host-branding is the hosts arc's). `getCached` hands out copies and a generation counter stops a read in
   flight across a write from re-caching the old row. Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`

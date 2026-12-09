@@ -347,6 +347,7 @@
       .then(function (r) {
         if (!r.ok) return showInvalid();
         data = r.body;
+        applyBrandIcon(data.favicon_url);
         render();
       })
       .catch(showInvalid);
@@ -385,6 +386,22 @@
     }
   }
 
+  // The tab icon (Brands BR10): a brand's favicon_url replaces the built-in
+  // firm icons; anything but an http(s) URL leaves them. One file serves all
+  // three links, so the sizes and type hints of the firm's PNGs are dropped.
+  // Each link is REPLACED by a new element, not edited: Safari does not
+  // re-read an icon link whose href changes in place.
+  function applyBrandIcon(url) {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+    var links = document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]');
+    for (var i = 0; i < links.length; i++) {
+      var fresh = document.createElement('link');
+      fresh.setAttribute('rel', links[i].getAttribute('rel'));
+      fresh.setAttribute('href', url);
+      links[i].parentNode.replaceChild(fresh, links[i]);
+    }
+  }
+
   // Show a firm/view logo at the top of a state block (invalid / terminal).
   function setStateLogo(imgId, url) {
     if (url) { E(imgId).src = url; show(imgId); }
@@ -400,6 +417,7 @@
       .then(function (r) {
         var c = (r.ok && r.body) ? r.body : {};
         setStateLogo('invalid-logo', c.logo_url);
+        applyBrandIcon(c.favicon_url);
         applyFallbackCta('invalid-cta', 'invalid-cta-wrap', 'invalid-call', c.fallback, c.firm_phone, true);
       })
       .catch(function () {});
