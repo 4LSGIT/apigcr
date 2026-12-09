@@ -35,6 +35,7 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   const scripts = new Map();           // name → { secrets: Map, versions: [], subdomain, uploads: [], lastDeployedFrom }
   const fail = { secretPut: 0, secretPutSkip: 0 };   // after secretPutSkip more PUT …/secrets, the next secretPut of them answer an error
   const routes = [];                   // zone routes: { id, pattern, script }
+  const domains = [];                  // Custom Domains: { id, hostname, service, zone_id, zone_name }
   const zoneId = 'c'.repeat(32);
   const uuid = () => crypto.randomUUID();
 
@@ -68,6 +69,11 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       return ok(hit ? [{ id: zoneId, name: zoneName, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
     }
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
+    // [docs 2026-12-09: GET /accounts/:id/workers/domains?hostname= | zone_id= → result[].hostname / .service / .zone_id]
+    if (method === 'GET' && api === `/accounts/${accountId}/workers/domains`) {
+      const hn = u.searchParams.get('hostname'); const zid = u.searchParams.get('zone_id');
+      return ok(domains.filter((d) => (hn == null || d.hostname === hn) && (zid == null || d.zone_id === zid)).map((d) => ({ ...d })));
+    }
 
     const m = /^\/accounts\/([^/]+)\/workers\/(services|scripts|workers)\/([^/]+)(\/.*)?$/.exec(api);
     if (!m) return null;
@@ -167,7 +173,7 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   });
 
   return {
-    requests, unmodelled, scripts, fail, routes, zoneId, zoneName,
+    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };

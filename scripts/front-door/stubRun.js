@@ -135,7 +135,7 @@ function runStage(args, env) {
     check('the upload went to the configured account', !!put && put.url.includes(`/accounts/${ACCOUNT}/`));
     const sub = r.reqs.filter((q) => q.method === 'POST' && q.url.endsWith('/subdomain'));
     check('workers.dev and preview URLs were switched OFF, never on', sub.length >= 1 && sub.every((q) => { const b = JSON.parse(q.body.toString()); return b.enabled === false && b.previews_enabled === false; }), sub.map((q) => q.body.toString()).join(' '));
-    check('no route was written', !r.reqs.some((q) => /\/routes/.test(q.url) && q.method !== 'GET') && !r.reqs.some((q) => /\/workers\/domains/.test(q.url)));
+    check('no route was written', !r.reqs.some((q) => /\/routes/.test(q.url) && q.method !== 'GET') && !r.reqs.some((q) => /\/domains/.test(q.url) && (q.method !== 'GET' || /\/domains\/records/.test(q.url))));
     check('GO names the secret stage and the 503', /answers 503 and calls nothing/.test(r.last) && /secret --apply/.test(r.last));
 
     // the bundle wrangler uploaded
@@ -249,9 +249,13 @@ function runStage(args, env) {
 
     // ── 7. a second deploy keeps secrets and writes no route ──────────────────
     stub.routes.push({ id: 'd'.repeat(32), pattern: `${HOST}/*`, script: 'yc-front-door' });
+    // a Custom Domain made in the dashboard (how the first real host was attached, 2026-12-08)
+    stub.domains.push({ id: 'c'.repeat(32), hostname: `domain-${HOST}`, service: 'yc-front-door', zone_id: stub.zoneId, zone_name: stub.zoneName });
     r = await stage('deploy --apply again (the Worker exists, a route was added by hand)', ['deploy', '--apply', '--allow-unlanded'], true);
     check('uploaded as a new version, through the versions API', worker().uploads.length === 2 && worker().uploads[1].via === 'POST versions');
     check('no route request of any kind; the hand-made route is still there', !r.reqs.some((q) => /\/routes/.test(q.url) && q.method !== 'GET') && stub.routes.length === 1);
+    check('no Custom Domain request of any kind; the hand-made one is still there', !r.reqs.some((q) => /\/domains/.test(q.url) && (q.method !== 'GET' || /\/domains\/records/.test(q.url))) && stub.domains.length === 1,
+      r.reqs.filter((q) => /\/domains/.test(q.url)).map((q) => q.method + ' ' + q.url.replace(/^.*\/workers/, '')).join(', '));
     check('the secrets are still on the Worker', worker().secrets.get('FRONT_DOOR_SECRET') === s3.v && worker().secrets.has('ORIGIN_URL'));
     const sub2 = r.reqs.filter((q) => q.method === 'POST' && q.url.endsWith('/subdomain'));
     check('workers.dev stays off', sub2.every((q) => JSON.parse(q.body.toString()).enabled === false) && worker().subdomain.enabled === false);

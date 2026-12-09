@@ -72,7 +72,7 @@ Read-only. Prints one table: wrangler's version and login, the live commit and
 whether the diagnostic route is deployed, the mode (the Cloud Run env var and
 the row), whether the secret rows are set (yes / no), the `hosts` rows, the
 Worker and the NAMES of its secrets, its workers.dev switch, the zone's Worker
-routes, what the host answers now, and what mode `off` has logged about
+routes and the host's Custom Domains, what the host answers now, and what mode `off` has logged about
 client-sent host headers in the last 7 days.
 
 - GO names the next step. Run it again after every step below; it is also
@@ -246,14 +246,28 @@ ever passes without it.
 Cloudflare dashboard → **Workers & Pages** → `yc-front-door` → **Settings** →
 **Domains & Routes** → **Add** → **Route** → zone: the platform domain,
 route: `<host>/*` → **Add route**. (Cloudflare's wording, read 2026-12-08.)
-The host needs a proxied DNS record; the first host has one.
+The host needs a proxied DNS record.
+
+The same page also offers **Add** → **Custom Domain**: the Worker becomes the
+origin of the whole hostname, and Cloudflare makes the DNS record and the
+certificate itself. `check` and `prove` treat it as a route of the host. The
+first host, `4lsg.yisracase.com`, is attached that way (2026-12-08); with no
+DNS record of the host before it, step 6's dialog warns that the rule "may not
+apply to your traffic" — deploy the rule anyway. A firm's own domain (Cloudflare
+for SaaS, a later slice) cannot be a Custom Domain: those take a route.
 
 From this moment requests for the host go through the Worker to the app.
 
 - Verify: `node scripts/frontDoor.js check --host <host>` lists
-  `<host>/* → yc-front-door` and the host no longer answers 522.
-- Undo: the same page → the route → delete (wording by intent). The host
-  answers 522 again, as before.
+  `<host>/* → yc-front-door` under the routes, or `<host> → yc-front-door`
+  under the Custom Domains, and the host no longer answers 522.
+- Undo: the same page → the route or the Custom Domain → delete (wording by
+  intent). After a route the host answers 522 again, as before; after a Custom
+  Domain its name no longer resolves (Cloudflare removes the DNS record it
+  made).
+- A later `deploy` touches neither: with no route in `wrangler.toml` the
+  pinned wrangler makes no route call and no Custom Domain call (wrangler's
+  source, and the rehearsal's second deploy).
 
 ### 8. Prove it — `prove`
 
@@ -279,7 +293,15 @@ socket the origin sees on each path.
 
 - GO, then **sign in at `https://<host>` by hand** — a login (its
   `Set-Cookie`) is the one thing the script cannot do.
-- NO-GO: **delete the route first (step 7's undo), then find out why.** The
+- NO-GO whose lines read `ENOTFOUND`, `EPIPE`, `ETIMEDOUT` or "no answer
+  within" on the uploads and on everything after them: **look at this
+  machine's link before the route.** `prove` sends 20 MB four times; on a weak
+  Wi-Fi link the uploads stall and name lookups fail for every host, the app's
+  own included (2026-12-08: two such runs, 73% packet loss to the router, a GO
+  on the third). `ping` the router, then run it again. The verdict says so
+  itself when every failure was a name not resolved or no network; when only
+  some were, the rest stand and the next line applies.
+- Any other NO-GO: **delete the route first (step 7's undo), then find out why.** The
   host is live through the Worker in a state that failed a proof; without the
   route it is back to what it was before step 7. The line names each failed
   proof. `from_front_door`: the two secrets differ — step 3 again.
@@ -352,13 +374,13 @@ the Worker sends.
 
 ### Taking a host back out
 
-Delete the route (step 7's undo). That alone returns the host to what it was.
-The rule, the row, the Worker and the secrets can stay: none does anything
-without a route.
+Delete the route or the Custom Domain (step 7's undo). That alone takes the
+host off the Worker. The rule, the row, the Worker and the secrets can stay:
+none does anything without one of the two.
 
 ### Everything back to before
 
-1. Delete every route of the Worker.
+1. Delete every route and every Custom Domain of the Worker.
 2. `gcloud run services update svpcac --region us-east1 --project lsg-api-425223 --remove-env-vars FRONT_DOOR_MODE`
 3. Optional: the Cache Rule, the `hosts` row (`status = 'off'`), the two
    secret rows, the Worker.

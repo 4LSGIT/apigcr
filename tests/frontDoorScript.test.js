@@ -680,6 +680,8 @@ describe('prove', () => {
       const reply = (status, obj, headers = {}) => ({ status, headers, body: Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)) });
       if (u.host === 'www.cloudflare.com') return reply(200, u.pathname === '/ips-v4' ? Array.from({ length: 12 }, (_, i) => `173.245.${48 + i}.0/24`).join('\n') : '2400:cb00::/32\n2606:4700::/32');
       if (over.unreachable && through) throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+      if (over.uploadTimeout && opts.method === 'POST' && through) throw Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT' });
+      if (over.dnsDown && opts.method === 'POST') throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${u.host}`), { code: 'ENOTFOUND' });
       if (opts.family === 6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
       if (p === '/p') return reply(over.followed && through ? 200 : 302, '', over.followed && through ? {} : { location: 'https://public.example.test/p' });
       if (p === '/scripts.js') return reply(200, over.poison && through ? 'other bytes' : 'console.log(1)', through && over.cache ? { 'cf-cache-status': over.cache } : {});
@@ -733,6 +735,24 @@ describe('prove', () => {
     expect(r.text).toMatch(/a refused 200000-byte POST \(no key\) through the Worker: the client received 401/);
     expect(r.text).toMatch(/a refused 200000-byte POST \(no key\) direct: the client received 401/);
     expect(r.text).toMatch(/NOT testable with one routed host/);
+  });
+
+  test('proofs that failed on this machine\'s network say so in the verdict (2026-12-08); a timeout or a wrong answer does not', async () => {
+    let r = await prove({ dnsDown: true });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ upload with content-length: getaddrinfo ENOTFOUND/);
+    expect(r.verdicts[0]).toMatch(/proof\(s\) failed through .*Every one was THIS MACHINE'S NETWORK failing.*run prove again before touching the route/);
+    // with a failure that IS the host's answer beside them, the verdict does not say "before touching the route"
+    r = await prove({ dnsDown: true, j: (j) => { j.from_front_door = false; } });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(/\d of the failures were this machine's network.*the others are answers from the host and stand\.$/);
+    expect(r.verdicts[0]).not.toMatch(/before touching the route/);
+    for (const over of [{ cache: 'HIT' }, { uploadTimeout: true }]) {   // a timeout may be the host's: no hint
+      r = await prove(over);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/proof\(s\) failed through \S+: [a-z ,()-]+\.$/);
+      expect(r.verdicts[0]).not.toMatch(/this machine/i);
+    }
   });
 
   test('the proof body is 20 MB unless a test says otherwise', () => {
@@ -1055,7 +1075,7 @@ describe('check: what comes next', () => {
   // ── the stage itself, every outside thing replaced ──────────────────────────
   const APP = 'https://app.example.test';
   const describeJson = (envList = []) => JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: envList }] } } } });
-  function checkWorld({ log = { stdout: '[]' }, routes = [], secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() } } = {}) {
+  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() } } = {}) {
     const f = fakeRunner(baseRules([
       [/^git .* merge-base --is-ancestor e38b21e /, {}],
       [/ secret list --format json$/, { stdout: JSON.stringify(secrets.map((name) => ({ name, type: 'secret_text' }))) }],
@@ -1071,6 +1091,7 @@ describe('check: what comes next', () => {
       if (url === `https://${H}/api/version`) return reply(200, { commit: 'c'.repeat(40) }, { 'cf-ray': 'x' });
       if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/scripts\/yc-front-door\/subdomain$/.test(url)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
       if (/api\.cloudflare\.com\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(url)) return reply(200, { success: true, result: routes });
+      if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/domains\?/.test(url)) return domainsReply || reply(200, { success: true, result: domains });
       return noRequest(url);
     };
     return { f, request, requests, connect: async () => fakeConn({ appUrl: APP, secretSet: true, hosts: [{ hostname: H }], ...conn }) };
@@ -1193,6 +1214,51 @@ describe('check: what comes next', () => {
     expect(r.verdicts[0]).toMatch(/is routed to the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
   });
 
+  // ── Custom Domains: the other way a host reaches the Worker (the first real host, 2026-12-08) ──
+  test('a Custom Domain of the host → our Worker, no route: the host is routed, and the question named the host', async () => {
+    const w = checkWorld({ conn: { mode: 'accept' }, domains: [{ hostname: H, service: 'yc-front-door' }] });
+    const r = await check(w);
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(new RegExp(`Custom Domains for ${H.replace(/\./g, '\\.')}\\s+${H.replace(/\./g, '\\.')} → yc-front-door`));
+    expect(r.verdicts[0]).toMatch(/is routed to the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
+    const q = w.requests.filter((x) => /\/workers\/domains\?/.test(x.url));
+    expect(q).toHaveLength(1);
+    expect(q[0].url.endsWith(`/workers/domains?hostname=${H}`)).toBe(true);
+  });
+
+  test('a Custom Domain of ANOTHER host does not route this one, whatever the API\'s filter returned', async () => {
+    const r = await check(checkWorld({ conn: { mode: 'accept' }, domains: [{ hostname: `x${H}`, service: 'yc-front-door' }, { hostname: `sub.${H}`, service: 'yc-front-door' }] }));
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/Custom Domains for \S+\s+none/);
+    expect(r.verdicts[0]).toMatch(/neither a route nor a Custom Domain for it.*runbook steps 6 and 7/);
+  });
+
+  test('the host\'s Custom Domain names ANOTHER Worker: a ✗ and a NO-GO, even with our route in place', async () => {
+    for (const routes of [[], [OURS]]) {
+      const r = await check(checkWorld({ conn: { mode: 'accept' }, routes, domains: [{ hostname: H, service: 'another-worker' }] }));
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ Custom Domain \S+\s+\S+ → another-worker — not yc-front-door/);
+      expect(r.verdicts[0]).toMatch(/marked ✗/);
+    }
+  });
+
+  test('our Custom Domain with a route of the host to another Worker: still a ✗ (a route runs before a Custom Domain)', async () => {
+    const r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern: `${H}/api/*`, script: 'another-worker' }], domains: [{ hostname: H, service: 'yc-front-door' }] }));
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ route covering .*→ another-worker/);
+  });
+
+  test('Custom Domains unread: a ! line, never "routed"; a route alone still routes', async () => {
+    const bad = { status: 403, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000 }] })) };
+    let r = await check(checkWorld({ conn: { mode: 'accept' }, domainsReply: bad }));
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! Cloudflare \(read\)\s+custom domains of \S+ unread \(HTTP 403\)/);
+    expect(r.verdicts[0]).toMatch(/neither a route nor a Custom Domain/);
+    r = await check(checkWorld({ conn: { mode: 'accept' }, domainsReply: bad, routes: [OURS] }));
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toMatch(/is routed to the Worker/);
+  });
+
   test('--app-url that is not the app_url row: NO-GO, and no request was made anywhere', async () => {
     const w = checkWorld();
     const r = await check(w, ['check', '--host', H, '--app-url', 'https://app.elsewhere.test']);
@@ -1273,6 +1339,7 @@ describe('the wrong-account guard: the platform zone is a zone of the configured
       if (url === `https://${H}/api/version`) return reply(522, {});
       if (/\/subdomain$/.test(url)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
       if (/\/workers\/routes$/.test(url)) return reply(200, { success: true, result: [] });
+      if (/\/workers\/domains\?/.test(url)) return reply(200, { success: true, result: [] });
       return noRequest(url);
     };
     return { f, request, connect: async () => fakeConn() };

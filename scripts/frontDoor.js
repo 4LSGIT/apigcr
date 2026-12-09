@@ -491,10 +491,15 @@ async function workerState(ctx) {
   return { deployed: true, secrets: names };
 }
 
-/** Routes of the zone that name `host`, and the Worker's workers.dev switch — by API GET. */
+/**
+ * Routes of the zone, the Custom Domains of `host` (or of the zone when no
+ * host is asked about), and the Worker's workers.dev switch — by API GET.
+ * A Custom Domain makes the Worker the origin of the whole hostname; it is the
+ * other way a host reaches the Worker, and no zone route lists it.
+ */
 async function cloudflareTriggers(ctx, host) {
   const cfg = await ctx.loadConfig();
-  const res = { zone: null, routes: null, subdomain: null, notes: [] };
+  const res = { zone: null, routes: null, domains: null, subdomain: null, notes: [] };
   const sub = await ctx.cfGet(`/accounts/${cfg.account}/workers/scripts/${WORKER}/subdomain`);
   if (sub.error || !sub.body) res.notes.push(`workers.dev state unread (${sub.error || 'HTTP ' + sub.status})`);
   else if (sub.body.success) res.subdomain = { enabled: !!sub.body.result.enabled, previews: !!sub.body.result.previews_enabled };
@@ -504,6 +509,10 @@ async function cloudflareTriggers(ctx, host) {
   if (z.error || !z.body || !z.body.success || !Array.isArray(z.body.result)) { res.notes.push(`zone ${zoneName} unread (${z.error || 'HTTP ' + z.status})`); return res; }
   if (!z.body.result.length) { res.notes.push(`zone ${zoneName} is not in the configured account`); return res; }
   res.zone = { name: zoneName, id: z.body.result[0].id, plan: (z.body.result[0].plan || {}).name || null };
+  // [docs 2026-12-09: GET /accounts/:id/workers/domains, filters hostname / zone_id; result[].hostname / .service]
+  const dm = await ctx.cfGet(`/accounts/${cfg.account}/workers/domains?${host ? `hostname=${encodeURIComponent(host)}` : `zone_id=${res.zone.id}`}`);
+  if (dm.error || !dm.body || !dm.body.success || !Array.isArray(dm.body.result)) res.notes.push(`custom domains of ${zoneName} unread (${dm.error || 'HTTP ' + dm.status})`);
+  else res.domains = dm.body.result.map((x) => ({ hostname: String(x.hostname || '').toLowerCase(), service: x.service || null }));
   const r = await ctx.cfGet(`/zones/${res.zone.id}/workers/routes`);
   if (r.error || !r.body || !r.body.success || !Array.isArray(r.body.result)) { res.notes.push(`routes of ${zoneName} unread (${r.error || 'HTTP ' + r.status})`); return res; }
   res.routes = r.body.result.map((x) => ({ pattern: x.pattern, script: x.script || null }));
@@ -530,7 +539,7 @@ function nextStep(st) {
     return go('the Worker and the secret are in place; the app still runs mode off.', `Fred: runbook step 4 (FRONT_DOOR_MODE=accept on the service), then ${CMD} check`);
   }
   if (!(st.hosts || []).some((h) => h.role === 'app' && h.status === 'active' && h.hostname === hostArg)) return go(`mode ${st.mode}; no app host row for the host yet.`, `${CMD} host --apply --host ${hostArg}`);
-  if (!st.routed) return go(`mode ${st.mode}, ${hostArg} is an app host; the Worker has no route for it.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${hostArg}/*), then ${CMD} check --host ${hostArg}`);
+  if (!st.routed) return go(`mode ${st.mode}, ${hostArg} is an app host; the Worker has neither a route nor a Custom Domain for it.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${hostArg}/*), then ${CMD} check --host ${hostArg}`);
   return go(`mode ${st.mode}, ${hostArg} is routed to the Worker.`, `${CMD} prove --host ${hostArg}`);
 }
 
@@ -639,6 +648,15 @@ async function stageCheck(ctx) {
     const show = (list) => list.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ');
     if (wins.length) row(`route covering ${host}`, `${show(wins)} — not ${WORKER}${ours ? `, and not known to lose to ${host}/*` : `, and there is no ${host}/* → ${WORKER} route to outrank it`}; look at it in the dashboard`, '✗');
     if (loses.length) row(`less specific route covering ${host}`, `${show(loses)} — not ${WORKER}; ${host}/* → ${WORKER} is the more specific pattern and wins for this host`, '!');
+  }
+  if (trig.domains) {
+    // the filter is Cloudflare's; equality is ours
+    const dmine = host ? trig.domains.filter((d) => d.hostname === host) : [];
+    const show = (list) => list.map((d) => `${d.hostname} → ${d.service || '(no Worker)'}`).join('; ');
+    row(host ? `Custom Domains for ${host}` : 'Custom Domains of the zone', (host ? dmine : trig.domains).length ? show(host ? dmine : trig.domains) : 'none');
+    if (dmine.some((d) => d.service === WORKER)) st.routed = true;
+    const other = dmine.filter((d) => d.service !== WORKER);
+    if (other.length) row(`Custom Domain ${host}`, `${show(other)} — not ${WORKER}: the host's origin is another Worker; look at it in the dashboard`, '✗');
   }
   for (const n of trig.notes) row('Cloudflare (read)', n, '!');
 
@@ -1014,7 +1032,9 @@ async function stageProve(ctx) {
   const { app, via } = await proveTarget(ctx, host);
   const UP = ctx.uploadBytes;
   const fails = [];
-  const fail = (name, why) => { fails.push(name); out(`  ✗ ${name}: ${why}`); };
+  // a name that does not resolve, or no network to send on: this machine's, not an answer from the host
+  let localNet = 0;
+  const fail = (name, why) => { fails.push(name); if (/\b(ENOTFOUND|EAI_AGAIN|ENETDOWN|ENETUNREACH)\b/.test(String(why))) localNet += 1; out(`  ✗ ${name}: ${why}`); };
   const pass = (text) => out(`  ✓ ${text}`);
 
   // 1. the headline facts
@@ -1142,7 +1162,10 @@ async function stageProve(ctx) {
   } catch (_) { /* reported by prove --direct */ }
   out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
 
-  if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.`);
+  const local = !localNet ? ''
+    : localNet === fails.length ? ' Every one was THIS MACHINE\'S NETWORK failing (a name not resolved, or no network), not an answer from the host: check the link and run prove again before touching the route.'
+      : ` ${localNet} of the failures were this machine's network (a name not resolved, or no network); the others are answers from the host and stand.`;
+  if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.${local}`);
   return go(`every proof passed through ${host}.`, 'Fred: sign in at the host by hand (runbook step 8)');
 }
 

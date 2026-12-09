@@ -154,12 +154,14 @@ body. Governing migrations in `ref/migrations/`.*
   over 64 MB → 413, 30 s idle → 408). It is what the front door's live proofs read, and how the
   socket address Cloud Run presents is measured before `enforce` (whose loopback exemption
   rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
-  **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; built, NOT
-  run):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
+  **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
+  `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
   `secret` | `rotate` | `host` | `prove`, each read-only without `--apply`, no prompt, a time
   limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
-  through one masker; the Cloud Run env var, the Worker route and the zone Cache Rule are by
-  hand, from the runbook. Invariants: (1) the secret lives in the row and on the Worker only and
+  through one masker; the Cloud Run env var, the Worker route (or Custom Domain) and the zone
+  Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
+  Custom Domain of the Worker (the first host's way); `check` reads both and no route list
+  shows the second. Invariants: (1) the secret lives in the row and on the Worker only and
   reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
   then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
   only on a request at least 60 s after its own last settings read and answers that request

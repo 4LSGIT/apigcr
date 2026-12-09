@@ -443,11 +443,11 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest
   on node's `Request` / `fetch` against the real middleware — NOT on
   Cloudflare.
-- **Built, not run (hosts-routes S4b2):** `scripts/frontDoor.js` — the
+- **The rollout script (hosts-routes S4b2):** `scripts/frontDoor.js` — the
   stages `check`, `deploy`, `secret`, `rotate`, `host`, `prove` — and
   `ref/FRONT_DOOR_RUNBOOK.md`, the order they run in with the three steps that
-  are done by hand (the Cloud Run env var, the Worker route, the zone Cache
-  Rule). The stages were rehearsed with the real pinned wrangler against a
+  are done by hand (the Cloud Run env var, the Worker route or Custom
+  Domain, the zone Cache Rule). The stages were rehearsed with the real pinned wrangler against a
   local stand-in for Cloudflare's API (`node scripts/front-door/stubRun.js`):
   that shows what wrangler sends and that the script handles what it reports,
   not what Cloudflare would refuse. From it and from wrangler 4.168.0's own
@@ -459,62 +459,57 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   Not rehearsed: a Worker last changed in the dashboard (the stand-in always
   answers `last_deployed_from: 'wrangler'`), the OAuth login's refresh and
   expiry (the rehearsal hands wrangler a token), the git check of `--apply`.
-- **Still to do, in order:** (1) **Run the runbook for `4lsg.yisracase.com`**:
-  the Worker, its two secrets (`ORIGIN_URL`, `FRONT_DOOR_SECRET`) and the app's
-  `front_door_secret` row, `accept` by env, the `hosts` row, the Cache Rule,
-  the route, then `prove`. The interim
-  `vmc-booking-proxy` Worker sends none of the headers (its visitors share one
-  limiter bucket until it is replaced). Mode `off`'s log so far holds one
-  pair, `Host=4lsg.com x-original-host=www.4lsg.com`, 2 lines (2026-12-08
-  11:44 and 12:04 UTC): our own test suite, not a caller —
-  `tests/frontDoorWorker.test.js`'s contract app redirected to a real URL on
-  `4lsg.com`, and a handler mutated to follow redirects went there. That
-  redirect now points at the test's own server, and the file resolves no
-  names. Before the route of a host
-  with real traffic, find out which Workers plan the IT account is on: the
-  Free plan allows 100,000 requests a day and 10 ms of CPU per request
-  (Cloudflare's pricing page, read 2026-12-08), and what the account answers
-  past the daily limit is not known. **The `prove` stage is the first live
-  test, and must prove what jest could not** — each is unverified on the
-  Workers runtime today:
-  - `src/index.mjs` bundles and runs: the default import of the CommonJS
-    `handler.js` is its `module.exports` (wrangler's esbuild interop); no test
-    executes that file.
-  - A streamed upload through the Worker: a multi-megabyte `POST` (a document
-    upload) arrives whole, the Worker's memory and CPU stay flat, and
-    `content-length` survives. The handler passes `body: request.body` with
-    `duplex: 'half'` — the Fetch standard's requirement and what node needs;
-    Cloudflare's `Request` / `fetch` pages (read 2026-12-08) do not mention
-    `duplex`, so that the runtime accepts it is assumed, not read. Nor do
-    they promise a `content-length` on a streamed body.
-  - The client IP the origin actually sees: `x-yc-client-ip` is the visitor's
-    real address (compare with a known address), for IPv4 and IPv6.
-  - A 302 passes unfollowed (`www` → apex, a `/p` redirect) and `Set-Cookie`
-    survives: login works through the Worker.
-  - What path reaches the origin for `%2F`, `//`, `/a/../b`: the handler
-    hands `fetch` the visitor's path as a string, and `fetch` parses it (node
-    sends `/a/../b` as `/b` and keeps `%2F`; pinned in
-    `tests/frontDoorWorker.test.js` as node's behaviour).
-  - The Worker does not read through Cloudflare's cache: `cf-cache-status` is
-    absent, `BYPASS` or `DYNAMIC` on a `.js` path, and a public host's 404 /
-    302 for `/scripts.js` does not reach the app host asking for the same
-    path. The handler passes `cache: 'no-store'`; add a zone Cache Rule
-    "bypass cache" for the routed hosts as the second net.
-  - The `Host` the origin receives is the service's own (the handler does not
-    copy the visitor's `host`), and Google's front end routes it.
-  - `wrangler deploy` with no route in `wrangler.toml` leaves routes added
-    elsewhere alone, and `workers_dev = false` / `preview_urls = false` leave
-    the Worker with no address but its routes.
-  - Cloudflare's own limits on the zone's plan: the 100 MB request body cap
-    (the zone is on the Free plan). Cloud Run's own cap is lower and applies
-    with or without the Worker: 32 MiB per HTTP/1 request (Cloud Run quotas,
-    read 2026-12-08). Client documents go from the browser to Dropbox and never
-    pass through the app; assets and videos do, and their routes allow 500 MB
-    — whether an upload above 32 MiB works today is unmeasured.
-  - Not provable by `prove`: a login through the host (`Set-Cookie`) — by
-    hand; and, with one routed host, that a public host's answer for a path
-    never reaches an app host asking for the same path — run `prove` again
-    when a public host is routed.
+- **Run for `4lsg.yisracase.com` (2026-12-08):** the Worker, its two secrets
+  and the app's `front_door_secret` row, `accept` by env (the off-mode log held
+  one pair, our own test suite's, since fixed), the `hosts` row (id 3, role
+  `app`), the Cache Rule, the host attached to the Worker as a CUSTOM DOMAIN
+  (not a route — `check` reads both), `prove` GO, a login by hand. What `prove`
+  showed on the Workers runtime, each unverified until then:
+  - `src/index.mjs` bundles and runs (the CommonJS default import).
+  - A 20 MB `POST` through the Worker arrives whole, sent with a length and
+    sent chunked; the origin saw `content-length` both times. `duplex: 'half'`
+    is accepted. Memory and CPU of the Worker were not measured.
+  - `x-yc-client-ip` is the visitor's address, equal to what the direct path
+    reports, for IPv4 and IPv6. Through the Worker `X-Forwarded-For` has two
+    elements and `req.ip` is Cloudflare's.
+  - A 302 passes unfollowed; a login through the host works (by hand).
+  - Paths: `%2F` in a query and a repeated query key arrive as sent; `//x`
+    arrives as `/x` on both paths; `/a/../x` and `/x/%2e%2e/x` are collapsed
+    before the origin through the Worker, where the direct path answers 302.
+  - `/scripts.js` is `cf-cache-status: DYNAMIC` twice and byte-for-byte the
+    direct answer.
+  - The `Host` the origin receives is the service's own.
+  - The socket the origin sees through the Worker is link-local, not loopback.
+  - workers.dev and preview URLs are off on the deployed Worker (`check`
+    reads the switch live): it has no address but the Custom Domain.
+  - With no route in `wrangler.toml` the pinned wrangler makes no route call
+    and no Custom Domain call (its source, and the rehearsal's second deploy
+    with one of each made by hand). Not yet done against the real account: a
+    second `deploy` with the Custom Domain in place.
+  Still unmeasured:
+  - Which Workers plan the IT account is on, before a host with real traffic:
+    the Free plan allows 100,000 requests a day and 10 ms of CPU per request
+    (Cloudflare's pricing page, read 2026-12-08). Past the daily limit Cloudflare answers error 1027;
+    a ROUTE has a fail mode (Workers limits page, read 2026-12-09): fail
+    closed returns that error page, fail open "bypasses the Worker" — requests
+    would reach the DNS origin without the secret. Keep fail closed (what the
+    dashboard offered as the default, as Fred read it). The page names the
+    switch for routes only; what a Custom Domain does past the limit is not
+    stated.
+  - Cloudflare's 100 MB request body cap (the zone is on the Free plan).
+    Cloud Run's own cap is lower and applies with or without the Worker:
+    32 MiB per HTTP/1 request (Cloud Run quotas, read 2026-12-08). Client
+    documents go from the browser to Dropbox and never pass through the app;
+    assets and videos do, and their routes allow 500 MB — whether an upload
+    above 32 MiB works today is unmeasured.
+  - With one routed host: that a public host's answer for a path never
+    reaches an app host asking for the same path — run `prove` again when a
+    public host is routed.
+  - `prove` from a weak link fails on its own uploads and on every name
+    lookup after them (two NO-GO runs before the GO, 73% packet loss to the
+    router); the verdict names a failed name lookup as this machine's.
+  The interim `vmc-booking-proxy` Worker sends none of the headers (its
+  visitors share one limiter bucket until it is replaced).
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):
   - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
     Worker every limiter keys on Cloudflare's egress address — one bucket for
@@ -538,17 +533,13 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   - **Logged `req.ip` names Cloudflare while the limiter key names the
     visitor**: the hook receiver's `meta.remote_ip`, the email-ingest rows,
     the legacy-route alert's log row.
-  (2) Set the
-  secret, read the `[frontDoor] client-sent host header` log lines that mode
-  `off` writes — anything legitimate still sending `x-original-host` /
-  `X-Forwarded-Host` without the secret stops being believed — then turn
-  `accept` on. Before `accept`:
+  In `accept`, as the app runs now:
   - **Decide whether log rows should record `getClientIp`** instead of
     `req.ip` (the runbook note above; also `legacy_route_log`).
   - **`accept` serves the staff app for an unknown `x-original-host` from the
     front door** (only `enforce` answers 421). The Worker is routed only on
     hosts that are public rows, app rows or the `app_url` host.
-  (3) The crossover: every host behind Cloudflare, an app row (or
+- **Still to do:** the crossover: every host behind Cloudflare, an app row (or
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
   reads the row as unset and runs `off`. A PUBLIC host behind the Worker needs
