@@ -73,7 +73,12 @@ describe('lib/sqlGuard — two tiers', () => {
     expect(SENSITIVE_TABLES).toEqual([
       'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
+      'followup_items', 'followup_events',
     ]);
+  });
+
+  test('followup_cursors (source watermarks, no content) stays readable to an ordinary key', () => {
+    expect(deniedTable('SELECT source, last_id FROM followup_cursors')).toBeNull();
   });
 
   test.each(['app_settings', 'email_ingest_sources'])('SECRET %s: refused with and without the scope', (t) => {
@@ -86,6 +91,7 @@ describe('lib/sqlGuard — two tiers', () => {
   test.each([
     'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
     'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages',
+    'followup_items', 'followup_events',
   ])('SENSITIVE %s: refused without the scope, readable with it', (t) => {
     for (const sql of [`SELECT COUNT(*) FROM ${t}`, `SELECT a.id FROM \`${t}\` a JOIN users u ON 1`, `select 1 from ${t.toUpperCase()}`]) {
       expect(deniedTable(sql)).toEqual({ table: t, tier: 'sensitive' });

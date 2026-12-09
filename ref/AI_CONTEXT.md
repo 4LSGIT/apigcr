@@ -1677,7 +1677,7 @@ row to the INVENTORY in `tests/followupsF1bSentByCallers.test.js`, whose sweep
 fails otherwise — and in the form it can see: a `name(` call with the sender in
 the LAST argument and no spread after it (bracket access, aliases, renamed
 destructures and `.call/.apply/.bind` of these names fail a second sweep).
-Nothing reads the column yet (the follow-ups sweep, F1, will).
+The follow-ups sweep reads it: a staff send (`sent_by >= 1`) is a reply, 0 and NULL are not (§39).
 ORDER: the migration (`scripts/followupsF1bSentBy.js --apply`) runs BEFORE the
 backend. Without the column every log INSERT is refused — the sends still go
 out, with no `rc_messages_log` / `email_log` row, and the comms hub's daily send
@@ -4568,3 +4568,51 @@ evidence through the `redactEvidence` allow-list); `routes/api.consent.js`
 holds the history / export / preview routes and the SU suppression import,
 which writes only via `recordConsent`, one transaction per destination.
 Manual: 01-YisraCase-overview/02-contacts.md.
+
+## ═══════════════════════════════════════════════════════════════
+## 39. FOLLOW-UPS — WHO IS WAITING ON THE FIRM (follow-ups arc, Dec 2026)
+## ═══════════════════════════════════════════════════════════════
+
+Design and as-built record: `ref/FOLLOWUPS_DESIGN.md` (§5 the engine, §13 per
+slice). F1 (12-09) is the sweep, shipped dark; triage (F2), the digest (F3),
+the page (F4) and the acknowledgement (F5) are not built.
+
+**Sweep (F1):** `followup_sweep` (recurring job `idempotency_key
+followup_sweep`, every 10 min; CTA-denied; switch `followup_sweep_enabled`,
+on unless `'0'`, seeded `'0'`) → `services/followupSweepService.js`, whose
+header is the contract. Keyset reads of `mail_messages` and `phone_event_log`
+by id and `comms_transcripts` by `(updated_at, id)` (index `idx_ct_updated`)
+from `followup_cursors`; never `entityCommsService` and never `log`. ONE open
+item per party (`followup_items.open_uniq`, UNIQUE; writers lock it `FOR
+UPDATE`, a racing insert re-runs on `ER_DUP_ENTRY` / deadlock). Invariants:
+(1) a batch stops at the first row younger than `COMMIT_LAG_S` (60 s) by OUR
+clock, because a lower id can commit after a higher one was read and a send's
+log row can land after its echo; (2) each applied event writes item + event
++ cursor in ONE transaction (exactly once; counters added after commit; the
+cursor write is forward-only and must hit its row, so a second tick beside one
+whose lock connection died stops with `FOLLOWUP_CURSOR_MOVED`);
+(3) the three sources are merged in event time, so a cross-channel reply
+closes the item; (4) an outbound closes an item `replied` only when a person
+sent it: no matching log row with `sent_by` NULL or < 1 (`rc_messages_log`
+success row for the text's provider id; `email_log` `outbound-%` row for the
+mail's provider id, Message-ID or bracketed Message-ID — the smtp adapter logs
+it bracketed) and not from `email_automations`, so a staff send through
+YisraCase (`sent_by >= 1`) closes and no automated send (0) or pre-F1b row
+(NULL) answers a person — never `IS NOT NULL`; (5) transcripts only add the `voicemail` channel,
+never open or close; (6) a text's time is the earlier of `raw_extra.ts` and
+`processed_at` (a recovered text is stored late; a `ts` > 7 days early is
+ignored), and mail stored > 3 days
+after its Date (`MAIL_BACKLOG_HORIZON_S`: a new folder or a re-key) or dated
+> 1 day after storage is dropped, never fresh. Drops are counted in the tick result, which
+`job_results.output_data` keeps. Settings: Config → Firm → Follow-ups (the
+`followup_*` keys; one bad value stops the tick with a daily `error` alert).
+`followup_items` / `followup_events` are `lib/sqlGuard` SENSITIVE
+(`followup_cursors` is not). Migration and the dark backfill:
+`scripts/followupsF1Migrate.js`, in order: `--apply` (before the backend:
+tables, index, cursors, settings) → deploy → `--backfill-days 14` (refuses
+once items exist) → `--job` (the scheduled row, refused unless the live
+build's commit registers `followup_sweep` and the switch reads `'0'`; a tick
+against a backend without it fails and alerts every 10 min) → the switch on.
+With the switch off the sweep writes no item, event or cursor; the runner
+still records a `job_results` row every 10 min. `--job` checks a row that is
+already there (its fields and the live backend) before a GO. Real-engine twin: `tests/followupSweep.mysql.test.js`.

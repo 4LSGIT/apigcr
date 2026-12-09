@@ -26,7 +26,7 @@ Every setting has exactly one place where it is changed:
 
 | Where | What |
 |---|---|
-| Config → **Firm** | Firm identity, senders, notifications & routing, client self-service & booking, document storage, E-Sign, marketing email & consent, automated acknowledgements, and the firm's automation variables |
+| Config → **Firm** | Firm identity, senders, notifications & routing, client self-service & booking, document storage, E-Sign, marketing email & consent, automated acknowledgements, follow-ups, and the firm's automation variables |
 | Portal Manager → **Settings** | The client portal's switch, branding, senders and assignees — see [the client portal](../06-Client-Facing/02-client-portal.md) |
 | Config → **Lists** | The lead sources offered on a case, and the legacy event-type list |
 | Config → **Types & Subtypes** | Case types (with usage checks and pipeline repointing) |
@@ -56,6 +56,7 @@ first.
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
 | **Marketing email & consent** | Who gets consent follow-up tasks (unsubscribe-page notes, clients who opted out of texts, possible text opt-outs), the marketing footer's advertisement label and debt-relief-agency statement, the marketing reply-to address, and the campaign cap and paced rate — see [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md) and [Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md) |
 | **Automated acknowledgements** | The automated email and text a website lead gets after the form: each one's on/off switch, which sites send one, the promised response time, the subject and texts, and each one's sender — see [Leads](../01-YisraCase-overview/18-leads.md#automated-acknowledgement) |
+| **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
 | **Automation variables** | Settings the firm made for its own workflows (below) |
 
 **Marketing email & consent** holds six settings: *Consent follow-up
@@ -82,6 +83,20 @@ subject* and *: text*, *Acknowledgement text message*, and the two senders
 and texts may use four placeholders and no others — `{{first_name}}`,
 `{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`; saving a text with any
 other is refused.
+
+**Follow-ups** holds five settings. *Mailboxes swept* (mailbox ids,
+comma-separated; a send-as alias has no mail of its own, so list its parent;
+blank = no mail is read). *Lines not swept* (10-digit firm lines whose texts
+and calls are ignored; blank = every line counts, including a line added
+later). *Mail labels dropped* and *Senders dropped* (lists; mail with a listed
+Gmail label, or a label nested under one, or from a matching address such as
+`*noreply*@*`, never opens a follow-up). *Reply call minimum (s)* (blank =
+60). A reply closes a follow-up when a person sent it — from Gmail, a phone,
+the RingCentral or Quo app, or from YisraCase by a signed-in staff member. A
+text or email an automation sent (a workflow, a sequence, a campaign, an
+acknowledgement), or one sent from YisraCase before it recorded who sent each
+message (December 2026), leaves the follow-up open until someone marks it done. A value the sweep cannot read stops it and emails IT
+once a day. The sweep's on/off switch is under System → Switches.
 
 **Email attachments** (Document storage) — what a person may file with Comms'
 **File attachments** ([Mailboxes → Reading mail](../08-Admin-Tools/08-mailboxes.md#reading-mail--comms)):
@@ -150,7 +165,7 @@ a type is used before it changes.
 | Section | What is in it |
 |---|---|
 | **Platform** | The app's URL and buckets (read-only — changed from the SU console), the force-reload date, the Cloud Tasks accelerator, the mail send budget, the landing hosts (read-only) |
-| **Switches** | The documents sync, court ingest and trustee validation kill switches; the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
+| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
 | **Alert thresholds** | Which severity emails, and the repeat cooldown; how many hours without an inbound text before a phone provider is reported silent |
 | **Integrations** | Which Connections credential Dropbox, e-sign and Google use, and the firm calendar |
 | **Ask Casey** | The Casey model menu (which models, in what order, a note on each) and its preselected model, plus the monthly AI spend cap (read-only — changed from the SU console). The previous Casey's per-family switches are retired keys (2026-11-24) |

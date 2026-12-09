@@ -214,7 +214,7 @@
 <div id="wrap">
   <div class="fm-page">
     <p class="fm-intro">Settings that apply to <b>everyone at the firm</b>: the firm's identity, its senders, who is
-      notified, client self-service, document storage, e-sign, automation variables and the launcher. Only staff with the
+      notified, client self-service, document storage, e-sign, follow-ups, automation variables and the launcher. Only staff with the
       firm-settings permission (the admin, IT and SU roles) see this tab, and the server checks that permission on every
       save. Values are saved exactly as typed — leading and trailing spaces are kept on purpose.</p>
     <div class="fm-banner" id="fm-banner" role="alert" hidden></div>
@@ -1574,6 +1574,7 @@ const FIRM_SETTING_SECTIONS = [
   { id: 'esign',     title: 'E-Sign',                        icon: 'file-signature' },
   { id: 'consent',   title: 'Marketing email & consent',     icon: 'envelope-open-text' },
   { id: 'acks',      title: 'Automated acknowledgements',    icon: 'reply' },
+  { id: 'followups', title: 'Follow-ups',                    icon: 'list-check' },
   { id: 'variables', title: 'Automation variables',          icon: 'code' },
 ];
 // routes/api.appSettings.js SETTING_TYPES, in order (pinned the same way): the

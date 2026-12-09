@@ -3032,6 +3032,42 @@ with the other two tabs".
   Campaigns tab on Select Contacts and never shows Compose, which is why it
   has not flagged it; the fix and a survey step that opens Compose go together.
 
+## From the follow-ups arc — F1 (2026-12-09)
+
+- **The text reply check scans `rc_messages_log`.** `readPhone`'s `via_app`
+  compares `JSON_UNQUOTE(rc_response->'$.id')` per outgoing text, with no
+  index behind it (1,854 rows on 2026-12-09, so cheap today). When it grows: a
+  generated column on that expression plus an index (F1b's migration did not
+  add one).
+- **Pabbly-sent mail would count as a human reply.** The pabbly adapter logs
+  `email_log.message_id = 'PABBLY-<ms>'`, which joins no mailbox row, so a
+  message Pabbly sends through a swept mailbox's Gmail would close a follow-up.
+  No `outbound-pabbly` row exists at all (checked 2026-12-09), so nothing sends
+  that way today. If the adapter is used again, it should log the id Gmail
+  returns, or be retired.
+- **Until the outside bulk sender moves to YisraCase, its texts close items as
+  replied.** A bulk text sent from outside YisraCase (the RingCentral / Quo
+  apps) closes a waiting item as replied. Of 432 outgoing texts in the 30 days
+  to 2026-12-09 that YisraCase did not send, about 110 went with the same body
+  to 3 or more people (a payment reminder from Stuart's line to 28 people, a
+  Shoshana reminder to 23 from Quo); no provider auto-reply texts were found.
+  Fred's ruling 2026-12-09: no bulk-text rule in the sweep. That sender is
+  being ported to YisraCase automations, whose texts F1b marks `sent_by = 0`
+  and so never count as a reply. Nothing to build here; the entry goes when
+  the port lands.
+- **The suppression flag can trail the hold-back.** `phoneIngestService` sets
+  `phone_event_log.suppressed = 1` fire-and-forget after Layer-3 rule
+  evaluation. In the 90 days to 2026-12-09, 1 of 1,451 suppressed events had its
+  terminal executions row written 120 s after the row was stored; none had a
+  missing flag. A tick reading in that window would treat a suppressed event as
+  real. The fix: read a phone row only once it is terminal (`log_id` set,
+  `suppressed = 1`, or a `phone_ingest_executions` row), with an age cap so a
+  dead row cannot hold the cursor for good.
+- **Matter linking (`followup_items.case_id`) is F2's.** F1 leaves it NULL.
+- **Snooze expiry is F4's.** A snoozed item re-opens on a new inbound only;
+  re-opening it when `snooze_until` passes belongs with the page's Snooze
+  button, which is the only writer of the state.
+
 ## From the Casey v2 arc — S0 review (2026-11-22)
 
 - **Mount-prefix read truncates a multi-segment prefix.** `scripts/updateRoutes.js`

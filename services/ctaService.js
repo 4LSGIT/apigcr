@@ -158,6 +158,10 @@ const CTA_FN_DENYLIST = Object.freeze([
   // Email attachments S2d (design §8): workflow plumbing — it claims a
   // sender's queued notices, and only that email's own execution may.
   'email_attachments_digest',
+  // Follow-ups F1 (ref/FOLLOWUPS_DESIGN.md §5): engine plumbing driven by its
+  // recurring job — it reads every swept mailbox and line and writes the
+  // follow-up list; a public link has no business starting it.
+  'followup_sweep',
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */

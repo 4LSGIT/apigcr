@@ -98,6 +98,7 @@ lib/internal_functions/documents.js
 lib/internal_functions/emailAttachments.js
 lib/internal_functions/esign.js
 lib/internal_functions/events.js
+lib/internal_functions/followupSweep.js
 lib/internal_functions/forwarding.js
 lib/internal_functions/index.js
 lib/internal_functions/intake.js
@@ -751,6 +752,7 @@ ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
 ref/migrations/2026-12-09_brands_br7a_campaigns_brand_id.sql
 ref/migrations/2026-12-09_brands_br9a_marketing_footer.sql
 ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
+ref/migrations/2026-12-09_followups_f1.sql
 ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
 ref/migrations/S1_notes_migration.sql
@@ -1024,6 +1026,7 @@ scripts/followupsF0WebAckCompose.guest.js
 scripts/followupsF0Wf27V13.js
 scripts/followupsF0Wf27V13Draft.snippet.js
 scripts/followupsF0Wf27V13Publish.snippet.js
+scripts/followupsF1Migrate.js
 scripts/followupsF1bSentBy.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
@@ -1313,6 +1316,7 @@ services/fieldDefReconciler.js
 services/fieldDefService.js
 services/filePlacementService.js
 services/firmBlocksService.js
+services/followupSweepService.js
 services/formPdfService.js
 services/formService.js
 services/formSubmitService.js
@@ -1801,6 +1805,8 @@ tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
 tests/fixtures/wf27_v12_steps.json
+tests/followupSweep.mysql.test.js
+tests/followupSweep.test.js
 tests/followupsF0.mysql.test.js
 tests/followupsF0.test.js
 tests/followupsF0SurveyFixture.test.js
