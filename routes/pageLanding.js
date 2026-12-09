@@ -605,8 +605,8 @@ const U_PREFS_RE      = /^\/u\/[A-Za-z0-9_-]{10,40}\/prefs$/;   // page form POS
  *     landing page (row 2 does this). Indexing the widget instead of the page
  *     that embeds it is a net negative even ignoring the token.
  *
- * /api/manage-config is deliberately NOT here: it returns firm-public config
- * only (booking CTA + office phone, both already on the firm website) and
+ * /api/manage-config is deliberately NOT here: it returns public config
+ * only (booking CTA + office phone of the firm or of the host's brand, both already on the website) and
  * carries no token in any variant. Uniformity is not a reason to widen a rule
  * whose stated basis is "carries a credential".
  */

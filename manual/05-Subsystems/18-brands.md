@@ -209,7 +209,8 @@ follows it. A document already sent keeps what it said.
   appointment and the new one keeps the brand. Booked under the wrong one?
   Cancel it and create it again under the right one.
 - **The manage page without a valid link** (`/m/` with a bad or missing token)
-  shows the firm: there is no appointment to read a brand from.
+  has no appointment to read a brand from. Opened on a brand's own web address
+  it shows that brand; anywhere else it shows the firm.
 - **The fields a marketing campaign's body has.** Six `{{firm.X}}` fields
   only: `name`, `postal_address`, `phone`, `attorney_name`,
   `debt_relief_statement`, `ad_label` — the brand's when the campaign is sent
@@ -236,8 +237,8 @@ follows it. A document already sent keeps what it said.
   `{{firm.ad_label}}` are the law firm's, whatever the brand's marketing footer
   says. Do not use them in such a message for a brand that is not the law firm.
 - **The browser-tab icon of a dead link.** A booking link whose view is gone
-  and a manage link with a bad token show the firm's icon, like the rest of
-  that page.
+  and a manage link with a bad token show the icon of the brand whose web
+  address they were opened on, else the firm's.
 
 ## Placeholders: `{{firm.*}}` and `{{brand.*}}`
 

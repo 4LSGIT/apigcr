@@ -97,9 +97,10 @@
  * first, so a booking link always ends on one origin.
  * Nothing in this file is host-aware and nothing needs to be: public/book.html
  * builds every API URL relative, so the shell always talks to the host that
- * served it. The rate limiters are unaffected — every landing host is a
- * direct Cloud Run domain mapping (no CDN in front), so getClientIp's
- * last-XFF-element rule holds identically on each.
+ * served it. The rate limiters key on getClientIp
+ * (lib/frontDoor.clientIpOf): the visitor's address as the front door passed
+ * it for a host behind the Worker, the last X-Forwarded-For element for a
+ * host mapped straight to Cloud Run — one bucket per visitor on both.
  */
 
 const express = require('express');

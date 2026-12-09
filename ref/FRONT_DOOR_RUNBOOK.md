@@ -569,23 +569,30 @@ path and names `yc-front-door`, and NO route that names anything else, or
 nothing, and might take a request for that path — judged widely on purpose:
 any scheme, a wildcard hostname, the bare host, a prefix of the path
 (`<host>/*`, `<host>/api/*`) and anything that begins with it
-(`<host>/api/readonly/front-door/*`). Then it asks the path once WITHOUT a
-key and requires the answer to be OUR app's key gate reached through
+(`<host>/api/readonly/front-door/*`). Then it asks the path WITHOUT a key,
+once over IPv4 and once over IPv6, and requires the answer to be OUR app's key gate reached through
 Cloudflare — all four of: status `401`; a `cf-ray` header; `Cache-Control`
 `no-store, no-transform` (what the route sets on every answer; case and
 spaces aside); and the app's own JSON body for a missing key, nothing more
 in it. A `401` alone proves nothing: the routes do not show the hostname is
 proxied, and a site behind a login answers `401` on every path. If either
 step fails it ends NO-GO, naming the part that differed, "No request
-carrying the session key was sent." The same keyless question is asked again
-over IPv4 and over IPv6 before the one request with the key that is pinned
-to that family: a family that fails it is a failed proof
-`keyless IPv4` / `keyless IPv6`, that pinned request is not sent, and
-the run goes on to a NO-GO. The other requests with the key (the uploads,
-the query forms) name no family — the system picks one — so they rest on
-the first keyless answer, not on a per-family one; that is sound only while
-both families of the name lead to the same place, which a proxied record
-gives. After that, through a public host the
+carrying the session key was sent."
+
+The two address families are two roads to the host, each with its own DNS
+record, so the keyless question is asked over each by name before anything
+carries the key. A family this machine has no road to the host over (no
+network or address of that family, no name) is "untested" and is left out;
+any other failure — a timeout, a reset, a TLS error — is NO-GO, like a
+wrong answer. A family that ANSWERS as anything but the app's
+key gate ends the stage at once, NO-GO, whatever the other one said. At
+least one must pass. After that every request with the key to the public
+host names a family that passed — the first of them for the headline, the
+uploads and the query forms; its own for each family's client-address proof
+— and the one function that sends the key refuses a request to the host
+that names no family, or one that did not pass. What this does not see:
+each request resolves the name again, so a DNS record changed DURING a run
+is not noticed. After that, through a public host the
 key goes only to `/api/readonly/front-door` exactly as written, with or
 without a query string — one function in the script sends every request
 that carries the key and refuses any other path.

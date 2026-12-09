@@ -759,7 +759,14 @@ describe('prove', () => {
   const prove = (over, env = { YC_SESSION_KEY: KEY }, argv = ['prove', '--host', HOST], deps = {}) => {
     const w = world(over);
     const calls = [];
-    const request = async (url, opts) => { calls.push({ url, family: (opts || {}).family || null, key: ((opts || {}).headers || {})['x-readonly-api-key'] || null, path: (opts || {}).rawPath != null ? opts.rawPath : new URL(url).pathname }); return w.request(url, opts); };
+    // each call as it went out; for one WITHOUT a key, `gate` says whether its answer was the app's key gate (FD.notOurKeyGate)
+    const request = async (url, opts) => {
+      const c = { url, family: (opts || {}).family || null, key: ((opts || {}).headers || {})['x-readonly-api-key'] || null, path: (opts || {}).rawPath != null ? opts.rawPath : new URL(url).pathname, gate: false };
+      calls.push(c);
+      const res = await w.request(url, opts);
+      c.gate = !c.key && (opts || {}).method !== 'POST' && FD.notOurKeyGate(res) === null;
+      return res;
+    };
     const conn = fakeConn(over && over.db ? over.db : DB);
     return runMain([...argv, '--config', configFile()], { runChild: fakeRunner([]).run, request, env, uploadBytes: UP, connect: async () => conn, ...deps }).then((r) => ({ ...r, w, calls, conn }));
   };
@@ -962,13 +969,19 @@ describe('prove', () => {
     };
     // the key gate reads the zone's routes with wrangler's token, as check does
     // the net under every run of the public variant: whatever else a test asserts, a request that carried the key
-    // went to the public host or the app's own host, on the diagnostic path exactly as written
+    // went to the public host or the app's own host, on the diagnostic path exactly as written — and to the public
+    // host only over a NAMED family whose keyless question, asked earlier over that family, the app's key gate answered
     const keyNet = (r) => {
-      for (const c of r.calls.filter((x) => x.key)) {
+      expect(r.text).not.toMatch(/refused to send the session key/);          // the stage never leans on the sender's refusal
+      r.calls.forEach((c, i) => {
+        if (!c.key) return;
         expect([PUB, new URL(APP).host]).toContain(new URL(c.url).host);
         expect(c.path).toMatch(FD.PUBLIC_KEY_PATH);
         expect(c.key).toBe(KEY);
-      }
+        if (new URL(c.url).host !== PUB) return;
+        expect([4, 6]).toContain(c.family);
+        expect(r.calls.slice(0, i).some((k) => new URL(k.url).host === PUB && k.key === null && k.family === c.family && k.path === FD.DIAG && k.gate === true)).toBe(true);
+      });
       return r;
     };
     const provePub = (over = {}, deps = {}) => prove({ host: PUB, kind: 'public', ...over }, { YC_SESSION_KEY: KEY }, ['prove', '--host', PUB], { runChild: fakeRunner(baseRules()).run, zones: pubZones, ...deps }).then(keyNet);
@@ -1012,7 +1025,7 @@ describe('prove', () => {
       ['without a key the path answers 403', { keylessStatus: 403 }, /answered 403 without a key/],
       ['without a key the path answers 503 (the Worker lacks a secret)', { keylessStatus: 503 }, /answered 503 without a key/],
       ['without a key the path answers 522', { keylessStatus: 522 }, /answered 522 without a key/],
-      ['without a key the host does not answer', { keylessThrows: true }, /did not answer the question asked without a key \(socket hang up\)/],
+      ['without a key the host does not answer', { keylessThrows: true }, /over IPv4, public\.example\.test\/api\/readonly\/front-door asked without a key ended in ECONNRESET — not a missing network/],
       // a 401 alone is not the app: a DNS-only record makes every route inert, and a site behind a login answers 401 everywhere
       ['a bare 401 from a site behind a login (no cf-ray, its own body)', { keyless: () => ({ status: 401, headers: { 'www-authenticate': 'Basic realm="x"' }, body: Buffer.from('Unauthorized') }) }, /answered 401 without a key but with no cf-ray header — the answer did not come through Cloudflare \(is the hostname's DNS record proxied\?\) — whatever answered/],
       ['the app\'s own answer but no cf-ray (not through Cloudflare)', { keyless: (a) => { delete a.headers['cf-ray']; } }, /with no cf-ray header/],
@@ -1043,43 +1056,81 @@ describe('prove', () => {
       expectOneVerdict(r, true);
     }, 30000);
 
-    // ── per address family: each is its own road to the host ──
-    const lineOf = (r, re) => r.text.split('\n').find((l) => re.test(l)) || '';
-    const famCalls = (r, fam) => r.calls.filter((c) => new URL(c.url).host === PUB && c.family === fam);
-    test('each family asks WITHOUT a key first, over that family, and only then with it', async () => {
+    // ── per address family: each is its own road to the host, and the key goes only over one that passed ──
+    const pubCalls = (r) => r.calls.filter((c) => new URL(c.url).host === PUB);
+    const famCalls = (r, fam) => pubCalls(r).filter((c) => c.family === fam);
+    const keyedFamilies = (r) => [...new Set(pubCalls(r).filter((c) => c.key).map((c) => c.family))].sort();
+    test('both families reachable: the two keyless questions come first, each named; then every keyed request names a family — 4 for all but IPv6\'s own proof', async () => {
       const r = await provePub({ v6: true });
-      for (const fam of [4, 6]) {
-        expect(famCalls(r, fam).map((c) => [!!c.key, c.path])).toEqual([[false, FD.DIAG], [true, FD.DIAG]]);
-      }
-      expect(r.text).not.toMatch(/keyless IPv/);
+      expectOneVerdict(r, true);
+      const firstKey = r.calls.findIndex((c) => c.key);
+      expect(r.calls.slice(0, firstKey).filter((c) => new URL(c.url).host === PUB).map((c) => [c.family, c.key, c.path])).toEqual([[4, null, FD.DIAG], [6, null, FD.DIAG]]);
+      expect(pubCalls(r).filter((c) => c.key && c.family == null)).toEqual([]);
+      // the app's own host is asked as ever: only its two per-family questions name a family
+      expect(r.calls.filter((c) => c.key && new URL(c.url).host === new URL(APP).host).map((c) => c.family).filter((f) => f != null).sort()).toEqual([4, 6]);
+      expect(famCalls(r, 6).filter((c) => c.key)).toHaveLength(1);                        // IPv6's client-address proof, and nothing else
+      expect(famCalls(r, 4).filter((c) => c.key).length).toBeGreaterThanOrEqual(6);      // the headline, IPv4's proof, two uploads, two query forms
+      expect(r.text).toMatch(/through Cloudflare\) over IPv4 and IPv6: the session key may go there, over IPv4 and IPv6 only/);
+    }, 30000);
+
+    test('IPv6 unreachable from this machine: untested, and the run goes on with EVERY keyed request pinned to IPv4', async () => {
+      const r = await provePub();
+      expectOneVerdict(r, true);
+      expect(keyedFamilies(r)).toEqual([4]);
+      expect(famCalls(r, 6).map((c) => c.key)).toEqual([null]);                           // the one keyless question that did not get through
+      expect(r.text.match(/· IPv6: public\.example\.test not reachable over it from this machine \(ENETUNREACH\) — untested/g)).toHaveLength(1);
+      expect(r.text).toMatch(/through Cloudflare\) over IPv4: the session key may go there, over IPv4 only/);
+    }, 30000);
+
+    test('IPv4 unreachable from this machine: the run goes on pinned to IPv6', async () => {
+      const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('connect EHOSTUNREACH'), { code: 'EHOSTUNREACH' }); } });
+      expect(keyedFamilies(r)).toEqual([6]);
+      expect(pubCalls(r).filter((c) => c.key).length).toBeGreaterThanOrEqual(6);
+      expect(r.text).toMatch(/· IPv4: public\.example\.test not reachable over it from this machine \(EHOSTUNREACH\) — untested/);
+      expect(r.text).toMatch(/over IPv6: the session key may go there, over IPv6 only/);
+      expect(r.text).not.toMatch(/✓ IPv4: the client address/);
     }, 30000);
 
     test.each([
-      ['a bare 401 (no cf-ray)', (a) => { delete a.headers['cf-ray']; a.body = Buffer.from('no'); }, /no cf-ray header/],
-      ['a 200 from the brand\'s own site', (a) => { a.status = 200; }, /answered 200 without a key, not the app's 401/],
-      ['another Cache-Control', (a) => { a.headers['cache-control'] = 'private'; }, /with Cache-Control "private"/],
-      ['another body', (a) => { a.body = Buffer.from('{"error":"x"}'); }, /a body that is not the app's key gate's/],
-    ])('IPv6 answers the keyless question with %s: that family\'s keyed request is NOT sent, the run goes on and ends NO-GO naming it', async (_n, bend, re) => {
-      const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === 6) bend(a); } });
-      expectOneVerdict(r, false);
-      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: keyless IPv6\.$/);
-      expect(lineOf(r, /✗ keyless IPv6/)).toMatch(re);
-      expect(lineOf(r, /✗ keyless IPv6/)).toMatch(/the request carrying the session key was NOT sent over IPv6$/);
-      expect(famCalls(r, 6).map((c) => !!c.key)).toEqual([false]);
-      expect(famCalls(r, 4).map((c) => !!c.key)).toEqual([false, true]);          // the other family is proved as ever
-      expect(r.text).toMatch(/✓ IPv4: the client address/);
-      expect(r.w.seenBodies.filter((b) => b.through).length).toBeGreaterThanOrEqual(2);          // the run continued: the uploads were made
-    }, 30000);
+      [6, 'a bare 401 (no cf-ray)', (a) => { delete a.headers['cf-ray']; a.body = Buffer.from('no'); }, /no cf-ray header/],
+      [6, 'a 200 from the brand\'s own site', (a) => { a.status = 200; }, /answered 200 without a key, not the app's 401/],
+      [6, 'another Cache-Control', (a) => { a.headers['cache-control'] = 'private'; }, /with Cache-Control "private"/],
+      [6, 'another body', (a) => { a.body = Buffer.from('{"error":"x"}'); }, /a body that is not the app's key gate's/],
+      [4, 'a bare 401 (no cf-ray)', (a) => { delete a.headers['cf-ray']; }, /no cf-ray header/],
+      [4, 'a 404', (a) => { a.status = 404; }, /answered 404 without a key/],
+    ])('IPv%i ANSWERS the keyless question with %s while the other family passes: NO-GO at once, and no request carried the key over either', async (fam, _n, bend, re) => {
+      const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === fam) bend(a); } });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(new RegExp(`^NO-GO — over IPv${fam}, public\\.example\\.test/api/readonly/front-door `));
+      expect(r.verdicts[0]).toMatch(re);
+      expect(pubCalls(r).every((c) => c.key === null && c.path === FD.DIAG && [4, 6].includes(c.family))).toBe(true);
+    });
 
-    test('IPv4 fails the keyless question and IPv6 is unreachable: no family carried the key, IPv6 stays "untested"', async () => {
-      const r = await provePub({ keyless: (a, opts) => { if (opts.family === 4) delete a.headers['cf-ray']; } });
-      expectOneVerdict(r, false);
-      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: keyless IPv4, client_ip\.$/);
-      expect(famCalls(r, 4).map((c) => !!c.key)).toEqual([false]);
-      expect(famCalls(r, 6)).toHaveLength(1);
-      expect(famCalls(r, 6)[0].key).toBe(null);
-      expect(r.text).toMatch(/· IPv6: public\.example\.test not reachable over it from this machine \(ENETUNREACH\) — untested/);
-    }, 30000);
+    test('IPv4 answers wrongly and IPv6 is unreachable; neither family reachable: NO-GO, no request carried the key', async () => {
+      let r = await provePub({ keyless: (a, opts) => { if (opts.family === 4) delete a.headers['cf-ray']; } });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/over IPv4, .* no cf-ray header/);
+      r = await provePub({ keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' }); } });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/public\.example\.test did not answer the question asked without a key over either address family \(IPv4: ENETUNREACH; IPv6: ENETUNREACH\)\. No request/);
+      expect(pubCalls(r).map((c) => [c.family, c.key])).toEqual([[4, null], [6, null]]);
+    });
+
+    // only "no road from this machine" is untested: a timeout, a reset or a TLS failure is somebody answering badly
+    test.each([['ETIMEDOUT'], ['ECONNRESET'], ['ERR_TLS_CERT_ALTNAME_INVALID'], ['ECONNREFUSED'], [undefined]])('a family that fails with %s is NOT untested: NO-GO at once, though the other family passes, and no request carried the key', async (code) => {
+      for (const fam of [4, 6]) {
+        const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === fam) throw Object.assign(new Error('boom'), code ? { code } : {}); } });
+        noKeySent(r);
+        expect(r.verdicts[0]).toMatch(new RegExp(`^NO-GO — over IPv${fam}, public\\.example\\.test/api/readonly/front-door asked without a key ended in ${code || 'boom'} — not a missing network`));
+        expect(r.verdicts[0]).toMatch(/No request carrying the session key was sent/);
+      }
+    });
+
+    test.each([['ENETUNREACH'], ['EHOSTUNREACH'], ['EADDRNOTAVAIL'], ['ENETDOWN'], ['ENOTFOUND']])('a family that fails with %s is untested, and the run goes on over the other', async (code) => {
+      const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('x'), { code }); } });
+      expectOneVerdict(r, true);
+      expect(keyedFamilies(r)).toEqual([6]);
+    });
 
     test('an APP host asks no keyless question per family — its proofs are what they were', async () => {
       const r = await prove({ v6: true });
@@ -1126,7 +1177,7 @@ describe('prove', () => {
       expect(r.verdicts[0]).toMatch(/could not be read/);
     });
 
-    test('the order: Cloudflare\'s routes, then ONE keyless GET of the diagnostic path, and only then the first request with the key', async () => {
+    test('the order: Cloudflare\'s routes, then the keyless GET of the diagnostic path over each family, and only then the first request with the key', async () => {
       const r = await provePub();
       const cf = r.calls.findIndex((c) => /\/workers\/routes$/.test(c.url));
       const firstPub = r.calls.findIndex((c) => new URL(c.url).host === PUB);
@@ -1135,9 +1186,10 @@ describe('prove', () => {
       expect(cf).toBeLessThan(firstPub);
       expect(firstPub).toBeLessThan(firstKey);
       expect(r.calls[firstPub]).toMatchObject({ key: null, path: FD.DIAG });
-      expect(r.calls.slice(0, firstKey).filter((c) => new URL(c.url).host === PUB)).toHaveLength(1);
+      expect(r.calls.slice(0, firstKey).filter((c) => new URL(c.url).host === PUB).map((c) => [c.family, c.key])).toEqual([[4, null], [6, null]]);
+      expect(r.calls[firstKey]).toMatchObject({ family: 4, path: FD.DIAG });
       expect(r.calls.filter((c) => new URL(c.url).host === 'api.cloudflare.com').every((c) => c.key === null)).toBe(true);
-      expect(r.text).toMatch(/✓ public\.example\.test\/api\/readonly\/front-door\* → yc-front-door, and without a key the path answers 401 \(the app's key gate, through Cloudflare\): the session key may go there/);
+      expect(r.text).toMatch(/✓ public\.example\.test\/api\/readonly\/front-door\* → yc-front-door, and without a key the path answers 401 \(the app's key gate, through Cloudflare\) over IPv4: the session key may go there, over IPv4 only$/m);
     });
 
     test('only the diagnostic path AS WRITTEN carries the key on a public host; every other form is not sent; an app host still gets all six', async () => {
@@ -1167,7 +1219,9 @@ describe('prove', () => {
 
     // ── the one sender every keyed request passes through ──
     describe('keyedSender: the one place a request is given the key', () => {
-      const sender = (pub) => {
+      const PASSED = { origin: `https://${PUB}`, families: [4] };
+      const sender = (pub0) => {
+        const pub = pub0 === true ? PASSED : pub0;
         const sent = [];
         const ctx = { req: async (url, opts) => { sent.push({ url, opts }); return { status: 200, headers: {}, body: Buffer.alloc(0) }; } };
         return { send: FD.keyedSender(ctx, KEY, pub), sent };
@@ -1177,8 +1231,9 @@ describe('prove', () => {
       ])('a public host: %s is sent, with the key', async (path) => {
         for (const how of ['url', 'raw']) {
           const { send, sent } = sender(true);
-          await (how === 'url' ? send(`https://${PUB}${path}`, { timeoutMs: 5 }) : send(`https://${PUB}`, { rawPath: path }));
+          await (how === 'url' ? send(`https://${PUB}${path}`, { timeoutMs: 5, family: 4 }) : send(`https://${PUB}`, { rawPath: path, family: 4 }));
           expect(sent).toHaveLength(1);
+          expect(sent[0].opts.family).toBe(4);
           expect(sent[0].opts.headers['x-readonly-api-key']).toBe(KEY);
         }
       });
@@ -1188,7 +1243,7 @@ describe('prove', () => {
         ['/API/readonly/front-door'], ['/api/readonly/front-door;x'], ['/api/readonly/front-door\n/x'], ['/api/manage-config'], ['/'], ['/x?/api/readonly/front-door'], [''],
       ])('a public host: %j is refused with a Stop and nothing is sent', async (path) => {
         const { send, sent } = sender(true);
-        const err = await send(`https://${PUB}`, { rawPath: path }).catch((e) => e);
+        const err = await send(`https://${PUB}`, { rawPath: path, family: 4 }).catch((e) => e);
         expect(err).toBeInstanceOf(L.Stop);
         expect(err.message).toMatch(/^refused to send the session key to the path [\s\S]* of a public host/);
         expect(err.message).not.toContain(KEY);
@@ -1196,13 +1251,56 @@ describe('prove', () => {
       });
       test('a public host: the URL\'s own path is judged when no rawPath is given; a rawPath wins over the URL', async () => {
         let s = sender(true);
-        expect(await s.send(`https://${PUB}/api/manage-config`).catch((e) => e)).toBeInstanceOf(L.Stop);
-        expect(await s.send(`https://${PUB}/api/readonly/front-door/x?y`).catch((e) => e)).toBeInstanceOf(L.Stop);
-        expect(await s.send(`https://${PUB}/api/readonly/front-door`, { rawPath: '/other' }).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(await s.send(`https://${PUB}/api/manage-config`, { family: 4 }).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(await s.send(`https://${PUB}/api/readonly/front-door/x?y`, { family: 4 }).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(await s.send(`https://${PUB}/api/readonly/front-door`, { rawPath: '/other', family: 4 }).catch((e) => e)).toBeInstanceOf(L.Stop);
         expect(s.sent).toEqual([]);
         s = sender(true);
-        await s.send(`https://${PUB}/other`, { rawPath: '/api/readonly/front-door?q' });
+        await s.send(`https://${PUB}/other`, { rawPath: '/api/readonly/front-door?q', family: 4 });
         expect(s.sent).toHaveLength(1);
+      });
+      test.each([
+        ['no family named', {}, /without naming an address family .* \(IPv4\)\. Nothing was sent for it$/],
+        ['family undefined', { family: undefined }, /without naming an address family/],
+        ['family 0', { family: 0 }, /over IPv0 /],
+        ['a family that did not pass', { family: 6 }, /over IPv6 — it goes only over a family whose keyless question the app's key gate answered \(IPv4\)/],
+        ['the family as a string', { family: '4' }, /over IPv4 /],
+      ])('a public host, the diagnostic path, %s: refused with a Stop and nothing is sent', async (_n, opts, re) => {
+        const { send, sent } = sender(true);
+        const err = await send(`https://${PUB}${FD.DIAG}`, opts).catch((e) => e);
+        expect(err).toBeInstanceOf(L.Stop);
+        expect(err.message).toMatch(re);
+        expect(err.message).not.toContain(KEY);
+        expect(sent).toEqual([]);
+      });
+      test('a public sender: no family passed, or no list, refuses everything to the host; both passed lets either through; a sender not told its origin holds every request to the rule', async () => {
+        for (const families of [[], undefined, null, 4]) {
+          const s = sender({ origin: `https://${PUB}`, families });
+          const err = await s.send(`https://${PUB}${FD.DIAG}`, { family: 4 }).catch((e) => e);
+          expect(err).toBeInstanceOf(L.Stop);
+          expect(s.sent).toEqual([]);
+        }
+        let s = sender({ origin: `https://${PUB}`, families: [4, 6] });
+        await s.send(`https://${PUB}${FD.DIAG}`, { family: 6 });
+        await s.send(`https://${PUB}${FD.DIAG}`, { family: 4 });
+        expect(s.sent.map((x) => x.opts.family)).toEqual([6, 4]);
+        for (const pub of [{ families: [4] }, {}, 'yes', 1]) {
+          s = sender(pub);
+          expect(await s.send(`${APP}${FD.DIAG}`).catch((e) => e)).toBeInstanceOf(L.Stop);
+          expect(await s.send(`https://${PUB}${FD.DIAG}`, { family: 6 }).catch((e) => e)).toBeInstanceOf(L.Stop);
+          expect(s.sent).toEqual([]);
+        }
+      });
+      test('the public variant\'s requests to the APP\'s own host name what they like — but still only the diagnostic path', async () => {
+        const { send, sent } = sender(true);
+        await send(`${APP}${FD.DIAG}`);
+        await send(`${APP}${FD.DIAG}`, { family: 6 });
+        await send(APP, { rawPath: `${FD.DIAG}?x=%2F` });
+        expect(sent.map((x) => x.opts.family)).toEqual([undefined, 6, undefined]);
+        expect(await send(APP, { rawPath: '/scripts.js' }).catch((e) => e)).toBeInstanceOf(L.Stop);
+        // the same host name on another scheme or port IS another origin: not the public host's rule, and not a way round the path rule
+        expect(await send(`http://${PUB}${FD.DIAG}/x`).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(sent).toHaveLength(3);
       });
       test('an app host: every path is sent with the key, and the caller\'s other headers are kept', async () => {
         const { send, sent } = sender(false);
@@ -1229,7 +1327,8 @@ describe('prove', () => {
         expect(src.split("'x-readonly-api-key'")).toHaveLength(2);
         const fn = src.slice(src.indexOf('function keyedSender('), src.indexOf('async function diag('));
         expect(fn).toContain("'x-readonly-api-key': key");
-        expect(src).toMatch(/const send = keyedSender\(ctx, key, pub\);/);
+        expect(src).toMatch(/const send = keyedSender\(ctx, key, pub \? \{ origin: new URL\(via\)\.origin, families: gate\.families \} : false\);/);
+        expect(src.match(/keyedSender\(/g)).toHaveLength(3);          // the definition, prove --direct's (an app host), and the stage's one
       });
     });
 
@@ -1319,8 +1418,8 @@ describe('prove', () => {
       const r = await provePub({ status });
       expectOneVerdict(r, false);
       expect(r.verdicts[0]).toMatch(re);
-      expect(pathsAsked(r, PUB)).toEqual([FD.DIAG, FD.DIAG]);        // the keyless question, then the keyed one
-      expect(r.calls.filter((c) => new URL(c.url).host === PUB).map((c) => !!c.key)).toEqual([false, true]);
+      expect(pathsAsked(r, PUB)).toEqual([FD.DIAG, FD.DIAG, FD.DIAG]);        // the keyless question over each family, then the keyed one
+      expect(r.calls.filter((c) => new URL(c.url).host === PUB).map((c) => [c.family, !!c.key])).toEqual([[4, false], [6, false], [4, true]]);
     });
 
     test('the ROW decides, not what the origin says: an APP row whose origin answers "public" fails host_kind and still gets the app proofs', async () => {

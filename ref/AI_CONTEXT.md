@@ -322,8 +322,10 @@ body. Governing migrations in `ref/migrations/`.*
   brand row on `loadManageSettings` (`loadManageSettingsFor`): texts, fallback link,
   logo, site, phone, tab icon (`favicon_url`, null = the pages' built-in firm icons —
   also in the booking config, from the view's brand; BR10); the view's logo still wins;
-  allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) stays
-  the firm, `favicon_url` null (Host-branding is the hosts arc's). `getCached` hands out copies and a generation counter stops a read in
+  allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) is
+  the brand of the public HOST the request came for (`hosts.brand_id` through
+  `frontDoor.hostOf` → `publicHosts.brandOf`, the same overlay; `no-store`), else the firm
+  with `favicon_url` null (hosts-routes S4c1b). `getCached` hands out copies and a generation counter stops a read in
   flight across a write from re-caching the old row. Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`

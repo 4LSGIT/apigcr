@@ -35,7 +35,9 @@
  * "call us" phone are the brand's where the brand has one, else the firm's
  * (loadManageSettingsFor); the texts go out from the brand's line. The
  * policy toggles, the cutoff and the horizon are firm-wide, never branded.
- * /api/manage-config has no appointment, so it is always the firm.
+ * /api/manage-config has no appointment: it is the brand of the public HOST
+ * the request came for (hosts.brand_id — a dead link on a brand's host shows
+ * that brand), else the firm.
  * Reschedule/rebook keep provider, type, length identical; changing those
  * = call the office.
  *
@@ -105,7 +107,7 @@
  *
  * ALL of /m, /m/*, /api/m/* carry X-Robots-Tag noindex on the landing host —
  * appt_manage_token is a bearer credential in the path. /api/manage-config
- * does not (firm-public config, no token in any variant).
+ * does not (public config of the firm or of the host's brand, no token in any variant).
  */
 
 const express = require('express');
@@ -515,23 +517,51 @@ router.get('/m', serveManageShell);   // tokenless / empty-token → branded fal
 //
 // The invalid-token page has NO appt to read (its /api/m/:token GET 404s),
 // so it fetches the resolved booking-CTA fallback here instead of dead-ending.
-// Returns ONLY firm-public config (a booking/site URL + the office phone —
-// both already public on the firm website); no per-appt or contact data, so
-// no token and no rate limit. Distinct 2-segment path → never shadows
+// Returns ONLY public config (a booking/site URL + the office phone — both
+// already public on the website); no per-appt or contact data, so no token
+// and no rate limit. WHOSE config is decided by the host the request came for
+// (lib/frontDoor.hostOf — x-original-host only from the front door once the
+// mode is accept): a public host that carries a brand (hosts.brand_id) gets
+// that brand laid over the firm, exactly as an appointment of the brand does
+// (loadManageSettingsFor — a retired brand still applies: the host row says
+// whose host it is); the firm's hosts, the app host and an unknown host get
+// the firm. The answer depends on the host, so it says no-store: a cache in
+// front keyed on the origin's URL would hand one host's answer to another. Distinct 2-segment path → never shadows
 // /api/m/:token or the single-segment static catch-all.
 // ─────────────────────────────────────────────────────────────
 
+/** `{ brand_id }` of the public host this request came for, or null: the firm's host, the app host, an unknown one, or a host list that cannot be read. */
+function hostBrand(req) {
+  try {
+    const brandId = require('../lib/publicHosts').brandOf(require('../lib/frontDoor').hostOf(req));   // lazy require (convention)
+    return brandId == null ? null : { brand_id: brandId };
+  } catch (_) {
+    return null;
+  }
+}
+
 router.get('/api/manage-config', async (req, res) => {
   try {
-    const cfg = await loadManageSettings(req.db);
+    const brand = hostBrand(req);
+    let cfg;
+    try {
+      cfg = await loadManageSettingsFor(req.db, brand);
+    } catch (err) {
+      // A brand that cannot be read must not cost the dead-link page its
+      // logo, button and phone: the firm's then, as before this route knew hosts.
+      if (!brand) throw err;
+      console.error('GET /api/manage-config: brand overlay failed, answering as the firm:', err && err.message);
+      cfg = await loadManageSettings(req.db);
+    }
     const fb  = resolveFallback(cfg);
+    res.set('Cache-Control', 'no-store');
     res.json({
       fallback: {                 // { kind:'book'|'site'|'none', url, button_text }
         kind:        fb.kind,
         url:         fb.url,
         button_text: fb.button_text,
       },
-      logo_url:      cfg.firm_logo_url,   // firm logo (no view to brand from on a bad token)
+      logo_url:      cfg.firm_logo_url,   // the host's brand's logo, else the firm's (no view to brand from on a bad token)
       logo_link_url: cfg.firm_site_url,
       firm_phone:    cfg.firm_phone,
       favicon_url:   cfg.favicon_url,     // null → the page's built-in icons

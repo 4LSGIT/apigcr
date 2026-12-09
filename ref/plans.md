@@ -487,7 +487,10 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     with one of each made by hand). Not yet done against the real account: a
     second `deploy` with the Custom Domain in place.
   Still unmeasured:
-  - Which Workers plan the IT account is on, before a host with real traffic:
+  - The IT account is on the Workers FREE plan (Fred, 2026-12-09) — enough
+    for the platform host and a brand's booking paths; the Paid plan is a
+    prerequisite of the crossover, and the app's daily request count is to be
+    read from the Cloud Run logs before it:
     the Free plan allows 100,000 requests a day and 10 ms of CPU per request
     (Cloudflare's pricing page, read 2026-12-08). Past the daily limit Cloudflare answers error 1027;
     a ROUTE has a fail mode (Workers limits page, read 2026-12-09): fail

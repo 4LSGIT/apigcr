@@ -411,7 +411,7 @@
     hide('state-loading');
     hide('main');
     show('state-invalid');
-    // No appt to read here — fetch the token-less config for the firm logo +
+    // No appt to read here — fetch the token-less config (the host's brand, else the firm) for the logo +
     // resolved booking/site CTA so the dead link is branded, not a dead end.
     apiGet('/api/manage-config')
       .then(function (r) {

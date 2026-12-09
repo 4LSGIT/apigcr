@@ -638,7 +638,7 @@
     show('state-unavailable');
     scheduleResize(true);
     // No view config on a dead/inactive slug (its /config 404s), so there's no
-    // branding to render from. Fetch the token-less firm config for the logo +
+    // branding to render from. Fetch the token-less config (the host's brand, else the firm) for the logo +
     // a general fallback CTA so the dead end is branded, not a bare message.
     apiGet('/api/manage-config')
       .then(function (r) {

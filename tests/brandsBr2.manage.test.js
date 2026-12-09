@@ -10,7 +10,8 @@
  *   - The cancel and reschedule texts: the brand's template else the firm's,
  *     sent from the brand's line else sms_default_from; the template sees the
  *     brand ({{firm.*}} merged) with no lookup of the appointment.
- *   - GET /api/manage-config (no token) stays the firm.
+ *   - GET /api/manage-config (no token) is the brand of the public host the
+ *     request came for (hosts.brand_id), else the firm.
  *
  * "REGRESSION" tests pin the UNBRANDED response, text, sender and statements
  * against literals written from the code before brands; they were run green
@@ -201,12 +202,80 @@ describe('GET /api/m/:token', () => {
     expect([r.can_cancel, r.can_reschedule, r.cutoff_min, r.horizon_days]).toEqual([true, false, 15, 45]);
   });
 
-  test('GET /api/manage-config (no token) stays the firm and reads no brand', async () => {
-    world({ appt: { brand_id: 3 } });
-    const r = await (await fetch(`${base}/api/manage-config`, { headers: headers() })).json();
-    expect(r).toMatchObject({ logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example', firm_phone: '(248) 555-0100', favicon_url: null });
-    expect(JSON.stringify(r)).not.toMatch(/vmc/);
-    expect(db.count(BRAND_ROW)).toBe(0);
+  // hosts-routes S4c1b: no token, so no appointment — the HOST decides whose page it is
+  describe('GET /api/manage-config (no token) is branded by the public host the request came for', () => {
+    const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
+    const HOSTS = [
+      { id: 1, hostname: 'firm.example', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+      { id: 2, hostname: 'vmc.example', is_primary: 1, redirect_to_primary: 0, brand_id: 3 },
+      { id: 3, hostname: 'gone.example', is_primary: 1, redirect_to_primary: 0, brand_id: 99 },
+    ];
+    const FIRM_ANSWER = { fallback: { kind: 'book', url: 'https://firm.example/book', button_text: 'Book with the firm' },
+      logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example', firm_phone: '(248) 555-0100', favicon_url: null };
+    const config = async (host) => {
+      const res = await fetch(`${base}/api/manage-config`, { headers: { ...headers(), ...(host ? { 'x-original-host': host } : {}) } });
+      return { res, json: await res.json() };
+    };
+    beforeEach(() => seedPublicHosts(HOSTS));
+    afterAll(() => resetPublicHosts());
+
+    test.each([
+      ['no host header beyond the socket\'s', null],
+      ['the firm\'s own public host', 'firm.example'],
+      ['a host that is no row', 'elsewhere.example'],
+    ])('%s: the firm, and no brand is read', async (_n, host) => {
+      world({ appt: { brand_id: 3 } });
+      const { res, json } = await config(host);
+      expect(json).toEqual(FIRM_ANSWER);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(db.count(BRAND_ROW)).toBe(0);
+    });
+
+    test('a brand\'s host: the brand\'s link, logo, site, phone and tab icon — what an appointment of the brand gets', async () => {
+      world();
+      const { res, json } = await config('vmc.example');
+      expect(json).toEqual({ fallback: { kind: 'book', url: 'https://vmc.example/book', button_text: 'Book a mediation' },
+        logo_url: 'https://vmc.example/logo.png', logo_link_url: 'https://vmc.example/', firm_phone: '(248) 783-2000', favicon_url: 'https://vmc.example/favicon.ico' });
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(db.count(BRAND_ROW)).toBe(1);
+    });
+
+    test('a brand that has only some of them: the rest are the firm\'s', async () => {
+      world({ brands: { 3: brandWithout('logo_url', 'phone', 'manage_fallback_url', 'favicon_url') } });
+      const { json } = await config('VMC.example:443');
+      expect(json).toEqual({ ...FIRM_ANSWER, logo_link_url: 'https://vmc.example/' });
+    });
+
+    test('a host whose brand row is gone: the firm', async () => {
+      world();
+      expect((await config('gone.example')).json).toEqual(FIRM_ANSWER);
+    });
+
+    test('the brand\'s row cannot be read: the firm, not a 500; a retired brand still applies', async () => {
+      world();
+      const spy = jest.spyOn(brandService, 'getCached').mockRejectedValue(new Error('brands-boom'));
+      const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const { res, json } = await config('vmc.example');
+        expect(res.status).toBe(200);
+        expect(json).toEqual(FIRM_ANSWER);
+        expect(quiet.mock.calls.join(' ')).toMatch(/brand overlay failed.*brands-boom/);
+      } finally { spy.mockRestore(); quiet.mockRestore(); }
+      world({ brands: { 3: { ...BRAND, active: 0 } } });
+      brandService.invalidate();
+      expect((await config('vmc.example')).json.logo_url).toBe('https://vmc.example/logo.png');
+    });
+
+    test('a host list that cannot be read: the firm, not an error', async () => {
+      world();
+      const publicHosts = require('../lib/publicHosts');
+      const spy = jest.spyOn(publicHosts, 'brandOf').mockImplementation(() => { throw new Error('hosts-boom'); });
+      try {
+        const { res, json } = await config('vmc.example');
+        expect(res.status).toBe(200);
+        expect(json).toEqual(FIRM_ANSWER);
+      } finally { spy.mockRestore(); }
+    });
   });
 });
 

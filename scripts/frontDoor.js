@@ -1073,6 +1073,11 @@ async function cloudflareRanges(ctx) {
  * (opts.rawPath, else the URL's own), is not exactly the diagnostic path,
  * optionally followed by ?query: every other path of such a host may be
  * answered by the brand's own site, or by a route that is not ours.
+ * `pub` is then { origin, families }: a request to that origin (the public
+ * host itself) must also NAME an address family, one of `families` — those
+ * whose keyless question was answered by our key gate (the gate below). A
+ * request that leaves the family to the system could travel a road nobody
+ * asked. Requests to any other origin (the app's own host) name what they like.
  */
 const PUBLIC_KEY_PATH = /^\/api\/readonly\/front-door(?:\?[^#]*)?$/;
 function keyedSender(ctx, key, pub) {
@@ -1081,6 +1086,13 @@ function keyedSender(ctx, key, pub) {
     if (wire == null) { const u = new URL(url); wire = u.pathname + u.search; }
     if (pub && !PUBLIC_KEY_PATH.test(String(wire))) {
       throw new Stop(`refused to send the session key to the path ${String(wire).slice(0, 120)} of a public host — it goes only to ${DIAG}, as written. Nothing was sent for it`);
+    }
+    // fail closed: a public sender that was not told its origin treats every request as one to the public host
+    if (pub && (typeof pub.origin !== 'string' || new URL(url).origin === pub.origin)) {
+      const passed = Array.isArray(pub.families) ? pub.families : [];
+      if (!passed.includes(opts.family)) {
+        throw new Stop(`refused to send the session key to a public host ${opts.family == null ? 'without naming an address family' : `over IPv${String(opts.family).slice(0, 4)}`} — it goes only over a family whose keyless question the app's key gate answered (${passed.map((f) => 'IPv' + f).join(', ') || 'none'}). Nothing was sent for it`);
+      }
     }
     return ctx.req(url, { ...opts, headers: { 'x-readonly-api-key': key, ...(opts.headers || {}) } });
   };
@@ -1197,7 +1209,12 @@ function notOurKeyGate(r) {
  * routes, read from Cloudflare, send the diagnostic path of this hostname to
  * the Worker and to no other; (b) asked WITHOUT a key, the path answers as
  * our app's key gate through Cloudflare (notOurKeyGate — the routes alone do
- * not show the hostname is proxied at all). Throws Stop otherwise. → the patterns that send it to the Worker.
+ * not show the hostname is proxied at all) — asked over IPv4 and over IPv6,
+ * each named: a family this machine cannot reach the host over is untested;
+ * a family that ANSWERS as anything else ends the stage; one must pass.
+ * Throws Stop otherwise. → { patterns: the routes that send the path to the
+ * Worker, families: the families that passed — the only ones a request with
+ * the key may name (keyedSender) }.
  */
 async function assertKeyMayGoToPublicHost(ctx, host, via) {
   const unsent = 'No request carrying the session key was sent.';
@@ -1209,13 +1226,28 @@ async function assertKeyMayGoToPublicHost(ctx, host, via) {
   // our own route: under-matched on purpose
   const cover = trig.routes.filter((r) => r.script === WORKER && L.routeCoversUrl(r.pattern, host, DIAG));
   if (!cover.length) throw new Stop(`no route naming ${WORKER} covers ${host}${DIAG} — the brand's own site would answer it. Add the route ${host}${DIAG}* → ${WORKER} (${PUBLIC_RUNBOOK}, step (c)). ${unsent}`);
-  let r;
-  try { r = await ctx.req(via + DIAG); } catch (e) { throw new Stop(`${host} did not answer the question asked without a key (${e.message}). ${unsent}`); }
-  const why = notOurKeyGate(r);
-  if (why) throw new Stop(`${host}${DIAG} ${why} — whatever answered is not shown to be the app (the hostname's DNS record is not proxied, the route is new and not everywhere yet, the Worker lacks a secret, or the app does not know the host). ${unsent}`);
-  ctx.out(`  ✓ ${cover.map((x) => x.pattern).join(', ')} → ${WORKER}, and without a key the path answers 401 (the app's key gate, through Cloudflare): the session key may go there`);
-  return cover.map((x) => x.pattern);
+  // each family is its own road to the host (its own DNS record): the keyless question over each, named
+  const families = [];
+  const unreached = [];
+  for (const fam of [4, 6]) {
+    let r;
+    try { r = await ctx.req(via + DIAG, { family: fam }); } catch (e) {
+      // "untested" is for a family this machine has no road over (no address of that family, no network).
+      // Anything else — a reset, a TLS failure, a timeout — is an answer of a kind, from we do not know whom.
+      if (!NO_ROAD.has(e.code)) throw new Stop(`over IPv${fam}, ${host}${DIAG} asked without a key ended in ${String(e.code || e.message).slice(0, 60)} — not a missing network, so whatever is there is not shown to be the app. ${unsent}`);
+      unreached.push(`IPv${fam}: ${e.code || e.message}`); ctx.out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
+    const why = notOurKeyGate(r);
+    if (why) throw new Stop(`over IPv${fam}, ${host}${DIAG} ${why} — whatever answered is not shown to be the app (the hostname's DNS record is not proxied, the route is new and not everywhere yet, the Worker lacks a secret, or the app does not know the host). ${unsent}`);
+    families.push(fam);
+  }
+  if (!families.length) throw new Stop(`${host} did not answer the question asked without a key over either address family (${unreached.join('; ')}). ${unsent}`);
+  const over = families.map((f) => 'IPv' + f).join(' and ');
+  ctx.out(`  ✓ ${cover.map((x) => x.pattern).join(', ')} → ${WORKER}, and without a key the path answers 401 (the app's key gate, through Cloudflare) over ${over}: the session key may go there, over ${over} only`);
+  return { patterns: cover.map((x) => x.pattern), families };
 }
+
+/** The errors that mean "this machine has no road to the host over that address family" — nothing else is untested. */
+const NO_ROAD = new Set(['ENETUNREACH', 'EHOSTUNREACH', 'EADDRNOTAVAIL', 'ENETDOWN', 'ENOTFOUND']);
 
 /** `path` through the host twice: is Cloudflare's cache out of the way? → { seen: [status…], ok, first } */
 async function cacheTwice(ctx, via, path) {
@@ -1240,9 +1272,12 @@ async function stageProve(ctx) {
   // a public host: only the routed paths reach the Worker; every other path is the brand's own site
   const pub = kind === 'public';
   if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG} and /api/manage-config, nothing else`);
-  const keyRoutes = pub ? await assertKeyMayGoToPublicHost(ctx, host, via) : null;
-  // every request of this stage that carries the key goes through this one sender
-  const send = keyedSender(ctx, key, pub);
+  const gate = pub ? await assertKeyMayGoToPublicHost(ctx, host, via) : null;
+  const keyRoutes = gate && gate.patterns;
+  // every request of this stage that carries the key goes through this one sender; to a public host each one
+  // names a family that passed the gate — `pin` is the first of them, for the requests that are not about a family
+  const send = keyedSender(ctx, key, pub ? { origin: new URL(via).origin, families: gate.families } : false);
+  const pin = pub ? { family: gate.families[0] } : {};
   const UP = ctx.uploadBytes;
   const fails = [];
   // a name that does not resolve, or no network to send on: this machine's, not an answer from the host
@@ -1252,7 +1287,7 @@ async function stageProve(ctx) {
 
   // 1. the headline facts
   let w;
-  try { w = await diag(send, via); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
+  try { w = await diag(send, via, pin); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
   if (!w.j) {
     const hint = w.status === 522 ? 'no Worker route yet' : w.status === 503 ? 'the Worker is routed but lacks a secret' : w.status === 404 ? 'the diagnostic route is not live' : w.status === 401 || w.status === 403 ? keyHint(w.status) : 'unexpected';
     if (pub && ![401, 403, 503].includes(w.status)) return noGo(`${host}${DIAG} answered ${w.status} without the expected body — on a public host that is the brand's own site answering unless the route ${host}${DIAG}* names the Worker (${PUBLIC_RUNBOOK}); or the app does not know the host as public yet (the row is under a minute old).`);
@@ -1277,13 +1312,7 @@ async function stageProve(ctx) {
   let families = 0;
   for (const fam of [4, 6]) {
     let dw; let dd;
-    if (pub) {
-      // each family is its own road to the host (its own DNS record): the keyless question first, over this family
-      let k;
-      try { k = await ctx.req(via + DIAG, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
-      const why = notOurKeyGate(k);
-      if (why) { fail(`keyless IPv${fam}`, `over IPv${fam} ${host}${DIAG} ${why} — the request carrying the session key was NOT sent over IPv${fam}`); continue; }
-    }
+    if (pub && !gate.families.includes(fam)) continue;          // untested: the gate said so above, and the sender would refuse it
     try { dw = await diag(send, via, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
     try { dd = await diag(send, app, { family: fam }); } catch (e) { dd = null; }
     if (!dw.j) { fail(`client_ip IPv${fam}`, `through the Worker the route answered ${dw.status}`); continue; }
@@ -1310,7 +1339,7 @@ async function stageProve(ctx) {
   const chunked = () => ({ stream: Readable.from((function* slices() { for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536); })()) });
   for (const [name, body] of [['with content-length', bytes], ['streamed (chunked)', chunked()]]) {
     try {
-      const u = await diag(send, via, { method: 'POST', body, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
+      const u = await diag(send, via, { ...pin, method: 'POST', body, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
       const b = u.j && u.j.body;
       if (!b) { fail(`upload ${name}`, `answered ${u.status} with no body report`); continue; }
       if (b.note) { fail(`upload ${name}`, `the body did not stream to the route: the origin says "${String(b.note).slice(0, 60)}"`); continue; }
@@ -1336,7 +1365,7 @@ async function stageProve(ctx) {
   for (const [i, p] of forms.entries()) {
     const cell = async (base) => {
       try {
-        const r = await send(base, { rawPath: p });
+        const r = await send(base, { rawPath: p, ...(base === via ? pin : {}) });
         const b = json(r);
         return b && b.seen ? `${r.status} ${b.seen.path}` : `${r.status} (not the route)`;
       } catch (e) { if (e instanceof Stop) throw e; return `error ${e.code || e.message}`; }
