@@ -277,6 +277,11 @@ body. Governing migrations in `ref/migrations/`.*
   the resolver, one bare token at a time, read AFTER the run's variables; unfillable → `''`).
   `PUT /workflows/:id` is the only writer of the three `default_*_id_from` keys
   (ref/BRANDS_DESIGN.md "Workflow steps").
+- **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
+  (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
+  symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is
+  always the firm's), the recall notice's "from", and the form PDF logo (case or
+  appointment link). No column, no setting; an unbranded case reads what it read.
 - **Brands BR7 — an operational campaign may be sent as a brand (12-09):**
   `campaigns.brand_id` (NULL = the firm), set only by `createCampaign` through
   `campaignService.campaignBrand` — null or an ACTIVE brand, and refused on a marketing

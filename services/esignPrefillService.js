@@ -38,6 +38,8 @@
  *             cfgJson). firm_name / firm_attorney_name keep a literal fallback
  *             so a cleared setting degrades to the previous hardcoded value;
  *             firm_address has none — see the comment at those resolvers.
+ *             On a case that belongs to a brand (cases.brand_id) the brand's
+ *             own name / phone / email / site_url / address come first.
  *   trustee.* — the matched entry of the trustee roster (contacts with a
  *             contact_roles role='trustee' row, loaded by lib/trusteeRoster
  *             into buildContext — slice 7; formerly the fe-trustees setting),
@@ -212,6 +214,15 @@ async function buildContext(db, { linkableType, linkableId } = {}) {
   ctx.caseRow = caseRow || null;
   if (!caseRow) return ctx;
 
+  // The case's brand (cases.brand_id; NULL = the firm): the firm.* resolvers
+  // are SYNC over the context, so the row is loaded here and stashed under a
+  // non-enumerable symbol, like the trustee roster below. A read that fails
+  // THROWS: a document that names the wrong business is worse than no document.
+  if (caseRow.brand_id != null) {
+    const brand = await require('./brandService').getCached(db, caseRow.brand_id); // lazy
+    Object.defineProperty(ctx, _BRAND, { value: brand || null, enumerable: false, configurable: true, writable: true });
+  }
+
   // Primary → debtor1. MIN(contact_id) among Primaries = searchCases's rule.
   const [[d1]] = await db.query(
     `SELECT co.*
@@ -382,10 +393,15 @@ const RESOLVERS = Object.freeze({
   // firm — app_settings via firmConfig. Same fallback rationale as above:
   // 'Legal Solutions Group' is the display name used repo-wide
   // (routes/api.redirects.js, public/docReq.html, views/v.html).
-  'firm.name':    () => s(cfg('firm_name')) || 'Legal Solutions Group',
-  'firm.phone':   () => formatPhone(cfg('fe-firm_phone')),
-  'firm.email':   () => s(cfg('firm_email')),
-  'firm.website': () => s(cfg('fe-firm_site_url')),
+  //
+  // A case that belongs to a brand (cases.brand_id) reads the BRAND's own value
+  // where the brand has one, the firm's otherwise — the merge {{firm.*}} has in
+  // a sequence step (brandService.mergeTemplateIdentity). attorney.name above is
+  // never a brand's (ref/BRANDS_DESIGN.md ruling 7). No brand: exactly as before.
+  'firm.name':    (ctx) => _brandValue(ctx, 'name') || s(cfg('firm_name')) || 'Legal Solutions Group',
+  'firm.phone':   (ctx) => formatPhone(_brandValue(ctx, 'phone') || cfg('fe-firm_phone')),
+  'firm.email':   (ctx) => _brandValue(ctx, 'email') || s(cfg('firm_email')),
+  'firm.website': (ctx) => _brandValue(ctx, 'site_url') || s(cfg('fe-firm_site_url')),
 
   // firm.address — THREE resolvers over one `json_array` setting, because
   // LAYOUT BELONGS TO THE TEMPLATE, NOT THE DATA. interpolateTemplate
@@ -401,13 +417,23 @@ const RESOLVERS = Object.freeze({
   // key `required: true` then HARD-FAILS the send (esignSendService
   // ESIGN_MISSING_REQUIRED) rather than mailing a contract with a blank
   // address. Mark it required in prefill_schema.
-  'firm.address':       () => _addressLines().join(', '),
-  'firm.address_line1': () => _addressLines()[0] || '',
-  'firm.address_line2': () => _addressLines().slice(1).join(', '),
+  'firm.address':       (ctx) => _addressLines(ctx).join(', '),
+  'firm.address_line1': (ctx) => _addressLines(ctx)[0] || '',
+  'firm.address_line2': (ctx) => _addressLines(ctx).slice(1).join(', '),
 });
 
+/** buildContext's stash of the case's brand row (absent = the firm). */
+const _BRAND = Symbol('brand');
+
+/** The brand's own value of a field, trimmed; '' when the case has no brand or the brand has none. */
+function _brandValue(ctx, field) {
+  const brand = ctx && ctx[_BRAND];
+  return brand ? s(brand[field]) : '';
+}
+
 /**
- * The firm's mailing address as trimmed, non-empty lines.
+ * The mailing address as trimmed, non-empty lines: the brand's own when the
+ * context's case has a brand with one, else the firm's.
  *
  * Setting `firm_address` is type `json_array` — validated as an array by
  * PUT /api/app-settings (lib/settingsRegistry.js TYPE_VALIDATORS) — but
@@ -416,7 +442,13 @@ const RESOLVERS = Object.freeze({
  *
  * @returns {string[]}
  */
-function _addressLines() {
+function _addressLines(ctx) {
+  // The brand's own address when it has one — whole, never mixed with the firm's lines.
+  const brand = ctx && ctx[_BRAND];
+  if (brand && Array.isArray(brand.postal_address)) {
+    const own = brand.postal_address.map(s).filter(Boolean);
+    if (own.length) return own;
+  }
   const raw = cfgJson('firm_address', null);
   if (!Array.isArray(raw)) return [];
   return raw.map(s).filter(Boolean);
@@ -798,6 +830,7 @@ module.exports = {
   // slice 7 — the ctx key buildContext stores the trustee roster under
   // (tests inject fixtures through it)
   _TRUSTEE_ROSTER,
+  _BRAND,
   // formatting — shared with sendFromTemplate (caller-override formatting)
   formatValue,
   formatPhone,

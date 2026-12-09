@@ -471,26 +471,53 @@ function buildSubmissionHtml(bundle, opts = {}) {
 // Logo — fetched by THIS process, inlined, memoized
 // ─────────────────────────────────────────────────────────────────────────────
 
-let _logoCache = { url: null, dataUri: null };
+let _logoCache = new Map();   // url → dataUri | null; a handful of URLs (the firm's, each brand's)
 
 /** For tests. */
-function _resetLogoCacheForTest() { _logoCache = { url: null, dataUri: null }; }
+function _resetLogoCacheForTest() { _logoCache = new Map(); }
 
 /**
- * app_settings 'fe-firm_logo_url' → data URI. Memoized per URL for the
+ * The logo URL of the brand a submission belongs to — through its case
+ * (cases.brand_id) or its appointment (appts.brand_id) — or null: no link, no
+ * brand, a brand without a logo, or a failed read. NEVER throws.
+ */
+async function _brandLogoUrl(db, sub) {
+  try {
+    const t = sub && sub.link_type;
+    let sql = null;
+    if (t === 'case') sql = 'SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1';
+    else if (t === 'appt') sql = 'SELECT brand_id FROM appts WHERE appt_id = ? LIMIT 1';
+    if (!sql || sub.link_id == null) return null;
+    const [[row]] = await db.query(sql, [String(sub.link_id)]);
+    if (!row || row.brand_id == null) return null;
+    const brand = await require('./brandService').getCached(db, row.brand_id);   // deferred require (convention)
+    const url = brand && brand.logo_url != null ? String(brand.logo_url).trim() : '';
+    return url || null;
+  } catch (err) {
+    console.warn(`[FORM PDF] brand logo lookup failed: ${err.message}`);
+    return null;
+  }
+}
+
+/**
+ * The submission's brand logo (_brandLogoUrl), else app_settings
+ * 'fe-firm_logo_url' → data URI. A brand logo that will not load leaves the
+ * page without one — never the firm's on a brand's document. Memoized per URL for the
  * process lifetime (a settings change picks up on the next cold start or URL
  * edit). NEVER throws — a letterhead must not sink a filing.
  */
-async function _logoDataUri(db) {
-  let url = null;
-  try {
-    const raw = await getSetting(db, LOGO_URL_KEY);
-    if (raw != null && String(raw).trim() !== '') url = String(raw).trim();
-  } catch (err) {
-    console.warn(`[FORM PDF] ${LOGO_URL_KEY} lookup failed: ${err.message}`);
+async function _logoDataUri(db, sub = null) {
+  let url = sub ? await _brandLogoUrl(db, sub) : null;
+  if (!url) {
+    try {
+      const raw = await getSetting(db, LOGO_URL_KEY);
+      if (raw != null && String(raw).trim() !== '') url = String(raw).trim();
+    } catch (err) {
+      console.warn(`[FORM PDF] ${LOGO_URL_KEY} lookup failed: ${err.message}`);
+    }
   }
   if (!url) return null;
-  if (_logoCache.url === url) return _logoCache.dataUri;
+  if (_logoCache.has(url)) return _logoCache.get(url);
 
   let dataUri = null;
   const controller = new AbortController();
@@ -513,7 +540,7 @@ async function _logoDataUri(db) {
   } finally {
     clearTimeout(tHandle);
   }
-  _logoCache = { url, dataUri };   // failures memoize too — one attempt per URL per process
+  _logoCache.set(url, dataUri);   // failures memoize too — one attempt per URL per process
   return dataUri;
 }
 
@@ -635,7 +662,7 @@ async function renderSubmissionPdf(db, { submissionId, filename: filenameOverrid
   }
 
   const [logoDataUri, linkLabel] = await Promise.all([
-    _logoDataUri(db),
+    _logoDataUri(db, sub),
     _linkLabel(db, sub),
   ]);
   const html = buildSubmissionHtml(bundle, { logoDataUri, linkLabel });

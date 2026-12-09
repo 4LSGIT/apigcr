@@ -147,6 +147,25 @@ campaign is what it always was.
 - A campaign already scheduled keeps its brand if the brand is retired before
   it goes out.
 
+### Documents for a brand's case
+
+A document made for a case that belongs to a brand carries the brand:
+
+- **E-sign.** A template's firm fields — firm name, phone, email, website and
+  address — are filled with the brand's own value where the brand has one, and
+  the firm's where it does not. The address is the brand's whole address or the
+  firm's whole address, never lines of both. The attorney's name is always the
+  law firm's. A request sent for a contact, or for a case with no brand, reads
+  the firm, as before.
+- **The "signature request cancelled" email** says the request was from the
+  brand the case has when the request is cancelled.
+- **Form PDFs.** The logo at the top is the brand's when the form was submitted
+  for a brand's case or appointment and the brand has a logo; the firm's
+  otherwise. A brand logo that will not load leaves the PDF without a logo.
+
+Nothing is chosen per document: change the case's brand and the next document
+follows it. A document already sent keeps what it said.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the
@@ -168,8 +187,9 @@ campaign is what it always was.
   have is not sent, and the preview shows the field as unresolved. An
   operational campaign can be sent as a brand — "A campaign sent as a brand"
   below.
-- The **client portal**, **e-sign** documents and **form PDFs** — the firm's
-  identity. `{{brand.*}}` is refused in e-sign fields and portal cards.
+- The **client portal** — the firm's identity. `{{brand.*}}` is refused in
+  portal cards, and in e-sign fields (an e-sign template's firm fields follow
+  the case's brand by themselves — "Documents for a brand's case" above).
 - **Workflow steps** in a run that is tied to no appointment and no case. A workflow
   step can use `{{firm.*}}`, `{{brand.*}}` and `{{staff.*}}`, but the brand
   and the person come from the run's own appointment or case — set on the

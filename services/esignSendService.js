@@ -1367,7 +1367,18 @@ async function _tryNotifyRecall(db, row, reason) {
       });
       return;
     }
-    const firmName = cfg('firm_name') || 'Legal Solutions Group';
+    // A request on a brand's case is "from" the brand, as its document was
+    // (esignPrefillService firm.name). A failed read names the firm, as before brands.
+    let firmName = cfg('firm_name') || 'Legal Solutions Group';
+    if (row.linkable_type === 'case' && row.linkable_id != null) {
+      try {
+        const [[c]] = await db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [String(row.linkable_id)]);
+        const brand = c && c.brand_id != null ? await require('./brandService').getCached(db, c.brand_id) : null;
+        if (brand && brand.name) firmName = brand.name;
+      } catch (err) {
+        console.warn(`[ESIGN] recall notice: brand lookup failed for case ${row.linkable_id}: ${err.message}`);
+      }
+    }
 
     // G1: the escaper moved out with the template branch. Same function, one
     // definition — a second copy here is how two escapers drift apart.

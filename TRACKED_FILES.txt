@@ -1445,6 +1445,7 @@ tests/brandsBr6dUi.test.js
 tests/brandsBr7.test.js
 tests/brandsBr7a.mysql.test.js
 tests/brandsBr7b.mysql.test.js
+tests/brandsBr8.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js
