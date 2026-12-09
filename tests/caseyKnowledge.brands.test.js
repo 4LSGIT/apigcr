@@ -68,7 +68,7 @@ test('the brands chapter carries the facts in indexed prose (not only in code bl
     'users.default_phone',                                   // the sender idiom, named outside its code block
     'No brand = the firm',
     'Each detail falls back **on its own**',
-    '### Appointments staff create', 'The firm (no brand)', 'Campaigns', 'Workflow steps', 'Opt-outs',
+    '### Appointments staff create', 'The firm (no brand)', 'Marketing campaigns', '### A campaign sent as a brand', 'Workflow steps', 'Opt-outs',
     'firm.attorney_name',
     'appts.brand_id',
   ]) expect(md).toContain(fact);
@@ -83,7 +83,9 @@ test('the system prompt names both placeholder families, where they work, and th
   expect(text).toMatch(/In workflow steps they work bare \(no \|default: or other modifier\) and read the RUN's own appointment, else its case/);
   expect(text).not.toMatch(/not in workflow steps/);
   // campaigns: the firm's six snapshot fields exist; the brand and the merge do not
-  expect(text).toMatch(/A campaign has no brand: only \{\{firm\.name\}\}/);
+  expect(text).toMatch(/A MARKETING campaign has no brand: only \{\{firm\.name\}\}/);
+  // BR7: an operational campaign may carry one
+  expect(text).toMatch(/An OPERATIONAL campaign may be sent as a brand \(campaigns\.brand_id/);
   expect(text).not.toMatch(/not in workflow steps, campaigns/);
   expect(text).toContain('05-Subsystems/18-brands');
   expect(text).toMatch(/appts\.brand_id/);

@@ -122,7 +122,8 @@ router.get('/api/campaigns/case-types', jwtOrApiKey, async (req, res) => {
 // GET /campaigns/compose-options — what the compose form offers (C1)
 //
 // { marketing_senders, topics, operational_cap, marketing_rate,
-//   marketing_enabled, can_bulk }. The marketing senders are the bulk_ok rows
+//   marketing_enabled, can_bulk, brands }. `brands` (BR7): the active brands an
+// operational campaign may be sent as. The marketing senders are the bulk_ok rows
 // firm-data's emailFrom leaves out (the T1 fence stays where it is: this is
 // a separate, campaign-only source). Display only — createCampaign decides.
 // MUST stay above /campaigns/:id.
@@ -202,10 +203,14 @@ router.post('/api/campaigns/preview', jwtOrApiKey, async (req, res) => {
     // type: 'email' (default — values HTML-escaped) | 'sms' (verbatim text)
     const result = await campaignService.previewCampaign(req.db, {
       body, subject, contactId, type: type === 'sms' ? 'sms' : 'email',
-      class: klass === 'marketing' ? 'marketing' : 'operational'
+      class: klass === 'marketing' ? 'marketing' : 'operational',
+      // BR7: the brand the campaign would be sent as (operational only).
+      brandId: req.body.brand_id ?? null,
     });
     res.json(result);
   } catch (err) {
+    const known = campaignErrorBody(err);
+    if (known) return res.status(known.status).json(known.body);
     console.error('[POST /campaigns/preview]', err);
     res.status(500).json({ error: err.message });
   }
@@ -241,6 +246,8 @@ router.post('/api/campaigns', jwtOrApiKey, async (req, res) => {
       confirmCount: confirmCount ?? null,
       // C3: the Designer design the body came from (provenance; createCampaign validates it).
       designId: req.body.design_id ?? null,
+      // BR7: the brand the campaign speaks for (createCampaign validates it; absent = the firm).
+      brandId: req.body.brand_id ?? null,
       auth: req.auth,
       request: {
         route: req.originalUrl,

@@ -69,7 +69,8 @@ maybe('the C3 migration on real MySQL', () => {
   async function fresh() {
     await q('DROP TABLE IF EXISTS email_designs');
     await schema.build(pool, BUILT);
-    if ((await colsOf('campaigns')).includes('design_id')) await q('ALTER TABLE campaigns DROP COLUMN design_id');
+    // Strip C3's own column and the LATER slices' columns the script tolerates (the dump carries them).
+    for (const n of (await colsOf('campaigns')).filter((x) => x === 'design_id' || m.LATER_COLUMNS.includes(x))) await q(`ALTER TABLE campaigns DROP COLUMN ${n}`);
     await q("INSERT INTO campaigns (campaign_id, type, sender, body, status, contact_count) VALUES (1, 'email', 'a@x.test', 'b', 'sent', 2)");
     lines.length = 0;
   }
@@ -176,7 +177,11 @@ maybe('the C3 migration on real MySQL', () => {
     expect((await m.run(conn, { ...quiet, apply: true })).ok).toBe(true);
     expect((await c1.run(conn, { say: () => {} })).ok).toBe(true);
     expect((await c2.run(conn, { say: () => {} })).ok).toBe(true);
+    // A later slice's column (brands BR7) is tolerated by all three — and nothing else is.
+    await q('ALTER TABLE campaigns ADD COLUMN brand_id int unsigned NULL');
+    for (const s of [m, c1, c2]) expect((await s.run(conn, { say: () => {} })).ok).toBe(true);
     await q('ALTER TABLE campaigns ADD COLUMN not_later int NULL');
+    expect((await m.run(conn, { say: () => {} })).ok).toBe(false);
     expect((await c1.run(conn, { say: () => {} })).ok).toBe(false);
     expect((await c2.run(conn, { say: () => {} })).ok).toBe(false);
   });

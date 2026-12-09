@@ -125,6 +125,28 @@ Reports and Casey can read both boxes: a case's `brand_id` (empty = the firm)
 and its `staff_user` (empty = nobody set), so "open cases by brand" or "cases
 Fred carries" is a question you can ask.
 
+### A campaign sent as a brand
+
+In the Campaign Manager's Compose tab, an **operational** campaign has a
+**Send as** box once the firm has an active brand: *The firm (no brand)*, then
+every active brand. Pick a brand and the message's `{{firm.X}}` fields — name,
+phone, address, links — are that brand's, `{{brand.X}}` is filled in, and
+`{{staff.X}}` is the brand's default person (the firm's when the brand has none). Leave it on the firm and the
+campaign is what it always was.
+
+- **The sender is still yours to pick.** Send as changes what the message
+  says, not the number or address it comes from: choose the brand's own line
+  or mailbox in **Sender** if the brand has one.
+- **Preview** shows the message as that brand; the confirm box names it; the
+  campaign's stats show **Brand**.
+- **Marketing campaigns are sent as the firm** — the box is hidden for one, and
+  the server refuses a brand on one. Their footer and their six firm fields are
+  the firm's.
+- **Duplicate** keeps the brand. If it has been retired since, the copy is set
+  to the firm and a notice says so.
+- A campaign already scheduled keeps its brand if the brand is retired before
+  it goes out.
+
 ### What a brand does not change
 
 - **Who may cancel or reschedule, the cutoff and the booking horizon** on the
@@ -138,12 +160,14 @@ Fred carries" is a question you can ask.
   Cancel it and create it again under the right one.
 - **The manage page without a valid link** (`/m/` with a bad or missing token)
   shows the firm: there is no appointment to read a brand from.
-- **Campaigns** and their compliance footer — the firm's identity. A marketing
-  campaign's body has six `{{firm.X}}` fields only: `name`, `postal_address`,
-  `phone`, `attorney_name`, `debt_relief_statement`, `ad_label`; the other
-  `firm` fields in the table below do not exist in it. No campaign has a
-  `{{brand.X}}`. A message whose body uses a field it does not have is not
-  sent, and the preview shows the field as unresolved.
+- **Marketing campaigns** and their compliance footer — the firm's identity. A
+  marketing campaign's body has six `{{firm.X}}` fields only: `name`,
+  `postal_address`, `phone`, `attorney_name`, `debt_relief_statement`,
+  `ad_label`; the other `firm` fields in the table below do not exist in it,
+  and it has no `{{brand.X}}`. A message whose body uses a field it does not
+  have is not sent, and the preview shows the field as unresolved. An
+  operational campaign can be sent as a brand — "A campaign sent as a brand"
+  below.
 - The **client portal**, **e-sign** documents and **form PDFs** — the firm's
   identity. `{{brand.*}}` is refused in e-sign fields and portal cards.
 - **Workflow steps** in a run that is tied to no appointment and no case. A workflow

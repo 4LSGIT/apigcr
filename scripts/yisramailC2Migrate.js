@@ -49,10 +49,11 @@ const BASE_COLUMNS = Object.freeze({
 /**
  * Columns a LATER slice adds to these tables — tolerated when present (never
  * checked or touched here), so this CHECK and its twins keep passing once the
- * dump carries them: C3 (scripts/yisramailC3Migrate.js).
+ * dump carries them: C3 (scripts/yisramailC3Migrate.js), brands BR7
+ * (scripts/brandsBr7CampaignsBrandId.js).
  */
 const LATER_COLUMNS = Object.freeze({
-  campaigns: Object.freeze(['design_id']),
+  campaigns: Object.freeze(['design_id', 'brand_id']),
   email_credentials: Object.freeze([]),
 });
 

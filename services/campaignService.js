@@ -357,6 +357,7 @@ async function getComposeOptions(db, auth) {
     'SELECT id, email, from_name, held_at, held_reason FROM email_credentials WHERE bulk_ok = 1 ORDER BY id'
   );
   const [topics] = await db.query(UNSUB_SQL.topics);
+  const [brands] = await db.query('SELECT id, name FROM brands WHERE active = 1 ORDER BY name, id');
   return {
     // held (C2, §6.5): a held transport refuses marketing creates and sends until an SU release.
     marketing_senders: (senders || []).map((r) => ({ id: r.id, email: r.email, from_name: r.from_name, held: r.held_at != null, held_reason: r.held_at != null ? (r.held_reason || null) : null })),
@@ -366,12 +367,35 @@ async function getComposeOptions(db, auth) {
     marketing_enabled: settings.marketingEnabled,
     can_bulk: can(auth, 'campaigns.bulk'),
     footer_slot: FOOTER_SLOT,
+    // BR7: the active brands an operational campaign may be sent as. Empty = the form shows no Brand box.
+    brands: (brands || []).map((b) => ({ id: b.id, name: b.name })),
   };
 }
 
 // ─────────────────────────────────────────────────────────────
 // CREATE CAMPAIGN
 // ─────────────────────────────────────────────────────────────
+
+/**
+ * The brand a campaign speaks for (campaigns.brand_id, BR7): null / '' /
+ * absent → null, the firm — a campaign as it always was. Else the id of an
+ * ACTIVE brand (brandService.stampable, read fresh), on an OPERATIONAL
+ * campaign only: a marketing campaign's {{firm.X}} and its compliance footer
+ * are the firm's send-start snapshot (MRPC 7.2(b)), which names no brand, so
+ * a brand there would be stored and never used — refused instead.
+ */
+async function campaignBrand(db, brandId, klass) {
+  if (brandId === undefined || brandId === null || brandId === '') return null;
+  if (klass === 'marketing') {
+    throw new CampaignError(422, 'brand_not_allowed', 'A brand applies to operational campaigns only — a marketing campaign is sent as the firm.');
+  }
+  try {
+    return await require('./brandService').stampable(db, brandId); // lazy require (convention)
+  } catch (err) {
+    if (err && err.status === 400) throw new CampaignError(400, 'bad_brand', err.message);
+    throw err;
+  }
+}
 
 /** The marketing topic check: exists, an EMAIL topic, active — what unsubService.mintUnsubToken requires. */
 async function assertMarketingTopic(db, topicKey) {
@@ -426,12 +450,14 @@ async function assertMarketingTopic(db, topicKey) {
  * @param {object}   [opts.auth]       — req.auth (capability checks)
  * @param {object}   [opts.request]    — { route, method, ip, userAgent } for the audit row
  * @param {number}   [opts.designId]   — email_designs.id the body was composed from (C3; provenance only)
+ * @param {number}   [opts.brandId]    — brands.id the campaign speaks for (BR7; operational only, an active brand; absent = the firm)
  *
  * @returns {{ campaignId, contactCount, jobsCreated, status, class, overCap, paced }}
  */
 async function createCampaign(db, {
   type, sender, subject, body, contactIds, scheduledTime, createdBy, attachmentUrl, includeSignature,
   klass = 'operational', topicKey = null, confirmCount = null, auth = null, request = null, designId = null,
+  brandId = null,
 }) {
   if (!type || !sender || !body) {
     throw new Error('Missing required fields: type, sender, body');
@@ -459,6 +485,10 @@ async function createCampaign(db, {
   if (type === 'email' && !subject) {
     throw new Error('Subject is required for email campaigns');
   }
+
+  // BR7: the brand this campaign speaks for — shape and class first, like the
+  // topic above, so a marketing campaign with a brand is refused as that.
+  const brandIdValue = await campaignBrand(db, brandId, klass);
 
   // Deduplicate contact IDs — the cap counts THIS number.
   const uniqueIds = [...new Set(contactIds.map(Number).filter(id => id > 0))];
@@ -596,9 +626,9 @@ async function createCampaign(db, {
   const { campaignId, pumpJobId } = await db.withTransaction(async (conn) => {
     // 1. INSERT campaign
     const [campaignResult] = await conn.query(
-      `INSERT INTO campaigns (type, class, topic_key, bulk_confirmed_count, sender, subject, body, attachment_url, include_signature, status, scheduled_time, contact_count, created_by, design_id, created)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      [type, klass, topic, overCap ? count : null, sender, subject || null, body, attachmentUrl || null, includeSignature ? 1 : 0, initialStatus, scheduledTime || null, count, createdBy, designIdValue]
+      `INSERT INTO campaigns (type, class, topic_key, bulk_confirmed_count, sender, subject, body, attachment_url, include_signature, status, scheduled_time, contact_count, created_by, design_id, brand_id, created)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [type, klass, topic, overCap ? count : null, sender, subject || null, body, attachmentUrl || null, includeSignature ? 1 : 0, initialStatus, scheduledTime || null, count, createdBy, designIdValue, brandIdValue]
     );
     const campaignId = campaignResult.insertId;
 
@@ -879,6 +909,14 @@ async function getCampaign(db, campaignId) {
 
   if (!campaign) return null;
 
+  // BR7: the brand's name — read only for a branded campaign, so an unbranded
+  // one is the query it always was (retired brands included: no active filter).
+  campaign.brand_name = null;
+  if (campaign.brand_id != null) {
+    const brand = await require('./brandService').getCached(db, campaign.brand_id); // lazy require (convention)
+    campaign.brand_name = brand ? brand.name : null;
+  }
+
   const [[summary]] = await db.query(
     `SELECT
        COUNT(*)                     AS results_total,
@@ -1118,9 +1156,12 @@ function bodyEscapeFor(type) {
  *   {{send.X}} exists only at send — unresolved in every preview.
  * @returns {{ body, subject, unresolved }}
  */
-async function previewCampaign(db, { body, subject, contactId, type = 'email', class: klass }) {
+async function previewCampaign(db, { body, subject, contactId, type = 'email', class: klass, brandId = null }) {
   const refs = { contacts: { contact_id: contactId } };
   if (klass === 'marketing' && type !== 'sms') refs.firm = complianceFooter.firmValues();
+  // The campaign's brand, as executeSend passes it (BR7). No brand: refs as they always were.
+  const brandIdValue = await campaignBrand(db, brandId, klass === 'marketing' ? 'marketing' : 'operational');
+  if (brandIdValue != null) refs.brand_id = brandIdValue;
 
   const resolvedBody = await resolve({ db, text: body, refs, escape: bodyEscapeFor(type) });
 
@@ -2033,7 +2074,7 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
     // ── 1. Load campaign ──
 
     const [[campaign]] = await db.query(
-      'SELECT campaign_id, type, class, topic_key, bulk_confirmed_count, sender, subject, body, attachment_url, include_signature, status, send_snapshot FROM campaigns WHERE campaign_id = ?',
+      'SELECT campaign_id, type, class, topic_key, bulk_confirmed_count, sender, subject, body, attachment_url, include_signature, status, send_snapshot, brand_id FROM campaigns WHERE campaign_id = ?',
       [campaignId]
     );
 
@@ -2166,6 +2207,11 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
     // id — renderMarketing below.
 
     const refs = { contacts: { contact_id: contactId } };
+    // The campaign's brand (BR7): {{firm.X}} / {{brand.X}} / {{staff.X}} are
+    // that brand's. Operational only — a marketing send resolves from its
+    // snapshot (renderMarketing) and createCampaign refuses a brand on one. An
+    // unbranded campaign passes no key: refs exactly as before the column.
+    if (!marketing && campaign.brand_id != null) refs.brand_id = campaign.brand_id;
 
     // Email bodies are HTML: substituted values are escaped (bodyEscapeFor).
     // The subject below is a header, never HTML — resolved unescaped.

@@ -47,6 +47,13 @@ const CAMPAIGNS_BASE = Object.freeze(['campaign_id', 'type', 'sender', 'subject'
   'created', 'status', 'scheduled_time', 'created_by', 'result_summary', 'contact_count', 'updated_at',
   'class', 'topic_key', 'bulk_confirmed_count', 'send_snapshot']);
 
+/**
+ * Columns a LATER slice adds to campaigns — tolerated when present (never
+ * checked or touched here), so this CHECK and its twins keep passing once the
+ * dump carries them: brands BR7 (scripts/brandsBr7CampaignsBrandId.js).
+ */
+const LATER_COLUMNS = Object.freeze(['brand_id']);
+
 /** campaigns.design_id: [COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLLATION_NAME | null]. */
 const DESIGN_ID = Object.freeze(['int unsigned', 'YES', null, null]);
 
@@ -160,7 +167,7 @@ async function state(conn) {
   const have = new Map(cols.map((x) => [x.name, x]));
   for (const b of CAMPAIGNS_BASE) if (!have.has(b)) problems.push(`campaigns: pre-C3 column ${b} is missing`);
   for (const name of have.keys()) {
-    if (!CAMPAIGNS_BASE.includes(name) && name !== 'design_id') problems.push(`campaigns: unexpected column ${name}`);
+    if (!CAMPAIGNS_BASE.includes(name) && name !== 'design_id' && !LATER_COLUMNS.includes(name)) problems.push(`campaigns: unexpected column ${name}`);
   }
   const col = have.get('design_id');
   if (col) {
@@ -261,7 +268,7 @@ async function run(conn, { apply = false, say = console.log } = {}) {
 
 module.exports = {
   run, state, statements, createSql, alterSql, fileComments, tableProblems,
-  MIGRATION, TABLE, CAMPAIGNS_BASE, DESIGN_ID, EXPECTED_COLUMNS, EXPECTED_INDEXES, SQL,
+  MIGRATION, TABLE, CAMPAIGNS_BASE, LATER_COLUMNS, DESIGN_ID, EXPECTED_COLUMNS, EXPECTED_INDEXES, SQL,
 };
 
 // ─────────────────────────────────────────────────────────────

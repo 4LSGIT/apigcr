@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-08T22:50:59.314Z
+-- Generated: 2026-12-09T06:59:48.877Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:618d2e6108ea37fb5572e0c18df7c255
+-- Fingerprint: sha256:8ac6c9b193dd87da267a1a159cdb266a
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -524,7 +524,8 @@ CREATE TABLE `campaigns` (
   `topic_key` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'marketing campaigns only (NULL for operational): the comm_topics.topic_key recipients are sent under and can unsubscribe from — shape [a-z0-9_]{1,40} (interpolated into SQL by optoutService), validated at create as an existing, active email topic; executeSend asks consent for scope marketing + this topic',
   `bulk_confirmed_count` int unsigned DEFAULT NULL COMMENT 'operational campaigns over the cap only (D16): the recipient count a campaigns.bulk holder typed to confirm the send (equals contact_count; audited as admin_audit_log tool campaign_over_cap). NOT NULL marks the campaign over-cap: paced (staggered jobs + a campaign_pump job) and allowed to send through a bulk_ok email row (bulk:true, no footer, no headers). NULL = within the cap, or marketing',
   `send_snapshot` json DEFAULT NULL COMMENT 'marketing campaigns only (C2, MRPC 7.2(b) — keep >= 2 years): written ONCE by the first marketing send (conditional UPDATE ... WHERE send_snapshot IS NULL; a concurrent first send reads the winner back) — {v, taken_at, firm (complianceFooter.firmValues at send start), topic {topic_key,label,consent_model}, reply_to, list_id, sender, subject, html, text (the template copy with the footer injected; token_placeholder names the per-recipient token)}. Every recipient renders its footer and refs.firm FROM it, so a settings edit mid-send cannot split the campaign. NULL = no marketing send has started (and every operational campaign)',
-  `design_id` int unsigned DEFAULT NULL COMMENT 'email_designs.id the body was composed from (C3, FK by convention, no constraint): provenance for "duplicate last month''s" — never re-read at send. createCampaign accepts it only for an EMAIL campaign naming an existing, non-archived design (400 unknown_design / design_archived / design_not_email); the body stays exactly what the caller sent (the send renders campaigns.body, not the design). NULL = composed without the Designer'
+  `design_id` int unsigned DEFAULT NULL COMMENT 'email_designs.id the body was composed from (C3, FK by convention, no constraint): provenance for "duplicate last month''s" — never re-read at send. createCampaign accepts it only for an EMAIL campaign naming an existing, non-archived design (400 unknown_design / design_archived / design_not_email); the body stays exactly what the caller sent (the send renders campaigns.body, not the design). NULL = composed without the Designer',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this campaign speaks for; NULL = the firm. Chosen at compose, OPERATIONAL campaigns only (campaignService.createCampaign refuses it on a marketing one: that send is the law firm''s own). Read at send as the brand behind {{firm.*}}, {{brand.*}} and {{staff.*}}. No FK: brands are deactivated, never deleted'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------

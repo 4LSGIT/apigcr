@@ -745,6 +745,7 @@ ref/migrations/2026-12-08_hosts_s3c_comments.sql
 ref/migrations/2026-12-08_hosts_s4a_comments.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
 ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
+ref/migrations/2026-12-09_brands_br7a_campaigns_brand_id.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -945,6 +946,7 @@ scripts/brandsBr1Migrate.js
 scripts/brandsBr5CasesBrandId.js
 scripts/brandsBr6aStaffColumns.js
 scripts/brandsBr6dWorkflowLinks.js
+scripts/brandsBr7CampaignsBrandId.js
 scripts/buildFaIconCatalog.js
 scripts/calendarTypeOptionsSeed.js
 scripts/calendarTypeSeed.js
@@ -1045,6 +1047,7 @@ scripts/mobile-survey/fixtures/api/booking-views/providers.json
 scripts/mobile-survey/fixtures/api/brands.json
 scripts/mobile-survey/fixtures/api/calendar-feed.json
 scripts/mobile-survey/fixtures/api/calendar-range.json
+scripts/mobile-survey/fixtures/api/campaigns/compose-options.json
 scripts/mobile-survey/fixtures/api/cases.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1.json
 scripts/mobile-survey/fixtures/api/cases/TESTCASE1/communications.json
@@ -1439,6 +1442,9 @@ tests/brandsBr6d.mysql.test.js
 tests/brandsBr6d.test.js
 tests/brandsBr6dEngine.mysql.test.js
 tests/brandsBr6dUi.test.js
+tests/brandsBr7.test.js
+tests/brandsBr7a.mysql.test.js
+tests/brandsBr7b.mysql.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js

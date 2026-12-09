@@ -1,0 +1,11 @@
+{
+  "marketing_senders": [],
+  "topics": [],
+  "operational_cap": 50,
+  "marketing_rate": 60,
+  "marketing_enabled": false,
+  "can_bulk": false,
+  "brands": [
+    { "id": 1, "name": "Example Mediation and Dispute Resolution Center of Greater Southeast Sampletown" }
+  ]
+}

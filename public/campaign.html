@@ -111,7 +111,8 @@
     .class-picker { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 4px; }
     .class-picker label { font-weight: 400; display: inline-flex; align-items: center; gap: 6px; }
     .class-note { display: block; margin-top: 2px; }
-    #class-marketing { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    #class-marketing, #class-brand { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+    #class-brand select { min-width: 0; max-width: 100%; }
 
     /* ── Designer mode (YisraMail C3b) ── */
     .designer-bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 6px; }
@@ -244,6 +245,13 @@
       <label for="c-topic" class="text-muted">Topic</label>
       <select id="c-topic" onchange="onTopicChange()"></select>
       <span id="class-marketing-note" class="text-muted"></span>
+    </div>
+    <!-- Brand (BR7): operational campaigns only, and only when the firm has an
+         active brand — otherwise this row never shows. -->
+    <div id="class-brand" class="hidden">
+      <label for="c-brand" class="text-muted">Send as</label>
+      <select id="c-brand"><option value="">The firm (no brand)</option></select>
+      <span class="text-muted">The firm fields in the message (name, phone, address…) become this brand's. The sender below stays your choice.</span>
     </div>
   </div>
 
@@ -460,7 +468,7 @@ const designer = { editor: null, booting: null, id: null, name: '', savedHtml: n
 // GET /api/campaigns/compose-options (C1): marketing senders (bulk rows —
 // never in firmData.emailFrom), active email topics, the operational cap, the
 // kill switch state, whether this user holds campaigns.bulk. Display only.
-let composeOpts = { marketing_senders: [], topics: [], operational_cap: 50, marketing_enabled: false, can_bulk: false };
+let composeOpts = { marketing_senders: [], topics: [], operational_cap: 50, marketing_enabled: false, can_bulk: false, brands: [] };
 
 // ─── CUSTOM QUILL IMAGE BLOT ──────────────────────────────────
 // Quill's default Image blot only keeps src. This extends it to
@@ -531,6 +539,7 @@ async function loadComposeOptions() {
     console.warn('compose options unavailable:', err.message);
   }
   fillTopicSelect();
+  fillBrandSelect();
 }
 
 async function loadCaseTypeFacets() {
@@ -685,6 +694,28 @@ function campaignTopic() {
   return campaignClass() === 'marketing' && sel && sel.value ? sel.value : null;
 }
 
+/** The brand an operational campaign is sent as (BR7); null = the firm. Marketing never has one. */
+function campaignBrand() {
+  const sel = document.getElementById('c-brand');
+  const n = sel && sel.value ? Number(sel.value) : null;
+  return campaignClass() === 'operational' && n ? n : null;
+}
+
+function fillBrandSelect() {
+  const sel = document.getElementById('c-brand');
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">The firm (no brand)</option>'
+    + (composeOpts.brands || []).map(b => `<option value="${esc(String(b.id))}">${esc(b.name)}</option>`).join('');
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  syncBrandUi();
+}
+
+function syncBrandUi() {
+  const row = document.getElementById('class-brand');
+  if (row) row.classList.toggle('hidden', campaignClass() !== 'operational' || !(composeOpts.brands || []).length);
+}
+
 function fillTopicSelect() {
   const sel = document.getElementById('c-topic');
   if (!sel) return;
@@ -722,6 +753,7 @@ function syncClassUi() {
   const klass = campaignClass();
   document.getElementById('class-honesty').classList.toggle('hidden', klass !== 'operational');
   document.getElementById('class-marketing').classList.toggle('hidden', klass !== 'marketing');
+  syncBrandUi();
   // C2: the marketing test send (works while the switch is off; needs campaigns.bulk).
   document.getElementById('c-test-send').classList.toggle('hidden', klass !== 'marketing' || !composeOpts.can_bulk);
   const note = document.getElementById('class-marketing-note');
@@ -1425,7 +1457,8 @@ async function previewCampaign() {
       subject: subject || null,
       contactId: selectedContacts[0].contact_id,
       type: channel === 'sms' ? 'sms' : 'email',
-      class: campaignClass()
+      class: campaignClass(),
+      brand_id: campaignBrand()
     });
 
     // The resolved body is NEVER concatenated into this markup. An SMS body is
@@ -1554,6 +1587,8 @@ async function createCampaign() {
   const schedule = document.getElementById('c-schedule').value;
 
   const klass = campaignClass();
+  const brandId = campaignBrand();
+  const brandName = brandId != null ? ((composeOpts.brands || []).find(b => Number(b.id) === brandId) || {}).name || `brand #${brandId}` : null;
   if (!sender) return Toast.fire({ icon: 'warning', title: 'Select a sender' });
   if (klass === 'marketing' && !campaignTopic()) return Toast.fire({ icon: 'warning', title: 'Choose a topic for a marketing campaign' });
   if (channel === 'email' && !subject) return Toast.fire({ icon: 'warning', title: 'Subject is required for email' });
@@ -1573,7 +1608,7 @@ async function createCampaign() {
 
   const confirm = await Swal.fire({
     title: 'Send Campaign?',
-    html: `<strong>${channel.toUpperCase()}${mmsAttachmentUrl ? ' (MMS)' : emailAttachmentUrl ? ' + attachment' : ''}</strong> (${klass}) to <strong>${selectedContacts.length}</strong> contact${selectedContacts.length !== 1 ? 's' : ''}${sendNow ? ' <em>immediately</em>' : ` on <em>${esc(schedule)}</em>`}`,
+    html: `<strong>${channel.toUpperCase()}${mmsAttachmentUrl ? ' (MMS)' : emailAttachmentUrl ? ' + attachment' : ''}</strong> (${klass}${brandName ? `, as ${esc(brandName)}` : ''}) to <strong>${selectedContacts.length}</strong> contact${selectedContacts.length !== 1 ? 's' : ''}${sendNow ? ' <em>immediately</em>' : ` on <em>${esc(schedule)}</em>`}`,
     icon: 'question',
     showCancelButton: true,
     confirmButtonText: sendNow ? 'Send Now' : 'Schedule',
@@ -1593,6 +1628,7 @@ async function createCampaign() {
       class: klass
     };
     if (klass === 'marketing') payload.topic_key = campaignTopic();
+    if (brandId != null) payload.brand_id = brandId;
     if (designId != null) payload.design_id = designId;
     const attachment = channel === 'sms' ? mmsAttachmentUrl : emailAttachmentUrl;
     if (attachment) payload.attachmentUrl = attachment;
@@ -2009,7 +2045,7 @@ async function viewStats(id) {
     const t = campaign.transport;
     const ratePct = (v) => v == null ? '—' : (v * 100).toFixed(2) + '%';
     let html = `
-      <p><strong>Type:</strong> ${campaign.type.toUpperCase()} &nbsp; <strong>Class:</strong> ${esc(campaign.class || 'operational')}${campaign.topic_key ? ` (${esc(campaign.topic_key)})` : ''}${campaign.bulk_confirmed_count != null ? ` — over the cap, ${Number(campaign.bulk_confirmed_count)} confirmed` : ''} &nbsp; <strong>Sender:</strong> ${esc(campaign.sender)}</p>
+      <p><strong>Type:</strong> ${campaign.type.toUpperCase()} &nbsp; <strong>Class:</strong> ${esc(campaign.class || 'operational')}${campaign.topic_key ? ` (${esc(campaign.topic_key)})` : ''}${campaign.bulk_confirmed_count != null ? ` — over the cap, ${Number(campaign.bulk_confirmed_count)} confirmed` : ''} &nbsp; <strong>Sender:</strong> ${esc(campaign.sender)}${campaign.brand_id != null ? ` &nbsp; <strong>Brand:</strong> ${esc(campaign.brand_name || '#' + campaign.brand_id)}` : ''}</p>
       <p><strong>Sent:</strong> ${r.sent} &nbsp; <strong>Failed:</strong> ${r.failed} &nbsp; <strong>Skipped:</strong> ${r.skipped} &nbsp; <strong>Unknown:</strong> ${r.unknown || 0} &nbsp; <strong>In flight:</strong> ${r.sending || 0} &nbsp; <strong>Pending:</strong> ${r.pending}</p>
       ${r.unknown ? '<p class="text-muted">Unknown: the provider stopped answering mid-send, so the message may or may not have gone out. It is never resent automatically — check with the recipient if it matters.</p>' : ''}
       ${d ? `<p><strong>Delivered:</strong> ${d.delivered} &nbsp; <strong>Bounced:</strong> ${d.bounced} &nbsp; <strong>Complaints:</strong> ${d.complained} &nbsp; <strong>Unsubscribed:</strong> ${d.unsubscribed}</p>` : ''}
@@ -2220,6 +2256,12 @@ async function duplicateCampaign(id) {
     if (radio) radio.checked = true;
     onChannelChange();
     if (campaign.topic_key) { document.getElementById('c-topic').value = campaign.topic_key; }
+    // Brand (BR7): the copy is sent as the same brand — unless it has been retired since.
+    const brandSel = document.getElementById('c-brand');
+    const brandVal = campaign.brand_id != null ? String(campaign.brand_id) : '';
+    const brandOk = [...brandSel.options].some(o => o.value === brandVal);
+    brandSel.value = brandOk ? brandVal : '';
+    if (!brandOk) Toast.fire({ icon: 'warning', title: `${esc(campaign.brand_name || 'This campaign\'s brand')} is not an active brand — the copy is set to the firm` });
 
     // Set sender
     document.getElementById('c-sender').value = campaign.sender;

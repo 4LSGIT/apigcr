@@ -103,6 +103,7 @@ Each send is a standalone `one_time` scheduled job. The job system handles retri
 | `updated_at` | datetime | Auto-updated |
 | `result_summary` | json | Final rollup: `{ sent, failed, skipped, unknown }` |
 | `send_snapshot` | json | Marketing only: the send-start snapshot (footer values, topic, reply-to, the template with its footer), written once by the first send |
+| `brand_id` | int unsigned | Operational only: the brand the campaign is sent as (→ `brands.id`); NULL = the firm |
 
 ### `campaign_contacts`
 
@@ -210,7 +211,7 @@ All routes require JWT auth via `jwtOrApiKey`.
 | `GET` | `/api/campaigns/:id` | Single campaign with results summary (`results`: sent, failed, skipped, sending, unknown, pending). Marketing email campaigns also carry `delivery` (delivered, bounced, complained, unsubscribed, opened, clicked — from the provider's events and the consent ledger), `links` (top 10 clicked URLs with click and distinct-clicker counts) and `transport` (the sender's 24 h rates + held state; null when the sender row is gone) |
 | `GET` | `/api/campaigns/:id/results` | Per-contact result details |
 | `PATCH` | `/api/campaigns/:id` | `{ status: "canceled" }` (from scheduled / sending / paused), `{ status: "paused" }` (from scheduled / sending), `{ status: "sending" }` = resume (from paused). 404 missing, 409 not allowed from the current status |
-| `GET` | `/api/campaigns/compose-options` | What the Compose tab offers: marketing senders (each with `held` / `held_reason`), active email topics, the cap, whether marketing is switched on, whether you hold campaigns.bulk, the footer-slot marker |
+| `GET` | `/api/campaigns/compose-options` | What the Compose tab offers: marketing senders (each with `held` / `held_reason`), active email topics, the cap, whether marketing is switched on, whether you hold campaigns.bulk, the footer-slot marker, the active brands (`brands`) |
 | `POST` | `/api/campaigns/test-send` | Marketing "send a test to me": `{ sender, subject, body, topic_key, contactId, attachmentUrl? }` → `{ sent, to, messageId }`. campaigns.bulk; works while marketing is switched off; 422 `transport_held` |
 | `POST` | `/api/campaigns/transports/:id/release` | Lift a marketing transport's hold. Superuser + step-up, audited (`mail_transport_release`); 404 unknown, 409 not held |
 
@@ -254,7 +255,7 @@ A segment is a **named filter** — exactly the contact-selection filters below,
 |--------|----------|-------------|
 | `POST` | `/api/campaigns/preview` | Resolve placeholders for one contact |
 
-**Body:** `{ body, subject, contactId, type?, class? }` — `type` is `email` (default) or `sms`; `class` is exactly `marketing`, anything else is operational, and marketing applies to email only
+**Body:** `{ body, subject, contactId, type?, class?, brand_id? }` — `type` is `email` (default) or `sms`; `class` is exactly `marketing`, anything else is operational, and marketing applies to email only; `brand_id` previews an operational campaign as that brand (refused like a create: `422 brand_not_allowed` on marketing, `400 bad_brand`)
 
 **Response:** `{ body: "resolved text", subject: "resolved subject", unresolved: ["{{contacts.bad_field}}"] }`
 
@@ -289,6 +290,7 @@ asset store writes to.
 ```
 
 - `class` — `operational` (default) or `marketing`, spelled exactly; `topic_key` for marketing only.
+- `brand_id` — optional, operational only: an active brand's id; the campaign's `{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` are then that brand's ([Brands](../05-Subsystems/18-brands.md)). Absent or `null` = the firm. `422 brand_not_allowed` on a marketing campaign; `400 bad_brand` for an unknown, retired or malformed id.
 - `confirmCount` — over the operational cap: the recipient count typed to confirm.
 - Refusals carry an HTTP status and a `code`: `400` (bad class / topic, unknown or wrong sender), `403 bulk_capability_required` (marketing, or over the cap, without campaigns.bulk — `count` / `cap` included), `409 over_cap_confirmation` (no or wrong `confirmCount` — `count` is the real deduplicated number, so the page re-prompts), `422 marketing_disabled` (the switch is off) / `marketing_sms_refused`.
 
@@ -391,7 +393,7 @@ A second daily plumbing job, the **tracking-domain watchdog** (`tracking_domain_
 
 ## Placeholders
 
-Campaigns use the universal resolver (`resolverService`). In campaign context, only `contacts` refs are available:
+Campaigns use the universal resolver (`resolverService`). In campaign context the only record is the contact (`contacts` refs). An operational campaign can also use `{{firm.X}}` and `{{staff.X}}` — the firm's, or the brand's when the campaign is sent as one, which also fills `{{brand.X}}` ([Brands](../05-Subsystems/18-brands.md)); a marketing campaign has its six firm fields only. Contact fields:
 
 | Placeholder | Output |
 |-------------|--------|
@@ -427,6 +429,7 @@ Filter controls for channel, tags, case type, case stage, and case open date ran
 ### Tab 2: Compose
 
 - **Campaign type** — Operational (default; shows the honesty line and the cap) or Marketing (email only; a Topic select appears and the sender list switches to the marketing transports from `/api/campaigns/compose-options`)
+- **Send as** (operational, shown once the firm has an active brand) — *The firm (no brand)* or an active brand from `/api/campaigns/compose-options` (`brands`); sent as `brand_id`. It changes what the firm fields say, not the sender
 - **Sender** — dropdown from the shell's firm data: phone lines (SMS) or the email senders (email; never a marketing transport), or the marketing senders for a marketing campaign (a held one reads "— HELD")
 - **Subject** (email only) — with placeholder inserter and character count hint
 - **Body** — channel-dependent:

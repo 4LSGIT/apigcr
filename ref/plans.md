@@ -2983,6 +2983,29 @@ with the other two tabs".
   shows on the case; a contact related to that case sees it only when the run
   names the contact too.
 
+## From the brands arc — BR7 (2026-12-09)
+
+- **A marketing campaign cannot be sent as a brand.** Its `{{firm.X}}` fields
+  and its compliance footer (firm name, postal address, the attorney-advertising
+  label, the debt-relief statement) are the firm's snapshot, and
+  `createCampaign` refuses a `brand_id` on one. Whether a brand's marketing
+  email is attorney advertising, and whose name and address its footer must
+  carry, is a legal question (Stuart) before it is a code one; the code side is
+  a brand-aware `complianceFooter.firmValues()` and a snapshot that records the
+  brand. Fred rules.
+- **A branded campaign does not pick its sender.** Send as changes the firm
+  fields only; the composer still chooses the line or mailbox. Defaulting the
+  Sender box to the brand's `sms_from` / `email_from` when a brand is picked is
+  a few lines in `public/campaign.html` (`populateSenders`) — left out until
+  someone sends a branded campaign and misses it.
+- **The campaign list does not show the brand** — only the stats dialog does.
+- **The Compose tab is wider than a phone.** At 320 and 375 px the email
+  editor's placeholder select (`#c-placeholder-email`) runs to 409 px and the
+  page scrolls sideways — measured in headless Chromium 2026-12-09, with and
+  without the Send as row, so it predates BR7. The mobile survey opens the
+  Campaigns tab on Select Contacts and never shows Compose, which is why it
+  has not flagged it; the fix and a survey step that opens Compose go together.
+
 ## From the Casey v2 arc — S0 review (2026-11-22)
 
 - **Mount-prefix read truncates a multi-segment prefix.** `scripts/updateRoutes.js`
