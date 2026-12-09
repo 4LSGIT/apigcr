@@ -52,6 +52,7 @@ const DEFAULTS = {
   followup_reply_call_min_s: '60',
   email_domains: '@4lsg.com',
   email_automations: 'automations@4lsg.com',
+  followup_triage_enabled: '0',          // F2's stage stays dark here: its own twin is tests/followupTriage.mysql.test.js
 };
 
 let pool, sweep, migrate, firmConfig;

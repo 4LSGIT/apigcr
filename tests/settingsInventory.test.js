@@ -79,6 +79,9 @@ const ALLOW = {
   // services/casey/loop.js PROMPT_KEY — the ai_calls.prompt_key label of a
   // Casey v2 turn (no registry entry: the prompt is lib/caseyPrompt.js).
   casey_v2_turn: 'ai_calls prompt_key label (services/casey/loop.js PROMPT_KEY), not a setting',
+  // services/followupTriageService.js PROMPT_KEY — the ai prompt key of the
+  // follow-ups triage (lib/aiPrompts/followupTriage.js), not an app_settings row.
+  followup_triage: 'ai prompt key (followupTriageService PROMPT_KEY), not a setting',
 };
 
 /** (a) coverage — registered, non-retired keys the forward scan cannot see, and why. */

@@ -19,6 +19,7 @@ lib/actionDispatchers.js
 lib/aiPrompts/commsSummary.js
 lib/aiPrompts/courtExtract.js
 lib/aiPrompts/echo.js
+lib/aiPrompts/followupTriage.js
 lib/aiPrompts/index.js
 lib/aiPrompts/reportBuild.js
 lib/alerting.js
@@ -1028,6 +1029,8 @@ scripts/followupsF0Wf27V13Draft.snippet.js
 scripts/followupsF0Wf27V13Publish.snippet.js
 scripts/followupsF1Migrate.js
 scripts/followupsF1bSentBy.js
+scripts/followupsF2Eval.js
+scripts/followupsF2Migrate.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
 scripts/front-door/stubCloudflareApi.js
@@ -1317,6 +1320,7 @@ services/fieldDefService.js
 services/filePlacementService.js
 services/firmBlocksService.js
 services/followupSweepService.js
+services/followupTriageService.js
 services/formPdfService.js
 services/formService.js
 services/formSubmitService.js
@@ -1807,6 +1811,8 @@ tests/fixtures/storageSeamD3d.steps.before.json
 tests/fixtures/wf27_v12_steps.json
 tests/followupSweep.mysql.test.js
 tests/followupSweep.test.js
+tests/followupTriage.mysql.test.js
+tests/followupTriage.test.js
 tests/followupsF0.mysql.test.js
 tests/followupsF0.test.js
 tests/followupsF0SurveyFixture.test.js

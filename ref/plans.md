@@ -3066,7 +3066,6 @@ with the other two tabs".
   real. The fix: read a phone row only once it is terminal (`log_id` set,
   `suppressed = 1`, or a `phone_ingest_executions` row), with an age cap so a
   dead row cannot hold the cursor for good.
-- **Matter linking (`followup_items.case_id`) is F2's.** F1 leaves it NULL.
 - **Snooze expiry is F4's.** A snoozed item re-opens on a new inbound only;
   re-opening it when `snooze_until` passes belongs with the page's Snooze
   button, which is the only writer of the state.
@@ -3300,6 +3299,52 @@ with the other two tabs".
   the code is written for the enforced case either way.
 
 ## Follow-ups (2026-12-09) — deferred
+
+- **F2: no index serves triage's event reads.** `loadRestored` reads
+  `followup_events` by `action = 'restored'` and `failuresByHash` by
+  `item_id` + `action = 'triage_failed'`, with no index on either (the table
+  has only its primary key). Cheap while the table is small; when it grows,
+  `KEY (action, item_id)` and a `party_key` index on `followup_items` for the
+  restore join. A per-item retry counter column was considered and not built:
+  the events already hold the count.
+- **F2: triage's via-app probes scan `rc_messages_log`.** The table has only
+  its primary key, and the probe compares `JSON_EXTRACT(rc_response, '$.id')`,
+  so each outgoing text triage shows costs a scan (1,859 rows, ~2.6 ms each,
+  live 2026-12-09); a batch of 8 busy parties ~0.35 s. Render pass only, so
+  cheap today; it grows with the table. The fix when it matters: a stored
+  generated column on `rc_messages_log` for `$.id` with an index (F1's reads
+  use the same probe).
+- **F2: `--retriage` does not see an identifier that is gone.** Its block
+  on a later item expands the party through ACTIVE identifiers
+  (`phone_active_uniq` / `email_active_uniq`) and a contact that still
+  exists: a later item under a phone or address since end-dated, or under a
+  contact since merged or deleted, does not block, and the old item can be
+  re-opened for someone already answered. Script-only and CHECK by default —
+  read the CHECK list before `--apply`.
+- **F4: a restore on a merged `phone:X` item stops protecting the contact once
+  X is no longer an active phone.** Triage honours a restore under any of the
+  item's identifiers, and a contact's `phone:` identifiers come from
+  `contact_phones.phone_active_uniq` (active rows only). A restore recorded on
+  an item keyed `phone:X` (before the number was matched and the item merged
+  into the contact) holds for the contact only while X is one of its active
+  phones: end-date or remove X and triage may close the contact's items again.
+  F4 should record a restore under `contact:<id>` when the party is a contact,
+  or carry it across a merge.
+- **Website submissions are not items.** `followup_items.channels` has `web`,
+  but the sweep has no web source: a website lead that never calls, texts or
+  mails opens no follow-up (it gets F0's acknowledgement and is on the Leads
+  page). A web source would read the lead workflow's runs or the forms table.
+- **Staff on a firm domain never open an item.** F1 drops mail from every
+  firm domain (`email_domains`) as the firm's own. In the reference window
+  2026-12-01…09, 66 mailbox-2 messages came from a staff member writing from
+  the firm's second domain, and the reference lists that person as waiting on the
+  attorney. Proposal (Fred's call, not built): a `followup_keep_senders` list
+  of firm-domain addresses the sweep's firm-sender drop lets through; triage's
+  `staff` category and the owner routing already handle them.
+- **An inactive firm line.** 18 short inbound calls to one inactive firm line
+  in the reference window, all noise per the reference (which names the line). With no summary they are
+  bare calls, so triage keeps them open; `followup_excluded_lines` would stop
+  the sweep reading that line at all. Fred's call.
 
 - **Placeholders inside a setting's text (approach B, deferred to F5).** A
   `{{setting.KEY}}` whose stored text holds `{{firm.name}}` delivers that

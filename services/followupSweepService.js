@@ -149,7 +149,8 @@ const CONNECTED_STATUSES = new Set(['call connected', 'completed']);
 const CHANNELS = Object.freeze(['email', 'sms', 'call', 'voicemail', 'web']);
 const STATES = Object.freeze(['open', 'snoozed', 'done', 'dismissed']);
 const CLOSE_REASONS = Object.freeze(['replied', 'manual', 'dismissed', 'no_reply_needed', 'merged']);
-const EVENT_ACTIONS = Object.freeze(['opened', 'inbound', 'reopened', 'replied', 'marked', 'rekeyed', 'merged', 'absorbed']);
+const EVENT_ACTIONS = Object.freeze(['opened', 'inbound', 'reopened', 'replied', 'marked', 'rekeyed', 'merged', 'absorbed',
+  'triaged', 'dismissed', 'no_reply_needed', 'triage_failed', 'restored']);   // F2 triage; 'restored' is written by F4
 
 /** Knobs, read at call time (tests shrink them). */
 const limits = {
@@ -294,6 +295,11 @@ async function readFirm(db) {
   };
 }
 
+/** A sent mail's recipients: To and Cc minus the firm's own addresses (F2 triage reuses it). */
+function mailRecipients(r, firm) {
+  return [...new Set([...addressTokens(r.to_addrs), ...addressTokens(r.cc_addrs)])].filter((a) => !isFirmAddress(firm, a));
+}
+
 function isFirmAddress(firm, addr) {
   if (!addr) return false;
   if (firm.addresses.has(addr)) return true;
@@ -312,6 +318,25 @@ async function readCursors(db) {
   return by;
 }
 
+/**
+ * "YisraCase sent it, and no staff member is named" (step 4, F1b): a matching
+ * log row whose sent_by satisfies `cond`. F1 reads it with the default cond
+ * (NULL or < 1); triage (F2) also reads it with `e.sent_by = 0` /
+ * `r.sent_by = 0` to tell an automation from a pre-F1b row. The mail
+ * fragment expects the alias m (mail_messages), the phone one p.
+ */
+const VIA_APP_MAIL_SQL = (cond = '(e.sent_by IS NULL OR e.sent_by < 1)') =>
+  `(EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.provider_id AND e.source LIKE 'outbound-%' AND ${cond})
+             OR EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.message_id AND e.source LIKE 'outbound-%' AND ${cond})
+             OR EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = CONCAT('<', m.message_id, '>') AND e.source LIKE 'outbound-%' AND ${cond}))`;
+const VIA_APP_PHONE_SQL = (cond = '(r.sent_by IS NULL OR r.sent_by < 1)') =>
+  `(p.event_type = 'sms' AND p.direction = 'outgoing' AND EXISTS (
+               SELECT 1 FROM rc_messages_log r
+                WHERE r.status = 'success'
+                  AND ${cond}   -- a staff send (>= 1) is a reply (F1b)
+                  AND JSON_UNQUOTE(JSON_EXTRACT(r.rc_response, '$.id'))
+                      = JSON_UNQUOTE(JSON_EXTRACT(p.raw_extra, '$.provider_message_id'))))`;
+
 async function readMail(db, cfg, cur) {
   if (!cfg.mailboxIds.length) return { rows: [], full: false, skipped: 'no_mailboxes' };
   const { SENT_WHERE, SENT_LABEL, SENT_FOLDER_SQL_RE } = require('./mailbox/mailReadService'); // lazy require (convention)
@@ -325,9 +350,7 @@ async function readMail(db, cfg, cur) {
             -- three equality probes, each a ref on idx_email_log_message_id (an IN or OR over
             -- the outer row's columns degrades to a scan per row — EXPLAINed 2026-12-09)
             -- sent_by: a staff send (>= 1) is a person's reply; 0 / NULL are not (F1b)
-            (EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.provider_id AND e.source LIKE 'outbound-%' AND (e.sent_by IS NULL OR e.sent_by < 1))
-             OR EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = m.message_id AND e.source LIKE 'outbound-%' AND (e.sent_by IS NULL OR e.sent_by < 1))
-             OR EXISTS (SELECT 1 FROM email_log e WHERE e.message_id = CONCAT('<', m.message_id, '>') AND e.source LIKE 'outbound-%' AND (e.sent_by IS NULL OR e.sent_by < 1))) AS via_app
+            ${VIA_APP_MAIL_SQL()} AS via_app
        FROM mail_messages m
       WHERE m.id > ? AND m.mailbox_id IN (?)
       ORDER BY m.id
@@ -341,12 +364,7 @@ async function readPhone(db, cfg, cur) {
     `SELECT p.id, p.event_type, p.direction, p.other_party, p.line_number, p.suppressed, p.processed_at,
             p.raw_extra,
             (p.processed_at > UTC_TIMESTAMP() - INTERVAL ${COMMIT_LAG_S} SECOND) AS young,
-            (p.event_type = 'sms' AND p.direction = 'outgoing' AND EXISTS (
-               SELECT 1 FROM rc_messages_log r
-                WHERE r.status = 'success'
-                  AND (r.sent_by IS NULL OR r.sent_by < 1)   -- a staff send (>= 1) is a reply (F1b)
-                  AND JSON_UNQUOTE(JSON_EXTRACT(r.rc_response, '$.id'))
-                      = JSON_UNQUOTE(JSON_EXTRACT(p.raw_extra, '$.provider_message_id')))) AS via_app
+            ${VIA_APP_PHONE_SQL()} AS via_app
        FROM phone_event_log p
       WHERE p.id > ?
       ORDER BY p.id
@@ -400,7 +418,7 @@ function classifyMail(r, cfg, firm, out) {
     const from = bareAddress(r.from_addr);
     if (Number(r.via_app) === 1) { dropOf(out, 'mail_messages.outbound_via_app'); return { ...base, kind: 'skip' }; }
     if (firm.automations && from === firm.automations) { dropOf(out, 'mail_messages.outbound_automations'); return { ...base, kind: 'skip' }; }
-    const rcpts = [...new Set([...addressTokens(r.to_addrs), ...addressTokens(r.cc_addrs)])].filter((a) => !isFirmAddress(firm, a));
+    const rcpts = mailRecipients(r, firm);
     if (!rcpts.length) { dropOf(out, 'mail_messages.outbound_firm_only'); return { ...base, kind: 'skip' }; }
     return { ...base, kind: 'out', channel: 'email', ids: rcpts.map((a) => `email:${a}`) };
   }
@@ -847,6 +865,29 @@ async function runSweep(db, opts = {}) {
       if (!more) { out.caught_up = true; break; }
       if (!opts.untilCaughtUp && Date.now() - t0 > limits.tickBudgetMs) break;
     }
+    // F2: triage, under this tick's lock (one writer of followup_items). Never in
+    // the backfill, and only when this tick caught up: a sweep that stopped on its
+    // budget may not have applied a person's send yet, and triage would close
+    // no_reply_needed what F1 is about to close replied. A triage crash is the
+    // triage's: the sweep's work is committed.
+    if (!opts.force && !out.caught_up) out.triage = { stop: 'sweep_behind' };
+    else if (!opts.force) {
+      try {
+        out.triage = await require('./followupTriageService').runTriage(db); // lazy require (convention)
+      } catch (err) {
+        out.triage = { stop: 'error', error: String(err && err.message || err).slice(0, 300) };
+        // Graded: transient and first of the firm-local day → warning; else error.
+        let grade = { severity: 'error', day: new Date().toISOString().slice(0, 10) };
+        try { grade = await require('./followupTriageService').crashGrade(db, err, new Date()); } catch (_) { /* ungraded → error */ } // lazy require (convention)
+        await common.alert(db, {
+          kind: 'followup_triage_error', group_key: 'followup_triage_error', severity: grade.severity,
+          title: 'Follow-ups triage failed',
+          message: `${out.triage.error}\n\nThe sweep's own work for this tick is saved; triage runs again next tick.`,
+          context: { error: out.triage.error },
+          dedup_key: `followup_triage_error:${grade.severity}:${grade.day}`,
+        });
+      }
+    }
     return out;
   } finally {
     out.duration_ms = Date.now() - t0;
@@ -857,5 +898,7 @@ async function runSweep(db, opts = {}) {
 module.exports = {
   runSweep, readConfig, limits, KEYS, LOCK_EXPR, COMMIT_LAG_S, MAIL_BACKLOG_HORIZON_S, MAIL_FUTURE_SKEW_S, SOURCES, CHANNELS, STATES, CLOSE_REASONS, EVENT_ACTIONS,
   DEFAULT_CALL_MIN_S, TEXT_TS_MAX_EARLY_S, globMatch, bareAddress, addressTokens, droppedLabel,
+  // F2 triage labels each outbound it shows with F1's own attribution:
+  readFirm, classifyMail, classifyPhone, mailRecipients, VIA_APP_MAIL_SQL, VIA_APP_PHONE_SQL,
   _writeCursor: writeCursor,   // tests only: the guard is pinned directly on the real engine
 };

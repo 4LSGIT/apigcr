@@ -4576,8 +4576,8 @@ Manual: 01-YisraCase-overview/02-contacts.md.
 ## ═══════════════════════════════════════════════════════════════
 
 Design and as-built record: `ref/FOLLOWUPS_DESIGN.md` (§5 the engine, §13 per
-slice). F1 (12-09) is the sweep, shipped dark; triage (F2), the digest (F3),
-the page (F4) and the acknowledgement (F5) are not built.
+slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; the
+digest (F3), the page (F4) and the acknowledgement (F5) are not built.
 
 **Sweep (F1):** `followup_sweep` (recurring job `idempotency_key
 followup_sweep`, every 10 min; CTA-denied; switch `followup_sweep_enabled`,
@@ -4618,3 +4618,34 @@ against a backend without it fails and alerts every 10 min) → the switch on.
 With the switch off the sweep writes no item, event or cursor; the runner
 still records a `job_results` row every 10 min. `--job` checks a row that is
 already there (its fields and the live backend) before a GO. Real-engine twin: `tests/followupSweep.mysql.test.js`.
+
+**Triage (F2):** `services/followupTriageService.js` (header = contract),
+prompt `lib/aiPrompts/followupTriage.js`; stage two of the sweep tick, under
+the same lock (one writer), never in the backfill, switch
+`followup_triage_enabled` (on unless `'0'`, seeded `'0'`). Invariants:
+(1) `triage_hash` covers only facts that change when something HAPPENS —
+inbound refs, settled transcript id + state, F1's own
+`last_outbound_at` (an automated send never moves it), case id + stage,
+Scheduled event ids + dates in a window ANCHORED on the last inbound (never
+today), open task ids — never the clock, or every item is re-sent daily;
+the rendered input (today, in N days) is built after hashing. (2) The model
+proposes, `decide()` closes: restored party → open; bare call (no readable
+text among what the model is shown) → open; dropped category → `dismissed`;
+`needs_reply` false → `no_reply_needed`. No free text closes anything; a
+failure never closes. (3) The item is JSON with `<`/`>` escaped inside
+aiService's untrusted block; the party never as a number (digits can still
+ride in bodies, SMS-gateway addresses, titles, docket numbers — design §13);
+no SSN, DOB or restricted content; outbound shown only when it reached this
+party (F1's recipient rule), labelled `by` staff / automation / unknown by
+F1's attribution and `after_newest_inbound`, every row with its firm-local
+time; an item with a row younger than F1's commit lag waits a tick (filtered
+before the batch); the sweep runs triage only on a caught-up tick
+(`sweep_behind` otherwise); `logContent:false`. (4) The write is guarded on the
+`last_inbound_at` read (`raced` otherwise). (5) Daily cap counted from
+`ai_calls` (`prompt_key followup_triage`), one warning a day at the cap;
+a crash alert is graded (transient and first of the day → warning).
+`case_id` by code (`bestCase`); the 3-day priority raise at READ time
+(`effectivePriority`), never stored. Seed: `scripts/followupsF2Migrate.js
+--apply` BEFORE the backend; checkpoint and re-triage:
+`scripts/followupsF2Eval.js`. Twin: `tests/followupTriage.mysql.test.js`.
+Design §13 F2.

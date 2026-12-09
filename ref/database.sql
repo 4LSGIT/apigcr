@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-09T14:12:10.877Z
+-- Generated: 2026-12-10T00:47:08.692Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:036a79b64f11dc2f7d3242597718c03e
+-- Fingerprint: sha256:25bd750455c063886a63cf3b15d6e1c0
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2438,7 +2438,7 @@ CREATE TABLE `followup_events` (
   `item_id` int unsigned NOT NULL COMMENT 'followup_items.id (FK by convention)',
   `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC: when it was written (the pool runs UTC)',
   `actor` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep) | cta (a digest button, F6) | user:<users.user> (the page, F4) — app-validated',
-  `action` varchar(24) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1, services/followupSweepService.js EVENT_ACTIONS); later slices add theirs — app-validated',
+  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored (F4) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
   `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: every state change of a followup_items row — the cross-check against yesterday. Comms metadata — lib/sqlGuard sensitive tier';
 
@@ -2461,7 +2461,7 @@ CREATE TABLE `followup_items` (
   `last_outbound_at` datetime DEFAULT NULL COMMENT 'UTC: the latest outbound seen to the party while the item was open',
   `channels` set('email','sms','call','voicemail','web') COLLATE utf8mb4_general_ci NOT NULL DEFAULT '' COMMENT 'every channel the party used since the item opened; voicemail is marked from a transcript, never opens an item',
   `inbound_count` int unsigned NOT NULL DEFAULT '0' COMMENT 'inbound messages / calls since opened (a merge adds the loser''s)',
-  `category` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: client | lead | counsel | court_trustee | vendor | staff | spam | personal | unknown. NULL = not triaged',
+  `category` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: client | lead | counsel | court_trustee | staff | vendor | vendor_pitch | automated_notice | spam | personal | unknown (services/followupTriageService.js CATEGORIES — app-validated). NULL = not triaged',
   `needs_reply` tinyint(1) DEFAULT NULL COMMENT 'F2 triage; NULL = not triaged',
   `want` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: one line, what the person wants (comms content — the table is in the sqlGuard sensitive tier)',
   `suggested_action` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F2 triage: one line',

@@ -56,7 +56,7 @@ first.
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
 | **Marketing email & consent** | Who gets consent follow-up tasks (unsubscribe-page notes, clients who opted out of texts, possible text opt-outs), the marketing footer's advertisement label and debt-relief-agency statement, the marketing reply-to address, and the campaign cap and paced rate — see [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md) and [Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md) |
 | **Automated acknowledgements** | The automated email and text a website lead gets after the form: each one's on/off switch, which sites send one, the promised response time, the subject and texts, and each one's sender — see [Leads](../01-YisraCase-overview/18-leads.md#automated-acknowledgement) |
-| **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
+| **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer; how the AI sorts the list (firm context, model, limits, the categories it may close) and who owns each kind of question. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
 | **Automation variables** | Settings the firm made for its own workflows (below) |
 
 **Marketing email & consent** holds six settings: *Consent follow-up
@@ -84,7 +84,7 @@ and texts may use four placeholders and no others — `{{first_name}}`,
 `{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`; saving a text with any
 other is refused.
 
-**Follow-ups** holds five settings. *Mailboxes swept* (mailbox ids,
+**Follow-ups** holds sixteen settings. *Mailboxes swept* (mailbox ids,
 comma-separated; a send-as alias has no mail of its own, so list its parent;
 blank = no mail is read). *Lines not swept* (10-digit firm lines whose texts
 and calls are ignored; blank = every line counts, including a line added
@@ -97,6 +97,28 @@ text or email an automation sent (a workflow, a sequence, a campaign, an
 acknowledgement), or one sent from YisraCase before it recorded who sent each
 message (December 2026), leaves the follow-up open until someone marks it done. A value the sweep cannot read stops it and emails IT
 once a day. The sweep's on/off switch is under System → Switches.
+
+The other eleven are for **triage**, the AI that sorts each new or changed
+follow-up every 10 minutes: what kind of party it is, whether someone still
+owes an answer, what they want, and who should answer. *Triage firm context*
+(facts about the firm the AI reads: which mail matters and which does not;
+at most 4,000 characters; staff names come from the users list). *Triage
+model*. *Triage calls per tick* (blank = 8), *Triage time per tick (s)*
+(blank = 30; other scheduled jobs wait behind the tick) and *Triage calls per
+day* (blank = 600; at the cap sorting waits until tomorrow and IT gets one
+warning; 0 = no sorting). *Categories dropped*: a follow-up the AI puts in
+one of these categories (spam, personal, sales pitches, automated notices,
+as seeded) closes as dismissed. One it judges to need no reply ("ok",
+"thanks") closes too; the AI is told which of the office's messages a person
+sent, and an automated reminder never counts as answering an earlier
+question. Neither happens to a party someone restored, or to a call with no
+recording summary or a message with no text (an attachment alone) — the AI
+cannot know what was wanted.
+The five *Owner* settings say who answers attorney questions, case
+questions, new inquiries, billing, and everything else (blank = the
+everything-else owner). A value triage cannot read stops triage (not the
+sweep) and emails IT once a day. Its switch, *Follow-ups triage*, is under
+System → Switches.
 
 **Email attachments** (Document storage) — what a person may file with Comms'
 **File attachments** ([Mailboxes → Reading mail](../08-Admin-Tools/08-mailboxes.md#reading-mail--comms)):
@@ -165,7 +187,7 @@ a type is used before it changes.
 | Section | What is in it |
 |---|---|
 | **Platform** | The app's URL and buckets (read-only — changed from the SU console), the force-reload date, the Cloud Tasks accelerator, the mail send budget, the landing hosts (read-only) |
-| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
+| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
 | **Alert thresholds** | Which severity emails, and the repeat cooldown; how many hours without an inbound text before a phone provider is reported silent |
 | **Integrations** | Which Connections credential Dropbox, e-sign and Google use, and the firm calendar |
 | **Ask Casey** | The Casey model menu (which models, in what order, a note on each) and its preselected model, plus the monthly AI spend cap (read-only — changed from the SU console). The previous Casey's per-family switches are retired keys (2026-11-24) |
