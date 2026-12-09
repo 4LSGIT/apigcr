@@ -204,7 +204,7 @@ router.post('/api/campaigns/preview', jwtOrApiKey, async (req, res) => {
     const result = await campaignService.previewCampaign(req.db, {
       body, subject, contactId, type: type === 'sms' ? 'sms' : 'email',
       class: klass === 'marketing' ? 'marketing' : 'operational',
-      // BR7: the brand the campaign would be sent as (operational only).
+      // BR7 / BR9: the brand the campaign would be sent as.
       brandId: req.body.brand_id ?? null,
     });
     res.json(result);
@@ -358,6 +358,7 @@ router.post('/api/campaigns/test-send', jwtOrApiKey, async (req, res) => {
   try {
     const result = await campaignService.testSendMarketing(req.db, {
       auth: req.auth, sender, subject, body, topicKey: topic_key ?? null, contactId, attachmentUrl: attachmentUrl || null,
+      brandId: (req.body || {}).brand_id ?? null,
     });
     res.json(result);
   } catch (err) {

@@ -127,7 +127,7 @@ Fred carries" is a question you can ask.
 
 ### A campaign sent as a brand
 
-In the Campaign Manager's Compose tab, an **operational** campaign has a
+In the Campaign Manager's Compose tab, a campaign has a
 **Send as** box once the firm has an active brand: *The firm (no brand)*, then
 every active brand. Pick a brand and the message's `{{firm.X}}` fields — name,
 phone, address, links — are that brand's, `{{brand.X}}` is filled in, and
@@ -139,13 +139,44 @@ campaign is what it always was.
   or mailbox in **Sender** if the brand has one.
 - **Preview** shows the message as that brand; the confirm box names it; the
   campaign's stats show **Brand**.
-- **Marketing campaigns are sent as the firm** — the box is hidden for one, and
-  the server refuses a brand on one. Their footer and their six firm fields are
-  the firm's.
+- **A marketing campaign sent as a brand** carries the brand in its footer —
+  "A brand's marketing emails" below. **Send a test to me** is composed as the
+  brand too.
 - **Duplicate** keeps the brand. If it has been retired since, the copy is set
   to the firm and a notice says so.
 - A campaign already scheduled keeps its brand if the brand is retired before
   it goes out.
+
+### A brand's marketing emails
+
+A marketing email sent as a brand closes with the brand's name, postal address
+and phone (each the firm's where the brand has none), and says "You're
+receiving this … email from" the brand. Its unsubscribe and preferences links
+are always there.
+
+Three more footer lines are set per brand, under **Marketing email footer** on
+the brand (Config → Brands): the **responsible attorney**, the **debt-relief
+statement** and the **Advertisement label**. Each is one of:
+
+- **The firm's** — the firm's own line, as on the firm's emails. Every brand
+  starts here.
+- **None — leave this line out** — the brand's marketing emails do not carry
+  the line.
+- **This brand's own** — the text you write.
+
+Which lines a brand that is not the law firm must carry is the attorney's call,
+not the program's: it sends what the brand is set to.
+
+- A message body that uses `{{firm.attorney_name}}`,
+  `{{firm.debt_relief_statement}}` or `{{firm.ad_label}}` gets the brand's
+  line. If the brand leaves that line out, the field has no value and the
+  message is not sent — the preview shows it as unresolved.
+- What a campaign says is fixed when its first email goes out. Change the
+  brand's footer mid-send and the rest of that campaign still goes out as it
+  started; the next campaign reads the new footer.
+- The Reply-To and the sender are not the brand's: pick the sender in the
+  campaign, as always.
+- An automation's promotional email (the workflow step) is always the firm's.
 
 ### Documents for a brand's case
 
@@ -179,14 +210,13 @@ follows it. A document already sent keeps what it said.
   Cancel it and create it again under the right one.
 - **The manage page without a valid link** (`/m/` with a bad or missing token)
   shows the firm: there is no appointment to read a brand from.
-- **Marketing campaigns** and their compliance footer — the firm's identity. A
-  marketing campaign's body has six `{{firm.X}}` fields only: `name`,
-  `postal_address`, `phone`, `attorney_name`, `debt_relief_statement`,
-  `ad_label`; the other `firm` fields in the table below do not exist in it,
-  and it has no `{{brand.X}}`. A message whose body uses a field it does not
-  have is not sent, and the preview shows the field as unresolved. An
-  operational campaign can be sent as a brand — "A campaign sent as a brand"
-  below.
+- **The fields a marketing campaign's body has.** Six `{{firm.X}}` fields
+  only: `name`, `postal_address`, `phone`, `attorney_name`,
+  `debt_relief_statement`, `ad_label` — the brand's when the campaign is sent
+  as one ("A brand's marketing emails" above); the other `firm` fields in the
+  table below do not exist in it, and it has no `{{brand.X}}`. A message whose
+  body uses a field it does not have is not sent, and the preview shows the
+  field as unresolved.
 - The **client portal** — the firm's identity. `{{brand.*}}` is refused in
   portal cards, and in e-sign fields (an e-sign template's firm fields follow
   the case's brand by themselves — "Documents for a brand's case" above).
@@ -200,9 +230,11 @@ follows it. A document already sent keeps what it said.
   tags for the contact only, so `{{firm.*}}` inside the design is always the
   firm's.
 - **The responsible attorney, the debt-relief statement and the "Advertisement"
-  label** are the law firm's and cannot be set per brand. Do not use
-  `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}` or
-  `{{firm.ad_label}}` in a message for a brand that is not the law firm.
+  label outside a marketing email.** In every other message —
+  appointment texts, sequence and workflow steps, operational campaigns —
+  `{{firm.attorney_name}}`, `{{firm.debt_relief_statement}}` and
+  `{{firm.ad_label}}` are the law firm's, whatever the brand's marketing footer
+  says. Do not use them in such a message for a brand that is not the law firm.
 - **The browser-tab icon** of the booking and manage pages (the field is stored
   for it).
 
@@ -230,7 +262,7 @@ sequence steps (see [Variables & templating](../03-YisraFlow/06-variables-templa
 | `sms_from` | the brand's text line, else the firm's default text line | the brand's text line |
 | `email_from` | the brand's sending address, else the firm's default sender | the brand's sending address |
 | `slug`, `favicon_url` | — | the brand's |
-| `attorney_name`, `debt_relief_statement`, `ad_label` | always the firm's | — |
+| `attorney_name`, `debt_relief_statement`, `ad_label` | the firm's — except in a marketing campaign sent as a brand, where each is what the brand's **Marketing email footer** sets | — |
 
 **The idiom for a sender.** A reminder that should come from the brand's line
 for a branded appointment and from the provider's own line otherwise:
@@ -309,6 +341,7 @@ opens a blank one.
 | **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
 | **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The brand's main public host, when the Addresses screen lists one for it; otherwise the firm's own site address |
 | **Browser-tab icon URL** | The small icon a browser shows on the tab. Stored; the pages do not use it yet. | The pages' built-in icon |
+| **Marketing email footer** — responsible attorney, debt-relief statement, Advertisement label | What a marketing email sent as this brand says in each of the three closing lines: the firm's, none, or the brand's own text (up to 150, 500 and 60 characters). See "A brand's marketing emails". | These are not blanks: each line is the firm's until you choose otherwise |
 
 Under each field the tab shows what a blank inherits — *Blank = the firm's:
 (248) 555-0100* — when it can read the firm's current value. Where it cannot

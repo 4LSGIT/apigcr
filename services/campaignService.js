@@ -379,16 +379,13 @@ async function getComposeOptions(db, auth) {
 /**
  * The brand a campaign speaks for (campaigns.brand_id, BR7): null / '' /
  * absent → null, the firm — a campaign as it always was. Else the id of an
- * ACTIVE brand (brandService.stampable, read fresh), on an OPERATIONAL
- * campaign only: a marketing campaign's {{firm.X}} and its compliance footer
- * are the firm's send-start snapshot (MRPC 7.2(b)), which names no brand, so
- * a brand there would be stored and never used — refused instead.
+ * ACTIVE brand (brandService.stampable, read fresh). An operational campaign
+ * hands it to the resolver (refs.brand_id); a marketing campaign's {{firm.X}}
+ * and compliance footer are frozen from it at send start (marketingSender,
+ * ensureSendSnapshot — BR9).
  */
-async function campaignBrand(db, brandId, klass) {
+async function campaignBrand(db, brandId) {
   if (brandId === undefined || brandId === null || brandId === '') return null;
-  if (klass === 'marketing') {
-    throw new CampaignError(422, 'brand_not_allowed', 'A brand applies to operational campaigns only — a marketing campaign is sent as the firm.');
-  }
   try {
     return await require('./brandService').stampable(db, brandId); // lazy require (convention)
   } catch (err) {
@@ -450,7 +447,7 @@ async function assertMarketingTopic(db, topicKey) {
  * @param {object}   [opts.auth]       — req.auth (capability checks)
  * @param {object}   [opts.request]    — { route, method, ip, userAgent } for the audit row
  * @param {number}   [opts.designId]   — email_designs.id the body was composed from (C3; provenance only)
- * @param {number}   [opts.brandId]    — brands.id the campaign speaks for (BR7; operational only, an active brand; absent = the firm)
+ * @param {number}   [opts.brandId]    — brands.id the campaign speaks for (BR7; a marketing campaign's since BR9; an active brand; absent = the firm)
  *
  * @returns {{ campaignId, contactCount, jobsCreated, status, class, overCap, paced }}
  */
@@ -486,9 +483,9 @@ async function createCampaign(db, {
     throw new Error('Subject is required for email campaigns');
   }
 
-  // BR7: the brand this campaign speaks for — shape and class first, like the
-  // topic above, so a marketing campaign with a brand is refused as that.
-  const brandIdValue = await campaignBrand(db, brandId, klass);
+  // BR7: the brand this campaign speaks for — its shape first, like the topic
+  // above, so a bad brand is refused as that.
+  const brandIdValue = await campaignBrand(db, brandId);
 
   // Deduplicate contact IDs — the cap counts THIS number.
   const uniqueIds = [...new Set(contactIds.map(Number).filter(id => id > 0))];
@@ -1158,10 +1155,11 @@ function bodyEscapeFor(type) {
  */
 async function previewCampaign(db, { body, subject, contactId, type = 'email', class: klass, brandId = null }) {
   const refs = { contacts: { contact_id: contactId } };
-  if (klass === 'marketing' && type !== 'sms') refs.firm = complianceFooter.firmValues();
   // The campaign's brand, as executeSend passes it (BR7). No brand: refs as they always were.
-  const brandIdValue = await campaignBrand(db, brandId, klass === 'marketing' ? 'marketing' : 'operational');
-  if (brandIdValue != null) refs.brand_id = brandIdValue;
+  const brandIdValue = await campaignBrand(db, brandId);
+  // Marketing: the six fields the send freezes — the brand's where it has them (BR9).
+  if (klass === 'marketing' && type !== 'sms') refs.firm = (await marketingSender(db, brandIdValue)).firm;
+  else if (brandIdValue != null) refs.brand_id = brandIdValue;
 
   const resolvedBody = await resolve({ db, text: body, refs, escape: bodyEscapeFor(type) });
 
@@ -1607,7 +1605,7 @@ function addNoTrack(html, urls) {
  *   | { status: 'footer_missing', detail }    (the builder threw, or the assert found a hole)
  * A resolver DB error throws (the caller decides retry).
  */
-async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, preferencesUrl, topic, firm }) {
+async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, preferencesUrl, topic, firm, omit }) {
   const refs = {
     contacts: { contact_id: contactId },
     send: { unsubscribe_url: unsubscribeUrl, preferences_url: preferencesUrl, topic_key: topic.topic_key, topic_label: topic.label },
@@ -1623,7 +1621,7 @@ async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, p
   }
   let footer;
   try {
-    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl, preferencesUrl, topic, firm });
+    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl, preferencesUrl, topic, firm, omit });
   } catch (err) {
     return { status: 'footer_missing', detail: String(err.message || err) };
   }
@@ -1632,6 +1630,21 @@ async function renderMarketing(db, { body, subject, contactId, unsubscribeUrl, p
   const holes = footerHoles({ html, text, footer, unsubscribeUrl });
   if (holes) return { status: 'footer_missing', detail: `post-render check failed: ${holes.join('; ')}` };
   return { status: 'ok', html, text, subject: rs.text, footer };
+}
+
+/**
+ * Who a marketing email is from: { firm, omit } — the firm's footer values,
+ * or a brand's laid over them (brandService.marketingValues). brandId null →
+ * exactly complianceFooter.firmValues() and nothing omitted, with no query. A
+ * brand id with no row reads the firm (a campaign's brand is never deleted).
+ * `fresh` reads the row past the 60 s brand cache: what ensureSendSnapshot
+ * freezes for a whole campaign must not be a footer an admin fixed a moment ago
+ * on another instance.
+ */
+async function marketingSender(db, brandId, { fresh = false } = {}) {
+  if (brandId == null) return { firm: complianceFooter.firmValues(), omit: [] };
+  const brandService = require('./brandService'); // lazy require (convention)
+  return brandService.marketingValues(fresh ? await brandService.get(db, brandId) : await brandService.getCached(db, brandId));
 }
 
 function parseSnapshot(v) {
@@ -1656,15 +1669,16 @@ function parseSnapshot(v) {
 async function ensureSendSnapshot(db, campaign) {
   const have = parseSnapshot(campaign.send_snapshot);
   if (have) return { snapshot: have };
-  const { firmValues } = complianceFooter;
   const { urlFor, preferencesUrlFor } = require('./unsubService'); // lazy require (convention)
   const t = await topicRow(db, campaign.topic_key);
   if (!t) return { error: `topic "${campaign.topic_key}" does not exist` };
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
-  const firm = firmValues();
+  // The campaign's brand (BR9), frozen with everything else: an unbranded
+  // campaign's snapshot is the one it always was — no omit, no brand_id key.
+  const { firm, omit } = await marketingSender(db, campaign.brand_id == null ? null : campaign.brand_id, { fresh: true });
   let footer;
   try {
-    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl: urlFor(SNAPSHOT_TOKEN), preferencesUrl: preferencesUrlFor(SNAPSHOT_TOKEN), topic, firm });
+    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl: urlFor(SNAPSHOT_TOKEN), preferencesUrl: preferencesUrlFor(SNAPSHOT_TOKEN), topic, firm, omit });
   } catch (err) {
     return { error: String(err.message || err) };
   }
@@ -1672,6 +1686,7 @@ async function ensureSendSnapshot(db, campaign) {
     v: 1,
     taken_at: new Date().toISOString(),
     firm,
+    ...(campaign.brand_id == null ? {} : { brand_id: Number(campaign.brand_id), omit }),
     topic,
     reply_to: marketingReplyTo(),
     list_id: listIdFor(campaign.topic_key, campaign.sender),
@@ -1830,7 +1845,7 @@ const RELEASE_TOOL = 'mail_transport_release';
  * campaigns.bulk; refused on a held transport.
  * → { sent: true, to, messageId, providerMessageId }
  */
-async function testSendMarketing(db, { auth = null, sender, subject, body, topicKey, contactId, attachmentUrl = null } = {}) {
+async function testSendMarketing(db, { auth = null, sender, subject, body, topicKey, contactId, attachmentUrl = null, brandId = null } = {}) {
   if (!can(auth, 'campaigns.bulk')) throw new CampaignError(403, 'bulk_capability_required', 'A marketing test send needs the campaigns.bulk capability (admin role).');
   const userId = Number(auth && auth.userId);
   if (!Number.isSafeInteger(userId) || userId < 1) throw new CampaignError(400, 'test_send_needs_user', 'A test send goes to the signed-in staff member — a staff login is required.');
@@ -1839,6 +1854,8 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   if (!Number.isSafeInteger(cid) || cid < 1) throw new CampaignError(400, 'contact_required', 'Choose the contact to render the test for.');
   if (attachmentUrl != null && attachmentUrl !== '') assertHttpsAttachment(attachmentUrl);
   await assertMarketingTopic(db, topicKey);
+  // The brand the draft is composed as (BR9): its name, address and footer lines, read now.
+  const testFrom = await marketingSender(db, await campaignBrand(db, brandId));
   const [[row]] = await db.query('SELECT * FROM email_credentials WHERE email = ? LIMIT 1', [sender]);
   if (!row) throw new CampaignError(400, 'unknown_sender', `Email sender ${sender} is not a configured sender`);
   if (!emailService.isBulkRow(row)) throw new CampaignError(400, 'marketing_requires_bulk_sender', `Marketing email sends only from a marketing transport — ${sender} is not one.`);
@@ -1849,13 +1866,12 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   const [[contact]] = await db.query('SELECT contact_id FROM contacts WHERE contact_id = ?', [cid]);
   if (!contact) throw new CampaignError(404, 'contact_not_found', 'Contact not found');
 
-  const { firmValues } = complianceFooter;
   const { urlFor, preferencesUrlFor } = require('./unsubService'); // lazy require (convention)
   const t = await topicRow(db, topicKey);
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
   const unsubscribeUrl = urlFor(TEST_SEND_TOKEN);
   const r = await renderMarketing(db, {
-    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: preferencesUrlFor(TEST_SEND_TOKEN), topic, firm: firmValues(),
+    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: preferencesUrlFor(TEST_SEND_TOKEN), topic, ...testFrom,
   });
   if (r.status === 'unresolved') throw new CampaignError(400, 'body_unresolved', r.detail);
   if (r.status !== 'ok') throw new CampaignError(422, 'footer_missing', r.detail);
@@ -2350,7 +2366,7 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
         unsubscribeUrl = unsub.urlFor(token);
         mk = await renderMarketing(db, {
           body: campaign.body, subject: campaign.subject, contactId,
-          unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token), topic: sendTopic, firm: snapshot.firm,
+          unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token), topic: sendTopic, firm: snapshot.firm, omit: snapshot.omit,
         });
       } catch (err) {
         await clearReservation(db, campaignId, contactId, attemptId);

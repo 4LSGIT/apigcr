@@ -2985,14 +2985,18 @@ with the other two tabs".
 
 ## From the brands arc — BR7 (2026-12-09)
 
-- **A marketing campaign cannot be sent as a brand.** Its `{{firm.X}}` fields
-  and its compliance footer (firm name, postal address, the attorney-advertising
-  label, the debt-relief statement) are the firm's snapshot, and
-  `createCampaign` refuses a `brand_id` on one. Whether a brand's marketing
-  email is attorney advertising, and whose name and address its footer must
-  carry, is a legal question (Stuart) before it is a code one; the code side is
-  a brand-aware `complianceFooter.firmValues()` and a snapshot that records the
-  brand. Fred rules.
+- **`campaigns.brand_id`'s column COMMENT is stale since BR9.** It still says
+  "OPERATIONAL campaigns only (campaignService.createCampaign refuses it on a
+  marketing one…)"; a marketing campaign takes a brand now. A COMMENT-only
+  `ALTER … MODIFY` (node script, short lock wait) fixes it and the dump.
+- **A brand's marketing email (BR9, 2026-12-09) — what is still the firm's.**
+  The unsubscribe / preferences page its links open (`routes/unsubActions.js`)
+  names the firm; the Reply-To is `marketing_reply_to`, not the brand's email;
+  a workflow's promotional email (`campaignService.sendPromotional`) has no
+  brand; the campaign list does not show the brand. Which footer lines a brand
+  that is not the law firm must carry is Stuart's to set on the brand — the
+  code sends what the brand says, and a brand set to "none" on all three sends
+  a footer with no attorney, statement or label.
 - **A branded campaign does not pick its sender.** Send as changes the firm
   fields only; the composer still chooses the line or mailbox. Defaulting the
   Sender box to the brand's `sms_from` / `email_from` when a brand is picked is

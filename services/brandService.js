@@ -65,9 +65,14 @@ const FIELDS = Object.freeze([
   'logo_url', 'phone', 'site_url', 'email', 'postal_address',
   'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
-  'public_url', 'favicon_url',
+  'public_url', 'favicon_url', 'marketing_footer',
 ]);
-const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url']);
+const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'marketing_footer']);
+
+// brands.marketing_footer: the three footer lines a brand may set for its
+// marketing email, and the longest own text of each.
+const FOOTER_FIELDS = Object.freeze({ attorney_name: 150, debt_relief_statement: 500, ad_label: 60 });
+const FOOTER_LABELS = Object.freeze({ attorney_name: 'Responsible attorney', debt_relief_statement: 'Debt-relief statement', ad_label: 'Advertisement label' });
 
 function bad(message, status = 400) {
   const e = new Error(message);
@@ -190,6 +195,28 @@ function cleanField(field, raw) {
       const text = blankToNull(v.button_text);
       if (text && text.length > 60) throw bad('Fallback link button text may be up to 60 characters.');
       return text ? { url, button_text: text } : { url };
+    }
+    case 'marketing_footer': {
+      // { field: {mode:'firm'} | {mode:'none'} | {mode:'own', text} } — 'firm' is
+      // stored as an absent key, and a value with nothing left is NULL.
+      if (raw == null || raw === '') return null;
+      const v = parseMaybeJson(raw, 'Marketing footer');
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw bad('Marketing footer must be an object.');
+      const out = {};
+      for (const key of Object.keys(v)) {
+        if (!Object.prototype.hasOwnProperty.call(FOOTER_FIELDS, key)) throw bad(`Marketing footer has no line "${key}".`);
+        const e = v[key];
+        const mode = e && typeof e === 'object' && !Array.isArray(e) ? e.mode : undefined;
+        if (e == null || mode === 'firm') continue;
+        if (mode === 'none') { out[key] = { mode: 'none' }; continue; }
+        if (mode !== 'own') throw bad(`${FOOTER_LABELS[key]}: choose the firm's, none, or the brand's own text.`);
+        if (e.text != null && typeof e.text !== 'string') throw bad(`${FOOTER_LABELS[key]}: the brand's own text must be text.`);
+        const text = blankToNull(e.text);
+        if (!text) throw bad(`${FOOTER_LABELS[key]}: the brand's own text is empty — write it, or choose the firm's or none.`);
+        if (text.length > FOOTER_FIELDS[key]) throw bad(`${FOOTER_LABELS[key]} may be up to ${FOOTER_FIELDS[key]} characters.`);
+        out[key] = { mode: 'own', text };
+      }
+      return Object.keys(out).length ? out : null;
     }
     default:
       throw new Error(`brandService: unknown field ${field}`);
@@ -328,6 +355,35 @@ function mergeTemplateIdentity(brand, fields = null) {
   return out;
 }
 
+/**
+ * What a MARKETING email sent as a brand says about its sender: the firm's
+ * footer values (lib/complianceFooter.firmValues — the six {{firm.X}} fields a
+ * marketing body has) with the brand's name, phone and postal address laid
+ * over them, and each of the three footer lines as brands.marketing_footer
+ * sets it: the firm's (no entry), the brand's own text, or left out.
+ * → { firm, omit } — `firm` is firmValues()-shaped (an omitted line is null, so
+ * a body that names it does not resolve and is not sent); `omit` is what
+ * buildComplianceFooter leaves out. No brand: { firm: firmValues(), omit: [] }.
+ * Sync, no query.
+ */
+function marketingValues(brand) {
+  const firm = { ...require('../lib/complianceFooter').firmValues() };
+  const omit = [];
+  if (!brand) return { firm, omit };
+  if (has(brand.name)) firm.name = brand.name;
+  if (has(brand.phone)) firm.phone = brand.phone;
+  const addr = addressText(brand.postal_address);
+  if (addr) firm.postal_address = addr;
+  const footer = brand.marketing_footer && typeof brand.marketing_footer === 'object' ? brand.marketing_footer : {};
+  for (const key of Object.keys(FOOTER_FIELDS)) {
+    const e = footer[key];
+    if (!e || typeof e !== 'object') continue;
+    if (e.mode === 'none') { firm[key] = null; omit.push(key); }
+    else if (e.mode === 'own' && has(e.text)) firm[key] = String(e.text);
+  }
+  return { firm, omit };
+}
+
 /** What {{brand.*}} serves: the brand's OWN stored values, nothing inherited. */
 const RAW_FIELDS = Object.freeze(['name', 'slug', 'phone', 'email', 'logo_url', 'site_url',
   'sms_from', 'email_from', 'public_url', 'favicon_url']);
@@ -442,7 +498,7 @@ async function update(db, id, body, userId) {
 
 module.exports = {
   list, get, getCached, exists, stampable, create, update, invalidate,
-  sendersFor, sendersOf, firmIdentity, mergeTemplateIdentity, rawBrandValues,
+  sendersFor, sendersOf, firmIdentity, mergeTemplateIdentity, rawBrandValues, marketingValues, FOOTER_FIELDS, cleanField,
   FIELDS, JSON_FIELDS, TTL_MS, RAW_FIELDS,
   _test: { cleanField, assertSenders, rowOut },
 };

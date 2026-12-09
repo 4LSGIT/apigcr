@@ -57,8 +57,9 @@ const BRAND_COLUMNS = [
 ];
 
 // Columns a LATER slice adds to this table — tolerated when present, never
-// created or checked here (staff_user: scripts/brandsBr6aStaffColumns.js).
-const LATER_COLUMNS = Object.freeze(['staff_user']);
+// created or checked here (staff_user: scripts/brandsBr6aStaffColumns.js;
+// marketing_footer: scripts/brandsBr9MarketingFooter.js).
+const LATER_COLUMNS = Object.freeze(['staff_user', 'marketing_footer']);
 
 const CREATE_BRANDS = `CREATE TABLE \`brands\` (
   ${BRAND_COLUMNS.map((c) => c[3]).join(',\n  ')},

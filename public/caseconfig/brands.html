@@ -86,6 +86,8 @@
       border-radius: 6px; background: var(--surface); color: var(--text); font-family: inherit;
     }
     .br-field textarea { resize: vertical; line-height: 1.4; }
+    .br-field select + input[type=text] { margin-top: 6px; }
+    .br-field input[hidden] { display: none; }
     .br-field input:focus, .br-field select:focus, .br-field textarea:focus { outline: none; border-color: var(--accent); }
     .br-field input:disabled, .br-field select:disabled, .br-field textarea:disabled { background: var(--surface-2); color: var(--text-2); cursor: default; }
     .br-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -252,6 +254,43 @@
           </div>
         </div>
 
+        <div class="br-group">
+          <h3>Marketing email footer</h3>
+          <span class="yc-hint">The closing lines of a marketing email sent as this brand. The brand's name, address and phone above are used there too.</span>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-mf-attorney_name-mode">Responsible attorney</label>
+              <select id="br-mf-attorney_name-mode" data-mf="attorney_name">
+                <option value="firm">The firm's</option>
+                <option value="none">None — leave this line out</option>
+                <option value="own">This brand's own</option>
+              </select>
+              <input type="text" id="br-mf-attorney_name-text" data-mf-text="attorney_name" maxlength="150" autocomplete="off" aria-label="Responsible attorney — this brand's own text" hidden>
+              <span class="yc-hint" data-mf-hint="attorney_name"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-mf-debt_relief_statement-mode">Debt-relief statement</label>
+              <select id="br-mf-debt_relief_statement-mode" data-mf="debt_relief_statement">
+                <option value="firm">The firm's</option>
+                <option value="none">None — leave this line out</option>
+                <option value="own">This brand's own</option>
+              </select>
+              <input type="text" id="br-mf-debt_relief_statement-text" data-mf-text="debt_relief_statement" maxlength="500" autocomplete="off" aria-label="Debt-relief statement — this brand's own text" hidden>
+              <span class="yc-hint" data-mf-hint="debt_relief_statement"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-mf-ad_label-mode">Advertisement label</label>
+              <select id="br-mf-ad_label-mode" data-mf="ad_label">
+                <option value="firm">The firm's</option>
+                <option value="none">None — leave this line out</option>
+                <option value="own">This brand's own</option>
+              </select>
+              <input type="text" id="br-mf-ad_label-text" data-mf-text="ad_label" maxlength="60" autocomplete="off" aria-label="Advertisement label — this brand's own text" hidden>
+              <span class="yc-hint" data-mf-hint="ad_label"></span>
+            </div>
+          </div>
+        </div>
+
         <div class="br-actions">
           <button type="button" class="btn btn-primary cc-w" id="br-save"><i class="fa-solid fa-floppy-disk"></i> Save</button>
           <button type="button" class="btn btn-outline cc-w" id="br-cancel">Cancel</button>
@@ -389,8 +428,25 @@ const OVERRIDES = [
 const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url'];
 const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
-  'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url'];
+  'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url', 'marketing_footer'];
 const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];
+// The marketing footer's three lines (brandService FOOTER_FIELDS) and the firm setting each falls back to.
+const FOOTER_LINES = [
+  { key: 'attorney_name', firm: 'firm_attorney_name' },
+  { key: 'debt_relief_statement', firm: 'marketing_debt_relief_statement' },
+  { key: 'ad_label', firm: 'marketing_ad_label' },
+];
+/** brands.marketing_footer as the form holds it: only 'none' and 'own' entries, or null for "the firm's" on all three. */
+function normFooter(v) {
+  const out = {};
+  for (const { key } of FOOTER_LINES) {
+    const e = isObj(v) && isObj(v[key]) ? v[key] : null;
+    if (!e) continue;
+    if (e.mode === 'none') out[key] = { mode: 'none' };
+    else if (e.mode === 'own') out[key] = { mode: 'own', text: String(e.text == null ? '' : e.text).trim() };
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 const strOrNull = (v) => { const s = String(v == null ? '' : v).trim(); return s ? s : null; };
 
@@ -411,6 +467,7 @@ function normRow(row) {
   const url = fb ? strOrNull(fb.url) : null;
   const text = fb ? strOrNull(fb.button_text) : null;
   out.manage_fallback_url = url ? (text ? { url, button_text: text } : { url }) : null;
+  out.marketing_footer = normFooter(r.marketing_footer);
   return out;
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -567,6 +624,12 @@ const Page = {
     E('br-postal_address').value = (this.base.postal_address || []).join('\n');
     E('br-fallback-url').value = this.base.manage_fallback_url ? this.base.manage_fallback_url.url : '';
     E('br-fallback-text').value = this.base.manage_fallback_url ? (this.base.manage_fallback_url.button_text || '') : '';
+    for (const { key } of FOOTER_LINES) {
+      const e = (this.base.marketing_footer || {})[key];
+      E(`br-mf-${key}-mode`).value = e ? e.mode : 'firm';
+      E(`br-mf-${key}-text`).value = e && e.mode === 'own' ? e.text : '';
+    }
+    this.footerUi();
     this.hints();
     ccLock();
     this.sync();
@@ -581,12 +644,27 @@ const Page = {
       el.textContent = shown ? `Blank = the firm's: ${clip(shown)}` : "Blank = use the firm's.";
     }
   },
+  /** The own-text box shows only for "This brand's own"; the hint says what the email will carry. */
+  footerUi() {
+    for (const { key, firm } of FOOTER_LINES) {
+      const mode = E(`br-mf-${key}-mode`).value;
+      E(`br-mf-${key}-text`).hidden = mode !== 'own';
+      const raw = this.firm ? this.firm[firm] : null;
+      const shown = raw == null ? '' : String(raw).trim();
+      document.querySelector(`[data-mf-hint="${key}"]`).textContent =
+        mode === 'none' ? 'A marketing email sent as this brand does not carry this line.'
+        : mode === 'own' ? "Write this brand's own text."
+        : shown ? `The firm's: ${clip(shown)}` : "The firm's own line.";
+    }
+  },
   /** The form as a normRow. */
   collect() {
     const r = {};
     for (const f of TEXT_FIELDS) r[f] = E(`br-${f}`).value;
     r.postal_address = E('br-postal_address').value.split('\n');
     r.manage_fallback_url = { url: E('br-fallback-url').value, button_text: E('br-fallback-text').value };
+    r.marketing_footer = {};
+    for (const { key } of FOOTER_LINES) r.marketing_footer[key] = { mode: E(`br-mf-${key}-mode`).value, text: E(`br-mf-${key}-text`).value };
     return normRow(r);
   },
   changes() {
@@ -661,6 +739,9 @@ const Page = {
     if (!now.manage_fallback_url && E('br-fallback-text').value.trim()) {
       return banner('Fallback button text needs a fallback link — add the link, or clear the text.');
     }
+    for (const [key, e] of Object.entries(now.marketing_footer || {})) {
+      if (e.mode === 'own' && !e.text) { E(`br-mf-${key}-text`).focus(); return banner("A marketing footer line set to this brand's own needs its text — write it, or choose the firm's or none."); }
+    }
     const isNew = this.sel === 'new';
     const body = {};
     for (const f of SEND_FIELDS) if (isNew || f in ch) body[f] = now[f];
@@ -718,7 +799,7 @@ function init() {
   E('br-cancel').addEventListener('click', () => Page.cancel());
   E('br-close').addEventListener('click', () => Page.close());
   E('br-retire').addEventListener('click', () => Page.setActive());
-  const onEdit = () => { if (ccCanEdit) Page.sync(); };
+  const onEdit = () => { if (Page.open()) Page.footerUi(); if (ccCanEdit) Page.sync(); };
   E('br-editor').addEventListener('input', onEdit);
   E('br-editor').addEventListener('change', onEdit);
   return Page.load();

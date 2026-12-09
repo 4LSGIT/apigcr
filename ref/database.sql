@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-09T06:59:48.877Z
+-- Generated: 2026-12-09T08:23:45.096Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:8ac6c9b193dd87da267a1a159cdb266a
+-- Fingerprint: sha256:fdec39f28545b4cf95c0d0d8ba6ea188
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -365,7 +365,8 @@ CREATE TABLE `brands` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `created_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
-  `updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)'
+  `updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
+  `marketing_footer` json DEFAULT NULL COMMENT 'what a MARKETING email sent as this brand says in its compliance footer: {attorney_name, debt_relief_statement, ad_label}, each {"mode":"none"} (the line is left out) or {"mode":"own","text":"..."}; a key that is absent = the firm''s value. NULL = the firm''s for all three (lib/complianceFooter.js, brandService.marketingFooterValues)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A separately branded public face of the one firm account (ref/BRANDS_DESIGN.md). An override layer: every nullable column inherits the firm setting it names. Not a tenant: brands share data, staff and calendars.';
 
 -- --------------------------------------------------------

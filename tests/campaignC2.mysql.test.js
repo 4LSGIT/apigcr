@@ -62,7 +62,7 @@ const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVIS
 
 const TABLES = ['campaigns', 'campaign_contacts', 'campaign_results', 'scheduled_jobs', 'job_results',
   'contacts', 'contact_phones', 'contact_emails', 'app_settings', 'email_credentials', 'admin_audit_log',
-  'users', 'comm_unsub_tokens', 'email_log', 'system_alerts', 'alert_state'];
+  'users', 'comm_unsub_tokens', 'email_log', 'system_alerts', 'alert_state', 'brands'];
 
 d('C2 marketing send path on real MySQL', () => {
   const mysql = require('mysql2/promise');
@@ -490,6 +490,158 @@ d('C2 marketing send path on real MySQL', () => {
       expect(c.send_snapshot).toBeNull();
       expect(c.status).toBe('failed');
       expect(mockSent).toHaveLength(0);
+    });
+  });
+
+  // ── B (brands BR9) ───────────────────────────────────────────────────────
+  describe('B: a marketing campaign sent as a brand', () => {
+    const brandService = require('../services/brandService');
+    const VMC = 3;
+    const FOOTER = { attorney_name: { mode: 'none' }, debt_relief_statement: { mode: 'own', text: 'Mediation is not legal advice.' } };
+    const BODY = '<html><body><p>Hi {{contacts.contact_fname}} from {{firm.name}} at {{firm.postal_address}}.</p></body></html>';
+    async function seedBrand(footer = FOOTER, extra = {}) {
+      await q('DELETE FROM brands');
+      await q('INSERT INTO brands (id, slug, name, active, phone, postal_address, marketing_footer) VALUES (?, ?, ?, 1, ?, ?, ?)',
+        [VMC, 'vmc', 'Mediation Brand', extra.phone === undefined ? '3135550199' : extra.phone,
+          JSON.stringify(extra.address === undefined ? ['9 Brand Ave', 'Novi, MI 48375'] : extra.address), footer == null ? null : JSON.stringify(footer)]);
+      brandService.invalidate();
+    }
+    const snapOf = async (cid) => { const s = (await camp(cid)).send_snapshot; return typeof s === 'string' ? JSON.parse(s) : s; };
+    afterEach(async () => { await q('DELETE FROM brands'); brandService.invalidate(); });
+
+    test('createCampaign stores a marketing campaign\'s brand; the send is the brand\'s — name, address, phone, its own statement, no attorney line — and is frozen', async () => {
+      await seedBrand();
+      const made = await campaignService.createCampaign(pool, { type: 'email', klass: 'marketing', topicKey: 'newsletter', sender: 'news@news.test',
+        subject: 'News from {{firm.name}}', body: BODY, contactIds: [2, 3], createdBy: 6, auth: ADMIN, brandId: VMC });
+      const cid = made.campaignId;
+      expect((await q('SELECT class, brand_id FROM campaigns WHERE campaign_id = ?', [cid]))[0]).toEqual({ class: 'marketing', brand_id: VMC });
+      await q("UPDATE campaigns SET status = 'sending' WHERE campaign_id = ?", [cid]);
+
+      expect(await send(cid, 2)).toMatchObject({ sent: true });
+      const o = direct.mock.calls[0][2];
+      expect(o.subject).toBe('News from Mediation Brand');
+      expect(o.html).toContain('<p>Hi Sam from Mediation Brand at 9 Brand Ave, Novi, MI 48375.</p>');
+      expect(o.html).toContain('Mediation Brand · 9 Brand Ave, Novi, MI 48375 · (313) 555-0199');
+      expect(o.html).toContain('email from Mediation Brand.');
+      expect(o.html).toContain('<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#6b7280;font-family:Arial,Helvetica,sans-serif">Mediation is not legal advice.</p>');
+      for (const part of [o.html, o.text]) {
+        expect(part).not.toMatch(/Responsible attorney/);
+        expect(part).not.toMatch(/Ann Smith/);
+        expect(part).not.toMatch(/debt relief agency/);
+        expect(part).not.toMatch(/Smith &(amp;)? Jones/);
+        expect(part).toMatch(/Advertisement/);          // the label was left as the firm's
+      }
+      expect(o.text).toContain('Mediation is not legal advice.');
+      expect(o.reply_to).toBe('office@firm.test');       // the brand does not choose the sender or the reply address
+
+      const snap = await snapOf(cid);
+      expect(snap.brand_id).toBe(VMC);
+      expect(snap.omit).toEqual(['attorney_name']);
+      expect(snap.firm).toEqual({ name: 'Mediation Brand', postal_address: '9 Brand Ave, Novi, MI 48375', phone: '3135550199',
+        attorney_name: null, debt_relief_statement: 'Mediation is not legal advice.', ad_label: 'Advertisement' });
+      expect(snap.html).not.toMatch(/Responsible attorney/);
+
+      // Frozen: the brand is renamed and gets its attorney line back mid-send — the second recipient reads the snapshot.
+      await q("UPDATE brands SET name = 'Renamed', marketing_footer = NULL WHERE id = ?", [VMC]);
+      brandService.invalidate();
+      expect(await send(cid, 3)).toMatchObject({ sent: true });
+      const o2 = direct.mock.calls[1][2];
+      expect(o2.html).toContain('Hi Ann from Mediation Brand at');
+      expect(o2.html).not.toMatch(/Responsible attorney|Renamed/);
+    });
+
+    test('the footer is written through brandService and read back as stored — JSON in, the same object out, NULL when cleared', async () => {
+      await seedBrand(null);
+      const saved = await brandService.update(pool, VMC, { marketing_footer: FOOTER }, 6);
+      expect(saved.marketing_footer).toEqual(FOOTER);
+      expect((await q('SELECT JSON_TYPE(marketing_footer) t, JSON_EXTRACT(marketing_footer, \'$.attorney_name.mode\') m FROM brands WHERE id = ?', [VMC]))[0]).toEqual({ t: 'OBJECT', m: 'none' });
+      expect((await brandService.getCached(pool, VMC)).marketing_footer).toEqual(FOOTER);
+      expect(brandService.marketingValues(await brandService.getCached(pool, VMC)).omit).toEqual(['attorney_name']);
+      const made = await brandService.create(pool, { slug: 'two', name: 'Two', marketing_footer: { ad_label: { mode: 'own', text: 'Sponsored' } } }, 6);
+      expect(made.marketing_footer).toEqual({ ad_label: { mode: 'own', text: 'Sponsored' } });
+      expect((await brandService.update(pool, VMC, { marketing_footer: { attorney_name: { mode: 'firm' } } }, 6)).marketing_footer).toBeNull();
+      await expect(brandService.update(pool, VMC, { marketing_footer: { ad_label: { mode: 'own', text: '' } } }, 6)).rejects.toMatchObject({ status: 400 });
+    });
+
+    test('a brand with no footer of its own keeps the firm\'s three lines; a brand without an address or phone keeps the firm\'s', async () => {
+      await seedBrand(null, { phone: null, address: null });
+      await seedCampaign({ id: 91, body: BODY });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 91', [VMC]);
+      expect(await send(91, 2)).toMatchObject({ sent: true });
+      const o = direct.mock.calls[0][2];
+      expect(o.html).toContain('Mediation Brand · 100 Main St., #2, Springfield, MI 48000 · (248) 555-0100');
+      expect(o.html).toContain('Responsible attorney: Ann Smith');
+      expect(o.html).toContain(complianceFooter.DEFAULTS.debt_relief_statement);
+      expect((await snapOf(91)).omit).toEqual([]);
+    });
+
+    test('the snapshot reads the brand row itself, not the 60 s brand cache: a footer fixed a moment ago is the one frozen', async () => {
+      await seedBrand();
+      expect((await brandService.getCached(pool, VMC)).name).toBe('Mediation Brand');          // the cache now holds the old row
+      await q("UPDATE brands SET name = 'Fixed Name', marketing_footer = NULL WHERE id = ?", [VMC]);   // another instance's write: no invalidate here
+      await seedCampaign({ id: 95 });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 95', [VMC]);
+      expect(await send(95, 2)).toMatchObject({ sent: true });
+      const snap = await snapOf(95);
+      expect([snap.firm.name, snap.firm.attorney_name, snap.omit]).toEqual(['Fixed Name', 'Ann Smith', []]);
+    });
+
+    test('all three left out: no attorney, no statement, no label — the unsubscribe links, the name and the address stay', async () => {
+      await seedBrand({ attorney_name: { mode: 'none' }, debt_relief_statement: { mode: 'none' }, ad_label: { mode: 'none' } });
+      await seedCampaign({ id: 92 });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 92', [VMC]);
+      expect(await send(92, 2)).toMatchObject({ sent: true });
+      const o = direct.mock.calls[0][2];
+      const [tok] = await tokens(92);
+      for (const part of [o.html, o.text]) {
+        expect(part).not.toMatch(/Responsible attorney|debt relief|Advertisement/i);
+        expect(part).toContain(unsub.urlFor(tok.token));
+        expect(part).toContain('Mediation Brand · 9 Brand Ave, Novi, MI 48375');
+      }
+    });
+
+    test('a body that names a line the brand leaves out is not sent: failed, no provider call', async () => {
+      await seedBrand();
+      await seedCampaign({ id: 93, body: '<html><body><p>Ask {{firm.attorney_name}}.</p></body></html>' });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 93', [VMC]);
+      const out = await send(93, 2);
+      expect(out.sent).not.toBe(true);
+      expect(direct).not.toHaveBeenCalled();
+      expect((await row(93, 2)).status).toBe('failed');
+    });
+
+    test('an unbranded campaign is what it was: the firm\'s footer, a snapshot with no brand_id and no omit, and no brands read', async () => {
+      await q('DROP TABLE brands');
+      try {
+        await seedCampaign({ id: 94, body: BODY });
+        expect(await send(94, 2)).toMatchObject({ sent: true });
+        const o = direct.mock.calls[0][2];
+        expect(o.html).toContain('Hi Sam from Smith &amp; Jones Law at');
+        expect(o.html).toContain('Responsible attorney: Ann Smith');
+        const snap = await snapOf(94);
+        expect(Object.keys(snap).sort()).toEqual(['firm', 'html', 'list_id', 'reply_to', 'sender', 'subject', 'taken_at', 'text', 'token_placeholder', 'topic', 'v']);
+        expect(snap.firm).toEqual(complianceFooter.firmValues());
+      } finally { await schema.build(pool, ['brands']); }
+    });
+
+    test('preview and the test send read the brand now; a retired brand is refused', async () => {
+      await seedBrand();
+      const p = await campaignService.previewCampaign(pool, { body: '<p>{{firm.name}} / {{firm.debt_relief_statement}} / {{firm.attorney_name}}</p>', subject: '{{firm.name}}',
+        contactId: 2, type: 'email', class: 'marketing', brandId: VMC });
+      expect(p.subject).toBe('Mediation Brand');
+      expect(p.body).toContain('Mediation Brand / Mediation is not legal advice. / ');
+      expect(p.unresolved).toEqual(expect.arrayContaining([expect.stringMatching(/firm\.attorney_name/)]));
+      const out = await campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@news.test', subject: 'S', body: '<p>Hi from {{firm.name}}</p>',
+        topicKey: 'newsletter', contactId: 2, brandId: VMC });
+      expect(out).toMatchObject({ sent: true });
+      const o = direct.mock.calls[0][2];
+      expect(o.html).toContain('Hi from Mediation Brand');
+      expect(o.html).not.toMatch(/Responsible attorney/);
+      await q('UPDATE brands SET active = 0 WHERE id = ?', [VMC]);
+      brandService.invalidate();
+      await expect(campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@news.test', subject: 'S', body: '<p>x</p>', topicKey: 'newsletter', contactId: 2, brandId: VMC }))
+        .rejects.toMatchObject({ status: 400, code: 'bad_brand' });
+      await expect(campaignService.previewCampaign(pool, { body: 'x', contactId: 2, class: 'marketing', brandId: VMC })).rejects.toMatchObject({ status: 400, code: 'bad_brand' });
     });
   });
 

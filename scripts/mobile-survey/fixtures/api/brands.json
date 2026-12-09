@@ -23,7 +23,20 @@
    "id": 1,
    "slug": "example-mediation-center-of-southeastern-michigan",
    "name": "Example Mediation Center of Southeastern Michigan and the Greater Metropolitan Area",
-   "active": 1
+   "active": 1,
+   "marketing_footer": {
+    "attorney_name": {
+     "mode": "none"
+    },
+    "debt_relief_statement": {
+     "mode": "own",
+     "text": "Virtual Mediation Center is a mediation practice. Mediation is not legal advice, and no attorney-client relationship is formed by this message or by taking part in a mediation session."
+    },
+    "ad_label": {
+     "mode": "own",
+     "text": "Sponsored message"
+    }
+   }
   },
   {
    "logo_url": null,

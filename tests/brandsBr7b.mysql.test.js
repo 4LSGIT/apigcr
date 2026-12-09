@@ -5,7 +5,7 @@
  * compose, on an OPERATIONAL campaign only. What this twin pins on the engine,
  * with the resolver, brandService and lib/staffRef all real:
  *   C  createCampaign stores an active brand's id (number or digit string) and
- *      NULL when none is given; a marketing campaign with a brand, an unknown
+ *      NULL when none is given; an unknown
  *      brand, a retired one and a malformed id are each refused, nothing
  *      written; getCampaign names the brand
  *   S  executeSend: a branded campaign's {{firm.X}} / {{brand.X}} / {{staff.X}}
@@ -131,10 +131,9 @@ d('a campaign sent as a brand, on real MySQL', () => {
       expect(await campaignService.getCampaign(pool, c.campaignId)).toMatchObject({ brand_id: null, brand_name: null });
     });
 
-    test('refused, nothing written: marketing with a brand, an unknown brand, a retired one, a malformed id', async () => {
+    test('refused, nothing written: an unknown brand, a retired one, a malformed id', async () => {
       await q("INSERT INTO app_settings (`key`, `value`) VALUES ('marketing_send_enabled', '1')");
       const cases = [
-        [{ klass: 'marketing', topicKey: 'newsletter', brandId: VMC }, { status: 422, code: 'brand_not_allowed' }],
         [{ brandId: 999 }, { status: 400, code: 'bad_brand' }],
         [{ brandId: RETIRED }, { status: 400, code: 'bad_brand', message: expect.stringMatching(/retired/) }],
         [{ brandId: 'vmc' }, { status: 400, code: 'bad_brand' }],
@@ -197,8 +196,7 @@ d('a campaign sent as a brand, on real MySQL', () => {
       const f = await campaignService.previewCampaign(pool, { ...args });
       expect([f.subject, f.body]).toEqual([`From ${FIRM_CONFIG.firm_name}`, `<p>Sam: ${FIRM_CONFIG.firm_name} / ${FIRM_CONFIG['fe-firm_phone']} / Stuart</p>`]);
     });
-    test('refusals: marketing with a brand, a retired brand', async () => {
-      await expect(campaignService.previewCampaign(pool, { ...args, class: 'marketing', brandId: VMC })).rejects.toMatchObject({ status: 422, code: 'brand_not_allowed' });
+    test('refusals: a retired brand', async () => {
       await expect(campaignService.previewCampaign(pool, { ...args, brandId: RETIRED })).rejects.toMatchObject({ status: 400, code: 'bad_brand' });
     });
   });

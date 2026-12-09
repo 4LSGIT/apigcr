@@ -62,7 +62,7 @@ const pageHtml = (swal = true) => HTML
 
 // ── Fixtures (synthetic) ───────────────────────────────────────────────────
 const NULLS = { logo_url: null, phone: null, site_url: null, email: null, postal_address: null, sms_from: null, email_from: null, staff_user: null,
-  manage_cancel_template: null, manage_reschedule_template: null, manage_fallback_url: null, public_url: null, favicon_url: null };
+  manage_cancel_template: null, manage_reschedule_template: null, manage_fallback_url: null, public_url: null, favicon_url: null, marketing_footer: null };
 const VMC = { ...NULLS, id: 1, slug: 'vmc', name: 'Virtual Mediation Center', active: 1,
   phone: '2485550100', site_url: 'https://vmc.example/', email: 'office@vmc.example',
   postal_address: ['1 Main St', 'Troy, MI 48084'], sms_from: '5555550101',
@@ -362,6 +362,7 @@ describe('create', () => {
       postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
       manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null,
+      marketing_footer: null,
     }]]);
     expect(t.rows()).toEqual([
       ['Alpha Tax', 'alpha', null, false],
@@ -412,6 +413,69 @@ describe('create', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+describe('the marketing email footer (brands.marketing_footer, BR9)', () => {
+  const MODE = (k) => `br-mf-${k}-mode`;
+  const TEXT = (k) => `br-mf-${k}-text`;
+  const KEYS = ['attorney_name', 'debt_relief_statement', 'ad_label'];
+  const mfHint = (t, k) => t.$(`[data-mf-hint="${k}"]`).textContent;
+  const SETTINGS = [...FIRM_SETTINGS, { key: 'firm_attorney_name', value: 'Ann <Attorney>', type: 'string' }];
+
+  test('a brand with none set opens on the firm\'s for all three: no own-text box, the hint names the firm\'s value when the page can read it', async () => {
+    const t = await boot({ settings: SETTINGS });
+    await t.open(1);
+    expect(KEYS.map((k) => [t.$('#' + MODE(k)).value, t.$('#' + TEXT(k)).hidden])).toEqual([['firm', true], ['firm', true], ['firm', true]]);
+    expect(mfHint(t, 'attorney_name')).toBe("The firm's: Ann <Attorney>");
+    expect(t.$('[data-mf-hint="attorney_name"]').children.length).toBe(0);      // written as text
+    expect(mfHint(t, 'debt_relief_statement')).toBe("The firm's own line.");
+    expect([...t.$('#' + MODE('ad_label')).options].map((o) => [o.value, o.textContent]))
+      .toEqual([['firm', "The firm's"], ['none', 'None — leave this line out'], ['own', "This brand's own"]]);
+  });
+
+  test('None and the brand\'s own text: ONE PATCH of marketing_footer alone, holding only the lines that are not the firm\'s', async () => {
+    const t = await boot();
+    await t.open(1);
+    t.setVal(MODE('attorney_name'), 'none');
+    expect(mfHint(t, 'attorney_name')).toBe('A marketing email sent as this brand does not carry this line.');
+    t.setVal(MODE('debt_relief_statement'), 'own');
+    expect(t.$('#' + TEXT('debt_relief_statement')).hidden).toBe(false);
+    expect(t.shown(t.$('#' + TEXT('attorney_name')))).toBe(false);
+    t.setVal(TEXT('debt_relief_statement'), '  Mediation is not legal advice.  ');
+    expect(t.$('#br-status').textContent).toBe('Unsaved changes');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { marketing_footer: {
+      attorney_name: { mode: 'none' }, debt_relief_statement: { mode: 'own', text: 'Mediation is not legal advice.' } } }]]);
+    expect(t.$('#br-status').textContent).toBe('All changes saved');
+  });
+
+  test('a stored footer opens as stored; back to the firm\'s on every line sends null', async () => {
+    const stored = { ...VMC, marketing_footer: { attorney_name: { mode: 'none' }, ad_label: { mode: 'own', text: 'Sponsored' } } };
+    const t = await boot({ brands: [stored, OLD, ALPHA] });
+    await t.open(1);
+    expect(KEYS.map((k) => [t.$('#' + MODE(k)).value, t.$('#' + TEXT(k)).hidden, t.$('#' + TEXT(k)).value]))
+      .toEqual([['none', true, ''], ['firm', true, ''], ['own', false, 'Sponsored']]);
+    expect(t.$('#br-save').disabled).toBe(true);                               // opening is not a change
+    t.setVal(MODE('attorney_name'), 'firm');
+    t.setVal(MODE('ad_label'), 'firm');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { marketing_footer: null }]]);
+  });
+
+  test('"This brand\'s own" with no text is not sent: the banner says what to do', async () => {
+    const t = await boot();
+    await t.open(1);
+    t.setVal(MODE('ad_label'), 'own');
+    await t.click(t.$('#br-save'));
+    expect(t.banner()).toBe("A marketing footer line set to this brand's own needs its text — write it, or choose the firm's or none.");
+    expect(t.writes()).toEqual([]);
+  });
+
+  test('read-only: the six controls are locked', async () => {
+    const t = await boot({ canEdit: false });
+    await t.open(1);
+    for (const k of KEYS) expect([t.$('#' + MODE(k)).disabled, t.$('#' + TEXT(k)).disabled]).toEqual([true, true]);
+  });
+});
+
 describe('edit', () => {
   test('Save PATCHes only the fields that changed; an untouched brand has nothing to save', async () => {
     const t = await boot();

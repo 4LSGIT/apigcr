@@ -255,7 +255,7 @@ A segment is a **named filter** — exactly the contact-selection filters below,
 |--------|----------|-------------|
 | `POST` | `/api/campaigns/preview` | Resolve placeholders for one contact |
 
-**Body:** `{ body, subject, contactId, type?, class?, brand_id? }` — `type` is `email` (default) or `sms`; `class` is exactly `marketing`, anything else is operational, and marketing applies to email only; `brand_id` previews an operational campaign as that brand (refused like a create: `422 brand_not_allowed` on marketing, `400 bad_brand`)
+**Body:** `{ body, subject, contactId, type?, class?, brand_id? }` — `type` is `email` (default) or `sms`; `class` is exactly `marketing`, anything else is operational, and marketing applies to email only; `brand_id` previews the campaign as that brand — a marketing one with the brand's name, address, phone and footer lines (refused like a create: `400 bad_brand`)
 
 **Response:** `{ body: "resolved text", subject: "resolved subject", unresolved: ["{{contacts.bad_field}}"] }`
 
@@ -290,7 +290,7 @@ asset store writes to.
 ```
 
 - `class` — `operational` (default) or `marketing`, spelled exactly; `topic_key` for marketing only.
-- `brand_id` — optional, operational only: an active brand's id; the campaign's `{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` are then that brand's ([Brands](../05-Subsystems/18-brands.md)). Absent or `null` = the firm. `422 brand_not_allowed` on a marketing campaign; `400 bad_brand` for an unknown, retired or malformed id.
+- `brand_id` — optional: an active brand's id. An operational campaign's `{{firm.X}}`, `{{brand.X}}` and `{{staff.X}}` are then that brand's; a marketing campaign's six firm fields and its footer are ([Brands](../05-Subsystems/18-brands.md)). Absent or `null` = the firm. `400 bad_brand` for an unknown, retired or malformed id. `POST /api/campaigns/test-send` takes the same `brand_id`.
 - `confirmCount` — over the operational cap: the recipient count typed to confirm.
 - Refusals carry an HTTP status and a `code`: `400` (bad class / topic, unknown or wrong sender), `403 bulk_capability_required` (marketing, or over the cap, without campaigns.bulk — `count` / `cap` included), `409 over_cap_confirmation` (no or wrong `confirmCount` — `count` is the real deduplicated number, so the page re-prompts), `422 marketing_disabled` (the switch is off) / `marketing_sms_refused`.
 
@@ -393,7 +393,7 @@ A second daily plumbing job, the **tracking-domain watchdog** (`tracking_domain_
 
 ## Placeholders
 
-Campaigns use the universal resolver (`resolverService`). In campaign context the only record is the contact (`contacts` refs). An operational campaign can also use `{{firm.X}}` and `{{staff.X}}` — the firm's, or the brand's when the campaign is sent as one, which also fills `{{brand.X}}` ([Brands](../05-Subsystems/18-brands.md)); a marketing campaign has its six firm fields only. Contact fields:
+Campaigns use the universal resolver (`resolverService`). In campaign context the only record is the contact (`contacts` refs). An operational campaign can also use `{{firm.X}}` and `{{staff.X}}` — the firm's, or the brand's when the campaign is sent as one, which also fills `{{brand.X}}` ([Brands](../05-Subsystems/18-brands.md)); a marketing campaign has its six firm fields only — the brand's when it is sent as one. Contact fields:
 
 | Placeholder | Output |
 |-------------|--------|
@@ -429,7 +429,7 @@ Filter controls for channel, tags, case type, case stage, and case open date ran
 ### Tab 2: Compose
 
 - **Campaign type** — Operational (default; shows the honesty line and the cap) or Marketing (email only; a Topic select appears and the sender list switches to the marketing transports from `/api/campaigns/compose-options`)
-- **Send as** (operational, shown once the firm has an active brand) — *The firm (no brand)* or an active brand from `/api/campaigns/compose-options` (`brands`); sent as `brand_id`. It changes what the firm fields say, not the sender
+- **Send as** (shown once the firm has an active brand) — *The firm (no brand)* or an active brand from `/api/campaigns/compose-options` (`brands`); sent as `brand_id`. It changes what the firm fields say, not the sender
 - **Sender** — dropdown from the shell's firm data: phone lines (SMS) or the email senders (email; never a marketing transport), or the marketing senders for a marketing campaign (a held one reads "— HELD")
 - **Subject** (email only) — with placeholder inserter and character count hint
 - **Body** — channel-dependent:

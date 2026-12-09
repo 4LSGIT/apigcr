@@ -277,6 +277,13 @@ body. Governing migrations in `ref/migrations/`.*
   the resolver, one bare token at a time, read AFTER the run's variables; unfillable → `''`).
   `PUT /workflows/:id` is the only writer of the three `default_*_id_from` keys
   (ref/BRANDS_DESIGN.md "Workflow steps").
+- **Brands BR9 — a marketing campaign may be sent as a brand (12-09):** its `refs.firm`
+  snapshot and compliance footer come from `campaignService.marketingSender` →
+  `brandService.marketingValues`: the brand's name / phone / address over the firm's, and
+  the attorney, debt-relief and ad-label lines per `brands.marketing_footer` (firm's /
+  none / own). `buildComplianceFooter({omit})` drops only a named line; never the sender,
+  the address or the unsubscribe links. Frozen in `campaigns.send_snapshot` (`brand_id`,
+  `omit` keys only on a branded one). `sendPromotional` and the `/u/` page stay the firm's.
 - **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
   (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
   symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is
@@ -284,9 +291,9 @@ body. Governing migrations in `ref/migrations/`.*
   appointment link). No column, no setting; an unbranded case reads what it read.
 - **Brands BR7 — an operational campaign may be sent as a brand (12-09):**
   `campaigns.brand_id` (NULL = the firm), set only by `createCampaign` through
-  `campaignService.campaignBrand` — null or an ACTIVE brand, and refused on a marketing
-  campaign, whose `{{firm.X}}` and footer are the `refs.firm` snapshot. `executeSend` and
-  `previewCampaign` pass `refs.brand_id` only when it is set. The sender is not changed by
+  `campaignService.campaignBrand` — null or an ACTIVE brand. `executeSend` and
+  `previewCampaign` pass `refs.brand_id` only when it is set, and never for a marketing
+  campaign (BR9, above). The sender is not changed by
   the brand. `campaigns` is in the report manifest: a new column there needs the
   `yc_report` regrant (ref/BRANDS_DESIGN.md "Where a send's brand comes from").
 - **Brands BR2 — the sends and the manage page read the brand (12-07):** every read is

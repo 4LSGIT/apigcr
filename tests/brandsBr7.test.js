@@ -5,8 +5,8 @@
  * preview over a scripted db, and public/campaign.html's "Send as" box.
  *
  *   R  POST /api/campaigns hands body.brand_id to createCampaign: it lands in
- *      the INSERT (last value before created), NULL when absent; a marketing
- *      campaign with a brand → 422 brand_not_allowed, a retired / unknown /
+ *      the INSERT (last value before created), NULL when absent (a marketing
+ *      campaign takes one since BR9 — tests/brandsBr9.test.js); a retired / unknown /
  *      malformed brand → 400 bad_brand, nothing inserted. POST
  *      /api/campaigns/preview hands it over too — a refusal is its status, not
  *      a 500 — and a branded preview reads the brand's name.
@@ -101,7 +101,6 @@ describe('R: the routes', () => {
 
   test('POST /api/campaigns refusals: status + code, nothing inserted', async () => {
     const cases = [
-      [{ class: 'marketing', topic_key: 'newsletter', brand_id: VMC }, 422, 'brand_not_allowed'],
       [{ brand_id: RETIRED }, 400, 'bad_brand'],
       [{ brand_id: 999 }, 400, 'bad_brand'],
       [{ brand_id: 'vmc' }, 400, 'bad_brand'],
@@ -122,7 +121,6 @@ describe('R: the routes', () => {
     // no brand → no brand query at all: the request as it always was
     const firmSqls = currentDb.T.sqls.filter((s) => /brands/.test(s.sql));
     expect(firmSqls.map((s) => s.p[0])).toEqual([VMC, VMC]);
-    expect(await call('POST', '/api/campaigns/preview', { ...body, class: 'marketing', brand_id: VMC })).toMatchObject({ status: 422, json: { code: 'brand_not_allowed' } });
     expect(await call('POST', '/api/campaigns/preview', { ...body, brand_id: RETIRED })).toMatchObject({ status: 400, json: { code: 'bad_brand' } });
   });
 
@@ -156,7 +154,7 @@ function boot(answer, { confirm = true } = {}) {
   const body = m[1].replace(/\(function waitForParent\(\)[\s\S]*$/, '');
   w.eval(`${body}
 ;phoneLines = P.firmData.phoneLines; emailAddresses = P.firmData.emailFrom;
-window.__t = { loadComposeOptions, onChannelChange, onClassChange, campaignClass, campaignBrand, createCampaign, previewCampaign, duplicateCampaign, viewStats,
+window.__t = { loadComposeOptions, onChannelChange, onClassChange, campaignClass, campaignBrand, createCampaign, previewCampaign, duplicateCampaign, viewStats, sendMarketingTest,
   pick(list) { selectedContacts = list; } };`);
   return { w, calls, fires, toasts, $: (id) => w.document.getElementById(id) };
 }
@@ -182,7 +180,7 @@ describe('U: the Send as box', () => {
     expect(b.w.__t.campaignBrand()).toBeNull();
   });
 
-  test('operational: the row shows, the firm first, a brand name as text; marketing hides it and has no brand', async () => {
+  test('operational: the row shows, the firm first, a brand name as text; marketing keeps it and the brand (BR9)', async () => {
     const b = boot(options);
     await b.w.__t.loadComposeOptions();
     b.w.__t.onChannelChange();
@@ -193,8 +191,8 @@ describe('U: the Send as box', () => {
     b.$('c-brand').value = String(VMC);
     expect(b.w.__t.campaignBrand()).toBe(VMC);
     pickClass(b, 'marketing');
-    expect(hidden(b)).toBe(true);
-    expect(b.w.__t.campaignBrand()).toBeNull();
+    expect(hidden(b)).toBe(false);
+    expect(b.w.__t.campaignBrand()).toBe(VMC);
     pickClass(b, 'operational');
     expect(hidden(b)).toBe(false);
     expect(b.w.__t.campaignBrand()).toBe(VMC);
@@ -218,7 +216,7 @@ describe('U: the Send as box', () => {
     expect(c.fires[0].html).toContain('(operational, as Mediation &lt;Center&gt;)');
   });
 
-  test('a marketing create carries no brand even when one was picked before the switch', async () => {
+  test('a marketing create carries the brand that is picked, and none when the firm is (BR9)', async () => {
     const b = boot(options);
     await b.w.__t.loadComposeOptions();
     b.w.__t.onChannelChange();
@@ -230,8 +228,23 @@ describe('U: the Send as box', () => {
     b.w.__t.pick([{ contact_id: 5 }]);
     await b.w.__t.createCampaign();
     const post = b.calls.find((c) => c.url === '/api/campaigns' && c.method === 'POST');
-    expect(post.body).toMatchObject({ class: 'marketing', topic_key: 'newsletter' });
-    expect('brand_id' in post.body).toBe(false);
+    expect(post.body).toMatchObject({ class: 'marketing', topic_key: 'newsletter', brand_id: VMC });
+    expect(b.fires[0].html).toContain('(marketing, as Mediation &lt;Center&gt;)');
+    // The test send and the preview are composed as the same brand; the firm sends no brand_id.
+    await b.w.__t.sendMarketingTest();
+    expect(b.calls.find((c) => c.url === '/api/campaigns/test-send').body.brand_id).toBe(VMC);
+    const f = boot(options);
+    await f.w.__t.loadComposeOptions();
+    f.w.__t.onChannelChange();
+    pickClass(f, 'marketing');
+    f.$('c-sender').value = 'news@news.test';
+    f.$('c-subject').value = 'S';
+    f.$('html-editor').value = '<p>B</p>';
+    f.w.__t.pick([{ contact_id: 5 }]);
+    await f.w.__t.sendMarketingTest();
+    expect('brand_id' in f.calls.find((c) => c.url === '/api/campaigns/test-send').body).toBe(false);
+    await f.w.__t.createCampaign();
+    expect('brand_id' in f.calls.find((c) => c.url === '/api/campaigns' && c.method === 'POST').body).toBe(false);
   });
 
   test('preview sends the picked brand, null when none', async () => {

@@ -251,7 +251,11 @@ describe('routes', () => {
     const spy = jest.spyOn(campaignService, 'testSendMarketing').mockResolvedValueOnce({ sent: true, to: 'fred@firm.test', messageId: '<m>', providerMessageId: null });
     const r = await call('POST', '/api/campaigns/test-send', { sender: 'news@news.test', subject: 'S', body: '<p>b</p>', topic_key: 'newsletter', contactId: 2 }, { role: 'admin' });
     expect(r).toEqual({ status: 200, json: { sent: true, to: 'fred@firm.test', messageId: '<m>', providerMessageId: null } });
-    expect(spy.mock.calls[0][1]).toEqual({ auth: { type: 'jwt', roles: ['admin'], userId: 6, username: 'admin' }, sender: 'news@news.test', subject: 'S', body: '<p>b</p>', topicKey: 'newsletter', contactId: 2, attachmentUrl: null });
+    expect(spy.mock.calls[0][1]).toEqual({ auth: { type: 'jwt', roles: ['admin'], userId: 6, username: 'admin' }, sender: 'news@news.test', subject: 'S', body: '<p>b</p>', topicKey: 'newsletter', contactId: 2, attachmentUrl: null, brandId: null });
+    // The brand the draft is composed as (brands BR9).
+    spy.mockResolvedValueOnce({ sent: true });
+    await call('POST', '/api/campaigns/test-send', { sender: 'news@news.test', subject: 'S', body: '<p>b</p>', topic_key: 'newsletter', contactId: 2, brand_id: 3 }, { role: 'admin' });
+    expect(spy.mock.calls[1][1].brandId).toBe(3);
     spy.mockRejectedValueOnce(new campaignService.CampaignError(422, 'transport_held', 'held: x', { held_reason: 'x' }));
     expect(await call('POST', '/api/campaigns/test-send', { sender: 'n' })).toEqual({ status: 422, json: { error: 'held: x', code: 'transport_held', held_reason: 'x' } });
   });

@@ -746,6 +746,7 @@ ref/migrations/2026-12-08_hosts_s4a_comments.sql
 ref/migrations/2026-12-08_pages_drop_host_path.sql
 ref/migrations/2026-12-09_brands_br6d_workflow_links.sql
 ref/migrations/2026-12-09_brands_br7a_campaigns_brand_id.sql
+ref/migrations/2026-12-09_brands_br9a_marketing_footer.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -947,6 +948,7 @@ scripts/brandsBr5CasesBrandId.js
 scripts/brandsBr6aStaffColumns.js
 scripts/brandsBr6dWorkflowLinks.js
 scripts/brandsBr7CampaignsBrandId.js
+scripts/brandsBr9MarketingFooter.js
 scripts/buildFaIconCatalog.js
 scripts/calendarTypeOptionsSeed.js
 scripts/calendarTypeSeed.js
@@ -1446,6 +1448,8 @@ tests/brandsBr7.test.js
 tests/brandsBr7a.mysql.test.js
 tests/brandsBr7b.mysql.test.js
 tests/brandsBr8.test.js
+tests/brandsBr9.test.js
+tests/brandsBr9a.mysql.test.js
 tests/calendarColumns.test.js
 tests/calendarEvents.appt.test.js
 tests/calendarEvents.event.test.js
