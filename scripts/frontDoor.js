@@ -11,6 +11,8 @@
  *   node scripts/frontDoor.js secret  --apply             the shared secret, both sides (makes one only when none is stored)
  *   node scripts/frontDoor.js rotate  --apply             a NEW shared secret, both sides
  *   node scripts/frontDoor.js host    --apply --host H    the hosts row (role app) for H
+ *   node scripts/frontDoor.js host    --public --brand N --apply --host H
+ *                                                         the hosts row (role public) for H, a host of brand N
  *   node scripts/frontDoor.js prove   --host H            read-only: what the origin sees through H
  *   node scripts/frontDoor.js prove   --direct            read-only: what the origin sees with no Worker
  *   (status = check)
@@ -25,6 +27,16 @@
  *
  * NOT HERE, on purpose (Fred's hands, from the runbook): the Cloud Run env
  * var FRONT_DOOR_MODE, the Worker route, the zone Cache Rule, anything DNS.
+ *
+ * TWO KINDS OF HOST. An APP host (the staff app, the whole hostname routed)
+ * is what the numbered runbook steps are for. A BRAND'S PUBLIC host whose
+ * website lives elsewhere has only some PATHS routed to the Worker (zone
+ * routes with path patterns): `host --public --brand N` writes its row,
+ * `check --host` counts it as routed when a route of that hostname names the
+ * Worker, and `prove --host` picks its proofs by the ROLE of the host's active
+ * row — for a public row it asks only paths that are routed (runbook, "A
+ * brand's public host on someone else's site"). A FIRM's public host is the
+ * crossover and is not here.
  *
  * CONFIG: --config <path>, default <main checkout>/local/front-door.env where
  * the main checkout is the directory holding this worktree's shared .git
@@ -103,6 +115,7 @@ const WORKER = 'yc-front-door';
 const SERVICE = { name: 'svpcac', region: 'us-east1', project: 'lsg-api-425223' };
 const DIAG = '/api/readonly/front-door';
 const CMD = 'node scripts/frontDoor.js';
+const PUBLIC_RUNBOOK = 'runbook, "A brand\'s public host on someone else\'s site"';
 const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'prove'];
 const UPLOAD_BYTES = 20 * 1024 * 1024;
 const LOG_LIMIT = 1000;
@@ -116,7 +129,7 @@ const T = { wrangler: 120000, deploy: 180000, gcloud: 60000, git: 30000, http: 2
 // ─────────────────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const a = { stage: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false };
+  const a = { stage: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false, public: false, brand: null };
   const rest = [...argv];
   while (rest.length) {
     const x = rest.shift();
@@ -129,7 +142,12 @@ function parseArgs(argv) {
     else if (x === '--direct') a.direct = true;
     else if (x === '--allow-other-zone') a.allowOtherZone = true;
     else if (x === '--allow-unlanded') a.allowUnlanded = true;
-    else if (x === '--host') a.host = val('--host');
+    else if (x === '--public') a.public = true;
+    else if (x === '--brand') {
+      const v = val('--brand');
+      if (!/^[1-9]\d{0,8}$/.test(v)) throw new Stop('--brand is a brand id: a positive whole number');
+      a.brand = Number(v);
+    } else if (x === '--host') a.host = val('--host');
     else if (x === '--config') a.config = val('--config');
     else if (x === '--app-url') a.appUrl = val('--app-url');
     else if (x.startsWith('--')) throw new Stop(`unknown argument ${x.slice(0, 40)}`);
@@ -141,6 +159,9 @@ function parseArgs(argv) {
   if (a.stage === 'status') a.stage = 'check';
   if (a.apply && (a.stage === 'check' || a.stage === 'prove')) throw new Stop(`${a.stage} is read-only and takes no --apply`);
   if (a.direct && a.stage !== 'prove') throw new Stop('--direct belongs to prove');
+  if ((a.public || a.brand != null) && a.stage !== 'host') throw new Stop('--public and --brand belong to host');
+  if (a.public && a.brand == null) throw new Stop('host --public needs --brand <id>: this stage writes a BRAND\'s public host. A firm\'s own public host is not written here — it belongs to the crossover (ref/plans.md, "Front door")');
+  if (a.brand != null && !a.public) throw new Stop('--brand goes with --public (a brand\'s public host); an app host belongs to the firm and takes no brand');
   if (a.host != null && !L.isHostname(a.host)) throw new Stop('--host is not a lower-case DNS host name (no scheme, port, path or capitals)');
   if (a.stage === 'host' && !a.host) throw new Stop('host needs --host <hostname>');
   if (a.stage === 'prove' && !a.host && !a.direct) throw new Stop('prove needs --host <hostname> or --direct');
@@ -523,6 +544,28 @@ async function cloudflareTriggers(ctx, host) {
 const routesFor = (routes, host) => (routes || []).filter((r) => L.routeCoversHost(r.pattern, host));
 
 /**
+ * The routes covering a PUBLIC host, sorted by what they mean there. Pure.
+ *   ours       an expected path route (lib PUBLIC_ROUTE_PATHS) naming the Worker
+ *   foreign    an expected path route naming another Worker or none — to repoint
+ *   extraOurs  any other covering route naming the Worker: `<host>/*`, the root,
+ *              a wildcard hostname, a wider path — pages of the brand's own site
+ *   overlap    not ours, not expected, but matching URLs an expected route matches
+ *   other      everything else: the brand's own business
+ *   missing    the expected paths no route of which names the Worker
+ */
+function publicRouteState(routes, host) {
+  const st = { ours: [], foreign: [], extraOurs: [], overlap: [], other: [] };
+  for (const r of routesFor(routes, host)) {
+    const path = L.expectedPublicRoute(r.pattern, host);
+    if (path) (r.script === WORKER ? st.ours : st.foreign).push({ ...r, path });
+    else if (r.script === WORKER) st.extraOurs.push(r);
+    else (L.PUBLIC_ROUTE_PATHS.some((p) => L.routePathsOverlap(L.routeSplit(r.pattern).path, p)) ? st.overlap : st.other).push(r);
+  }
+  st.missing = L.PUBLIC_ROUTE_PATHS.filter((p) => !st.ours.some((r) => r.path === p));
+  return st;
+}
+
+/**
  * What `check` says comes next, from the facts it gathered. Pure.
  * st: { accountProven, host, worker: { deployed }, secretSet, workerReady, mode, hosts, routed, log: { unread, incomplete } }
  */
@@ -538,7 +581,17 @@ function nextStep(st) {
     if (st.log && st.log.incomplete) return noGo(`the Worker and the secret are in place and the app runs mode off, but the off-mode log is incomplete (${st.log.incomplete}). Runbook step 4 (accept) waits on a complete log: find what sends those headers (the pairs that were logged are above), then run ${CMD} check again.`);
     return go('the Worker and the secret are in place; the app still runs mode off.', `Fred: runbook step 4 (FRONT_DOOR_MODE=accept on the service), then ${CMD} check`);
   }
-  if (!(st.hosts || []).some((h) => h.role === 'app' && h.status === 'active' && h.hostname === hostArg)) return go(`mode ${st.mode}; no app host row for the host yet.`, `${CMD} host --apply --host ${hostArg}`);
+  const row = (st.hosts || []).find((h) => (h.role === 'app' || h.role === 'public') && h.status === 'active' && h.hostname === hostArg);
+  if (!row) return go(`mode ${st.mode}; no hosts row for the host yet.`, `${CMD} host --apply --host ${hostArg} (an app host under the platform domain), or ${CMD} host --public --brand <id> --host ${hostArg} (a brand's public host)`);
+  if (row.role === 'public') {
+    // only some paths of a public host are routed, each by a route of its own; a Custom Domain would take the brand's whole site
+    // st.missing: the expected path routes (lib PUBLIC_ROUTE_PATHS) that do not name the Worker; not a list = the routes were not read
+    const all = L.PUBLIC_ROUTE_PATHS.length;
+    if (!Array.isArray(st.missing)) return go(`mode ${st.mode}, ${hostArg} is a public host; its routes were not read (the ! line above).`, `put that right, then ${CMD} check --host ${hostArg}`);
+    if (st.missing.length === all) return go(`mode ${st.mode}, ${hostArg} is a public host; none of its ${all} expected routes exists.`, `Fred: ${PUBLIC_RUNBOOK} (the Cache Rule, then the path routes), then ${CMD} check --host ${hostArg}`);
+    if (st.missing.length) return go(`mode ${st.mode}, ${hostArg} is a public host; ${st.missing.length} of its ${all} expected routes do not exist: ${st.missing.map((p) => hostArg + p).join(', ')}.`, `Fred: ${PUBLIC_RUNBOOK}, step (c) — add them, each to ${WORKER}, then ${CMD} check --host ${hostArg}`);
+    return go(`mode ${st.mode}, ${hostArg} is a public host and all ${all} of its expected routes name the Worker.`, `${CMD} prove --host ${hostArg}`);
+  }
   if (!st.routed) return go(`mode ${st.mode}, ${hostArg} is an app host; the Worker has neither a route nor a Custom Domain for it.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${hostArg}/*), then ${CMD} check --host ${hostArg}`);
   return go(`mode ${st.mode}, ${hostArg} is routed to the Worker.`, `${CMD} prove --host ${hostArg}`);
 }
@@ -630,11 +683,27 @@ async function stageCheck(ctx) {
     st.workerReady = miss.length === 0;
   }
   const host = args.host || (hosts.find((h) => h.role === 'app' && h.status === 'active') || {}).hostname || null;
+  // a public host's own site answers every path that is not routed: its routes are path routes, one by one
+  const hostIsPublic = !!host && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'public');
   const trig = await cloudflareTriggers(ctx, host);
   st.trig = trig;
   if (trig.subdomain) row('workers.dev address', trig.subdomain.enabled || trig.subdomain.previews ? 'ENABLED — the Worker has an address nobody routed' : 'off (and preview URLs off)', trig.subdomain.enabled || trig.subdomain.previews ? '✗' : '✓');
   if (trig.zone) row(`zone ${trig.zone.name}`, `in the configured account, plan ${trig.zone.plan || 'unknown'}`, '✓');
-  if (trig.routes) {
+  if (trig.routes && hostIsPublic) {
+    // a public host: exactly the expected path routes go to the Worker — fewer is not routed yet, more is the brand's own site sent to the app
+    const show = (list) => list.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ');
+    row('Worker routes of the zone', trig.routes.length ? show(trig.routes) : 'none');
+    const pr = publicRouteState(trig.routes, host);
+    st.missing = pr.missing;
+    st.routed = pr.missing.length === 0;
+    if (pr.foreign.length) row(`route covering ${host}`, `${show(pr.foreign)} — not ${WORKER}: these expected paths of the public host still go elsewhere. Repoint each one to ${WORKER} in place (${PUBLIC_RUNBOOK}); do not add ${host}/* — the rest of the host is the brand's own site`, '✗');
+    if (pr.extraOurs.length) row(`route sending more of ${host} to the Worker`, `${show(pr.extraOurs)} — names ${WORKER} and is not one of the expected path routes: it hands pages of the brand's own site to the app. Delete it (the expected ones: ${L.PUBLIC_ROUTE_PATHS.join(' ')})`, '✗');
+    if (pr.overlap.length) row(`route overlapping an expected path of ${host}`, `${show(pr.overlap)} — not ${WORKER} and not an expected pattern, but it matches URLs an expected route matches (an older /m*?). Which one runs is Cloudflare's "most specific pattern": delete it at the cutover unless it is the brand's own site`, '!');
+    if (pr.other.length) row(`other routes of ${host}`, `${show(pr.other)} — the brand's own: not ${WORKER}, not an expected path`);
+    const absent = pr.missing.filter((p) => !pr.foreign.some((r) => r.path === p));
+    if (absent.length) row(`expected routes of ${host} that do not exist`, absent.map((p) => host + p).join('; '), '!');
+    else if (!pr.missing.length) row(`expected routes of ${host}`, `all ${L.PUBLIC_ROUTE_PATHS.length} name ${WORKER}`, '✓');
+  } else if (trig.routes) {
     const mine = host ? routesFor(trig.routes, host) : [];
     st.routed = mine.some((r) => r.script === WORKER);
     row('Worker routes of the zone', trig.routes.length ? trig.routes.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ') : 'none');
@@ -654,14 +723,29 @@ async function stageCheck(ctx) {
     const dmine = host ? trig.domains.filter((d) => d.hostname === host) : [];
     const show = (list) => list.map((d) => `${d.hostname} → ${d.service || '(no Worker)'}`).join('; ');
     row(host ? `Custom Domains for ${host}` : 'Custom Domains of the zone', (host ? dmine : trig.domains).length ? show(host ? dmine : trig.domains) : 'none');
-    if (dmine.some((d) => d.service === WORKER)) st.routed = true;
-    const other = dmine.filter((d) => d.service !== WORKER);
+    if (hostIsPublic) {
+      // a Custom Domain makes its Worker the origin of the WHOLE hostname; another Worker's is the brand's own site
+      if (dmine.some((d) => d.service === WORKER)) row(`Custom Domain ${host}`, `${show(dmine.filter((d) => d.service === WORKER))} — the Worker is the origin of the WHOLE hostname: the brand's entire site goes to the app. Remove the Custom Domain; a public host takes path routes only (${PUBLIC_RUNBOOK})`, '✗');
+    } else if (dmine.some((d) => d.service === WORKER)) st.routed = true;
+    const other = hostIsPublic ? [] : dmine.filter((d) => d.service !== WORKER);
     if (other.length) row(`Custom Domain ${host}`, `${show(other)} — not ${WORKER}: the host's origin is another Worker; look at it in the dashboard`, '✗');
   }
   for (const n of trig.notes) row('Cloudflare (read)', n, '!');
+  // a public host: an answer that was not read could hide the whole hostname going to the Worker
+  if (hostIsPublic && !trig.routes) row(`Worker routes for ${host}`, 'NOT READ (the ! line above) — on a public host nothing is shown about what goes to the Worker; put the read right and run check again', '✗');
+  if (hostIsPublic && !trig.domains) row(`Custom Domains for ${host}`, 'NOT READ (the ! line above) — a Custom Domain would hand the whole hostname, the brand\'s own site, to its Worker, and that is not ruled out; put the read right and run check again', '✗');
 
   // 6. what the host answers now
-  if (host) {
+  // on a public host /api/version is not a routed path; the diagnostic path is
+  if (hostIsPublic) {
+    try {
+      const r = await ctx.req(`https://${host}${DIAG}`);
+      st.hostStatus = r.status;
+      row(`https://${host}${DIAG}`, `${r.status} without a key${r.headers['cf-ray'] ? ', through Cloudflare' : ', NOT through Cloudflare (no cf-ray)'}${r.status === 401 ? ' — the app\'s key gate: this path reaches the app' : r.status === 503 ? ' — the Worker is routed but not configured' : ' — not the app\'s key gate (401): the route for this path is missing or names another Worker, and whatever serves the rest of the host answered'}`, r.status === 401 ? '✓' : ' ');
+    } catch (e) {
+      row(`https://${host}`, `no answer (${e.message})`, '!');
+    }
+  } else if (host) {
     try {
       const r = await ctx.req(`https://${host}/api/version`);
       const viaCf = !!r.headers['cf-ray'];
@@ -930,6 +1014,7 @@ async function stageHost(ctx) {
   await L.assertHostsShape(conn);
   const rows = await L.readHosts(conn);
   out(`  · ${ctx.dbLabel || 'the database'}: hosts holds ${rows.length ? rows.map((h) => `${h.hostname} [${h.role}]`).join(', ') : 'no row'}`);
+  if (args.public) return hostPublic(ctx, conn, host);
   const have = rows.find((r) => r.hostname === host);
   if (!args.apply) {
     if (have && have.role === 'app' && have.status === 'active' && have.brand_id == null) return go(`CHECK passed: ${host} is an active app host already (id ${have.id}); nothing left to write.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*)`);
@@ -941,6 +1026,30 @@ async function stageHost(ctx) {
   if (!r.wrote) return go(`${host} is an active app host already (id ${r.row.id}); nothing was written.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
   out(`  ✓ inserted ${host} as an app host (id ${r.row.id})`);
   return go(`${host} is an app host (id ${r.row.id}). Every instance reads the host list again within 60 s — wait a minute before routing.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
+}
+
+/**
+ * `host --public --brand N`: the row of a brand's public host. The read-only
+ * run asks lib's planPublicHost — the same judgement --apply makes inside its
+ * transaction — so it refuses what --apply refuses and names what it inserts.
+ */
+async function hostPublic(ctx, conn, host) {
+  const { out, args } = ctx;
+  const next = `Fred: ${PUBLIC_RUNBOOK} (the Cache Rule, then the path routes), then ${CMD} check --host ${host}`;
+  const primary = (n) => (n ? 'primary (the brand has no other active public host)' : 'not primary (the brand has an active public host already)');
+  if (!args.apply) {
+    await L.assertBrandsShape(conn);
+    const p = await L.planPublicHost(conn, host, args.brand);
+    if (p.row) return go(`CHECK passed: ${host} is an active public host of ${L.brandLabel(p.brand)} already (id ${p.row.id}); nothing left to write.`, next);
+    return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'public', active, ${L.brandLabel(p.brand)}, ${primary(p.isPrimary)}, no redirect.`,
+      `${CMD} host --public --brand ${args.brand} --apply --host ${host}${args.allowOtherZone ? ' --allow-other-zone' : ''}`);
+  }
+  await assertLandedTree(ctx, 'host');
+  const r = await L.ensurePublicHost(conn, host, args.brand);
+  if (!r.wrote) return go(`${host} is an active public host of ${L.brandLabel(r.brand)} already (id ${r.row.id}); nothing was written.`, next);
+  const isPrimary = Number(r.row.is_primary) === 1;
+  out(`  ✓ inserted ${host} as a public host of ${L.brandLabel(r.brand)}, ${primary(isPrimary ? 1 : 0)} (id ${r.row.id})`);
+  return go(`${host} is a public host of ${L.brandLabel(r.brand)} (id ${r.row.id})${isPrimary ? ', and its primary: the brand\'s client links are minted on it unless brands.public_url names another base' : ''}. Every instance reads the host list again within 60 s — wait a minute before routing.`, next);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -957,8 +1066,28 @@ async function cloudflareRanges(ctx) {
   } catch (_) { return null; }
 }
 
-async function diag(ctx, base, key, opts = {}) {
-  const r = await ctx.req(base + DIAG, { ...opts, headers: { 'x-readonly-api-key': key, ...(opts.headers || {}) } });
+/**
+ * The ONE place a request is given the session key. `send(url, opts)` is
+ * ctx.req with the key header added. For a PUBLIC host (`pub`) it refuses —
+ * a Stop, nothing sent — any request whose path, as it goes on the wire
+ * (opts.rawPath, else the URL's own), is not exactly the diagnostic path,
+ * optionally followed by ?query: every other path of such a host may be
+ * answered by the brand's own site, or by a route that is not ours.
+ */
+const PUBLIC_KEY_PATH = /^\/api\/readonly\/front-door(?:\?[^#]*)?$/;
+function keyedSender(ctx, key, pub) {
+  return async (url, opts = {}) => {
+    let wire = opts.rawPath;
+    if (wire == null) { const u = new URL(url); wire = u.pathname + u.search; }
+    if (pub && !PUBLIC_KEY_PATH.test(String(wire))) {
+      throw new Stop(`refused to send the session key to the path ${String(wire).slice(0, 120)} of a public host — it goes only to ${DIAG}, as written. Nothing was sent for it`);
+    }
+    return ctx.req(url, { ...opts, headers: { 'x-readonly-api-key': key, ...(opts.headers || {}) } });
+  };
+}
+
+async function diag(send, base, opts = {}) {
+  const r = await send(base + DIAG, opts);
   const j = json(r);
   return { status: r.status, j: j && j.ok === true && j.seen ? j : null, headers: r.headers };
 }
@@ -983,7 +1112,7 @@ async function stageProveDirect(ctx) {
   const key = sessionKey(ctx);
   const app = await ctx.appUrl();
   let d;
-  try { d = await diag(ctx, app, key); } catch (e) { return noGo(`${new URL(app).host} did not answer (${e.message}).`); }
+  try { d = await diag(keyedSender(ctx, key, false), app); } catch (e) { return noGo(`${new URL(app).host} did not answer (${e.message}).`); }
   if (d.status === 404) return noGo(`${DIAG} is not live on ${new URL(app).host} (404) — the diagnostic route has not been deployed.`);
   if (!d.j) return noGo(`${DIAG} answered ${d.status} without the expected body — ${keyHint(d.status)}.`);
   const j = d.j;
@@ -1004,24 +1133,102 @@ async function stageProveDirect(ctx) {
  * gets no request at all. In a rehearsal: FRONT_DOOR_STUB_HOST_URL, loopback
  * only. There is no flag that widens this; a test replaces the database
  * (deps.connect), which the command line cannot.
+ *
+ * `kind` picks the proofs: 'public' when the host's ACTIVE row has role
+ * 'public' (only some of its paths reach the app), 'app' for an app row and
+ * for the app's own host, which is never looked up.
  */
 async function proveTarget(ctx, host) {
   const app = await ctx.appUrl();
+  const activeRow = async () => {
+    const conn = await ctx.db();
+    await L.assertHostsShape(conn);
+    return (await L.readHosts(conn)).find((r) => r.hostname === host && r.status === 'active') || null;
+  };
+  const kindOf = (row) => (row && row.role === 'public' ? 'public' : 'app');
   if (ctx.stub) {
     let u = null;
     try { u = new URL(ctx.env.FRONT_DOOR_STUB_HOST_URL || ''); } catch (_) { /* below */ }
     if (!u || !isLoopbackUrl(u)) throw new Stop('a rehearsal talks to this machine only: FRONT_DOOR_STUB_HOST_URL must be http on 127.0.0.1 or localhost');
-    return { app, via: u.origin };
+    // the scratch database's row decides the proofs; the target stays this machine
+    return { app, via: u.origin, kind: kindOf(await activeRow()) };
   }
-  if (new URL(app).hostname !== host) {
-    const conn = await ctx.db();
-    await L.assertHostsShape(conn);
-    const rows = await L.readHosts(conn);
-    if (!rows.some((r) => r.hostname === host && r.status === 'active')) {
-      throw new Stop(`${host} is not an active row of the hosts table, nor the app's own host — a session key is sent only to a host this database names (a typo?). Nothing was sent`);
-    }
+  if (new URL(app).hostname === host) return { app, via: `https://${host}`, kind: 'app' };
+  const row = await activeRow();
+  if (!row) {
+    throw new Stop(`${host} is not an active row of the hosts table, nor the app's own host — a session key is sent only to a host this database names (a typo?). Nothing was sent`);
   }
-  return { app, via: `https://${host}` };
+  return { app, via: `https://${host}`, kind: kindOf(row) };
+}
+
+// What OUR app answers on the diagnostic path to a request with no key — the
+// two values are copies; tests/frontDoorScript.test.js reads the two source
+// files and fails when either no longer holds them.
+//   [src lib/auth.readonly.js readonlyApiKeyAuth, the missing-header answer: res.status(401).json({ error: … })]
+const APP_NO_KEY_ERROR = 'Readonly API key required (X-Readonly-Api-Key header)';
+//   [src routes/api.readonly.js frontDoorEchoGuard, mounted ahead of the auth: res.set("Cache-Control", …)]
+const APP_DIAG_CACHE_CONTROL = 'no-store, no-transform';
+
+/**
+ * Is `r` — the answer to the diagnostic path asked WITHOUT a key — our app's
+ * key gate, reached through Cloudflare? → null when it is, else the part that
+ * differed. A 401 alone proves nothing: a hostname whose DNS record is not
+ * proxied has inert routes, every request goes to the brand's own server, and
+ * a site behind a login answers 401 on every path. So ALL of: status 401; a
+ * cf-ray header (the answer came through Cloudflare); the Cache-Control the
+ * route's guard sets (case and spaces aside); the JSON body the app's key
+ * gate gives for a missing key, and nothing else in it. Pure.
+ */
+function notOurKeyGate(r) {
+  if (!r || r.status !== 401) return `answered ${r && r.status} without a key, not the app's 401`;
+  const h = r.headers || {};
+  if (!h['cf-ray']) return 'answered 401 without a key but with no cf-ray header — the answer did not come through Cloudflare (is the hostname\'s DNS record proxied?)';
+  const squeeze = (v) => String(v == null ? '' : v).toLowerCase().replace(/\s+/g, '');
+  if (squeeze(h['cache-control']) !== squeeze(APP_DIAG_CACHE_CONTROL)) return `answered 401 without a key but with Cache-Control "${String(h['cache-control'] == null ? '' : h['cache-control']).slice(0, 80)}", not the app's "${APP_DIAG_CACHE_CONTROL}"`;
+  const b = json(r);
+  const ours = b && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).length === 1 && b.error === APP_NO_KEY_ERROR;
+  if (!ours) return 'answered 401 without a key but with a body that is not the app\'s key gate\'s';
+  return null;
+}
+
+/**
+ * A PUBLIC host answers every path that is not routed from somebody else's
+ * server. Before any request carries the session key there: (a) the zone's
+ * routes, read from Cloudflare, send the diagnostic path of this hostname to
+ * the Worker and to no other; (b) asked WITHOUT a key, the path answers as
+ * our app's key gate through Cloudflare (notOurKeyGate — the routes alone do
+ * not show the hostname is proxied at all). Throws Stop otherwise. → the patterns that send it to the Worker.
+ */
+async function assertKeyMayGoToPublicHost(ctx, host, via) {
+  const unsent = 'No request carrying the session key was sent.';
+  const trig = await cloudflareTriggers(ctx, host);
+  if (!trig.routes) throw new Stop(`the Worker routes of ${host} could not be read (${trig.notes.join('; ') || 'no answer'}) — on a public host the diagnostic path belongs to the brand's own site unless a route sends it to the Worker, and that was not shown. ${unsent}`);
+  // anybody else's route (or a route with no Worker) that MIGHT take a request for the path: over-matched on purpose
+  const foreign = trig.routes.filter((r) => r.script !== WORKER && L.routeMightTake(r.pattern, host, DIAG));
+  if (foreign.length) throw new Stop(`a route of the zone that does not name ${WORKER} might take requests for ${host}${DIAG}: ${foreign.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ')} — the key could reach whatever is behind it. Repoint or delete it (${PUBLIC_RUNBOOK}, step (c)). ${unsent}`);
+  // our own route: under-matched on purpose
+  const cover = trig.routes.filter((r) => r.script === WORKER && L.routeCoversUrl(r.pattern, host, DIAG));
+  if (!cover.length) throw new Stop(`no route naming ${WORKER} covers ${host}${DIAG} — the brand's own site would answer it. Add the route ${host}${DIAG}* → ${WORKER} (${PUBLIC_RUNBOOK}, step (c)). ${unsent}`);
+  let r;
+  try { r = await ctx.req(via + DIAG); } catch (e) { throw new Stop(`${host} did not answer the question asked without a key (${e.message}). ${unsent}`); }
+  const why = notOurKeyGate(r);
+  if (why) throw new Stop(`${host}${DIAG} ${why} — whatever answered is not shown to be the app (the hostname's DNS record is not proxied, the route is new and not everywhere yet, the Worker lacks a secret, or the app does not know the host). ${unsent}`);
+  ctx.out(`  ✓ ${cover.map((x) => x.pattern).join(', ')} → ${WORKER}, and without a key the path answers 401 (the app's key gate, through Cloudflare): the session key may go there`);
+  return cover.map((x) => x.pattern);
+}
+
+/** `path` through the host twice: is Cloudflare's cache out of the way? → { seen: [status…], ok, first } */
+async function cacheTwice(ctx, via, path) {
+  const seen = [];
+  const statuses = [];
+  let first = null;
+  for (let i = 0; i < 2; i++) {
+    const r = await ctx.req(via + path);
+    seen.push(String(r.headers['cf-cache-status'] || 'absent').toUpperCase());
+    statuses.push(r.status);
+    if (i === 0) first = r;
+  }
+  return { seen, statuses, first, ok: seen.every((s) => ['ABSENT', 'BYPASS', 'DYNAMIC'].includes(s)) };
 }
 
 async function stageProve(ctx) {
@@ -1029,7 +1236,13 @@ async function stageProve(ctx) {
   if (args.direct) return stageProveDirect(ctx);
   const host = args.host;
   const key = sessionKey(ctx);
-  const { app, via } = await proveTarget(ctx, host);
+  const { app, via, kind } = await proveTarget(ctx, host);
+  // a public host: only the routed paths reach the Worker; every other path is the brand's own site
+  const pub = kind === 'public';
+  if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG} and /api/manage-config, nothing else`);
+  const keyRoutes = pub ? await assertKeyMayGoToPublicHost(ctx, host, via) : null;
+  // every request of this stage that carries the key goes through this one sender
+  const send = keyedSender(ctx, key, pub);
   const UP = ctx.uploadBytes;
   const fails = [];
   // a name that does not resolve, or no network to send on: this machine's, not an answer from the host
@@ -1039,9 +1252,10 @@ async function stageProve(ctx) {
 
   // 1. the headline facts
   let w;
-  try { w = await diag(ctx, via, key); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
+  try { w = await diag(send, via); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
   if (!w.j) {
     const hint = w.status === 522 ? 'no Worker route yet' : w.status === 503 ? 'the Worker is routed but lacks a secret' : w.status === 404 ? 'the diagnostic route is not live' : w.status === 401 || w.status === 403 ? keyHint(w.status) : 'unexpected';
+    if (pub && ![401, 403, 503].includes(w.status)) return noGo(`${host}${DIAG} answered ${w.status} without the expected body — on a public host that is the brand's own site answering unless the route ${host}${DIAG}* names the Worker (${PUBLIC_RUNBOOK}); or the app does not know the host as public yet (the row is under a minute old).`);
     return noGo(`${host}${DIAG} answered ${w.status} (${hint}).`);
   }
   const j = w.j;
@@ -1049,7 +1263,8 @@ async function stageProve(ctx) {
   if (j.mode === 'accept' || j.mode === 'enforce') pass(`the mode is ${j.mode}`); else fail('mode', `the origin runs mode "${j.mode}" — it believes nothing the Worker sends (runbook step 4)`);
   if (j.from_front_door === true) pass('the origin recognises the Worker (the secrets match)'); else fail('from_front_door', 'the origin does not recognise the Worker — the two secrets differ, or the mode is off');
   if (j.host === host) pass(`the origin's host is ${host}`); else fail('host', `the origin's host is "${String(j.host).slice(0, 80)}"`);
-  if (j.host_kind === 'app') pass('the host is an app host'); else fail('host_kind', `the origin calls the host "${j.host_kind}" (the hosts row is missing or not yet read — wait a minute)`);
+  if (pub) { if (j.host_kind === 'public') pass('the host is a public host'); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "public" (the hosts row is not yet read — wait a minute)`); }
+  else if (j.host_kind === 'app') pass('the host is an app host'); else fail('host_kind', `the origin calls the host "${j.host_kind}" (the hosts row is missing or not yet read — wait a minute)`);
   if (j.seen.secret_header_present === false) pass('the secret header is gone before any route sees it'); else fail('secret_header_present', 'the secret header reached the route');
   if (j.seen.cf_worker) pass(`cf-worker is "${j.seen.cf_worker}"`); else fail('cf_worker', 'the request carried no cf-worker header — it did not come from a Worker');
   if (j.seen.x_original_host === host) pass('x-original-host is the host'); else fail('x_original_host', `x-original-host is "${String(j.seen.x_original_host).slice(0, 80)}"`);
@@ -1062,8 +1277,15 @@ async function stageProve(ctx) {
   let families = 0;
   for (const fam of [4, 6]) {
     let dw; let dd;
-    try { dw = await diag(ctx, via, key, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
-    try { dd = await diag(ctx, app, key, { family: fam }); } catch (e) { dd = null; }
+    if (pub) {
+      // each family is its own road to the host (its own DNS record): the keyless question first, over this family
+      let k;
+      try { k = await ctx.req(via + DIAG, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
+      const why = notOurKeyGate(k);
+      if (why) { fail(`keyless IPv${fam}`, `over IPv${fam} ${host}${DIAG} ${why} — the request carrying the session key was NOT sent over IPv${fam}`); continue; }
+    }
+    try { dw = await diag(send, via, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
+    try { dd = await diag(send, app, { family: fam }); } catch (e) { dd = null; }
     if (!dw.j) { fail(`client_ip IPv${fam}`, `through the Worker the route answered ${dw.status}`); continue; }
     families += 1;
     const ip = dw.j.client_ip;
@@ -1088,7 +1310,7 @@ async function stageProve(ctx) {
   const chunked = () => ({ stream: Readable.from((function* slices() { for (let i = 0; i < bytes.length; i += 65536) yield bytes.subarray(i, i + 65536); })()) });
   for (const [name, body] of [['with content-length', bytes], ['streamed (chunked)', chunked()]]) {
     try {
-      const u = await diag(ctx, via, key, { method: 'POST', body, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
+      const u = await diag(send, via, { method: 'POST', body, headers: { 'content-type': PROOF_TYPE }, timeoutMs: T.upload });
       const b = u.j && u.j.body;
       if (!b) { fail(`upload ${name}`, `answered ${u.status} with no body report`); continue; }
       if (b.note) { fail(`upload ${name}`, `the body did not stream to the route: the origin says "${String(b.note).slice(0, 60)}"`); continue; }
@@ -1114,19 +1336,31 @@ async function stageProve(ctx) {
   for (const [i, p] of forms.entries()) {
     const cell = async (base) => {
       try {
-        const r = await ctx.req(base, { rawPath: p, headers: { 'x-readonly-api-key': key } });
+        const r = await send(base, { rawPath: p });
         const b = json(r);
         return b && b.seen ? `${r.status} ${b.seen.path}` : `${r.status} (not the route)`;
-      } catch (e) { return `error ${e.code || e.message}`; }
+      } catch (e) { if (e instanceof Stop) throw e; return `error ${e.code || e.message}`; }
     };
+    // on a public host the key goes only to the diagnostic path as written (the sender refuses anything else),
+    // and only when one of OUR routes covers the form: any other form may be the brand's own site's
+    if (pub && !PUBLIC_KEY_PATH.test(p)) {
+      out(`      ${p}  →  not sent: on a public host the session key goes only to ${DIAG} as written; this form could be answered by the brand's own site`);
+      continue;
+    }
+    if (pub && !keyRoutes.some((pattern) => L.routeCoversUrl(pattern, host, p))) {
+      out(`      ${p}  →  not sent: no route to the Worker covers it as written, and the brand's own site would receive the session key`);
+      if (i === 0) fail('path %2F', `no route to the Worker covers ${p} — a route pattern is matched against the query string too: the diagnostic route must end in *`);
+      continue;
+    }
     const a = await cell(via);
     const b = await cell(app);
     out(`      ${p}  →  ${a}  |  ${b}${a === b ? '' : '   ← differs'}`);
     if (i === 0 && a !== `200 ${p}`) fail('path %2F', `the origin saw "${a}" for ${p}`);
   }
 
-  // 5. a redirect passes unfollowed
-  try {
+  // 5. a redirect passes unfollowed — /p is not a routed path of a public host
+  if (pub) out('  · NOT tested on a public host: that a redirect passes unfollowed (GET /p) — /p is not routed here; the brand\'s own site would answer it.');
+  else try {
     const rw = await ctx.req(via + '/p');
     const rd = await ctx.req(app + '/p');
     if (rw.status >= 300 && rw.status < 400 && rw.headers.location) {
@@ -1136,8 +1370,18 @@ async function stageProve(ctx) {
     else out(`  · GET /p redirects on neither path (${rw.status} | ${rd.status}) — no public host exists to redirect to; untested`);
   } catch (e) { fail('redirect', e.message); }
 
-  // 6. the cache: the same .js twice
-  try {
+  // 6. the cache
+  if (pub) {
+    // /scripts.js is the staff app's and not routed here; /api/manage-config is a routed GET the app answers without a key
+    out('  · NOT tested on a public host: /scripts.js (twice, and against the direct answer) — that path is not routed here; the brand\'s own site would answer it.');
+    try {
+      const c = await cacheTwice(ctx, via, '/api/manage-config');
+      if (c.ok) pass(`/api/manage-config twice: cf-cache-status ${c.seen.join(', ')} — not served from Cloudflare's cache`);
+      else fail('cache', `/api/manage-config twice: cf-cache-status ${c.seen.join(', ')} — Cloudflare's cache is in the path (the Cache Rule for ${host}: ${PUBLIC_RUNBOOK})`);
+      if (c.statuses.every((s) => s === 200)) pass('/api/manage-config answered 200 both times');
+      else fail('manage-config', `/api/manage-config answered ${c.statuses.join(', ')}, not 200 twice — the route ${host}/api/manage-config is missing or names another Worker, or the app did not answer it for this host`);
+    } catch (e) { fail('cache', e.message); }
+  } else try {
     const seen = [];
     let first = null;
     for (let i = 0; i < 2; i++) {
@@ -1157,15 +1401,17 @@ async function stageProve(ctx) {
 
   // 7. the direct path's socket, for the record
   try {
-    const d = await diag(ctx, app, key);
+    const d = await diag(send, app);
     if (d.j) socketLines(ctx, 'direct (no Worker)', d.j);
   } catch (_) { /* reported by prove --direct */ }
-  out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
+  if (pub) out(`  · Only the paths the zone's routes name reach the app on ${host}; every other path is answered by the brand's own site and was not asked. NOT tested here: a booking and a manage page in a browser — open one of each on the host by hand.`);
+  else out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
 
   const local = !localNet ? ''
     : localNet === fails.length ? ' Every one was THIS MACHINE\'S NETWORK failing (a name not resolved, or no network), not an answer from the host: check the link and run prove again before touching the route.'
       : ` ${localNet} of the failures were this machine's network (a name not resolved, or no network); the others are answers from the host and stand.`;
   if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.${local}`);
+  if (pub) return go(`every proof passed through the public host ${host}.`, `Fred: open a booking link and a manage link on ${host} by hand (${PUBLIC_RUNBOOK})`);
   return go(`every proof passed through ${host}.`, 'Fred: sign in at the host by hand (runbook step 8)');
 }
 
@@ -1231,7 +1477,7 @@ async function main(argv, deps = {}) {
   return { ok: result.ok, line };
 }
 
-module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, publicRouteState, keyedSender, PUBLIC_KEY_PATH, notOurKeyGate, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
 
 if (require.main === module) {
   for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));

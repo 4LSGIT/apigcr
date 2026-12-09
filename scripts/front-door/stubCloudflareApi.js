@@ -3,7 +3,8 @@
 /**
  * A local stand-in for the part of Cloudflare's API that wrangler 4.168.0
  * calls for `whoami`, `deploy`, `secret put`, `secret list` and
- * `auth token`, plus the three GETs scripts/frontDoor.js makes itself. It
+ * `auth token`, plus the three GETs scripts/frontDoor.js makes itself, and —
+ * for `prove` — the two paths of the APP a public host's proofs ask. It
  * RECORDS every request (method, URL, headers, body) so a rehearsal can
  * assert what the real CLI sent (scripts/front-door/stubRun.js).
  *
@@ -38,6 +39,18 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   const domains = [];                  // Custom Domains: { id, hostname, service, zone_id, zone_name }
   const zoneId = 'c'.repeat(32);
   const uuid = () => crypto.randomUUID();
+  // other zones of the account (a brand's own domain): name → { id, routes: [{ id, pattern, script }] }.
+  // A path route is a route like any other: only its pattern differs.
+  const zones = new Map();
+  const addZone = (name) => {
+    const z = { id: crypto.createHash('md5').update(name).digest('hex'), name, routes: [] };
+    zones.set(name, z);
+    return z;
+  };
+  // The app as `prove` sees it, off until a rehearsal sets it:
+  //   { key, host, kind, mode, throughHost, cache, keyless }   throughHost = the Host header (host:port) that means
+  //   "this request came through the Worker"; any other Host is the direct path. cache = a cf-cache-status to answer with.
+  const app = { on: null };
 
   const ok = (result, extra = {}) => ({ status: 200, body: { success: true, errors: [], messages: [], result, ...extra } });
   const err = (status, code, message) => ({ status, body: { success: false, errors: [{ code, message }], messages: [], result: null } });
@@ -49,7 +62,43 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
 
     // ── the stand-in for the app itself (the origin URL is proven before it is stored) ──
     if (p === '/api/version') return { status: 200, body: { commit: appCommit }, raw: true };
-    if (p === '/api/readonly/front-door') return { status: 401, body: { error: 'no key' }, raw: true };
+    // [src routes/api.readonly.js frontDoorEcho + frontDoorSeen: the fields and where each comes from; the key gate answers 401 first]
+    if (p === '/api/readonly/front-door' && app.on && headers['x-readonly-api-key'] === app.on.key && (method === 'GET' || method === 'POST')) {
+      const a = app.on;
+      const through = headers.host === a.throughHost;
+      return {
+        status: 200, raw: true,
+        body: {
+          ok: true, commit: appCommit, mode: a.mode, from_front_door: through, host: through ? a.host : headers.host, host_kind: through ? a.kind : 'app',
+          client_ip: '198.51.100.7', req_ip: '198.51.100.7', socket: { address: '169.254.1.1', loopback: false },
+          seen: {
+            method, path: url, host_header: through ? 'origin.invalid' : headers.host, x_original_host: through ? a.host : null, x_forwarded_host: null,
+            x_yc_client_ip: through ? '198.51.100.7' : null, cf_connecting_ip: null, x_forwarded_for: ['198.51.100.7'], x_forwarded_proto: 'https',
+            cf_worker: through ? 'stand-in.test' : null, cf_ray_present: through,
+            content_length: headers['content-length'] == null ? null : headers['content-length'], transfer_encoding: headers['transfer-encoding'] || null,
+            content_type: headers['content-type'] || null, secret_header_present: false,
+          },
+          body: method === 'POST' ? { bytes: bodyBuf.length, sha256: crypto.createHash('sha256').update(bodyBuf).digest('hex') } : null,
+        },
+      };
+    }
+    // a rehearsal's stand-in for "the brand's own site answered" the keyless question: app.on.keyless =
+    //   a number   that status, somebody else's body;
+    //   'bare401'  a 401 as a site behind a login gives it: no cf-ray, its own body;
+    //   'nocf'     the app's own answer, but not through Cloudflare (a DNS-only record)
+    const throughHost = !!app.on && headers.host === app.on.throughHost;
+    if (p === '/api/readonly/front-door' && throughHost && app.on.keyless && !headers['x-readonly-api-key']) {
+      if (app.on.keyless === 'bare401') return { status: 401, body: { error: 'Unauthorized' }, raw: true, headers: { 'www-authenticate': 'Basic realm="site"' } };
+      if (app.on.keyless !== 'nocf') return { status: app.on.keyless, body: { error: 'not the app' }, raw: true };
+    }
+    // [src lib/auth.readonly.js: the missing-key answer; routes/api.readonly.js frontDoorEchoGuard: Cache-Control on every answer of the path;
+    //  cf-ray: only an answer that came through Cloudflare carries one]
+    if (p === '/api/readonly/front-door' && !headers['x-readonly-api-key']) {
+      return { status: 401, body: { error: 'Readonly API key required (X-Readonly-Api-Key header)' }, raw: true, headers: { 'cache-control': 'no-store, no-transform', ...(throughHost && app.on.keyless !== 'nocf' ? { 'cf-ray': '8f0000000000stub-DTW' } : {}) } };
+    }
+    if (p === '/api/readonly/front-door') return { status: 401, body: { error: 'Invalid readonly API key' }, raw: true, headers: { 'cache-control': 'no-store, no-transform' } };
+    // [src routes/manage.js: GET /api/manage-config is public and token-less; its body is not read by the script]
+    if (p === '/api/manage-config' && method === 'GET' && app.on) return { status: 200, body: {}, raw: true, headers: app.on.cache ? { 'cf-cache-status': app.on.cache } : {} };
     if (!p.startsWith('/client/v4')) return { status: 404, body: { error: 'not found' }, raw: true };
     const api = p.slice('/client/v4'.length);
 
@@ -65,10 +114,16 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
 
     // ── zones and routes: the script's own GETs [live 2026-12-08: result[].id / .name / .plan.name; routes result[].pattern / .script] ──
     if (method === 'GET' && api === '/zones') {
-      const hit = u.searchParams.get('name') === zoneName && u.searchParams.get('account.id') === accountId;
+      const mine = u.searchParams.get('account.id') === accountId;
+      const hit = mine && u.searchParams.get('name') === zoneName;
+      const more = mine ? zones.get(u.searchParams.get('name')) : null;
+      if (more) return ok([{ id: more.id, name: more.name, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }]);
       return ok(hit ? [{ id: zoneId, name: zoneName, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
     }
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
+    for (const z of zones.values()) {
+      if (method === 'GET' && api === `/zones/${z.id}/workers/routes`) return ok(z.routes.map((r) => ({ ...r })));
+    }
     // [docs 2026-12-09: GET /accounts/:id/workers/domains?hostname= | zone_id= → result[].hostname / .service / .zone_id]
     if (method === 'GET' && api === `/accounts/${accountId}/workers/domains`) {
       const hn = u.searchParams.get('hostname'); const zid = u.searchParams.get('zone_id');
@@ -168,12 +223,13 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       rec.status = out.status;
       res.statusCode = out.status;
       res.setHeader('content-type', 'application/json');
+      for (const [k, v] of Object.entries(out.headers || {})) res.setHeader(k, v);
       res.end(JSON.stringify(out.body));
     });
   });
 
   return {
-    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName,
+    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, addZone, app,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };

@@ -542,10 +542,12 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
 - **Still to do:** the crossover: every host behind Cloudflare, an app row (or
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
-  reads the row as unset and runs `off`. A PUBLIC host behind the Worker needs
+  reads the row as unset and runs `off`. A FIRM's public host behind the Worker needs
   its own proof, to be written with the crossover: `scripts/frontDoor.js prove`
-  passes only for an app host (`host_kind === 'app'`, `/scripts.js` equal to
-  the app's own). Before `enforce`:
+  has an app variant (`host_kind === 'app'`, `/scripts.js` equal to the app's
+  own) and a variant for a BRAND's host routed by path (`host --public
+  --brand`; the runbook's section on a brand's public host), and neither fits
+  a whole public hostname served by the app. Before `enforce`:
   - **The loopback exemption: measured sound on ONE of three paths — measure
     the other two before `enforce`.** It reads `req.socket.remoteAddress`.
     Measured 2026-12-08 (the manager, `/api/readonly/front-door` through the

@@ -37,7 +37,9 @@ body. Governing migrations in `ref/migrations/`.*
   `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
   first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
   brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
-  to the primary of ITS group, and so does a redirect-mode address. `firmConfig.publicUrlFor(brandId)`
+  to the primary of ITS group, and so does a redirect-mode address. A dead end on a brand's host
+  goes to that brand's `site_url` when it is an http(s) URL, else to the firm's
+  (`pageLanding.brandDeadUrl`; a retired brand's host still goes to the brand's site). `firmConfig.publicUrlFor(brandId)`
   = that brand's primary else `publicUrl()`, never null. These key on the host row's status only — a
   retired brand's host keeps resolving. No production row carries a brand yet (S4: the app cannot see
   a brand's host until the front-door Worker passes it). Everything that decides "is this a public
@@ -161,7 +163,12 @@ body. Governing migrations in `ref/migrations/`.*
   through one masker; the Cloud Run env var, the Worker route (or Custom Domain) and the zone
   Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
   Custom Domain of the Worker (the first host's way); `check` reads both and no route list
-  shows the second. Invariants: (1) the secret lives in the row and on the Worker only and
+  shows the second. A BRAND's public host whose site is hosted elsewhere is routed by PATH
+  (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
+  row's role); for `prove` the diagnostic route is on the public-host allowlist, exact path,
+  GET / HEAD / POST, ONLY for a request the front door sent (`landingAllowed`) — its siblings
+  stay dead ends on every public host. A FIRM's own public host behind the Worker (the
+  crossover) is covered by neither stage yet. Invariants: (1) the secret lives in the row and on the Worker only and
   reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
   then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
   only on a request at least 60 s after its own last settings read and answers that request

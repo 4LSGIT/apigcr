@@ -24,7 +24,7 @@ procedure, not the log.
 | wrangler logged in | `npx wrangler@<WRANGLER_VERSION> login` once, in a terminal. The script never logs in. If a stage says the login has expired, log in again and repeat the stage. A `CLOUDFLARE_API_TOKEN` in the shell is ignored on purpose: wrangler is given a short list of environment variables (`PATH`, `HOME`, `TMPDIR`, the locale, the proxy variables, `XDG_CONFIG_HOME`) and nothing else, so only the login counts. |
 | the network, the first time | `npx` fetches the pinned wrangler from the npm registry when it is not in the cache yet (the version is pinned; nothing checks the package's integrity). Step 1 warms the cache. A registry outage is a NO-GO that changes nothing. |
 | gcloud logged in | `gcloud auth login`. Needed by `check` (the mode, the log) and by `secret` the first time (it reads the service URL from gcloud so nobody types it, and checks the service holds no `FRONT_DOOR_SECRET` env var). |
-| a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host. |
+| a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host — and on a public host only to a URL that a `yc-front-door` route covers, after the routes were read and the path answered `401` without a key. |
 | the Cloud SQL proxy | started by the script itself, as every migration script here. |
 
 Run every stage from a detached worktree at the LANDED commit, never from a
@@ -212,7 +212,8 @@ node scripts/frontDoor.js host --apply --host <host>
 ```
 
 Inserts `<host>` into `hosts` as `role = 'app'`, active, the firm's, not
-primary. Refuses a name that is not lower-case DNS syntax, that is already a
+primary. (A brand's public host is another variant of this stage:
+"A brand's public host on someone else's site", below.) Refuses a name that is not lower-case DNS syntax, that is already a
 row of another role, off, or carrying a brand, or that is not under
 `FRONT_DOOR_APP_ZONE` (a firm's own domain takes `--allow-other-zone`).
 
@@ -312,8 +313,10 @@ socket the origin sees on each path.
   step 5 has not run. No request was sent — the session key goes only to a
   host the database names.
 - It cannot test with one routed host that a PUBLIC host's answer for a path
-  never reaches an app host asking for the same path. Run it again when a
-  public host is routed.
+  never reaches an app host asking for the same path. That needs a public
+  host whose WHOLE hostname is routed (the crossover). A brand's host with
+  path routes (below) does not settle it: `/scripts.js` is not one of its
+  routed paths, so the Worker never sees that request.
 
 The socket measurement alone, with no Worker involved (the measurement
 `enforce` waits for):
@@ -359,14 +362,276 @@ day removes this; what makes a rotation seamless is in the app
 ### Another host
 
 Steps 5 → 6 → 7 → 8 with the new `<host>` — for another APP host. `prove`
-passes only for an app host: it requires the origin to call the host `app`
+picks its proofs by the role of the host's active `hosts` row. For an app row
+(and for the app's own host) it requires the origin to call the host `app`
 (`host_kind`) and `/scripts.js` through the Worker to equal the app's own,
-byte for byte. A PUBLIC host fails both by design.
+byte for byte.
 
-Putting a PUBLIC host (a firm's website name) behind the Worker is not this
-runbook: it is the crossover, with its own order and its own proof
-(`ref/plans.md`, "Front door"). The `host` stage writes app rows only, and
-`prove` is not taught the public case.
+A BRAND's public host whose website is hosted somewhere else, with only some
+of its paths routed to the Worker, is the next section.
+
+Putting a FIRM's public host (the firm's website name, the whole hostname)
+behind the Worker is not this runbook: it is the crossover, with its own
+order and its own proof (`ref/plans.md`, "Front door"). The `host` stage
+writes app rows and a brand's public rows, never a firm's public row
+(`--public` without `--brand` is refused). `prove` on a firm's public row
+runs the public proofs of the next section, which ask two paths and say
+nothing about a whole hostname: the crossover is not covered by them.
+
+### A brand's public host on someone else's site (path routes)
+
+When it applies: the host belongs to a brand (`brands` row, active), the
+brand's own website is served on that hostname by something else, and only
+the paths the app answers are routed to the Worker — Worker ROUTES with path
+patterns in the brand's zone. Every other path of the hostname never reaches
+the Worker or the app. Below, `<host>` is that hostname and `<id>` the
+brand's id. The zone must be a zone of `CLOUDFLARE_ACCOUNT_ID`: a route can
+only name a Worker of the zone's own account, and `check` says "is not in the
+configured account" when it is not. The script takes the zone to be the
+host's last two labels (`www.brand.com` → `brand.com`); a host under a
+three-label registrable domain (`brand.co.uk`) is looked for in the wrong
+zone and `check` ends NO-GO on it. It reads the zone's route list as ONE page
+of Cloudflare's answer — UNVERIFIED whether Cloudflare pages that list; a
+route on a page that was not read is not seen by `check` or by `prove`'s
+gate, and the keyless `401` in (e) is the backstop for it. Steps 1 to 4 (the
+Worker, the secret, the mode) are done once and are not repeated here.
+
+Before the row and before the routes, in Admin → Brands, the brand's row:
+
+- **Browser-tab icon URL** (`favicon_url`) is set. The booking and manage
+  pages take their tab icon from the brand; an older Worker in front of these
+  paths may have swapped the icon in, and `yc-front-door` rewrites nothing.
+- **Website** (`site_url`) is the brand's real site. The dead ends of these
+  paths on the host send the visitor there.
+
+And in the brand's zone (DNS → Records): the hostname's record is PROXIED
+(the orange cloud). On a DNS-only record, or a hostname whose DNS is held
+elsewhere, every Worker route is inert and all requests go straight to the
+brand's own server. `check` and `prove` cannot read the record; `prove`
+only infers it from the `cf-ray` header of an answer.
+
+The eight routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
+`scripts/front-door/lib.js`), and `check` requires every one of them:
+
+| Route pattern | What it carries |
+|---|---|
+| `<host>/b/*` | booking pages |
+| `<host>/book/*` | booking pages |
+| `<host>/api/book/*` | the booking pages' own calls |
+| `<host>/m` | the manage page with no token |
+| `<host>/m/*` | manage pages |
+| `<host>/api/m/*` | the manage pages' own calls |
+| `<host>/api/manage-config` | the booking and manage pages' configuration |
+| `<host>/api/readonly/front-door*` | the diagnostic route — for `prove` |
+
+How Cloudflare reads a pattern (its Routes page, read 2026-12-09): the only
+operator is `*`, at the start of the hostname or the end of the path; the
+path is case sensitive; and a pattern is matched against the WHOLE URL, the
+query string included. So `<host>/m` and `<host>/api/manage-config` cover
+those exact URLs only — the same path with a `?query` is the brand's own
+site's (the pages do not ask them that way) — and the diagnostic route ends
+in `*` because `prove` asks it with a query string.
+
+Never `<host>/m*`: it takes every path that begins with `/m` — `/media…`,
+`/mediation…` — away from the brand's own site.
+
+**(a) The row — `host --public --brand`**
+
+```
+node scripts/frontDoor.js host --public --brand <id> --host <host> --allow-other-zone
+node scripts/frontDoor.js host --public --brand <id> --apply --host <host> --allow-other-zone
+```
+
+The read-only run says exactly what `--apply` inserts — role `public`,
+active, the brand by id and name, primary or not, no redirect — and refuses
+what `--apply` refuses: a brand that does not exist or is not active; a name
+that is already an app row, the firm's public row, another brand's row, or
+this brand's row switched off. A name that is already this brand's active
+public row is a GO that writes nothing. `--allow-other-zone` is needed
+because a brand's own domain is not under `FRONT_DOOR_APP_ZONE`.
+
+The row is the brand's PRIMARY when the brand has no other active public
+row, and not primary otherwise. Primary matters at once: within 60 s the
+brand's client links are minted on `https://<host>` unless
+`brands.public_url` names another base. Insert the row only when links on
+that host already work (an older Worker serves these paths) or just before
+(c).
+
+- GO. Wait a minute before (c): each instance reads the host list every 60 s.
+- NO-GO "was being inserted by another run at the same moment": two runs
+  met. Nothing was written by this one; run it again.
+- Undo: SU db console,
+  `UPDATE hosts SET status = 'off' WHERE hostname = '<host>' AND role = 'public'`.
+  Within 60 s the brand's links are minted where they were without the row:
+  `brands.public_url`, else another active public host of the brand, else
+  the firm's public URL. After that the stage REFUSES the name; to bring it
+  back set the row active the same way and run the read-only command — it
+  must answer "is an active public host … already".
+
+**(b) (by hand) The Cache Rule — before the routes**
+
+In the BRAND's zone: Caching → **Cache Rules** → **Create rule**, rule name
+`front door: bypass`, **Edit expression**, and this expression (written by
+intent; UNVERIFIED in the dashboard):
+
+```
+(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/api/readonly/front-door")))
+```
+
+then Cache eligibility → **Bypass cache** → **Deploy**. The hostname AND the
+routed paths, not the hostname alone as in step 6: a hostname-wide rule
+would switch Cloudflare's cache off for the brand's own pages too, which are
+not ours to slow down. `prove` judges the rule on `/api/manage-config` only.
+
+- Undo: delete the rule.
+
+**(c) (by hand) The routes**
+
+Cloudflare dashboard → **Workers & Pages** → `yc-front-door` → **Settings** →
+**Domains & Routes** → **Add** → **Route** → zone: the brand's zone; one
+route for each of the eight patterns above, Worker `yc-front-door`, failure
+mode fail closed (the dashboard's wording for the choice is UNVERIFIED).
+
+Why fail closed, and what the script cannot see: Cloudflare's Workers limits
+page (read 2026-12-09) gives a Free-plan account "a daily request limit of
+100,000 requests, resetting at midnight UTC", and two things a route can do
+past it — fail open, "Bypasses the Worker. Requests behave as if no Worker
+is configured.", or fail closed, "Returns a Cloudflare `1027` error page.
+Use this for security-critical Workers." — set per route ("You can configure
+the fail mode by toggling the corresponding route"). The page does not say
+which one a new route gets. On a public host "as if no Worker is configured"
+means the brand's own site answers the path. `check` and `prove` cannot
+read a route's failure mode: with a fail-open diagnostic route and the
+account past its limit, `prove`'s requests carrying the session key would
+go to the brand's site. Do not run `prove` on a day the account is near its
+daily limit.
+
+Routes, never a Custom Domain, and never `<host>/*`: either hands the whole
+hostname — the brand's own site — to the Worker and so to the app. `check`
+marks both ✗, and any other route of the hostname that names `yc-front-door`
+and is not one of the eight.
+
+When an older Worker already holds routes for these paths:
+
+- a route whose pattern is one of the eight: do not delete and re-add — edit
+  it in place (the zone → Workers Routes → the route → Edit; wording by
+  intent) and change its Worker to `yc-front-door`;
+- an older `<host>/m*` is not one of the eight: DELETE it and add
+  `<host>/m` and `<host>/m/*`. Until it is deleted `check` shows it as a
+  `!` "route overlapping an expected path";
+- add what the older Worker never had (the diagnostic route).
+
+Between the first and the last edit `check --host <host>` ends NO-GO with a
+✗ "route covering `<host>`" line that lists the expected routes still naming
+the older Worker; that is expected, and it clears when the last one is
+repointed. Routes of the hostname that are neither `yc-front-door`'s nor one
+of the eight are the brand's own and are listed without a mark.
+
+- Undo: for each route, change its Worker back to the older one in the same
+  dialog (and put its `/m*` back in place of `/m` and `/m/*`) — or delete
+  the route, after which the brand's own site answers that path.
+
+**(d) `check --host <host>`**
+
+```
+node scripts/frontDoor.js check --host <host>
+```
+
+For a public row `check` says itself whether the routes are right:
+
+- ✓ "expected routes of `<host>`: all 8 name yc-front-door", and GO
+  "all 8 of its expected routes name the Worker" → (e).
+- GO "N of its 8 expected routes do not exist: …" names exactly the missing
+  ones → (c), then `check` again. It never points at `prove` while one is
+  missing.
+- NO-GO with a ✗: expected routes still naming another Worker (repoint);
+  a route or a Custom Domain that sends more of the hostname to
+  `yc-front-door` than the eight (delete it); the routes or the Custom
+  Domains "NOT READ" — for a public host an answer that was not read could
+  hide the whole hostname going to a Worker, so it is a NO-GO, not a `!`.
+
+It asks the host for the diagnostic path without a key instead of
+`/api/version` (which is the brand's own site here): `401` is the app's key
+gate, so the path reaches the app.
+
+**(e) `prove --host <host>`**
+
+```
+export YC_SESSION_KEY=…          # a session key holding sql.ro
+node scripts/frontDoor.js prove --host <host>
+```
+
+On a public host a path that is not routed is answered by somebody else's
+server, so before ANY request carries the session key `prove` (it needs the
+wrangler login for this, as `check` does) reads the zone's routes from
+Cloudflare and requires a route of the hostname that covers the diagnostic
+path and names `yc-front-door`, and NO route that names anything else, or
+nothing, and might take a request for that path — judged widely on purpose:
+any scheme, a wildcard hostname, the bare host, a prefix of the path
+(`<host>/*`, `<host>/api/*`) and anything that begins with it
+(`<host>/api/readonly/front-door/*`). Then it asks the path once WITHOUT a
+key and requires the answer to be OUR app's key gate reached through
+Cloudflare — all four of: status `401`; a `cf-ray` header; `Cache-Control`
+`no-store, no-transform` (what the route sets on every answer; case and
+spaces aside); and the app's own JSON body for a missing key, nothing more
+in it. A `401` alone proves nothing: the routes do not show the hostname is
+proxied, and a site behind a login answers `401` on every path. If either
+step fails it ends NO-GO, naming the part that differed, "No request
+carrying the session key was sent." The same keyless question is asked again
+over IPv4 and over IPv6 before the one request with the key that is pinned
+to that family: a family that fails it is a failed proof
+`keyless IPv4` / `keyless IPv6`, that pinned request is not sent, and
+the run goes on to a NO-GO. The other requests with the key (the uploads,
+the query forms) name no family — the system picks one — so they rest on
+the first keyless answer, not on a per-family one; that is sound only while
+both families of the name lead to the same place, which a proxied record
+gives. After that, through a public host the
+key goes only to `/api/readonly/front-door` exactly as written, with or
+without a query string — one function in the script sends every request
+that carries the key and refuses any other path.
+
+A brand whose own site is itself a Worker on `<host>/*` (or on a wildcard
+hostname) is refused by that rule: `prove` cannot be run on such a host
+while that route stands.
+
+Then it requires what step 8 requires of an app host, with these
+differences: the origin must call the host `public`; the cache is judged on
+`/api/manage-config` asked twice (`cf-cache-status` absent, `BYPASS` or
+`DYNAMIC`, and `200` both times), with no comparison against the direct
+path; the redirect check (`/p`) and the `/scripts.js` checks are not run —
+one "NOT tested" line each says so; of the path forms it prints, the four
+that are not the diagnostic path as written (`//…`, `/a/../`, `/%2e%2e/`,
+`%66`) are "not sent".
+
+- GO → (f).
+- NO-GO "No request carrying the session key was sent": the line says which
+  — the routes were not read, no `yc-front-door` route covers the
+  diagnostic path, a route that is not `yc-front-door`'s might take it, or
+  the keyless answer was not the app's key gate through Cloudflare (no
+  `cf-ray`: the DNS record is not proxied)
+  (a route seconds old, the Worker without its secret, a row under a minute
+  old). Put that right; nothing was disclosed.
+- NO-GO `host_kind`: the app does not know the host as public yet (the row,
+  (a)). `cache`: (b). `manage-config`: that route. `from_front_door`: step
+  3. `path %2F` "must end in *": the diagnostic route lacks its `*`. On
+  any NO-GO that is not this machine's network, put the routes back ((c)'s
+  undo) before finding out why.
+
+What `prove` does not test there: the six routes it never asks (`/b/*`,
+`/book/*`, `/api/book/*`, `/m`, `/m/*`, `/api/m/*` — `check` shows they
+exist, not that they work); a booking or a manage page as a browser shows
+it; a redirect; anything of the brand's own site.
+
+**(f) (by hand) A booking link and a manage link**
+
+Open one booking link and one manage link of the brand on `https://<host>`
+in a browser, and book or change nothing that is not a test. That is the
+proof of the six routes `prove` does not ask.
+
+The diagnostic route stays: it is one of the eight `check` requires. What
+it exposes: any request the front door passes on for that path gets the app's key gate — `401`
+without a key; a session key holding `sql.ro` unlocks the answer. If it is deleted, `check --host <host>` reports it missing
+and `prove --host <host>` refuses before the session key is sent anywhere.
 
 Whatever the kind, route only hosts that are a public row, an app row or the
 `app_url` host — in `accept` the app serves the staff app for any other host
@@ -424,6 +689,10 @@ Not this runbook. What it still needs is the "Before `enforce`" list in
     warning, and whatever it then does without a terminal, has never run
     here. Do not edit the Worker's settings in the dashboard; if someone did,
     read `deploy`'s output line by line;
+  - a Worker in front of `prove`: for a brand's public host the stand-in
+    answers the diagnostic route as the app does for a request the front
+    door sent. That shows which proofs the script asks and what it concludes,
+    not that a Worker forwards anything;
   - the login: the rehearsal gives wrangler a token, so the OAuth refresh and
     an expired login never run there (the read-only `check` is what shows the
     real login works);

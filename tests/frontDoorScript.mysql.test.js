@@ -3,16 +3,18 @@
 /**
  * The database half of scripts/frontDoor.js on a REAL engine (hosts-routes
  * S4b2): the `secret` / `rotate` write and its resume points, the lock, the
- * `host` insert and its refusals — and that the rows it leaves are read by
+ * `host` insert and its refusals (an app host, and a brand's public host)
+ * — and that the rows it leaves are read by
  * the REAL lib/firmConfig and judged by the REAL lib/frontDoor as the shared
- * secret, and the host row by the real lib/publicHosts as an app host.
+ * secret, and the host row by the real lib/publicHosts as an app host or as
+ * the brand's public host.
  *
  * Gated by ITS OWN variable:
  *   YC_TEST_MYSQL_URL_FRONTDOOR=mysql://root@127.0.0.1:<port>/yc_frontdoor_test
  * (MySQL 8.4, --default-time-zone=+00:00) — never the shared YC_TEST_MYSQL_URL
  * the other twin families run on, so a run of those neither starts this one
- * nor is skipped around it. This twin DROPS and rebuilds app_settings and
- * hosts, so it runs ONLY in a local database named exactly yc_frontdoor_test
+ * nor is skipped around it. This twin DROPS and rebuilds app_settings,
+ * hosts and brands, so it runs ONLY in a local database named exactly yc_frontdoor_test
  * on a port other than 3306 (scripts/front-door/lib assertTestUrl refuses
  * anything else — on a dev machine 127.0.0.1:3306 is production).
  * scripts/front-door/stubRun.js uses the same database and must not run at
@@ -484,6 +486,183 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       await publicHosts.prime();
       expect(publicHosts.appHosts()).toEqual(['firm.example-platform.test']);
       expect(publicHosts.list()).toEqual(['example.test']);
+      publicHosts._test({ db: null, resetCache: true });
+    });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  describe('ensurePublicHost: a brand\'s public host', () => {
+    const H = 'brand-site.test';
+    const rows = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY id'))[0];
+    const brand = (id, name = `Brand ${id}`, active = 1) => conn.query('INSERT INTO brands (id, slug, name, active) VALUES (?, ?, ?, ?)', [id, `b${id}`, name, active]);
+    const host = (hostname, role, status, brandId, isPrimary = 0) => conn.query('INSERT INTO hosts (hostname, role, status, brand_id, is_primary) VALUES (?, ?, ?, ?, ?)', [hostname, role, status, brandId, isPrimary]);
+    /** No transaction left open, no row lock left behind: another session changes the brand and the hosts at once. */
+    const nothingHeld = async () => {
+      await other.query('UPDATE brands SET updated_by = 1');
+      await other.query('UPDATE hosts SET redirect_to_primary = redirect_to_primary');
+      const [[t]] = await conn.query('SELECT COUNT(*) AS n FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = CONNECTION_ID()');
+      expect(Number(t.n)).toBe(0);
+    };
+    beforeEach(async () => { await brand(7, 'Brand Seven'); });
+
+    test('the brand\'s first host: public, active, the brand\'s, PRIMARY, no redirect; the brand comes back by name', async () => {
+      const r = await L.ensurePublicHost(conn, H, 7);
+      expect(r).toMatchObject({ wrote: true, brand: { id: 7, name: 'Brand Seven' } });
+      expect(r.row).toMatchObject({ hostname: H, role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7, status: 'active' });
+      expect(await rows()).toEqual([{ hostname: H, role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7, status: 'active' }]);
+      await nothingHeld();
+    });
+
+    test('a second host of the same brand is NOT primary; the first keeps it', async () => {
+      await L.ensurePublicHost(conn, H, 7);
+      const r = await L.ensurePublicHost(conn, 'www.brand-site.test', 7);
+      expect(r.wrote).toBe(true);
+      expect((await rows()).map((x) => `${x.hostname}:${x.is_primary}`)).toEqual([`${H}:1`, 'www.brand-site.test:0']);
+    });
+
+    test('the brand already has an active public host that is not primary: the new one is still not primary (one active row is enough)', async () => {
+      await host('old.brand-site.test', 'public', 'active', 7, 0);
+      expect((await L.ensurePublicHost(conn, H, 7)).row.is_primary).toBe(0);
+    });
+
+    test.each([
+      ['a host of the brand that is OFF', ['old.brand-site.test', 'public', 'off', 7, 1]],
+      ['an active public host of ANOTHER brand', ['other-brand.test', 'public', 'active', 9, 1]],
+      ['the FIRM\'s active public host', ['example.test', 'public', 'active', null, 1]],
+      ['an APP row carrying the brand\'s id', ['odd.example-platform.test', 'app', 'active', 7, 0]],
+      ['a row of the brand with an unknown role', ['odd.brand-site.test', 'staff', 'active', 7, 1]],
+    ])('%s does not count as the brand\'s active public host: the new row is primary, and that row is untouched', async (_n, existing) => {
+      await host(...existing);
+      const before = await rows();
+      const r = await L.ensurePublicHost(conn, H, 7);
+      expect(r.row.is_primary).toBe(1);
+      expect(await rows()).toEqual([...before, { hostname: H, role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7, status: 'active' }]);
+    });
+
+    test('a second run writes nothing and says so, whatever the row\'s is_primary', async () => {
+      await L.ensurePublicHost(conn, H, 7);
+      await L.ensurePublicHost(conn, 'www.brand-site.test', 7);
+      for (const h of [H, 'www.brand-site.test']) {
+        const before = await rows();
+        const r = await L.ensurePublicHost(conn, h, 7);
+        expect(r).toMatchObject({ wrote: false, brand: { id: 7, name: 'Brand Seven' }, row: { hostname: h } });
+        expect(await rows()).toEqual(before);
+      }
+      await nothingHeld();
+    });
+
+    test.each([
+      ['an app host', [H, 'app', 'active', null], /already a hosts row with role 'app' \(id \d+\).*nothing was written/],
+      ['an app host carrying this brand', [H, 'app', 'active', 7], /role 'app'/],
+      ['a row with an unknown role', [H, 'staff', 'active', 7], /role 'staff'/],
+      ['the FIRM\'s public host', [H, 'public', 'active', null], /is a public row of the firm \(id \d+, no brand\).*nothing was written/],
+      ['a public host of another brand', [H, 'public', 'active', 9], /is a public row of brand 9 \(id \d+\), not of brand 7 — nothing was written/],
+      ['this brand\'s public host, switched off', [H, 'public', 'off', 7], /public row of brand 7 with status 'off' \(id \d+\).*nothing was written/],
+    ])('refused when the name is already %s — the row is untouched, no other row appears, nothing is held', async (_n, existing, re) => {
+      await host(...existing);
+      const before = await rows();
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(re);
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toBeInstanceOf(L.Stop);
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+    });
+
+    test('an unknown brand, and a retired one, are refused with nothing written — a retired brand even when its row is already right', async () => {
+      await brand(8, 'Brand Eight', 0);
+      await expect(L.ensurePublicHost(conn, H, 99)).rejects.toThrow(/there is no brand 99 in the brands table — nothing was written/);
+      await expect(L.ensurePublicHost(conn, H, 8)).rejects.toThrow(/brand 8 \(Brand Eight\) is not active.*nothing was written/);
+      expect(await rows()).toHaveLength(0);
+      await L.ensurePublicHost(conn, H, 7);
+      await conn.query('UPDATE brands SET active = 0 WHERE id = 7');
+      const before = await rows();
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/brand 7 \(Brand Seven\) is not active/);
+      await expect(L.ensurePublicHost(conn, 'www.brand-site.test', 7)).rejects.toBeInstanceOf(L.Stop);
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+    });
+
+    test.each([[0], [-7], [7.5], ['7'], [null], [undefined], [NaN]])('refused: %p is not a brand id — nothing written, nothing held', async (id) => {
+      await expect(L.ensurePublicHost(conn, H, id)).rejects.toThrow(/positive whole number/);
+      expect(await rows()).toHaveLength(0);
+      await nothingHeld();
+    });
+
+    test.each(['Brand-Site.test', 'brand-site.test:443', 'https://brand-site.test', 'brand-site.test/b', 'localhost', '', '10.0.0.1'])(
+      'refused: %p is not a lower-case DNS name', async (h) => {
+        await expect(L.ensurePublicHost(conn, h, 7)).rejects.toThrow(/not a lower-case DNS host name/);
+        expect(await rows()).toHaveLength(0);
+      });
+
+    test('no brands table, a brands table without `active`, no hosts table, hosts without its unique key: each refused before any write', async () => {
+      await conn.query('ALTER TABLE hosts DROP INDEX uq_hosts_hostname');
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/no unique key/);
+      await testDb.rebuild(conn);
+      await brand(7);
+      await conn.query('ALTER TABLE brands DROP COLUMN active');
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/brands has no column `active`/);
+      await conn.query('DROP TABLE brands');
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/there is no brands table/);
+      expect(await rows()).toHaveLength(0);
+      await conn.query('DROP TABLE hosts');
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/no hosts table/);
+    });
+
+    test('two runs for one brand at the same moment, two names: both rows, exactly ONE primary, no deadlock (the brand\'s row puts them in a line)', async () => {
+      for (let i = 0; i < 6; i++) {
+        const id = 20 + i;
+        await brand(id);
+        const got = await Promise.all([L.ensurePublicHost(conn, `a${i}.brand-site.test`, id), L.ensurePublicHost(other, `b${i}.brand-site.test`, id)]);
+        expect(got.map((g) => g.wrote)).toEqual([true, true]);
+        const [mine] = await conn.query('SELECT is_primary FROM hosts WHERE brand_id = ? ORDER BY is_primary', [id]);
+        expect(mine.map((x) => x.is_primary)).toEqual([0, 1]);
+      }
+    }, 60000);
+
+    test('two runs for one NAME under two brands at the same moment: one row; the loser ends on a Stop, never on the engine\'s own error', async () => {
+      // each holds its own brand's row and the gap where the name goes — the engine may end one as a deadlock
+      // (innodb_lock_wait_timeout is 5 s here, so every wait is bounded)
+      for (let i = 0; i < 8; i++) {
+        await brand(40 + i);
+        await brand(60 + i);
+        const name = `same${i}.brand-site.test`;
+        const got = await Promise.allSettled([L.ensurePublicHost(conn, name, 40 + i), L.ensurePublicHost(other, name, 60 + i)]);
+        const won = got.filter((g) => g.status === 'fulfilled');
+        const lost = got.filter((g) => g.status === 'rejected');
+        expect([won.length, lost.length]).toEqual([1, 1]);
+        expect(lost[0].reason).toBeInstanceOf(L.Stop);
+        expect(lost[0].reason.message).toMatch(/nothing was written$/);
+        const [made] = await conn.query('SELECT brand_id, is_primary FROM hosts WHERE hostname = ?', [name]);
+        expect(made).toEqual([{ brand_id: won[0].value.row.brand_id, is_primary: 1 }]);
+        await nothingHeld();
+      }
+    }, 120000);
+
+    test('planPublicHost (the read-only judgement) says what the write then does, and writes nothing itself', async () => {
+      const p0 = await L.planPublicHost(conn, H, 7);
+      expect(p0).toEqual({ brand: { id: 7, name: 'Brand Seven' }, row: null, isPrimary: 1 });
+      expect(await rows()).toHaveLength(0);
+      const w = await L.ensurePublicHost(conn, H, 7);
+      expect(w.row.is_primary).toBe(p0.isPrimary);
+      const p1 = await L.planPublicHost(conn, 'www.brand-site.test', 7);
+      expect(p1).toMatchObject({ row: null, isPrimary: 0 });
+      expect((await L.ensurePublicHost(conn, 'www.brand-site.test', 7)).row.is_primary).toBe(0);
+      expect((await L.planPublicHost(conn, H, 7)).row).toMatchObject({ hostname: H, role: 'public', brand_id: 7 });
+      expect(await rows()).toHaveLength(2);
+      await nothingHeld();
+    });
+
+    test('the real lib/publicHosts reads the row as a PUBLIC host of the brand and its primary, never as an app host', async () => {
+      await conn.query("INSERT INTO hosts (hostname, role, is_primary) VALUES ('example.test', 'public', 1), ('firm.example-platform.test', 'app', 0)");
+      await L.ensurePublicHost(conn, H, 7);
+      jest.resetModules();
+      const publicHosts = require('../lib/publicHosts');
+      publicHosts._test({ db: conn, resetCache: true });
+      await publicHosts.prime();
+      expect(publicHosts.list()).toEqual(expect.arrayContaining(['example.test', H]));
+      expect(publicHosts.appHosts()).toEqual(['firm.example-platform.test']);
+      expect(publicHosts.brandOf(H)).toBe(7);
+      expect(publicHosts.primaryFor(7)).toBe(H);
+      expect(publicHosts.primary()).toBe('example.test');
       publicHosts._test({ db: null, resetCache: true });
     });
   });
@@ -1185,6 +1364,103 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       expect(r.code).toBe(0);
       expect(await count()).toBe(1);
     }, 60000);
+
+    // ── host --public --brand: a brand's public host ───────────────────────────
+    describe('--public --brand', () => {
+      const P = 'brand-site.test';
+      const pub = (extra = [], brandId = '7', host = P) => cli(['host', '--public', '--brand', brandId, ...extra, '--host', host, '--allow-other-zone']);
+      const all = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY id'))[0];
+      beforeEach(async () => {
+        await conn.query("INSERT INTO brands (id, slug, name, active) VALUES (7, 'seven', 'Brand Seven', 1), (8, 'eight', 'Brand Eight', 0)");
+      });
+
+      test('check → apply → check → apply again: the read-only run says exactly what --apply inserts; one row; one verdict line each', async () => {
+        let r = pub();
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toBe("GO — CHECK passed, nothing written. --apply will insert brand-site.test as role 'public', active, brand 7 (Brand Seven), primary (the brand has no other active public host), no redirect. Next: node scripts/frontDoor.js host --public --brand 7 --apply --host brand-site.test --allow-other-zone");
+        expect(await count()).toBe(0);
+        r = pub(['--apply']);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toMatch(/^GO — brand-site\.test is a public host of brand 7 \(Brand Seven\) \(id \d+\), and its primary: the brand's client links are minted on it unless brands\.public_url names another base\. .*within 60 s.* Next: Fred: runbook, "A brand's public host on someone else's site" \(the Cache Rule, then the path routes\), then node scripts\/frontDoor\.js check --host brand-site\.test$/);
+        expect(r.last).not.toMatch(/steps 6 and 7/);
+        expect(await all()).toEqual([{ hostname: P, role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7, status: 'active' }]);
+        r = pub();
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/^GO — CHECK passed: brand-site\.test is an active public host of brand 7 \(Brand Seven\) already \(id \d+\); nothing left to write\. Next: Fred: runbook, "A brand's public host/);
+        r = pub(['--apply']);
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/already \(id \d+\); nothing was written\. Next: Fred: runbook, "A brand's public host/);
+        expect(await count()).toBe(1);
+      }, 120000);
+
+      test('a second host of the brand: the read-only run says NOT primary, and --apply inserts it so', async () => {
+        await conn.query("INSERT INTO hosts (hostname, role, status, brand_id, is_primary) VALUES ('old.brand-site.test', 'public', 'active', 7, 1)");
+        let r = pub();
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/will insert brand-site\.test as role 'public', active, brand 7 \(Brand Seven\), not primary \(the brand has an active public host already\), no redirect\./);
+        expect(await count()).toBe(1);
+        r = pub(['--apply']);
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/^GO — brand-site\.test is a public host of brand 7 \(Brand Seven\) \(id \d+\)\. Every instance/);
+        expect(r.out).toMatch(/✓ inserted brand-site\.test as a public host of brand 7 \(Brand Seven\), not primary/);
+        expect((await all()).map((x) => `${x.hostname}:${x.is_primary}`)).toEqual(['old.brand-site.test:1', 'brand-site.test:0']);
+      }, 120000);
+
+      test.each([
+        ['a brand that does not exist', null, '99', /there is no brand 99 in the brands table/],
+        ['a retired brand', null, '8', /brand 8 \(Brand Eight\) is not active/],
+        ['the name is an app row', "('brand-site.test', 'app', 'active', NULL)", '7', /already a hosts row with role 'app'/],
+        ['the name is the firm\'s public row', "('brand-site.test', 'public', 'active', NULL)", '7', /is a public row of the firm/],
+        ['the name is another brand\'s public row', "('brand-site.test', 'public', 'active', 9)", '7', /is a public row of brand 9 .*not of brand 7/],
+        ['the name is this brand\'s row, switched off', "('brand-site.test', 'public', 'off', 7)", '7', /with status 'off'/],
+      ])('refused the SAME way read-only and with --apply, exit 1, nothing written: %s', async (_n, existing, brandId, re) => {
+        if (existing) await conn.query(`INSERT INTO hosts (hostname, role, status, brand_id) VALUES ${existing}`);
+        const before = await all();
+        const said = [];
+        for (const extra of [[], ['--apply']]) {
+          const r = pub(extra, brandId);
+          expect([r.code, r.verdicts.length]).toEqual([1, 1]);
+          expect(r.last).toMatch(/^NO-GO — /);
+          expect(r.last).toMatch(re);
+          expect(r.last).toMatch(/nothing was written$/);
+          said.push(r.last);
+          expect(await all()).toEqual(before);
+        }
+        expect(said[0]).toBe(said[1]);
+      }, 120000);
+
+      test('no brands table: NO-GO read-only and with --apply', async () => {
+        await conn.query('DROP TABLE brands');
+        for (const extra of [[], ['--apply']]) {
+          const r = pub(extra);
+          expect(r.code).toBe(1);
+          expect(r.last).toMatch(/^NO-GO — there is no brands table/);
+        }
+        expect(await count()).toBe(0);
+      }, 60000);
+
+      test('the platform-zone rule and the arguments, as the CLI: no --allow-other-zone, no --brand, --brand alone — each exit 1, nothing written', async () => {
+        for (const [args, re] of [
+          [['host', '--public', '--brand', '7', '--apply', '--host', P], /not under the platform domain example-platform\.test/],
+          [['host', '--public', '--apply', '--host', P, '--allow-other-zone'], /needs --brand <id>.*crossover/],
+          [['host', '--brand', '7', '--apply', '--host', P, '--allow-other-zone'], /--brand goes with --public/],
+        ]) {
+          const r = cli(args);
+          expect([r.code, r.verdicts.length]).toEqual([1, 1]);
+          expect(r.last).toMatch(re);
+        }
+        expect(await count()).toBe(0);
+      }, 60000);
+
+      test('the app variant is what it was beside a brand\'s host: its read-only line and its refusal of a public name', async () => {
+        pub(['--apply']);
+        let r = cli(['host', '--host', 'firm.example-platform.test']);
+        expect(r.last).toBe("GO — CHECK passed, nothing written. --apply will insert firm.example-platform.test as role 'app', active, the firm's, not primary. Next: node scripts/frontDoor.js host --apply --host firm.example-platform.test");
+        r = cli(['host', '--host', P, '--allow-other-zone']);
+        expect(r.code).toBe(1);
+        expect(r.last).toMatch(/role 'public', status 'active', brand 7\) that this stage will not change\.$/);
+      }, 60000);
+    });
 
     test('a host that is already a public row: NO-GO from the read-only check too', async () => {
       await conn.query("INSERT INTO hosts (hostname, role, is_primary) VALUES ('firm.example-platform.test', 'public', 1)");

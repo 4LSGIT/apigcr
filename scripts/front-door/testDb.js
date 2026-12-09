@@ -2,12 +2,13 @@
 //
 /**
  * The scratch database of the front-door script's tests and rehearsal:
- * `app_settings` and `hosts`, built from ref/database.sql's own definitions
+ * `app_settings`, `hosts` and `brands` (a brand's public host is judged by
+ * its brand's row), built from ref/database.sql's own definitions
  * (CREATE + the ALTER blocks that carry the keys), in a LOCAL database named
  * yc_frontdoor_test on a port other than 3306 — lib.assertTestUrl refuses
  * anything else, because on a dev machine 127.0.0.1:3306 is production.
  * Used by tests/frontDoorScript.mysql.test.js and scripts/front-door/stubRun.js;
- * both drop and rebuild these two tables, so they never run at the same time.
+ * both drop and rebuild these three tables, so they never run at the same time.
  */
 'use strict';
 
@@ -17,7 +18,7 @@ const { assertTestUrl, TEST_DB } = require('./lib');
 
 const SCHEMA = path.join(__dirname, '..', '..', 'ref', 'database.sql');
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['app_settings', 'hosts'];
+const TABLES = ['app_settings', 'hosts', 'brands'];
 
 function tableDdl(name) {
   const lines = fs.readFileSync(SCHEMA, 'utf8').split('\n');
@@ -54,7 +55,7 @@ async function connect(rawUrl) {
   return conn;
 }
 
-/** Drop and rebuild the two tables, empty. */
+/** Drop and rebuild the three tables, empty. */
 async function rebuild(conn) {
   const [[{ db }]] = await conn.query('SELECT DATABASE() AS db');
   if (db !== TEST_DB) throw new Error('refusing to rebuild tables outside ' + TEST_DB);

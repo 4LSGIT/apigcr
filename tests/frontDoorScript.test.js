@@ -301,6 +301,24 @@ describe('the arguments', () => {
     expect(FD.parseArgs(['secret', '--config', '/x/y.env']).config).toBe('/x/y.env');
   });
 
+  test('host --public --brand <id>: a brand\'s public host; without them the host stage is the app variant', () => {
+    expect(FD.parseArgs(['host', '--public', '--brand', '12', '--host', 'brand-site.test', '--allow-other-zone'])).toMatchObject({ stage: 'host', public: true, brand: 12, host: 'brand-site.test', apply: false, allowOtherZone: true });
+    expect(FD.parseArgs(['host', '--apply', '--host', 'a.example.test'])).toMatchObject({ public: false, brand: null });
+    expect(FD.parseArgs(['check'])).toMatchObject({ public: false, brand: null });
+  });
+
+  test.each([
+    [['host', '--public', '--host', 'a.example.test'], /needs --brand <id>.*firm's own public host.*crossover/],
+    [['host', '--brand', '3', '--host', 'a.example.test'], /--brand goes with --public/],
+    [['check', '--public', '--brand', '3'], /--public and --brand belong to host/],
+    [['prove', '--host', 'a.example.test', '--public', '--brand', '3'], /belong to host/],
+    [['prove', '--host', 'a.example.test', '--brand', '3'], /belong to host/],
+    [['deploy', '--public'], /belong to host/],
+    [['host', '--public', '--brand', '--host', 'a.example.test'], /--brand needs a value/],
+    [['host', '--public', '--host', 'a.example.test', '--brand'], /--brand needs a value/],
+    ...['0', '-1', '03', '1.5', 'abc', '1e3', ' 3', '12345678901'].map((v) => [['host', '--public', '--host', 'a.example.test', '--brand', v], /positive whole number|needs a value/]),
+  ])('refused: %j', (argv, re) => expect(() => FD.parseArgs(argv)).toThrow(re));
+
   test.each([
     [[], /name a stage/], [['nonsense'], /unknown stage/], [['check', 'deploy'], /one stage at a time/], [['check', '--apply'], /read-only/],
     [['prove', '--apply', '--host', 'a.example.test'], /read-only/], [['deploy', '--yes'], /unknown argument/], [['host', '--apply'], /needs --host/],
@@ -670,25 +688,47 @@ describe('prove', () => {
   const MY_V4 = '198.51.100.7';
   const CF_V4 = '173.245.48.10';
 
-  /** The origin, as the diagnostic contract describes it. `over` bends one fact. */
+  /** The origin, as the diagnostic contract describes it. `over` bends one fact; `over.host` / `over.kind` make the routed host another one (a public host). */
   function world(over = {}) {
     const seenBodies = [];
+    const TARGET = over.host || HOST;
+    let manageAsked = 0;
     const request = async (url, opts = {}) => {
       const u = new URL(url);
-      const through = u.host === HOST;
+      const through = u.host === TARGET;
       const p = opts.rawPath != null ? opts.rawPath : u.pathname + u.search;
       const reply = (status, obj, headers = {}) => ({ status, headers, body: Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)) });
+      if (u.host === 'api.cloudflare.com') {
+        // Cloudflare's API, as the public host's key gate reads it: the zone (runMain's `zones`), the Worker's switch, the Custom Domains, the routes
+        if (over.cfDown) throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        if (/\/subdomain$/.test(u.pathname)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
+        if (/\/workers\/domains$/.test(u.pathname)) return reply(200, { success: true, result: [] });
+        if (/\/workers\/routes$/.test(u.pathname)) return over.cfRoutesReply ? reply(...over.cfRoutesReply) : reply(200, { success: true, result: over.cfRoutes || L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: TARGET + p, script: 'yc-front-door' })) });
+        return reply(404, { success: false });
+      }
       if (u.host === 'www.cloudflare.com') return reply(200, u.pathname === '/ips-v4' ? Array.from({ length: 12 }, (_, i) => `173.245.${48 + i}.0/24`).join('\n') : '2400:cb00::/32\n2606:4700::/32');
       if (over.unreachable && through) throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
       if (over.uploadTimeout && opts.method === 'POST' && through) throw Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT' });
       if (over.dnsDown && opts.method === 'POST') throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${u.host}`), { code: 'ENOTFOUND' });
-      if (opts.family === 6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
+      if (opts.family === 6 && !over.v6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
       if (p === '/p') return reply(over.followed && through ? 200 : 302, '', over.followed && through ? {} : { location: 'https://public.example.test/p' });
       if (p === '/scripts.js') return reply(200, over.poison && through ? 'other bytes' : 'console.log(1)', through && over.cache ? { 'cf-cache-status': over.cache } : {});
+      if (p === '/api/manage-config' && through) {
+        const i = manageAsked++;
+        const cache = Array.isArray(over.manageCache) ? over.manageCache[i] : over.cache;
+        return reply(over.manageStatus ? over.manageStatus[i] : 200, { firm: TARGET }, cache ? { 'cf-cache-status': cache } : {});
+      }
       if (!p.startsWith('/api/readonly/front-door')) return reply(404, 'not found');
       const key = (opts.headers || {})['x-readonly-api-key'];
-      if (over.status && through) return reply(over.status, { error: 'x' });
-      if (key !== KEY) return reply(401, { error: 'no key' });
+      if (over.keylessThrows && through && !key) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+      if (over.keylessStatus && through && !key && opts.method !== 'POST') return reply(over.keylessStatus, 'the brand\'s own site');
+      if (over.status && through && (key || !over.host)) return reply(over.status, { error: 'x' });
+      // no key: the app's key gate as the app answers it (lib/auth.readonly.js + the route's guard); through the host it came through Cloudflare
+      if (!key) {
+        const a = { status: 401, headers: { 'cache-control': 'no-store, no-transform', ...(through ? { 'cf-ray': '8f00stub-DTW' } : {}) }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) };
+        return through && over.keyless ? (over.keyless(a, opts) || a) : a;
+      }
+      if (key !== KEY) return reply(401, { error: 'Invalid readonly API key' }, { 'cache-control': 'no-store, no-transform' });
       let body = null;
       if (opts.method === 'POST') {
         let buf = opts.body;
@@ -698,10 +738,10 @@ describe('prove', () => {
         if (over.note && through) body = { ...body, note: over.note };      // the bytes can be whole and still not have streamed
       }
       const j = {
-        ok: true, commit: 'c'.repeat(40), mode: 'accept', from_front_door: through, host: through ? HOST : u.host, host_kind: 'app',
+        ok: true, commit: 'c'.repeat(40), mode: 'accept', from_front_door: through, host: through ? TARGET : u.host, host_kind: through && over.kind ? over.kind : 'app',
         client_ip: MY_V4, req_ip: through ? CF_V4 : MY_V4, socket: { address: '169.254.1.1', loopback: false },
         seen: {
-          method: opts.method || 'GET', path: p, host_header: 'svc-abc123-ue.a.run.app', x_original_host: through ? HOST : null, x_forwarded_host: null,
+          method: opts.method || 'GET', path: p, host_header: 'svc-abc123-ue.a.run.app', x_original_host: through ? TARGET : null, x_forwarded_host: null,
           x_yc_client_ip: through ? MY_V4 : null, cf_connecting_ip: null, x_forwarded_for: through ? [MY_V4, CF_V4] : [MY_V4], x_forwarded_proto: 'https',
           cf_worker: through ? 'example-platform.test' : null, cf_ray_present: through, content_length: Buffer.isBuffer(opts.body) ? String(opts.body.length) : null,
           transfer_encoding: opts.body && opts.body.stream ? 'chunked' : null, content_type: (opts.headers || {})['content-type'] || null, secret_header_present: false,
@@ -719,7 +759,7 @@ describe('prove', () => {
   const prove = (over, env = { YC_SESSION_KEY: KEY }, argv = ['prove', '--host', HOST], deps = {}) => {
     const w = world(over);
     const calls = [];
-    const request = async (url, opts) => { calls.push({ url, key: ((opts || {}).headers || {})['x-readonly-api-key'] || null }); return w.request(url, opts); };
+    const request = async (url, opts) => { calls.push({ url, family: (opts || {}).family || null, key: ((opts || {}).headers || {})['x-readonly-api-key'] || null, path: (opts || {}).rawPath != null ? opts.rawPath : new URL(url).pathname }); return w.request(url, opts); };
     const conn = fakeConn(over && over.db ? over.db : DB);
     return runMain([...argv, '--config', configFile()], { runChild: fakeRunner([]).run, request, env, uploadBytes: UP, connect: async () => conn, ...deps }).then((r) => ({ ...r, w, calls, conn }));
   };
@@ -782,9 +822,10 @@ describe('prove', () => {
     expect(r.calls).toEqual([]);
   });
 
-  test('an active PUBLIC row and the app\'s own host are hosts this database names: the proofs run (and say what they find)', async () => {
+  test('an active PUBLIC row and the app\'s own host are hosts this database names: not refused as unknown (a public row then has its own gate before the key — below)', async () => {
     for (const host of ['public.example.test', 'app.example.test']) {
-      const r = await prove({}, { YC_SESSION_KEY: KEY }, ['prove', '--host', host]);
+      const r = await prove({}, { YC_SESSION_KEY: KEY }, ['prove', '--host', host], { runChild: fakeRunner(baseRules()).run });
+      expect(r.verdicts[0]).not.toMatch(/not an active row of the hosts table/);
       expect(r.calls.length).toBeGreaterThan(0);
       expect([...new Set(r.calls.filter((c) => c.key).map((c) => new URL(c.url).host))].every((h) => [host, 'app.example.test'].includes(h))).toBe(true);
     }
@@ -911,6 +952,411 @@ describe('prove', () => {
     expect(r.verdicts[0]).toMatch(/did not answer/);
   });
 
+  // ── a brand's public host: the proofs are picked by the ROLE of the host's active row ──
+  describe('a public host (the row\'s role is public)', () => {
+    const PUB = 'public.example.test';                       // an active public row of DB; its zone is example.test
+    const pubZones = (url) => {
+      const q = new URL(url).searchParams;
+      const hit = q.get('name') === 'example.test' && q.get('account.id') === ACCOUNT;
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0e'.repeat(16), name: 'example.test', plan: { name: 'Free Website' }, account: { id: ACCOUNT } }] : [] })) };
+    };
+    // the key gate reads the zone's routes with wrangler's token, as check does
+    // the net under every run of the public variant: whatever else a test asserts, a request that carried the key
+    // went to the public host or the app's own host, on the diagnostic path exactly as written
+    const keyNet = (r) => {
+      for (const c of r.calls.filter((x) => x.key)) {
+        expect([PUB, new URL(APP).host]).toContain(new URL(c.url).host);
+        expect(c.path).toMatch(FD.PUBLIC_KEY_PATH);
+        expect(c.key).toBe(KEY);
+      }
+      return r;
+    };
+    const provePub = (over = {}, deps = {}) => prove({ host: PUB, kind: 'public', ...over }, { YC_SESSION_KEY: KEY }, ['prove', '--host', PUB], { runChild: fakeRunner(baseRules()).run, zones: pubZones, ...deps }).then(keyNet);
+    const pathsAsked = (r, host) => r.calls.filter((c) => new URL(c.url).host === host).map((c) => c.path);
+    const SENT = [FD.DIAG, `${FD.DIAG}?x=%2F`, `${FD.DIAG}?a=1&a=2&b=%20x`];          // the diagnostic path as written, with or without a query — nothing else carries the key
+    const UNSENT = [`/${FD.DIAG}`, '/api/readonly/a/../front-door', `${FD.DIAG}/%2e%2e/front-door`, '/api/readonly/%66ront-door'];
+    const ALL_FORMS = [...SENT, ...UNSENT];
+    const oursRoutes = (paths = L.PUBLIC_ROUTE_PATHS) => paths.map((p) => ({ pattern: PUB + p, script: 'yc-front-door' }));
+
+    // ── before ANY request carries the key: the route, read from Cloudflare, and the app's 401 without a key ──
+    const noKeySent = (r) => {
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/No request carrying the session key was sent\.$/);
+      expect(r.calls.filter((c) => c.key)).toEqual([]);
+      expect(r.w.seenBodies).toEqual([]);
+      expect(r.text).not.toContain(KEY);
+    };
+    test.each([
+      ['no route covers the diagnostic path (the route was deleted)', { cfRoutes: oursRoutes(L.PUBLIC_ROUTE_PATHS.filter((p) => !/front-door/.test(p))) }, /no route naming yc-front-door covers public\.example\.test\/api\/readonly\/front-door — the brand's own site would answer it\. Add the route public\.example\.test\/api\/readonly\/front-door\* → yc-front-door/],
+      ['no route at all', { cfRoutes: [] }, /no route naming yc-front-door covers/],
+      ['the route is another host\'s', { cfRoutes: [{ pattern: 'www.public.example.test/api/readonly/front-door*', script: 'yc-front-door' }, { pattern: 'xpublic.example.test/*', script: 'yc-front-door' }] }, /no route naming yc-front-door covers/],
+      ['the route covers a neighbouring path only', { cfRoutes: [{ pattern: `${PUB}/api/readonly/front-door/*`, script: 'yc-front-door' }, { pattern: `${PUB}/api/readonly/sql*`, script: 'yc-front-door' }] }, /no route naming yc-front-door covers/],
+      ['the route is for http only', { cfRoutes: [{ pattern: `http://${PUB}/api/readonly/front-door*`, script: 'yc-front-door' }] }, /no route naming yc-front-door covers/],
+      ['the route names another Worker', { cfRoutes: [{ pattern: `${PUB}/api/readonly/front-door*`, script: 'older-worker' }] }, /a route of the zone that does not name yc-front-door might take requests for public\.example\.test\/api\/readonly\/front-door: \S+ → older-worker — the key could reach whatever is behind it/],
+      ['the route names no Worker', { cfRoutes: [{ pattern: `${PUB}/api/readonly/front-door*`, script: null }] }, /might take requests for \S+: \S+ → \(no Worker\) —/],
+      ['ours is there, and a wider route of the host names another Worker', { cfRoutes: [...oursRoutes(), { pattern: `${PUB}/api/*`, script: 'older-worker' }] }, /might take requests for \S+: public\.example\.test\/api\/\* → older-worker —/],
+      ['ours is there, and a wildcard-host route names another Worker', { cfRoutes: [...oursRoutes(), { pattern: '*.example.test/*', script: 'brand-site' }] }, /might take requests for \S+: \*\.example\.test\/\* → brand-site —/],
+      // a MORE SPECIFIC route than ours: it would take the forms that begin with the diagnostic path
+      ['ours is there, and a more specific route /front-door/* names no Worker', { cfRoutes: [...oursRoutes(), { pattern: `${PUB}/api/readonly/front-door/*`, script: null }] }, /might take requests for \S+: public\.example\.test\/api\/readonly\/front-door\/\* → \(no Worker\) —/],
+      ['ours is there, and a more specific route /front-door/* names the older Worker', { cfRoutes: [...oursRoutes(), { pattern: `${PUB}/api/readonly/front-door/*`, script: 'older-worker' }] }, /front-door\/\* → older-worker —/],
+      ['ours is there, and a route /front-door?* names another Worker', { cfRoutes: [...oursRoutes(), { pattern: `${PUB}/api/readonly/front-door?*`, script: 'older-worker' }] }, /front-door\?\* → older-worker —/],
+      ['ours is there, and a route with an empty script covers the whole host', { cfRoutes: [...oursRoutes(), { pattern: `${PUB}/*`, script: '' }] }, /public\.example\.test\/\* → \(no Worker\) —/],
+      ['ours is there, and the bare host names another Worker', { cfRoutes: [...oursRoutes(), { pattern: PUB, script: 'brand-site' }] }, /: public\.example\.test → brand-site —/],
+      ['ours is there, and an http:// route of the path names another Worker', { cfRoutes: [...oursRoutes(), { pattern: `http://${PUB}/api/readonly/front-door*`, script: 'older-worker' }] }, /http:\/\/\S+ → older-worker —/],
+      ['ours is there, and a route of every host (*) names another Worker', { cfRoutes: [...oursRoutes(), { pattern: '*/api/*', script: 'brand-site' }] }, /: \*\/api\/\* → brand-site —/],
+      ['Cloudflare refuses the route list', { cfRoutesReply: [403, { success: false, errors: [{ code: 10000 }] }] }, /the Worker routes of public\.example\.test could not be read \(routes of example\.test unread \(HTTP 403\)\)/],
+      ['Cloudflare answers the route list with something else', { cfRoutesReply: [200, { success: true, result: null }] }, /could not be read/],
+      ['Cloudflare\'s API does not answer', { cfDown: true }, /could not be read/],
+      ['without a key the path answers 200 (the brand\'s own site)', { keylessStatus: 200 }, /answered 200 without a key, not the app's 401/],
+      ['without a key the path answers 404', { keylessStatus: 404 }, /answered 404 without a key, not the app's 401/],
+      ['without a key the path answers 403', { keylessStatus: 403 }, /answered 403 without a key/],
+      ['without a key the path answers 503 (the Worker lacks a secret)', { keylessStatus: 503 }, /answered 503 without a key/],
+      ['without a key the path answers 522', { keylessStatus: 522 }, /answered 522 without a key/],
+      ['without a key the host does not answer', { keylessThrows: true }, /did not answer the question asked without a key \(socket hang up\)/],
+      // a 401 alone is not the app: a DNS-only record makes every route inert, and a site behind a login answers 401 everywhere
+      ['a bare 401 from a site behind a login (no cf-ray, its own body)', { keyless: () => ({ status: 401, headers: { 'www-authenticate': 'Basic realm="x"' }, body: Buffer.from('Unauthorized') }) }, /answered 401 without a key but with no cf-ray header — the answer did not come through Cloudflare \(is the hostname's DNS record proxied\?\) — whatever answered/],
+      ['the app\'s own answer but no cf-ray (not through Cloudflare)', { keyless: (a) => { delete a.headers['cf-ray']; } }, /with no cf-ray header/],
+      ['through Cloudflare, the app\'s body, but no Cache-Control', { keyless: (a) => { delete a.headers['cache-control']; } }, /answered 401 without a key but with Cache-Control "", not the app's "no-store, no-transform"/],
+      ['through Cloudflare, the app\'s body, another Cache-Control', { keyless: (a) => { a.headers['cache-control'] = 'no-store'; } }, /with Cache-Control "no-store", not the app's/],
+      ['through Cloudflare, the app\'s body, Cache-Control in another order', { keyless: (a) => { a.headers['cache-control'] = 'no-transform, no-store'; } }, /with Cache-Control "no-transform, no-store", not the app's/],
+      ['through Cloudflare, the app\'s Cache-Control, another message', { keyless: (a) => { a.body = Buffer.from(JSON.stringify({ error: 'Unauthorized' })); } }, /with a body that is not the app's key gate's/],
+      ['through Cloudflare, the app\'s message and one more field', { keyless: (a) => { a.body = Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR, realm: 'x' })); } }, /with a body that is not the app's key gate's/],
+      ['through Cloudflare, a body that is not JSON', { keyless: (a) => { a.body = Buffer.from('<html>401</html>'); } }, /with a body that is not the app's key gate's/],
+      ['through Cloudflare, the message as a bare string', { keyless: (a) => { a.body = Buffer.from(JSON.stringify(FD.APP_NO_KEY_ERROR)); } }, /with a body that is not the app's key gate's/],
+    ])('refused, and NO request carried the session key: %s', async (_n, over, re) => {
+      const r = await provePub(over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+    });
+
+    test.each([
+      ['another Worker holds /api/book/* and /b/*', [{ pattern: `${PUB}/api/book/extra/*`, script: 'older-worker' }, { pattern: `${PUB}/blog/*`, script: 'brand-site' }]],
+      ['another hostname of the zone goes to another Worker whole', [{ pattern: 'www.example.test/*', script: 'brand-site' }, { pattern: `x${PUB}/*`, script: 'brand-site' }]],
+      ['a neighbouring path goes to another Worker', [{ pattern: `${PUB}/api/readonly/sql*`, script: 'older-worker' }, { pattern: `${PUB}/api/readonly/front-doox`, script: null }]],
+    ])('NOT refused — a foreign route that cannot take the diagnostic path: %s', async (_n, extra) => {
+      const r = await provePub({ cfRoutes: [...oursRoutes(), ...extra] });
+      expectOneVerdict(r, true);
+    }, 30000);
+
+    test('the keyless answer is tolerant of case and spaces in Cache-Control only', async () => {
+      const r = await provePub({ keyless: (a) => { a.headers['cache-control'] = 'No-Store,  no-transform '; } });
+      expectOneVerdict(r, true);
+    }, 30000);
+
+    // ── per address family: each is its own road to the host ──
+    const lineOf = (r, re) => r.text.split('\n').find((l) => re.test(l)) || '';
+    const famCalls = (r, fam) => r.calls.filter((c) => new URL(c.url).host === PUB && c.family === fam);
+    test('each family asks WITHOUT a key first, over that family, and only then with it', async () => {
+      const r = await provePub({ v6: true });
+      for (const fam of [4, 6]) {
+        expect(famCalls(r, fam).map((c) => [!!c.key, c.path])).toEqual([[false, FD.DIAG], [true, FD.DIAG]]);
+      }
+      expect(r.text).not.toMatch(/keyless IPv/);
+    }, 30000);
+
+    test.each([
+      ['a bare 401 (no cf-ray)', (a) => { delete a.headers['cf-ray']; a.body = Buffer.from('no'); }, /no cf-ray header/],
+      ['a 200 from the brand\'s own site', (a) => { a.status = 200; }, /answered 200 without a key, not the app's 401/],
+      ['another Cache-Control', (a) => { a.headers['cache-control'] = 'private'; }, /with Cache-Control "private"/],
+      ['another body', (a) => { a.body = Buffer.from('{"error":"x"}'); }, /a body that is not the app's key gate's/],
+    ])('IPv6 answers the keyless question with %s: that family\'s keyed request is NOT sent, the run goes on and ends NO-GO naming it', async (_n, bend, re) => {
+      const r = await provePub({ v6: true, keyless: (a, opts) => { if (opts.family === 6) bend(a); } });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: keyless IPv6\.$/);
+      expect(lineOf(r, /✗ keyless IPv6/)).toMatch(re);
+      expect(lineOf(r, /✗ keyless IPv6/)).toMatch(/the request carrying the session key was NOT sent over IPv6$/);
+      expect(famCalls(r, 6).map((c) => !!c.key)).toEqual([false]);
+      expect(famCalls(r, 4).map((c) => !!c.key)).toEqual([false, true]);          // the other family is proved as ever
+      expect(r.text).toMatch(/✓ IPv4: the client address/);
+      expect(r.w.seenBodies.filter((b) => b.through).length).toBeGreaterThanOrEqual(2);          // the run continued: the uploads were made
+    }, 30000);
+
+    test('IPv4 fails the keyless question and IPv6 is unreachable: no family carried the key, IPv6 stays "untested"', async () => {
+      const r = await provePub({ keyless: (a, opts) => { if (opts.family === 4) delete a.headers['cf-ray']; } });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: keyless IPv4, client_ip\.$/);
+      expect(famCalls(r, 4).map((c) => !!c.key)).toEqual([false]);
+      expect(famCalls(r, 6)).toHaveLength(1);
+      expect(famCalls(r, 6)[0].key).toBe(null);
+      expect(r.text).toMatch(/· IPv6: public\.example\.test not reachable over it from this machine \(ENETUNREACH\) — untested/);
+    }, 30000);
+
+    test('an APP host asks no keyless question per family — its proofs are what they were', async () => {
+      const r = await prove({ v6: true });
+      expectOneVerdict(r, true);
+      for (const fam of [4, 6]) expect(r.calls.filter((c) => new URL(c.url).host === HOST && c.family === fam).map((c) => !!c.key)).toEqual([true]);
+    }, 30000);
+
+    // ── notOurKeyGate, and the two copies of the app's answer it compares with ──
+    test('notOurKeyGate: all four parts, each alone', () => {
+      const good = () => ({ status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) });
+      expect(FD.notOurKeyGate(good())).toBe(null);
+      const bent = (f) => { const a = good(); f(a); return FD.notOurKeyGate(a); };
+      expect(bent((a) => { a.status = 403; })).toMatch(/^answered 403 without a key, not the app's 401$/);
+      expect(bent((a) => { a.status = 200; })).toMatch(/^answered 200/);
+      expect(bent((a) => { delete a.headers['cf-ray']; })).toMatch(/no cf-ray header/);
+      expect(bent((a) => { a.headers['cf-ray'] = ''; })).toMatch(/no cf-ray header/);
+      expect(bent((a) => { a.headers['cache-control'] = 'no-store, no-transform, private'; })).toMatch(/Cache-Control/);
+      expect(bent((a) => { a.headers['cache-control'] = 'NO-STORE,NO-TRANSFORM'; })).toBe(null);
+      expect(bent((a) => { a.body = Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR.toLowerCase() })); })).toMatch(/body/);
+      expect(bent((a) => { a.body = Buffer.from(JSON.stringify([{ error: FD.APP_NO_KEY_ERROR }])); })).toMatch(/body/);
+      expect(bent((a) => { a.body = Buffer.from('null'); })).toMatch(/body/);
+      expect(bent((a) => { a.body = Buffer.alloc(0); })).toMatch(/body/);
+      expect(FD.notOurKeyGate({ status: 401, body: Buffer.alloc(0) })).toMatch(/no cf-ray/);
+    });
+
+    test('the two copies are still what the app sends: lib/auth.readonly.js holds the message, the route\'s guard the Cache-Control', () => {
+      const auth = fs.readFileSync(path.join(__dirname, '..', 'lib', 'auth.readonly.js'), 'utf8');
+      expect(FD.APP_NO_KEY_ERROR).toBe('Readonly API key required (X-Readonly-Api-Key header)');
+      expect(auth.split(`res.status(401).json({ error: ${JSON.stringify(FD.APP_NO_KEY_ERROR)} })`)).toHaveLength(2);
+      const noKey = auth.slice(auth.indexOf('const raw = req.headers["x-readonly-api-key"];'));
+      expect(noKey.slice(0, noKey.indexOf('}'))).toContain(JSON.stringify(FD.APP_NO_KEY_ERROR));          // it is the MISSING-header branch
+      const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'api.readonly.js'), 'utf8');
+      const guard = route.slice(route.indexOf('function frontDoorEchoGuard('));
+      expect(guard.slice(0, guard.indexOf('\n}'))).toContain(`res.set("Cache-Control", ${JSON.stringify(FD.APP_DIAG_CACHE_CONTROL)});`);
+      expect(route).toMatch(/router\.use\("\/api\/readonly\/front-door", frontDoorEchoGuard\);\s*\nrouter\.get\("\/api\/readonly\/front-door", readonlyApiKeyAuth,/);
+    });
+
+    test('refused with no key sent: the zone is not in the configured account; wrangler gives no token', async () => {
+      let r = await provePub({}, { zones: zonesAnswer });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/could not be read \(zone example\.test is not in the configured account\)/);
+      r = await provePub({}, { runChild: fakeRunner(baseRules([[/auth token --json$/, { code: 1, stderr: 'not logged in' }]])).run });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/could not be read/);
+    });
+
+    test('the order: Cloudflare\'s routes, then ONE keyless GET of the diagnostic path, and only then the first request with the key', async () => {
+      const r = await provePub();
+      const cf = r.calls.findIndex((c) => /\/workers\/routes$/.test(c.url));
+      const firstPub = r.calls.findIndex((c) => new URL(c.url).host === PUB);
+      const firstKey = r.calls.findIndex((c) => c.key);
+      expect(cf).toBeGreaterThanOrEqual(0);
+      expect(cf).toBeLessThan(firstPub);
+      expect(firstPub).toBeLessThan(firstKey);
+      expect(r.calls[firstPub]).toMatchObject({ key: null, path: FD.DIAG });
+      expect(r.calls.slice(0, firstKey).filter((c) => new URL(c.url).host === PUB)).toHaveLength(1);
+      expect(r.calls.filter((c) => new URL(c.url).host === 'api.cloudflare.com').every((c) => c.key === null)).toBe(true);
+      expect(r.text).toMatch(/✓ public\.example\.test\/api\/readonly\/front-door\* → yc-front-door, and without a key the path answers 401 \(the app's key gate, through Cloudflare\): the session key may go there/);
+    });
+
+    test('only the diagnostic path AS WRITTEN carries the key on a public host; every other form is not sent; an app host still gets all six', async () => {
+      const r = await provePub();
+      expectOneVerdict(r, true);
+      const keyedPaths = [...new Set(r.calls.filter((c) => c.key && new URL(c.url).host === PUB).map((c) => c.path))];
+      expect(keyedPaths.sort()).toEqual([...SENT].sort());
+      for (const p of UNSENT) {
+        expect(r.calls.some((c) => c.path === p)).toBe(false);
+        expect(r.text).toContain(`${p}  →  not sent: on a public host the session key goes only to /api/readonly/front-door as written; this form could be answered by the brand's own site`);
+      }
+      // nothing with the key, to ANY host, on another path — the direct path's forms are not sent either
+      expect(r.calls.filter((c) => c.key && !FD.PUBLIC_KEY_PATH.test(c.path))).toEqual([]);
+      const app = await prove();
+      expect([...new Set(app.calls.filter((c) => c.key && new URL(c.url).host === HOST).map((c) => c.path))].sort()).toEqual([...ALL_FORMS].sort());
+      expect(app.text).not.toMatch(/not sent/);
+      expect(app.calls.some((c) => new URL(c.url).host === 'api.cloudflare.com')).toBe(false);
+    });
+
+    test('a diagnostic route WITHOUT the trailing *: the key goes only to the exact path, and the %2F proof fails saying why', async () => {
+      const r = await provePub({ cfRoutes: [{ pattern: `${PUB}/api/readonly/front-door`, script: 'yc-front-door' }] });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: path %2F\.$/);
+      expect([...new Set(r.calls.filter((c) => c.key && new URL(c.url).host === PUB).map((c) => c.path))]).toEqual([FD.DIAG]);
+      expect(r.text).toMatch(/✗ path %2F: no route to the Worker covers \/api\/readonly\/front-door\?x=%2F — a route pattern is matched against the query string too: the diagnostic route must end in \*/);
+    });
+
+    // ── the one sender every keyed request passes through ──
+    describe('keyedSender: the one place a request is given the key', () => {
+      const sender = (pub) => {
+        const sent = [];
+        const ctx = { req: async (url, opts) => { sent.push({ url, opts }); return { status: 200, headers: {}, body: Buffer.alloc(0) }; } };
+        return { send: FD.keyedSender(ctx, KEY, pub), sent };
+      };
+      test.each([
+        ['/api/readonly/front-door'], ['/api/readonly/front-door?x=%2F'], ['/api/readonly/front-door?'], ['/api/readonly/front-door?a=1&a=2&b=%20x'],
+      ])('a public host: %s is sent, with the key', async (path) => {
+        for (const how of ['url', 'raw']) {
+          const { send, sent } = sender(true);
+          await (how === 'url' ? send(`https://${PUB}${path}`, { timeoutMs: 5 }) : send(`https://${PUB}`, { rawPath: path }));
+          expect(sent).toHaveLength(1);
+          expect(sent[0].opts.headers['x-readonly-api-key']).toBe(KEY);
+        }
+      });
+      test.each([
+        ['//api/readonly/front-door'], ['/api/readonly/front-door/'], ['/api/readonly/front-door/x'], ['/api/readonly/front-door/%2e%2e/front-door'],
+        ['/api/readonly/a/../front-door'], ['/api/readonly/%66ront-door'], ['/api/readonly/front-doorx'], ['/api/readonly/front-door%3Fx'],
+        ['/API/readonly/front-door'], ['/api/readonly/front-door;x'], ['/api/readonly/front-door\n/x'], ['/api/manage-config'], ['/'], ['/x?/api/readonly/front-door'], [''],
+      ])('a public host: %j is refused with a Stop and nothing is sent', async (path) => {
+        const { send, sent } = sender(true);
+        const err = await send(`https://${PUB}`, { rawPath: path }).catch((e) => e);
+        expect(err).toBeInstanceOf(L.Stop);
+        expect(err.message).toMatch(/^refused to send the session key to the path [\s\S]* of a public host/);
+        expect(err.message).not.toContain(KEY);
+        expect(sent).toEqual([]);
+      });
+      test('a public host: the URL\'s own path is judged when no rawPath is given; a rawPath wins over the URL', async () => {
+        let s = sender(true);
+        expect(await s.send(`https://${PUB}/api/manage-config`).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(await s.send(`https://${PUB}/api/readonly/front-door/x?y`).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(await s.send(`https://${PUB}/api/readonly/front-door`, { rawPath: '/other' }).catch((e) => e)).toBeInstanceOf(L.Stop);
+        expect(s.sent).toEqual([]);
+        s = sender(true);
+        await s.send(`https://${PUB}/other`, { rawPath: '/api/readonly/front-door?q' });
+        expect(s.sent).toHaveLength(1);
+      });
+      test('an app host: every path is sent with the key, and the caller\'s other headers are kept', async () => {
+        const { send, sent } = sender(false);
+        await send(`https://${HOST}`, { rawPath: '//api/readonly/front-door', headers: { 'content-type': 'x/y' } });
+        await send(`https://${HOST}/scripts.js`);
+        expect(sent.map((x) => x.opts.headers['x-readonly-api-key'])).toEqual([KEY, KEY]);
+        expect(sent[0].opts.headers['content-type']).toBe('x/y');
+        expect(sent[0].opts.rawPath).toBe('//api/readonly/front-door');
+      });
+      test('the stage has no other way to put the key on a request: the header is named once in the script, inside the sender', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+        const lib = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
+        // every mention, any case, any quotes, comments included — and each half alone, so a name put together from pieces shows
+        const lines = (text, re) => text.split('\n').filter((l) => re.test(l)).map((l) => l.trim());
+        expect(lines(lib, /readonly-api|api-key|x-readonly/i)).toEqual([]);
+        const hits = lines(src, /x-readonly-api-key/i);
+        expect(hits).toHaveLength(2);
+        expect(hits[0]).toBe("return ctx.req(url, { ...opts, headers: { 'x-readonly-api-key': key, ...(opts.headers || {}) } });");
+        expect(hits[1]).toBe("const APP_NO_KEY_ERROR = 'Readonly API key required (X-Readonly-Api-Key header)';");          // a message, never sent
+        for (const half of [/readonly-api/i, /api-key/i, /x-readonly/i]) expect(lines(src, half)).toEqual(hits);
+        // loosely (pieces a few characters apart): the same two and one comment naming the app's function
+        expect(lines(src, /readonly.{0,6}api.{0,6}key/i)).toEqual([hits[0], expect.stringMatching(/^\/\/ {3}\[src lib\/auth\.readonly\.js readonlyApiKeyAuth,/), hits[1]]);
+        expect((src.match(/x-readonly-api-key/gi) || [])).toHaveLength(2);
+        expect(src.split("'x-readonly-api-key'")).toHaveLength(2);
+        const fn = src.slice(src.indexOf('function keyedSender('), src.indexOf('async function diag('));
+        expect(fn).toContain("'x-readonly-api-key': key");
+        expect(src).toMatch(/const send = keyedSender\(ctx, key, pub\);/);
+      });
+    });
+
+    test('everything as the contract says → GO naming what is left by hand; only the routed paths were asked of the host', async () => {
+      const r = await provePub();
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the public host public.example.test. Next: Fred: open a booking link and a manage link on public.example.test by hand (runbook, "A brand\'s public host on someone else\'s site")');
+      expect(r.text).toMatch(/✓ the host is a public host/);
+      expect(r.text).not.toMatch(/the host is an app host|sign in at the host|runbook step 8/);
+      // through the host: the diagnostic path and /api/manage-config — and nothing else, since nothing else is routed
+      expect([...new Set(pathsAsked(r, PUB))].sort()).toEqual(['/api/manage-config', ...SENT].sort());
+      expect(pathsAsked(r, PUB).filter((p) => p === '/api/manage-config')).toHaveLength(2);
+      // no byte comparison with the direct path, no /p and no /scripts.js anywhere
+      expect([...new Set(pathsAsked(r, 'app.example.test'))].sort()).toEqual([...SENT].sort());
+      expect(r.calls.some((c) => c.path === '/p' || c.path === '/scripts.js')).toBe(false);
+      expect(r.text.match(/NOT tested on a public host: that a redirect passes unfollowed \(GET \/p\)/g)).toHaveLength(1);
+      expect(r.text.match(/NOT tested on a public host: \/scripts\.js/g)).toHaveLength(1);
+      expect(r.text).toMatch(/Only the paths the zone's routes name reach the app on public\.example\.test/);
+      expect(r.text).toMatch(/✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/);
+      expect(r.text).toMatch(/✓ \/api\/manage-config answered 200 both times/);
+      // the uploads and the client address are the app variant's proofs, unchanged
+      expect(r.w.seenBodies.filter((b) => b.through && b.type === FD.PROOF_TYPE).map((b) => [b.chunked, b.bytes])).toEqual([[false, UP], [true, UP]]);
+      expect(r.text).toMatch(/✓ IPv4: the client address through the Worker is this machine's public address, the same one the direct path reports/);
+      expect(r.text).toMatch(/\?x=%2F {2}→ {2}200 \/api\/readonly\/front-door\?x=%2F/);
+    });
+
+    test('the session key goes to the public host and the app, and /api/manage-config is asked WITHOUT it', async () => {
+      const r = await provePub();
+      expect([...new Set(r.calls.filter((c) => c.key).map((c) => new URL(c.url).host))].sort()).toEqual(['app.example.test', PUB].sort());
+      expect(r.calls.filter((c) => new URL(c.url).pathname === '/api/manage-config').every((c) => c.key === null)).toBe(true);
+      expect(r.text).not.toContain(KEY);
+    });
+
+    test.each([
+      ['the mode is off', { j: (j) => { j.mode = 'off'; } }, /^ mode\.$/],
+      ['the origin does not recognise the Worker', { j: (j) => { j.from_front_door = false; } }, /^ from_front_door\.$/],
+      ['the origin sees another host', { j: (j) => { j.host = 'svc.run.app'; } }, /^ host\.$/],
+      ['the origin calls the host an APP host', { kind: 'app' }, /^ host_kind\.$/],
+      ['the origin does not know the host', { kind: 'unknown' }, /^ host_kind\.$/],
+      ['the secret header reached the route', { j: (j) => { j.seen.secret_header_present = true; } }, /^ secret_header_present\.$/],
+      ['no cf-worker header', { j: (j) => { j.seen.cf_worker = null; } }, /^ cf_worker\.$/],
+      ['x-original-host is not the host', { j: (j) => { j.seen.x_original_host = HOST; } }, /^ x_original_host\.$/],
+      ['the origin received the visitor\'s Host', { j: (j) => { j.seen.host_header = PUB; } }, /^ host_header\.$/],
+      ['the client address is Cloudflare\'s', { j: (j) => { j.client_ip = CF_V4; j.seen.x_yc_client_ip = CF_V4; }, direct: (j) => { j.client_ip = CF_V4; } }, /^ client_ip IPv4\.$/],
+      ['the client address is not x-yc-client-ip', { j: (j) => { j.seen.x_yc_client_ip = '198.51.100.99'; } }, /^ client_ip IPv4\.$/],
+      ['the two paths report different addresses of one family', { direct: (j) => { j.client_ip = '198.51.100.200'; } }, /^ client_ip IPv4\.$/],
+      ['an upload arrives short', { truncate: true }, /^ upload with content-length, upload streamed \(chunked\)\.$/],
+      ['the body was buffered upstream', { note: 'buffered upstream' }, /^ upload with content-length, upload streamed \(chunked\)\.$/],
+      ['Cloudflare\'s cache answered /api/manage-config (HIT)', { cache: 'HIT' }, /^ cache\.$/],
+      ['Cloudflare\'s cache is in the path (MISS)', { cache: 'MISS' }, /^ cache\.$/],
+      ['only the SECOND answer came from the cache', { manageCache: [null, 'HIT'] }, /^ cache\.$/],
+      ['only the FIRST answer was cacheable', { manageCache: ['MISS', null] }, /^ cache\.$/],
+      ['/api/manage-config is not the app\'s answer (404 twice)', { manageStatus: [404, 404] }, /^ manage-config\.$/],
+      ['/api/manage-config fails the second time', { manageStatus: [200, 503] }, /^ manage-config\.$/],
+      ['/api/manage-config fails the first time', { manageStatus: [502, 200] }, /^ manage-config\.$/],
+    ])('NO-GO when %s, naming exactly that proof', async (_n, over, re) => {
+      const r = await provePub(over);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/proof\(s\) failed through public\.example\.test:/);
+      expect(r.verdicts[0].split('failed through public.example.test:')[1]).toMatch(re);
+    }, 30000);
+
+    test('a cache failure names the Cache Rule of the runbook section, not step 6', async () => {
+      const r = await provePub({ cache: 'HIT' });
+      expect(r.text).toMatch(/✗ cache: \/api\/manage-config twice: cf-cache-status HIT, HIT — Cloudflare's cache is in the path \(the Cache Rule for public\.example\.test: runbook, "A brand's public host/);
+      expect(r.text).not.toMatch(/runbook step 6/);
+    });
+
+    test.each([['BYPASS'], ['DYNAMIC']])('cf-cache-status %s on /api/manage-config passes', async (cache) => {
+      expectOneVerdict(await provePub({ cache }), true);
+    }, 30000);
+
+    test('the path %2F row is asserted on a public host too', async () => {
+      const r = await provePub({ j: (j) => { if (/x=%2F/.test(j.seen.path)) j.seen.path = '/api/readonly/front-door?x=/'; } });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through public\.example\.test: path %2F\.$/);
+    });
+
+    test.each([
+      [404, /answered 404 without the expected body — on a public host that is the brand's own site answering unless the route public\.example\.test\/api\/readonly\/front-door\* names the Worker/],
+      [200, /answered 200 without the expected body — on a public host that is the brand's own site/],
+      [522, /answered 522 without the expected body — on a public host/],
+      [503, /answered 503 \(the Worker is routed but lacks a secret\)/],
+      [401, /answered 401 \(YC_SESSION_KEY is not a live session key\)/],
+      [403, /answered 403 \(the session key in YC_SESSION_KEY lacks the sql\.ro scope/],
+    ])('past the gate, the diagnostic path answering %i WITH the key is a NO-GO that says why, and nothing else is asked', async (status, re) => {
+      const r = await provePub({ status });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(pathsAsked(r, PUB)).toEqual([FD.DIAG, FD.DIAG]);        // the keyless question, then the keyed one
+      expect(r.calls.filter((c) => new URL(c.url).host === PUB).map((c) => !!c.key)).toEqual([false, true]);
+    });
+
+    test('the ROW decides, not what the origin says: an APP row whose origin answers "public" fails host_kind and still gets the app proofs', async () => {
+      const r = await prove({ kind: 'public' });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through firm\.example-platform\.test: host_kind\.$/);
+      expect(r.text).toMatch(/GET \/p: 302/);
+      expect(r.text).toMatch(/\/scripts\.js twice/);
+      expect(r.text).not.toMatch(/NOT tested on a public host|is a PUBLIC host/);
+      expect(r.calls.some((c) => new URL(c.url).pathname === '/api/manage-config')).toBe(false);
+      expect(r.calls.some((c) => new URL(c.url).host === 'api.cloudflare.com')).toBe(false);        // the app variant asks Cloudflare nothing
+    });
+
+    test('the app\'s own host is never looked up and gets the app proofs, whatever rows exist', async () => {
+      const db = { appUrl: 'https://public.example.test', hosts: [{ hostname: PUB, role: 'public' }] };
+      const r = await prove({ host: PUB, db }, { YC_SESSION_KEY: KEY }, ['prove', '--host', PUB]);
+      expect(r.conn.calls.some((q) => /FROM hosts/.test(q))).toBe(false);
+      expect(r.text).toMatch(/✓ the host is an app host/);
+      expect(r.text).not.toMatch(/is a PUBLIC host/);
+    });
+
+    test('a public row that is OFF is not a host this database names: no request', async () => {
+      const db = { appUrl: APP, hosts: [{ hostname: PUB, role: 'public', status: 'off' }] };
+      const r = await provePub({ db });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/not an active row of the hosts table/);
+      expect(r.calls).toEqual([]);
+    });
+
+    test('a failure of this machine\'s network is named on a public host as on an app host', async () => {
+      const r = await provePub({ dnsDown: true });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/Every one was THIS MACHINE'S NETWORK failing/);
+    });
+  });
+
   describe('--direct: the socket measurement', () => {
     test('not loopback → GO, with the kind of socket and no address', async () => {
       const r = await prove({}, { YC_SESSION_KEY: KEY }, ['prove', '--direct']);
@@ -963,6 +1409,10 @@ describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
     ['firm.example.com/*', 'firm.example.com', true],
     ['firm.example.com', 'firm.example.com', true],
     ['firm.example.com/api/*', 'firm.example.com', true],
+    // a public host's path routes: each is a route of the host, whatever its path
+    ['brand-site.test/b/*', 'brand-site.test', true], ['brand-site.test/m*', 'brand-site.test', true],
+    ['brand-site.test/api/manage-config', 'brand-site.test', true], ['brand-site.test/api/readonly/front-door*', 'brand-site.test', true],
+    ['brand-site.test/b/*', 'www.brand-site.test', false], ['www.brand-site.test/b/*', 'brand-site.test', false],
     ['https://firm.example.com/*', 'firm.example.com', true],
     ['FIRM.Example.com/*', 'firm.example.com', true],
     ['*.example.com/*', 'firm.example.com', true],          // "matches www.example.com but not example.com"
@@ -986,6 +1436,83 @@ describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
     ['firm.example.com/*', false], ['firm.example.com/api/*', false], ['', false], [null, false],
   ])('our exact <host>/* is known to outrank %s: %s (only a wildcard hostname with the bare /* path)', (pattern, loses) => {
     expect(L.exactRouteOutranks(pattern)).toBe(loses);
+  });
+
+  // Cloudflare's rules, developers.cloudflare.com/workers/configuration/routing/routes/ (read 2026-12-09)
+  test.each([
+    // pattern, host, path + query as sent, covers
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/front-door', true],
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/front-door?x=%2F', true],       // "matches all suffixes of that path"
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/front-door/%2e%2e/front-door', true],
+    ['h.example.com/api/readonly/front-door', 'h.example.com', '/api/readonly/front-door', true],
+    ['h.example.com/api/readonly/front-door', 'h.example.com', '/api/readonly/front-door?x=1', false],          // "considers the entire request URL, including the query parameter string"
+    ['h.example.com/api/readonly/front-door', 'h.example.com', '/api/readonly/front-door/', false],
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '//api/readonly/front-door', false],            // literal: nothing is normalised here
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/a/../front-door', false],
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/%66ront-door', false],
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/sql', false],
+    ['h.example.com/api/readonly/front-door*', 'h.example.com', '/api/readonly/front-doo', false],
+    ['h.example.com/m', 'h.example.com', '/m', true], ['h.example.com/m', 'h.example.com', '/media', false], ['h.example.com/m', 'h.example.com', '/m/', false],
+    ['h.example.com/m/*', 'h.example.com', '/m/tok', true], ['h.example.com/m/*', 'h.example.com', '/m/', true], ['h.example.com/m/*', 'h.example.com', '/m', false], ['h.example.com/m/*', 'h.example.com', '/media', false],
+    ['h.example.com/m*', 'h.example.com', '/mediation', true],                                                  // why /m* is not used
+    ['h.example.com/Api/*', 'h.example.com', '/api/x', false],                                                  // "The path component of route patterns is case sensitive"
+    ['H.Example.com/api/*', 'h.example.com', '/api/x', true],
+    ['h.example.com', 'h.example.com', '/', true], ['h.example.com', 'h.example.com', '/x', false],            // "an implied path of /"
+    ['h.example.com/*', 'h.example.com', '/anything?at=all', true],
+    ['*.example.com/api/*', 'h.example.com', '/api/x', true], ['*.example.com/api/*', 'example.com', '/api/x', false], ['*example.com/*', 'example.com', '/x', true],
+    ['other.example.com/*', 'h.example.com', '/x', false], ['xh.example.com/api/*', 'h.example.com', '/api/x', false],
+    ['https://h.example.com/api/*', 'h.example.com', '/api/x', true], ['http://h.example.com/api/*', 'h.example.com', '/api/x', false],
+    ['h.example.com/api/*', 'h.example.com', 'api/x', false], ['h.example.com/api/*', 'h.example.com', '', false], ['h.example.com/api/*', 'h.example.com', null, false],
+    ['', 'h.example.com', '/', false], [null, 'h.example.com', '/', false], ['/api/*', 'h.example.com', '/api/x', false],
+  ])('route %s, request %s%s → covered: %s', (pattern, host, path, covers) => {
+    expect(L.routeCoversUrl(pattern, host, path)).toBe(covers);
+  });
+
+  // the OVER-matching judge of anybody else's route: every doubt is "it might"
+  test.each([
+    // every shape that must refuse
+    ['h.example.com/*', true], ['h.example.com/api/*', true], ['h.example.com/api/readonly/*', true], ['h.example.com/api/readonly/front-door*', true],
+    ['h.example.com/api/readonly/front-door', true], ['h.example.com/api/readonly/front-door/*', true], ['h.example.com/api/readonly/front-door?*', true],
+    ['h.example.com/api/readonly/front-door/x', true], ['h.example.com/api/readonly/front-doors', true],
+    ['h.example.com', true], ['h.example.com/', true], ['h.example.com/a*', true], ['h.example.com/api/readonly/front-doo', true], ['h.example.com/api/readonly/front-doo*', true],
+    ['http://h.example.com/api/*', true], ['https://h.example.com/api/*', true], ['HTTP://H.Example.com/API/*', true], ['ftp://h.example.com/*', true],
+    ['*h.example.com/*', true], ['*.example.com/*', true], ['*example.com/api/*', true], ['*/*', true], ['*', true], ['*.com/api/readonly/front-door/*', true],
+    ['h.example.com./*', true], ['h.example.com:443/*', true], ['h.example.com.:8443/api/*', true], ['*.example.com:443/*', true],
+    ['h.example.com/Api/Readonly/Front-Door/*', true],
+    ['', true], [null, true], [undefined, true], [7, true], ['   ', true],
+    // near misses that must NOT refuse
+    ['h.example.com/api/book/*', false], ['h.example.com/b/*', false], ['h.example.com/api/readonly/sql*', false], ['h.example.com/api/readonly/front-doox', false],
+    ['h.example.com/api/readonly/front-doo/*', false], ['h.example.com/m', false], ['h.example.com/api/manage-config', false], ['h.example.com/blog/*', false],
+    ['www.example.com/*', false], ['other.example.com/api/readonly/front-door*', false], ['xh.example.com/*', false], ['*.h.example.com/*', false],
+    ['*.other.com/*', false], ['example.com/*', false], ['h.example.com.evil.test/*', false], ['*x.example.com/*', false],
+  ])('routeMightTake: a foreign route %j for h.example.com/api/readonly/front-door → %s', (pattern, might) => {
+    expect(L.routeMightTake(pattern, 'h.example.com', '/api/readonly/front-door')).toBe(might);
+  });
+
+  test('routeMightTake: an unreadable host or path is a yes; a trailing dot on the asked host is dropped; it never under-matches what routeCoversUrl covers', () => {
+    expect(L.routeMightTake('h.example.com/b/*', '', '/api/readonly/front-door')).toBe(true);
+    expect(L.routeMightTake('h.example.com/b/*', 'h.example.com', null)).toBe(true);
+    expect(L.routeMightTake('h.example.com/api/readonly/front-door/*', 'h.example.com', '/API/Readonly/Front-Door')).toBe(true);
+    expect(L.routeMightTake('h.example.com/api/*', 'H.Example.com.', '/api/readonly/front-door')).toBe(true);
+    for (const p of ['h.example.com/*', 'h.example.com/api/readonly/front-door*', '*.example.com/api/*', 'https://h.example.com/api/readonly/front-door', '*example.com/*']) {
+      expect(L.routeCoversUrl(p, 'h.example.com', '/api/readonly/front-door')).toBe(true);
+      expect(L.routeMightTake(p, 'h.example.com', '/api/readonly/front-door')).toBe(true);
+    }
+  });
+
+  test('routeSplit keeps the path as written and gives a bare host the root; expectedPublicRoute and routePathsOverlap', () => {
+    expect(L.routeSplit('HTTPS://Firm.Example.com/Api/*')).toEqual({ scheme: 'https', host: 'firm.example.com', path: '/Api/*' });
+    expect(L.routeSplit('firm.example.com')).toEqual({ scheme: '', host: 'firm.example.com', path: '/' });
+    expect(L.routeSplit(undefined)).toEqual({ scheme: '', host: '', path: '' });
+    expect(L.routeSplit('/x')).toEqual({ scheme: '', host: '', path: '' });
+    expect(L.expectedPublicRoute('h.example.com/m/*', 'h.example.com')).toBe('/m/*');
+    expect(L.expectedPublicRoute('https://H.example.com/api/manage-config', 'h.example.com')).toBe('/api/manage-config');
+    for (const p of ['h.example.com/m*', 'h.example.com/M', 'h.example.com/*', 'h.example.com', 'x.example.com/m', '*.example.com/m', 'http://h.example.com/m', null]) expect(L.expectedPublicRoute(p, 'h.example.com')).toBe(null);
+    for (const [a, b, yes] of [['/m*', '/m', true], ['/m*', '/m/*', true], ['/*', '/api/manage-config', true], ['/api/*', '/api/book/*', true], ['/b/x/*', '/b/*', true], ['/m', '/m', true],
+      ['/blog/*', '/b/*', false], ['/m', '/m/*', false], ['/media', '/m', false], ['/', '/m', false], ['/api/x', '/api/manage-config', false]]) {
+      expect([a, b, L.routePathsOverlap(a, b)]).toEqual([a, b, yes]);
+      expect([b, a, L.routePathsOverlap(b, a)]).toEqual([b, a, yes]);
+    }
   });
 
   test('routeParts: host and path, lower-cased, the scheme dropped', () => {
@@ -1013,6 +1540,7 @@ describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe('check: what comes next', () => {
   const H = 'firm.example-platform.test';
+  const PUBROW = [{ hostname: H, role: 'public', status: 'active' }];
   const full = { accountProven: true, host: H, worker: { deployed: true }, secretSet: true, workerReady: true, mode: 'accept', hosts: [{ hostname: H, role: 'app', status: 'active' }], routed: true, log: { unread: null } };
 
   test.each([
@@ -1022,15 +1550,33 @@ describe('check: what comes next', () => {
     ['the mode is unread', { mode: null }, true, /mode could not be read.*Next: log gcloud in and run check again$/],
     ['mode off, the log read', { mode: 'off' }, true, /still runs mode off\. Next: Fred: runbook step 4 \(FRONT_DOOR_MODE=accept/],
     ['mode off, the log read and empty', { mode: 'off', log: { unread: null } }, true, /runbook step 4/],
-    ['no app host row', { hosts: [] }, true, /Next: node scripts\/frontDoor\.js host --apply --host firm\.example-platform\.test$/],
+    ['no hosts row: both forms of the host stage are named', { hosts: [] }, true, /^GO — mode accept; no hosts row for the host yet\. Next: node scripts\/frontDoor\.js host --apply --host firm\.example-platform\.test \(an app host under the platform domain\), or node scripts\/frontDoor\.js host --public --brand <id> --host firm\.example-platform\.test \(a brand's public host\)$/],
     ['the row is off', { hosts: [{ hostname: H, role: 'app', status: 'off' }] }, true, /host --apply --host/],
-    ['the row is public', { hosts: [{ hostname: H, role: 'public', status: 'active' }] }, true, /host --apply --host/],
+    ['the row is public and off', { hosts: [{ hostname: H, role: 'public', status: 'off' }] }, true, /no hosts row for the host yet\. Next: node scripts\/frontDoor\.js host --apply --host/],
+    ['a row of an unknown role', { hosts: [{ hostname: H, role: 'staff', status: 'active' }] }, true, /host --apply --host/],
+    ['a public row of another host', { hosts: [{ hostname: 'x' + H, role: 'public', status: 'active' }] }, true, /host --apply --host/],
+    ['a public row, every expected route names the Worker', { hosts: PUBROW, missing: [] }, true, /^GO — mode accept, firm\.example-platform\.test is a public host and all 8 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host firm\.example-platform\.test$/],
+    ['a public row, no expected route', { hosts: PUBROW, missing: [...L.PUBLIC_ROUTE_PATHS], routed: false }, true, /is a public host; none of its 8 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site" \(the Cache Rule, then the path routes\), then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
+    ['a public row, two expected routes missing', { hosts: PUBROW, missing: ['/m', '/api/readonly/front-door*'], routed: false }, true, /^GO — mode accept, firm\.example-platform\.test is a public host; 2 of its 8 expected routes do not exist: firm\.example-platform\.test\/m, firm\.example-platform\.test\/api\/readonly\/front-door\*\. Next: Fred: runbook, "A brand's public host on someone else's site", step \(c\) — add them, each to yc-front-door, then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
+    ['a public row whose routes were not read', { hosts: PUBROW, routed: undefined }, true, /is a public host; its routes were not read \(the ! line above\)\. Next: put that right, then node scripts\/frontDoor\.js check --host/],
+    ['a public row: "routed" alone never sends it to prove', { hosts: PUBROW, routed: true }, true, /its routes were not read/],
+    ['a public row with one route missing never goes to prove, whatever routed says', { hosts: PUBROW, missing: ['/m'], routed: true }, true, /1 of its 8 expected routes do not exist: firm\.example-platform\.test\/m\./],
     ['no route', { routed: false }, true, /runbook steps 6 and 7 \(the Cache Rule, then the route firm\.example-platform\.test\/\*\)/],
     ['everything', {}, true, /Next: node scripts\/frontDoor\.js prove --host firm\.example-platform\.test$/],
   ])('%s', (_n, over, ok, re) => {
     const r = FD.nextStep({ ...full, ...over });
     expect(r.ok).toBe(ok);
     expect(r.line).toMatch(re);
+  });
+
+  test('a public row never gets the app host\'s steps 6 and 7, nor an app row the public section', () => {
+    const pubRow = { hosts: PUBROW, missing: [] };
+    for (const missing of [[...L.PUBLIC_ROUTE_PATHS], ['/m'], undefined]) expect(FD.nextStep({ ...full, hosts: PUBROW, missing, routed: false }).line).not.toMatch(/steps 6 and 7|prove --host/);
+    expect(FD.nextStep({ ...full, routed: false }).line).not.toMatch(/public host/);
+    expect(FD.nextStep({ ...full }).line).toBe('GO — mode accept, firm.example-platform.test is routed to the Worker. Next: node scripts/frontDoor.js prove --host firm.example-platform.test');
+    // the rungs before the host row are the same for both kinds
+    expect(FD.nextStep({ ...full, ...pubRow, mode: 'off' }).line).toMatch(/runbook step 4/);
+    expect(FD.nextStep({ ...full, ...pubRow, secretSet: false }).line).toMatch(/secret --apply$/);
   });
 
   test.each([
@@ -1075,7 +1621,7 @@ describe('check: what comes next', () => {
   // ── the stage itself, every outside thing replaced ──────────────────────────
   const APP = 'https://app.example.test';
   const describeJson = (envList = []) => JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: envList }] } } } });
-  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() } } = {}) {
+  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() }, hostDiag = null } = {}) {
     const f = fakeRunner(baseRules([
       [/^git .* merge-base --is-ancestor e38b21e /, {}],
       [/ secret list --format json$/, { stdout: JSON.stringify(secrets.map((name) => ({ name, type: 'secret_text' }))) }],
@@ -1089,6 +1635,7 @@ describe('check: what comes next', () => {
       if (url === APP + '/api/version') return reply(200, { commit: 'c'.repeat(40) });
       if (url === APP + FD.DIAG) return reply(401, { error: 'no key' });
       if (url === `https://${H}/api/version`) return reply(200, { commit: 'c'.repeat(40) }, { 'cf-ray': 'x' });
+      if (hostDiag != null && url === `https://${H}${FD.DIAG}`) return reply(hostDiag, { error: 'x' }, { 'cf-ray': 'x' });
       if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/scripts\/yc-front-door\/subdomain$/.test(url)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
       if (/api\.cloudflare\.com\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(url)) return reply(200, { success: true, result: routes });
       if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/domains\?/.test(url)) return domainsReply || reply(200, { success: true, result: domains });
@@ -1212,6 +1759,175 @@ describe('check: what comes next', () => {
     const r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern: 'other.example-platform.test/*', script: 'another-worker' }, { pattern: '*.example-platform.test/*', script: 'yc-front-door' }] }));
     expectOneVerdict(r, true);
     expect(r.verdicts[0]).toMatch(/is routed to the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
+  });
+
+  // ── a brand's public host: path routes, each a route of its own ───────────────
+  describe('a public host and its path routes', () => {
+    const PATHS = L.PUBLIC_ROUTE_PATHS;
+    const ours = (paths = PATHS) => paths.map((p) => ({ pattern: H + p, script: 'yc-front-door' }));
+    const pubConn = { mode: 'accept', hosts: [{ hostname: H, role: 'public' }] };
+    const pubCheck = (o) => check(checkWorld({ conn: pubConn, hostDiag: 401, ...o }));
+    const lineOf = (r, re) => r.lines.find((l) => re.test(l));
+
+    test('the expected routes are the eight paths the app serves on a public host — /m and /m/*, never /m*', () => {
+      expect([...PATHS]).toEqual(['/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/api/readonly/front-door*']);
+      expect(Object.isFrozen(PATHS)).toBe(true);
+      // what routes/pageLanding.js serves for booking and manage is covered, and /media… of the brand's own site is not
+      const covered = (path) => PATHS.some((p) => L.routeCoversUrl(H + p, H, path));
+      for (const path of ['/b/slug', '/book/slug', '/b/slug?c=tok', '/api/book/slug/config', '/api/book/slug/slots?date=2026-12-09', '/api/book/slug', '/m', '/m/', '/m/tok', '/api/m/tok', '/api/m/tok/slots?date=x', '/api/m/tok/cancel', '/api/manage-config', FD.DIAG, FD.DIAG + '?x=%2F']) expect([path, covered(path)]).toEqual([path, true]);
+      for (const path of ['/', '/media', '/mediation/about', '/menu', '/b', '/book', '/api/readonly/sql', '/api/version', '/scripts.js', '/p', '/m?x=1', '/api/manage-config?x=1']) expect([path, covered(path)]).toEqual([path, false]);
+    });
+
+    test('all eight name our Worker: ✓, next is prove; the host is asked for the diagnostic path without a key, not /api/version', async () => {
+      const w = checkWorld({ conn: pubConn, routes: ours(), hostDiag: 401 });
+      const r = await check(w);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/is a public host and all 8 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
+      expect(lineOf(r, /expected routes of /)).toMatch(/^\s+✓ expected routes of firm\.example-platform\.test\s+all 8 name yc-front-door$/);
+      expect(r.text).not.toMatch(/✗ (route|Custom)/);
+      expect(w.requests.filter((q) => new URL(q.url).host === H).map((q) => new URL(q.url).pathname)).toEqual([FD.DIAG]);
+      expect(r.text).toMatch(/✓ https:\/\/firm\.example-platform\.test\/api\/readonly\/front-door\s+401 without a key, through Cloudflare — the app's key gate: this path reaches the app/);
+      expect(w.requests.filter((q) => new URL(q.url).host === H).every((q) => !q.headers.authorization && !q.headers['x-readonly-api-key'])).toBe(true);
+    });
+
+    test.each(PATHS.map((p) => [p]))('with %s missing the host is NOT routed: a ! row naming exactly that route, GO to the runbook step and never to prove', async (gone) => {
+      const r = await pubCheck({ routes: ours(PATHS.filter((p) => p !== gone)) });
+      expectOneVerdict(r, true);
+      expect(lineOf(r, /that do not exist/)).toMatch(new RegExp(`^\\s+! expected routes of \\S+ that do not exist\\s+${(H + gone).replace(/[.*+?/]/g, '\\$&')}$`));
+      expect(r.verdicts[0]).toContain(`1 of its 8 expected routes do not exist: ${H}${gone}.`);
+      expect(r.verdicts[0]).toMatch(/step \(c\) — add them/);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+      expect(r.text).not.toMatch(/all 8 name/);
+    });
+
+    test('a route of the hostname that only LOOKS like an expected one does not count: /m* for /m and /m/*, another case, http only, another host', async () => {
+      const r = await pubCheck({ routes: [...ours(PATHS.filter((p) => !['/m', '/m/*', '/b/*', '/book/*'].includes(p))), { pattern: `${H}/B/*`, script: 'older-worker' }, { pattern: `http://${H}/book/*`, script: 'older-worker' }, { pattern: `x${H}/m`, script: 'yc-front-door' }, { pattern: `${H}/m*`, script: 'older-worker' }] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toContain(`4 of its 8 expected routes do not exist: ${H}/b/*, ${H}/book/*, ${H}/m, ${H}/m/*.`);
+    });
+
+    test('no route of the host: none of the eight exists → the runbook section; the brand\'s own site answering the diagnostic path is a fact, not a ✗', async () => {
+      const r = await pubCheck({ routes: [{ pattern: `other.${H}/b/*`, script: 'yc-front-door' }], hostDiag: 404 });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/is a public host; none of its 8 expected routes exists\. Next: Fred: runbook, "A brand's public host/);
+      expect(r.text).toMatch(/ {3}https:\/\/\S+\/api\/readonly\/front-door\s+404 without a key, through Cloudflare — not the app's key gate \(401\)/);
+    });
+
+    test.each([[0], [1], [7]])('an older Worker still holds expected routes (%i already repointed): a ✗ naming exactly those and the repoint, never "<host>/*" as the cure; NO-GO', async (n) => {
+      const r = await pubCheck({ routes: PATHS.map((p, i) => ({ pattern: H + p, script: i < n ? 'yc-front-door' : 'older-worker' })), hostDiag: 404 });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/marked ✗/);
+      const line = lineOf(r, /✗ route covering/);
+      expect(line.match(/→ older-worker/g)).toHaveLength(PATHS.length - n);
+      expect(line).toMatch(/Repoint each one to yc-front-door in place \(runbook, "A brand's public host on someone else's site"\); do not add firm\.example-platform\.test\/\*/);
+      expect(line).not.toMatch(/to outrank it/);
+      expect(r.text).not.toMatch(/that do not exist/);       // held by another Worker is not "does not exist"
+    });
+
+    // ── item: the WHOLE hostname must never go to the Worker ──────────────────
+    test.each([
+      ['<host>/*', `${H}/*`],
+      ['the bare host (the root path)', H],
+      ['a wildcard hostname with /*', '*.example-platform.test/*'],
+      ['a wildcard over the zone', '*example-platform.test/*'],
+      ['the old /m*', `${H}/m*`],
+      ['a wider path', `${H}/api/*`],
+      ['a path nobody expects', `${H}/blog/*`],
+    ])('a route naming OUR Worker that is not an expected one (%s) is a ✗ — with all eight in place too: pages of the brand\'s own site would go to the app', async (_n, pattern) => {
+      for (const base of [[], ours()]) {
+        const r = await pubCheck({ routes: [...base, { pattern, script: 'yc-front-door' }] });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/marked ✗/);
+        const line = lineOf(r, /✗ route sending more of/);
+        expect(line).toContain(`${pattern} → yc-front-door — names yc-front-door and is not one of the expected path routes: it hands pages of the brand's own site to the app. Delete it`);
+        expect(r.text).not.toMatch(/Next: .*prove --host/);
+      }
+    });
+
+    test('a Custom Domain of the public host naming OUR Worker is a ✗ and never "routed" — with all eight routes and with none', async () => {
+      for (const routes of [[], ours()]) {
+        const r = await pubCheck({ routes, domains: [{ hostname: H, service: 'yc-front-door' }] });
+        expectOneVerdict(r, false);
+        expect(lineOf(r, /✗ Custom Domain/)).toMatch(/→ yc-front-door — the Worker is the origin of the WHOLE hostname: the brand's entire site goes to the app\. Remove the Custom Domain; a public host takes path routes only/);
+        expect(r.verdicts[0]).toMatch(/marked ✗/);
+      }
+    });
+
+    test('the brand\'s own business does not block: its site\'s Custom Domain, and its routes that touch no expected path, are facts', async () => {
+      const r = await pubCheck({ routes: [...ours(), { pattern: `${H}/blog/*`, script: 'brand-site' }, { pattern: `${H}/wp-admin/*`, script: '' }], domains: [{ hostname: H, service: 'brand-site' }] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/prove --host/);
+      expect(lineOf(r, /other routes of/)).toMatch(/^ {4}other routes of \S+\s+\S+\/blog\/\* → brand-site; \S+\/wp-admin\/\* → \(no Worker\) — the brand's own: not yc-front-door, not an expected path$/);
+      expect(r.text).not.toMatch(/✗ (route|Custom)|Repoint/);
+      expect(lineOf(r, /Custom Domains for/)).toMatch(/→ brand-site$/);
+    });
+
+    test.each([
+      ['an older /m*', `${H}/m*`], ['the brand site as <host>/*', `${H}/*`], ['a wider /api/*', `${H}/api/*`], ['a narrower /b/x/*', `${H}/b/x/*`], ['a wildcard hostname', '*.example-platform.test/*'],
+    ])('a foreign route that is not expected but OVERLAPS an expected path (%s): a ! to read, no repoint advice, and it does not block', async (_n, pattern) => {
+      const r = await pubCheck({ routes: [...ours(), { pattern, script: 'older-worker' }] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/prove --host/);
+      expect(lineOf(r, /! route overlapping an expected path/)).toContain(`${pattern} → older-worker — not yc-front-door and not an expected pattern, but it matches URLs an expected route matches`);
+      expect(r.text).not.toMatch(/Repoint|other routes of/);
+    });
+
+    test('publicRouteState sorts every covering route into exactly one group, and the routes of other hosts into none', () => {
+      const routes = [
+        { pattern: `${H}/b/*`, script: 'yc-front-door' }, { pattern: `https://${H.toUpperCase()}/m`, script: 'yc-front-door' }, { pattern: `${H}/m/*`, script: 'older' },
+        { pattern: `${H}/*`, script: 'yc-front-door' }, { pattern: `${H}/m*`, script: 'older' }, { pattern: `${H}/blog/*`, script: null }, { pattern: `sub.${H}/b/*`, script: 'yc-front-door' },
+      ];
+      const s = FD.publicRouteState(routes, H);
+      expect(s.ours.map((r) => r.path)).toEqual(['/b/*', '/m']);
+      expect(s.foreign.map((r) => r.path)).toEqual(['/m/*']);
+      expect(s.extraOurs.map((r) => r.pattern)).toEqual([`${H}/*`]);
+      expect(s.overlap.map((r) => r.pattern)).toEqual([`${H}/m*`]);
+      expect(s.other.map((r) => r.pattern)).toEqual([`${H}/blog/*`]);
+      expect(s.missing).toEqual(PATHS.filter((p) => !['/b/*', '/m'].includes(p)));
+      expect(FD.publicRouteState(null, H).missing).toEqual([...PATHS]);
+    });
+
+    test('the routes unread for a public host: a ✗ and NO-GO — nothing is shown about what goes to the Worker', async () => {
+      const w = checkWorld({ conn: pubConn, hostDiag: 401 });
+      const inner = w.request;
+      w.request = async (url, opts) => (/\/workers\/routes$/.test(url) ? { status: 403, headers: {}, body: Buffer.from('{"success":false}') } : inner(url, opts));
+      const r = await check(w);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/! Cloudflare \(read\)\s+routes of \S+ unread \(HTTP 403\)/);
+      expect(lineOf(r, /✗ Worker routes for/)).toMatch(/NOT READ/);
+      expect(r.text).not.toMatch(/✗ Custom Domains for/);
+      // an APP row with the same unread answer keeps its ! and no ✗
+      const a = checkWorld({ conn: { mode: 'accept' } });
+      const innerA = a.request;
+      a.request = async (url, opts) => (/\/workers\/routes$/.test(url) ? { status: 403, headers: {}, body: Buffer.from('{"success":false}') } : innerA(url, opts));
+      const ra = await check(a);
+      expectOneVerdict(ra, true);
+      expect(ra.text).toMatch(/! Cloudflare \(read\)\s+routes of \S+ unread/);
+      expect(ra.text).not.toMatch(/NOT READ/);
+    });
+
+    test('Custom Domains unread for a public host: a ✗ and NO-GO even with all eight routes in place — it could hide the whole hostname', async () => {
+      const bad = { status: 403, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000 }] })) };
+      const all = PATHS.map((p) => ({ pattern: H + p, script: 'yc-front-door' }));
+      let r = await check(checkWorld({ conn: pubConn, hostDiag: 401, routes: all, domainsReply: bad }));
+      expectOneVerdict(r, false);
+      expect(lineOf(r, /✗ Custom Domains for/)).toMatch(/NOT READ .* a Custom Domain would hand the whole hostname/);
+      expect(r.text).not.toMatch(/✗ Worker routes for/);
+      // the same world with the answer read is the GO it was
+      r = await check(checkWorld({ conn: pubConn, hostDiag: 401, routes: all }));
+      expectOneVerdict(r, true);
+      expect(r.text).not.toMatch(/NOT READ/);
+    });
+
+    test('the same routes for an APP row keep the app wording and the app rule: one route to our Worker is routed, a foreign path route is "not known to lose"', async () => {
+      let r = await check(checkWorld({ conn: { mode: 'accept' }, routes: PATHS.map((p, i) => ({ pattern: H + p, script: i < 7 ? 'yc-front-door' : 'older-worker' })) }));
+      expectOneVerdict(r, false);
+      expect(lineOf(r, /✗ route covering/)).toMatch(/and there is no firm\.example-platform\.test\/\* → yc-front-door route to outrank it; look at it in the dashboard$/);
+      r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern: `${H}/*`, script: 'yc-front-door' }], domains: [{ hostname: H, service: 'yc-front-door' }] }));
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — mode accept, firm.example-platform.test is routed to the Worker. Next: node scripts/frontDoor.js prove --host firm.example-platform.test');
+      expect(r.text).not.toMatch(/sending more of|expected routes/);
+    });
   });
 
   // ── Custom Domains: the other way a host reaches the Worker (the first real host, 2026-12-08) ──
@@ -1390,6 +2106,68 @@ describe('host --apply runs only from a clean checkout of a landed commit', () =
     const r = await runMain(['host', '--host', 'firm.example-platform.test', '--config', configFile()], { runChild: f.run, connect: async () => fakeConn() });
     expectOneVerdict(r, true);
     expect(f.calls).toHaveLength(0);
+  });
+
+  test.each([
+    ['uncommitted changes', { status: { stdout: ' M scripts/frontDoor.js\n' } }, /uncommitted changes/],
+    ['a commit that is not on origin/main', { anc: { code: 1 } }, /not on origin\/main/],
+  ])('host --public --apply is refused on %s before the brand or the host is read for the write: no INSERT, no transaction, no brands query', async (_n, over, re) => {
+    const conn = fakeConn();
+    const f = fakeRunner(git(over));
+    const r = await runMain(['host', '--public', '--brand', '3', '--apply', '--host', 'firm.example-platform.test', '--config', configFile()], { runChild: f.run, connect: async () => conn });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+    expect(conn.calls.some((q) => /INSERT|START TRANSACTION|FOR UPDATE|brands/.test(q))).toBe(false);
+  });
+
+  test('host --public: the platform-zone rule is the app variant\'s — a brand\'s own domain needs --allow-other-zone, and the database is not opened without it', async () => {
+    let opened = 0;
+    const r = await runMain(['host', '--public', '--brand', '3', '--host', 'brand-site.test', '--config', configFile()], { runChild: fakeRunner([]).run, connect: async () => { opened += 1; return fakeConn(); } });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(/brand-site\.test is not under the platform domain example-platform\.test — a firm's own domain takes --allow-other-zone; nothing was written/);
+    expect(opened).toBe(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What the engine does to the loser of two runs is not reproducible on demand
+// (the real-engine twin races them and accepts either ending): here the
+// engine's error is handed to ensurePublicHost at each statement that can get
+// one, through a connection that answers the statements before it.
+describe('ensurePublicHost: the engine ending this run for another one', () => {
+  function conn(failAt, code) {
+    const calls = [];
+    const query = async (sql) => {
+      calls.push(sql);
+      if (failAt.test(sql)) throw Object.assign(new Error(`engine says ${code}`), { code });
+      if (/information_schema\.COLUMNS .*'hosts'/.test(sql)) return [['id', 'hostname', 'role', 'is_primary', 'redirect_to_primary', 'brand_id', 'status'].map((c) => ({ c }))];
+      if (/information_schema\.STATISTICS/.test(sql)) return [[{ i: 'uq_hosts_hostname' }]];
+      if (/information_schema\.COLUMNS .*'brands'/.test(sql)) return [['id', 'name', 'active'].map((c) => ({ c }))];
+      if (/^(START TRANSACTION|ROLLBACK|COMMIT)$/.test(sql)) return [[]];
+      if (/FROM brands WHERE id = \? FOR UPDATE$/.test(sql)) return [[{ id: 7, name: 'Brand Seven', active: 1 }]];
+      if (/FROM hosts WHERE hostname = \? FOR UPDATE$/.test(sql)) return [[]];
+      if (/^SELECT COUNT\(\*\) AS n FROM hosts/.test(sql)) return [[{ n: 0 }]];
+      throw new Error('a statement this stand-in does not answer: ' + sql.slice(0, 60));
+    };
+    return { calls, query };
+  }
+  const AT = [['the brand\'s row', /FROM brands WHERE id/], ['the host\'s row', /FROM hosts WHERE hostname = \? FOR UPDATE/], ['the count', /^SELECT COUNT/], ['the insert', /^INSERT INTO hosts/]];
+
+  test.each(AT.flatMap(([n, re]) => ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT', 'ER_DUP_ENTRY'].map((code) => [code, n, re])))('%s at %s: a Stop that says run it again and that nothing was written; rolled back, never committed', async (code, _n, re) => {
+    const c = conn(re, code);
+    const err = await L.ensurePublicHost(c, 'brand-site.test', 7).then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(L.Stop);
+    expect(err.message).toBe('brand-site.test was being inserted by another run at the same moment — run the stage again; nothing was written');
+    expect(c.calls.filter((q) => q === 'ROLLBACK')).toHaveLength(1);
+    expect(c.calls).not.toContain('COMMIT');
+  });
+
+  test.each([['ER_NO_SUCH_TABLE'], ['ECONNRESET'], [undefined]])('any other error (%s) is not dressed up as that: it comes back as it was, after the rollback', async (code) => {
+    const c = conn(/^INSERT INTO hosts/, code);
+    const err = await L.ensurePublicHost(c, 'brand-site.test', 7).then(() => null, (e) => e);
+    expect(err).not.toBeInstanceOf(L.Stop);
+    expect(err.message).toBe(`engine says ${code}`);
+    expect(c.calls.filter((q) => q === 'ROLLBACK')).toHaveLength(1);
   });
 });
 

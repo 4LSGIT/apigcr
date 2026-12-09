@@ -4,7 +4,7 @@
  * The parts of scripts/frontDoor.js that are worth testing on their own
  * (hosts-routes S4b2): the output masker, the bounded child runner, the
  * config file, host-name and address judgement, and the database half of the
- * `secret` / `rotate` / `host` stages. No stage logic lives here and nothing
+ * `secret` / `rotate` / `host` stages (an app host, and a brand's public host). No stage logic lives here and nothing
  * here prints: scripts/frontDoor.js owns every line that reaches a terminal.
  *
  * Tests: tests/frontDoorScript.test.js (in memory) and
@@ -340,6 +340,105 @@ function routeParts(pattern) {
   const p = pattern.trim().toLowerCase().replace(/^https?:\/\//, '');
   const slash = p.indexOf('/');
   return slash >= 0 ? { host: p.slice(0, slash), path: p.slice(slash) } : { host: p, path: '' };
+}
+
+/**
+ * A route pattern as Cloudflare reads it: { scheme, host, path }. The host is
+ * lower-cased; the PATH IS KEPT AS WRITTEN — "The path component of route
+ * patterns is case sensitive" — and a pattern with no path has "an implied
+ * path of /" (the same page, read 2026-12-09), so a bare `example.com` is a
+ * route for the root only, not for the hostname.
+ */
+function routeSplit(pattern) {
+  if (typeof pattern !== 'string') return { scheme: '', host: '', path: '' };
+  const t = pattern.trim();
+  const m = /^(https?):\/\//i.exec(t);
+  const rest = m ? t.slice(m[0].length) : t;
+  const slash = rest.indexOf('/');
+  const host = (slash >= 0 ? rest.slice(0, slash) : rest).toLowerCase();
+  return { scheme: m ? m[1].toLowerCase() : '', host, path: host ? (slash >= 0 ? rest.slice(slash) : '/') : '' };
+}
+
+/**
+ * Does a route pattern cover an https request for `host` + `pathAndQuery`
+ * (the path as sent, with its query string when it has one)? The rules of
+ * developers.cloudflare.com/workers/configuration/routing/routes/, read
+ * 2026-12-09: "The only supported operator is the wildcard (*), which matches
+ * zero or more of any character"; "Route patterns may not contain infix
+ * wildcards or query parameters" — so a wildcard stands only at the START of
+ * the hostname and at the END of the path; "If a route pattern path ends with
+ * *, then it matches all suffixes of that path"; and "Route pattern matching
+ * considers the entire request URL, including the query parameter string" —
+ * a pattern with no trailing * does NOT cover the same path with a query
+ * string. "If you include http:// or https://, it will only match HTTP or
+ * HTTPS requests, respectively" (the same page, read 2026-12-09) — a pattern
+ * that names http:// covers no https request. This function UNDER-matches on
+ * purpose: it is asked only about routes that name our own Worker, where a
+ * route wrongly counted as covering would send a session key past the Worker.
+ * For anybody else's route ask routeMightTake.
+ * Literal only: whatever Cloudflare normalises in a URL before it matches a
+ * route is not modelled, so a path that is covered only after normalisation
+ * counts as not covered.
+ */
+function routeCoversUrl(pattern, host, pathAndQuery) {
+  if (typeof pathAndQuery !== 'string' || !pathAndQuery.startsWith('/')) return false;
+  const r = routeSplit(pattern);
+  if (r.scheme === 'http' || !routeCoversHost(pattern, host)) return false;
+  if (r.path.endsWith('*')) return pathAndQuery.startsWith(r.path.slice(0, -1));
+  return pathAndQuery === r.path;
+}
+
+/**
+ * MIGHT this route pattern take a request for `host` + `path`? The
+ * OVER-matching twin of routeCoversUrl, for routes that do NOT name our
+ * Worker: a yes here means "a request for that path may run somebody else's
+ * code or reach the site behind it", and the caller then sends no key. So
+ * every doubt is a yes: the scheme is ignored; a port and a trailing dot on
+ * the pattern's hostname are dropped; a hostname that begins with * matches
+ * when the host ends with the rest (`*` alone matches every host); the path,
+ * less one trailing *, takes it when it is a prefix of `path` OR begins with
+ * `path` (a more specific route: `<path>/*`, `<path>?*`), compared without
+ * regard to case. A pattern that cannot be read is a yes.
+ */
+function routeMightTake(pattern, host, path) {
+  if (typeof pattern !== 'string' || !pattern.trim()) return true;
+  if (typeof host !== 'string' || !host || typeof path !== 'string') return true;
+  const t = pattern.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+  const slash = t.indexOf('/');
+  const h = (slash >= 0 ? t.slice(0, slash) : t).replace(/:\d*$/, '').replace(/\.$/, '');
+  const want = host.toLowerCase().replace(/\.$/, '');
+  const hostHit = h.startsWith('*') ? want.endsWith(h.slice(1)) : h === want;
+  if (!hostHit) return false;
+  const raw = slash >= 0 ? t.slice(slash) : '/';
+  const p = raw.endsWith('*') ? raw.slice(0, -1) : raw;
+  const q = path.toLowerCase();
+  return q.startsWith(p) || p.startsWith(q);
+}
+
+/**
+ * The paths of a brand's public host that are routed to the Worker — every
+ * one the app serves there and no other (routes/pageLanding.js: the booking
+ * shell and its API, the manage shell and its API, the manage page's config,
+ * and the diagnostic route `prove` asks). `/m` and `/m/*`, never `/m*`: that
+ * one would take /media… and /mediation… of the brand's own site.
+ * `check` requires a route `<host><path>` naming the Worker for each.
+ */
+const PUBLIC_ROUTE_PATHS = Object.freeze(['/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/api/readonly/front-door*']);
+
+/** Is `pattern` exactly one of the expected routes of public host `host`? → its path, or null. */
+function expectedPublicRoute(pattern, host) {
+  const r = routeSplit(pattern);
+  return r.scheme !== 'http' && r.host === host && PUBLIC_ROUTE_PATHS.includes(r.path) ? r.path : null;
+}
+
+/** Can two route paths (each exact, or a prefix ending in *) match one URL? */
+function routePathsOverlap(a, b) {
+  const pa = a.endsWith('*') ? a.slice(0, -1) : null;
+  const pb = b.endsWith('*') ? b.slice(0, -1) : null;
+  if (pa != null && pb != null) return pa.startsWith(pb) || pb.startsWith(pa);
+  if (pa != null) return b.startsWith(pa);
+  if (pb != null) return a.startsWith(pb);
+  return a === b;
 }
 
 /**
@@ -683,6 +782,92 @@ async function ensureAppHost(conn, hostname) {
   }
 }
 
+/** The three columns of `brands` a brand's public host is judged by. Throws Stop. */
+async function assertBrandsShape(conn) {
+  const [cols] = await conn.query(
+    "SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'brands'");
+  if (!cols.length) throw new Stop('there is no brands table — a brand\'s public host needs the brand\'s row; nothing was written');
+  const have = new Set(cols.map((r) => r.c));
+  for (const c of ['id', 'name', 'active']) {
+    if (!have.has(c)) throw new Stop(`brands has no column \`${c}\` — this is not the table the script was written for; nothing was written`);
+  }
+}
+
+const brandLabel = (b) => `brand ${b.id} (${String(b.name).replace(/\s+/g, ' ').trim().slice(0, 80)})`;
+
+/**
+ * What making `hostname` an active public host of brand `brandId` would do,
+ * from the rows as they are — every refusal of ensurePublicHost is made here,
+ * so the read-only run of the stage refuses exactly what --apply does.
+ * `lock` (inside ensurePublicHost's transaction): the brand's row is read FOR
+ * UPDATE first, which puts two runs for one brand in a line — the second sees
+ * the first one's row when it decides is_primary.
+ * → { brand: { id, name }, row, isPrimary }   row = the host's row when it is
+ *   already what is asked for (then nothing is to be written), else null;
+ *   isPrimary = what a new row would carry: 1 when the brand has no other
+ *   ACTIVE public row (lib/publicHosts mints a brand's links on its primary).
+ * Throws Stop on anything it will not write over.
+ */
+async function planPublicHost(conn, hostname, brandId, { lock = false } = {}) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  if (!Number.isSafeInteger(brandId) || brandId < 1) throw new Stop('the brand is named by its id, a positive whole number');
+  const tail = lock ? ' FOR UPDATE' : '';
+  const [brands] = await conn.query('SELECT id, name, active FROM brands WHERE id = ?' + tail, [brandId]);
+  const brand = brands[0];
+  if (!brand) throw new Stop(`there is no brand ${brandId} in the brands table — nothing was written`);
+  if (Number(brand.active) !== 1) throw new Stop(`${brandLabel(brand)} is not active — a retired brand is given no new host; nothing was written`);
+  const [rows] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?' + tail, [hostname]);
+  const row = rows[0];
+  if (row) {
+    if (row.role !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host is public or app, never both; nothing was written`);
+    if (row.brand_id == null) throw new Stop(`${hostname} is a public row of the firm (id ${row.id}, no brand) — moving a host between the firm and a brand is not this stage; nothing was written`);
+    if (Number(row.brand_id) !== brandId) throw new Stop(`${hostname} is a public row of brand ${row.brand_id} (id ${row.id}), not of brand ${brandId} — nothing was written`);
+    if (row.status !== 'active') throw new Stop(`${hostname} is a public row of brand ${brandId} with status '${row.status}' (id ${row.id}) — set it active in the SU db console if that is meant; nothing was written`);
+    return { brand: { id: Number(brand.id), name: brand.name }, row, isPrimary: Number(row.is_primary) };
+  }
+  const [others] = await conn.query(
+    "SELECT COUNT(*) AS n FROM hosts WHERE role = 'public' AND status = 'active' AND brand_id = ? AND hostname <> ?" + tail, [brandId, hostname]);
+  return { brand: { id: Number(brand.id), name: brand.name }, row: null, isPrimary: Number(others[0].n) === 0 ? 1 : 0 };
+}
+
+/**
+ * Make `hostname` an active public host of brand `brandId`. One transaction,
+ * as ensureAppHost: the row is read back and judged before COMMIT.
+ * → { wrote: boolean, row, brand } ; throws Stop on anything it will not overwrite.
+ */
+async function ensurePublicHost(conn, hostname, brandId) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  await assertHostsShape(conn);
+  await assertBrandsShape(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const plan = await planPublicHost(conn, hostname, brandId, { lock: true });
+    if (plan.row) {
+      await conn.query('COMMIT');
+      return { wrote: false, row: plan.row, brand: plan.brand };
+    }
+    const [r] = await conn.query(
+      "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'public', ?, 0, ?, 'active')", [hostname, plan.isPrimary, brandId]);
+    if (r.affectedRows !== 1) throw new Stop(`the insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    const [[made]] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?', [hostname]);
+    if (!made || made.role !== 'public' || made.status !== 'active' || made.hostname !== hostname || Number(made.brand_id) !== brandId
+      || Number(made.is_primary) !== plan.isPrimary || Number(made.redirect_to_primary) !== 0) {
+      throw new Stop('the row read back is not the row that was inserted — nothing was committed');
+    }
+    await conn.query('COMMIT');
+    return { wrote: true, row: made, brand: plan.brand };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    // Two runs for one NAME under two brands each hold their own brand's row and
+    // the gap where the name goes: the engine ends one of them (a deadlock) or
+    // it waits out its lock; either way that run wrote nothing.
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
+      throw new Stop(`${hostname} was being inserted by another run at the same moment — run the stage again; nothing was written`);
+    }
+    throw err;
+  }
+}
+
 /** Refuses anything but a local scratch database named for this script. */
 const TEST_DB = 'yc_frontdoor_test';
 function assertTestUrl(raw) {
@@ -698,9 +883,10 @@ module.exports = {
   HIDDEN, makeMasker, stripAnsi, runChild, killActive,
   WRANGLER_ENV_PASS, wranglerEnv, assertWorkerDir,
   parseEnvFile, loadConfig, judgeConfig,
-  isHostname, isUnderZone, routeCoversHost, routeParts, exactRouteOutranks, inCidr, classifyIp, describeIp,
+  isHostname, isUnderZone, routeCoversHost, routeParts, exactRouteOutranks,
+  routeSplit, routeCoversUrl, routeMightTake, PUBLIC_ROUTE_PATHS, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
   go, noGo, Stop,
   KEY_CUR, KEY_PREV, LOCK_NAME, SETTINGS_WAIT_S, WORKER_SPREAD_WAIT_S, ROTATE_MIN_AGE_S, TEST_DB,
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
-  assertHostsShape, readHosts, ensureAppHost, assertTestUrl,
+  assertHostsShape, readHosts, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, assertTestUrl,
 };

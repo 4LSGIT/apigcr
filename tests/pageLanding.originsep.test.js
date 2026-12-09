@@ -121,9 +121,17 @@ for (const [slug, marker] of [
     hook_slug: null, thankyou_url: null, html: `<h1>${marker}</h1>` };
 }
 
+// brands rows the middleware may read (a branded host's dead ends); none by default
+const BRANDS = { rows: {}, fail: false };
+
 const db = {
   query: jest.fn(async (sql, params) => {
     if (/FROM host_routes WHERE active = 1/i.test(sql)) return [ROUTES.filter(r => r.active)];
+    if (/FROM brands WHERE id = \?/i.test(sql)) {
+      if (BRANDS.fail) throw new Error('brands unreadable');
+      const row = BRANDS.rows[Number(params[0])];
+      return [row ? [row] : []];
+    }
     if (/FROM pages WHERE slug = \?/i.test(sql)) {
       const row = PAGES[String(params[0])];
       return [row ? [row] : []];
@@ -1113,6 +1121,89 @@ describe('a brand\'s hosts are their own group', () => {
       const login = await go('/login');
       expect([login.status, login.headers.get('location')]).toEqual([302, FIRM]);
       expect(await login.text()).not.toContain('LOGIN');
+    });
+  });
+
+  // hosts-routes S4c1: where a branded host's dead ends go
+  describe('dead ends on a brand\'s host go to the brand\'s own site', () => {
+    const brandService = require('../services/brandService');
+    const BRAND_SITE = 'https://brand-site.example/home';
+    const withSite = async (row, fn) => {
+      BRANDS.rows = row ? { 7: { id: 7, name: 'B', active: 1, ...row } } : {};
+      brandService.invalidate();
+      try { await withBrand(fn); } finally { BRANDS.rows = {}; BRANDS.fail = false; brandService.invalidate(); }
+    };
+
+    test('GET and HEAD 302, POST 303, to the brand\'s site_url with no-store; the firm\'s host still goes to the firm\'s', async () => {
+      await withSite({ site_url: BRAND_SITE }, async () => {
+        for (const p of ['/login', '/b', '/b/', '/api/firm-data', '/api/readonly/sql', '/nope/deeper']) {
+          const res = await go(p);
+          expect([p, res.status, res.headers.get('location'), res.headers.get('cache-control')]).toEqual([p, 302, BRAND_SITE, 'no-store']);
+        }
+        const head = await go('/login', { method: 'HEAD' });
+        expect([head.status, head.headers.get('location')]).toEqual([302, BRAND_SITE]);
+        const post = await go('/login', { method: 'POST', body: 'a=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+        expect([post.status, post.headers.get('location')]).toEqual([303, BRAND_SITE]);
+        const firm = await landing('/login');
+        expect([firm.status, firm.headers.get('location')]).toEqual([302, FIRM]);
+      });
+    });
+
+    test('a RETIRED brand\'s host still goes to that brand\'s site', async () => {
+      await withSite({ site_url: BRAND_SITE, active: 0 }, async () => {
+        expect((await go('/login')).headers.get('location')).toBe(BRAND_SITE);
+      });
+    });
+
+    test.each([
+      ['no site_url', { site_url: null }],
+      ['an empty site_url', { site_url: '  ' }],
+      ['a site_url that is not http(s)', { site_url: 'javascript:alert(1)' }],
+      ['a scheme-relative site_url', { site_url: '//evil.example' }],
+      ['a site_url that does not parse', { site_url: 'https://' }],
+      ['no brands row at all', null],
+    ])('%s: the firm\'s site', async (_n, row) => {
+      await withSite(row, async () => {
+        const res = await go('/login');
+        expect([res.status, res.headers.get('location')]).toEqual([302, FIRM]);
+      });
+    });
+
+    test('a site on this very host (the brand\'s own site, only some paths routed here) is where dead ends go — except from that address itself, which would loop', async () => {
+      await withSite({ site_url: 'https://GO.4lsg.com/home/' }, async () => {
+        const res = await go('/login');
+        expect([res.status, res.headers.get('location')]).toEqual([302, 'https://GO.4lsg.com/home/']);
+        for (const p of ['/home', '/home/', '/home?x=1']) {            // already there, and dead here: the firm's site
+          const at = await go(p);
+          expect([p, at.status, at.headers.get('location')]).toEqual([p, 302, FIRM]);
+        }
+        expect((await go('/home/deeper')).headers.get('location')).toBe('https://GO.4lsg.com/home/');
+      });
+      await withSite({ site_url: 'https://brand-site.example/login' }, async () => {   // the same path on ANOTHER host is no loop
+        expect((await go('/login')).headers.get('location')).toBe('https://brand-site.example/login');
+      });
+      await withSite({ site_url: 'https://go.4lsg.com/' }, async () => {
+        expect((await go('/login')).headers.get('location')).toBe('https://go.4lsg.com/');
+        expect((await go('/x')).headers.get('location')).toBe('https://go.4lsg.com/');
+      });
+    });
+
+    test('the brands read failing: the firm\'s site, never an error or the app', async () => {
+      await withSite({ site_url: BRAND_SITE }, async () => {
+        BRANDS.fail = true;
+        const res = await go('/login');
+        expect([res.status, res.headers.get('location')]).toEqual([302, FIRM]);
+        expect(await res.text()).not.toContain('LOGIN');
+      });
+    });
+
+    test('another method on a dead path is still the 405, and reads no brand', async () => {
+      await withSite({ site_url: BRAND_SITE }, async () => {
+        db.query.mockClear();
+        const res = await go('/login', { method: 'DELETE' });
+        expect(res.status).toBe(405);
+        expect(db.query.mock.calls.some(([sql]) => /FROM brands/i.test(sql))).toBe(false);
+      });
     });
   });
 

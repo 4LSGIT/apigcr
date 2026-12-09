@@ -31,7 +31,11 @@
  *     differs" branch never runs;
  *   - the git tree check (--allow-unlanded) — tests/frontDoorScript.test.js;
  *   - the two waits at their real length (75 s after a new secret, 30 s
- *     before a rotation): FRONT_DOOR_STUB_WAIT_MS cuts both to 0.3 s.
+ *     before a rotation): FRONT_DOOR_STUB_WAIT_MS cuts both to 0.3 s;
+ *   - `prove` against a Worker: in step 10 the stand-in answers as the APP
+ *     would for a request the front door sent (the shape is the route's own,
+ *     routes/api.readonly.js). It shows which proofs the script asks of a
+ *     public host and what it concludes — not that a Worker forwards anything.
  */
 'use strict';
 
@@ -49,6 +53,9 @@ const ACCOUNT = 'a1'.repeat(16);
 const OTHER = 'b2'.repeat(16);
 const ZONE = 'example-platform.test';
 const HOST = 'firm.' + ZONE;
+// a brand's own domain, another zone of the account: only some of its paths are routed
+const PUB = 'brand-site.test';
+const SESSION_KEY = 'stub-session-key-' + 'K'.repeat(24);
 const DB_URL = process.env.FRONT_DOOR_TEST_DB_URL || 'mysql://root@127.0.0.1:3379/yc_frontdoor_test';
 
 let failed = 0;
@@ -100,10 +107,10 @@ function runStage(args, env) {
   const worker = () => stub.scripts.get('yc-front-door');
   const cfg = ['--config', cfgFile];
   const transcript = [];
-  const stage = async (title, args, expectOk, cfgArgs = cfg) => {
+  const stage = async (title, args, expectOk, cfgArgs = cfg, runEnv = env) => {
     const mark = stub.requests.length;
     say(`\n── ${title}\n   $ node scripts/frontDoor.js ${args.filter((a) => a !== cfgFile && a !== '--config').join(' ')}`);
-    const r = await runStage([...args, ...cfgArgs], env);
+    const r = await runStage([...args, ...cfgArgs], runEnv);
     say(r.out.trim().split('\n').map((l) => '   | ' + l).join('\n'));
     transcript.push(r.out);
     check('exactly one GO / NO-GO line, and it is the last', r.verdicts.length === 1 && r.last === r.verdicts[0], `${r.verdicts.length} verdict line(s)`);
@@ -277,6 +284,131 @@ function runStage(args, env) {
     r = await stage('check: everything in place', ['check', '--host', HOST], true);
     check('lists both secrets, workers.dev off, the route', /FRONT_DOOR_SECRET/.test(r.out) && /off \(and preview URLs off\)/.test(r.out) && r.out.includes(`${HOST}/* → yc-front-door`));
 
+    // ── 10. a brand's public host: the row, the path routes, the proofs ────────
+    await conn.query("INSERT INTO brands (id, slug, name, active) VALUES (7, 'seven', 'Brand Seven', 1), (8, 'eight', 'Brand Eight', 0)");
+    await conn.query("INSERT INTO app_settings (`key`, `value`, is_secret) VALUES ('front_door_mode', 'accept', 0)");
+    const pubRows = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?', [PUB]))[0];
+    const hostCount = async () => Number((await conn.query('SELECT COUNT(*) AS n FROM hosts'))[0][0].n);
+    const before = await hostCount();
+
+    r = await stage('host --public: a brand\'s own domain without --allow-other-zone', ['host', '--public', '--brand', '7', '--host', PUB], false);
+    check('refused: not under the platform domain; nothing written', /not under the platform domain/.test(r.last) && (await hostCount()) === before);
+    r = await stage('host --public without a brand', ['host', '--public', '--host', PUB, '--allow-other-zone'], false);
+    check('refused: a firm\'s public host belongs to the crossover; nothing written', /needs --brand/.test(r.last) && /crossover/.test(r.last) && (await hostCount()) === before);
+    r = await stage('host --public (read-only)', ['host', '--public', '--brand', '7', '--host', PUB, '--allow-other-zone'], true);
+    check('says what --apply would insert: public, the brand by name, primary; nothing written', /will insert brand-site\.test as role 'public', active, brand 7 \(Brand Seven\), primary /.test(r.last) && (await hostCount()) === before, r.last.slice(0, 200));
+    check('names the --apply command with the same arguments', r.last.endsWith(`Next: node scripts/frontDoor.js host --public --brand 7 --apply --host ${PUB} --allow-other-zone`));
+    for (const [title, brand, re] of [['a retired brand', '8', /brand 8 \(Brand Eight\) is not active/], ['a brand that does not exist', '99', /there is no brand 99/]]) {
+      for (const apply of [[], ['--apply', '--allow-unlanded']]) {
+        r = await stage(`host --public ${apply[0] || '(read-only)'} for ${title}`, ['host', '--public', '--brand', brand, ...apply, '--host', PUB, '--allow-other-zone'], false);
+        check('refused, nothing written', re.test(r.last) && (await hostCount()) === before, r.last.slice(0, 160));
+      }
+    }
+    r = await stage('host --public --apply', ['host', '--public', '--brand', '7', '--apply', '--allow-unlanded', '--host', PUB, '--allow-other-zone'], true);
+    let pr = await pubRows();
+    check('one row: public, active, brand 7, primary, no redirect', pr.length === 1 && pr[0].role === 'public' && pr[0].status === 'active' && Number(pr[0].brand_id) === 7 && Number(pr[0].is_primary) === 1 && Number(pr[0].redirect_to_primary) === 0 && (await hostCount()) === before + 1, JSON.stringify(pr));
+    check('GO points at the runbook section, not at the app host\'s steps 6 and 7', /A brand's public host on someone else's site/.test(r.last) && !/steps 6 and 7/.test(r.last));
+    r = await stage('host --public --apply again', ['host', '--public', '--brand', '7', '--apply', '--allow-unlanded', '--host', PUB, '--allow-other-zone'], true);
+    check('nothing was written; still one row', /nothing was written/.test(r.last) && (await hostCount()) === before + 1);
+    r = await stage('host --apply (the APP variant) for the same name', ['host', '--apply', '--allow-unlanded', '--host', PUB, '--allow-other-zone'], false);
+    pr = await pubRows();
+    check('refused: the name is a public row; the row is as it was', /role 'public'/.test(r.last) && pr.length === 1 && pr[0].role === 'public' && Number(pr[0].brand_id) === 7);
+    r = await stage('host --public for the app host\'s name', ['host', '--public', '--brand', '7', '--apply', '--allow-unlanded', '--host', HOST], false);
+    check('refused: the name is an app row; still the same rows', /role 'app'/.test(r.last) && (await hostCount()) === before + 1);
+
+    // the path routes, in the brand's own zone: first as an older Worker holds them — with its /m*, which the cutover deletes
+    const zone = stub.addZone(PUB);
+    let rid = 0;
+    const route = (path, script) => ({ id: (++rid).toString(16).padStart(32, '0'), pattern: PUB + path, script });
+    const OLD_PATHS = ['/b/*', '/book/*', '/api/book/*', '/m*', '/api/m/*', '/api/manage-config'];
+    OLD_PATHS.forEach((p) => zone.routes.push(route(p, 'older-worker')));
+    r = await stage('check --host <public host>: an older Worker still holds its routes', ['check', '--host', PUB], false);
+    check('the expected routes naming another Worker are a ✗ with the repoint; its /m* is a ! (not an expected pattern); NO-GO',
+      /✗ route covering brand-site\.test\s+.*→ older-worker.*Repoint each one to yc-front-door in place/.test(r.out) && (r.out.split('\n').find((l) => /✗ route covering/.test(l)).match(/→ older-worker/g) || []).length === 5
+      && /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/m\* → older-worker/.test(r.out) && /marked ✗/.test(r.last));
+    // the cutover: repoint five, delete /m*, add /m, /m/* and the diagnostic route
+    zone.routes.forEach((x) => { if (x.pattern !== `${PUB}/m*`) x.script = 'yc-front-door'; });
+    r = await stage('check --host <public host>: five repointed; /m, /m/* and the diagnostic route not there yet', ['check', '--host', PUB], true);
+    check('GO naming exactly the three missing routes, and step (c) — not prove', r.last.includes(`3 of its 8 expected routes do not exist: ${PUB}/m, ${PUB}/m/*, ${PUB}/api/readonly/front-door*.`) && /step \(c\)/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    zone.routes.splice(zone.routes.findIndex((x) => x.pattern === `${PUB}/m*`), 1);
+    ['/m', '/m/*', '/api/readonly/front-door*'].forEach((p) => zone.routes.push(route(p, 'yc-front-door')));
+    r = await stage('check --host <public host>: all eight expected routes name yc-front-door', ['check', '--host', PUB], true);
+    check('routed; next is prove', /brand-site\.test is a public host and all 8 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host brand-site\.test$/.test(r.last), r.last);
+    check('all eight routes are listed, and the ✓ row says so', L.PUBLIC_ROUTE_PATHS.every((p) => r.out.includes(`${PUB}${p} → yc-front-door`)) && /✓ expected routes of brand-site\.test\s+all 8 name yc-front-door/.test(r.out));
+    check('check sent no changing request, and asked for the routes of the brand\'s zone', mutating(r.reqs).length === 0 && r.reqs.some((q) => q.method === 'GET' && q.url.endsWith(`/zones/${zone.id}/workers/routes`)));
+
+    // the whole hostname must never go to the Worker
+    zone.routes.push(route('/*', 'yc-front-door'));
+    r = await stage('check --host <public host>: someone added <host>/* → yc-front-door', ['check', '--host', PUB], false);
+    check('a ✗: the brand\'s own site would go to the app; NO-GO', /✗ route sending more of brand-site\.test to the Worker\s+brand-site\.test\/\* → yc-front-door/.test(r.out) && /marked ✗/.test(r.last));
+    zone.routes.pop();
+    stub.domains.push({ id: 'e'.repeat(32), hostname: PUB, service: 'yc-front-door', zone_id: zone.id, zone_name: PUB });
+    r = await stage('check --host <public host>: someone made the host a Custom Domain of the Worker', ['check', '--host', PUB], false);
+    check('a ✗: the Worker would be the origin of the whole hostname; NO-GO', /✗ Custom Domain brand-site\.test\s+.*the WHOLE hostname/.test(r.out) && /marked ✗/.test(r.last));
+    stub.domains.pop();
+    zone.routes.push(route('/blog/*', 'brand-site'));
+    r = await stage('check --host <public host>: the brand\'s own route beside ours', ['check', '--host', PUB], true);
+    check('a fact, no ✗, still routed', /other routes of brand-site\.test\s+brand-site\.test\/blog\/\* → brand-site — the brand's own/.test(r.out) && /prove --host/.test(r.last));
+    zone.routes.pop();
+    const keep = zone.routes.splice(0);
+    r = await stage('check --host <public host>: no route at all', ['check', '--host', PUB], true);
+    check('next is the runbook section (the Cache Rule, then the path routes)', /is a public host; none of its 8 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site"/.test(r.last), r.last);
+    zone.routes.push(...keep);
+
+    // prove: the stand-in answers as the app does for a request the front door sent to a public host
+    const proveEnv = { ...env, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin };
+    const proveStage = (title, expectOk) => stage(title, ['prove', '--host', PUB], expectOk, cfg, proveEnv);
+    const keyed = (reqs) => reqs.filter((q) => JSON.stringify(q.headers).includes(SESSION_KEY) || q.url.includes(SESSION_KEY) || q.body.includes(SESSION_KEY));
+    stub.app.on = { key: SESSION_KEY, host: PUB, kind: 'public', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null };
+    // before the key goes anywhere: the diagnostic route must be there and name the Worker
+    const diagRoute = zone.routes.find((x) => x.pattern === `${PUB}/api/readonly/front-door*`);
+    zone.routes.splice(zone.routes.indexOf(diagRoute), 1);
+    r = await proveStage('prove --host <public host>: the diagnostic route was deleted', false);
+    check('refused: no route covers the path; NO request carried the session key', /no route naming yc-front-door covers brand-site\.test\/api\/readonly\/front-door/.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
+    diagRoute.script = 'older-worker';
+    zone.routes.push(diagRoute);
+    r = await proveStage('prove --host <public host>: the diagnostic route names another Worker', false);
+    check('refused; NO request carried the session key', /that does not name yc-front-door might take requests for/.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0);
+    diagRoute.script = 'yc-front-door';
+    // ours is in place, and a MORE SPECIFIC route that is not ours would take the forms beginning with the path
+    for (const [what, script] of [['no Worker', null], ['the older Worker', 'older-worker']]) {
+      zone.routes.push({ ...route('/api/readonly/front-door/*', script), script });
+      r = await stage(`check --host <public host>: a more specific route under the diagnostic path names ${what}`, ['check', '--host', PUB], true);
+      check('check reads it as an overlap (a !), all eight still ours', /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.out) && /all 8 of its expected routes name the Worker/.test(r.last), r.last);
+      r = await proveStage(`prove --host <public host>: a more specific route under the diagnostic path names ${what}`, false);
+      check('refused, naming the route; NO request carried the session key', /that does not name yc-front-door might take requests for brand-site\.test\/api\/readonly\/front-door: brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
+      check('and nothing at all was asked of the host', !r.reqs.some((q) => new URL(q.url, 'http://x').pathname.startsWith('/api/readonly/front-door')));
+      zone.routes.pop();
+    }
+    stub.app.on.keyless = 404;
+    r = await proveStage('prove --host <public host>: without a key the path does not answer the app\'s 401', false);
+    check('refused; NO request carried the session key', /answered 404 without a key, not the app's 401/.test(r.last) && keyed(r.reqs).length === 0);
+    // a 401 is not enough: a site behind a login answers 401 everywhere, and a DNS-only record makes every route inert
+    stub.app.on.keyless = 'bare401';
+    r = await proveStage('prove --host <public host>: the host answers a bare 401 (a site behind a login; the record is not proxied)', false);
+    check('refused: no cf-ray; NO request carried the session key', /answered 401 without a key but with no cf-ray header/.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
+    stub.app.on.keyless = 'nocf';
+    r = await proveStage('prove --host <public host>: the app\'s own answer, but not through Cloudflare', false);
+    check('refused: no cf-ray; NO request carried the session key', /with no cf-ray header — the answer did not come through Cloudflare/.test(r.last) && keyed(r.reqs).length === 0);
+    stub.app.on.keyless = null;
+    r = await proveStage('prove --host <public host>', true);
+    check('the keyless question was asked before the key went out, and per family', /without a key the path answers 401 \(the app's key gate, through Cloudflare\)/.test(r.out) && r.reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && q.url === '/api/readonly/front-door' && q.method === 'GET' && !q.headers['x-readonly-api-key']).length >= 2, r.last);
+    check('the key went only to the diagnostic path as written (with or without a query); the four other forms were not sent', keyed(r.reqs).length > 0 && keyed(r.reqs).every((q) => /^\/api\/readonly\/front-door(\?.*)?$/.test(q.url)) && (r.out.match(/→ {2}not sent: on a public host the session key goes only to \/api\/readonly\/front-door as written/g) || []).length === 4, [...new Set(keyed(r.reqs).map((q) => q.url))].join(' '));
+    const asked = (reqs, p) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && new URL(q.url, 'http://x').pathname === p);
+    check('GO for a public host, and what is left by hand: a booking link and a manage link', /every proof passed through the public host brand-site\.test\. Next: Fred: open a booking link and a manage link on brand-site\.test by hand/.test(r.last), r.last);
+    check('the public proofs passed: host_kind public, both uploads whole, /api/manage-config twice', /✓ the host is a public host/.test(r.out) && (r.out.match(/✓ upload /g) || []).length === 2 && /✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ \/api\/manage-config answered 200 both times/.test(r.out));
+    check('/api/manage-config was asked through the host exactly twice; /p and /scripts.js were asked of nobody', asked(r.reqs, '/api/manage-config').length === 2 && !r.reqs.some((q) => ['/p', '/scripts.js'].includes(new URL(q.url, 'http://x').pathname)));
+    check('one "NOT tested" line each for the redirect and /scripts.js', (r.out.match(/NOT tested on a public host: that a redirect passes unfollowed/g) || []).length === 1 && (r.out.match(/NOT tested on a public host: \/scripts\.js/g) || []).length === 1);
+    check('the session key was sent, and is nowhere in the output', r.reqs.some((q) => q.headers['x-readonly-api-key'] === SESSION_KEY) && !r.out.includes(SESSION_KEY));
+    stub.app.on.cache = 'HIT';
+    r = await proveStage('prove --host <public host>: Cloudflare\'s cache answers /api/manage-config', false);
+    check('NO-GO naming the cache proof and the Cache Rule', /1 proof\(s\) failed through brand-site\.test: cache\./.test(r.last) && /✗ cache: \/api\/manage-config twice: cf-cache-status HIT, HIT .*Cache Rule/.test(r.out), r.last);
+    stub.app.on.cache = null;
+    stub.app.on.kind = 'app';
+    r = await proveStage('prove --host <public host>: the app does not call the host public', false);
+    check('NO-GO naming host_kind', /failed through brand-site\.test: host_kind\./.test(r.last), r.last);
+    stub.app.on = null;
+
     // ── across the whole run ──────────────────────────────────────────────────
     say('\n── across the whole run');
     const all = stub.requests;
@@ -287,6 +419,7 @@ function runStage(args, env) {
     check('no secret ever appeared in a header', !all.some((q) => everSecret.some((s) => JSON.stringify(q.headers).includes(s))));
     check('a secret appeared in a request body only on PUT …/secrets', all.filter((q) => everSecret.some((s) => q.body.includes(s))).every((q) => q.method === 'PUT' && q.url.endsWith('/secrets')));
     check('the script printed no secret', !everSecret.some((s) => out.includes(s)));
+    check('the script printed no session key', !out.includes(SESSION_KEY));
     check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
     check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
     check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));

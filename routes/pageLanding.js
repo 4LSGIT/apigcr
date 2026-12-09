@@ -127,13 +127,46 @@ setInterval(() => {
  * does) would hand a public host's 302 / 404 for /scripts.js to the app
  * host asking for the same path. Every answer this file generates that
  * depends on the host says no-store (the redirects below, the 405s).
+ *
+ * `to`: where a host that carries a brand sends its dead ends — the brand's
+ * own site (brandDeadUrl), not the firm's. Unset, or not an http(s) URL: the
+ * firm's.
  */
-function deadPage(res, { post = false } = {}) {
+function deadPage(res, { post = false, to } = {}) {
   const { cfg } = require('../lib/firmConfig');
-  const url = (cfg('fe-firm_site_url') || '').trim();
+  const own = String(to || '').trim();
+  const url = /^https?:\/\//i.test(own) ? own : (cfg('fe-firm_site_url') || '').trim();
   res.set('Cache-Control', 'no-store');
   if (/^https?:\/\//i.test(url)) return res.redirect(post ? 303 : 302, url);
   return res.status(404).type('text').send('Not found');
+}
+
+/**
+ * The dead-end target of a public host that carries a brand (hosts.brand_id):
+ * the brand's site_url when it is an http(s) URL; else undefined, which is the
+ * firm's. A retired brand's host still goes to that brand's site — the host
+ * row, not the brand's switch, is what says whose host it is. The site may be
+ * on this very host (a brand's site hosted elsewhere, with only some paths
+ * routed here: its home page is not ours) — but a request that is ALREADY at
+ * the site_url's host and path is not sent there again: that address is dead
+ * here, and the redirect would loop (a brand's host handed whole to the app).
+ * The firm's site then. Never throws: a
+ * failed read is the firm's dead end, not an error on a public host.
+ */
+async function brandDeadUrl(db, host, reqPath) {
+  try {
+    const brandId = publicHosts.brandOf(host);
+    if (brandId == null) return undefined;
+    const brand = await require('../services/brandService').getCached(db, brandId);   // lazy require (convention)
+    const url = String((brand && brand.site_url) || '').trim();
+    if (!/^https?:\/\//i.test(url)) return undefined;
+    const u = new URL(url);
+    const bare = (p) => pageService.trimSlashes(String(p || ''));   // linear, never a regex over a slash run
+    if (publicHosts.normalize(u.hostname) === publicHosts.normalize(host) && bare(u.pathname) === bare(reqPath)) return undefined;
+    return url;
+  } catch (_) {
+    return undefined;
+  }
 }
 
 function servePage(res, page) {
@@ -491,6 +524,7 @@ const F_ROUTE_RE   = /^\/f\/[^/]+$/;
 const BOOK_ROUTE_RE     = /^\/(?:book|b)\/[^/]+$/;                     // shell (+ /b alias)
 const API_BOOK_GET_RE   = /^\/api\/book\/[^/]+\/(?:config|contact|slots)$/;
 const API_BOOK_POST_RE  = /^\/api\/book\/[^/]+$/;                     // the booking pipeline
+const FRONT_DOOR_DIAG   = '/api/readonly/front-door';
 const M_ROUTE_RE        = /^\/m(?:\/[^/]*)?$/;                        // /m, /m/, /m/:token
 const API_M_GET_RE      = /^\/api\/m\/[^/]+(?:\/slots)?$/;
 const API_M_POST_RE     = /^\/api\/m\/[^/]+\/(?:cancel|reschedule)$/;
@@ -646,6 +680,13 @@ function landingAllowed(req) {
   if (p === '/api/manage-config')      return isRead;
   if (API_M_POST_RE.test(p))           return m === 'POST';
   if (API_M_GET_RE.test(p))            return isRead;
+  // The front door's diagnostic route (routes/api.readonly.js, a session key
+  // holding sql.ro): `scripts/frontDoor.js prove` asks it THROUGH the host it
+  // proves, and a brand's host on someone else's site is a public host. Only
+  // for a request the front door sent — a public host reached any other way
+  // has nothing to prove and keeps the dead end. Exact path: the route's
+  // siblings (/api/readonly/sql …) stay off every public host.
+  if (p === FRONT_DOOR_DIAG)           return (isRead || m === 'POST') && frontDoor.isFromFrontDoor(req);
   // Video landing (2026-08-17). GET renders the page; the two beacon POSTs
   // are the page's own tracking calls (built relative in views/v.html, so
   // they land on whichever host served the page).
@@ -974,8 +1015,9 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       // 4. Dead end — including '/', which replicates the registrar-level
       //    firm-site redirect this domain carried before the mapping. Never
       //    next(): nothing below this middleware may answer on this host.
-      if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res);
-      if (req.method === 'POST') return deadPage(res, { post: true });
+      const to = req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST' ? await brandDeadUrl(req.db || db, host, req.path) : undefined;
+      if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res, { to });
+      if (req.method === 'POST') return deadPage(res, { post: true, to });
       return res.status(405).set('Allow', 'GET, HEAD, POST').set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');
     } catch (err) {
       console.error('[pages] host middleware error:', err);

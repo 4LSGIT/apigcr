@@ -761,6 +761,8 @@ describe('through the middleware chain (server.js order)', () => {
     app.get('/login', probe('LOGIN'));
     app.get('/', probe('SHELL'));
     app.get('/api/firm-data', probe('FIRMDATA'));
+    app.all('/api/readonly/front-door', probe('DIAG'));
+    app.all('/api/readonly/sql', probe('SQL'));
     app.all('/process-jobs', probe('JOBS'));
     app.all('/mailbox-ingest', probe('MAILBOX'));
     app.post('/process-job/:id', probe('JOB'));
@@ -962,6 +964,38 @@ describe('through the middleware chain (server.js order)', () => {
       expect(logSpy.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('[frontDoor]'))).toEqual([]);
     });
 
+  });
+
+  // hosts-routes S4c1: prove asks the diagnostic route THROUGH a public host
+  describe('the diagnostic route on a public host: only for the front door', () => {
+    const viaDoor = (p, opts = {}) => call('svc-1.run.app', p, { ...opts, headers: { ...door, 'x-original-host': '4lsg.com', ...(opts.headers || {}) } });
+
+    test.each(['accept', 'enforce'])('mode %s: the front door reaches it on a public host, GET and POST; its siblings and sub-paths stay dead ends', async (mode) => {
+      await settings({ front_door_mode: mode, ...both });
+      const get = await viaDoor('/api/readonly/front-door?x=1');
+      serves(get, 'DIAG');
+      expect(get.json).toMatchObject({ host: '4lsg.com', fromDoor: true });
+      serves(await viaDoor('/api/readonly/front-door', { method: 'POST', body: 'x', headers: { 'content-type': 'application/vnd.yisracase.proof' } }), 'DIAG');
+      gated(await viaDoor('/api/readonly/sql'));
+      gated(await viaDoor('/api/readonly/front-door/x'));
+      gated(await viaDoor('/api/readonly/front-door/'));
+      expect((await viaDoor('/api/readonly/front-door', { method: 'DELETE' })).status).toBe(405);
+    });
+
+    test('a public host reached WITHOUT the front door keeps the dead end, in every mode that lets the request in', async () => {
+      for (const mode of ['off', 'accept']) {
+        await settings({ front_door_mode: mode, ...both });
+        gated(await call('4lsg.com', '/api/readonly/front-door'));
+        gated(await call('4lsg.com', '/api/readonly/front-door', { headers: { [H]: WRONG_SAME_LENGTH } }));
+      }
+      await settings({ front_door_mode: 'off', ...both });           // off believes no secret: still the dead end
+      gated(await call('4lsg.com', '/api/readonly/front-door', { headers: door }));
+    });
+
+    test('the app host is untouched: the route answers there with or without the door', async () => {
+      await settings({ front_door_mode: 'accept', ...both });
+      serves(await call('app.4lsg.com', '/api/readonly/front-door'), 'DIAG');
+    });
   });
 
   describe('mode enforce', () => {
