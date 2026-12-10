@@ -1281,7 +1281,34 @@
        `comms:case:<id>`). Fails closed: an answer for another message, no
        case, nothing landed and nothing linked. */
     [/^\/api\/mail\/messages\/(\d+)\/attachments\/file$/, 'mail', mailFileGetter, ['POST']],
+    /* Follow-ups (F4, routes/api.followups.js) — the six actions on one item.
+       `changes` is the item's own scalar diff (state, snooze_until,
+       owner_user_id, closed_*), announced on `followup:<id>`. A restore that
+       finds the person already has an open item writes only an event on the
+       dropped one and answers `merged_into`: that open item is announced with
+       `yc_refetch` (its list row's facts are the server's to recompute). A
+       second click answers changed:false with an empty diff: silent. */
+    [/^\/api\/followups\/(\d+)\/(?:done|snooze|not-needed|reassign|task|restore)$/, 'followup', followupGetter, ['POST']],
   ];
+
+  /**
+   * Follow-ups action writes. `{changed, item, changes, merged_into?}`
+   * (routes/api.followups.js). Fails closed on anything but a non-empty
+   * object diff; `merged_into` must be a positive integer id other than
+   * the item's own.
+   */
+  function followupGetter(r, id) {
+    var out = [];
+    var c = r && r.changes;
+    if (c && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length) {
+      out.push({ addr: 'followup:' + id, fields: c });
+    }
+    var into = r && r.merged_into;
+    if (into > 0 && Math.floor(into) === into && String(into) !== String(id)) {   // a number: Math.floor('77') !== '77'
+      out.push({ addr: 'followup:' + into, fields: { yc_refetch: 1 } });
+    }
+    return out;
+  }
 
   /**
    * Contact relation writes — both ends' relation sets.

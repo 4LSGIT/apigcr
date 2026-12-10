@@ -171,6 +171,14 @@ window.FEATURE_REGISTRY = {
     label: 'Leads', icon: 'user-clock',
     onclick: "openMainTab('tabLeads')", tab: 'tabLeads',
   },
+  // Follow-ups F4 (ref/FOLLOWUPS_DESIGN.md §6): everyone who contacted the
+  // firm and is still waiting on an answer — public/followups.html, lazy
+  // iframe. Gated like its routes (routes/api.followups.js): a role without
+  // followups.view never sees a tile that would answer 403.
+  followups: {
+    label: 'Follow-ups', icon: 'reply-all',
+    onclick: "openMainTab('tabFollowups')", tab: 'tabFollowups', gate: 'followups.view',
+  },
   // A dialog, not a tab: no data-tab.
   newClient: {
     label: 'New Client', icon: 'user-plus',
@@ -460,7 +468,7 @@ window.DEFAULT_LAYOUTS = {
     // tab's slot (ui-custom S5e, 2026-10-16).
     // More Features' slot is the firm page firm:more's since launcher-nits C4
     // (the firm's own layout places it).
-    { item: 'calendar' }, { item: 'comms' },
+    { item: 'calendar' }, { item: 'comms' }, { item: 'followups' },
   ],
 
   sidebar: [
@@ -469,7 +477,7 @@ window.DEFAULT_LAYOUTS = {
     { item: 'calendar' }, { item: 'tasks' },
     { item: 'comms' }, { item: 'log' }, { item: 'bills' },
     { label: 'Actions' },
-    { item: 'pipeline' }, { item: 'leads' }, { item: 'newClient' },
+    { item: 'pipeline' }, { item: 'leads' }, { item: 'followups' }, { item: 'newClient' },
     { label: 'Settings' },
     // Admin and More Features: the firm pages firm:admin / firm:more since
     // launcher-nits C4, placed here by the firm's own layout.

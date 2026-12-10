@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Follow-ups</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <!-- Diagnostics ring buffer. Loaded BEFORE scripts.js so it also catches
+       errors thrown by scripts.js itself. See public/js/diag.js. -->
+  <script src="/js/diag.js"></script>
+  <script src="/js/yc-sync.js"></script>
+  <script src="/js/ycSubTab.js"></script>
+  <script src="/scripts.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/themeSync.js"></script>
+  <link rel="stylesheet" type="text/css" href="/style.css">
+  <style>
+    /* fu- = follow-ups. Scoped page styles on top of style.css; tokens from
+       /theme.css, /themeSync.js follows the shell. */
+    html, body { height: 100%; }
+    body { margin: 0; padding: 12px; background: var(--page-bg); color: var(--text); display: flex; flex-direction: column; box-sizing: border-box; }
+    .fu-title { margin: 0 0 8px; text-align: center; flex: 0 0 auto; }
+    .fu-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; flex: 0 0 auto; }
+    .fu-top label { font-size: 13px; white-space: nowrap; }
+    .fu-top select {
+      padding: 6px 8px; font-size: 13px; max-width: 100%; box-sizing: border-box;
+      background: var(--surface); color: var(--text);
+      border: 1px solid var(--border-strong); border-radius: 4px;
+    }
+    .fu-spacer { flex: 1; }
+    .fu-refreshed { font-size: 11px; color: var(--text-muted); }
+
+    /* The view filter: radios, not buttons — style.css's dark-mode global
+       `button` rule out-ranks a class selected state (CLAUDE.md), and a radio
+       group is what this is. Visually hidden input, keyboard-reachable. */
+    .fu-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; flex: 0 0 auto; }
+    .fu-chip { cursor: pointer; }
+    .fu-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+    .fu-chip span {
+      display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: 12px;
+      border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2);
+    }
+    .fu-chip input:checked + span { background: var(--neutral-fill); color: var(--fill-text); border-color: var(--neutral-fill); }
+    .fu-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .fu-chip b { font-weight: 600; margin-left: 4px; }
+
+    #fu-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+    #fu-load { text-align: center; padding: 30px; }
+    #fu-msg { color: var(--text-muted); padding: 20px; text-align: center; }
+    .fu-group { margin: 6px 0 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+    .fu-group a { color: inherit; text-decoration: none; }
+    .fu-group .fu-count { font-weight: normal; color: var(--text-muted); margin-left: 4px; }
+
+    /* One row per item. Five tracks on a wide pane; two below 900px; one
+       below 560px. min-width:0 on every cell so a long address or an unbroken
+       want wraps instead of widening the row. */
+    .fu-row {
+      display: grid; gap: 4px 14px; align-items: start;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 0.9fr) auto;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 9px 12px; margin-bottom: 7px; font-size: 13px;
+    }
+    .fu-row > div { min-width: 0; overflow-wrap: anywhere; }
+    .fu-row.fu-p-high { border-left: 4px solid var(--danger); }
+    .fu-row.fu-p-normal { border-left: 4px solid var(--accent); }
+    .fu-name { font-weight: bold; }
+    .fu-sub { font-size: 12px; color: var(--text-2); }
+    .fu-muted { color: var(--text-muted); font-size: 12px; }
+    .fu-want { margin-top: 3px; white-space: pre-wrap; }
+    .fu-action { margin-top: 3px; font-size: 12px; color: var(--text-2); font-style: italic; }
+    .fu-badge { display: inline-block; font-size: 11px; border-radius: 3px; padding: 1px 7px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; margin: 0 3px 2px 0; }
+    .fu-b-high { background: var(--danger-soft); color: var(--danger-on-soft); }
+    .fu-b-snoozed { background: var(--warn-soft); color: var(--warn-on-soft); }
+    .fu-b-open { background: var(--accent-soft); color: var(--accent-on-soft); }
+    .fu-b-done, .fu-b-dismissed { background: var(--ok-soft); color: var(--ok-on-soft); }
+    /* Links, not <button>s, for the detail and group toggles: style.css's
+       dark-mode global `button` rule would box them. */
+    .fu-link { font-size: 12px; color: var(--accent); cursor: pointer; text-decoration: none; }
+    /* Desktop: Done and Snooze… on one line, the other three behind More (a
+       button with aria-expanded; the row's .fu-more-open shows them), then
+       Details. Below 900px both groups dissolve (display: contents) into the
+       one wrapping row of every button the phone layout has always had, and
+       More is not shown. */
+    .fu-acts { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
+    .fu-acts-main, .fu-acts-more { display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; }
+    .fu-row:not(.fu-more-open) .fu-acts-more { display: none; }
+    .fu-acts button { font-size: 12px; padding: 4px 9px; white-space: nowrap; }
+    @media (max-width: 900px) {
+      .fu-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .fu-row > .fu-what { grid-column: 1 / -1; }
+      .fu-acts { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+      .fu-acts .fu-acts-main, .fu-row .fu-acts .fu-acts-more { display: contents; }
+      .fu-acts .fu-more-btn { display: none; }
+    }
+    @media (max-width: 560px) {
+      .fu-row { grid-template-columns: minmax(0, 1fr); }
+    }
+    /* Inside the Swal html container; scoped through it so style.css's global
+       input rule (0,2,1) cannot out-rank these (CLAUDE.md dialog-CSS note). */
+    .swal2-html-container .fu-dlg-row { margin: 8px 0; text-align: left; }
+    .swal2-html-container .fu-dlg-row label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
+    .swal2-html-container .fu-dlg-row select,
+    .swal2-html-container .fu-dlg-row input { width: 100%; box-sizing: border-box; }
+    .swal2-html-container .fu-detail { text-align: left; font-size: 13px; }
+    .swal2-html-container .fu-detail h4 { margin: 12px 0 4px; font-size: 13px; }
+    .swal2-html-container .fu-snip { border-top: 1px solid var(--border); padding: 6px 0; overflow-wrap: anywhere; }
+    .swal2-html-container .fu-snip-text { white-space: pre-wrap; margin-top: 2px; }
+    .swal2-html-container .fu-ev { font-size: 12px; padding: 2px 0; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<!-- ═══════════════════════════════════════════════════════════
+  FOLLOW-UPS (F4, 2026-12-10) — the people waiting on the firm, one row per
+  open follow-up item (ref/FOLLOWUPS_DESIGN.md §6, §13 "As built — F4").
+  Iframed by index.html as #tabFollowups (lazy data-src); a direct child of
+  the shell, so window.top is index.html: apiSend for auth, the
+  yc-file-link listener in scripts.js for opening files.
+
+  Data: GET /api/followups (services/followupListService.js — the read model
+  the F3 digest shares, so the two cannot disagree). The owner, category,
+  view and window filters are the server's; groups come from the server too
+  (unknown callers with no message sit in their own collapsed group).
+
+  Actions (POST /api/followups/:id/<action>, routes/api.followups.js):
+    Done, Snooze…, Not needed, Make task…   an open or snoozed item; each
+        sends expect_last_inbound_at, and a 409 (someone wrote in since this
+        list loaded) reloads the list and says so
+    Reassign…                               an open or snoozed item
+    Restore                                 a dropped item
+    Details                                 GET /api/followups/:id — the
+        item's sources (clipped text) and its history
+  A second click answers 200 changed:false with a message: shown, then reload.
+
+  Deep link: the shell's ?open=tabFollowups~item-<id> opens that item's
+  details at boot (ycSubTab.leaf.take; ids only — public/js/ycSubTab.js).
+
+  A QUERY VIEW: a followup:* bus message means "refetch", only while somebody
+  is looking (visibility fence). The sweep's own writes are server-side and
+  not on the bus: a list older than STALE_MS reloads when it comes back.
+═══════════════════════════════════════════════════════════════ -->
+
+<h1 class="fu-title"><i class="fa-solid fa-reply-all"></i> Follow-ups <i class="fa-solid fa-reply-all"></i></h1>
+
+<div class="fu-top">
+  <label>Owner:
+    <select id="fu-owner">
+      <option value="mine+" selected>mine and unowned</option>
+      <option value="mine">mine</option>
+      <option value="unowned">unowned</option>
+      <option value="all">everyone</option>
+    </select>
+  </label>
+  <label>Category:
+    <select id="fu-category">
+      <option value="">all</option>
+    </select>
+  </label>
+  <label>Closed within:
+    <select id="fu-days">
+      <option value="7">7 days</option>
+      <option value="14" selected>14 days</option>
+      <option value="30">30 days</option>
+      <option value="90">90 days</option>
+    </select>
+  </label>
+  <div class="fu-spacer"></div>
+  <span class="fu-refreshed" id="fu-refreshed"></span>
+  <button type="button" id="fu-refresh"><i class="fa-solid fa-rotate"></i> Refresh</button>
+</div>
+
+<div class="fu-chips" id="fu-chips" role="radiogroup" aria-label="View"></div>
+
+<div id="fu-load"><i class="fa-solid fa-spinner fa-spin-pulse fa-2x"></i></div>
+<div id="fu-msg" style="display:none"></div>
+<div id="fu-list" style="display:none"></div>
+
+<script>
+let fuData = null;        // the row cache: the latest GET /api/followups answer, or null
+let fuView = 'active';    // the view radio
+let fuBusy = false;       // one write at a time
+let fuSeq = 0;            // a newer load wins over an older one still in flight
+const fuOpenGroups = new Set();   // collapsed groups the user opened (survives a re-render)
+
+// Sync-bus reader state (the Leads page's shape: stamp, stale flag, debounce).
+let fuLastLoad = 0;
+let fuStale = false;
+let fuDeb = null;
+const FU_FRESH_MS = 1500;
+const FU_STALE_MS = 2 * 60 * 1000;
+
+const fuApi = (...args) => window.top.apiSend(...args);
+
+const FU_VIEWS = [
+  ['active',  'Waiting',  'active'],
+  ['open',    'Open',     'open'],
+  ['snoozed', 'Snoozed',  'snoozed'],
+  ['closed',  'Closed',   null],
+  ['dropped', 'Dropped',  null],
+  ['all',     'All',      null],
+];
+const FU_CATEGORIES = [
+  ['client', 'Client'], ['lead', 'Lead'], ['counsel', 'Counsel'], ['court_trustee', 'Court / trustee'],
+  ['staff', 'Staff'], ['vendor', 'Vendor'], ['vendor_pitch', 'Vendor pitch'], ['automated_notice', 'Automated notice'],
+  ['spam', 'Spam'], ['personal', 'Personal'], ['unknown', 'Unknown'], ['untriaged', 'Not triaged yet'],
+];
+const FU_CAT_LABEL = Object.fromEntries(FU_CATEGORIES);
+const FU_COLLAPSED = new Set(['unknown_calls']);   // groups that start collapsed
+const FU_REASON = { replied: 'replied', manual: 'closed by staff', dismissed: 'dismissed', no_reply_needed: 'no reply needed', merged: 'merged' };
+const FU_CHANNEL = { email: 'Email', sms: 'Text', mms: 'Text', call: 'Call', voicemail: 'Voicemail' };
+
+// MUST stay below the consts above (the Leads TDZ note: the shell is already
+// up when this lazy frame is created, so fuBoot() runs synchronously here).
+(function fuWaitForShell() {
+  try {
+    if (window.top && typeof window.top.apiSend === 'function') return fuBoot();
+  } catch (_) { }
+  setTimeout(fuWaitForShell, 100);
+})();
+
+function fuBoot() {
+  E('fu-category').innerHTML = '<option value="">all</option>' +
+    FU_CATEGORIES.map(([v, l]) => `<option value="${escAttr(v)}">${escText(l)}</option>`).join('');
+  fuLoad();
+  // The shell's deep link (?open=tabFollowups~item-<id>): taken once, then
+  // cleared so a reload does not reopen the dialog.
+  const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
+  const segs = window.ycSubTab ? (ycSubTab.parse(held) || []) : [];
+  const m = /^item-(\d{1,10})$/.exec(String(segs[0] || ''));
+  if (m) {
+    if (window.ycSubTab) ycSubTab.leaf.report('');
+    fuShowDetail(Number(m[1]));
+  }
+}
+
+function fuQuery() {
+  const o = E('fu-owner').value;
+  const q = { days: E('fu-days').value };
+  if (o === 'mine+') { q.owner = 'mine'; q.includeUnowned = '1'; } else q.owner = o;
+  if (E('fu-category').value) q.category = E('fu-category').value;
+  if (fuView === 'dropped') q.dropped = '1'; else q.state = fuView;
+  return q;
+}
+
+async function fuLoad() {
+  const seq = ++fuSeq;
+  E('fu-load').style.display = '';
+  fuLastLoad = Date.now();   // before the await — the echo guard reads it
+  let data = null, error = null;
+  try {
+    data = await fuApi('/api/followups', 'GET', fuQuery());
+  } catch (err) {
+    error = err;
+  }
+  if (seq !== fuSeq) return;   // a newer load owns the screen
+  // Every outcome reassigns the cache and re-renders: an error must not leave
+  // the last good list on screen under live action buttons.
+  fuData = error ? null : data;
+  fuRender(error);
+  E('fu-load').style.display = 'none';
+}
+
+// ── Formatting ──
+function fuTz() { return (fuData && fuData.firm_tz) || undefined; }
+function fuWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: fuTz() });
+}
+// The firm-local day of an instant (snooze_until is a firm-local day start).
+function fuDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: fuTz() });
+}
+// A DATE-only string ('YYYY-MM-DD') from its own digits, never through Date.
+function fuDay(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || '');
+  if (!m) return s || '';
+  return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m[2]) - 1] + ' ' + Number(m[3]);
+}
+// Today in the firm's zone as YYYY-MM-DD, plus n days.
+function fuFirmDate(plus) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: fuTz(), year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date());
+  const g = (t) => Number(p.find((x) => x.type === t).value);
+  const d = new Date(Date.UTC(g('year'), g('month') - 1, g('day') + (plus || 0)));
+  return d.toISOString().slice(0, 10);
+}
+function fuStaff() {
+  const users = (window.top.firmData && window.top.firmData.users) || [];
+  return users.filter((u) => Number(u.user) > 0 && u.user_type && u.active !== false);
+}
+function fuMe() {
+  try { return Number(window.top.firmData.currentUser.user) || null; } catch (_) { return null; }
+}
+
+// ── Render — full rebuild from the cache ──
+function fuRender(error) {
+  const c = (fuData && fuData.counts) || {};
+  E('fu-chips').innerHTML = FU_VIEWS.map(([key, label, countKey]) => {
+    const n = countKey === 'active' ? Number(c.open || 0) + Number(c.snoozed || 0) : countKey ? Number(c[countKey] || 0) : null;
+    return `<label class="fu-chip"><input type="radio" name="fu-view" value="${escAttr(key)}"${fuView === key ? ' checked' : ''}>` +
+      `<span>${escText(label)}${n === null || !fuData ? '' : `<b>${n}</b>`}</span></label>`;
+  }).join('');
+
+  const host = E('fu-list');
+  if (!fuData) {
+    host.style.display = 'none';
+    host.innerHTML = '';
+    E('fu-msg').style.display = '';
+    E('fu-msg').textContent = 'Error loading follow-ups: ' + ((error && error.message) || 'no answer');
+    return;
+  }
+  E('fu-msg').style.display = 'none';
+  const top = host.scrollTop;
+  host.style.display = '';
+  const rows = fuData.rows || [];
+  if (!rows.length) {
+    host.innerHTML = '<div class="fu-muted" style="text-align:center;padding:24px">Nobody is waiting here.</div>';
+  } else {
+    host.innerHTML = (fuData.groups || []).map((g) => {
+      const mine = rows.filter((r) => r.group === g.key);
+      if (!mine.length) return '';
+      const collapsed = FU_COLLAPSED.has(g.key) && !fuOpenGroups.has(g.key);
+      const head = FU_COLLAPSED.has(g.key)
+        ? `<a href="#" class="fu-link" data-act="group" data-group="${escAttr(g.key)}"><i class="fa-solid fa-caret-${collapsed ? 'right' : 'down'}"></i> ${escText(g.label)}</a>`
+        : escText(g.label);
+      return `<div class="fu-group" data-group="${escAttr(g.key)}">${head}<span class="fu-count">(${mine.length})</span></div>` +
+        (collapsed ? '' : mine.map(fuRowHtml).join(''));
+    }).join('');
+  }
+  host.scrollTop = top;
+  E('fu-refreshed').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+function fuRowHtml(r) {
+  const w = r.who || {};
+  const name = w.contact_id != null
+    ? fileLinkHtml(w.name || w.display || 'Contact', 'client', w.contact_id, w.name || w.display || '')
+    : escText(w.display || w.name || r.party_key || '');
+  const sub = w.contact_id != null && w.display && w.display !== w.name ? `<div class="fu-sub">${escText(w.display)}</div>` : '';
+  const chans = (r.channels || []).map((ch) => `<span class="fu-badge">${escText(FU_CHANNEL[ch] || ch)}</span>`).join('');
+  const inb = r.inbound_count > 1 ? `<span class="fu-muted">${Number(r.inbound_count)} messages</span>` : '';
+
+  const pr = r.effective_priority || r.priority;
+  const cat = r.category ? `<span class="fu-badge">${escText(FU_CAT_LABEL[r.category] || r.category)}</span>` : '<span class="fu-badge">Not triaged yet</span>';
+  const prio = pr === 'high' ? '<span class="fu-badge fu-b-high">High</span>' : '';
+  const want = r.want ? `<div class="fu-want">${escText(r.want)}</div>` : '';
+  const act = r.suggested_action ? `<div class="fu-action">${escText(r.suggested_action)}</div>` : '';
+  const last = r.last_inbound_at ? `<div class="fu-muted">Last in: ${escText(fuWhen(r.last_inbound_at))}</div>` : '';
+
+  const k = r.case;
+  const kase = k
+    ? `<div>${fileLinkHtml(k.number || k.caption || k.case_id, 'case', k.case_id, (w.name || '') || k.number || k.case_id)}</div>` +
+      (k.stage ? `<div class="fu-sub">${escText(k.stage)}</div>` : '')
+    : '<span class="fu-muted">No matter</span>';
+  const ne = r.next_event
+    ? `<div class="fu-sub">Next: ${escText(r.next_event.title || r.next_event.type || 'event')} · ${escText(fuDay(r.next_event.date))}</div>` : '';
+
+  const stateBadge = r.state === 'snoozed'
+    ? `<span class="fu-badge fu-b-snoozed">Snoozed to ${escText(fuDate(r.snooze_until))}</span>`
+    : r.state === 'open' ? `<span class="fu-badge fu-b-open">Open${r.snooze_ended ? ' (snooze ended)' : ''}</span>`
+    : `<span class="fu-badge fu-b-${escAttr(r.state)}">${escText(FU_REASON[r.close_reason] || r.state)}</span>`;
+  const owner = r.owner ? escText(r.owner.name || ('user ' + r.owner.user_id)) : '<span class="fu-muted">Unowned</span>';
+  const days = `<div class="fu-muted">${Number(r.days_open)} day${Number(r.days_open) === 1 ? '' : 's'} open</div>`;
+
+  const id = escAttr(String(r.id));
+  const btn = (a, icon, label, title) => `<button type="button" data-act="${a}" data-id="${id}"${title ? ` title="${escAttr(title)}"` : ''}><i class="fa-solid ${icon}"></i> ${escText(label)}</button>`;
+  const acts = [];
+  if (r.state === 'open' || r.state === 'snoozed') {
+    acts.push('<div class="fu-acts-main">' + btn('done', 'fa-check', 'Done', 'Handled: close it') + btn('snooze', 'fa-clock', 'Snooze…') +
+      `<button type="button" class="fu-more-btn" data-act="more" data-id="${id}" aria-expanded="false" aria-controls="fu-more-${id}"` +
+      ' title="Not needed, Reassign, Make task">More <i class="fa-solid fa-caret-down"></i></button></div>');
+    acts.push(`<div class="fu-acts-more" id="fu-more-${id}">` + btn('not-needed', 'fa-ban', 'Not needed', 'No reply is needed') +
+      btn('reassign', 'fa-user-pen', 'Reassign…') + btn('task', 'fa-list-check', 'Make task…', 'Create a task and close this') + '</div>');
+  } else if (r.group === 'dropped') {
+    acts.push(btn('restore', 'fa-rotate-left', 'Restore', 'Not handled after all: put it back'));
+  }
+  acts.push(`<a href="#" class="fu-link" data-act="detail" data-id="${id}">Details</a>`);
+
+  return `<div class="fu-row fu-p-${escAttr(pr || 'none')}" data-id="${id}">` +
+    `<div class="fu-who"><div class="fu-name">${name}</div>${sub}<div>${chans} ${inb}</div></div>` +
+    `<div class="fu-what">${cat}${prio}${want}${act}${last}</div>` +
+    `<div class="fu-matter">${kase}${ne}</div>` +
+    `<div class="fu-state">${stateBadge}<div class="fu-sub">${owner}</div>${days}</div>` +
+    `<div class="fu-acts">${acts.join('')}</div>` +
+    '</div>';
+}
+
+// ── Wiring: one delegated listener per surface (no inline handlers, so no
+// name can be shadowed by a document member — CLAUDE.md). ──
+E('fu-owner').addEventListener('change', () => fuLoad());
+E('fu-category').addEventListener('change', () => fuLoad());
+E('fu-days').addEventListener('change', () => fuLoad());
+E('fu-refresh').addEventListener('click', () => fuLoad());
+E('fu-chips').addEventListener('change', (e) => {
+  if (e.target && e.target.name === 'fu-view') { fuView = e.target.value; fuLoad(); }
+});
+E('fu-list').addEventListener('click', (e) => {
+  const b = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!b || !fuData) return;
+  e.preventDefault();
+  if (b.dataset.act === 'group') {
+    const g = b.dataset.group;
+    if (fuOpenGroups.has(g)) fuOpenGroups.delete(g); else fuOpenGroups.add(g);
+    fuRender();
+    return;
+  }
+  if (b.dataset.act === 'more') {
+    // Show / hide the row's other actions; no fetch, no re-render. The revealed buttons follow
+    // More in DOM order, so Tab reaches them next.
+    const row = b.closest('.fu-row');
+    const open = !row.classList.contains('fu-more-open');
+    row.classList.toggle('fu-more-open', open);
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    return;
+  }
+  const r = (fuData.rows || []).find((x) => String(x.id) === b.dataset.id);
+  if (!r) return;
+  const a = b.dataset.act;
+  if (a === 'detail') fuShowDetail(r.id);
+  else if (a === 'done' || a === 'not-needed' || a === 'restore') fuAct(r, a, {});
+  else if (a === 'snooze') fuSnooze(r);
+  else if (a === 'reassign') fuReassign(r);
+  else if (a === 'task') fuTask(r);
+});
+
+// ── Actions ──
+async function fuAct(r, seg, body) {
+  if (fuBusy) return;
+  fuBusy = true;
+  const send = { ...body };
+  if (seg !== 'reassign' && seg !== 'restore') send.expect_last_inbound_at = r.last_inbound_at;
+  try {
+    const out = await fuApi(`/api/followups/${encodeURIComponent(r.id)}/${seg}`, 'POST', send);
+    if (out && out.changed === false) Toast.fire({ icon: 'info', title: out.message || 'Nothing changed' });
+    else Toast.fire({ icon: 'success', title: (out && out.message) || 'Done' });
+  } catch (err) {
+    const code = err.body && err.body.code;
+    if (code === 'changed') Toast.fire({ icon: 'warning', title: 'They wrote in again', text: 'The list is reloaded with the new message.' });
+    else Toast.fire({ icon: 'error', title: 'Could not save', text: err.message });
+  }
+  fuBusy = false;
+  await fuLoad();
+}
+
+async function fuSnooze(r) {
+  if (fuBusy) return;
+  const min = fuFirmDate(1), max = fuFirmDate(365);
+  const res = await Swal.fire({
+    title: 'Snooze until',
+    html: '<div class="fu-dlg-row"><label for="fuSnoozeDate">It comes back on this day</label>' +
+      `<input id="fuSnoozeDate" type="date" min="${escAttr(min)}" max="${escAttr(max)}" value="${escAttr(fuFirmDate(2))}"></div>`,
+    showCancelButton: true, confirmButtonText: 'Snooze', cancelButtonText: 'Cancel',
+    preConfirm: () => {
+      const v = document.getElementById('fuSnoozeDate').value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v < min || v > max) { Swal.showValidationMessage('Pick a day after today, within a year'); return false; }
+      return v;
+    },
+  });
+  if (!res.isConfirmed || !res.value) return;
+  await fuAct(r, 'snooze', { until: res.value });
+}
+
+async function fuReassign(r) {
+  if (fuBusy) return;
+  const cur = r.owner ? Number(r.owner.user_id) : null;
+  const opts = '<option value="">Nobody</option>' + fuStaff().map((u) =>
+    `<option value="${escAttr(String(u.user))}"${Number(u.user) === cur ? ' selected' : ''}>${escText(u.user_name || ('user ' + u.user))}</option>`).join('');
+  const res = await Swal.fire({
+    title: 'Reassign',
+    html: `<div class="fu-dlg-row"><label for="fuOwner">Owner</label><select id="fuOwner">${opts}</select></div>`,
+    showCancelButton: true, confirmButtonText: 'Reassign', cancelButtonText: 'Cancel',
+    preConfirm: () => document.getElementById('fuOwner').value,
+  });
+  if (!res.isConfirmed) return;
+  await fuAct(r, 'reassign', { owner_user_id: res.value ? Number(res.value) : null });
+}
+
+async function fuTask(r) {
+  if (fuBusy) return;
+  const to = r.owner ? Number(r.owner.user_id) : fuMe();
+  const opts = fuStaff().map((u) =>
+    `<option value="${escAttr(String(u.user))}"${Number(u.user) === to ? ' selected' : ''}>${escText(u.user_name || ('user ' + u.user))}</option>`).join('');
+  const title = r.want ? (r.want.length > 100 ? r.want.slice(0, 99) + '…' : r.want) : 'Follow up';
+  const res = await Swal.fire({
+    title: 'Make a task',
+    html: `<div class="fu-dlg-row"><label for="fuTaskTitle">Title</label><input id="fuTaskTitle" type="text" maxlength="100" value="${escAttr(title)}"></div>` +
+      `<div class="fu-dlg-row"><label for="fuTaskTo">For</label><select id="fuTaskTo">${opts}</select></div>` +
+      `<div class="fu-dlg-row"><label for="fuTaskDue">Due (optional)</label><input id="fuTaskDue" type="date" min="${escAttr(fuFirmDate(0))}"></div>` +
+      '<p class="fu-muted">The task is linked to the matter (else the contact) and this follow-up closes.</p>',
+    showCancelButton: true, confirmButtonText: 'Make task', cancelButtonText: 'Cancel',
+    preConfirm: () => {
+      const t = document.getElementById('fuTaskTitle').value.trim();
+      if (!t) { Swal.showValidationMessage('Give the task a title'); return false; }
+      const body = { title: t };
+      const who = document.getElementById('fuTaskTo').value;
+      if (who) body.to = Number(who);
+      const due = document.getElementById('fuTaskDue').value;
+      if (due) body.due = due;
+      return body;
+    },
+  });
+  if (!res.isConfirmed || !res.value) return;
+  await fuAct(r, 'task', res.value);
+}
+
+// ── Details: the item's sources and history, as text ──
+// followupSweepService.EVENT_ACTIONS; an action missing here shows as its own name.
+const FU_EV_LABEL = {
+  opened: 'opened', inbound: 'wrote in', reopened: 'reopened', replied: 'firm replied', marked: 'marked', rekeyed: 're-keyed',
+  merged: 'merged', absorbed: 'absorbed', triaged: 'triaged', dismissed: 'dismissed by triage', no_reply_needed: 'no reply needed (triage)',
+  triage_failed: 'triage failed', restored: 'restored', done: 'marked done', snoozed: 'snoozed', not_needed: 'marked not needed',
+  reassigned: 'reassigned', task_made: 'task made',
+};
+function fuSnipHtml(s) {
+  const head = [FU_CHANNEL[s.kind] || s.kind, s.direction, fuWhen(s.at)].filter(Boolean).join(' · ');
+  const meta = [];
+  if (s.from) meta.push('From ' + s.from);
+  if (s.subject) meta.push(s.subject);
+  if (s.seconds != null) meta.push(s.seconds + 's');
+  if (s.status) meta.push(s.status);
+  if (s.attachments) meta.push(s.attachments + ' attachment' + (s.attachments === 1 ? '' : 's'));
+  const body = s.withheld ? '<div class="fu-muted">Recording restricted: text withheld.</div>'
+    : s.text ? `<div class="fu-snip-text">${escText(s.text)}</div>` : '';
+  return `<div class="fu-snip"><b>${escText(head)}</b>${meta.length ? `<div class="fu-muted">${escText(meta.join(' · '))}</div>` : ''}${body}</div>`;
+}
+function fuEvHtml(ev) {
+  return `<div class="fu-ev">${escText(fuWhen(ev.at))} · ${escText(ev.actor_name || ev.actor)} · ${escText(FU_EV_LABEL[ev.action] || ev.action)}</div>`;
+}
+async function fuShowDetail(id) {
+  let d;
+  try {
+    d = await fuApi(`/api/followups/${encodeURIComponent(id)}`, 'GET');
+  } catch (err) {
+    Toast.fire({ icon: 'error', title: err.status === 404 ? 'That follow-up does not exist' : 'Could not load it', text: err.status === 404 ? '' : err.message });
+    return;
+  }
+  const it = d.item || {};
+  const w = it.who || {};
+  await Swal.fire({
+    title: escText(w.name || w.display || 'Follow-up'),
+    width: 640,
+    html: '<div class="fu-detail">' +
+      (it.want ? `<div class="fu-want">${escText(it.want)}</div>` : '') +
+      (it.suggested_action ? `<div class="fu-action">${escText(it.suggested_action)}</div>` : '') +
+      `<h4>Messages</h4>${(d.snippets || []).map(fuSnipHtml).join('') || '<div class="fu-muted">None.</div>'}` +
+      `<h4>History</h4>${(d.events || []).map(fuEvHtml).join('') || '<div class="fu-muted">None.</div>'}` +
+      '</div>',
+    confirmButtonText: 'Close',
+  });
+}
+
+/* ── Sync bus — READER ONLY (never emits; fuLoad is a GET). A query view:
+   a followup:* message means refetch. Fenced by visibility (a hidden tab
+   only marks itself stale) and by the echo guard (this page's own write
+   already reloaded). ── */
+function fuVisible() {
+  const fe = window.frameElement;
+  if (document.hidden) return false;
+  return !fe || fe.getBoundingClientRect().width > 0;
+}
+YC.on('followup:*', '*', () => {
+  if (!fuData) return;
+  if (!fuVisible()) { fuStale = true; return; }
+  if (Date.now() - fuLastLoad < FU_FRESH_MS) return;
+  clearTimeout(fuDeb);
+  fuDeb = setTimeout(fuLoad, 300);
+});
+function fuRefreshIfStale() {
+  if (!fuData || !fuVisible()) return;
+  if (!fuStale && Date.now() - fuLastLoad < FU_STALE_MS) return;
+  fuStale = false;
+  fuLoad();
+}
+window.ycBecameVisible = fuRefreshIfStale;
+document.addEventListener('visibilitychange', fuRefreshIfStale);
+</script>
+</body>
+</html>

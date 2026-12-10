@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-08T14:24:00.798Z_  
-_896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL: 3_
+_Generated 2026-12-10T11:15:34.934Z_  
+_904 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -394,6 +394,14 @@ _896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL:
 | DELETE | `/api/firm-blocks/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/firm-blocks/:id` | `jwtOrApiKey` | — |
 | GET | `/api/firm-data` | `jwtOrApiKey` | — |
+| GET | `/api/followups` | `staffAuth` | — |
+| GET | `/api/followups/:id(\d+)` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/done` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/not-needed` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/reassign` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/restore` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/snooze` | `staffAuth` | — |
+| POST | `/api/followups/:id(\d+)/task` | `staffAuth` | — |
 | GET | `/api/form-templates` | `jwtOrApiKey` | — |
 | POST | `/api/form-templates` | `jwtOrApiKey` | — |
 | DELETE | `/api/form-templates/:id` | `jwtOrApiKey` | — |
@@ -1176,4 +1184,4 @@ _896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL:
 
 ---
 
-_896 routes total — DELETE: 74, GET: 369, PATCH: 62, POST: 346, PUT: 42, _ALL: 3_
+_904 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_

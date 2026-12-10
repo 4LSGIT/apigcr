@@ -126,6 +126,8 @@ describe('capability registry', () => {
       'system.settings': false,
       'firm.lists': false,
       'campaigns.bulk': false,
+      'followups.view': false,
+      'followups.manage': false,
     });
   });
 
@@ -140,10 +142,10 @@ describe('capability registry', () => {
 
   test('ROLE_CAPS is exactly the reviewed snapshot (su and it absent)', () => {
     expect(ROLE_CAPS).toEqual({
-      admin: ['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk'],
-      attorney: ['comms.read_all'],
+      admin: ['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk', 'followups.view', 'followups.manage'],
+      attorney: ['comms.read_all', 'followups.view', 'followups.manage'],
       form_dev: ['templates.code'],
-      staff: ['firm.lists'],
+      staff: ['firm.lists', 'followups.view', 'followups.manage'],
       automation: [],
     });
   });
@@ -187,7 +189,7 @@ describe('can()', () => {
     expect(can(noClaim, 'firm.settings')).toBe(false);
     // the string adds nothing to the roles it rides with
     const withAttorney = { type: 'jwt', userId: 6, user_auth: 'authorized - SU', roles: ['attorney'] };
-    expect(ALL.filter(c => can(withAttorney, c))).toEqual(['comms.read_all']);
+    expect(ALL.filter(c => can(withAttorney, c))).toEqual(['comms.read_all', 'followups.view', 'followups.manage']);
   });
 
   test('the legacy SU string is no credential on a portal-shaped auth either', () => {
@@ -205,14 +207,14 @@ describe('can()', () => {
     for (const c of ROOT) expect(can(stacked, c)).toBe(false);
   });
 
-  test('admin: exactly firm.settings, automations.manage, archives.purge, campaigns.bulk (C1, D13)', () => {
+  test('admin: exactly firm.settings, automations.manage, archives.purge, campaigns.bulk (C1, D13), followups.* (F4)', () => {
     const a = jwtAuth(['admin']);
     expect(ALL.filter(c => can(a, c)))
-      .toEqual(['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk']);
+      .toEqual(['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk', 'followups.view', 'followups.manage']);
   });
 
-  test('attorney: exactly comms.read_all', () => {
-    expect(ALL.filter(c => can(jwtAuth(['attorney']), c))).toEqual(['comms.read_all']);
+  test('attorney: exactly comms.read_all, followups.* (F4)', () => {
+    expect(ALL.filter(c => can(jwtAuth(['attorney']), c))).toEqual(['comms.read_all', 'followups.view', 'followups.manage']);
   });
 
   test('form_dev: exactly templates.code', () => {
@@ -225,11 +227,11 @@ describe('can()', () => {
     expect(can(live6, 'firm.settings')).toBe(true);
     expect(can(live6, 'comms.read_all')).toBe(false);
     const ss = jwtAuth(['staff', 'attorney']);      // user 1
-    expect(ALL.filter(c => can(ss, c))).toEqual(['comms.read_all', 'firm.lists']);
+    expect(ALL.filter(c => can(ss, c))).toEqual(['comms.read_all', 'firm.lists', 'followups.view', 'followups.manage']);
   });
 
-  test('staff: firm.lists only; automation, no roles, unknown role: denied everything', () => {
-    expect(ALL.filter(c => can(jwtAuth(['staff']), c))).toEqual(['firm.lists']);
+  test('staff: firm.lists and followups.* (F4) only; automation, no roles, unknown role: denied everything', () => {
+    expect(ALL.filter(c => can(jwtAuth(['staff']), c))).toEqual(['firm.lists', 'followups.view', 'followups.manage']);
     for (const roles of [['automation'], [], ['bogus'], ['constructor'], ['__proto__']]) {
       for (const c of ALL) expect(can(jwtAuth(roles), c)).toBe(false);
     }

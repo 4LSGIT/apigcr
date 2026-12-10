@@ -1,0 +1,276 @@
+{
+  "status": "success",
+  "firm_tz": "America/Detroit",
+  "counts": {
+    "open": 3,
+    "snoozed": 1
+  },
+  "groups": [
+    {
+      "key": "main",
+      "label": "Waiting",
+      "count": 2
+    },
+    {
+      "key": "unknown_calls",
+      "label": "Unknown callers, no message",
+      "count": 2
+    },
+    {
+      "key": "closed",
+      "label": "Closed",
+      "count": 1
+    },
+    {
+      "key": "dropped",
+      "label": "Dropped",
+      "count": 1
+    }
+  ],
+  "rows": [
+    {
+      "id": 1,
+      "party_key": "contact:9001",
+      "who": {
+        "kind": "contact",
+        "contact_id": 9001,
+        "name": "Maximiliana Bartholomew-Vandersloot-Ochoa",
+        "display": "Maximiliana Bartholomew-Vandersloot-Ochoa"
+      },
+      "channels": [
+        "email",
+        "sms",
+        "call",
+        "voicemail"
+      ],
+      "category": "client",
+      "needs_reply": true,
+      "want": "Wants to know whether the trustee received the amended Schedule I and J and if the 341 meeting can be moved because of a work conflict; also asking about the car payment. Pasted link: https://portal.example.com/documents/view/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "suggested_action": "Reply with the trustee status and offer the continued 341 date; ask for the car loan statement.",
+      "priority": "high",
+      "effective_priority": "high",
+      "case": {
+        "case_id": "TESTCASE1",
+        "number": "26-99999",
+        "caption": "In re Maximiliana Bartholomew-Vandersloot-Ochoa",
+        "type": "Bankruptcy",
+        "stage": "Awaiting 341 meeting of creditors (continued)"
+      },
+      "next_event": {
+        "event_id": 5,
+        "date": "{{TODAY+3}}",
+        "title": "Continued 341 meeting of creditors (telephonic, trustee panel B)",
+        "type": "341"
+      },
+      "owner": {
+        "user_id": 6,
+        "name": "Bartholomew Fitzgerald-Underwood"
+      },
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 9,
+      "inbound_count": 7,
+      "state": "open",
+      "stored_state": "open",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": null,
+      "close_reason": null,
+      "closed_by": null,
+      "group": "main"
+    },
+    {
+      "id": 2,
+      "party_key": "email:a.very.long.mailbox.name.for.testing.wrapping@subdomain.example-firm-client.com",
+      "who": {
+        "kind": "email",
+        "contact_id": null,
+        "name": null,
+        "display": "a.very.long.mailbox.name.for.testing.wrapping@subdomain.example-firm-client.com"
+      },
+      "channels": [
+        "email"
+      ],
+      "category": "lead",
+      "needs_reply": true,
+      "want": "Asking whether a chapter 7 would stop a wage garnishment that starts next Friday.",
+      "suggested_action": "Call back to book a consult.",
+      "priority": "normal",
+      "effective_priority": "normal",
+      "case": null,
+      "next_event": null,
+      "owner": null,
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 0,
+      "inbound_count": 1,
+      "state": "snoozed",
+      "stored_state": "snoozed",
+      "snooze_until": "2026-12-12T05:00:00.000Z",
+      "snooze_ended": false,
+      "closed_at": null,
+      "close_reason": null,
+      "closed_by": null,
+      "group": "main"
+    },
+    {
+      "id": 3,
+      "party_key": "phone:+12025550101",
+      "who": {
+        "kind": "phone",
+        "contact_id": null,
+        "name": null,
+        "display": "(202) 555-0101"
+      },
+      "channels": [
+        "call"
+      ],
+      "category": "unknown",
+      "needs_reply": true,
+      "want": null,
+      "suggested_action": null,
+      "priority": "low",
+      "effective_priority": "low",
+      "case": null,
+      "next_event": null,
+      "owner": null,
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 9,
+      "inbound_count": 3,
+      "state": "open",
+      "stored_state": "open",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": null,
+      "close_reason": null,
+      "closed_by": null,
+      "group": "unknown_calls"
+    },
+    {
+      "id": 4,
+      "party_key": "phone:+12025550102",
+      "who": {
+        "kind": "phone",
+        "contact_id": null,
+        "name": null,
+        "display": "(202) 555-0102"
+      },
+      "channels": [
+        "call"
+      ],
+      "category": "unknown",
+      "needs_reply": true,
+      "want": null,
+      "suggested_action": null,
+      "priority": "low",
+      "effective_priority": "low",
+      "case": null,
+      "next_event": null,
+      "owner": null,
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 9,
+      "inbound_count": 1,
+      "state": "open",
+      "stored_state": "open",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": null,
+      "close_reason": null,
+      "closed_by": null,
+      "group": "unknown_calls"
+    },
+    {
+      "id": 5,
+      "party_key": "contact:9001",
+      "who": {
+        "kind": "contact",
+        "contact_id": 9001,
+        "name": "Maximiliana Bartholomew-Vandersloot-Ochoa",
+        "display": "Maximiliana Bartholomew-Vandersloot-Ochoa"
+      },
+      "channels": [
+        "email",
+        "sms",
+        "call",
+        "voicemail"
+      ],
+      "category": "client",
+      "needs_reply": true,
+      "want": "Wants to know whether the trustee received the amended Schedule I and J and if the 341 meeting can be moved because of a work conflict; also asking about the car payment. Pasted link: https://portal.example.com/documents/view/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "suggested_action": "Reply with the trustee status and offer the continued 341 date; ask for the car loan statement.",
+      "priority": "normal",
+      "effective_priority": "normal",
+      "case": {
+        "case_id": "TESTCASE1",
+        "number": "26-99999",
+        "caption": "In re Maximiliana Bartholomew-Vandersloot-Ochoa",
+        "type": "Bankruptcy",
+        "stage": "Awaiting 341 meeting of creditors (continued)"
+      },
+      "next_event": {
+        "event_id": 5,
+        "date": "{{TODAY+3}}",
+        "title": "Continued 341 meeting of creditors (telephonic, trustee panel B)",
+        "type": "341"
+      },
+      "owner": {
+        "user_id": 6,
+        "name": "Bartholomew Fitzgerald-Underwood"
+      },
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 9,
+      "inbound_count": 7,
+      "state": "done",
+      "stored_state": "done",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": "2026-12-09T16:00:00.000Z",
+      "close_reason": "manual",
+      "closed_by": 6,
+      "group": "closed"
+    },
+    {
+      "id": 6,
+      "party_key": "email:offers@seo-vendor.example.com",
+      "who": {
+        "kind": "email",
+        "contact_id": null,
+        "name": null,
+        "display": "offers@seo-vendor.example.com"
+      },
+      "channels": [
+        "email"
+      ],
+      "category": "vendor_pitch",
+      "needs_reply": true,
+      "want": null,
+      "suggested_action": null,
+      "priority": "low",
+      "effective_priority": "low",
+      "case": null,
+      "next_event": null,
+      "owner": null,
+      "opened_at": "2026-12-01T15:00:00.000Z",
+      "last_inbound_at": "2026-12-09T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 9,
+      "inbound_count": 1,
+      "state": "dismissed",
+      "stored_state": "dismissed",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": "2026-12-09T16:00:00.000Z",
+      "close_reason": "dismissed",
+      "closed_by": null,
+      "group": "dropped"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-10T00:47:08.692Z
+-- Generated: 2026-12-10T18:43:29.112Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:25bd750455c063886a63cf3b15d6e1c0
+-- Fingerprint: sha256:2458c01df49bcb06e3e66d983a6b779f
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2437,9 +2437,9 @@ CREATE TABLE `followup_events` (
   `id` bigint unsigned NOT NULL,
   `item_id` int unsigned NOT NULL COMMENT 'followup_items.id (FK by convention)',
   `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC: when it was written (the pool runs UTC)',
-  `actor` varchar(16) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep) | cta (a digest button, F6) | user:<users.user> (the page, F4) — app-validated',
-  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored (F4) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
-  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}'
+  `actor` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep and triage) | cta (a digest button, F6) | user:<users.user> (a person on the Follow-ups page, F4 — services/followupActionService.js, which also sets followup_items.closed_by on every close it makes). Only system is the machine: scripts/followupsF2Eval.js --retriage re-opens an item only when its LATEST event is actor system, so a person''s action is never undone — app-validated',
+  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored | done | snoozed | not_needed | reassigned | task_made (F4, a person on the Follow-ups page; restored is what F2 triage reads: a restored party is never auto-dropped again) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
+  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}; triaged / dismissed / no_reply_needed: {verdict, hash, ai_call_id, kept, model, prompt_version}; triage_failed: {hash, code, why, prompt_version} (F2); done / not_needed: {from_state}; snoozed: {from_state, until}; reassigned: {from, to}; task_made: {from_state, task_id}; restored: {from_state, close_reason, merged_into}, and on the open item a restore folded into {restored_from} (F4)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: every state change of a followup_items row — the cross-check against yesterday. Comms metadata — lib/sqlGuard sensitive tier';
 
 -- --------------------------------------------------------

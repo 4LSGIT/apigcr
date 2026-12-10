@@ -1023,6 +1023,30 @@ async function walk(page, W, record) {
       await fr.evaluate(() => { if (state.composer) closeComposer(state.composer, { keepDraft: false }); if (state.fa) closeFileDialog(); if (state.sel) setSelectMode(false); closeThread(); });
     }
 
+    // Follow-ups F4 (public/followups.html): the plain tab pass measures the rows
+    // (fixtures/api/followups.json — every group at once, since the mock ignores the
+    // query: a long name, an overlong address, a long want holding an unbroken URL,
+    // four channel badges, a snoozed lead, a closed and a dropped row); these open
+    // the folded unknown-callers group and the page's four dialogs (Details from
+    // fixtures/api/followups/1.json: a long subject, an unbroken text, a withheld
+    // recording). Opened through the pane's own top-level names; a stop that does
+    // not open (no pane, no dialog) is measured as it stands.
+    const FU_STOPS = [
+      ['followups-unknown-open', "document.querySelector('#fu-list [data-act=\"group\"][data-group=\"unknown_calls\"]').click()"],
+      ['followups-details', 'fuShowDetail(1)'],
+      ['followups-snooze', 'fuSnooze(fuData.rows[0])'],
+      ['followups-reassign', 'fuReassign(fuData.rows[0])'],
+      ['followups-task', 'fuTask(fuData.rows[0])'],
+    ];
+    for (const [key, js] of FU_STOPS) {
+      await page.evaluate(() => openMainTab('tabFollowups')); await sleep(1500);
+      const fr = await frameOf(page, VISIBLE_TAB_FRAME);
+      if (!fr) { await record(`dialog:${key}`, await measure(page, null), await shot('dialog_' + key)); continue; }
+      await fr.evaluate((js) => { try { (0, eval)(js); } catch (e) { console.error(e); } }, js); await sleep(1500);
+      await record(`dialog:${key}`, await measure(page, fr), await shot('dialog_' + key));
+      await fr.evaluate(() => { Swal.close(); fuOpenGroups.clear(); fuRender(); }); await sleep(300);
+    }
+
     // The Code dialog (public/js/ycCodeBox.js), opened through the launcher's
     // own dispatch, with code typed in and run (the mock answers the audit
     // POST with its generic success): the result, an unbroken 4,000-character

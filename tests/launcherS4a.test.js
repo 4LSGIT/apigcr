@@ -115,7 +115,7 @@ describe('resolveLayout (pure)', () => {
     // base home: cases contacts appts | bills pipeline leads | tasks newClient log | calendar comms (events: retired U9b-P4)
     // (More Features left the base with launcher-nits C4: it is the firm's page, placed by the firm)
     expect(shape(R('home', { user }))).toEqual([
-      'comms', 'cases', 'contacts', 'appts', 'bills', 'pipeline', 'leads', 'newClient', 'log', 'calendar',
+      'comms', 'followups', 'cases', 'contacts', 'appts', 'bills', 'pipeline', 'leads', 'newClient', 'log', 'calendar',
       '|', 'moreAutomations']);
     const out = R('home', { user });
     expect(out.filter((e) => e.origin === 'user').map((e) => e.id || '|')).toEqual(['comms', 'cases', '|', 'moreAutomations']);
@@ -388,7 +388,7 @@ describe('the renderer (for real): default DOM, reversibility, idempotence', () 
         .map((e) => (e.kind === 'break' ? '|' : e.kind === 'label' ? '#' + e.text : (t.L.elementsOf(e.id)[sf] ? e.id : '+' + e.id)));
       expect([sf, t.seen(sf)]).toEqual([sf, want]);
     }
-    expect(t.seen('home').slice(0, 6)).toEqual(['comms', '+moreAutomations', '+firm:payroll', '|', '+firm:admin', 'cases']);
+    expect(t.seen('home').slice(0, 7)).toEqual(['comms', 'followups', '+moreAutomations', '+firm:payroll', '|', '+firm:admin', 'cases']);
     // the user's own entries, in the user's order (base items slot in around them)
     const mine = ['#Mine <b>', 'tasks', '+moreAutomations', '+firm:payroll', '#Rest'];
     expect(t.seen('sidebar').filter((x) => mine.includes(x))).toEqual(mine);

@@ -150,7 +150,8 @@ const CHANNELS = Object.freeze(['email', 'sms', 'call', 'voicemail', 'web']);
 const STATES = Object.freeze(['open', 'snoozed', 'done', 'dismissed']);
 const CLOSE_REASONS = Object.freeze(['replied', 'manual', 'dismissed', 'no_reply_needed', 'merged']);
 const EVENT_ACTIONS = Object.freeze(['opened', 'inbound', 'reopened', 'replied', 'marked', 'rekeyed', 'merged', 'absorbed',
-  'triaged', 'dismissed', 'no_reply_needed', 'triage_failed', 'restored']);   // F2 triage; 'restored' is written by F4
+  'triaged', 'dismissed', 'no_reply_needed', 'triage_failed', 'restored',   // F2 triage; 'restored' is written by F4
+  'done', 'snoozed', 'not_needed', 'reassigned', 'task_made']);   // F4: a person's action on the page (services/followupActionService.js)
 
 /** Knobs, read at call time (tests shrink them). */
 const limits = {

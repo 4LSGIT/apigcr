@@ -293,7 +293,7 @@ describe('2. the personal editor starts from the firm\'s default', () => {
   test('every list is the user step over the firm step — what the renderer draws', () => {
     const s = userSess(null);
     for (const sf of ['home', 'sidebar']) expect([sf, viewKeys(s, sf)]).toEqual([sf, userDrawn(sf, null)]);
-    expect(viewKeys(s, 'home').slice(0, 2)).toEqual(['comms', 'cases']);
+    expect(viewKeys(s, 'home').slice(0, 3)).toEqual(['comms', 'followups', 'cases']);   // Follow-ups slots in after comms, its base neighbour
     expect(viewKeys(s, 'home')).toContain('moreAutomations');                              // not a Home tile by default
     expect(viewKeys(s, 'sidebar')).not.toContain('log');                                  // the firm's removal
     expect(s.isDirty()).toBe(false);
@@ -602,7 +602,7 @@ describe('3. the panel, firm mode, for real', () => {
     expect(t.panel().getAttribute('data-scope')).toBe('user');
     expect([...t.panel().querySelectorAll('.yle-tab')].map((b) => b.getAttribute('data-pane'))).toEqual(['home', 'sidebar', 'pages', 'shortcuts', 'buttons']);
     expect(t.d.querySelectorAll('#ycLayoutEditor')).toHaveLength(1);
-    expect(t.names('home').slice(0, 2)).toEqual(['Comms', 'Cases']);
+    expect(t.names('home').slice(0, 3)).toEqual(['Comms', 'Follow-ups', 'Cases']);
     // while the personal editor is open, the firm mode does not open over it
     expect(await firmOpen(t)).toBe(false);
     expect(t.panel().getAttribute('data-scope')).toBe('user');

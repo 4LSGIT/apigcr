@@ -3376,15 +3376,24 @@ with the other two tabs".
   contact since merged or deleted, does not block, and the old item can be
   re-opened for someone already answered. Script-only and CHECK by default —
   read the CHECK list before `--apply`.
-- **F4: a restore on a merged `phone:X` item stops protecting the contact once
-  X is no longer an active phone.** Triage honours a restore under any of the
-  item's identifiers, and a contact's `phone:` identifiers come from
-  `contact_phones.phone_active_uniq` (active rows only). A restore recorded on
-  an item keyed `phone:X` (before the number was matched and the item merged
-  into the contact) holds for the contact only while X is one of its active
-  phones: end-date or remove X and triage may close the contact's items again.
-  F4 should record a restore under `contact:<id>` when the party is a contact,
-  or carry it across a merge.
+- **F4: an expired snooze is not re-triaged until a new inbound.** The read
+  model shows a snooze whose `snooze_until` has passed as open (filters,
+  counts, rows — `services/followupListService.js` `effectiveState`), but the
+  stored state stays `snoozed` and triage selects stored `open` only, so the
+  item keeps its old verdict until the person writes again. The fix is a
+  writer that flips expired snoozes to `open` inside the sweep tick (under its
+  lock, one writer), a later slice of the arc manager's; until then the read
+  model is the only place the expiry is decided.
+- **F4: a merge-restored dropped row still offers Restore.** When a restore
+  folds into the person's open item, the dropped row stays in the Dropped
+  view with its button; a second click answers "Already restored." The row
+  shape carries no marker for it (the latest event is the fact); add one if
+  staff find it confusing.
+- **F4: a 'reassigned' on a merge loser does not follow to the winner.** When
+  two items merge, the winner's owner is triage's again, whatever a person set
+  on the loser.
+- **F4: reassigning to the owner triage already chose is not sticky.** It is a
+  no-op that writes no `reassigned` event, so the next re-triage may re-route it.
 - **Website submissions are not items.** `followup_items.channels` has `web`,
   but the sweep has no web source: a website lead that never calls, texts or
   mails opens no follow-up (it gets F0's acknowledgement and is on the Leads

@@ -244,9 +244,9 @@ describe('the editor core (pure, real resolver, real validator)', () => {
 
   test('carried, never dropped: an edit keeps an ineffective placed item after the visible item it followed, and ineffective removals', () => {
     const s = sess(STORED);
-    expect(s.move('home', 0, 1)).toBe(true);                         // cases, comms, …
+    expect(s.move('home', 0, 1)).toBe(true);                         // followups, comms, … (Follow-ups slots in after comms, its base neighbour)
     const home = J(s.doc()).placed.home;
-    expect(home.map((e) => e.item || '|').slice(0, 3)).toEqual(['cases', 'comms', 'firm:gone']);
+    expect(home.map((e) => e.item || '|').slice(0, 3)).toEqual(['followups', 'comms', 'firm:gone']);
     expect(J(s.doc()).removed.home).toEqual(['log', 'moreViews']);
     // it follows its anchor when the anchor moves …
     const m = sess(STORED);
@@ -262,7 +262,7 @@ describe('the editor core (pure, real resolver, real validator)', () => {
     // when the firm un-hides it, it is back where the user had it
     const back = effective({ ...RO, hidden: [] }).eff;
     const out = J(VL.resolveLayout('home', { base: LAY.home, user: J(s.doc()), effective: back, locked: RO.locked })).map(key);
-    expect(out.slice(0, 3)).toEqual(['cases', 'comms', 'firm:gone']);
+    expect(out.slice(0, 3)).toEqual(['followups', 'comms', 'firm:gone']);
     // a reset drops them with the rest — that is what a reset is
     t.reset('sidebar');
     expect(J(t.doc()).placed.sidebar).toBeUndefined();
@@ -760,15 +760,15 @@ describe('fix round: the editor reads the current layers; the palette stands dow
     await t.open();
     expect(t.server.gets).toBe(1);
     expect(VE.canonical(t.w.firmData.ui.user.layout)).toBe(VE.canonical(HOME_ELSEWHERE));
-    expect(t.seen('home').slice(0, 2)).toEqual(['comms', 'cases']);                    // the launcher was re-run with it
-    expect(t.rowNames('home').slice(0, 3)).toEqual(['Comms', 'Matters <b>', 'Contacts']);   // contacts slots in after its base neighbour
+    expect(t.seen('home').slice(0, 3)).toEqual(['comms', 'followups', 'cases']);       // the launcher was re-run with it (Follow-ups after its base neighbour)
+    expect(t.rowNames('home').slice(0, 4)).toEqual(['Comms', 'Follow-ups', 'Matters <b>', 'Contacts']);   // contacts slots in after its base neighbour
     t.act('sidebar', 'Calendar', 'hide').click();                                         // edit the OTHER surface only
     t.panel().querySelector('.yle-save').click();
     await t.flush();
     const doc = t.server.puts[0].body.config;
     expect(doc.placed.home).toEqual(HOME_ELSEWHERE.placed.home);                        // kept, not wiped
     expect(doc.removed).toEqual({ home: ['log'], sidebar: ['calendar'] });
-    expect(t.seen('home').slice(0, 2)).toEqual(['comms', 'cases']);
+    expect(t.seen('home').slice(0, 3)).toEqual(['comms', 'followups', 'cases']);
   });
 
   test('SF1: after a login whose ui read failed soft ({ firm: {}, user: {} }), the editor takes the firm layer and the layout from the server', async () => {

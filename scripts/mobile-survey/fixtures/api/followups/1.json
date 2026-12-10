@@ -1,0 +1,131 @@
+{
+  "status": "success",
+  "item": {
+    "id": 1,
+    "party_key": "contact:9001",
+    "who": {
+      "kind": "contact",
+      "contact_id": 9001,
+      "name": "Maximiliana Bartholomew-Vandersloot-Ochoa",
+      "display": "Maximiliana Bartholomew-Vandersloot-Ochoa"
+    },
+    "channels": [
+      "email",
+      "sms",
+      "call",
+      "voicemail"
+    ],
+    "category": "client",
+    "needs_reply": true,
+    "want": "Wants to know whether the trustee received the amended Schedule I and J and if the 341 meeting can be moved because of a work conflict; also asking about the car payment. Pasted link: https://portal.example.com/documents/view/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "suggested_action": "Reply with the trustee status and offer the continued 341 date; ask for the car loan statement.",
+    "priority": "high",
+    "effective_priority": "high",
+    "case": {
+      "case_id": "TESTCASE1",
+      "number": "26-99999",
+      "caption": "In re Maximiliana Bartholomew-Vandersloot-Ochoa",
+      "type": "Bankruptcy",
+      "stage": "Awaiting 341 meeting of creditors (continued)"
+    },
+    "next_event": {
+      "event_id": 5,
+      "date": "{{TODAY+3}}",
+      "title": "Continued 341 meeting of creditors (telephonic, trustee panel B)",
+      "type": "341"
+    },
+    "owner": {
+      "user_id": 6,
+      "name": "Bartholomew Fitzgerald-Underwood"
+    },
+    "opened_at": "2026-12-01T15:00:00.000Z",
+    "last_inbound_at": "2026-12-09T15:00:00.000Z",
+    "last_outbound_at": null,
+    "days_open": 9,
+    "inbound_count": 7,
+    "state": "open",
+    "stored_state": "open",
+    "snooze_until": null,
+    "snooze_ended": false,
+    "closed_at": null,
+    "close_reason": null,
+    "closed_by": null,
+    "group": "main"
+  },
+  "snippets": [
+    {
+      "kind": "email",
+      "ref": {
+        "t": "mail_messages",
+        "id": 301
+      },
+      "at": "2026-12-09T15:00:00.000Z",
+      "from": "a.very.long.mailbox.name.for.testing.wrapping@subdomain.example-firm-client.com",
+      "subject": "Re: Re: Fwd: Amended schedules and the 341 meeting \u2014 BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "text": "Wants to know whether the trustee received the amended Schedule I and J and if the 341 meeting can be moved because of a work conflict; also asking about the car payment. Pasted link: https://portal.example.com/documents/view/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n\nThanks,\nMaximiliana",
+      "attachments": 2
+    },
+    {
+      "kind": "voicemail",
+      "ref": {
+        "t": "phone_event_log",
+        "id": 401
+      },
+      "at": "2026-12-08T15:00:00.000Z",
+      "direction": "inbound",
+      "status": "missed",
+      "seconds": 48,
+      "text": "Caller asks for a call back about the continued meeting and the car loan; leaves a number ending 0101.",
+      "withheld": false
+    },
+    {
+      "kind": "call",
+      "ref": {
+        "t": "phone_event_log",
+        "id": 402
+      },
+      "at": "2026-12-07T15:00:00.000Z",
+      "direction": "inbound",
+      "status": "missed",
+      "seconds": 0,
+      "text": null,
+      "withheld": true
+    },
+    {
+      "kind": "sms",
+      "ref": {
+        "t": "phone_event_log",
+        "id": 403
+      },
+      "at": "2026-12-06T15:00:00.000Z",
+      "direction": "inbound",
+      "text": "Did you get my documents? CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    }
+  ],
+  "events": [
+    {
+      "id": 3,
+      "at": "2026-12-09T15:05:00.000Z",
+      "actor": "system",
+      "actor_name": "System",
+      "action": "triaged",
+      "detail": null
+    },
+    {
+      "id": 2,
+      "at": "2026-12-09T15:00:00.000Z",
+      "actor": "system",
+      "actor_name": "System",
+      "action": "inbound",
+      "detail": null
+    },
+    {
+      "id": 1,
+      "at": "2026-12-01T15:00:00.000Z",
+      "actor": "user:6",
+      "actor_name": "Bartholomew Fitzgerald-Underwood",
+      "action": "reassigned",
+      "detail": null
+    }
+  ]
+}

@@ -206,7 +206,7 @@ describe('the hide pass + relabel (for real)', () => {
   });
 
   test('denied ∪ firm-hidden: one attribute, both honoured, and lifting one keeps the other', () => {
-    t.L.applyAccess({ denied: ['cases'], ui: ui({ hidden: ['contacts'] }) });
+    t.L.applyAccess({ denied: ['cases'], ui: ui({ hidden: ['contacts'] }), roles: ['staff'] });   // roles: the gated Follow-ups tile is shown to staff
     expect(t.d.querySelectorAll('[data-yc-denied]:not(#tabAdmin *)')).toHaveLength(4);   // (#tabAdmin: the su tiles, hidden for a non-su since S6c)
     t.L.applyAccess({ ui: ui({}) });
     expect([t.shown(t.L.elementsOf('cases').home), t.shown(t.L.elementsOf('contacts').home)]).toEqual([false, true]);

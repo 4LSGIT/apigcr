@@ -153,11 +153,11 @@ describe('the registry data', () => {
     }
     // the shipped Home: Calendar is the first tile of the last row (-3), right after its break
     const home = LAY.home;
-    expect(home.slice(-3)).toEqual([{ break: true }, { item: 'calendar' }, { item: 'comms' }]);   // More Features: the firm page firm:more, placed by the firm's layout (C4)
+    expect(home.slice(-4)).toEqual([{ break: true }, { item: 'calendar' }, { item: 'comms' }, { item: 'followups' }]);   // Follow-ups F4 joined the last row   // More Features: the firm page firm:more, placed by the firm's layout (C4)
     expect(home.filter((e) => e.item === 'calendar')).toHaveLength(1);
     // the sidebar's Actions section lost its slot, nothing took it
     const sb = LAY.sidebar, a = sb.findIndex((e) => e.label === 'Actions'), z = sb.findIndex((e) => e.label === 'Settings');
-    expect(sb.slice(a + 1, z)).toEqual([{ item: 'pipeline' }, { item: 'leads' }, { item: 'newClient' }]);
+    expect(sb.slice(a + 1, z)).toEqual([{ item: 'pipeline' }, { item: 'leads' }, { item: 'followups' }, { item: 'newClient' }]);   // Follow-ups F4
     // and the page has no custom tab, tile or row left
     for (const id of ['tabCustom', 'tabCustomFrame', 'sbCustom', 'tabCustomButton']) expect(expandedShellHtml()).not.toContain(`id="${id}"`);
     expect(RAW).not.toMatch(/applyCustomTab|user_custom_tab|customTabVar/);

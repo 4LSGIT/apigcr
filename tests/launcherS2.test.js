@@ -176,7 +176,7 @@ describe('the effective registry (pure)', () => {
     expect([g.cases, g.bills, g['firm:payroll'], g['firm:memo'], g['firm:loose'], g['firm:more'], g.log, g.helpSupport])
       .toEqual(['Clients', 'Actions', 'Actions', 'More Features', 'Firm', 'Settings', 'Home', 'More actions']);
     // in the firm's order within a section: Billing, then Payroll, after the shipped Actions items
-    expect(ids(eff.filter((e) => e.group === 'Actions'))).toEqual(['pipeline', 'leads', 'newClient', 'bills', 'firm:payroll']);
+    expect(ids(eff.filter((e) => e.group === 'Actions'))).toEqual(['pipeline', 'leads', 'followups', 'newClient', 'bills', 'firm:payroll']);
     // a firm item keeps its action wherever it groups
     expect(eff.find((e) => e.id === 'firm:payroll').action).toEqual(PAY.action);
     // a USER's layout changes nothing: All reads the same for everyone
@@ -318,23 +318,23 @@ describe('the hide pass (for real)', () => {
   });
 
   test('the undeniable set stays shown whatever denied[] says', () => {
-    t.L.applyAccess({ denied: ['moreSettings', 'helpSupport'], ui: FUI() });
+    t.L.applyAccess({ denied: ['moreSettings', 'helpSupport'], ui: FUI(), roles: ['staff'] });   // roles: a gated tile (Follow-ups) is shown to staff
     expect(t.shown(t.tile('moreSettings'))).toBe(true);
     expect(t.shown(t.L.elementsOf('helpSupport').sidebar)).toBe(true);
     expect(t.d.querySelectorAll('[data-yc-denied]')).toHaveLength(0);
   });
 
   test('idempotent: re-running neither double-hides nor sticks; a style.display write cannot resurrect a denied item', () => {
-    t.L.applyAccess({ denied: ['newClient', 'cases'] });
+    t.L.applyAccess({ denied: ['newClient', 'cases'], roles: ['staff'] });
     const n = t.d.querySelectorAll('[data-yc-denied]').length;
     expect(n).toBe(4);                                     // newClient ×2 + cases ×2
-    t.L.applyAccess({ denied: ['newClient', 'cases'] });
+    t.L.applyAccess({ denied: ['newClient', 'cases'], roles: ['staff'] });
     expect(t.d.querySelectorAll('[data-yc-denied]')).toHaveLength(n);
     const c = t.L.elementsOf('newClient');
     c.sidebar.style.display = ''; c.home.style.display = '';   // what an element's owner may do to it
     expect([t.shown(c.sidebar), t.shown(c.home)]).toEqual([false, false]);
     expect(t.L.effectiveRegistry().map((e) => e.id)).not.toContain('newClient');
-    t.L.applyAccess({ denied: [] });                      // lifted → back
+    t.L.applyAccess({ denied: [], roles: ['staff'] });    // lifted → back
     expect(t.d.querySelectorAll('[data-yc-denied]')).toHaveLength(0);
     expect([t.shown(c.sidebar), t.shown(c.home)]).toEqual([true, true]);
     expect(t.L.effectiveRegistry().map((e) => e.id)).toContain('newClient');

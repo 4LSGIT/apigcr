@@ -87,7 +87,8 @@
  *   otherwise                 → stays open, fields filled.
  * personal keeps no want / suggested_action. handled_live and ack_eligible
  * live only in the event detail (F5 reads them). owner_user_id comes from the
- * followup_owner_<role> setting, else followup_owner_default, else NULL.
+ * followup_owner_<role> setting, else followup_owner_default, else NULL — unless
+ * a person reassigned the item (a 'reassigned' event): then it is left as they set it.
  * priority is the model's; the "event within 3 days" raise is computed at READ
  * time (effectivePriority) — it is the clock, so it is never stored.
  * case_id is linked by code (bestCase), never by the model.
@@ -760,10 +761,16 @@ async function writeVerdict(db, item, c, verdict, d, { callId, cfg }) {
   const want = personal ? null : verdict.want;
   const action = personal ? null : verdict.suggested_action;
   const owner = cfg.owners[verdict.owner_role] != null ? cfg.owners[verdict.owner_role] : cfg.owners.office;
+  // A person's reassignment sticks for the life of the item (Follow-ups F4 review, 2026-12-10): when the
+  // item has a 'reassigned' event the routed owner is NOT written — decided in this one UPDATE, never by
+  // a read-then-write that a click between the two could slip past.
   return withTransaction(db, async (conn) => {
     const [u] = await conn.query(
       `UPDATE followup_items
-          SET category = ?, needs_reply = ?, want = ?, suggested_action = ?, priority = ?, owner_user_id = ?, case_id = ?,
+          SET category = ?, needs_reply = ?, want = ?, suggested_action = ?, priority = ?,
+              owner_user_id = IF(EXISTS (SELECT 1 FROM followup_events e WHERE e.item_id = followup_items.id AND e.action = 'reassigned'),
+                                 owner_user_id, ?),
+              case_id = ?,
               ai_call_id = ?, triaged_at = UTC_TIMESTAMP(), triage_hash = ?,
               state = ?, closed_at = IF(? = 'open', NULL, UTC_TIMESTAMP()), closed_by = NULL, close_reason = ?
         WHERE id = ? AND state = 'open' AND last_inbound_at <=> ?`,
@@ -775,6 +782,27 @@ async function writeVerdict(db, item, c, verdict, d, { callId, cfg }) {
         model: cfg.model, prompt_version: promptVersion() })]);
     return true;
   }, { retries: 1 });
+}
+
+/** The errors that mean writeVerdict's span lost a lock — rolled back whole, safe to re-run. */
+const LOCK_LOST = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
+
+/**
+ * writeVerdict, re-run ONCE when its span loses a lock. A person's click on the Follow-ups page
+ * locks uk_followup_open then PRIMARY, the reverse of this UPDATE's PRIMARY then uk_followup_open
+ * (Follow-ups F4), so either side can be the deadlock victim. The span is pure DB, so a re-run is
+ * safe. A second loss answers false — counted as raced by the caller: the item's triage_hash is not
+ * written, so the next tick re-sends it, and the batch goes on (the calls already made are kept).
+ */
+async function writeVerdictOrRace(db, ...args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await writeVerdict(db, ...args);
+    } catch (e) {
+      if (!e || !LOCK_LOST.has(e.code)) throw e;
+      if (attempt >= 2) return false;
+    }
+  }
 }
 
 async function writeFailure(db, item, hash, code, why) {
@@ -873,7 +901,7 @@ async function runTriage(db, opts = {}) {
       out[d.action === 'triaged' ? 'triaged' : d.action]++;
       continue;
     }
-    const wrote = await writeVerdict(db, it, c, v.verdict, d, { callId: r.callId, cfg });
+    const wrote = await writeVerdictOrRace(db, it, c, v.verdict, d, { callId: r.callId, cfg });
     if (!wrote) { out.raced++; continue; }
     if (d.kept === 'restored') out.kept_restored++;
     if (d.kept === 'bare_call') out.kept_bare_call++;

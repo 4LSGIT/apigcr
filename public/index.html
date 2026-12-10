@@ -331,9 +331,10 @@
       // only: the route still refuses.
       var CAP_ROOT = { 'firm.settings': false, 'users.manage': true, 'users.impersonate': false, 'automations.manage': false, 'archives.purge': false,
         'comms.read_all': false, 'templates.code': false, 'tools.author': true, 'system.settings': false, 'firm.lists': false,
-        'campaigns.bulk': false };
-      var ROLE_CAPS = { admin: ['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk'], attorney: ['comms.read_all'],
-        form_dev: ['templates.code'], staff: ['firm.lists'], automation: [] };
+        'campaigns.bulk': false, 'followups.view': false, 'followups.manage': false };
+      var ROLE_CAPS = { admin: ['firm.settings', 'automations.manage', 'archives.purge', 'campaigns.bulk', 'followups.view', 'followups.manage'],
+        attorney: ['comms.read_all', 'followups.view', 'followups.manage'],
+        form_dev: ['templates.code'], staff: ['firm.lists', 'followups.view', 'followups.manage'], automation: [] };
       function gatePasses(gate, opts) {
         if (gate == null) return true;
         if (gate !== 'su' && !hasOwn(CAP_ROOT, gate)) { warn('unknown gate "' + gate + '" — hidden'); return false; }
@@ -3579,6 +3580,13 @@
        data-src as tabPipeline. -->
   <div id="tabLeads" class="tab-main">
     <iframe data-src="/leads.html" title="Leads"></iframe>
+  </div>
+
+  <!-- Follow-ups F4 — public/followups.html over GET /api/followups. Same lazy
+       data-src as tabLeads. ?open=tabFollowups~item-<id> hands the pane an item
+       to open (ycSubTab leaf). -->
+  <div id="tabFollowups" class="tab-main">
+    <iframe data-src="/followups.html" title="Follow-ups"></iframe>
   </div>
 
   <!-- Comms hub — promoted from its Admin pilot tile (mailbox arc S2,
@@ -9663,7 +9671,7 @@ async function initAuth() {
         const names = {
           tabHome: 'Home', tabCases: 'Cases', tabContacts: 'Contacts', tabAppts: 'Appointments',
           tabCalendar: 'Calendar', tabTasks: 'Tasks', tabComms: 'Comms',
-          tabLogs: 'Log', tabBills: 'Bills', tabPipeline: 'Pipeline Board', tabLeads: 'Leads', tabMore: 'More Features',
+          tabLogs: 'Log', tabBills: 'Bills', tabPipeline: 'Pipeline Board', tabLeads: 'Leads', tabFollowups: 'Follow-ups', tabMore: 'More Features',
           tabSettings: 'Settings', tabAdmin: 'Admin', tabAll: 'All features',
         };
         displayLabel = names[active.tab] || 'Current workspace';

@@ -59,7 +59,13 @@
  *                   new sources must be zero-migration.
  *     - `send_assignment_email: false` suppresses the canned assignment
  *       email so the caller can send its own containing action_url.
- *       It does NOT suppress the due-date reminder — omit `due` for that.
+ *       It does NOT suppress the due-date reminder — omit `due` for that,
+ *       or pass `schedule_reminders: false`.
+ *     - `schedule_reminders: false` (default true) writes the task with its
+ *       dates but schedules NO due / start reminder: for a caller that creates
+ *       the task inside its own transaction and must schedule only after its
+ *       COMMIT (Follow-ups F4 Make task: scheduleDueReminder post-commit), so a
+ *       rolled-back span can never leave a scheduled_jobs row behind.
  *
  * Session-key tasks (access-control D3, ACCESS_CONTROL_DESIGN §5.10):
  *   routes/api.keyTasks.js lets a session key holding `tasks.own` create tasks
@@ -1222,6 +1228,10 @@ async function getTaskHistory(db, taskId) {
  *                                               so the caller can send its own containing
  *                                               action_url. Does NOT suppress the due-date
  *                                               reminder — omit `due` for that.
+ * @param {boolean} [opts.schedule_reminders=true]
+ *                                               false → schedule neither the due nor the start
+ *                                               reminder; the caller schedules them itself
+ *                                               (scheduleDueReminder) after its own commit.
  * @param {number}  [opts.session_key_id=null]   D3: the owning session key
  *                                               (tasks.task_session_key_id). The INSERT names
  *                                               the column ONLY when this is given.
@@ -1246,6 +1256,7 @@ async function createTask(db, {
   link_id   = null,
   source                = null,
   send_assignment_email = true,
+  schedule_reminders    = true,
   session_key_id        = null,
   log_extra             = null
 }) {
@@ -1322,11 +1333,13 @@ async function createTask(db, {
       if (!task) return;
       if (send_assignment_email) await notifyAssignment(db, task);
       // Intentionally NOT gated on send_assignment_email — the reminders are a
-      // separate channel. A caller that wants neither email omits `due`/`start`.
-      if (due) await scheduleDueReminder(db, taskId, due);
+      // separate channel. A caller that wants neither email omits `due`/`start`;
+      // a caller in its own transaction passes schedule_reminders:false and
+      // schedules after its commit.
+      if (schedule_reminders && due) await scheduleDueReminder(db, taskId, due);
       // Start reminder: the "now it's live" nudge for a deferred task. Skipped
       // when start === due, so a same-day task doesn't fire twice.
-      if (start && String(start).slice(0, 10) !== String(due || '').slice(0, 10)) {
+      if (schedule_reminders && start && String(start).slice(0, 10) !== String(due || '').slice(0, 10)) {
         await scheduleStartReminder(db, taskId, start);
       }
     } catch (err) {
@@ -1639,6 +1652,7 @@ module.exports = {
   getSessionKeyTask,
   findAssignableStaff,
   countRecentSessionKeyTasks,
+  notifyAssignment, // Follow-ups F4: Make task sends it after its own commit
   scheduleDueReminder,
   cancelDueReminder,
   scheduleStartReminder,

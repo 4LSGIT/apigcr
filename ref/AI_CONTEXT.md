@@ -4633,8 +4633,8 @@ Manual: 01-YisraCase-overview/02-contacts.md.
 ## ═══════════════════════════════════════════════════════════════
 
 Design and as-built record: `ref/FOLLOWUPS_DESIGN.md` (§5 the engine, §13 per
-slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; the
-digest (F3), the page (F4) and the acknowledgement (F5) are not built.
+slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; F4
+(12-10) is the page; the digest (F3) and the acknowledgement (F5) are not built.
 
 **Sweep (F1):** `followup_sweep` (recurring job `idempotency_key
 followup_sweep`, every 10 min; CTA-denied; switch `followup_sweep_enabled`,
@@ -4698,11 +4698,55 @@ F1's attribution and `after_newest_inbound`, every row with its firm-local
 time; an item with a row younger than F1's commit lag waits a tick (filtered
 before the batch); the sweep runs triage only on a caught-up tick
 (`sweep_behind` otherwise); `logContent:false`. (4) The write is guarded on the
-`last_inbound_at` read (`raced` otherwise). (5) Daily cap counted from
+`last_inbound_at` read (`raced` otherwise); a verdict span that loses a lock
+re-runs once, a second loss is `raced` and the batch goes on. (5) Daily cap counted from
 `ai_calls` (`prompt_key followup_triage`), one warning a day at the cap;
 a crash alert is graded (transient and first of the day → warning).
 `case_id` by code (`bestCase`); the 3-day priority raise at READ time
-(`effectivePriority`), never stored. Seed: `scripts/followupsF2Migrate.js
+(`effectivePriority`), never stored. (6) A person's reassignment sticks: the
+verdict's UPDATE leaves `owner_user_id` alone when the item has a
+`reassigned` event (decided in that one statement, never read-then-write).
+Seed: `scripts/followupsF2Migrate.js
 --apply` BEFORE the backend; checkpoint and re-triage:
 `scripts/followupsF2Eval.js`. Twin: `tests/followupTriage.mysql.test.js`.
 Design §13 F2.
+
+**Page (F4):** `public/followups.html` (`#tabFollowups`; registry item
+`followups`, gate `followups.view`) → `routes/api.followups.js` →
+`services/followupListService.js` (the READ MODEL, shared with F3's digest:
+`listFollowups` / `rowById`) and `services/followupActionService.js` (the six
+actions + details). Invariants: (1) the effective state, the group and the
+dropped set are decided ONLY in the read model — an expired snooze reads
+`open` everywhere, at read time, never written back; `unknown_calls` = active
++ category `unknown` + `phone:` party + latest `triaged` event's `detail.kept`
+in `GROUP_MARKERS` (`bare_call`), never channels or text. (2) Every action is
+one `withTransaction(retries:0)`. An active item is locked in the SWEEP'S
+order — plain read of `open_uniq` on the pool BEFORE the span (inside, it
+would start the span's snapshot before the lock), then `… WHERE open_uniq = ?
+FOR UPDATE`, then id + state re-checked under the lock — the sweep's order while the key
+is unchanged. A closed item is locked by id, and so is one re-keyed between
+the read and the lock (rekey pass, merge winner, another click's restore):
+active and PRIMARY-first, that one CAN deadlock `lockOpen` and relies on the
+re-run. Any span that loses a lock
+(`ER_LOCK_DEADLOCK` / `ER_LOCK_WAIT_TIMEOUT`; restore also `ER_DUP_ENTRY`)
+re-runs once, then 409 `busy` — never a 500. Guarded on the item's
+state (not open/snoozed → 200 `changed:false`), one `followup_events` row
+with actor `user:<users.user>` (the View-as target), and a close always sets
+`closed_by` — that is what keeps a person's close out of the dropped view and
+out of `--retriage`; the next inbound opens a NEW item. (3) Done / Not needed
+/ Snooze / Make task send `expect_last_inbound_at`; a newer inbound is 409
+`changed`. (4) Make task creates through the span's connection with
+`schedule_reminders:false`; nothing is scheduled in the span — the due
+reminder (`scheduleDueReminder`) and the assignee's mail
+(`taskService.notifyAssignment`) go after commit, each with its own catch.
+(5) Restore's re-run is the SAME span (merge if an open item now exists,
+re-open if none), never a success it did not make, and records `restored` on
+the open item too (`{restored_from}`), so triage's lookup holds through its
+key. (6) An API key reads, never acts (`no_user`); user ids are 1–127 (signed
+TINYINT columns, `USER_ID_MAX`, a test reads the dump). (7) Details never
+return a verdict's `want` / `suggested_action` in event detail. Capabilities `followups.view` /
+`followups.manage` (staff, attorney, admin). Bus address `followup:<id>`
+(response `changes`; a merge refetches `merged_into`). Deep link
+`?open=tabFollowups~item-<id>`. Comments: `scripts/followupsF4EventComments.js
+--apply` (a re-run of `followupsF2Migrate.js --apply` reverts the action
+comment). Manual `manual/01-YisraCase-overview/19-follow-ups.md`; design §13 F4.

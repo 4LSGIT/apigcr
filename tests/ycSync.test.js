@@ -3248,3 +3248,55 @@ describe('_sniff — guided re-link (A11.1)', () => {
     expect(seen).toEqual([]);
   });
 });
+
+// ─────────────────────────────────────────────────────────────
+// _sniff — Follow-ups (F4): the six action routes of routes/api.followups.js
+// ─────────────────────────────────────────────────────────────
+
+describe('_sniff — follow-up matchers (F4)', () => {
+  const SEGS = ['done', 'snooze', 'not-needed', 'reassign', 'task', 'restore'];
+  const spyF = (w) => { const seen = []; w.YC.on('followup:*', '*', (f, m) => seen.push([m.addr, f, m.origin])); return seen; };
+
+  test('the route file and the matcher name the same six segments', () => {
+    expect(Object.keys(require('../routes/api.followups').ROUTE_ACTIONS)).toEqual(SEGS);
+  });
+
+  test('every action announces its diff on followup:<id>, one message, values not markers', () => {
+    const w = mkWindow();
+    const seen = spyF(w);
+    for (const s of SEGS) w.YC._sniff('POST', `/api/followups/42/${s}`, { status: 'success', changed: true, changes: { state: 'done', close_reason: 'manual' } });
+    expect(seen.map((x) => x[0])).toEqual(SEGS.map(() => 'followup:42'));
+    expect(seen[0][1]).toEqual({ state: 'done', close_reason: 'manual' });
+    expect(seen.map((x) => x[2])).toEqual(SEGS.map((s) => `auto:POST /api/followups/42/${s}`));
+  });
+
+  test('a restore merged into another open item refetches that item; the dropped one has no diff', () => {
+    const w = mkWindow();
+    const seen = spyF(w);
+    w.YC._sniff('POST', '/api/followups/42/restore', { status: 'success', changed: true, changes: {}, merged_into: 77 });
+    expect(seen.map((x) => [x[0], x[1]])).toEqual([['followup:77', { yc_refetch: 1 }]]);
+  });
+
+  test('fails closed: a second click, no diff, a bad merged_into, another verb, the list and the detail', () => {
+    const w = mkWindow();
+    const seen = spyF(w);
+    w.YC._sniff('POST', '/api/followups/42/done', { status: 'success', changed: false, changes: {}, message: 'Already closed.' });
+    w.YC._sniff('POST', '/api/followups/42/done', { status: 'success' });
+    w.YC._sniff('POST', '/api/followups/42/done', null);
+    w.YC._sniff('POST', '/api/followups/42/done', { changes: ['state'] });
+    w.YC._sniff('POST', '/api/followups/42/restore', { changes: {}, merged_into: 42 });
+    w.YC._sniff('POST', '/api/followups/42/restore', { changes: {}, merged_into: '77' });
+    w.YC._sniff('POST', '/api/followups/42/restore', { changes: {}, merged_into: 0 });
+    w.YC._sniff('POST', '/api/followups/42/restore', { changes: {}, merged_into: 7.5 });
+    w.YC._sniff('PATCH', '/api/followups/42/done', { changes: { state: 'done' } });
+    w.YC._sniff('DELETE', '/api/followups/42/done', { changes: { state: 'done' } });
+    w.YC._sniff('POST', '/api/followups/42/bogus', { changes: { state: 'done' } });
+    w.YC._sniff('POST', '/api/followups/42/done/extra', { changes: { state: 'done' } });
+    w.YC._sniff('POST', '/api/followups/42/restore', { changes: {}, merged_into: true });
+    w.YC._sniff('POST', '/api/followups/abc/done', { changes: { state: 'done' } });
+    w.YC._sniff('POST', '/api/followups/42', { changes: { state: 'done' } });
+    w.YC._sniff('POST', '/api/followups', { changes: { state: 'done' } });
+    w.YC._sniff('GET', '/api/followups/42/done', { changes: { state: 'done' } });
+    expect(seen).toEqual([]);
+  });
+});

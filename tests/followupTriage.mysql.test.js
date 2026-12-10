@@ -723,6 +723,29 @@ d('followup triage — real engine', () => {
     expect(await one('case', { followup_owner_case: null, followup_owner_default: null })).toBe(null);   // rows absent
   });
 
+  test('a person\'s reassignment sticks through a re-triage; an item nobody reassigned follows routing again', async () => {
+    const retriage = async (id) => { await q('UPDATE followup_items SET triage_hash = NULL WHERE id = ?', [id]); return tri(); };
+    const { id } = await clientItem();
+    await tri();
+    expect((await row(id)).owner_user_id).toBe(5);                    // routed: followup_owner_case
+    // F4's reassign: the owner and a 'reassigned' event, as followupActionService writes them
+    await q('UPDATE followup_items SET owner_user_id = 1 WHERE id = ?', [id]);
+    await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'user:6', 'reassigned', '{\"from\": 5, \"to\": 1}')", [id]);
+    expect(await retriage(id)).toMatchObject({ called: 1, triaged: 1 });
+    expect(await row(id)).toMatchObject({ owner_user_id: 1, triage_hash: expect.any(String) });   // kept; the verdict still written
+    // reassigned to nobody sticks too
+    await q('UPDATE followup_items SET owner_user_id = NULL WHERE id = ?', [id]);
+    expect(await retriage(id)).toMatchObject({ called: 1, triaged: 1 });
+    expect((await row(id)).owner_user_id).toBe(null);
+    // the same owner change with no 'reassigned' event: routing writes the owner again
+    await reset();
+    const other = await clientItem();
+    await tri();
+    await q('UPDATE followup_items SET owner_user_id = 1 WHERE id = ?', [other.id]);
+    expect(await retriage(other.id)).toMatchObject({ called: 1, triaged: 1 });
+    expect((await row(other.id)).owner_user_id).toBe(5);
+  });
+
   test('the <staff> block names active staff by role and never an automation or a former user', async () => {
     await clientItem();
     await tri();
@@ -803,6 +826,63 @@ d('followup triage — real engine', () => {
       expect(await tri()).toMatchObject({ called: 1, raced: 1, dismissed: 0 });
       expect(await row(id)).toMatchObject({ state: 'open', category: null, triage_hash: null });
       expect(await evs(id)).toEqual([]);
+    });
+  });
+
+  // ── A verdict write that loses a lock (a Follow-ups click locks in the reverse order) ──
+  describe('a verdict span that loses its lock', () => {
+    /** Make the verdict UPDATE of `itemId` fail as a lost lock, `times` times (the pool's own reads untouched). */
+    function loseLock(itemId, times, code = 'ER_LOCK_DEADLOCK') {
+      let left = times;
+      const proto = Object.getPrototypeOf(pool);
+      return jest.spyOn(pool, 'getConnection').mockImplementation(async function () {
+        const conn = await proto.getConnection.call(pool);
+        const q0 = conn.query.bind(conn);
+        conn.query = async (sql, params, ...rest) => {
+          if (/^\s*UPDATE followup_items\s+SET category = \?/.test(String(sql)) && Array.isArray(params)
+            && Number(params[params.length - 2]) === itemId && left > 0) {
+            left--;
+            throw Object.assign(new Error('Deadlock found when trying to get lock; try restarting transaction'), { code });
+          }
+          return q0(sql, params, ...rest);
+        };
+        const rel = conn.release.bind(conn);
+        conn.release = () => { conn.query = q0; rel(); };
+        return conn;
+      });
+    }
+
+    test.each(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'])('lost once (%s) → the span re-runs and the verdict is written', async (code) => {
+      const { id } = await clientItem();
+      const spy = loseLock(id, 1, code);
+      let r;
+      try { r = await tri(); } finally { spy.mockRestore(); }
+      expect(r).toMatchObject({ called: 1, triaged: 1, raced: 0, failed: 0 });
+      expect(await row(id)).toMatchObject({ state: 'open', category: 'client', triage_hash: expect.any(String) });
+      expect((await evs(id)).map((e) => e.action)).toEqual(['triaged']);
+    });
+
+    test('lost twice → raced: nothing written, the hash unset (re-sent next tick), the next item in the batch still triaged, nothing thrown', async () => {
+      const a = await clientItem();
+      const b = await clientItem({ cid: 102, caseId: 'C-1002', email: 'sam@example.com' });
+      expect(a.id).toBeLessThan(b.id);                                    // a is first in the batch
+      const spy = loseLock(a.id, 2);
+      let r;
+      try { r = await tri(); } finally { spy.mockRestore(); }
+      expect(r).toMatchObject({ called: 2, triaged: 1, raced: 1, failed: 0 });
+      expect(await row(a.id)).toMatchObject({ state: 'open', category: null, triage_hash: null });
+      expect(await evs(a.id)).toEqual([]);
+      expect(await row(b.id)).toMatchObject({ category: 'client', triage_hash: expect.any(String) });
+      // the next tick re-sends the raced item and writes it
+      expect(await tri()).toMatchObject({ called: 1, triaged: 1, unchanged: 1 });
+      expect(await row(a.id)).toMatchObject({ category: 'client', triage_hash: expect.any(String) });
+    });
+
+    test('any other error still stops the stage (not swallowed as raced)', async () => {
+      const { id } = await clientItem();
+      const spy = loseLock(id, 1, 'ER_BAD_FIELD_ERROR');
+      try { await expect(tri()).rejects.toMatchObject({ code: 'ER_BAD_FIELD_ERROR' }); } finally { spy.mockRestore(); }
+      expect(await row(id)).toMatchObject({ category: null, triage_hash: null });
     });
   });
 

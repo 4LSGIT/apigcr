@@ -9,7 +9,7 @@ hosts, at the widths you pass:
 | `tabs`    | every sidebar tab, plus the Calendar tab's List (rows + quick actions) and Grid modes, and All's "Customize my launcher" layout editor (open on Home, its shortcut picker, the Sidebar tab and its section-label box, its Firm pages, Keyboard shortcuts and My buttons tabs). The loop opens each tab bare, so a list tab draws no rows: Cases (`tab:tabCases:rows:*`, every Caption mode, `fixtures/api/cases.json`), Contacts (`tab:tabContacts:rows`, `fixtures/api/contacts.json`) and Appts (`tab:tabAppts:rows`, `fixtures/api/appts.json`) each have their own rows pass; Events is still measured on its headers only |
 | `panels`  | every More Features / Admin panel (each `[data-target]` tile — new tiles are picked up automatically), plus sub-surfaces for some (below) |
 | `files`   | a case file and a contact file, and every tab inside each (Refresh is skipped: it opens a reload confirm) |
-| `dialogs` | New Client (blank, and with its already-on-file box), New Case, New Appointment, New Event, Reschedule, Show Appointment, the two deadline quick actions (complete, cancel), the two Log adopt dialogs (case docket, phone/email), the Code dialog (opened from the launcher, a long result run in it), the Columns modals on Cases and Contacts (the four tabs share the component; each opens with its fixture custom column turned ON, so the modal's long-label row and the grown table header both face the width check) |
+| `dialogs` | New Client (blank, and with its already-on-file box), New Case, New Appointment, New Event, Reschedule, Show Appointment, the two deadline quick actions (complete, cancel), the two Log adopt dialogs (case docket, phone/email), the Code dialog (opened from the launcher, a long result run in it), the Columns modals on Cases and Contacts (the four tabs share the component; each opens with its fixture custom column turned ON, so the modal's long-label row and the grown table header both face the width check), and the Follow-ups page's folded Unknown callers group opened plus its Details, Snooze, Reassign and Make task dialogs (`dialog:followups-*`) |
 
 For each surface it records **horizontal overflow**: the shell document, the
 pane document, any visible nested frame (e.g. `tasks.html` inside a case tab),
@@ -153,6 +153,10 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   does; `…/:key/history` per key (`app-settings/firm_name/history.json`);
   PUT and restore echo. `credentials.json` feeds the System tab's credential
   pickers (and the API Tester's).
+- `GET /api/followups` (Follow-ups F4): `fixtures/api/followups.json` — every group at once (the mock ignores
+  the query): a long contact name, an overlong address, a long want holding an unbroken URL, four channel badges, a
+  snoozed lead, two unknown callers, a closed and a dropped row; `followups/1.json` is the Details dialog (a long
+  subject, an unbroken text, a withheld recording). The tab pass measures the rows (`tab:tabFollowups`).
 - `GET /api/brands`, `/api/booking-views`, `/api/booking-views/providers` (brands arc BR1c): `fixtures/api/brands.json`
   — a brand with an overlong name, slug, email and links and a sender that is no longer offered, a plain one, a retired
   one — and three booking views, one on each kind of brand. They feed Config → Brands (`panel:caseConfigDiv:brands`,
