@@ -6,7 +6,10 @@
  * `auth token`, plus the three GETs scripts/frontDoor.js makes itself, and —
  * for `prove` — the two paths of the APP a public host's proofs ask, and the
  * app's answers on a PORTAL host (portalHostAnswer below, a copy of the
- * allowlist in routes/pageLanding.js). It
+ * allowlist in routes/pageLanding.js), and on a CLIENT's own hostname — a
+ * landing host (landingHostAnswer below, a copy of that file's dead end) —
+ * plus the Cloudflare for SaaS calls of the `platform` and `hostname` stages
+ * (custom hostnames, the fallback origin, the quota: saasHandle below). It
  * RECORDS every request (method, URL, headers, body) so a rehearsal can
  * assert what the real CLI sent (scripts/front-door/stubRun.js).
  *
@@ -17,6 +20,9 @@
  *          (wrangler-dist/cli.js; the function is named at the route)
  *   [live] what the real API answered to a read-only call on 2026-12-08
  *   [doc]  developers.cloudflare.com/api
+ *   [docs 2026-12-10]  the custom-hostname pages of developers.cloudflare.com
+ *          read that day; what those pages do not say is marked UNVERIFIED
+ *          at the line, and the script depends on none of it
  * Fields wrangler does not read are left out rather than invented. What the
  * REAL API would refuse that this accepts is unknown by construction: the
  * rehearsal proves what wrangler SENDS and that the script handles what
@@ -84,6 +90,25 @@ function portalHostAnswer(method, rawUrl, { fromFrontDoor = true, publicHost = n
   return notFound;
 }
 
+// ── a CLIENT's own hostname: a landing host, as the app answers one ─────────
+// [src routes/pageLanding.js: deadPage — `Cache-Control: no-store`, then a 302 (303 for a POST) to the site when it is
+//  an http(s) URL, else 404 text "Not found"; landingAllowed — `/api/manage-config` for a read, the diagnostic path only
+//  for a request the front door sent; the host middleware's last step — 405 for any other method]. A copy of the DEAD
+//  END only: of the allowlist, the two lines `prove` asks are here and no other, so any other path is answered as dead
+//  whether or not the app would serve it. tests/frontDoorScript.test.js reads that file and fails when a copied line
+//  no longer stands there.
+function landingHostAnswer(method, rawUrl, { fromFrontDoor = true, deadUrl = null } = {}) {
+  const q = rawUrl.indexOf('?');
+  const p = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
+  const isRead = method === 'GET' || method === 'HEAD';
+  if (p === '/api/manage-config') { if (isRead) return null; }
+  else if (p === FRONT_DOOR_DIAG) { if ((isRead || method === 'POST') && fromFrontDoor) return null; }
+  if (!isRead && method !== 'POST') return { status: 405, text: 'Method Not Allowed', headers: { allow: 'GET, HEAD, POST', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
+  const url = String(deadUrl || '').trim();
+  if (/^https?:\/\//i.test(url)) return { status: method === 'POST' ? 303 : 302, text: '', headers: { 'cache-control': 'no-store', location: url } };
+  return { status: 404, text: 'Not found', headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
+}
+
 function createStub({ accountId, otherAccountId, zoneName = 'example-platform.test', appCommit = 'stubstubstubstubstubstubstubstubstubstub' } = {}) {
   const requests = [];                 // every request, in order
   const unmodelled = [];               // requests no route below knows
@@ -104,6 +129,45 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     zones.set(name, z);
     return z;
   };
+  // A zone that carries Cloudflare for SaaS: custom hostnames, a fallback origin, a quota. Its calls are answered only
+  // to `token` (an API token of the stand-in's own — wrangler's login token is refused there, as a token without the
+  // permission would be). What a rehearsal bends:
+  //   auth        401 | 403: every custom-hostname call is refused, whatever token it carries
+  //   delayMs     every custom-hostname call is answered this late (a time limit is then what ends it)
+  //   postLost    the next POST creates the hostname and answers 500 (the answer was lost, the write was not)
+  //   postRefuse  the next POST creates nothing and answers 500
+  //   deleteKeeps the next DELETE answers success and deletes nothing
+  //   fallback    null = not set
+  const addSaasZone = (name, { token, fallbackOrigin = 'fallback.' + name } = {}) => {
+    const z = addZone(name);
+    z.saas = {
+      token, hostnames: [], auth: null, delayMs: 0, postLost: 0, postRefuse: 0, deleteKeeps: 0, posts: [], deletes: [],
+      fallback: { origin: fallbackOrigin, status: 'active', errors: [], created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' },
+      quota: { allocated: 100, hard_cap: 50000 },
+    };
+    return z;
+  };
+  /**
+   * A custom hostname one step further along [docs 2026-12-10, "Hostname validation" status table and the two enums
+   * of List Custom Hostnames]: created `pending` / ssl `initializing` → `pending` / `pending_validation` (the client's
+   * record is not there yet: both carry an error) → `active` / `pending_validation` (the record is seen; the
+   * certificate is not issued) → `active` / `active`. → the record's new [status, ssl.status]
+   */
+  const walk = (rec) => {
+    const at = `${rec.status}/${rec.ssl.status}`;
+    if (at === 'pending/initializing') {
+      rec.ssl.status = 'pending_validation';
+      rec.verification_errors = ['stand-in: the hostname does not point at the zone yet'];
+      rec.ssl.validation_errors = [{ message: 'stand-in: the validation request found nothing at the hostname' }];
+    } else if (at === 'pending/pending_validation') { rec.status = 'active'; delete rec.verification_errors; }
+    else if (at === 'active/pending_validation') { rec.ssl.status = 'active'; delete rec.ssl.validation_errors; }
+    return [rec.status, rec.ssl.status];
+  };
+  const seedHostname = (z, hostname, over = {}) => {
+    const rec = { id: uuid(), hostname, status: 'pending', ssl: { id: uuid(), status: 'initializing', method: 'http', type: 'dv' }, created_at: new Date().toISOString(), ...over };
+    z.saas.hostnames.push(rec);
+    return rec;
+  };
   // The app as `prove` sees it, off until a rehearsal sets it:
   //   { key, host, kind, mode, throughHost, cache, keyless }   throughHost = the Host header (host:port) that means
   //   "this request came through the Worker"; any other Host is the direct path. cache = a cf-cache-status to answer with.
@@ -117,10 +181,93 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   const err = (status, code, message) => ({ status, body: { success: false, errors: [{ code, message }], messages: [], result: null } });
   const missing = () => err(404, 10007, 'This Worker does not exist on your account.');
 
+  /**
+   * Cloudflare for SaaS on zone `z` [docs 2026-12-10]:
+   *   GET    /custom_hostnames            query `hostname` ("Fully qualified domain name to match against"), `id`, `page`
+   *                                       (default 1), `per_page` (5–1000, default 20); result[] and
+   *                                       result_info { count, page, per_page, total_count, total_pages }
+   *   POST   /custom_hostnames            body `hostname` (required), `ssl` { method, type }; the answer "may not
+   *                                       return" the validation records — a later GET does: none are in it here
+   *   GET    /custom_hostnames/{id}       the record
+   *   DELETE /custom_hostnames/{id}       the example's result is { id }
+   *   GET    /custom_hostnames/fallback_origin   result { origin, status, errors, created_at, updated_at }
+   *   GET    /custom_hostnames/quota      allocated, used, exceeded, hard_cap
+   * A record: id, hostname, status, ssl { id, status, method, type, validation_errors[{ message }] },
+   * verification_errors[strings], created_at — the fields the script reads and the pages show.
+   * UNVERIFIED, each chosen so that the script must not lean on it:
+   *   - whether the `hostname` filter is exact: here it MATCHES ANY NAME THAT CONTAINS the value, so a script that
+   *     took the first result for the name would be caught;
+   *   - the body and code of a 401 / 403, of a duplicate POST (409 here), of a POST past the quota, of a GET or DELETE
+   *     of an id that does not exist (404 here), and of a fallback origin that is not set (404 here);
+   *   - that the quota answer comes in the usual envelope, and that DELETE's does.
+   */
+  function saasHandle(z, method, tail, u, bodyBuf, headers) {
+    const S = z.saas;
+    if (S.auth) return err(S.auth, 10000, 'Authentication error');
+    if (headers.authorization !== 'Bearer ' + S.token) return err(403, 10000, 'Authentication error');
+    const used = () => S.hostnames.length;
+    if (method === 'GET' && tail === '/fallback_origin') return S.fallback ? ok({ ...S.fallback }) : err(404, 1414, 'stand-in: no fallback origin is set');
+    if (method === 'GET' && tail === '/quota') return ok({ allocated: S.quota.allocated, used: used(), exceeded: used() > S.quota.allocated, hard_cap: S.quota.hard_cap });
+    if (method === 'GET' && tail === '') {
+      const hn = u.searchParams.get('hostname'); const id = u.searchParams.get('id');
+      const all = S.hostnames.filter((r) => (hn == null || r.hostname.includes(hn.toLowerCase())) && (id == null || r.id === id));
+      const per = Math.min(1000, Math.max(5, Number(u.searchParams.get('per_page')) || 20));
+      const page = Math.max(1, Number(u.searchParams.get('page')) || 1);
+      const slice = all.slice((page - 1) * per, page * per);
+      return ok(slice.map((r) => JSON.parse(JSON.stringify(r))), { result_info: { count: slice.length, page, per_page: per, total_count: all.length, total_pages: Math.ceil(all.length / per) } });
+    }
+    if (method === 'POST' && tail === '') {
+      let b;
+      try { b = JSON.parse(bodyBuf.toString('utf8')); } catch (_) { return err(400, 1400, 'stand-in: the body is not JSON'); }
+      S.posts.push(b);
+      if (!b || typeof b.hostname !== 'string' || !b.hostname) return err(400, 1400, 'stand-in: hostname is required');
+      if (S.postRefuse > 0) { S.postRefuse -= 1; return err(500, 1000, 'stand-in: an unknown error has occurred'); }
+      if (S.hostnames.some((r) => r.hostname === b.hostname.toLowerCase())) return err(409, 1406, 'stand-in: a custom hostname of that name exists');
+      if (used() >= S.quota.hard_cap) return err(403, 1404, 'stand-in: the custom hostname quota is reached');
+      const ssl = b.ssl && typeof b.ssl === 'object' ? b.ssl : {};
+      const rec = seedHostname(z, b.hostname.toLowerCase(), { ssl: { id: uuid(), status: 'initializing', method: ssl.method || 'http', type: ssl.type || 'dv' } });
+      if (S.postLost > 0) { S.postLost -= 1; return err(500, 1000, 'stand-in: an unknown error has occurred'); }
+      return ok(JSON.parse(JSON.stringify(rec)));
+    }
+    const one = /^\/([0-9a-f-]{36})$/.exec(tail);
+    if (!one) return null;
+    const at = S.hostnames.findIndex((r) => r.id === one[1]);
+    if (at < 0) return err(404, 1436, 'stand-in: no custom hostname of that id');
+    if (method === 'GET') return ok(JSON.parse(JSON.stringify(S.hostnames[at])));
+    if (method === 'DELETE') {
+      S.deletes.push(one[1]);
+      if (S.deleteKeeps > 0) S.deleteKeeps -= 1;
+      else S.hostnames.splice(at, 1);
+      return ok({ id: one[1] });
+    }
+    return null;
+  }
+
   function handle(method, url, bodyBuf, headers) {
     const u = new URL(url, 'http://stub');
     const p = u.pathname;
 
+    // ── a hostname the app has NO active row for (a client hostname whose row is still pending), come through the
+    //    front door: lib/frontDoor.js refuses it — 421, text/plain "Misdirected Request", no-store — whatever the
+    //    path, key or no key. app.on.unknownHost = true, or an object that bends ONE thing of the answer:
+    //    { status, cacheControl, contentType, text, noCf } ──
+    if (!!app.on && app.on.unknownHost && headers.host === app.on.throughHost && !url.startsWith('/client/v4')) {
+      const b = app.on.unknownHost === true ? {} : app.on.unknownHost;
+      return {
+        status: b.status || 421,
+        text: b.text != null ? b.text : 'Misdirected Request',
+        headers: { 'content-type': b.contentType || 'text/plain; charset=utf-8', 'cache-control': b.cacheControl || 'no-store', ...(b.noCf ? {} : { 'cf-ray': '8f0000000000stub-DTW' }) },
+      };
+    }
+
+    // ── a client's own hostname (a landing host): the dead end comes first, as the host middleware does in the app.
+    //    app.on.landing = true; deadUrl = the site a dead end goes to (none: 404); open = one path that is NOT a dead
+    //    end and answers 200, as the staff app would (the app does not take the host for a landing host) ──
+    if (!!app.on && app.on.landing === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4')) {
+      if (app.on.open && url === app.on.open) return { status: 200, text: '<!doctype html><title>the staff app</title>', headers: { 'content-type': 'text/html; charset=utf-8' } };
+      const dead = landingHostAnswer(method, url, { fromFrontDoor: true, deadUrl: app.on.deadUrl || null });
+      if (dead) return app.on.deadCache ? { ...dead, headers: { ...dead.headers, 'cache-control': app.on.deadCache } } : dead;
+    }
     // ── a portal host: the allowlist comes first, as the gate does in the app (API calls share this server's address) ──
     const viaPortal = !!app.on && app.on.portal === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4');
     if (viaPortal) {
@@ -209,6 +356,11 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
     for (const z of zones.values()) {
       if (method === 'GET' && api === `/zones/${z.id}/workers/routes`) return ok(z.routes.map((r) => ({ ...r })));
+    }
+    for (const z of zones.values()) {
+      if (!z.saas || !api.startsWith(`/zones/${z.id}/custom_hostnames`)) continue;
+      const out = saasHandle(z, method, api.slice(`/zones/${z.id}/custom_hostnames`.length), u, bodyBuf, headers);
+      return out && z.saas.delayMs ? { ...out, delayMs: z.saas.delayMs } : out;
     }
     // [docs 2026-12-09: GET /accounts/:id/workers/domains?hostname= | zone_id= → result[].hostname / .service / .zone_id]
     if (method === 'GET' && api === `/accounts/${accountId}/workers/domains`) {
@@ -307,15 +459,20 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
         out = err(404, 7003, 'stand-in: this request is not modelled');
       }
       rec.status = out.status;
-      res.statusCode = out.status;
-      res.setHeader('content-type', 'application/json');
-      for (const [k, v] of Object.entries(out.headers || {})) res.setHeader(k, v);
-      res.end(out.text != null ? out.text : JSON.stringify(out.body));
+      const send = () => {
+        if (res.destroyed) return;
+        res.statusCode = out.status;
+        res.setHeader('content-type', 'application/json');
+        for (const [k, v] of Object.entries(out.headers || {})) res.setHeader(k, v);
+        res.end(out.text != null ? out.text : JSON.stringify(out.body));
+      };
+      if (out.delayMs) setTimeout(send, out.delayMs).unref();
+      else send();
     });
   });
 
   return {
-    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, app,
+    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, addSaasZone, seedHostname, walk, app,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
@@ -347,4 +504,27 @@ function parseMultipart(body, contentType) {
   return parts;
 }
 
-module.exports = { createStub, parseMultipart, portalAllowed, portalHostAnswer, isMigratedPath, PORTAL_FILE_RE, PORTAL_SHORTLINK_RE, MIGRATED };
+/**
+ * For a test that drives scripts/frontDoor.js main() OUTSIDE rehearsal mode
+ * (its real code path, its real URLs): a `request` that sends what the script
+ * addresses to Cloudflare's API, to the app and to a host to this stand-in on
+ * loopback instead. `real` is the script's own request().
+ *   https://api.cloudflare.com/client/v4/…  → the stand-in's API
+ *   <appOrigin>/…                           → the stand-in as the app, NOT through a host (Host: localhost)
+ *   any other URL                           → the stand-in as "through the host" (Host: 127.0.0.1), IPv4 only —
+ *                                             IPv6 is answered ENETUNREACH, as on a machine with no such road
+ * Every call is pushed to `sent` ({ url, opts }) before it is made.
+ */
+function bridgeRequest(port, real, { appOrigin = null, sent = [] } = {}) {
+  return async (url, opts = {}) => {
+    sent.push({ url: String(url), opts });
+    const u = new URL(url);
+    const tail = opts.rawPath != null ? '/' : u.pathname + u.search;
+    if (u.origin === 'https://api.cloudflare.com') return real(`http://127.0.0.1:${port}${tail}`, opts);
+    if (appOrigin && u.origin === appOrigin) return real(`http://localhost:${port}${tail}`, opts);
+    if (opts.family === 6) throw Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH' });
+    return real(`http://127.0.0.1:${port}${tail}`, { ...opts, family: undefined });
+  };
+}
+
+module.exports = { createStub, parseMultipart, bridgeRequest, landingHostAnswer, portalAllowed, portalHostAnswer, isMigratedPath, PORTAL_FILE_RE, PORTAL_SHORTLINK_RE, MIGRATED };

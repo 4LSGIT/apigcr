@@ -190,7 +190,7 @@ body. Governing migrations in `ref/migrations/`.*
   rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
   **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
   `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
-  `secret` | `rotate` | `host` | `prove`, each read-only without `--apply`, no prompt, a time
+  `secret` | `rotate` | `host` | `prove` | `platform` | `hostname`, each read-only without `--apply`, no prompt, a time
   limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
   through one masker; the Cloud Run env var, the Worker route (or Custom Domain) and the zone
   Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
@@ -222,7 +222,30 @@ body. Governing migrations in `ref/migrations/`.*
   `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
   already read so); a role outside app / public / portal is a NO-GO naming the row, never a
   fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host behind the Worker (the
-  crossover) is covered by neither stage yet. Invariants: (1) the secret lives in the row and on the Worker only and
+  crossover) is covered by neither stage yet. A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
+  only, never run against the real account; the platform zone is not in the account yet; runbook, "A client's own hostname
+  (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
+  Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
+  (`scripts/hostsS5bCustomHostname.js`, CHECK / `--apply`; every stage that needs the column is a NO-GO naming it until then) —
+  the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove
+  --host <h> [--brand <id>]`; these are the one place the script writes to Cloudflare's API itself, with an API token from the
+  environment (`FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN`; masked like every secret), never wrangler's login. Rules:
+  the app must run mode `accept` or `enforce` (`platform`, `hostname add` and `hostname status --apply` are a NO-GO in `off` or
+  when the mode cannot be read: `off` refuses no host, so a pending name would get the staff app);
+  the row is inserted `pending` — a status `lib/publicHosts.js` does not load — never primary, and turned `active` only by
+  `hostname status --apply` when Cloudflare reports the hostname AND its certificate active AND, before the write, the whole
+  platform judgement holds and the name itself, asked without a key per address family, answers the app's refusal of an unknown
+  host through Cloudflare (`421`, `cf-ray`, `no-store`, `text/plain`, `Misdirected Request` — a copy of `lib/frontDoor.js`'s
+  `refuse`, pinned by `tests/frontDoorScript.test.js`; change the app's answer and that copy in one slice); primary only when
+  its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
+  activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then
+  asks Cloudflare — with Cloudflare down or the token missing it is a NO-GO saying the row IS off and the DELETE is still to do;
+  a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming `remove`,
+  never an automatic write, and an active row is left alone only while the hostname reads `active` or `active_redeploying`; ANY
+  route of the platform zone that does not name the Worker is a fault. A rehearsal (`FRONT_DOOR_STUB=1`) refuses any API token
+  that is not a fake (`stub-…`): a real token is never sent to a stand-in. And NO request to a client hostname carries the session key, on any path:
+  `prove` branches before the key is read and `keyedSender` refuses the kind — the client's DNS, proxy or own Cloudflare zone
+  can stand in front of us; the keyed proofs are made on a host whose zone is ours. Invariants: (1) the secret lives in the row and on the Worker only and
   reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
   then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads
   only on a request at least 60 s after its own last settings read and answers that request

@@ -4,7 +4,7 @@
  * The parts of scripts/frontDoor.js that are worth testing on their own
  * (hosts-routes S4b2): the output masker, the bounded child runner, the
  * config file, host-name and address judgement, and the database half of the
- * `secret` / `rotate` / `host` stages (an app host, a brand's public host, and a portal host). No stage logic lives here and nothing
+ * `secret` / `rotate` / `host` / `hostname` stages (an app host, a brand's public host, a portal host, and a client's own hostname). No stage logic lives here and nothing
  * here prints: scripts/frontDoor.js owns every line that reaches a terminal.
  *
  * Tests: tests/frontDoorScript.test.js (in memory) and
@@ -293,7 +293,100 @@ function judgeConfig(kv, file = 'the config file') {
   if (other === account) throw new Error(`CLOUDFLARE_ACCOUNT_ID equals FRONT_DOOR_OTHER_ACCOUNT_ID in ${file} — that is the account the Worker must never go to`);
   if (!RE_VERSION.test(version)) throw new Error(`WRANGLER_VERSION in ${file} must be an exact version (x.y.z)`);
   if (zone && !isHostname(zone)) throw new Error(`FRONT_DOOR_APP_ZONE in ${file} is not a domain name`);
-  return { account, other, version, zone: zone || null, file };
+  return { account, other, version, zone: zone || null, file, ...judgePlatform(kv, zone, file) };
+}
+
+/**
+ * The three keys of a CLIENT's own hostname (Cloudflare for SaaS, hosts-routes
+ * S5b) — all optional until the `platform` / `hostname` stages are used:
+ *   FRONT_DOOR_PLATFORM_ZONE    the zone the custom hostnames are created on.
+ *                               A zone of its own: its route `*` + `/*` takes
+ *                               every hostname of the zone, so it is never
+ *                               FRONT_DOOR_APP_ZONE, nor inside it, nor around it.
+ *   FRONT_DOOR_CNAME_TARGET     what a client points their ONE CNAME at
+ *                               (default hosts.<platform zone>)
+ *   FRONT_DOOR_FALLBACK_ORIGIN  the zone's fallback origin record
+ *                               (default fallback.<platform zone>)
+ * → { platformZone, cnameTarget, fallbackOrigin } — all null when the zone is
+ * not configured. Throws an Error that names no value of the file.
+ */
+function judgePlatform(kv, zone, file) {
+  const read = (k) => String(kv[k] || '').trim().toLowerCase();
+  const platformZone = read('FRONT_DOOR_PLATFORM_ZONE');
+  if (!platformZone) {
+    for (const k of ['FRONT_DOOR_CNAME_TARGET', 'FRONT_DOOR_FALLBACK_ORIGIN']) {
+      if (read(k)) throw new Error(`${k} is set in ${file} without FRONT_DOOR_PLATFORM_ZONE — it is a name under that zone`);
+    }
+    return { platformZone: null, cnameTarget: null, fallbackOrigin: null };
+  }
+  if (!isHostname(platformZone)) throw new Error(`FRONT_DOOR_PLATFORM_ZONE in ${file} is not a domain name`);
+  if (zone && (platformZone === zone || isUnderZone(platformZone, zone) || isUnderZone(zone, platformZone))) {
+    throw new Error(`FRONT_DOOR_PLATFORM_ZONE in ${file} is FRONT_DOOR_APP_ZONE, or one lies inside the other — the zone of client hostnames is a zone of its own: its route */* takes every hostname of the zone`);
+  }
+  const cnameTarget = read('FRONT_DOOR_CNAME_TARGET') || `hosts.${platformZone}`;
+  const fallbackOrigin = read('FRONT_DOOR_FALLBACK_ORIGIN') || `fallback.${platformZone}`;
+  for (const [k, v] of [['FRONT_DOOR_CNAME_TARGET', cnameTarget], ['FRONT_DOOR_FALLBACK_ORIGIN', fallbackOrigin]]) {
+    if (!isHostname(v) || !isUnderZone(v, platformZone)) throw new Error(`${k} in ${file} is not a host name under FRONT_DOOR_PLATFORM_ZONE`);
+  }
+  if (cnameTarget === fallbackOrigin) throw new Error(`FRONT_DOOR_CNAME_TARGET equals FRONT_DOOR_FALLBACK_ORIGIN in ${file} — the target is a CNAME TO the fallback origin: two records, two names`);
+  return { platformZone, cnameTarget, fallbackOrigin };
+}
+
+/**
+ * Why `host` cannot be a client hostname — or null when it can. Pure.
+ *   - fewer than three labels: the apex of a zone, or it may be (which names
+ *     are apexes is not knowable from here; a three-label apex such as
+ *     example.co.uk is the client's to know). A client points ONE CNAME at us,
+ *     an apex cannot carry one, and apex proxying is an Enterprise add-on
+ *     [docs 2026-12-10, Cloudflare for SaaS plans: "Apex proxying/BYOIP … Paid add-on", Enterprise].
+ *   - the platform zone or a name under it: "Do not configure a custom
+ *     hostname which matches the zone name" [docs, same day, getting started],
+ *     and the names under it are ours (the fallback origin, the CNAME target).
+ *   - FRONT_DOOR_APP_ZONE or a name under it: a host of ours is attached by a
+ *     Custom Domain or a route (the `host` stage), never as a custom hostname.
+ */
+function clientHostnameRefusal(host, { platformZone, zone } = {}) {
+  if (!isHostname(host)) return `"${String(host).slice(0, 80)}" is not a lower-case DNS host name`;
+  if (host.split('.').length < 3) return `${host} has fewer than three labels — the apex of a zone, or it may be. A client's hostname is a SUBDOMAIN (www.…, book.…): the client points ONE CNAME at us, an apex cannot carry a CNAME, and apex proxying is an Enterprise add-on at Cloudflare`;
+  if (platformZone && (host === platformZone || isUnderZone(host, platformZone))) return `${host} is the platform zone or a name under it — those names are ours (the fallback origin, the CNAME target), and a custom hostname is never the zone's own name`;
+  if (zone && (host === zone || isUnderZone(host, zone))) return `${host} is under FRONT_DOOR_APP_ZONE — a host of ours is attached by the host stage (a Custom Domain or a route), not as a client's custom hostname`;
+  return null;
+}
+
+/** Cloudflare's id of a custom hostname [docs 2026-12-10, Delete Custom Hostname: custom_hostname_id maxLength 36, minLength 36; the examples are UUIDs]. */
+const RE_CUSTOM_HOSTNAME_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** `status` values that mean the hostname no longer routes to us, or never will [docs, same day, "Validation status": Moved, Deleted, Blocked]. */
+const CUSTOM_HOSTNAME_GONE = Object.freeze(['moved', 'pending_deletion', 'deleted', 'pending_blocked', 'blocked', 'test_blocked']);
+/**
+ * `status` values under which the hostname itself is in service [docs, same day, List Custom Hostnames, the `status`
+ * enum: active, pending, active_redeploying, moved, pending_deletion, deleted, pending_blocked, pending_migration,
+ * pending_provisioned, test_pending, test_active, test_active_apex, test_blocked, test_failed, provisioned, blocked].
+ * The enum is documented; what each value MEANS beyond its name is not, for most of them — so an active row is left
+ * alone only under these two, and every other value is a NO-GO for it.
+ */
+const CUSTOM_HOSTNAME_SERVING = Object.freeze(['active', 'active_redeploying']);
+
+/**
+ * A custom hostname record as Cloudflare answers it, read for what the stages
+ * need. Pure. "Treat a custom hostname as ready for production traffic when:
+ * result.status is active. result.ssl.status is active." [docs 2026-12-10,
+ * Cloudflare for SaaS getting started, "Check when a custom hostname is ready"]
+ * → { id, hostname, status, ssl, ready, gone, errors: [text…] }
+ *   errors = verification_errors (strings) and ssl.validation_errors[].message
+ *   [docs, same day, List Custom Hostnames: both fields as shown in the response example].
+ */
+function customHostnameState(rec) {
+  const r = rec && typeof rec === 'object' ? rec : {};
+  const sslObj = r.ssl && typeof r.ssl === 'object' ? r.ssl : {};
+  const status = typeof r.status === 'string' ? r.status : 'unknown';
+  const ssl = typeof sslObj.status === 'string' ? sslObj.status : 'none';
+  const errors = [];
+  for (const e of Array.isArray(r.verification_errors) ? r.verification_errors : []) errors.push(`hostname: ${String(e).replace(/\s+/g, ' ').slice(0, 200)}`);
+  for (const e of Array.isArray(sslObj.validation_errors) ? sslObj.validation_errors : []) errors.push(`certificate: ${String(e && e.message != null ? e.message : e).replace(/\s+/g, ' ').slice(0, 200)}`);
+  return {
+    id: typeof r.id === 'string' ? r.id : null, hostname: typeof r.hostname === 'string' ? r.hostname.toLowerCase() : null,
+    status: status.slice(0, 40), ssl: ssl.slice(0, 40), ready: status === 'active' && ssl === 'active', gone: CUSTOM_HOSTNAME_GONE.includes(status), errors,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -984,6 +1077,251 @@ async function ensurePortalHost(conn, hostname, brandId) {
   }
 }
 
+// ── a client's own hostname (Cloudflare for SaaS, S5b) ───────────────────────
+
+const CF_ID_COLUMN = 'cf_custom_hostname_id';
+const CF_MIGRATION = 'node scripts/hostsS5bCustomHostname.js';
+const CLIENT_COLS = `id, hostname, role, is_primary, redirect_to_primary, brand_id, status, ${CF_ID_COLUMN}`;
+
+/** Has scripts/hostsS5bCustomHostname.js run here? (the same question assertHostsShape asks of information_schema) */
+async function hasCustomHostnameColumn(conn) {
+  const [cols] = await conn.query(
+    "SELECT COLUMN_NAME AS c, COLUMN_DEFAULT AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts'");
+  return cols.some((r) => r.c === CF_ID_COLUMN);
+}
+
+/** Throws Stop naming the migration when hosts has no cf_custom_hostname_id. */
+async function assertCustomHostnameColumn(conn) {
+  if (!(await hasCustomHostnameColumn(conn))) {
+    throw new Stop(`hosts has no column \`${CF_ID_COLUMN}\` — this slice's migration has not run on this database: ${CF_MIGRATION} (a read-only CHECK), then ${CF_MIGRATION} --apply. Nothing was written`);
+  }
+}
+
+/**
+ * The hosts rows that carry a custom hostname id, whatever their status:
+ * Map hostname → { cf, status }. Empty when the column does not exist yet —
+ * then no row is a client hostname, and every other stage reads as before.
+ */
+async function clientHostIds(conn) {
+  const out = new Map();
+  if (!(await hasCustomHostnameColumn(conn))) return out;
+  const [rows] = await conn.query(`SELECT hostname, ${CF_ID_COLUMN} AS cf, status FROM hosts WHERE ${CF_ID_COLUMN} IS NOT NULL`);
+  for (const r of rows) out.set(r.hostname, { cf: String(r.cf), status: r.status });
+  return out;
+}
+
+async function readClientHost(conn, hostname, { lock = false } = {}) {
+  const [rows] = await conn.query(`SELECT ${CLIENT_COLS} FROM hosts WHERE hostname = ?` + (lock ? ' FOR UPDATE' : ''), [hostname]);
+  return rows[0] || null;
+}
+
+const whoseHost = (id) => (id == null ? 'the firm (no brand)' : `brand ${id}`);
+const brandIdOf = (row) => (row.brand_id == null ? null : Number(row.brand_id));
+
+/**
+ * What `hostname add` would do with `hostname` for brand `brandId` (null = the
+ * firm), from the rows as they are — every refusal of ensureClientHost is made
+ * here, so the read-only run refuses exactly what --apply does.
+ * → { brand: { id, name } | null, row }   row = the host's row when one exists
+ *   that this stage may go on from (pending, or active with its id), else null.
+ * Refused: a row of another role or another owner; a row switched off (a
+ * client that left is not re-added over its old row); an ACTIVE public row
+ * with no custom hostname id (a host attached by path routes — `host
+ * --public` — is not a client hostname); a pending row that is primary (a
+ * pending row must never mint links); a missing or retired brand.
+ */
+async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  if (brandId !== null && (!Number.isSafeInteger(brandId) || brandId < 1)) throw new Stop('the brand is named by its id, a positive whole number (or left out: a host of the firm)');
+  const tail = lock ? ' FOR UPDATE' : '';
+  let brand = null;
+  if (brandId !== null) {
+    const [brands] = await conn.query('SELECT id, name, active FROM brands WHERE id = ?' + tail, [brandId]);
+    const b = brands[0];
+    if (!b) throw new Stop(`there is no brand ${brandId} in the brands table — nothing was written`);
+    if (Number(b.active) !== 1) throw new Stop(`${brandLabel(b)} is not active — a retired brand is given no new host; nothing was written`);
+    brand = { id: Number(b.id), name: b.name };
+  }
+  const row = await readClientHost(conn, hostname, { lock });
+  if (row) {
+    if (roleOf(row) !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
+    if (brandIdOf(row) !== brandId) throw new Stop(`${hostname} is a public row of ${whoseHost(brandIdOf(row))} (id ${row.id}), not of ${whoseHost(brandId)} — moving a host between owners is not this stage; nothing was written`);
+    if (row.status === 'off') throw new Stop(`${hostname} is a row that was switched off (status 'off', id ${row.id}) — a client hostname that was removed is not added again over its old row: delete the row in the SU db console if the client is back, then run the stage again; nothing was written`);
+    if (row.status !== 'active' && row.status !== 'pending') throw new Stop(`${hostname} is a public row with status '${String(row.status).slice(0, 20)}' (id ${row.id}) — not active, pending or off; look at it in the SU db console; nothing was written`);
+    if (row.status === 'active' && row[CF_ID_COLUMN] == null) throw new Stop(`${hostname} is an active public row with no custom hostname id (id ${row.id}) — a public host attached by path routes (the host --public stage), not a client hostname; nothing was written`);
+    if (row.status === 'pending' && (Number(row.is_primary) !== 0 || Number(row.redirect_to_primary) !== 0)) throw new Stop(`${hostname} is a pending row with is_primary = ${Number(row.is_primary)} and redirect_to_primary = ${Number(row.redirect_to_primary)} (id ${row.id}) — not the row this stage writes (a pending row has both at 0: it must never mint links); set them to 0 in the SU db console; nothing was written`);
+  }
+  return { brand, row: row || null };
+}
+
+/**
+ * The database half of `hostname add --apply`, after the custom hostname
+ * exists at Cloudflare (id `cfId`). One transaction:
+ *   no row            → INSERT role public, status PENDING, not primary, no redirect, the brand, the id
+ *   a pending row     → its NULL id is filled; nothing else of an existing row is ever written
+ *   the row is there  → nothing
+ * A row that holds ANOTHER id is refused: it belongs to an earlier custom
+ * hostname of the same name.
+ * → { wrote: 'row' | 'id' | false, row, brand }
+ */
+async function ensureClientHost(conn, hostname, brandId, cfId) {
+  if (!RE_CUSTOM_HOSTNAME_ID.test(String(cfId))) throw new Stop('Cloudflare\'s id of the custom hostname is not the 36-character id its API documents — nothing was written');
+  await assertHostsShape(conn);
+  await assertCustomHostnameColumn(conn);
+  if (brandId !== null) await assertBrandsShape(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const plan = await planClientHost(conn, hostname, brandId, { lock: true });
+    let wrote = false;
+    if (plan.row) {
+      const have = plan.row[CF_ID_COLUMN];
+      if (have != null && String(have) !== cfId) throw new Stop(`${hostname} (id ${plan.row.id}) holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name. Run the hostname remove stage for it, delete the row, then add it again; nothing was written`);
+      if (have == null) {
+        const [r] = await conn.query(`UPDATE hosts SET ${CF_ID_COLUMN} = ? WHERE id = ? AND status = 'pending' AND ${CF_ID_COLUMN} IS NULL`, [cfId, plan.row.id]);
+        if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+        wrote = 'id';
+      }
+    } else {
+      const [r] = await conn.query(
+        `INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status, ${CF_ID_COLUMN}) VALUES (?, 'public', 0, 0, ?, 'pending', ?)`, [hostname, brandId, cfId]);
+      if (r.affectedRows !== 1) throw new Stop(`the insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
+      wrote = 'row';
+    }
+    const made = await readClientHost(conn, hostname);
+    const okStatus = wrote === 'row' ? made && made.status === 'pending' : made && (made.status === 'pending' || made.status === 'active');
+    if (!made || roleOf(made) !== 'public' || !okStatus || made.hostname !== hostname || brandIdOf(made) !== brandId || String(made[CF_ID_COLUMN]) !== cfId
+      || (made.status === 'pending' && Number(made.is_primary) !== 0) || Number(made.redirect_to_primary) !== 0) {
+      throw new Stop('the row read back is not the row this stage writes — nothing was committed');
+    }
+    await conn.query('COMMIT');
+    return { wrote, row: made, brand: plan.brand };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
+      throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    }
+    throw err;
+  }
+}
+
+/**
+ * What turning the pending row of `hostname` ACTIVE would do — asked only
+ * once Cloudflare reports the custom hostname `cfId` ready. `lock` (inside
+ * activateClientHost's transaction): the brand's row, then the host's.
+ * → { row, already, isPrimary }   already = the row is active (nothing to
+ *   write); isPrimary = what the row gets: 1 when its owner — the brand, or
+ *   the firm — has no other ACTIVE public row (planPublicHost's rule).
+ * Refused: no row, a row that is not this custom hostname's, a row that is
+ * neither pending nor active, a brand that is gone or retired.
+ */
+async function planActivation(conn, hostname, cfId, { lock = false } = {}) {
+  const tail = lock ? ' FOR UPDATE' : '';
+  const seen = await readClientHost(conn, hostname);
+  if (!seen) throw new Stop(`${hostname} has no hosts row — run the hostname add stage first; nothing was written`);
+  if (seen.brand_id != null) {
+    const [brands] = await conn.query('SELECT id, name, active FROM brands WHERE id = ?' + tail, [seen.brand_id]);
+    const b = brands[0];
+    if (!b) throw new Stop(`${hostname} is a row of brand ${seen.brand_id}, and there is no such brand — nothing was written`);
+    if (Number(b.active) !== 1) throw new Stop(`${brandLabel(b)} is not active — a retired brand's host is not turned on; nothing was written`);
+  }
+  const row = lock ? await readClientHost(conn, hostname, { lock: true }) : seen;
+  if (!row || brandIdOf(row) !== brandIdOf(seen)) throw new Stop(`${hostname} changed under this run — run the stage again; nothing was written`);
+  if (roleOf(row) !== 'public') throw new Stop(`${hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname — nothing was written`);
+  if (row[CF_ID_COLUMN] == null || String(row[CF_ID_COLUMN]) !== cfId) throw new Stop(`${hostname} (id ${row.id}) does not hold the id of the custom hostname Cloudflare has for this name — nothing was written`);
+  if (row.status !== 'pending' && row.status !== 'active') throw new Stop(`${hostname} has status '${String(row.status).slice(0, 20)}' (id ${row.id}) — only a pending row is turned active; nothing was written`);
+  const [others] = await conn.query(
+    "SELECT COUNT(*) AS n FROM hosts WHERE role = 'public' AND status = 'active' AND brand_id <=> ? AND hostname <> ?" + tail, [brandIdOf(row), hostname]);
+  return { row, already: row.status === 'active', isPrimary: Number(others[0].n) === 0 ? 1 : 0 };
+}
+
+const ACTIVATION_LOCK = 'yc_front_door_client_host_activation';
+const ACTIVATION_LOCK_WAIT_S = 5;
+
+/** The pending row of `hostname` → active, primary by the rule above. One transaction, under the server's named lock. → { wrote, row, isPrimary } */
+async function activateClientHost(conn, hostname, cfId) {
+  await assertHostsShape(conn);
+  await assertCustomHostnameColumn(conn);
+  // ONE activation at a time, whatever the isolation level: "its owner has no other active public host" is a count,
+  // and two runs for one owner — the firm has no brands row to lock — could each count zero and both become primary.
+  // A named lock of the server, bounded wait; the session that holds it is this connection.
+  const [[lk]] = await conn.query('SELECT GET_LOCK(?, ?) AS got', [ACTIVATION_LOCK, ACTIVATION_LOCK_WAIT_S]);
+  if (Number(lk.got) !== 1) throw new Stop(`another run is turning a client hostname on at this moment (the lock ${ACTIVATION_LOCK} was not free within ${ACTIVATION_LOCK_WAIT_S} s) — run the stage again; nothing was written`);
+  try {
+    return await activateLocked(conn, hostname, cfId);
+  } finally {
+    await conn.query('SELECT RELEASE_LOCK(?)', [ACTIVATION_LOCK]).catch(() => {});
+  }
+}
+
+async function activateLocked(conn, hostname, cfId) {
+  await conn.query('START TRANSACTION');
+  try {
+    const plan = await planActivation(conn, hostname, cfId, { lock: true });
+    if (plan.already) {
+      await conn.query('COMMIT');
+      return { wrote: false, row: plan.row, isPrimary: Number(plan.row.is_primary) };
+    }
+    const [r] = await conn.query("UPDATE hosts SET status = 'active', is_primary = ? WHERE id = ? AND status = 'pending'", [plan.isPrimary, plan.row.id]);
+    if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    const made = await readClientHost(conn, hostname);
+    if (!made || made.status !== 'active' || Number(made.is_primary) !== plan.isPrimary || String(made[CF_ID_COLUMN]) !== cfId || roleOf(made) !== 'public') {
+      throw new Stop('the row read back is not the row this stage writes — nothing was committed');
+    }
+    await conn.query('COMMIT');
+    return { wrote: true, row: made, isPrimary: plan.isPrimary };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    throw err;
+  }
+}
+
+/**
+ * May `hostname remove` touch this row? → null, or why not. Pure. Only a row
+ * that IS a client hostname (it holds an id) or a pending one (an add that
+ * stopped half-way): an active public row with no id is a host attached by
+ * path routes, and switching it off would take a brand's links down.
+ */
+function removalRefusal(row) {
+  if (!row) return null;
+  if (roleOf(row) !== 'public') return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
+  if (row[CF_ID_COLUMN] == null && row.status !== 'pending') return `${row.hostname} is a public row with no custom hostname id (id ${row.id}, status '${String(row.status).slice(0, 20)}') — a host attached by path routes, not a client hostname`;
+  return null;
+}
+
+/** The row of `hostname` → off (so the app stops serving it within the host list's 60 s). One transaction. → { wrote, row, was } */
+async function switchOffClientHost(conn, hostname) {
+  await assertHostsShape(conn);
+  await assertCustomHostnameColumn(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const was = await readClientHost(conn, hostname, { lock: true });
+    const why = removalRefusal(was);
+    if (why) throw new Stop(`${why} — nothing was written`);
+    if (!was || was.status === 'off') {
+      await conn.query('COMMIT');
+      return { wrote: false, row: was, was };
+    }
+    const [r] = await conn.query("UPDATE hosts SET status = 'off' WHERE id = ? AND status IN ('active', 'pending')", [was.id]);
+    if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    const row = await readClientHost(conn, hostname);
+    if (!row || row.status !== 'off') throw new Stop('the row read back is not off — nothing was committed');
+    await conn.query('COMMIT');
+    return { wrote: true, row, was };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    throw err;
+  }
+}
+
+/** The host the owner's links are minted on once `row` is gone: lib/publicHosts leads with `is_primary DESC, id` among the active public rows. → { hostname, is_primary } | null */
+async function nextMintingHost(conn, row) {
+  const [rows] = await conn.query(
+    "SELECT hostname, is_primary FROM hosts WHERE role = 'public' AND status = 'active' AND brand_id <=> ? AND hostname <> ? ORDER BY is_primary DESC, id LIMIT 1", [brandIdOf(row), row.hostname]);
+  return rows[0] ? { hostname: rows[0].hostname, is_primary: Number(rows[0].is_primary) } : null;
+}
+
 /** Refuses anything but a local scratch database named for this script. */
 const TEST_DB = 'yc_frontdoor_test';
 function assertTestUrl(raw) {
@@ -998,11 +1336,13 @@ function assertTestUrl(raw) {
 module.exports = {
   HIDDEN, makeMasker, stripAnsi, runChild, killActive,
   WRANGLER_ENV_PASS, wranglerEnv, assertWorkerDir,
-  parseEnvFile, loadConfig, judgeConfig,
+  parseEnvFile, loadConfig, judgeConfig, judgePlatform, clientHostnameRefusal, RE_CUSTOM_HOSTNAME_ID, CUSTOM_HOSTNAME_GONE, CUSTOM_HOSTNAME_SERVING, ACTIVATION_LOCK, ACTIVATION_LOCK_WAIT_S, customHostnameState,
   isHostname, isUnderZone, routeCoversHost, routeParts, exactRouteOutranks,
   routeSplit, routeCoversUrl, routeCoversWholeHost, routeMightTake, PUBLIC_ROUTE_PATHS, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
   go, noGo, Stop,
   KEY_CUR, KEY_PREV, LOCK_NAME, SETTINGS_WAIT_S, WORKER_SPREAD_WAIT_S, ROTATE_MIN_AGE_S, TEST_DB,
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
   assertHostsShape, readHosts, HOST_ROLES, roleOf, hostRole, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, portalOwner, planPortalHost, ensurePortalHost, assertTestUrl,
+  CF_ID_COLUMN, CF_MIGRATION, hasCustomHostnameColumn, assertCustomHostnameColumn, clientHostIds, readClientHost, planClientHost, ensureClientHost, planActivation, activateClientHost,
+  removalRefusal, switchOffClientHost, nextMintingHost,
 };

@@ -767,6 +767,7 @@ ref/migrations/2026-12-10_followups_f3b_comments.sql
 ref/migrations/2026-12-10_followups_f4_event_comments.sql
 ref/migrations/2026-12-10_followups_f4b_event_comments.sql
 ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
+ref/migrations/2026-12-10_hosts_s5b_custom_hostname.sql
 ref/migrations/2026-12-11_cta_tier_comments.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1067,6 +1068,7 @@ scripts/hostsS3aMigrate.js
 scripts/hostsS3cComments.js
 scripts/hostsS4aComments.js
 scripts/hostsS4dPortalRoleComment.js
+scripts/hostsS5bCustomHostname.js
 scripts/ingestRuleEditStampAndChangeLog.js
 scripts/keyRenewalRequestsMigrate.js
 scripts/launcherC3MoreAdminPages.js
@@ -1983,6 +1985,7 @@ tests/hostRoutes.api.test.js
 tests/hostRoutes.mysql.test.js
 tests/hostsS3aMigrate.mysql.test.js
 tests/hostsS4dPortalRoleComment.mysql.test.js
+tests/hostsS5bCustomHostname.mysql.test.js
 tests/iconPickerS6a.test.js
 tests/impersonation.test.js
 tests/ingestCodeGate.routes.test.js

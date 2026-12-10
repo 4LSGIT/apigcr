@@ -2097,16 +2097,21 @@ describe('prove', () => {
 // one row by key; the writes and their predicates are on a real engine in the
 // twin). Any other statement throws.
 // ─────────────────────────────────────────────────────────────────────────────
-function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null } = {}) {
+function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null, client = null } = {}) {
   const calls = [];
   const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: 0, redirect_to_primary: 0, brand_id: h.brand_id == null ? null : h.brand_id, status: h.status || 'active' });
-  const query = async (sql) => {
+  // `client` (hostname → Cloudflare's custom hostname id): the table AFTER scripts/hostsS5bCustomHostname.js — the
+  // column exists, and the two reads of it are answered (the statements are lib.js's, text for text)
+  const clientRows = () => hosts.map(host).filter((h) => client[h.hostname] != null).map((h) => ({ ...h, cf_custom_hostname_id: client[h.hostname] }));
+  const query = async (sql, params) => {
     calls.push(sql);
+    if (client && sql === 'SELECT hostname, cf_custom_hostname_id AS cf, status FROM hosts WHERE cf_custom_hostname_id IS NOT NULL') return [clientRows().map((h) => ({ hostname: h.hostname, cf: h.cf_custom_hostname_id, status: h.status }))];
+    if (client && sql === 'SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status, cf_custom_hostname_id FROM hosts WHERE hostname = ?') return [hosts.map(host).filter((h) => h.hostname === params[0]).map((h) => ({ ...h, cf_custom_hostname_id: client[h.hostname] == null ? null : client[h.hostname] }))];
     if (/^SET SESSION /.test(sql)) return [[]];
     if (/`key` = 'app_url'/.test(sql)) return [appUrl == null ? [] : [{ v: appUrl }]];
     if (/`key` = 'front_door_mode'/.test(sql)) return [mode ? [{ v: mode }] : []];
     if (/information_schema\.COLUMNS .*'app_settings'/.test(sql)) return [[{ c: 'key', t: 'varchar', k: 'PRI' }, { c: 'value', t: 'text', k: '' }, { c: 'is_secret', t: 'tinyint', k: '' }, { c: 'updated_at', t: 'timestamp', k: '', x: 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP' }]];
-    if (/information_schema\.COLUMNS .*'hosts'/.test(sql)) return [['id', 'hostname', 'role', 'is_primary', 'redirect_to_primary', 'brand_id', 'status'].map((c) => ({ c, d: null }))];
+    if (/information_schema\.COLUMNS .*'hosts'/.test(sql)) return [['id', 'hostname', 'role', 'is_primary', 'redirect_to_primary', 'brand_id', 'status', ...(client ? ['cf_custom_hostname_id'] : [])].map((c) => ({ c, d: null }))];
     if (/information_schema\.STATISTICS .*'hosts'/.test(sql)) return [[{ i: 'uq_hosts_hostname' }]];
     if (/^SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY/.test(sql)) return [hosts.map(host)];
     if (/^SELECT `key` AS k, \(`value` IS NOT NULL/.test(sql)) return [secretSet ? [{ k: 'front_door_secret', is_set: 1, s: 1, age: 9000 }] : []];
@@ -2151,13 +2156,13 @@ describe('a row\'s role, read as the app reads it', () => {
   test('no role is compared raw anywhere in the script: every comparison is roleOf\'s, or of a row readHosts returned', () => {
     const lib = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
     expect(lib.match(/\b\w+\.role\s*[!=]==?/g) || []).toEqual(['row.role ==']);          // roleOf's own null test
-    expect(lib.match(/roleOf\((row|made)\) !== '(app|public|portal)'/g)).toHaveLength(6);
+    expect(lib.match(/roleOf\((row|made)\) !== '(app|public|portal)'/g)).toHaveLength(11);
     const fd = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
-    // the script's comparisons are all of rows from L.readHosts (stageCheck, hostApp, proveTarget) or go through L.roleOf / L.hostRole (nextStep, proveTarget)
-    expect(fd.match(/\bL\.readHosts\(conn\)/g)).toHaveLength(3);
+    // the script's comparisons are all of rows from L.readHosts (stageCheck, hostApp, stagePlatform, proveTarget) or go through L.roleOf / L.hostRole (nextStep, proveTarget)
+    expect(fd.match(/\bL\.readHosts\(conn\)/g)).toHaveLength(4);
     expect(fd).not.toMatch(/FROM hosts/);
     expect(fd).toContain("const role = row ? L.roleOf(row) : null;");
-    expect(fd).toContain("const kindOf = (row) => (row ? L.hostRole(row) : 'app');");
+    expect(fd).toContain("const kindOf = (row) => (row ? (row.client === true ? 'client' : L.hostRole(row)) : 'app');");
   });
 });
 
@@ -3507,5 +3512,1167 @@ describe('the stand-in API\'s multipart reader', () => {
     expect(parts.map((p) => [p.name, p.filename, p.type])).toEqual([['metadata', null, null], ['index.js', 'index.js', 'application/javascript+module']]);
     expect(parts[0].data.toString()).toBe('{"main_module":"index.js"}');
     expect(parts[1].data.toString()).toBe('export default {};\r\n// two lines');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A client's own hostname (Cloudflare for SaaS, hosts-routes S5b). The stages
+// run through main() on their real code path; Cloudflare's API, the app and
+// the host are the stand-in (scripts/front-door/stubCloudflareApi.js) on
+// loopback, reached through its bridgeRequest. The database is fakeConn — the
+// read-only stages (platform, check, prove) only; the stages that WRITE a row
+// are on a real engine in tests/frontDoorScript.mysql.test.js.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
+  const S = require('../scripts/front-door/stubCloudflareApi');
+  const PZ = 'client-hosts.test';
+  const CLIENT = 'book.client-firm.test';
+  const APP = 'https://app.example.test';
+  const API_TOKEN = 'stub-api-token-' + 'T'.repeat(30);
+  const KEY = 'ycro_' + 'k'.repeat(22);                       // secret-scan: allow (a made-up key for the test)
+  const CF_ID = '0a1b2c3d-0000-4000-8000-00000000abcd';
+  const good = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, FRONT_DOOR_OTHER_ACCOUNT_ID: OTHER, WRANGLER_VERSION: '4.168.0', FRONT_DOOR_APP_ZONE: 'example-platform.test' };
+
+  describe('the config', () => {
+    test('no platform zone: the three values are null, and every stage of before reads the file as before', () => {
+      expect(L.judgeConfig(good)).toMatchObject({ platformZone: null, cnameTarget: null, fallbackOrigin: null });
+    });
+    test('the zone alone gives both defaults; all three are lower-cased', () => {
+      expect(L.judgeConfig({ ...good, FRONT_DOOR_PLATFORM_ZONE: 'Client-Hosts.test' })).toMatchObject({ platformZone: PZ, cnameTarget: 'hosts.' + PZ, fallbackOrigin: 'fallback.' + PZ });
+      expect(L.judgeConfig({ ...good, FRONT_DOOR_PLATFORM_ZONE: PZ, FRONT_DOOR_CNAME_TARGET: 'Edge.' + PZ, FRONT_DOOR_FALLBACK_ORIGIN: 'origin.' + PZ })).toMatchObject({ cnameTarget: 'edge.' + PZ, fallbackOrigin: 'origin.' + PZ });
+    });
+    test.each([
+      ['the platform zone IS the app zone', { FRONT_DOOR_PLATFORM_ZONE: 'example-platform.test' }, /a zone of its own/],
+      ['the platform zone lies under the app zone', { FRONT_DOOR_PLATFORM_ZONE: 'saas.example-platform.test' }, /a zone of its own/],
+      ['the app zone lies under the platform zone', { FRONT_DOOR_PLATFORM_ZONE: 'platform.test', FRONT_DOOR_APP_ZONE: 'app.platform.test' }, /a zone of its own/],
+      ['a platform zone that is not a domain', { FRONT_DOOR_PLATFORM_ZONE: 'https://x.test/' }, /FRONT_DOOR_PLATFORM_ZONE .* is not a domain name/],
+      ['a CNAME target outside the zone', { FRONT_DOOR_PLATFORM_ZONE: PZ, FRONT_DOOR_CNAME_TARGET: 'hosts.elsewhere.test' }, /FRONT_DOOR_CNAME_TARGET .* not a host name under FRONT_DOOR_PLATFORM_ZONE/],
+      ['a CNAME target that IS the zone', { FRONT_DOOR_PLATFORM_ZONE: PZ, FRONT_DOOR_CNAME_TARGET: PZ }, /FRONT_DOOR_CNAME_TARGET .* not a host name under/],
+      ['a fallback origin outside the zone', { FRONT_DOOR_PLATFORM_ZONE: PZ, FRONT_DOOR_FALLBACK_ORIGIN: 'fallback.evil' + PZ }, /FRONT_DOOR_FALLBACK_ORIGIN .* not a host name under/],
+      ['the target equals the fallback origin', { FRONT_DOOR_PLATFORM_ZONE: PZ, FRONT_DOOR_CNAME_TARGET: 'fallback.' + PZ }, /two records, two names/],
+      ['a CNAME target with no platform zone', { FRONT_DOOR_CNAME_TARGET: 'hosts.' + PZ }, /FRONT_DOOR_CNAME_TARGET is set .* without FRONT_DOOR_PLATFORM_ZONE/],
+      ['a fallback origin with no platform zone', { FRONT_DOOR_FALLBACK_ORIGIN: 'fallback.' + PZ }, /FRONT_DOOR_FALLBACK_ORIGIN is set .* without FRONT_DOOR_PLATFORM_ZONE/],
+    ])('refused: %s', (_n, patch, re) => {
+      expect(() => L.judgeConfig({ ...good, ...patch })).toThrow(re);
+    });
+  });
+
+  describe('which names may be a client hostname', () => {
+    const zones = { platformZone: PZ, zone: 'example-platform.test' };
+    test('a subdomain of somebody else\'s domain may', () => {
+      expect(L.clientHostnameRefusal(CLIENT, zones)).toBe(null);
+      expect(L.clientHostnameRefusal('www.client-firm.test', zones)).toBe(null);
+    });
+    test.each([
+      ['an apex (two labels)', 'client-firm.test', /fewer than three labels .* apex/],
+      ['capitals', 'Book.client-firm.test', /not a lower-case DNS host name/],
+      ['a URL', 'https://book.client-firm.test/', /not a lower-case DNS host name/],
+      ['a name under the platform zone', 'acme.' + PZ, /the platform zone or a name under it/],
+      ['a deeper name under the platform zone', 'a.b.' + PZ, /the platform zone or a name under it/],
+      ['a name under the app zone', 'firm.example-platform.test', /under FRONT_DOOR_APP_ZONE/],
+    ])('refused: %s', (_n, h, re) => {
+      expect(L.clientHostnameRefusal(h, zones)).toMatch(re);
+    });
+    test('a look-alike of the platform zone is not under it', () => {
+      expect(L.clientHostnameRefusal('book.evil' + PZ, zones)).toBe(null);
+    });
+  });
+
+  describe('a custom hostname record, as the stages read it', () => {
+    const rec = (status, ssl, more = {}) => ({ id: CF_ID, hostname: 'Book.Client-Firm.test', status, ssl: ssl == null ? undefined : { status: ssl }, ...more });
+    test('ready only when status AND ssl.status are both active', () => {
+      expect(L.customHostnameState(rec('active', 'active'))).toMatchObject({ id: CF_ID, hostname: CLIENT, status: 'active', ssl: 'active', ready: true, gone: false, errors: [] });
+      for (const [s, c] of [['pending', 'active'], ['active', 'pending_validation'], ['active', 'initializing'], ['active', null], ['active_redeploying', 'active'], ['pending', 'pending_validation'], ['provisioned', 'active']]) {
+        expect([s, c, L.customHostnameState(rec(s, c)).ready]).toEqual([s, c, false]);
+      }
+      expect(L.customHostnameState(rec('active', null)).ssl).toBe('none');
+    });
+    test.each([['moved'], ['deleted'], ['blocked'], ['pending_deletion'], ['pending_blocked'], ['test_blocked']])('%s is gone, whatever the certificate says', (s) => {
+      expect(L.customHostnameState(rec(s, 'active'))).toMatchObject({ gone: true, ready: false });
+    });
+    test.each([['pending'], ['active'], ['active_redeploying'], ['pending_migration'], ['provisioned'], ['test_active']])('%s is not gone', (s) => {
+      expect(L.customHostnameState(rec(s, 'active')).gone).toBe(false);
+    });
+    test('the two lists, whole: what is going away, and the only statuses under which an ACTIVE row is left alone', () => {
+      expect(L.CUSTOM_HOSTNAME_GONE).toEqual(['moved', 'pending_deletion', 'deleted', 'pending_blocked', 'blocked', 'test_blocked']);
+      expect(L.CUSTOM_HOSTNAME_SERVING).toEqual(['active', 'active_redeploying']);
+      expect(L.CUSTOM_HOSTNAME_SERVING.some((x) => L.CUSTOM_HOSTNAME_GONE.includes(x))).toBe(false);
+    });
+    test('Cloudflare\'s own errors are gathered, each on one line and bounded', () => {
+      const s = L.customHostnameState(rec('pending', 'pending_validation', { verification_errors: ['no\nrecord'], ssl: { status: 'pending_validation', validation_errors: [{ message: 'x'.repeat(500) }, 'bare'] } }));
+      expect(s.errors[0]).toBe('hostname: no record');
+      expect(s.errors[1]).toBe('certificate: ' + 'x'.repeat(200));
+      expect(s.errors[2]).toBe('certificate: bare');
+    });
+    test.each([[null], [undefined], ['x'], [[]], [{}], [{ id: 7, hostname: 7, status: 7, ssl: 'x' }]])('an answer that is no record (%j) reads as unknown, never ready, never throws', (x) => {
+      expect(L.customHostnameState(x)).toMatchObject({ id: null, hostname: null, status: 'unknown', ssl: 'none', ready: false, gone: false, errors: [] });
+    });
+    test('the id is a 36-character UUID', () => {
+      expect(L.RE_CUSTOM_HOSTNAME_ID.test(CF_ID)).toBe(true);
+      for (const bad of ['', 'a'.repeat(36), CF_ID.toUpperCase(), CF_ID + '0', CF_ID.replace(/-/g, ''), ` ${CF_ID}`]) expect([bad, L.RE_CUSTOM_HOSTNAME_ID.test(bad)]).toEqual([bad, false]);
+    });
+  });
+
+  describe('the routes of the platform zone', () => {
+    const W = 'yc-front-door';
+    const st = (routes) => { const r = FD.platformRouteState(routes); return { star: r.star.length, foreign: r.foreign.map((x) => x.pattern), extra: r.extra.map((x) => x.pattern) }; };
+    test('*/* naming the Worker, and nothing else: in order', () => {
+      expect(st([{ pattern: '*/*', script: W }])).toEqual({ star: 1, foreign: [], extra: [] });
+    });
+    test.each([
+      ['no route at all', []],
+      ['*/* written for https only', [{ pattern: 'https://*/*', script: W }]],
+      ['*/* written for http only', [{ pattern: 'http://*/*', script: W }]],
+      ['every hostname of the zone, not every hostname', [{ pattern: `*.${PZ}/*`, script: W }]],
+      ['the zone\'s own name', [{ pattern: `${PZ}/*`, script: W }]],
+      ['* without a path', [{ pattern: '*', script: W }]],
+      ['*/api/*', [{ pattern: '*/api/*', script: W }]],
+    ])('not the star route: %s', (_n, routes) => {
+      expect(FD.platformRouteState(routes).star).toHaveLength(0);
+    });
+    test.each([
+      ['*/* naming another Worker', { pattern: '*/*', script: 'older-worker' }],
+      ['*/* naming no Worker', { pattern: '*/*', script: null }],
+      ['a more specific route naming none (the docs\' own bypass)', { pattern: `*.${PZ}/*`, script: null }],
+      ['a path route naming another Worker', { pattern: '*/assets/*', script: 'other' }],
+      ['one hostname of the zone naming another Worker', { pattern: `hosts.${PZ}/*`, script: 'other' }],
+    ])('EVERY route of the zone that does not name the Worker is foreign: %s', (_n, route) => {
+      const r = st([{ pattern: '*/*', script: W }, route]);
+      expect(r.foreign).toEqual([route.pattern]);
+      expect(r.star).toBe(route.pattern === '*/*' ? 1 : 1);
+    });
+    test('another route naming the Worker is extra, not a fault', () => {
+      expect(st([{ pattern: '*/*', script: W }, { pattern: `hosts.${PZ}/*`, script: W }])).toEqual({ star: 1, foreign: [], extra: [`hosts.${PZ}/*`] });
+    });
+    test('no list reads as no route', () => {
+      expect(st(undefined)).toEqual({ star: 0, foreign: [], extra: [] });
+    });
+  });
+
+  describe('why an API answer is not a success', () => {
+    test.each([[401], [403]])('HTTP %i says it is the API token, names both variables, and carries nothing of the answer', (status) => {
+      const why = FD.cfWhy({ status, body: { success: false, errors: [{ code: 10000, message: 'Authentication error ' + API_TOKEN }] } });
+      expect(why).toMatch(new RegExp(`^HTTP ${status}: Cloudflare refused the API token`));
+      expect(why).toContain('FRONT_DOOR_CF_API_TOKEN, else CF_FULL_ACCESS_TOKEN');
+      expect(why).toContain('SSL and Certificates: Edit');
+      expect(why).not.toContain(API_TOKEN);
+    });
+    test('any other failure gives the status and Cloudflare\'s first error, one line, bounded', () => {
+      expect(FD.cfWhy({ status: 409, body: { errors: [{ code: 1406, message: 'Duplicate\ncustom hostname' }, { code: 2, message: 'second' }] } })).toBe('HTTP 409: 1406 Duplicate custom hostname');
+      expect(FD.cfWhy({ status: 500, body: null })).toBe('HTTP 500');
+      expect(FD.cfWhy({ status: 500, body: { errors: [{ code: 1, message: 'm'.repeat(999) }] } }).length).toBeLessThan(200);
+      expect(FD.cfWhy({ error: 'no answer within 20 s' })).toBe('no answer (no answer within 20 s)');
+      expect(FD.cfWhy(null)).toBe('no answer');
+    });
+  });
+
+  describe('the arguments', () => {
+    test('platform, and hostname with its three actions', () => {
+      expect(FD.parseArgs(['platform'])).toMatchObject({ stage: 'platform', action: null, apply: false });
+      expect(FD.parseArgs(['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply'])).toMatchObject({ stage: 'hostname', action: 'add', host: CLIENT, brand: 7, apply: true });
+      expect(FD.parseArgs(['hostname', 'add', '--host', CLIENT])).toMatchObject({ action: 'add', brand: null });
+      expect(FD.parseArgs(['hostname', 'status', '--host', CLIENT, '--apply'])).toMatchObject({ action: 'status', apply: true });
+      expect(FD.parseArgs(['hostname', 'remove', '--host', CLIENT])).toMatchObject({ action: 'remove', apply: false });
+      expect(FD.STAGES).toEqual(expect.arrayContaining(['platform', 'hostname']));
+      expect(FD.HOSTNAME_ACTIONS).toEqual(['add', 'status', 'remove']);
+    });
+    test.each([
+      ['platform --apply', ['platform', '--apply'], /platform is read-only/],
+      ['hostname with no action', ['hostname', '--host', CLIENT], /hostname takes one of add \| status \| remove/],
+      ['hostname with an unknown action', ['hostname', 'delete', '--host', CLIENT], /hostname takes one of/],
+      ['hostname with a third word', ['hostname', 'add', 'more', '--host', CLIENT], /one stage at a time/],
+      ['hostname add with no --host', ['hostname', 'add'], /hostname needs --host/],
+      ['--brand on status', ['hostname', 'status', '--host', CLIENT, '--brand', '7'], /--brand goes with hostname add/],
+      ['--brand on remove', ['hostname', 'remove', '--host', CLIENT, '--brand', '7'], /--brand goes with hostname add/],
+      ['--public on hostname', ['hostname', 'add', '--host', CLIENT, '--public'], /a client hostname is always a public host/],
+      ['--portal on hostname', ['hostname', 'add', '--host', CLIENT, '--portal'], /a client hostname is always a public host/],
+      ['--allow-other-zone on hostname', ['hostname', 'add', '--host', CLIENT, '--allow-other-zone'], /a client hostname is always a public host/],
+      ['an action word after another stage', ['check', 'add'], /one stage at a time/],
+      ['--brand on platform', ['platform', '--brand', '7'], /--public and --brand belong to host/],
+    ])('refused: %s', (_n, argv, re) => {
+      expect(() => FD.parseArgs(argv)).toThrow(re);
+    });
+    test('the host stage\'s own --brand rules stand as they were', () => {
+      expect(() => FD.parseArgs(['host', '--brand', '7', '--host', CLIENT])).toThrow(/--brand/);
+      expect(FD.parseArgs(['host', '--public', '--brand', '7', '--host', CLIENT])).toMatchObject({ stage: 'host', action: null, public: true, brand: 7 });
+    });
+  });
+
+  // ── the stages, through main() ──────────────────────────────────────────────
+  let stub; let port; let pz;
+  beforeEach(async () => {
+    stub = S.createStub({ accountId: ACCOUNT, otherAccountId: OTHER });
+    port = await stub.listen();
+    pz = stub.addSaasZone(PZ, { token: API_TOKEN });
+    pz.routes.push({ id: '1'.repeat(32), pattern: '*/*', script: 'yc-front-door' });
+    stub.scripts.set('yc-front-door', { secrets: new Map([['FRONT_DOOR_SECRET', 'x'], ['ORIGIN_URL', 'x']]), versions: [], uploads: [], subdomain: { enabled: false, previews_enabled: false }, tag: 't', lastDeployedFrom: 'wrangler' });
+  });
+  afterEach(async () => { await stub.close(); });
+
+  const saasConfig = (extra = '') => configFile(`FRONT_DOOR_PLATFORM_ZONE=${PZ}\n${extra}`);
+  const describeJson = JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: [] }] } } } });
+  const landing = (over = {}) => ({ key: KEY, host: CLIENT, kind: 'public', landing: true, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, deadUrl: null, ...over });
+  const carries = (q, secret) => JSON.stringify(q.headers || {}).includes(secret) || String(q.url).includes(secret) || (q.body ? Buffer.from(q.body).includes(secret) : false);
+
+  /**
+   * One stage through main(). → the run, plus `reqs` (what reached the
+   * stand-in), `sent` (what the script addressed, before the bridge) and
+   * `keyed` — every request, by either record, that carries the session key
+   * anywhere: a header, the URL or the body.
+   */
+  async function run(argv, { conn = {}, env = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, config = saasConfig(), wrap = null, gcloudFails = false } = {}) {
+    const f = fakeRunner(baseRules([
+      [/^git .* merge-base --is-ancestor e38b21e /, {}],
+      [/ secret list --format json$/, { stdout: JSON.stringify(['FRONT_DOOR_SECRET', 'ORIGIN_URL'].map((name) => ({ name, type: 'secret_text' }))) }],
+      [/^gcloud run services describe svpcac /, gcloudFails ? { code: 1, stderr: 'ERROR: (gcloud.run.services.describe) You do not currently have an active account selected.\n' } : { stdout: describeJson }],
+      [/^gcloud logging read /, { stdout: '[]' }],
+    ]));
+    const sent = [];
+    const bridge = S.bridgeRequest(port, FD.request, { appOrigin: APP, sent });
+    const request = wrap ? wrap(bridge) : bridge;
+    const mark = stub.requests.length;
+    const c = fakeConn({ appUrl: APP, secretSet: true, mode: 'accept', ...conn });
+    // main() directly, not runMain: its zone-list hook answers without the request's options, and here the headers of
+    // EVERY request — the zone list's too — are what is judged (which token went where)
+    const lines = [];
+    const m = await FD.main([...argv, '--config', config], { write: (l) => lines.push(l), sleep: async () => {}, runChild: f.run, env, connect: async () => c, request });
+    const text = lines.join('\n');
+    const r = { ...m, lines, text, verdicts: lines.filter((l) => /^(GO|NO-GO) — /.test(l)) };
+    const reqs = stub.requests.slice(mark);
+    const keyed = [...reqs.filter((q) => carries(q, KEY)), ...sent.filter((q) => carries({ headers: q.opts.headers, url: q.url, body: Buffer.isBuffer(q.opts.body) ? q.opts.body : null }, KEY))];
+    return { ...r, reqs, sent, keyed, f, conn: c };
+  }
+  const saasReqs = (r) => r.reqs.filter((q) => /\/custom_hostnames/.test(q.url));
+  const through = (r) => r.reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && !q.url.startsWith('/client/v4'));
+  const clientConn = (status = 'active', more = {}) => ({ hosts: [{ hostname: 'firm.example-platform.test' }, { hostname: CLIENT, role: 'public', status, brand_id: 7 }], client: { [CLIENT]: CF_ID }, ...more });
+  const seed = (over = {}) => stub.seedHostname(pz, CLIENT, { id: CF_ID, status: 'active', ssl: { id: 's', status: 'active', method: 'http', type: 'dv' }, ...over });
+
+  describe('the API token', () => {
+    test.each([
+      ['platform', ['platform']],
+      ['hostname add', ['hostname', 'add', '--host', CLIENT]],
+      ['hostname add --apply', ['hostname', 'add', '--host', CLIENT, '--apply']],
+      ['hostname status', ['hostname', 'status', '--host', CLIENT]],
+      ['hostname remove', ['hostname', 'remove', '--host', CLIENT]],
+      // hostname remove --apply is the one stage that does NOT stop here: it switches the row off first, from the
+      // database alone (tests/frontDoorScript.mysql.test.js, "--apply switches the row off FIRST")
+    ])('%s with no token in the environment: NO-GO naming BOTH variables; nothing was sent and no database was opened', async (_n, argv) => {
+      const r = await run(argv, { env: {} });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toContain('FRONT_DOOR_CF_API_TOKEN');
+      expect(r.verdicts[0]).toContain('CF_FULL_ACCESS_TOKEN');
+      expect(r.verdicts[0]).toMatch(/Nothing was sent/);
+      expect(r.sent).toEqual([]);
+      expect(r.conn.calls).toEqual([]);
+      expect(r.f.calls).toEqual([]);
+    });
+
+    test.each([
+      ['a real-shaped token', 'v1.0-' + 'a1B2c3D4'.repeat(5)],
+      ['a 40-character token', 'Zx9'.repeat(13) + 'Q'],
+      ['a fake that is too short', 'stub-abc'],
+      ['a fake with a character no fake has', 'stub-api-token_' + 'Q'.repeat(30)],
+    ])('a rehearsal (FRONT_DOOR_STUB=1) refuses %s from either variable: NO-GO, nothing sent, the value never printed', async (_n, tok) => {
+      for (const name of ['FRONT_DOOR_CF_API_TOKEN', 'CF_FULL_ACCESS_TOKEN']) {
+        for (const argv of [['platform'], ['hostname', 'status', '--host', CLIENT], ['hostname', 'add', '--host', CLIENT]]) {
+          const r = await run(argv, { env: { FRONT_DOOR_STUB: '1', CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${port}/client/v4`, FRONT_DOOR_TEST_DB_URL: 'mysql://root@127.0.0.1:1/yc_frontdoor_test', [name]: tok } });
+          expectOneVerdict(r, false);
+          expect(r.verdicts[0]).toMatch(new RegExp(`a rehearsal \\(FRONT_DOOR_STUB=1\\) uses a fake API token \\(stub-…\\): ${name} holds something else, and a real token is never sent to a stand-in\\. Nothing was sent`));
+          expect(r.sent).toEqual([]);
+          expect(r.reqs).toEqual([]);
+          expect(r.conn.calls).toEqual([]);
+          expect(r.text).not.toContain(tok);
+          expect(r.text).not.toContain(tok.slice(0, 12));
+        }
+      }
+    });
+
+    test('outside a rehearsal the shape of the token is not judged (a real token has no stub- prefix)', async () => {
+      const tok = 'v1.0-' + 'a1B2c3D4'.repeat(5);
+      pz.saas.token = tok;
+      const r = await run(['platform'], { env: { FRONT_DOOR_CF_API_TOKEN: tok } });
+      expectOneVerdict(r, true);
+      expect(r.text).not.toContain(tok);
+    });
+
+    test('an empty or blank variable is no token', async () => {
+      const r = await run(['platform'], { env: { FRONT_DOOR_CF_API_TOKEN: '   ', CF_FULL_ACCESS_TOKEN: '' } });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/found no API token/);
+    });
+
+    test('FRONT_DOOR_CF_API_TOKEN comes first; CF_FULL_ACCESS_TOKEN is used when it is the only one', async () => {
+      let r = await run(['platform'], { env: { FRONT_DOOR_CF_API_TOKEN: API_TOKEN, CF_FULL_ACCESS_TOKEN: 'stub-other-token-' + 'X'.repeat(30) } });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/the API token comes from FRONT_DOOR_CF_API_TOKEN/);
+      expect(saasReqs(r).every((q) => q.headers.authorization === 'Bearer ' + API_TOKEN)).toBe(true);
+      r = await run(['platform'], { env: { CF_FULL_ACCESS_TOKEN: API_TOKEN } });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/the API token comes from CF_FULL_ACCESS_TOKEN/);
+      expect(saasReqs(r).length).toBeGreaterThanOrEqual(3);
+      expect(saasReqs(r).every((q) => q.headers.authorization === 'Bearer ' + API_TOKEN)).toBe(true);
+    });
+
+    test('it goes to custom-hostname paths only, as a Bearer header — never to the zone list, the routes, the app or a host; wrangler\'s token never goes to a custom-hostname path', async () => {
+      seed();
+      stub.app.on = landing();
+      for (const argv of [['platform'], ['check', '--host', CLIENT], ['prove', '--host', CLIENT]]) {
+        const r = await run(argv, { conn: clientConn() });
+        expectOneVerdict(r, true);
+        const withApi = r.reqs.filter((q) => carries(q, API_TOKEN));
+        expect(withApi.length).toBeGreaterThan(0);
+        expect(withApi.every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN && !q.url.includes(API_TOKEN))).toBe(true);
+        expect(saasReqs(r).some((q) => carries(q, TOKEN))).toBe(false);
+        expect(r.f.calls.some((c) => JSON.stringify([c.line, c.input || '', c.env || {}]).includes(API_TOKEN))).toBe(false);
+      }
+    });
+
+    test('no child gets it: wrangler, gcloud and git are each spawned with an environment that holds NEITHER token variable, whichever one carried it', async () => {
+      seed();
+      stub.app.on = landing();
+      const OTHER_TOKEN = 'stub-other-token-' + 'X'.repeat(30);
+      const seen = new Set();
+      for (const argv of [['platform'], ['check', '--host', CLIENT], ['prove', '--host', CLIENT]]) {
+        const r = await run(argv, { conn: clientConn(), env: { FRONT_DOOR_CF_API_TOKEN: API_TOKEN, CF_FULL_ACCESS_TOKEN: OTHER_TOKEN } });
+        expectOneVerdict(r, true);
+        expect(r.f.calls.length).toBeGreaterThan(0);
+        for (const c of r.f.calls) {
+          seen.add(c.cmd);
+          expect(typeof c.env).toBe('object');
+          for (const k of FD.API_TOKEN_VARS) expect(Object.keys(c.env)).not.toContain(k);
+          expect(JSON.stringify([c.line, c.input || '', c.env])).not.toContain(API_TOKEN);
+          expect(JSON.stringify([c.line, c.input || '', c.env])).not.toContain(OTHER_TOKEN);
+        }
+        expect(r.text).not.toContain(API_TOKEN);
+        expect(r.text).not.toContain(OTHER_TOKEN);
+      }
+      expect([...seen].sort()).toEqual(['gcloud', 'git', 'npx']);       // all three kinds of child ran here (git finds the config file)
+      // and the source gives every spawn of the script an environment built without the two variables
+      const fd = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+      const spawns = fd.match(/await run\('[a-z]+',[^\n]*/g);
+      expect(spawns.map((l) => l.match(/await run\('([a-z]+)'/)[1]).sort()).toEqual(['gcloud', 'git', 'npx']);
+      expect(fd).toMatch(/await run\('git', \['-C', ROOT, \.\.\.gitArgs\], \{ env: childBase\(\), /);
+      expect(fd).toMatch(/await run\('gcloud', gArgs, \{ env: \{ \.\.\.childBase\(\), CLOUDSDK_CORE_DISABLE_PROMPTS: '1' \}, /);
+      expect(fd).toMatch(/const childEnv = L\.wranglerEnv\(env, /);
+      expect(fd).toContain("const childBase = () => { const e = { ...env }; for (const k of API_TOKEN_VARS) delete e[k]; return e; };");
+      const lib = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
+      const pass = lib.match(/const WRANGLER_ENV_PASS = [^;]*;/)[0];
+      for (const k of FD.API_TOKEN_VARS) expect(pass).not.toContain(k);
+    });
+
+    test('the masker knows it: an error that echoes the token prints <api token>, in every stage that reads it', async () => {
+      const wrap = (inner) => async (url, opts = {}) => {
+        if (/custom_hostnames\/fallback_origin/.test(url)) throw new Error(`connect failed with ${(opts.headers || {}).authorization.split(' ')[1]} in hand`);
+        return inner(url, opts);
+      };
+      const r = await run(['platform'], { wrap });
+      expectOneVerdict(r, false);
+      expect(r.text).toContain('<api token>');
+      expect(r.text).not.toContain(API_TOKEN);
+      expect(r.text).not.toContain('TTTT');
+    });
+
+    test('a token written with spaces or a newline around it is sent trimmed and masked trimmed: the echo of what was SENT prints <api token>', async () => {
+      const wrap = (inner) => async (url, opts = {}) => {
+        if (/custom_hostnames\/fallback_origin/.test(url)) throw new Error(`connect failed with ${(opts.headers || {}).authorization.split(' ')[1]} in hand`);
+        return inner(url, opts);
+      };
+      for (const name of FD.API_TOKEN_VARS) {
+        const r = await run(['platform'], { wrap, env: { [name]: `  ${API_TOKEN}\n` } });
+        expectOneVerdict(r, false);
+        expect(saasReqs(r).length).toBeGreaterThan(0);
+        expect(saasReqs(r).every((q) => q.headers.authorization === 'Bearer ' + API_TOKEN)).toBe(true);
+        expect(r.text).toContain('<api token>');
+        expect(r.text).not.toContain(API_TOKEN);
+        expect(r.text).not.toContain('TTTT');
+      }
+    });
+
+    test.each([[401], [403]])('Cloudflare answers %i: the line says "the API token", names where it comes from, and prints no part of it', async (status) => {
+      pz.saas.auth = status;
+      const r = await run(['platform']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(new RegExp(`✗ fallback origin\\s+not set, or unread \\(HTTP ${status}: Cloudflare refused the API token`));
+      expect(r.text).toContain('FRONT_DOOR_CF_API_TOKEN, else CF_FULL_ACCESS_TOKEN');
+      expect(r.text).not.toContain(API_TOKEN);
+      expect(r.text).not.toContain('TTTT');
+    });
+
+    test('a token Cloudflare does not know is refused the same way (the stand-in answers only its own token)', async () => {
+      const r = await run(['platform'], { env: { FRONT_DOOR_CF_API_TOKEN: 'stub-wrong-token-' + 'W'.repeat(30) } });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/Cloudflare refused the API token/);
+      expect(r.text).not.toContain('WWWW');
+    });
+
+    test('every custom-hostname call has a time limit, and a call that does not answer is a NO-GO, not a hang', async () => {
+      const limits = [];
+      const wrap = (inner) => async (url, opts = {}) => {
+        if (/custom_hostnames/.test(url)) { limits.push(opts.timeoutMs); throw new Error('no answer within 20 s'); }
+        return inner(url, opts);
+      };
+      const r = await run(['platform'], { wrap });
+      expectOneVerdict(r, false);
+      expect(limits.length).toBeGreaterThanOrEqual(3);
+      expect(limits.every((ms) => Number.isFinite(ms) && ms > 0 && ms <= 60000)).toBe(true);
+      expect(r.text).toMatch(/✗ fallback origin\s+not set, or unread \(no answer \(no answer within 20 s\)\)/);
+      expect(r.text).toMatch(/! hostname quota\s+unread/);
+      expect(r.text).toMatch(/✗ custom hostname equal to the zone name\s+unread/);
+    });
+  });
+
+  describe('platform', () => {
+    test('no FRONT_DOOR_PLATFORM_ZONE in the config: NO-GO naming the key, before the token is even looked for', async () => {
+      const r = await run(['platform'], { config: configFile(), env: {} });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — FRONT_DOOR_PLATFORM_ZONE is not in .* nothing was sent$/);
+      expect(r.sent).toEqual([]);
+    });
+
+    test('everything in order: GO, read-only, the quota shown; the hosts table not migrated yet → next is the migration', async () => {
+      const r = await run(['platform']);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — the platform zone ${PZ} is ready for client hostnames. 0 of 100 included hostnames are used. The hosts table is not: its migration has not run. Next: node scripts/hostsS5bCustomHostname.js (a read-only CHECK), then with --apply`);
+      expect(r.text).toMatch(/✓ platform zone\s+client-hosts\.test: an active zone of the configured account/);
+      expect(r.text).toMatch(/✓ route \*\/\* of the platform zone\s+→ yc-front-door/);
+      expect(r.text).toMatch(/✓ fallback origin\s+fallback\.client-hosts\.test, active/);
+      expect(r.text).toMatch(/✓ hostname quota\s+0 used of 100 included; the API refuses a new one at 50000/);
+      expect(r.text).toMatch(/✓ custom hostname equal to the zone name\s+none/);
+      expect(r.text).toMatch(/✓ hosts row equal to the zone name\s+none/);
+      expect(r.text).toMatch(/! hosts\.cf_custom_hostname_id\s+the column does not exist/);
+      expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+      expect(stub.unmodelled).toEqual([]);
+      expect(r.text).not.toMatch(new RegExp(ACCOUNT));
+    });
+
+    test('the front-door mode is a row of the judgement: accept and enforce are a ✓', async () => {
+      for (const mode of ['accept', 'enforce']) {
+        const r = await run(['platform'], { conn: { mode } });
+        expectOneVerdict(r, true);
+        expect(r.text).toMatch(new RegExp(`✓ front-door mode\\s+${mode}: a hostname the app has no active row for is refused \\(421\\)`));
+      }
+    });
+
+    test.each([
+      ['off', { conn: { mode: 'off' } }, /✗ front-door mode\s+the app runs front-door mode off: there it refuses NO host, so a client's hostname whose row is pending or off would be served the staff app the moment its DNS points at us\. A client's hostname needs mode accept or enforce \(runbook step 4\)/],
+      ['no row at all (off)', { conn: { mode: null } }, /✗ front-door mode\s+the app runs front-door mode off/],
+      ['unknown: gcloud does not answer', { gcloudFails: true }, /✗ front-door mode\s+the front-door mode is unknown — the Cloud Run service was not read/],
+    ])('the front-door mode %s: a ✗ and a NO-GO — no client hostname before the app refuses strangers', async (_n, o, re) => {
+      const r = await run(['platform'], o);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).not.toMatch(/Next: .*hostname add/);
+      expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+    });
+
+    test('the hosts table migrated: next is hostname add, and the client hostnames are listed with their status', async () => {
+      const r = await run(['platform'], { conn: clientConn('pending') });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — the platform zone ${PZ} is ready for client hostnames. 0 of 100 included hostnames are used. Next: node scripts/frontDoor.js hostname add --host <the client's hostname> [--brand <id>]`);
+      expect(r.text).toMatch(/✓ client hostnames in the hosts table\s+book\.client-firm\.test \[pending\]/);
+    });
+
+    test.each([
+      ['the zone is not in the account', () => { stub.zones.delete(PZ); }, /✗ platform zone\s+client-hosts\.test is NOT a zone of the configured account/],
+      ['the zone is pending', () => { pz.status = 'pending'; }, /✗ platform zone\s+client-hosts\.test is "pending" at Cloudflare, not active/],
+      ['the zone is moved', () => { pz.status = 'moved'; }, /✗ platform zone\s+client-hosts\.test is "moved" at Cloudflare, not active/],
+    ])('%s: a ✗, NO-GO, and nothing else is read of the zone', async (_n, bend, re) => {
+      bend();
+      const r = await run(['platform']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toMatch(/a line above is marked ✗ — the platform zone is not ready for a client's hostname/);
+      expect(saasReqs(r)).toEqual([]);
+      expect(r.reqs.some((q) => q.url.includes(`/zones/${pz.id}/`))).toBe(false);
+    });
+
+    test('Cloudflare lists the zone under another account, or answers with another zone\'s name: a ✗', async () => {
+      for (const [bend, re] of [
+        [(z) => ({ ...z, account: { id: OTHER } }), /✗ platform zone\s+Cloudflare lists client-hosts\.test under another account/],
+        [(z) => ({ ...z, name: PZ + '.evil.test' }), /✗ platform zone\s+client-hosts\.test is NOT a zone of the configured account/],
+      ]) {
+        const wrap = (inner) => async (url, opts) => {
+          const a = await inner(url, opts);
+          if (!String(url).includes(`zones?name=${PZ}`)) return a;
+          const j = JSON.parse(a.body.toString());
+          j.result = j.result.map(bend);
+          return { ...a, body: Buffer.from(JSON.stringify(j)) };
+        };
+        const r = await run(['platform'], { wrap });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(re);
+        expect(saasReqs(r)).toEqual([]);
+      }
+    });
+
+    test.each([
+      ['no route at all', () => { pz.routes.splice(0); }, [/✗ route \*\/\* of the platform zone\s+no route \*\/\* names yc-front-door/]],
+      ['*/* names ANOTHER Worker', () => { pz.routes[0].script = 'older-worker'; }, [/✗ route \*\/\* of the platform zone\s+no route/, /✗ other routes of the platform zone\s+\*\/\* → older-worker/]],
+      ['*/* names no Worker', () => { pz.routes[0].script = null; }, [/✗ other routes of the platform zone\s+\*\/\* → \(no Worker\)/]],
+      ['*/* is ours and a more specific route names no Worker', () => { pz.routes.push({ id: '2'.repeat(32), pattern: `*.${PZ}/*`, script: null }); }, [/✓ route \*\/\* of the platform zone/, /✗ other routes of the platform zone\s+\*\.client-hosts\.test\/\* → \(no Worker\) — not yc-front-door: a more specific route overrides \*\/\*/]],
+      ['*/* is ours and a path route names another Worker', () => { pz.routes.push({ id: '2'.repeat(32), pattern: '*/assets/*', script: 'other' }); }, [/✗ other routes of the platform zone\s+\*\/assets\/\* → other/]],
+      ['only https://*/* names the Worker', () => { pz.routes[0].pattern = 'https://*/*'; }, [/✗ route \*\/\* of the platform zone\s+no route/]],
+    ])('routes — %s: a ✗ and NO-GO', async (_n, bend, res) => {
+      bend();
+      const r = await run(['platform']);
+      expectOneVerdict(r, false);
+      for (const re of res) expect(r.text).toMatch(re);
+    });
+
+    test('the routes of the zone cannot be read: a ✗ — never "in order" on a list that was not read', async () => {
+      const wrap = (inner) => async (url, opts) => (String(url).endsWith(`/zones/${pz.id}/workers/routes`) ? { status: 403, headers: {}, body: Buffer.from('{"success":false}') } : inner(url, opts));
+      const r = await run(['platform'], { wrap });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ routes of the platform zone\s+unread \(HTTP 403\)/);
+    });
+
+    test('another route naming the Worker is a !, not a fault', async () => {
+      pz.routes.push({ id: '2'.repeat(32), pattern: `hosts.${PZ}/*`, script: 'yc-front-door' });
+      const r = await run(['platform']);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! more routes of the platform zone\s+hosts\.client-hosts\.test\/\* → yc-front-door/);
+    });
+
+    test.each([
+      ['not set', () => { pz.saas.fallback = null; }, /✗ fallback origin\s+not set, or unread \(HTTP 404/],
+      ['another name than the config\'s', () => { pz.saas.fallback.origin = 'origin.' + PZ; }, /✗ fallback origin\s+Cloudflare has "origin\.client-hosts\.test", the config says fallback\.client-hosts\.test/],
+      ['initializing', () => { pz.saas.fallback.status = 'initializing'; }, /✗ fallback origin\s+fallback\.client-hosts\.test is "initializing", not active/],
+      ['pending_deployment, with Cloudflare\'s error', () => { pz.saas.fallback.status = 'pending_deployment'; pz.saas.fallback.errors = ['DNS records are not setup correctly. Origin should be a proxied A/AAAA/CNAME dns record']; }, /✗ fallback origin\s+fallback\.client-hosts\.test is "pending_deployment", not active \(DNS records are not setup correctly/],
+      ['deployment_timed_out', () => { pz.saas.fallback.status = 'deployment_timed_out'; }, /"deployment_timed_out", not active/],
+    ])('the fallback origin is %s: a ✗ and NO-GO', async (_n, bend, re) => {
+      bend();
+      const r = await run(['platform']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+    });
+
+    test('the config\'s own fallback origin name is the one compared', async () => {
+      pz.saas.fallback.origin = 'origin.' + PZ;
+      const r = await run(['platform'], { config: saasConfig(`FRONT_DOOR_FALLBACK_ORIGIN=origin.${PZ}\nFRONT_DOOR_CNAME_TARGET=edge.${PZ}\n`) });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/CNAME target edge\.client-hosts\.test; fallback origin origin\.client-hosts\.test/);
+    });
+
+    test('the quota: used and allocated are shown; at the included number it is a !, at the API\'s cap a ✗; an answer without the numbers is a !', async () => {
+      for (let i = 0; i < 7; i++) stub.seedHostname(pz, `c${i}.other-client.test`);
+      let r = await run(['platform']);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/✓ hostname quota\s+7 used of 100 included/);
+      expect(r.verdicts[0]).toContain('7 of 100 included hostnames are used.');
+      pz.saas.quota = { allocated: 7, hard_cap: 50000 };
+      r = await run(['platform']);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! hostname quota\s+7 used of 7 included.* at or past the included number: each further hostname is billed/);
+      pz.saas.quota = { allocated: 5, hard_cap: 7 };
+      r = await run(['platform']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ hostname quota\s+7 used of 5 included; the API refuses a new one at 7 — reached/);
+      const wrap = (inner) => async (url, opts) => (/custom_hostnames\/quota$/.test(url) ? { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: { allocated: 'many' } })) } : inner(url, opts));
+      pz.saas.quota = { allocated: 100, hard_cap: 50000 };
+      r = await run(['platform'], { wrap });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! hostname quota\s+unread \(the answer carries no used \/ allocated\)/);
+      expect(r.verdicts[0]).not.toMatch(/included hostnames are used/);
+    });
+
+    test('a custom hostname equal to the zone\'s name is a ✗ — found by equality among names that merely contain it', async () => {
+      stub.seedHostname(pz, 'www.' + PZ);
+      let r = await run(['platform']);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/✓ custom hostname equal to the zone name\s+none/);
+      stub.seedHostname(pz, PZ);
+      r = await run(['platform']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ custom hostname equal to the zone name\s+client-hosts\.test itself is a custom hostname of the zone/);
+    });
+
+    test('a hosts row equal to the zone\'s name is a ✗; rows under the zone are a !', async () => {
+      let r = await run(['platform'], { conn: { hosts: [{ hostname: PZ, role: 'public' }] } });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ hosts row equal to the zone name\s+client-hosts\.test \[public, active\]/);
+      r = await run(['platform'], { conn: { hosts: [{ hostname: 'x.' + PZ, role: 'app' }] } });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! hosts rows under the platform zone\s+x\.client-hosts\.test \[app, active\]/);
+    });
+
+    test('wrangler not logged in: NO-GO before Cloudflare is asked anything', async () => {
+      const f = fakeRunner(baseRules([[/whoami --json/, { code: 1, stdout: JSON.stringify({ loggedIn: false }) }]]));
+      const sent = [];
+      const bridge = S.bridgeRequest(port, FD.request, { appOrigin: APP, sent });
+      const r = await runMain(['platform', '--config', saasConfig()], { runChild: f.run, env: { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, connect: noConnect, zones: bridge, request: bridge });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/not logged in/);
+      expect(sent).toEqual([]);
+    });
+  });
+
+  describe('the app\'s refusal of a host it has no active row for — what a pending client hostname must answer', () => {
+    const ours = (over = {}) => ({ status: 421, headers: { 'cf-ray': '8f00-DTW', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(over.headers || {}) }, body: Buffer.from('Misdirected Request'), ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'headers')) });
+    test('the copy is what lib/frontDoor.js sends: 421, "Misdirected Request", no-store, text/plain', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'frontDoor.js'), 'utf8');
+      expect(src).toContain(`refuse(res, ${FD.APP_UNKNOWN_HOST_STATUS}, '${FD.APP_UNKNOWN_HOST_BODY}')`);
+      expect(src).toContain("res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text);");
+      expect(FD.APP_UNKNOWN_HOST_STATUS).toBe(421);
+      expect(FD.APP_UNKNOWN_HOST_BODY).toBe('Misdirected Request');
+    });
+    test('the app\'s answer through Cloudflare passes — a string body too, and header values in any case or spacing', () => {
+      expect(FD.notOurMisdirect(ours())).toBe(null);
+      expect(FD.notOurMisdirect(ours({ body: 'Misdirected Request' }))).toBe(null);
+      expect(FD.notOurMisdirect(ours({ headers: { 'cache-control': ' No-Store ', 'content-type': 'TEXT/PLAIN' } }))).toBe(null);
+    });
+    test.each([
+      ['no answer', null, /answered undefined|answered null/],
+      ['200', ours({ status: 200 }), /answered 200, not the app's 421/],
+      ['401', ours({ status: 401 }), /answered 401, not the app's 421/],
+      ['no cf-ray', ours({ headers: { 'cf-ray': '' } }), /with no cf-ray header/],
+      ['a cacheable answer', ours({ headers: { 'cache-control': 'public, max-age=60' } }), /not the app's "no-store"/],
+      ['no Cache-Control', ours({ headers: { 'cache-control': undefined } }), /not the app's "no-store"/],
+      ['no-store with more', ours({ headers: { 'cache-control': 'no-store, no-transform' } }), /not the app's "no-store"/],
+      ['a page', ours({ headers: { 'content-type': 'text/html' } }), /a content type that is not the app's text\/plain/],
+      ['text/plainish', ours({ headers: { 'content-type': 'text/plainish' } }), /a content type that is not the app's text\/plain/],
+      ['another body', ours({ body: Buffer.from('Misdirected Request\n') }), /a body that is not the app's/],
+      ['no body', ours({ body: null }), /a body that is not the app's/],
+    ])('not ours: %s', (_n, r, re) => {
+      expect(FD.notOurMisdirect(r)).toMatch(re);
+    });
+    test('a hostile Cache-Control value is bounded in the reason', () => {
+      expect(FD.notOurMisdirect(ours({ headers: { 'cache-control': 'x'.repeat(5000) } })).length).toBeLessThan(250);
+    });
+    test('the stand-in answers a host the app does not know as the app does — on any path, with or without a key — and each bend is seen', async () => {
+      stub.app.on = { key: KEY, host: CLIENT, kind: 'public', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, unknownHost: true };
+      for (const [p, headers] of [['/api/readonly/front-door', {}], ['/', {}], ['/index.html', {}], ['/api/readonly/front-door', { 'x-readonly-api-key': KEY }]]) {
+        const r = await FD.request(`http://127.0.0.1:${port}${p}`, { headers });
+        expect(r.status).toBe(421);
+        expect(r.headers['content-type']).toBe('text/plain; charset=utf-8');           // express: .type('text/plain')
+        expect(r.headers['cache-control']).toBe('no-store');
+        expect(r.body.toString('utf8')).toBe('Misdirected Request');
+        expect(FD.notOurMisdirect(r)).toBe(null);
+      }
+      for (const bend of [{ status: 200 }, { noCf: true }, { cacheControl: 'public' }, { contentType: 'text/html' }, { text: 'x' }]) {
+        stub.app.on.unknownHost = bend;
+        expect(FD.notOurMisdirect(await FD.request(`http://127.0.0.1:${port}/api/readonly/front-door`, {}))).not.toBe(null);
+      }
+      // the stand-in's API half is untouched by it
+      expect((await FD.request(`http://127.0.0.1:${port}/client/v4/zones?name=${PZ}&account.id=${ACCOUNT}`, { headers: { authorization: 'Bearer x' } })).status).not.toBe(421);
+    });
+
+    test('modeRefusal: accept and enforce pass; off and unknown do not', () => {
+      expect(FD.modeRefusal({ mode: 'accept' })).toBe(null);
+      expect(FD.modeRefusal({ mode: 'enforce' })).toBe(null);
+      expect(FD.modeRefusal({ mode: 'off' })).toMatch(/runs front-door mode off/);
+      expect(FD.modeRefusal({ mode: null, why: 'because' })).toMatch(/the front-door mode is unknown — because/);
+    });
+  });
+
+  describe('the hostname stages, before any database write', () => {
+    test.each([
+      ['add', ['hostname', 'add', '--host', CLIENT, '--apply']],
+      ['status', ['hostname', 'status', '--host', CLIENT]],
+      ['remove', ['hostname', 'remove', '--host', CLIENT, '--apply']],
+    ])('hostname %s on a hosts table without the column: NO-GO naming the migration; Cloudflare was asked nothing', async (_n, argv) => {
+      const r = await run(argv);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — hosts has no column `cf_custom_hostname_id` — this slice's migration has not run on this database: node scripts\/hostsS5bCustomHostname\.js \(a read-only CHECK\), then node scripts\/hostsS5bCustomHostname\.js --apply\. Nothing was written$/);
+      expect(r.sent).toEqual([]);
+    });
+
+    test.each([
+      ['an apex', 'client-firm.test', /fewer than three labels/],
+      ['a name under the platform zone', 'acme.' + PZ, /the platform zone or a name under it/],
+      ['a name under the app\'s zone', 'firm.example-platform.test', /under FRONT_DOOR_APP_ZONE/],
+      ['capitals', 'Book.client-firm.test', /not a lower-case DNS host name/],
+    ])('hostname add for %s: refused before the token, the database or Cloudflare', async (_n, h, re) => {
+      const r = await run(['hostname', 'add', '--host', h, '--apply'], { env: {} });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      if (_n !== 'capitals') expect(r.verdicts[0]).toMatch(/Nothing was written$/);      // capitals never pass the argument parser
+      expect(r.sent).toEqual([]);
+      expect(r.conn.calls).toEqual([]);
+    });
+
+    test('hostname with no platform zone configured: NO-GO naming the config key', async () => {
+      for (const action of ['add', 'status', 'remove']) {
+        const r = await run(['hostname', action, '--host', CLIENT], { config: configFile() });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/FRONT_DOOR_PLATFORM_ZONE is not in /);
+        expect(r.sent).toEqual([]);
+      }
+    });
+  });
+
+  // ── check: judged from the platform zone and the custom hostname record ─────
+  describe('check --host <a client hostname>', () => {
+    const check = (o = {}) => run(['check', '--host', CLIENT], o);
+    const neverTheClientsZone = (r, zones = [PZ, 'example-platform.test']) => {
+      // nothing is asked about a zone named by the hostname's last two labels, nor Custom Domains or path routes for the name
+      expect([...new Set(r.sent.filter((q) => /zones\?name=/.test(q.url)).map((q) => new URL(q.url).searchParams.get('name')))].sort()).toEqual([...zones].sort());
+      expect(r.sent.some((q) => /workers\/domains\?hostname=/.test(q.url))).toBe(false);
+      expect(r.text).not.toMatch(/expected routes of|route covering book\.client-firm\.test|Custom Domain book\.client-firm\.test/);
+    };
+
+    test('active, the record ready, the keyless question answered by our key gate: GO naming prove', async () => {
+      seed();
+      stub.app.on = landing();
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept, ${CLIENT} is a client hostname: the platform zone is in order and Cloudflare reports its custom hostname active, and without a key it answers as the app's key gate. Next: node scripts/frontDoor.js prove --host ${CLIENT}`);
+      expect(r.text).toMatch(/✓ custom hostname book\.client-firm\.test\s+status "active", ssl\.status "active"/);
+      expect(r.text).toMatch(/client hostnames \(rows with a custom hostname id\)\s+book\.client-firm\.test \[active\]/);
+      expect(through(r).map((q) => q.url)).toEqual([FD.DIAG]);
+      expect(through(r).every((q) => !q.headers['x-readonly-api-key'] && !q.headers.authorization)).toBe(true);
+      expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+      neverTheClientsZone(r);
+      expect(stub.unmodelled).toEqual([]);
+    });
+
+    test('the host itself gives this machine no answer: still GO to prove, and the verdict says so', async () => {
+      seed();
+      const wrap = (inner) => async (url, opts) => { if (new URL(url).host === CLIENT) throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); return inner(url, opts); };
+      const r = await check({ conn: clientConn(), wrap });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/this machine got no answer from the host itself — the ! line above\)\. Next: node scripts\/frontDoor\.js prove --host/);
+    });
+
+    test.each([
+      ['a 404', { keyless: 404 }],
+      ['a bare 401 with no cf-ray', { keyless: 'bare401' }],
+      ['the app\'s own answer, not through Cloudflare', { keyless: 'nocf' }],
+    ])('the keyless question is answered by %s: GO, but to the client\'s DNS record — never to prove', async (_n, over) => {
+      seed();
+      stub.app.on = landing(over);
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/asked without a key the host does not answer as the app's key gate/);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+    });
+
+    test.each([
+      ['pending / initializing', { status: 'pending', ssl: { status: 'initializing' } }],
+      ['active / pending_validation', { status: 'active', ssl: { status: 'pending_validation' } }],
+      ['pending / active', { status: 'pending', ssl: { status: 'active' } }],
+    ])('the record is not ready (%s) while the row is active: a !, GO naming hostname status — never prove', async (_n, over) => {
+      seed(over);
+      stub.app.on = landing();
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! custom hostname book\.client-firm\.test\s+status ".*", ssl\.status ".*" — not both active/);
+      expect(r.verdicts[0]).toMatch(new RegExp(`is not ready at Cloudflare — both statuses must read active \\(the ! line above\\)\\. Next: node scripts/frontDoor\\.js hostname status --host ${CLIENT.replace(/\./g, '\\.')}$`));
+    });
+
+    test.each([
+      ['Cloudflare has no custom hostname of that name', () => {}, /✗ custom hostname book\.client-firm\.test\s+Cloudflare has NO custom hostname of that name, and the row is active/],
+      ['only names that CONTAIN it exist', () => { stub.seedHostname(pz, 'x.' + CLIENT, { status: 'active', ssl: { status: 'active' } }); stub.seedHostname(pz, CLIENT + '.evil.test', { status: 'active', ssl: { status: 'active' } }); }, /Cloudflare has NO custom hostname of that name/],
+      ['Cloudflare has ANOTHER custom hostname under the name', () => { seed({ id: '9'.repeat(8) + CF_ID.slice(8) }); }, /Cloudflare has another custom hostname under that name than the one the row holds/],
+      ['Cloudflare reports it moved', () => { seed({ status: 'moved' }); }, /Cloudflare reports it "moved" and the row is active/],
+      ['Cloudflare reports it deleted', () => { seed({ status: 'deleted' }); }, /Cloudflare reports it "deleted" and the row is active/],
+      ['Cloudflare reports it blocked', () => { seed({ status: 'blocked' }); }, /Cloudflare reports it "blocked" and the row is active/],
+    ])('the row is active and %s: a ✗ and NO-GO naming hostname remove', async (_n, bend, re) => {
+      bend();
+      stub.app.on = landing();
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toBe(`NO-GO — ${CLIENT} is an active client hostname and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — node scripts/frontDoor.js hostname remove --host ${CLIENT} --apply.`);
+      expect(r.text).toMatch(/✗ custom hostname book\.client-firm\.test/);
+      neverTheClientsZone(r);
+    });
+
+    test('the record is found by EQUALITY on every page: 60 names that contain it come first, and it is on page 2', async () => {
+      for (let i = 0; i < 60; i++) stub.seedHostname(pz, `n${i}.${CLIENT}`, { status: 'moved' });
+      seed();
+      stub.app.on = landing();
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/prove --host/);
+      const pages = saasReqs(r).filter((q) => q.url.includes(`hostname=${CLIENT}`)).map((q) => new URL(q.url, 'http://x').searchParams.get('page'));
+      expect(pages).toEqual(['1', '2']);
+    });
+
+    test('a list answer with no paging information and a full page is "unread", never "not there"', async () => {
+      seed();
+      stub.app.on = landing();
+      const wrap = (inner) => async (url, opts) => {
+        const a = await inner(url, opts);
+        if (!String(url).includes(`hostname=${CLIENT}`)) return a;
+        return { ...a, body: Buffer.from(JSON.stringify({ success: true, result: Array.from({ length: 50 }, (_, i) => ({ id: CF_ID, hostname: `n${i}.${CLIENT}`, status: 'active', ssl: { status: 'active' } })) })) };
+      };
+      const r = await check({ conn: clientConn(), wrap });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! custom hostname book\.client-firm\.test\s+unread \(a full page with no result_info/);
+      expect(r.verdicts[0]).toMatch(/its custom hostname was not read \(the ! line above\)\. Next: .*hostname status --host/);
+    });
+
+    test.each([
+      ['*/* names another Worker', () => { pz.routes[0].script = 'older-worker'; }],
+      ['the platform zone is pending', () => { pz.status = 'pending'; }],
+      ['the fallback origin is not active', () => { pz.saas.fallback.status = 'pending_deployment'; }],
+    ])('the platform zone is not in order (%s): NO-GO naming platform', async (_n, bend) => {
+      seed();
+      stub.app.on = landing();
+      bend();
+      const r = await check({ conn: clientConn() });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+    });
+
+    test('no API token: a ✗ naming both variables; nothing of Cloudflare for SaaS is asked', async () => {
+      seed();
+      const r = await check({ conn: clientConn(), env: {} });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ custom hostname book\.client-firm\.test\s+.*FRONT_DOOR_CF_API_TOKEN.*CF_FULL_ACCESS_TOKEN/);
+      expect(saasReqs(r)).toEqual([]);
+    });
+
+    test('a PENDING row: not a host of the app — GO naming hostname status; the host is asked nothing; no custom-hostname call', async () => {
+      seed({ status: 'pending', ssl: { status: 'initializing' } });
+      const r = await check({ conn: clientConn('pending') });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept; ${CLIENT} is a PENDING client hostname — Cloudflare had not reported it ready when its row was last written, and the app does not serve it. Next: node scripts/frontDoor.js hostname status --host ${CLIENT}`);
+      expect(through(r)).toEqual([]);
+      expect(saasReqs(r)).toEqual([]);
+      neverTheClientsZone(r, ['example-platform.test']);                 // a pending row: the platform zone is not asked either
+    });
+
+    test('an OFF row with an id is no row: the ladder\'s "no hosts row" rung, as for any removed host', async () => {
+      const r = await check({ conn: clientConn('off') });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/no hosts row for the host yet/);
+    });
+
+    test('a public row WITHOUT an id is a path-routed public host, judged as before — the client branch is not taken', async () => {
+      const r = await check({ conn: { hosts: [{ hostname: CLIENT, role: 'public', brand_id: 7 }], client: {} } });
+      expect(r.text).toMatch(/Worker routes|expected routes|zone client-firm\.test/);
+      expect(saasReqs(r)).toEqual([]);
+      expect(r.sent.some((q) => /zones\?name=client-firm\.test/.test(q.url))).toBe(true);
+    });
+
+    test('nextStep, the client rungs — never prove unless the platform is in order AND the record is ready', () => {
+      const base = { accountProven: true, host: CLIENT, worker: { deployed: true }, secretSet: true, workerReady: true, mode: 'accept', hosts: [{ hostname: CLIENT, role: 'public', status: 'active' }], log: { unread: null } };
+      const line = (client) => FD.nextStep({ ...base, client });
+      expect(line({ platform: true, record: 'ready', keyless: true })).toMatchObject({ ok: true });
+      expect(line({ platform: true, record: 'ready', keyless: true }).line).toMatch(/prove --host/);
+      expect(line({ platform: true, record: 'ready', keyless: null }).line).toMatch(/prove --host/);
+      for (const client of [
+        { platform: false, record: 'ready', keyless: true }, { platform: true, record: 'gone', keyless: true }, { platform: true, record: 'notready', keyless: true },
+        { platform: true, record: 'unread', keyless: true }, { platform: true, record: 'ready', keyless: false }, { platform: undefined, record: 'ready', keyless: true }, { platform: true, record: undefined, keyless: true },
+      ]) expect([client, /prove --host/.test(line(client).line)]).toEqual([client, false]);
+      expect(line({ platform: false, record: 'ready', keyless: true })).toMatchObject({ ok: false });
+      expect(line({ platform: true, record: 'gone', keyless: true })).toMatchObject({ ok: false });
+      expect(line({ platform: true, record: 'gone', keyless: true }).line).toContain(`hostname remove --host ${CLIENT} --apply`);
+      // the rungs before the host row are the same for every kind
+      expect(FD.nextStep({ ...base, client: { platform: true, record: 'ready', keyless: true }, mode: 'off' }).line).toMatch(/runbook step 4/);
+      expect(FD.nextStep({ ...base, client: { platform: true, record: 'ready', keyless: true }, secretSet: false }).line).toMatch(/secret --apply$/);
+      // a pending row is not "no row yet"
+      expect(FD.nextStep({ ...base, hosts: [{ hostname: CLIENT, role: 'public', status: 'pending' }], clientPending: true }).line).toMatch(/PENDING client hostname .*hostname status --host/);
+      expect(FD.nextStep({ ...base, hosts: [{ hostname: CLIENT, role: 'public', status: 'pending' }] }).line).toMatch(/no hosts row for the host yet/);
+    });
+  });
+
+  // ── prove: NO keyed request, ever ───────────────────────────────────────────
+  describe('prove --host <a client hostname>: no request ever carries the session key', () => {
+    const ENV = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN, YC_SESSION_KEY: KEY };
+    const prove = (o = {}) => run(['prove', '--host', CLIENT], { conn: clientConn(), env: ENV, ...o });
+    const noKeyAnywhere = (r) => {
+      expect(r.keyed).toEqual([]);
+      expect(r.sent.some((q) => Object.keys(q.opts.headers || {}).some((h) => h.toLowerCase() === 'x-readonly-api-key'))).toBe(false);
+      expect(r.reqs.some((q) => 'x-readonly-api-key' in q.headers)).toBe(false);
+      expect(r.text).not.toContain(KEY);
+    };
+
+    test('GO: the platform, the record, the keyless question, the dead ends, /api/manage-config twice — and not one keyed request', async () => {
+      seed();
+      stub.app.on = landing({ deadUrl: 'https://client-firm.test/' });
+      const r = await prove();
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — every keyless proof passed through the client hostname ${CLIENT}; no request carried the session key. Next: Fred: open a booking link and a manage link on ${CLIENT} by hand (runbook, "A client's own hostname (Cloudflare for SaaS)")`);
+      noKeyAnywhere(r);
+      expect(through(r).map((q) => `${q.method} ${q.url}`)).toEqual([`GET ${FD.DIAG}`, ...FD.CLIENT_DEAD_ENDS.map((p) => 'GET ' + p), `GET ${FD.CLIENT_OPEN}`, `GET ${FD.CLIENT_OPEN}`]);
+      expect(r.text).toMatch(/NO request of this run carries the session key/);
+      expect(r.text).toMatch(/✓ Cloudflare reports the custom hostname active with an active certificate/);
+      expect(r.text).toMatch(/✓ without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4/);
+      expect(r.text).toMatch(/✓ dead ends, as on a landing host: \/index\.html → 302; \/scripts\.js → 302; \/portal\/login\.html → 302 \(each no-store\)/);
+      expect(r.text).toMatch(/✓ \/api\/manage-config answered 200 both times/);
+      expect(r.text).toMatch(/✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/);
+      expect(r.reqs.every((q) => q.method === 'GET')).toBe(true);
+      expect(stub.unmodelled).toEqual([]);
+    });
+
+    test('it names what it could NOT prove without a key, and where that is proven', async () => {
+      seed();
+      stub.app.on = landing();
+      const r = await prove();
+      expectOneVerdict(r, true);
+      const not = r.lines.filter((l) => /NOT proven here/.test(l));
+      expect(not).toHaveLength(2);
+      expect(not[0]).toMatch(/each needs the session key, which never goes to a client hostname: the host the app derived for the request and the kind it gave it; the client address the app saw; a 20 MB upload, with a length and streamed; the path forms/);
+      expect(not[1]).toMatch(/Cloudflare's cache stays out of the way of a file it caches by extension/);
+      expect(r.text).toMatch(/those proofs are made WITH the key on a host whose zone is in our account — node scripts\/frontDoor\.js prove --host <an app host>/);
+      expect(r.text).toMatch(/dead ends, as on a landing host: \/index\.html → 404; \/scripts\.js → 404; \/portal\/login\.html → 404/);
+    });
+
+    test('it needs NO session key: with none in the environment the run is the same GO', async () => {
+      seed();
+      stub.app.on = landing();
+      const r = await prove({ env: { FRONT_DOOR_CF_API_TOKEN: API_TOKEN } });
+      expectOneVerdict(r, true);
+      noKeyAnywhere(r);
+    });
+
+    test.each([
+      ['no API token', { env: { YC_SESSION_KEY: KEY } }, () => {}, /found no API token/],
+      ['the platform zone\'s */* names another Worker', {}, () => { pz.routes[0].script = 'older-worker'; }, /the platform zone is not in order/],
+      ['a more specific route of the platform zone names no Worker', {}, () => { pz.routes.push({ id: '2'.repeat(32), pattern: `*.${PZ}/*`, script: null }); }, /the platform zone is not in order/],
+      ['the platform zone is pending', {}, () => { pz.status = 'pending'; }, /the platform zone is not in order/],
+      ['the fallback origin is not active', {}, () => { pz.saas.fallback.status = 'initializing'; }, /the platform zone is not in order/],
+      ['Cloudflare refuses the API token', {}, () => { pz.saas.auth = 403; }, /the platform zone is not in order/],
+      ['Cloudflare has no custom hostname of that name', {}, () => { pz.saas.hostnames.splice(0); }, /Cloudflare has no custom hostname book\.client-firm\.test, and the row is active — node scripts\/frontDoor\.js hostname remove --host book\.client-firm\.test --apply/],
+      ['Cloudflare has another custom hostname under the name', {}, () => { pz.saas.hostnames[0].id = '9'.repeat(8) + CF_ID.slice(8); }, /another custom hostname under the name .* hostname remove --host/],
+      ['Cloudflare reports it moved', {}, () => { pz.saas.hostnames[0].status = 'moved'; }, /reports the custom hostname book\.client-firm\.test "moved", and the row is active .* hostname remove --host/],
+      ['the certificate is not active', {}, () => { pz.saas.hostnames[0].ssl.status = 'pending_validation'; }, /is not ready at Cloudflare — status "active", ssl\.status "pending_validation"/],
+      ['the hostname is not active', {}, () => { pz.saas.hostnames[0].status = 'pending'; }, /is not ready at Cloudflare — status "pending", ssl\.status "active"/],
+    ])('NO-GO before the host is asked anything — %s; no keyed request', async (_n, o, bend, re) => {
+      seed();
+      stub.app.on = landing();
+      bend();
+      const r = await prove(o);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(through(r)).toEqual([]);
+      expect(r.sent.some((q) => new URL(q.url).host === CLIENT)).toBe(false);
+      noKeyAnywhere(r);
+    });
+
+    test.each([
+      ['a 404', { keyless: 404 }, /answered 404 without a key, not the app's 401/],
+      ['a 200 (somebody\'s site)', { keyless: 200 }, /answered 200 without a key, not the app's 401/],
+      ['a bare 401 with no cf-ray', { keyless: 'bare401' }, /answered 401 without a key but with no cf-ray header/],
+      ['the app\'s own answer, not through Cloudflare', { keyless: 'nocf' }, /with no cf-ray header/],
+    ])('NO-GO when the keyless question is answered by %s: nothing else is asked of the host; no keyed request', async (_n, over, re) => {
+      seed();
+      stub.app.on = landing(over);
+      const r = await prove();
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(r.verdicts[0]).toMatch(/no request of this run carries the session key\.$/);
+      expect(through(r).map((q) => q.url)).toEqual([FD.DIAG]);
+      noKeyAnywhere(r);
+    });
+
+    test('NO-GO when the host does not answer at all; no keyed request', async () => {
+      seed();
+      const wrap = (inner) => async (url, opts) => { if (new URL(url).host === CLIENT) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); return inner(url, opts); };
+      const r = await prove({ wrap });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/ended in ECONNRESET/);
+      noKeyAnywhere(r);
+    });
+
+    test.each(['/index.html', '/scripts.js', '/portal/login.html'])('NO-GO when %s answers 200 — the app does not take the host for a landing host; no keyed request', async (open) => {
+      seed();
+      stub.app.on = landing({ open });
+      const r = await prove();
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through the client hostname ${CLIENT}: dead end ${open}. No request carried the session key.`);
+      expect(r.text).toMatch(new RegExp(`✗ dead end ${open.replace(/[./]/g, '\\$&')}: answered 200 .*not a landing host's dead end`));
+      noKeyAnywhere(r);
+    });
+
+    test('NO-GO when the dead ends are cacheable (not no-store), or a redirect that is not to an absolute URL; no keyed request', async () => {
+      seed();
+      stub.app.on = landing({ deadCache: 'public, max-age=60' });
+      let r = await prove();
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — 3 proof\(s\) failed through the client hostname/);
+      expect(r.text).toMatch(/✗ dead end \/index\.html: answered 404 with Cache-Control "public, max-age=60"/);
+      noKeyAnywhere(r);
+      const wrap = (inner) => async (url, opts = {}) => {
+        const a = await inner(url, opts);
+        return opts.rawPath === '/scripts.js' ? { ...a, status: 302, headers: { ...a.headers, location: '/portal/' } } : a;
+      };
+      stub.app.on = landing();
+      r = await prove({ wrap });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/1 proof\(s\) failed through the client hostname .*: dead end \/scripts\.js\./);
+      noKeyAnywhere(r);
+    });
+
+    test.each([
+      ['Cloudflare\'s cache answers /api/manage-config', { cache: 'HIT' }, /1 proof\(s\) failed through the client hostname book\.client-firm\.test: cache\. No request carried the session key\.$/],
+    ])('NO-GO when %s; no keyed request', async (_n, over, re) => {
+      seed();
+      stub.app.on = landing(over);
+      const r = await prove();
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(r.text).toMatch(/✗ cache: \/api\/manage-config twice: cf-cache-status HIT, HIT/);
+      noKeyAnywhere(r);
+    });
+
+    test('NO-GO when /api/manage-config is not 200 (the landing allowlist does not serve it); no keyed request', async () => {
+      seed();
+      stub.app.on = landing();
+      const wrap = (inner) => async (url, opts = {}) => {
+        const a = await inner(url, opts);
+        return new URL(url).host === CLIENT && new URL(url).pathname === FD.CLIENT_OPEN ? { ...a, status: 404 } : a;
+      };
+      const r = await prove({ wrap });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through the client hostname .*: manage-config\./);
+      noKeyAnywhere(r);
+    });
+
+    test.each([['pending'], ['off']])('a client hostname whose row is %s is proved by nothing: NO-GO, nothing sent to the host, no keyed request', async (status) => {
+      seed();
+      stub.app.on = landing();
+      const r = await prove({ conn: clientConn(status) });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(new RegExp(`is a client hostname whose row is ${status}, not active .* Nothing was sent$`));
+      expect(through(r)).toEqual([]);
+      noKeyAnywhere(r);
+    });
+
+    test('the kind comes from the row: the same name WITHOUT a custom hostname id is a path-routed public host and gets the keyed variant\'s refusals, not this one', async () => {
+      seed();
+      stub.app.on = landing();
+      const r = await prove({ conn: { hosts: [{ hostname: CLIENT, role: 'public', brand_id: 7 }], client: {} } });
+      expectOneVerdict(r, false);
+      expect(r.text).not.toMatch(/is a CLIENT hostname/);
+      expect(r.keyed).toEqual([]);
+    });
+
+    test('the keyed sender refuses a client hostname OUTRIGHT — any URL, any path, any family, even with every family "passed"', async () => {
+      const calls = [];
+      const ctx = { req: async (url, opts) => { calls.push({ url, opts }); return { status: 200, headers: {}, body: Buffer.from('{}') }; } };
+      for (const pub of [{ what: 'client' }, { what: 'client', origin: `https://${CLIENT}`, families: [4, 6] }, { what: 'client', origin: 'https://elsewhere.test', families: [4, 6] }]) {
+        const send = FD.keyedSender(ctx, KEY, pub);
+        for (const [url, opts] of [[`https://${CLIENT}${FD.DIAG}`, { family: 4 }], [`https://${CLIENT}${FD.DIAG}`, { family: 6 }], [`https://${CLIENT}/`, {}], [APP + FD.DIAG, { family: 4 }], [`https://${CLIENT}/x`, { rawPath: FD.DIAG, family: 4 }]]) {
+          await expect(send(url, opts)).rejects.toThrow(/refused to send the session key in a run that proves a client hostname/);
+        }
+      }
+      expect(calls).toEqual([]);
+      // the same sender, told the host is an app host, sends: the refusal above is the kind's, not a broken sender
+      await FD.keyedSender(ctx, KEY, { what: 'app', origin: `https://${CLIENT}`, families: [4] })(`https://${CLIENT}${FD.DIAG}`, { family: 4 });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].opts.headers['x-readonly-api-key']).toBe(KEY);
+    });
+
+    test('the source: the client variant is entered before the session key is read, and holds no way to send one', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+      const at = src.indexOf('\nasync function stageProveClient(');
+      const end = src.indexOf('\nasync function stageProve(');
+      expect(at).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(at);
+      const body = src.slice(at, end);
+      expect(body).not.toMatch(/keyedSender|sessionKey\(|x-readonly-api-key|\bdiag\(|uploadProof|headers\s*:/);
+      // the only mention of the key variable is the line that masks it
+      expect(body.match(/YC_SESSION_KEY/g)).toHaveLength(1);
+      expect(body).toMatch(/ctx\.masker\.add\(String\(ctx\.env\.YC_SESSION_KEY \|\| ''\)\.trim\(\), \{ label: 'session key' \}\);/);
+      const main = src.slice(end, src.indexOf('\n}\n', end));
+      const enter = main.indexOf("if (kind === 'client') return stageProveClient(ctx, host, via);");
+      const readsKey = main.indexOf('sessionKey(ctx)');
+      expect(enter).toBeGreaterThan(0);
+      expect(readsKey).toBeGreaterThan(enter);
+      expect(main.slice(0, enter)).not.toMatch(/keyedSender|sessionKey\(/);
+    });
+  });
+
+  // ── the stand-in for a landing host is the app's own dead end ───────────────
+  describe('the stand-in for a client hostname is the dead end of routes/pageLanding.js', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'pageLanding.js'), 'utf8');
+    const fnOf = (text, head) => { const i = text.indexOf(head); expect(i).toBeGreaterThanOrEqual(0); return text.slice(i, text.indexOf('\n}\n', i)); };
+
+    test('deadPage: no-store, a 302 (303 for a POST) to an http(s) URL, else 404 "Not found"', () => {
+      const dead = fnOf(src, 'function deadPage(res, { post = false, to } = {}) {');
+      expect(dead).toContain("res.set('Cache-Control', 'no-store');");
+      expect(dead).toContain('if (/^https?:\\/\\//i.test(url)) return res.redirect(post ? 303 : 302, url);');
+      expect(dead).toContain("return res.status(404).type('text').send('Not found');");
+      expect(dead.indexOf("res.set('Cache-Control', 'no-store');")).toBeLessThan(dead.indexOf('res.redirect('));
+    });
+
+    test('landingAllowed: the two lines the copy holds stand in the source as copied; the last step is the dead end', () => {
+      const allow = fnOf(src, 'function landingAllowed(req) {');
+      expect(allow).toContain("if (p === '/api/manage-config')      return isRead;");
+      expect(allow).toContain("if (p === FRONT_DOOR_DIAG)           return (isRead || m === 'POST') && frontDoor.isFromFrontDoor(req);");
+      expect(src).toContain("if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res, { to });");
+      expect(src).toContain("if (req.method === 'POST') return deadPage(res, { post: true, to });");
+      expect(src).toContain("return res.status(405).set('Allow', 'GET, HEAD, POST').set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');");
+    });
+
+    test('the paths prove asks can be neither a page\'s slug nor an address of the firm\'s: each carries a dot', () => {
+      const pages = fs.readFileSync(path.join(__dirname, '..', 'services', 'pageService.js'), 'utf8');
+      expect(pages).toContain('const SLUG_RE = /^[a-z0-9-]{1,100}$/;');
+      expect(pages).toContain('const PATH_RE = /^(?:\\/[a-z0-9-]{1,100}){1,8}$/;');
+      expect(FD.CLIENT_DEAD_ENDS).toEqual(['/index.html', '/scripts.js', '/portal/login.html']);
+      for (const p of FD.CLIENT_DEAD_ENDS) {
+        expect(p).toContain('.');
+        expect(/^(?:\/[a-z0-9-]{1,100}){1,8}$/.test(p)).toBe(false);
+        expect(S.landingHostAnswer('GET', p)).not.toBe(null);
+      }
+      expect(FD.CLIENT_OPEN).toBe('/api/manage-config');
+      expect(S.landingHostAnswer('GET', FD.CLIENT_OPEN)).toBe(null);
+    });
+
+    test('the copy, case by case', () => {
+      const a = (m, u, o) => S.landingHostAnswer(m, u, o);
+      expect(a('GET', '/index.html')).toMatchObject({ status: 404, text: 'Not found', headers: { 'cache-control': 'no-store' } });
+      expect(a('HEAD', '/')).toMatchObject({ status: 404 });
+      expect(a('GET', '/scripts.js', { deadUrl: 'https://site.test/' })).toMatchObject({ status: 302, headers: { 'cache-control': 'no-store', location: 'https://site.test/' } });
+      expect(a('POST', '/login', { deadUrl: 'https://site.test/' })).toMatchObject({ status: 303, headers: { 'cache-control': 'no-store', location: 'https://site.test/' } });
+      expect(a('GET', '/x', { deadUrl: 'javascript:alert(1)' })).toMatchObject({ status: 404 });
+      expect(a('GET', '/x', { deadUrl: '/relative' })).toMatchObject({ status: 404 });
+      expect(a('DELETE', '/x')).toMatchObject({ status: 405, headers: { allow: 'GET, HEAD, POST', 'cache-control': 'no-store' } });
+      expect(a('GET', '/api/manage-config?x=1')).toBe(null);
+      expect(a('POST', '/api/manage-config')).toMatchObject({ status: 404 });
+      expect(a('GET', '/api/manage-config/x')).toMatchObject({ status: 404 });
+      expect(a('GET', FD.DIAG)).toBe(null);
+      expect(a('POST', FD.DIAG)).toBe(null);
+      expect(a('GET', FD.DIAG, { fromFrontDoor: false })).toMatchObject({ status: 404 });
+      expect(a('GET', FD.DIAG + '/x')).toMatchObject({ status: 404 });
+      expect(a('GET', '/api/readonly/sql')).toMatchObject({ status: 404 });
+    });
+  });
+
+  describe('the stand-in\'s custom hostnames, as the documentation of 2026-12-10 describes them', () => {
+    const get = async (p, token = API_TOKEN, method = 'GET', body) => {
+      const r = await FD.request(`http://127.0.0.1:${port}/client/v4/zones/${pz.id}/custom_hostnames${p}`, { method, headers: { authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? Buffer.from(JSON.stringify(body)) : undefined });
+      return { status: r.status, j: JSON.parse(r.body.toString()) };
+    };
+    test('list: paging (per_page 5–1000, default 20), result_info, and a `hostname` filter that matches names CONTAINING the value', async () => {
+      for (let i = 0; i < 23; i++) stub.seedHostname(pz, `h${i}.one-client.test`);
+      stub.seedHostname(pz, 'www.other.test');
+      let a = await get('');
+      expect([a.status, a.j.success, a.j.result.length]).toEqual([200, true, 20]);
+      expect(a.j.result_info).toEqual({ count: 20, page: 1, per_page: 20, total_count: 24, total_pages: 2 });
+      a = await get('?page=2');
+      expect(a.j.result.length).toBe(4);
+      a = await get('?per_page=1');
+      expect(a.j.result_info.per_page).toBe(5);
+      a = await get('?hostname=h1.one-client.test&per_page=50');
+      expect(a.j.result.map((x) => x.hostname)).toEqual(['h1.one-client.test']);
+      a = await get('?hostname=one-client.test&per_page=50');
+      expect(a.j.result.length).toBe(23);
+    });
+    test('create answers a pending record with no validation records; the walk goes pending → active by Cloudflare\'s two statuses; delete answers { id }', async () => {
+      let a = await get('', API_TOKEN, 'POST', { hostname: CLIENT, ssl: { method: 'http', type: 'dv' } });
+      expect([a.status, a.j.success]).toEqual([200, true]);
+      expect(a.j.result).toMatchObject({ hostname: CLIENT, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+      expect(L.RE_CUSTOM_HOSTNAME_ID.test(a.j.result.id)).toBe(true);
+      expect(JSON.stringify(a.j.result)).not.toMatch(/validation_records|ownership_verification/);
+      const rec = pz.saas.hostnames[0];
+      expect([stub.walk(rec), stub.walk(rec), stub.walk(rec), stub.walk(rec)]).toEqual([['pending', 'pending_validation'], ['active', 'pending_validation'], ['active', 'active'], ['active', 'active']]);
+      expect((await get('', API_TOKEN, 'POST', { hostname: CLIENT })).status).toBe(409);
+      expect((await get('', API_TOKEN, 'POST', {})).status).toBe(400);
+      a = await get('/' + rec.id);
+      expect(a.j.result).toMatchObject({ id: rec.id, status: 'active' });
+      a = await get('/' + rec.id, API_TOKEN, 'DELETE');
+      expect([a.status, a.j.result]).toEqual([200, { id: rec.id }]);
+      expect(pz.saas.hostnames).toEqual([]);
+      expect((await get('/' + rec.id)).status).toBe(404);
+    });
+    test('every call needs the zone\'s own API token: wrangler\'s, a wrong one or none is a 403', async () => {
+      for (const p of ['', '/quota', '/fallback_origin']) {
+        expect([(await get(p, TOKEN)).status, (await get(p, 'x')).status, (await get(p)).status]).toEqual([403, 403, 200]);
+      }
+    });
   });
 });

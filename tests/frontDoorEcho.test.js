@@ -963,5 +963,5 @@ describe('what is never echoed, and how long a value may be', () => {
     } finally {
       await new Promise((resolve) => { s.closeAllConnections(); s.close(resolve); });
     }
-  });
+  }, 20000);   // above the request's own 8 s limit: under load jest's 5 s default ended the test first and the request outlived it
 });

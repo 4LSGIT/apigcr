@@ -26,6 +26,7 @@ procedure, not the log.
 | gcloud logged in | `gcloud auth login`. Needed by `check` (the mode, the log) and by `secret` the first time (it reads the service URL from gcloud so nobody types it, and checks the service holds no `FRONT_DOOR_SECRET` env var). |
 | a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host — and on a public host only to a URL that a `yc-front-door` route covers, after the routes were read and the path answered `401` without a key. |
 | the Cloud SQL proxy | started by the script itself, as every migration script here. |
+| for a client's own hostname only | `FRONT_DOOR_PLATFORM_ZONE` in the same file (optional there: `FRONT_DOOR_CNAME_TARGET`, default `hosts.<zone>`, and `FRONT_DOOR_FALLBACK_ORIGIN`, default `fallback.<zone>`), and a Cloudflare API token in the environment — `FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN` (`.env` is read for it). See "A client's own hostname (Cloudflare for SaaS)". |
 
 Run every stage from a detached worktree at the LANDED commit, never from a
 working tree (CLAUDE.md, "run the script from the COMMITTED SHA"):
@@ -274,8 +275,9 @@ origin of the whole hostname, and Cloudflare makes the DNS record and the
 certificate itself. `check` and `prove` treat it as a route of the host. The
 first host, `4lsg.yisracase.com`, is attached that way (2026-12-08); with no
 DNS record of the host before it, step 6's dialog warns that the rule "may not
-apply to your traffic" — deploy the rule anyway. A firm's own domain (Cloudflare
-for SaaS, a later slice) cannot be a Custom Domain: those take a route.
+apply to your traffic" — deploy the rule anyway. A client's own domain is
+neither: its zone is not ours, and it is created as a custom hostname on the
+platform zone ("A client's own hostname (Cloudflare for SaaS)", below).
 
 From this moment requests for the host go through the Worker to the app.
 
@@ -958,9 +960,251 @@ portal row or the `app_url` host — in `accept` the app refuses any other
 host the Worker sends (421), and an instance that could not load its host
 list serves the staff app there.
 
+### A client's own hostname (Cloudflare for SaaS)
+
+When it applies: a CLIENT's own domain (`book.their-firm.com`) is to serve
+our client-facing pages. Their zone is not in our account, so there is no
+route to add on it: the name is created as a **custom hostname** on OUR
+platform zone, the client points ONE DNS record at us, Cloudflare issues the
+certificate, and the platform zone's route `*/*` sends the request to the
+Worker. In the database it is a `hosts` row of role `public` that also
+carries Cloudflare's id of the custom hostname
+(`hosts.cf_custom_hostname_id`) — that id is what makes it a client
+hostname to `check`, `prove` and `hostname remove`. Below, `<host>` is the
+client's hostname and `<pz>` the platform zone.
+
+Built and rehearsed against a stand-in API only: no stage of this section
+has run against the real account, and the platform zone is not in the
+account yet. Every Cloudflare fact below was read in Cloudflare's
+documentation on 2026-12-10 unless it is marked UNVERIFIED.
+
+What differs from every other kind of host:
+
+- **The API token.** The custom-hostname calls are not wrangler's: they use
+  an API token read from the environment, `FRONT_DOOR_CF_API_TOKEN`, else
+  `CF_FULL_ACCESS_TOKEN` (`.env` next to `scripts/` is loaded for it, as for
+  the database). A stage that needs it and finds neither is a NO-GO naming
+  both. It is never an argument, never reaches wrangler, and is masked in
+  every line. It needs "SSL and Certificates: Edit" on the platform zone; a
+  `401` / `403` from Cloudflare is reported as "the API token".
+- **No request to a client hostname carries the session key — ever.** The
+  client's own DNS, proxy or Cloudflare zone can stand in front of us, and
+  nothing we can read shows that it does not. `prove --host <host>` asks only
+  keyless questions (below) and says what it did not prove.
+- **The row is born `pending`.** `lib/publicHosts.js` loads `active` rows
+  only, so a pending hostname is no host of the app and no link is minted on
+  it. It is turned active by `hostname status --apply`, and only when
+  Cloudflare reports the hostname AND its certificate active and the name
+  itself is shown to reach our app (per hostname, step 3). Until then, and
+  again once the row is `off`, a request for the name that reaches the app
+  through the front door is refused `421` (modes `accept` and `enforce`: a
+  hostname with no active `hosts` row is no host of ours).
+- **The app must run mode `accept` or `enforce`.** In mode `off` the app
+  refuses no host: a client's hostname whose row is pending or off would be
+  served the staff app the moment its DNS points at us. `platform`,
+  `hostname add` and `hostname status --apply` are a NO-GO unless the live
+  mode — the Cloud Run env var, else the `front_door_mode` row — is `accept`
+  or `enforce`; a mode that cannot be read (gcloud not logged in) counts as
+  not known, and is a NO-GO too.
+
+**Once: the platform zone**
+
+0. The app runs front-door mode `accept` or `enforce` (step 4 of the main
+   list; `node scripts/frontDoor.js check` shows it). Nothing below is
+   started in mode `off`.
+1. (by hand) Add `<pz>` to the IT account as a zone and wait until it is
+   active. It is a zone of its own: the script refuses a
+   `FRONT_DOOR_PLATFORM_ZONE` that equals `FRONT_DOOR_APP_ZONE` or lies
+   under or over it. It carries the two records below and nothing else.
+2. (by hand) Dashboard → the zone → **SSL/TLS** → **Custom Hostnames** →
+   **Enable** (a non-Enterprise zone is asked for payment information; 100
+   hostnames are included, $0.10 a month each beyond, 50,000 at most).
+3. (by hand) DNS of `<pz>`: the fallback origin, a proxied record with
+   nothing behind it — `fallback  AAAA  100::` — and the CNAME target, a
+   proxied `hosts  CNAME  fallback.<pz>`. Other names: set
+   `FRONT_DOOR_FALLBACK_ORIGIN` / `FRONT_DOOR_CNAME_TARGET` in the config.
+4. (by hand) **Custom Hostnames** → **Fallback Origin**: `fallback.<pz>` →
+   **Add Fallback Origin**; wait for **Active**.
+5. (by hand) The Cache Rule of step 6 on `<pz>` (the zone the request
+   enters by is the one whose rules apply — UNVERIFIED for a custom
+   hostname; `prove` asks one JSON answer twice and fails on a cache hit).
+6. (by hand) Workers Routes of `<pz>`: `*/*` → `yc-front-door`, and NO
+   other route. Cloudflare: "a more specific route can override it", and
+   when a client proxies their own record the routes are matched against
+   our target hostname — so the script counts ANY route of the zone that
+   names another Worker or none as a fault.
+7. `local/front-door.env`: add `FRONT_DOOR_PLATFORM_ZONE=<pz>`.
+8. The migration, before any `hostname` stage (every one is a NO-GO naming
+   it until then):
+
+   ```
+   node scripts/hostsS5bCustomHostname.js            # CHECK, read-only
+   node scripts/hostsS5bCustomHostname.js --apply
+   ```
+
+   It adds `hosts.cf_custom_hostname_id` (nullable) and rewrites the
+   comment of `hosts.status` to name `pending` — both `ALGORITHM=INSTANT`
+   under `lock_wait_timeout` 5, so a statement that would rebuild the table
+   is refused by MySQL instead of run. The comment's MODIFY restates the
+   column, so the script first compares the live `status` column with what
+   it restates — type, nullability, default, character set and collation —
+   and refuses on any difference instead of changing it. Either order
+   against the backend: no deployed code reads the column.
+9. `node scripts/frontDoor.js platform` — read-only. GO when the zone is an
+   active zone of the account, `*/*` names the Worker and nothing else is
+   routed, the fallback origin is the configured one and active, the quota
+   is not at the API's cap, no custom hostname equals the zone's name, no
+   `hosts` row does either, and the app runs mode `accept` or `enforce`. It
+   prints the quota in use.
+
+**Per hostname**
+
+1. `node scripts/frontDoor.js hostname add --host <host> [--brand <id>]` —
+   read-only: what `--apply` will do. No `--brand` = a host of the firm.
+   With `--apply` (a clean checkout of a landed commit): ONE
+   `POST …/custom_hostnames` `{hostname, ssl: {method: "http", type: "dv"}}`,
+   then the row — `public`, `pending`, not primary, no redirect, the id.
+   It prints the ONE record the client adds, at whoever runs their DNS:
+
+   ```
+   <host>  CNAME  hosts.<pz>
+   ```
+
+   Refused, nothing written: the app in mode `off` (or a mode that could
+   not be read); a name under the platform zone or the app zone; a brand that
+   is missing or retired; a row of that name with another role, another
+   owner, no id while active (a path-routed host), or status `off` (a
+   removed hostname is not added again over its old row). Run again it
+   creates nothing twice: a hostname Cloudflare already has is used, a POST
+   whose answer was lost is found by name. If the row cannot be written
+   after the POST, the NO-GO says the hostname exists with no row and gives
+   both ways out.
+   An apex (`their-firm.com`) cannot carry a CNAME, and Cloudflare's own apex
+   proxying is an Enterprise add-on: the stage refuses a name of fewer than
+   three labels. A three-label apex (`their-firm.co.uk`) passes that check
+   and fails at the client's DNS — use a subdomain.
+2. `node scripts/frontDoor.js hostname status --host <host>` — read-only,
+   as often as wanted. Two statuses: `status` (the hostname: `pending`
+   until Cloudflare sees the record, then `active`) and `ssl.status` (the
+   certificate: `initializing`, `pending_validation`, then `active`);
+   Cloudflare's own validation errors are printed. Not ready is a GO that
+   says so. HTTP validation needs the client's record to be in place and,
+   if they are on Cloudflare themselves, proxying on it does not stop it
+   (UNVERIFIED how long issuance takes; Cloudflare retries on a backoff
+   schedule over days).
+3. `node scripts/frontDoor.js hostname status --host <host> --apply` — when
+   both read active, the stage PROVES three things before it writes, and
+   any failure is a NO-GO with the row still pending:
+   - the app runs mode `accept` or `enforce`;
+   - the whole platform judgement of `platform` holds (the zone active,
+     `*/*` → the Worker and no other route's Worker, the fallback origin);
+   - the name itself, asked WITHOUT a key over each address family that has
+     a road (`https://<host>/api/readonly/front-door`), answers as our app
+     does for a host it has no active row for: `421`, a `cf-ray` header,
+     `Cache-Control: no-store`, `text/plain`, the body `Misdirected Request`,
+     over a certificate this machine verified. That answer is given only to
+     a request that carried the Worker's secret, so it shows Cloudflare
+     sends the name to our Worker and our Worker to our app. A `401` there
+     (the app serves the name already), a `200`, a `404`, an answer with no
+     `cf-ray`, or a certificate error means it does not. If every instance
+     was just started, wait a minute: an instance with no host list yet does
+     not refuse.
+
+   The same three are asked by the read-only run once both statuses read
+   active. What the keyless answer does NOT show: it is the shape of an
+   answer, and a proxy of the client's could imitate it; no key is ever
+   sent to find out more.
+   Then the row becomes `active`, and PRIMARY only when its owner (the
+   brand, or the firm) has no other active public host — then the owner's
+   client links are minted on it. Activations run one at a time (a named
+   lock of the database server, a 5 s wait, then a NO-GO that says to run
+   it again), so two hostnames of one owner turned on at the same moment
+   cannot both become primary. Not ready under `--apply` is a NO-GO and the
+   row stays pending. Wait a minute: every instance reads the host list
+   again within 60 s.
+4. `node scripts/frontDoor.js check --host <host>` — judged from the
+   platform zone and the custom hostname record, never from path routes or
+   a zone looked up by the name's last two labels.
+5. `node scripts/frontDoor.js prove --host <host>` — no session key is
+   needed, and one in the environment is not used. It refuses before asking
+   the host anything unless the platform zone is in order and Cloudflare
+   reports the hostname and its certificate active under the id the row
+   holds. Then, without a key: the diagnostic route answers the app's `401`
+   over each address family that has a road (the name reaches the Worker,
+   the Worker's secret is the app's, the app knows the host);
+   `/index.html`, `/scripts.js` and `/portal/login.html` are a landing
+   host's dead ends (a 302 to a site or a 404, `no-store`);
+   `/api/manage-config` answers 200 twice and not from Cloudflare's cache.
+   NOT proven on a client hostname, because each needs the key: the host
+   and kind the app derived, the client address it saw, the 20 MB upload,
+   the path forms — and a cached-by-extension file and an unfollowed
+   redirect. The Worker, its secret and the app are the same for every
+   hostname: those are proven with the key by
+   `node scripts/frontDoor.js prove --host <an app host>`.
+6. (by hand) Open a booking link and a manage link on `<host>`.
+
+**Taking it back out**
+
+`node scripts/frontDoor.js hostname remove --host <host>` (read-only: both
+steps and what happens to links), then `--apply`: the row is switched `off`
+FIRST, from the database alone — the app refuses the host within 60 s —
+and only then is Cloudflare asked anything: the custom hostname is deleted
+by its id (its certificate goes with it). So a host can be taken off while
+Cloudflare is down, the API token is missing or refused, or the platform
+zone is not active: the stage is then a NO-GO whose line says the row IS
+off and the DELETE at Cloudflare is still to do — put that right and run
+the same command again. The read-only run still needs Cloudflare to answer,
+and writes nothing. Links already minted on
+the host stop working. The row keeps its id and its primary flag; if it was
+its owner's primary and another active public host remains, the verdict
+names the host new links are minted on and says to set `is_primary` there.
+A DELETE that Cloudflare answers while keeping the hostname is a NO-GO that
+says the row is off and the hostname still there: run it again. The stage
+also finishes half-done states (a hostname with no row; a row with no
+hostname) and refuses any row that is not a client hostname. The client
+may then delete their record.
+
+**When Cloudflare's view changes under an active row.** `hostname status`
+and `check --host` are a NO-GO naming `hostname remove` when the hostname is
+gone, replaced by another record of the same name, or reported `moved`
+(the client's DNS no longer points at us; Cloudflare deletes such a
+hostname after 7 days), `pending_deletion`, `deleted`, `pending_blocked`,
+`blocked` or `test_blocked`. Nothing switches the row off by itself: until
+`remove`, the app still counts the name as a host. An active row is left
+alone, with a GO, only while the hostname reads `active` or
+`active_redeploying` and it is the certificate that is not active at this
+moment (one being renewed). Under any other `status` — Cloudflare's
+documentation lists `pending`, `pending_migration`, `pending_provisioned`,
+`provisioned`, `test_pending`, `test_active`, `test_active_apex`,
+`test_failed` beside the ones above, and a value not on the list is treated
+the same — `hostname status` is a NO-GO for an active row: look at the
+hostname in the dashboard, and remove it if it does not come back.
+
+UNVERIFIED — the documentation read does not say, and the stand-in's
+answers there are invented and marked so in
+`scripts/front-door/stubCloudflareApi.js`:
+
+- what each `status` value means for traffic: the documentation lists the
+  values and explains few of them, so the script reads only `active` and
+  `active_redeploying` as "in service" and treats `active_redeploying` as
+  such on its name alone;
+- that the app's `421` reaches the caller unchanged through Cloudflare for
+  a custom hostname (the keyless question before activation expects the
+  app's status, `Cache-Control`, content type and body as sent);
+- whether the list endpoint's `hostname` filter is exact (the script reads
+  every page it returns and compares by equality itself);
+- the body of a `401` / `403` (only the HTTP status is read);
+- the error code of a POST for a hostname that exists (the script lists by
+  name before it posts, and again after a POST that did not answer success);
+- the answer for a fallback origin that was never set, and the envelope of
+  the quota and DELETE answers beyond the documented `result`;
+- the dashboard wording of steps 2 to 6 beyond what is quoted;
+- that the zone's Cache Rule applies to a custom hostname's requests.
+
 ### Taking a host back out
 
-Delete the route or the Custom Domain (step 7's undo). That alone takes the
+A client's own hostname: `hostname remove`, in its section above. Any other
+host: delete the route or the Custom Domain (step 7's undo). That alone takes the
 host off the Worker. The rule, the row, the Worker and the secrets can stay:
 none does anything without one of the two.
 
@@ -1001,6 +1245,10 @@ Not this runbook. What it still needs is the "Before `enforce`" list in
   stand-in for Cloudflare's API and a scratch database, and asserts what
   wrangler sent. It shows what the script and wrangler DO. What it does NOT
   rehearse:
+  - a real API token: under `FRONT_DOOR_STUB=1` the script refuses any
+    `FRONT_DOOR_CF_API_TOKEN` / `CF_FULL_ACCESS_TOKEN` that is not a fake
+    (`stub-…`), so a token exported in the shell is never sent to a
+    stand-in over plain HTTP;
   - what Cloudflare itself would refuse — the stand-in accepts any secret
     name and any size;
   - the two waits at their length (75 s, 30 s): the rehearsal cuts both to a

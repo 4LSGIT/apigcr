@@ -95,7 +95,7 @@ let ctl = {};
 try { ctl = JSON.parse(fs.readFileSync(path.join(__dirname, "control.json"), "utf8")); } catch (_) {}
 if (ctl.argsFile) fs.writeFileSync(ctl.argsFile, JSON.stringify(args));
 if (ctl.selfPid) fs.writeFileSync(ctl.selfPid, String(process.pid));
-if (ctl.envFile) fs.writeFileSync(ctl.envFile, JSON.stringify({ sa: process.env.GOOGLE_APPLICATION_CREDENTIALS, marker: process.env.YC_PROXY_TEST_MARKER }));
+if (ctl.envFile) fs.writeFileSync(ctl.envFile, JSON.stringify({ sa: process.env.GOOGLE_APPLICATION_CREDENTIALS, marker: process.env.YC_PROXY_TEST_MARKER, cf: ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN"].filter((k) => k in process.env), holdsFake: JSON.stringify(process.env).includes("stub-api-token-") }));
 const mode = ctl.mode || "listen";
 if (ctl.slowExit) process.on("SIGTERM", () => setTimeout(() => process.exit(0), ctl.slowExit));
 if (mode === "exit") { console.error(${JSON.stringify(REAL.NO_ADC)}); process.exit(1); }
@@ -222,13 +222,48 @@ describe("ensureSqlProxy — against a real child process", () => {
       const r = await ensureSqlProxy({ env: LOCAL_ENV, port, bin: fakeBin, logFile: f.logFile, pidFile: f.pidFile });
       if (r.pid) started.push(r.pid);
       expect(r.status).toBe("started");
-      expect(JSON.parse(fs.readFileSync(f.envFile, "utf8"))).toEqual({ marker: "kept" });
+      expect(JSON.parse(fs.readFileSync(f.envFile, "utf8"))).toMatchObject({ marker: "kept" });
+      expect(JSON.parse(fs.readFileSync(f.envFile, "utf8")).sa).toBeUndefined();
       expect(process.env.GOOGLE_APPLICATION_CREDENTIALS).toBe(path.join(dir, "some-service-account.json")); // the caller's own env untouched
     } finally {
       for (const [k, v] of [["GOOGLE_APPLICATION_CREDENTIALS", saved.sa], ["YC_PROXY_TEST_MARKER", saved.marker]]) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
     }
+  });
+
+  test("the Cloudflare API token scripts/frontDoor.js reads from .env never reaches the proxy: the child's ACTUAL environment holds neither variable nor the value", async () => {
+    const f = files(); const port = await freePort();
+    control({ envFile: f.envFile });
+    const names = ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN"];
+    const saved = names.map((k) => process.env[k]);
+    const savedMarker = process.env.YC_PROXY_TEST_MARKER;
+    // deliberate fakes, as the front-door tests use  // secret-scan: allow
+    process.env.FRONT_DOOR_CF_API_TOKEN = "stub-api-token-" + "T".repeat(30);
+    process.env.CF_FULL_ACCESS_TOKEN = "stub-api-token-" + "U".repeat(30);
+    process.env.YC_PROXY_TEST_MARKER = "kept";
+    try {
+      const r = await ensureSqlProxy({ env: LOCAL_ENV, port, bin: fakeBin, logFile: f.logFile, pidFile: f.pidFile });
+      if (r.pid) started.push(r.pid);
+      expect(r.status).toBe("started");
+      const got = JSON.parse(fs.readFileSync(f.envFile, "utf8"));
+      expect(got.marker).toBe("kept");                                    // the child did get this process's environment
+      expect(got.cf).toEqual([]);                                         // …without either variable
+      expect(got.holdsFake).toBe(false);                                  // …or the value under any name
+      expect(process.env.FRONT_DOOR_CF_API_TOKEN).toBe("stub-api-token-" + "T".repeat(30));   // the caller's own env untouched
+    } finally {
+      names.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+      if (savedMarker === undefined) delete process.env.YC_PROXY_TEST_MARKER; else process.env.YC_PROXY_TEST_MARKER = savedMarker;
+    }
+  });
+
+  test("every other child of the script (ps) is given PATH and nothing else — source", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "scripts", "ensure-sql-proxy.js"), "utf8");
+    const calls = src.split("\n").filter((l) => /\bcp\.(execFileSync|execSync|exec|execFile|spawnSync|spawn|fork)\(/.test(l));
+    expect(calls).toHaveLength(3);                                          // the proxy, and ps twice
+    expect(calls.filter((l) => /cp\.spawn\(bin, /.test(l) && /env: childEnv \}\)/.test(l))).toHaveLength(1);
+    expect(calls.filter((l) => /cp\.execFileSync\("ps", /.test(l) && /env: PS_ENV\(\) \}\)/.test(l))).toHaveLength(2);
+    expect(src).toContain('const PS_ENV = () => ({ PATH: process.env.PATH || "/usr/bin:/bin" });');
   });
 
   test("the started proxy outlives the process that started it", async () => {

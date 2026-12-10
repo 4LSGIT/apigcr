@@ -66,4 +66,23 @@ async function rebuild(conn) {
   }
 }
 
-module.exports = { connect, rebuild, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };
+/**
+ * `hosts` as it stands BEFORE scripts/hostsS5bCustomHostname.js: no
+ * cf_custom_hostname_id column. ref/database.sql gains that column the day
+ * the migration runs on the live database, so a test of "the migration has
+ * not run" takes it out rather than trusting the dump of the day.
+ */
+async function withoutCustomHostnameColumn(conn) {
+  const [[{ n }]] = await conn.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' AND COLUMN_NAME = 'cf_custom_hostname_id'");
+  if (Number(n)) await conn.query('ALTER TABLE `hosts` DROP COLUMN `cf_custom_hostname_id`');
+}
+
+/** `hosts` AFTER that migration — by running the migration itself (a no-op once the dump carries the column). */
+async function withCustomHostnameColumn(conn) {
+  const [[{ db }]] = await conn.query('SELECT DATABASE() AS db');
+  if (db !== TEST_DB) throw new Error('refusing to migrate tables outside ' + TEST_DB);
+  const r = await require('../hostsS5bCustomHostname').run(conn, { apply: true, log: () => {} });
+  if (!r.ok) throw new Error('the S5b migration did not finish on the scratch database');
+}
+
+module.exports = { connect, rebuild, withCustomHostnameColumn, withoutCustomHostnameColumn, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };

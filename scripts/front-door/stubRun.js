@@ -39,6 +39,14 @@
  *     The same in step 11 for a PORTAL host: the stand-in answers as
  *     routes/pageLanding.js does there (stubCloudflareApi.js portalHostAnswer,
  *     a copy of that allowlist) — not the app itself, and not a Worker.
+ *   - Cloudflare for SaaS itself (step 13): the stand-in's custom hostnames,
+ *     fallback origin and quota are modelled on the documentation read
+ *     2026-12-10 (stubCloudflareApi.js saasHandle names what those pages do
+ *     not say). It shows what the script SENDS and what it concludes from
+ *     each answer — not that Cloudflare accepts the request, issues a
+ *     certificate, or routes a client's hostname to the Worker. On a client
+ *     hostname the stand-in answers as the app's landing-host dead end does
+ *     (landingHostAnswer, a copy) — not the app itself.
  */
 'use strict';
 
@@ -62,6 +70,12 @@ const PUB = 'brand-site.test';
 const PORTAL = 'portal.' + PUB;
 const FIRM_PORTAL = 'portal.' + ZONE;
 const SESSION_KEY = 'stub-session-key-' + 'K'.repeat(24);
+// Cloudflare for SaaS: the zone the custom hostnames are created on, a client's own hostname, and the API token of
+// those calls (the stand-in's own; never wrangler's)
+const PZ = 'client-hosts.test';
+const CLIENT = 'book.client-firm.test';
+const API_TOKEN = 'stub-api-token-' + 'Q'.repeat(30);
+const MIGRATION = path.join(ROOT, 'scripts', 'hostsS5bCustomHostname.js');
 const DB_URL = process.env.FRONT_DOOR_TEST_DB_URL || 'mysql://root@127.0.0.1:3379/yc_frontdoor_test';
 
 let failed = 0;
@@ -73,9 +87,9 @@ function check(name, cond, detail) {
   else { failed += 1; say(`    FAIL ${name}${detail ? ' — ' + detail : ''}`); }
 }
 
-function runStage(args, env) {
+function runStage(args, env, script = SCRIPT) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [script, ...args], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
@@ -108,6 +122,8 @@ function runStage(args, env) {
   };
   const conn = await testDb.connect(DB_URL);
   await testDb.rebuild(conn);
+  // the hosts table as it stands before this slice's migration, whatever the dump of the day holds (step 13 runs it)
+  await testDb.withoutCustomHostnameColumn(conn);
   const slot = async (k) => { const [r] = await conn.query('SELECT `value` AS v, is_secret AS s FROM app_settings WHERE `key` = ?', [k]); return r[0] ? r[0] : null; };
   const age = () => conn.query("UPDATE app_settings SET updated_at = NOW() - INTERVAL 1 HOUR WHERE `key` = 'front_door_secret'");
   const worker = () => stub.scripts.get('yc-front-door');
@@ -595,6 +611,227 @@ function runStage(args, env) {
     check('the session key is nowhere in the output', !r.out.includes(SESSION_KEY) && !/refused to send the session key/.test(r.out));
     stub.app.on = null;
 
+    // ── 13. a client's own hostname (Cloudflare for SaaS) ─────────────────────
+    say('\n── 13. a client\'s own hostname: the platform zone, the custom hostname, the row, the keyless proofs');
+    const mark13 = stub.requests.length;
+    const saasCfg = path.join(tmp, 'front-door-saas.env');
+    fs.writeFileSync(saasCfg, `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}\nFRONT_DOOR_OTHER_ACCOUNT_ID=${OTHER}\nWRANGLER_VERSION=${version}\nFRONT_DOOR_APP_ZONE=${ZONE}\nFRONT_DOOR_PLATFORM_ZONE=${PZ}\n`);
+    const saas = ['--config', saasCfg];
+    const envApi = { ...env, FRONT_DOOR_CF_API_TOKEN: API_TOKEN };
+    const st13 = (title, args, expectOk, runEnv = envApi) => stage(title, args, expectOk, saas, runEnv);
+    const chReqs = (reqs) => reqs.filter((q) => /\/custom_hostnames/.test(q.url));
+    const clientRow = async () => (await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status, cf_custom_hostname_id AS cf FROM hosts WHERE hostname = ?', [CLIENT]).catch(() => [[]]))[0];
+
+    r = await stage('platform: the config names no platform zone', ['platform'], false, cfg, envApi);
+    check('NO-GO naming the config key; nothing was sent', /FRONT_DOOR_PLATFORM_ZONE is not in /.test(r.last) && r.reqs.length === 0);
+    r = await st13('platform: no API token in the environment', ['platform'], false, env);
+    check('NO-GO naming BOTH variable names; no custom-hostname request', /FRONT_DOOR_CF_API_TOKEN/.test(r.last) && /CF_FULL_ACCESS_TOKEN/.test(r.last) && chReqs(r.reqs).length === 0, r.last.slice(0, 200));
+    r = await st13('platform: the platform zone is not in the account yet', ['platform'], false);
+    check('a ✗: not a zone of the configured account; NO-GO; no custom-hostname request', /✗ platform zone\s+client-hosts\.test is NOT a zone of the configured account/.test(r.out) && /marked ✗/.test(r.last) && chReqs(r.reqs).length === 0, r.last);
+
+    const pz = stub.addSaasZone(PZ, { token: API_TOKEN });
+    const pzRoute = (pattern, script) => ({ id: (++rid).toString(16).padStart(32, '0'), pattern, script });
+    pz.status = 'pending';
+    r = await st13('platform: the platform zone is pending at Cloudflare', ['platform'], false);
+    check('a ✗ naming the status; NO-GO; nothing else was read of the zone', /✗ platform zone\s+client-hosts\.test is "pending" at Cloudflare, not active/.test(r.out) && /marked ✗/.test(r.last) && chReqs(r.reqs).length === 0 && !r.reqs.some((q) => q.url.includes(`/zones/${pz.id}/`)), r.last);
+    pz.status = 'active';
+    r = await st13('platform: no route on the platform zone', ['platform'], false);
+    check('a ✗: no route */* names the Worker; NO-GO', /✗ route \*\/\* of the platform zone\s+no route \*\/\* names yc-front-door/.test(r.out) && /marked ✗/.test(r.last));
+    pz.routes.push(pzRoute('*/*', 'older-worker'));
+    r = await st13('platform: */* names ANOTHER Worker', ['platform'], false);
+    check('two ✗: no */* of ours, and the route that is not ours; NO-GO', /✗ route \*\/\* of the platform zone/.test(r.out) && /✗ other routes of the platform zone\s+\*\/\* → older-worker/.test(r.out) && /marked ✗/.test(r.last));
+    pz.routes[0].script = 'yc-front-door';
+    pz.routes.push(pzRoute(`*.${PZ}/*`, null));
+    r = await st13('platform: */* is ours, and a more specific route names no Worker', ['platform'], false);
+    check('a ✗ naming it (a more specific route overrides */*); NO-GO', /✓ route \*\/\* of the platform zone/.test(r.out) && /✗ other routes of the platform zone\s+\*\.client-hosts\.test\/\* → \(no Worker\)/.test(r.out) && /marked ✗/.test(r.last));
+    pz.routes.pop();
+    pz.saas.fallback.status = 'pending_deployment';
+    r = await st13('platform: the fallback origin is not active', ['platform'], false);
+    check('a ✗ naming its status; NO-GO', /✗ fallback origin\s+fallback\.client-hosts\.test is "pending_deployment", not active/.test(r.out) && /marked ✗/.test(r.last));
+    pz.saas.fallback.status = 'active';
+    pz.saas.auth = 403;
+    r = await st13('platform: Cloudflare refuses the API token', ['platform'], false);
+    check('says "the API token", names where it comes from, and prints no part of it', /Cloudflare refused the API token/.test(r.out) && /FRONT_DOOR_CF_API_TOKEN, else CF_FULL_ACCESS_TOKEN/.test(r.out) && !r.out.includes(API_TOKEN) && !r.out.includes('QQQQ') && /marked ✗/.test(r.last));
+    pz.saas.auth = null;
+
+    r = await st13('platform: in order — and the hosts table has not been migrated', ['platform'], true);
+    check('GO; the quota is read; next is the migration', /✓ hostname quota\s+0 used of 100 included; the API refuses a new one at 50000/.test(r.out) && r.last.endsWith('Next: node scripts/hostsS5bCustomHostname.js (a read-only CHECK), then with --apply'), r.last);
+    check('platform sent no changing request, and every custom-hostname read carried the API token — never wrangler\'s', mutating(r.reqs).length === 0 && chReqs(r.reqs).length >= 3 && chReqs(r.reqs).every((q) => q.headers.authorization === 'Bearer ' + API_TOKEN));
+    for (const [what, args] of [['add', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded']], ['status', ['hostname', 'status', '--host', CLIENT]], ['remove', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded']]]) {
+      r = await st13(`hostname ${what}: the migration has not run`, args, false);
+      check('NO-GO naming the migration; nothing was asked of Cloudflare', /node scripts\/hostsS5bCustomHostname\.js/.test(r.last) && r.reqs.length === 0, r.last.slice(0, 200));
+    }
+    for (const args of [[], ['--apply']]) {
+      say(`\n── the migration ${args[0] || '(CHECK)'}\n   $ node scripts/hostsS5bCustomHostname.js ${args.join(' ')}`);
+      const m = await runStage(args, { PATH: process.env.PATH, HOME: process.env.HOME, HOSTS_S5B_TEST_DB_URL: DB_URL }, MIGRATION);
+      say(m.out.trim().split('\n').map((l) => '   | ' + l).join('\n'));
+      check('GO, exit 0', m.code === 0 && m.last.startsWith('GO — '), m.last);
+    }
+    r = await st13('platform: everything in order, with CF_FULL_ACCESS_TOKEN as the only token variable', ['platform'], true, { ...env, CF_FULL_ACCESS_TOKEN: API_TOKEN });
+    check('GO; next is hostname add; the token came from the second variable', /the API token comes from CF_FULL_ACCESS_TOKEN/.test(r.out) && r.last === `GO — the platform zone ${PZ} is ready for client hostnames. 0 of 100 included hostnames are used. Next: node scripts/frontDoor.js hostname add --host <the client's hostname> [--brand <id>]`, r.last);
+
+    // add: the refusals, the plan, the custom hostname, the row
+    for (const [title, h, re] of [['an apex', 'client-firm.test', /apex/], ['a name under the platform zone', 'x.' + PZ, /platform zone/], ['a name under the app\'s zone', 'x.' + ZONE, /example-platform\.test/]]) {
+      r = await st13(`hostname add --apply for ${title}`, ['hostname', 'add', '--host', h, '--brand', '7', '--apply', '--allow-unlanded'], false);
+      check('refused before anything was asked or written', re.test(r.last) && r.reqs.length === 0 && pz.saas.posts.length === 0, r.last.slice(0, 200));
+    }
+    r = await st13('hostname add (read-only)', ['hostname', 'add', '--host', CLIENT, '--brand', '7'], true);
+    check('says what --apply does and the ONE DNS record; nothing sent that changes, nothing written', r.last === `GO — CHECK passed, nothing written. --apply will: create the custom hostname at Cloudflare (a certificate by HTTP validation); insert ${CLIENT} as role 'public', status 'pending', brand 7 (Brand Seven), not primary, no redirect. The client then adds ONE DNS record: ${CLIENT}  CNAME  hosts.${PZ}. Next: node scripts/frontDoor.js hostname add --host ${CLIENT} --brand 7 --apply` && mutating(r.reqs).length === 0 && (await clientRow()).length === 0, r.last);
+    r = await st13('hostname add --apply with a token Cloudflare does not know', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded'], false, { ...env, FRONT_DOOR_CF_API_TOKEN: 'stub-wrong-token-' + 'W'.repeat(30) });
+    check('NO-GO that says "the API token" and prints none of it; no POST; no row', /Cloudflare refused the API token/.test(r.out) && !r.out.includes('WWWW') && pz.saas.posts.length === 0 && (await clientRow()).length === 0, r.last.slice(0, 220));
+    pz.saas.postRefuse = 1;
+    r = await st13('hostname add --apply, and Cloudflare refuses the POST', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded'], false);
+    check('NO-GO: not created, the database not touched', /Cloudflare did not create the custom hostname/.test(r.last) && /the database was not touched/.test(r.last) && pz.saas.hostnames.length === 0 && (await clientRow()).length === 0, r.last.slice(0, 220));
+    pz.saas.postLost = 1;
+    r = await st13('hostname add --apply, and the POST\'s answer is lost (the hostname was created)', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded'], true);
+    let cr = await clientRow();
+    const rec = pz.saas.hostnames[0];
+    check('the hostname was looked up again by name and used: ONE custom hostname, ONE pending row carrying its id', pz.saas.hostnames.length === 1 && cr.length === 1 && cr[0].cf === rec.id && /the POST did not answer success .*going on with that one/.test(r.out), JSON.stringify(cr));
+    check('the POST body is exactly { hostname, ssl: { method: http, type: dv } }', JSON.stringify(pz.saas.posts[pz.saas.posts.length - 1]) === JSON.stringify({ hostname: CLIENT, ssl: { method: 'http', type: 'dv' } }), JSON.stringify(pz.saas.posts));
+    check('the row: public, PENDING, brand 7, not primary, no redirect', cr[0].role === 'public' && cr[0].status === 'pending' && Number(cr[0].brand_id) === 7 && Number(cr[0].is_primary) === 0 && Number(cr[0].redirect_to_primary) === 0);
+    check('the output gives the ONE DNS record and explains the two statuses', r.out.includes(`${CLIENT}  CNAME  hosts.${PZ}`) && /"status" — the hostname/.test(r.out) && /"ssl\.status" — the certificate/.test(r.out) && r.last.includes(`Next: node scripts/frontDoor.js hostname status --host ${CLIENT}`));
+    const posts = pz.saas.posts.length;
+    r = await st13('hostname add --apply again', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded'], true);
+    check('no second POST, still one hostname and one row', pz.saas.posts.length === posts && pz.saas.hostnames.length === 1 && (await clientRow()).length === 1);
+    r = await st13('hostname add --apply for the same name under ANOTHER owner (the firm)', ['hostname', 'add', '--host', CLIENT, '--apply', '--allow-unlanded'], false);
+    check('refused; the row is as it was', Number((await clientRow())[0].brand_id) === 7 && pz.saas.posts.length === posts, r.last.slice(0, 200));
+
+    // pending: the app does not know the host; check points at status
+    r = await st13('check --host <client hostname>: its row is pending', ['check', '--host', CLIENT], true);
+    check('GO naming hostname status; the client\'s zone was never looked up, nor path routes or Custom Domains for it', r.last.endsWith(`Next: node scripts/frontDoor.js hostname status --host ${CLIENT}`) && !r.reqs.some((q) => /name=client-firm\.test/.test(q.url) || /workers\/domains\?hostname=/.test(q.url)), r.last);
+    r = await st13('prove --host <client hostname>: its row is pending', ['prove', '--host', CLIENT], false, { ...envApi, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin });
+    check('NO-GO: nothing proves a host the app does not serve; no keyed request', keyed(r.reqs).length === 0, r.last.slice(0, 200));
+    r = await st13('hostname status: just created', ['hostname', 'status', '--host', CLIENT], true);
+    check('GO, not ready: both statuses shown, the row stays pending', /status "pending", ssl\.status "initializing"/.test(r.last) && (await clientRow())[0].status === 'pending', r.last);
+    stub.walk(rec);
+    r = await st13('hostname status --apply while Cloudflare still validates', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], false);
+    check('NO-GO: not ready, nothing written; Cloudflare\'s own errors are shown', /is not ready — Cloudflare reports status "pending", ssl\.status "pending_validation"/.test(r.last) && /! .*stand-in: the hostname does not point at the zone yet/.test(r.out) && (await clientRow())[0].status === 'pending', r.last);
+    stub.walk(rec);
+    r = await st13('hostname status --apply: the hostname is active, the certificate is not', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], false);
+    check('NO-GO: both must read active; the row stays pending', /status "active", ssl\.status "pending_validation", and both must read active/.test(r.last) && (await clientRow())[0].status === 'pending', r.last);
+    stub.walk(rec);
+    // both active at Cloudflare is not enough: before the row is turned on the name itself is asked, without a key,
+    // and must answer as OUR app does for a host it has no active row for (421 through Cloudflare)
+    const envHost = { ...envApi, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin };
+    const pendingHost = (bend) => ({ key: SESSION_KEY, host: CLIENT, kind: 'public', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, unknownHost: bend || true });
+    const viaHost = (reqs) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && !q.url.startsWith('/client/v4'));
+    for (const [title, on, re] of [
+      ['the name answers 200 (it is not our app refusing it)', pendingHost({ status: 200 }), /answered 200, not the app's 421/],
+      ['the 421 did not come through Cloudflare', pendingHost({ noCf: true }), /with no cf-ray header/],
+      ['the 421 has a body that is not the app\'s', pendingHost({ text: 'misdirected' }), /a body that is not the app's/],
+      ['the name answers as the key gate does (the app serves it already)', { key: SESSION_KEY, host: CLIENT, kind: 'app', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null }, /answered 401, not the app's 421/],
+    ]) {
+      stub.app.on = on;
+      r = await st13(`hostname status --apply: both active, but ${title}`, ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], false, envHost);
+      check('NO-GO: the row stays pending, nothing written, no request carried a key', re.test(r.last) && /The row stays pending and nothing was written\.$/.test(r.last) && (await clientRow())[0].status === 'pending' && keyed(r.reqs).length === 0 && viaHost(r.reqs).length >= 1, r.last.slice(0, 260));
+    }
+    stub.app.on = pendingHost();
+    pz.routes[0].script = 'older-worker';
+    r = await st13('hostname status --apply: both active, but the platform zone\'s */* names ANOTHER Worker', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], false, envHost);
+    check('NO-GO naming platform; the name was asked nothing; the row stays pending', /the platform zone is not in order/.test(r.last) && viaHost(r.reqs).length === 0 && (await clientRow())[0].status === 'pending', r.last.slice(0, 260));
+    pz.routes[0].script = 'yc-front-door';
+    await conn.query("UPDATE app_settings SET `value` = 'off' WHERE `key` = 'front_door_mode'");
+    r = await st13('hostname status --apply: both active, but the app runs front-door mode off', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], false, envHost);
+    check('NO-GO: mode off would serve the staff app to the name; nothing asked of it; the row stays pending', /front-door mode/.test(r.last) && viaHost(r.reqs).length === 0 && (await clientRow())[0].status === 'pending', r.last.slice(0, 260));
+    r = await st13('hostname add (read-only) for another name in mode off', ['hostname', 'add', '--host', 'other.client-firm.test', '--brand', '7'], false);
+    check('NO-GO: no hostname is added while the app runs mode off; no POST', /front-door mode/.test(r.last) && pz.saas.posts.length === posts, r.last.slice(0, 260));
+    await conn.query("UPDATE app_settings SET `value` = 'accept' WHERE `key` = 'front_door_mode'");
+    r = await st13('hostname status (read-only): both active', ['hostname', 'status', '--host', CLIENT], true, envHost);
+    check('says what --apply will do; the name was asked without a key; the row is still pending', /CHECK passed, nothing written: Cloudflare reports both statuses active/.test(r.last) && /asked without a key the name reaches our app through our Worker/.test(r.last) && /not primary/.test(r.last) && (await clientRow())[0].status === 'pending' && keyed(r.reqs).length === 0 && viaHost(r.reqs).length >= 1, r.last);
+    r = await st13('hostname status --apply: both active', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], true, envHost);
+    check('before the row was turned on: the mode, the platform judgement and the keyless question, and no request carried a key', /✓ the app runs front-door mode accept/.test(r.out) && /answers as the app does for a host it has no active row for/.test(r.out) && keyed(r.reqs).length === 0 && !r.out.includes(SESSION_KEY), r.out.slice(-600));
+    stub.app.on = null;
+    cr = await clientRow();
+    check('the row is active; brand 7 has a primary public host already, so this one is not primary; the 60 s wait is named', cr[0].status === 'active' && Number(cr[0].is_primary) === 0 && cr[0].cf === rec.id && /within 60 s/.test(r.last) && r.last.endsWith(`Next: node scripts/frontDoor.js check --host ${CLIENT}`), r.last);
+    check('the brand\'s other public host is still its primary', Number((await pubRows())[0].is_primary) === 1);
+    r = await st13('hostname status --apply again', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], true);
+    check('nothing to write', /nothing to write/.test(r.last));
+
+    // check: judged from the platform zone and the custom hostname record
+    r = await st13('check --host <client hostname>: active', ['check', '--host', CLIENT], true);
+    check('GO naming prove; judged from the platform zone and the record', /is a client hostname: the platform zone is in order and Cloudflare reports its custom hostname active/.test(r.last) && r.last.endsWith(`Next: node scripts/frontDoor.js prove --host ${CLIENT}`) && /✓ custom hostname book\.client-firm\.test\s+status "active", ssl\.status "active"/.test(r.out), r.last);
+    check('the client\'s zone was never looked up (no zone by the name\'s last two labels), nor Custom Domains for the name; no changing request', !r.reqs.some((q) => /name=client-firm\.test/.test(q.url) || /workers\/domains\?hostname=/.test(q.url)) && mutating(r.reqs).length === 0, r.reqs.filter((q) => /zones\?name/.test(q.url)).map((q) => q.url).join(' '));
+
+    // prove: no request of the run carries the session key
+    const proveClient = (title, expectOk) => st13(title, ['prove', '--host', CLIENT], expectOk, { ...envApi, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin });
+    const through = (reqs) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && !q.url.startsWith('/client/v4'));
+    const landing = () => ({ key: SESSION_KEY, host: CLIENT, kind: 'public', landing: true, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, deadUrl: `https://${PUB}/` });
+    stub.app.on = landing();
+    r = await proveClient('prove --host <client hostname>', true);
+    check('GO; NO request carried the session key, and the verdict says so', r.last === `GO — every keyless proof passed through the client hostname ${CLIENT}; no request carried the session key. Next: Fred: open a booking link and a manage link on ${CLIENT} by hand (runbook, "A client's own hostname (Cloudflare for SaaS)")` && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed; ${r.last}`);
+    check('asked of the host, all without a key: the diagnostic path, the three dead ends, /api/manage-config twice', (() => { const u = through(r.reqs).map((q) => q.url); return u.filter((x) => x === '/api/readonly/front-door').length >= 1 && ['/index.html', '/scripts.js', '/portal/login.html'].every((x) => u.includes(x)) && u.filter((x) => x === '/api/manage-config').length === 2 && through(r.reqs).every((q) => !q.headers['x-readonly-api-key']); })(), through(r.reqs).map((q) => q.url).join(' '));
+    check('names what is NOT proven without a key, and where it is proven', (r.out.match(/NOT proven here/g) || []).length === 2 && /the host the app derived/.test(r.out) && /the client address the app saw/.test(r.out) && /a 20 MB upload/.test(r.out) && /prove --host <an app host>/.test(r.out));
+    check('the session key in the environment is nowhere in the output', !r.out.includes(SESSION_KEY));
+    for (const [title, bend, re] of [
+      ['without a key the diagnostic path answers a 404', (a) => { a.keyless = 404; }, /answered 404 without a key, not the app's 401/],
+      ['the answer did not come through Cloudflare', (a) => { a.keyless = 'nocf'; }, /with no cf-ray header/],
+      ['/index.html answers 200 (the app takes the host for an app host)', (a) => { a.open = '/index.html'; }, /1 proof\(s\) failed through the client hostname book\.client-firm\.test: dead end \/index\.html\. No request carried the session key\.$/],
+      ['a dead end is cacheable', (a) => { a.deadCache = 'public, max-age=60'; }, /3 proof\(s\) failed through the client hostname/],
+      ['Cloudflare\'s cache answers /api/manage-config', (a) => { a.cache = 'HIT'; }, /1 proof\(s\) failed through the client hostname book\.client-firm\.test: cache\./],
+    ]) {
+      stub.app.on = landing();
+      bend(stub.app.on);
+      r = await proveClient(`prove --host <client hostname>: ${title}`, false);
+      check('NO-GO; NO request carried the session key', re.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed; ${r.last.slice(0, 220)}`);
+    }
+    stub.app.on = landing();
+    pz.routes[0].script = 'older-worker';
+    r = await proveClient('prove --host <client hostname>: the platform zone\'s */* names ANOTHER Worker', false);
+    check('NO-GO naming platform; the host was asked nothing; no keyed request', /the platform zone is not in order/.test(r.last) && /Nothing was asked of book\.client-firm\.test\.$/.test(r.last) && through(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last.slice(0, 220));
+    r = await st13('check --host <client hostname>: the platform zone\'s */* names ANOTHER Worker', ['check', '--host', CLIENT], false);
+    check('NO-GO', /marked ✗|the platform zone is not in order/.test(r.last), r.last.slice(0, 200));
+    pz.routes[0].script = 'yc-front-door';
+
+    // the hostname is gone at Cloudflare while the row is active
+    for (const [title, bend, undo, re] of [
+      ['Cloudflare reports it moved', () => { rec.status = 'moved'; }, () => { rec.status = 'active'; }, /"moved"/],
+      ['Cloudflare no longer has it', () => { pz.saas.hostnames.splice(0); }, () => { pz.saas.hostnames.push(rec); }, /(has no custom hostname|has NO custom hostname)/],
+    ]) {
+      bend();
+      r = await st13(`hostname status: the row is active and ${title}`, ['hostname', 'status', '--host', CLIENT], false);
+      check('NO-GO naming hostname remove', re.test(r.last) && r.last.includes(`hostname remove --host ${CLIENT} --apply`), r.last.slice(0, 240));
+      r = await st13(`check --host <client hostname>: the row is active and ${title}`, ['check', '--host', CLIENT], false);
+      check('NO-GO naming hostname remove', r.last.includes(`hostname remove --host ${CLIENT} --apply`) && /✗ custom hostname/.test(r.out), r.last.slice(0, 240));
+      r = await proveClient(`prove --host <client hostname>: the row is active and ${title}`, false);
+      check('NO-GO naming hostname remove; the host was asked nothing; no keyed request', r.last.includes(`hostname remove --host ${CLIENT} --apply`) && through(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last.slice(0, 240));
+      undo();
+    }
+    stub.app.on = null;
+
+    // a time limit on every API call
+    pz.saas.delayMs = 4000;
+    r = await st13('hostname status: Cloudflare does not answer', ['hostname', 'status', '--host', CLIENT], false, { ...envApi, FRONT_DOOR_STUB_HTTP_MS: '500' });
+    check('NO-GO: no answer within the limit; nothing written', /no answer/.test(r.last) && /nothing was written/i.test(r.last) && (await clientRow())[0].status === 'active', r.last.slice(0, 220));
+    pz.saas.delayMs = 0;
+
+    // remove: the row off first, then the custom hostname
+    r = await st13('hostname remove (read-only)', ['hostname', 'remove', '--host', CLIENT], true);
+    check('says both steps in order and what happens to links; nothing changed', /--apply will: switch the row off .*; then delete the custom hostname at Cloudflare/.test(r.last) && /Links already minted on https:\/\/book\.client-firm\.test\/ stop working/.test(r.last) && /not the primary of brand 7/.test(r.last) && (await clientRow())[0].status === 'active' && pz.saas.hostnames.length === 1 && mutating(r.reqs).length === 0, r.last);
+    pz.saas.auth = 403;
+    r = await st13('hostname remove --apply while Cloudflare refuses the API token', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded'], false);
+    cr = await clientRow();
+    check('NO-GO: the row IS off all the same — Cloudflare down does not keep a host on — and the DELETE is named as still to do', cr[0].status === 'off' && pz.saas.hostnames.length === 1 && pz.saas.deletes.length === 0 && /^NO-GO — the row of book\.client-firm\.test IS off: the app refuses the host\. The custom hostname was NOT deleted — the DELETE at Cloudflare is still to do: /.test(r.last) && /--apply again\.$/.test(r.last), r.last.slice(0, 300));
+    pz.saas.auth = null;
+    pz.saas.deleteKeeps = 1;
+    r = await st13('hostname remove --apply, and Cloudflare keeps the hostname', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded'], false);
+    cr = await clientRow();
+    check('NO-GO: the row is OFF (the app refuses the host), the hostname is still there, run it again', cr[0].status === 'off' && pz.saas.hostnames.length === 1 && /the custom hostname is still at Cloudflare/.test(r.last) && /again\.$/.test(r.last), r.last.slice(0, 240));
+    r = await st13('hostname remove --apply again', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded'], true);
+    cr = await clientRow();
+    check('the custom hostname is deleted by its id; the row is off and keeps its id', pz.saas.hostnames.length === 0 && pz.saas.deletes.length === 2 && pz.saas.deletes.every((d) => d === rec.id) && cr[0].status === 'off' && cr[0].cf === rec.id, JSON.stringify(cr));
+    r = await st13('hostname remove --apply a third time', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded'], true);
+    check('nothing to do: no DELETE, the row as it was', pz.saas.deletes.length === 2 && /removed already/.test(r.last), r.last);
+    r = await st13('hostname remove for a host that is not a client hostname (the brand\'s public host)', ['hostname', 'remove', '--host', PUB, '--apply', '--allow-unlanded'], false);
+    check('refused; that row is as it was', (await pubRows())[0].status === 'active' && pz.saas.deletes.length === 2, r.last.slice(0, 200));
+    r = await st13('platform: at the end', ['platform'], true);
+    check('GO; the removed row is listed as off', /book\.client-firm\.test \[off\]/.test(r.out));
+
+    const all13 = stub.requests.slice(mark13);
+    check('step 13: NO request carried the session key', keyed(all13).length === 0, `${keyed(all13).length}`);
+    check('step 13: the API token went only to custom-hostname paths, in the Authorization header', all13.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN) || q.url.includes(API_TOKEN) || q.body.includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN && !q.url.includes(API_TOKEN) && !q.body.includes(API_TOKEN)));
+    check('step 13: wrangler\'s login token never went to a custom-hostname path', chReqs(all13).every((q) => !JSON.stringify(q.headers).includes(TOKEN)));
+    check('step 13: the changing requests were only POST …/custom_hostnames and DELETE …/custom_hostnames/<id>, on the platform zone', mutating(all13).every((q) => (q.method === 'POST' && q.url === `/client/v4/zones/${pz.id}/custom_hostnames`) || (q.method === 'DELETE' && q.url === `/client/v4/zones/${pz.id}/custom_hostnames/${rec.id}`)), [...new Set(mutating(all13).map((q) => q.method + ' ' + q.url))].join(' ; '));
+
     // ── across the whole run ──────────────────────────────────────────────────
     say('\n── across the whole run');
     const all = stub.requests;
@@ -607,7 +844,8 @@ function runStage(args, env) {
     check('the script printed no secret', !everSecret.some((s) => out.includes(s)));
     check('the script printed no session key', !out.includes(SESSION_KEY));
     check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
-    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
+    check('the script printed no API token, nor a part of one', !out.includes(API_TOKEN) && !out.includes('QQQQ') && !out.includes('WWWW'));
+    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — and, in step 13, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
     check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));
     check('the stand-in knew every request wrangler made', stub.unmodelled.length === 0, [...new Set(stub.unmodelled)].join(' ; '));
     say('    requests by kind: ' + Object.entries(all.reduce((a, q) => { const k = q.method + ' ' + q.url.replace('/client/v4', '').replace(ACCOUNT, ':account').replace(stub.zoneId, ':zone').replace(/\?.*/, '').replace(/versions\/[0-9a-f-]{36}/, 'versions/:id'); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join('; '));

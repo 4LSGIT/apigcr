@@ -483,6 +483,44 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest
   on node's `Request` / `fetch` against the real middleware — NOT on
   Cloudflare.
+- **Built and rehearsed, never run (hosts-routes S5b; AI_CONTEXT §0 "Front
+  door", rollout tooling):** a client's own hostname by API — Cloudflare for
+  SaaS custom hostnames. `scripts/frontDoor.js` `platform` and `hostname add |
+  status | remove`, `check` / `prove` for such a row, the migration
+  `scripts/hostsS5bCustomHostname.js` (`hosts.cf_custom_hostname_id`, the
+  `pending` status in the `hosts.status` comment — not yet run on
+  production), and `ref/FRONT_DOOR_RUNBOOK.md` "A client's own hostname
+  (Cloudflare for SaaS)". Proven against the stand-in API and a scratch MySQL
+  only: NO stage has run against the real account, and the platform zone is
+  not in the account yet. Still to do:
+  - **The platform zone and the first client hostname.** By the runbook
+    section: the zone, Cloudflare for SaaS enabled, the fallback origin, the
+    CNAME target, the Cache Rule, the route `*/*`, the migration, `platform`,
+    then one hostname end to end. The section's UNVERIFIED list is what that
+    first run settles — above all whether the `hostname` list filter is
+    exact, what a refused token's answer looks like, and whether the zone's
+    Cache Rule applies to a custom hostname's requests.
+  - **Nothing polls.** `hostname status --apply` is run by hand until
+    Cloudflare reports ready, and nothing notices a hostname Cloudflare later
+    reports moved or deleted until `check` or `hostname status` is run: the
+    row stays active and the app goes on counting the name as a host. Signup
+    by API needs both as a job.
+  - **The proof before activation is the shape of an answer.** `hostname
+    status --apply` turns a row on only after the name, asked without a key,
+    answers the app's `421` for an unknown host through Cloudflare. That
+    answer carries nothing only our app and Worker can produce — its body is
+    the standard phrase — where the key gate's `401` at least carries a
+    sentence of ours. A stronger proof needs an app-side change (a marker of
+    ours on the front door's `421`, or a row activated non-primary first,
+    proven by the key gate's `401`, and made primary after): Fred's call.
+  - **The keyed proofs are never made on a client hostname** (the client
+    address, the upload, the path forms): the session key does not go to a
+    name whose DNS is someone else's. If one of them ever has to be shown
+    per hostname, it needs a proof that carries no credential.
+  - **A removed hostname is not added again over its old row** (`off` with
+    the old id): the stage refuses; the row is deleted by hand first.
+  - **An apex** cannot carry the CNAME; Cloudflare's apex proxying is an
+    Enterprise add-on.
 - **The rollout script (hosts-routes S4b2):** `scripts/frontDoor.js` — the
   stages `check`, `deploy`, `secret`, `rotate`, `host`, `prove` — and
   `ref/FRONT_DOOR_RUNBOOK.md`, the order they run in with the three steps that

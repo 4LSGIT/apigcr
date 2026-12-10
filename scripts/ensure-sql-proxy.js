@@ -92,6 +92,8 @@ const INSTANCE_RE = /^[^:\s]+(:[^:\s]+){2,3}$/;
 const START_MARK = "--- ensure-sql-proxy:";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// `ps` needs to be found and nothing else: it is not handed this process's environment (.env's secrets).
+const PS_ENV = () => ({ PATH: process.env.PATH || "/usr/bin:/bin" });
 
 /**
  * Pure: should a proxy be managed here, given this environment?
@@ -207,7 +209,7 @@ function ownedPid(pidFile, bin) {
   try { pid = parseInt(fs.readFileSync(pidFile, "utf8"), 10); } catch (_) { return null; }
   if (!Number.isInteger(pid) || pid <= 1) return null;
   let args = "";
-  try { args = cp.execFileSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8" }).trim(); }
+  try { args = cp.execFileSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8", env: PS_ENV() }).trim(); }
   catch (_) { return null; }   // ps exits 1: no such process
   return args.includes(path.basename(bin)) ? pid : null;
 }
@@ -274,7 +276,9 @@ async function ensureSqlProxy(opts = {}) {
   try {
     fs.writeSync(fd, `\n${START_MARK} ${new Date().toISOString()} starting ${bin} for ${d.instance} on port ${port}\n`);
     // The developer's login, not .env's service-account key: see the header.
-    const { GOOGLE_APPLICATION_CREDENTIALS: _sa, ...childEnv } = process.env;
+    // Nor the Cloudflare API token scripts/frontDoor.js reads from .env: the proxy is
+    // detached and long-lived, and has no use for it.
+    const { GOOGLE_APPLICATION_CREDENTIALS: _sa, FRONT_DOOR_CF_API_TOKEN: _cf1, CF_FULL_ACCESS_TOKEN: _cf2, ...childEnv } = process.env;
     child = cp.spawn(bin, [d.instance, "--port", String(port)], { detached: true, stdio: ["ignore", fd, fd], env: childEnv });
     child.on("error", (err) => { spawnError = err; });
     child.on("exit", (code, signal) => { exited = { code, signal }; });
@@ -348,7 +352,7 @@ function stopSqlProxy(opts = {}) {
   const forget = () => { try { fs.unlinkSync(pidFile); } catch (_) { /* already gone */ } };
   if (!Number.isInteger(pid) || pid <= 1) { forget(); return { status: "not_running" }; }
   let args = "";
-  try { args = cp.execFileSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8" }).trim(); }
+  try { args = cp.execFileSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8", env: PS_ENV() }).trim(); }
   catch (_) { forget(); return { status: "not_running" }; }   // ps exits 1: no such process
   if (!args.includes(path.basename(bin))) { forget(); return { status: "not_ours", pid }; }
   try { process.kill(pid, "SIGTERM"); } catch (_) { forget(); return { status: "not_running" }; }
