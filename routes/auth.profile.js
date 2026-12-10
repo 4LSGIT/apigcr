@@ -16,6 +16,9 @@
  *   phone               string   optional (10-digit, or empty)
  *   allow_sms           0 | 1
  *   task_remind_freq    string   comma-separated days, or empty
+ *   followup_digest_on    0 | 1                 (Follow-ups F3; written only when present)
+ *   followup_digest_days  string | null         comma-separated days, '' = none, null = the firm default
+ *   followup_digest_time  "HH:MM" | null        office time, null = the firm default
  *
  * TODO: audit-log profile changes (changed fields, acting user) via the
  *       upcoming jwtOrApiKey middleware logging once it lands.
@@ -24,6 +27,7 @@
 const express = require("express");
 const router = express.Router();
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
+const { prefsFromBody } = require("../services/followupDigestService");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
@@ -137,6 +141,13 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     // Column is SET type, so MySQL expects comma-separated or empty
     const freq = task_remind_freq || "";
 
+    // ── Follow-ups digest (F3) ── each key written only when present, like the
+    // defaults below: an old cached client must not switch anyone's digest off.
+    const digest = prefsFromBody(req.body);
+    if (digest.error) {
+      return res.status(400).json({ error: digest.error });
+    }
+
     // ── Default senders (self-service) ──
     // These only preselect send pickers — they grant no permissions (every
     // user can already choose any sender on any send screen), which is why
@@ -183,6 +194,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     const vals = [user_fname, user_lname, user_name, user_initials, username, email, normalizedPhone, sms, freq];
     if (hasDefEmail) { sets.push("default_email = ?"); vals.push(defEmail); }
     if (hasDefPhone) { sets.push("default_phone = ?"); vals.push(defPhone); }
+    sets.push(...digest.sets); vals.push(...digest.vals);
     vals.push(userId);
     await req.db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-10T18:43:29.112Z
+-- Generated: 2026-12-10T20:01:55.484Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:2458c01df49bcb06e3e66d983a6b779f
+-- Fingerprint: sha256:974de73f12e0199471106d84700f12f5
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2429,6 +2429,27 @@ CREATE TABLE `followup_cursors` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `followup_digests`
+--
+
+DROP TABLE IF EXISTS `followup_digests`;
+CREATE TABLE `followup_digests` (
+  `id` bigint unsigned NOT NULL,
+  `user_id` tinyint NOT NULL COMMENT 'users.user (FK by convention)',
+  `digest_date` date NOT NULL COMMENT 'the office-local (FIRM_TIMEZONE) day this digest is for: one row per person per day',
+  `state` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'claimed (a tick owns it; a claim never sent is never re-sent) | sent | failed (failed before any provider call; retried that day up to 3 attempts) | unsure (failed after the mail may have reached the provider; never retried) | closed (the office was closed when the slot came or at the tick; the day is lost) | empty (nothing to show, nothing sent) — app-validated',
+  `attempts` tinyint unsigned NOT NULL DEFAULT '1',
+  `claimed_at` datetime NOT NULL COMMENT 'UTC: the latest claim',
+  `sent_at` datetime DEFAULT NULL COMMENT 'UTC',
+  `as_of` datetime DEFAULT NULL COMMENT 'UTC: when the list was read; the next digest''s "new since your last digest" starts here',
+  `shown` json DEFAULT NULL COMMENT 'what the digest showed: followup_items ids per group {due_soon, new, open, unknown_no_message: {count, ids}}. Ids only — no text, no address',
+  `error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'a failed, unsure, closed or stuck row: an error code or class only (office_closed, stuck_claim) — never an address or message text',
+  `alerted_at` datetime DEFAULT NULL COMMENT 'UTC: the alert for this row was raised — a stuck claim or a send that failed for good (once per row, so once per person per day)'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups F3: the daily digest ledger — one row per person per office day the digest ran for them, and what it showed. Ids only, no text';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `followup_events`
 --
 
@@ -4491,6 +4512,9 @@ CREATE TABLE `users` (
   `freebusy_calendar_ids` json DEFAULT NULL,
   `user_gcal_id` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'provider secondary calendar id (firm Google account)',
   `roles` set('it','admin','staff','attorney','automation','form_dev','su') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT '',
+  `followup_digest_on` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'Follow-ups F3: 1 = this person gets the daily follow-ups digest (My Settings), 0 = not. Default 0: nobody gets it until they turn it on',
+  `followup_digest_days` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Follow-ups F3: the office-time weekdays the digest goes out. NULL = app_settings followup_digest_default_days; '''' = no day. A day the office is closed (calendarService) is always skipped',
+  `followup_digest_time` time DEFAULT NULL COMMENT 'Follow-ups F3: the office-local (FIRM_TIMEZONE) time of day the digest goes out, on the 5-minute grid, 00:00-23:50 (app-validated: the tick runs every 5 minutes). NULL = app_settings followup_digest_default_time',
   CONSTRAINT `chk_does_appts_requires_phone` CHECK (((`does_appts` = 0) or (`default_phone` is not null)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
@@ -5407,6 +5431,13 @@ ALTER TABLE `firm_blocks`
 --
 ALTER TABLE `followup_cursors`
   ADD PRIMARY KEY (`source`);
+
+--
+-- Indexes for table `followup_digests`
+--
+ALTER TABLE `followup_digests`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_user_day` (`user_id`,`digest_date`);
 
 --
 -- Indexes for table `followup_events`
@@ -6617,6 +6648,12 @@ ALTER TABLE `field_defs`
 --
 ALTER TABLE `firm_blocks`
   MODIFY `block_id` int unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `followup_digests`
+--
+ALTER TABLE `followup_digests`
+  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `followup_events`

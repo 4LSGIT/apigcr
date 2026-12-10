@@ -1,0 +1,679 @@
+// services/followupDigestService.js
+//
+/**
+ * Follow-ups F3 — the daily digest (ref/FOLLOWUPS_DESIGN.md §6 "Digest", §13 F3).
+ *
+ * One tick (`runTick`, driven every 5 minutes by the followup_digest recurring
+ * job) sends each person whose time has come their own follow-ups email, once
+ * per office day. This header is the contract.
+ *
+ * WHO IS DUE at instant T (`dueAt`): users.followup_digest_on = 1, an email
+ * (users.email — the address the task reminder mail uses), and active staff
+ * (STAFF_WHERE: user_auth 'authorized%', a role, not the automation role, not
+ * user 0 — a disabled login keeps its switch and email); no ledger row today
+ * that is finished (read BEFORE any calendar lookup, so Hebcal is asked only
+ * for people still to send); the office-local
+ * date of T is one of their days (users.followup_digest_days, NULL = the firm
+ * default followup_digest_default_days); their slot — that date at their time
+ * (users.followup_digest_time, NULL = followup_digest_default_time), in
+ * FIRM_TIMEZONE — has come (slot ≤ T; the rest of the office day still
+ * counts, so a late tick still sends; after midnight that day is gone); and the
+ * office is open AT THE SLOT AND AT T (`officeOpenAt`): nothing is ever sent
+ * while the office is closed — not a late tick, not a retry, not a catch-up
+ * after an outage. A person whose slot came while the office is closed (at the
+ * slot or now) loses that day, recorded as a 'closed' row (error
+ * 'office_closed'; a retryable 'failed' row becomes 'closed' and alerts). A
+ * slot in the skipped spring
+ * hour moves forward (Luxon: 02:30 → 03:30 EDT); in the repeated autumn hour
+ * Luxon resolves the time to its SECOND occurrence (01:30 EST), and the
+ * ledger's one-row-per-day would make any repeat a no-op.
+ *
+ * OFFICE OPEN (`officeOpenAt`) is calendarService's firm-zone slot rule
+ * (isSlotRestricted, the one nextBusinessDay uses): closed all of Saturday and
+ * every Yom Tov date, and from 6 PM office time on the day before one (Friday,
+ * erev Yom Tov). Fixed hours — NOT candle-lighting: a 5 PM slot on a short
+ * December Friday is open. Holidays come from Hebcal, which fails OPEN (an
+ * outage reads every weekday but Saturday as open). Deliberately NOT
+ * calendarService.isWorkday: it reads the clock in the server's zone (UTC on
+ * Cloud Run), so Friday 2 PM office time reads Shabbos and Saturday 9:30 PM
+ * reads open.
+ *
+ * ONCE PER PERSON PER DAY — the ledger `followup_digests`, UNIQUE (user_id,
+ * digest_date). A tick CLAIMS a row (INSERT state 'claimed') before it reads
+ * or sends anything; a duplicate key means another tick (an overlapping run, a
+ * Cloud Tasks redelivery) owns it, and this one skips. Then:
+ *   nothing to show  → 'empty' (no mail)
+ *   sent             → 'sent', sent_at, as_of, shown
+ *   failed BEFORE any provider call (`preSend`: building the list, emailService's
+ *                      validation / lookup / fences / credential load, the gmail
+ *                      adapter's checks up to its access token — PRE_SEND, pinned
+ *                      to the source by tests) → 'failed' + an error CODE (never a
+ *                      message: a provider's text can carry an address); a later
+ *                      tick that day re-claims it by a conditional UPDATE
+ *                      (attempts < 3); the third failure alerts
+ *   any other send failure → 'unsure', terminal for the day: the provider may have
+ *                      the mail (a timeout after the hand-over), so ONE attempt is
+ *                      all it gets; claim() never re-takes it; it alerts
+ *   office closed    → 'closed' (above)
+ *   the process died → the row stays 'claimed' and is NEVER re-sent — the mail
+ *                      may have gone. After 15 minutes the next tick raises
+ *                      ONE alert for it (alerted_at, set by a conditional
+ *                      UPDATE: once per row, so once per person per day,
+ *                      whatever the process remembers). Severity by the
+ *                      convention: warning the first time for that person in
+ *                      7 days, error when it repeats.
+ *   `shown` holds item ids per group, ids only — "what did the digest show".
+ *   Every terminal failure ('failed' at 3 attempts, 'unsure', a failed row closed
+ *   by the office) raises ONE alert per row (alerted_at by a conditional UPDATE;
+ *   dedup followup_digest_failed:<id>): error when the cause is not transient
+ *   (a missing credential, a refused setting) or the person had an alert in the
+ *   last 7 days, else warning. The message names the user id and the date only.
+ *
+ * CONTENT comes ONLY from F4's shared read model (services/followupListService),
+ * so the page and the mail cannot disagree. Every item string is outsider
+ * content (or a model's reading of it) and is escaped. LINKS carry ids only:
+ * the page (PAGE_PATH) and each item (PAGE_PATH + ITEM_SUFFIX + id, in the
+ * item's action row — the row the Done / Snooze buttons will join); a contact
+ * party's name opens the contact file and the matter the case file, through
+ * lib/shellLinks (the shell's ?files= form, which verifies id and type). An
+ * id that does not have the shell's shape gets no link, never the legacy
+ * search form. A party that is not a contact keeps its link to the item.
+ * The plain-text part carries the item link only.
+ *
+ * SWITCHES: app_settings followup_digest_enabled (on unless '0'; read fresh
+ * every tick — never the 60 s config cache) and each person's own switch. A
+ * bad setting stops the tick with ONE error alert a day (followup_digest_config).
+ * The sender is email_automations: the follow-ups sweep treats that address as
+ * the firm's own, so a delivered digest never opens or closes an item.
+ */
+'use strict';
+
+const { DateTime } = require('luxon');
+
+const DAYS = Object.freeze(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+/** The Follow-ups page, relative to the app origin — the ONE place the link is spelled (F4 owns the page). */
+const PAGE_PATH = '/?open=tabFollowups';
+/** One item: PAGE_PATH + ITEM_SUFFIX + id (the shell's open= deep link; F4's page). */
+const ITEM_SUFFIX = '~item-';
+const MAX_ATTEMPTS = 3;
+const STUCK_MIN = 15;
+const FIRST_DIGEST_NEW_H = 24;   // a person's first digest: "new" = opened in the last 24 h
+const STATES = Object.freeze(['claimed', 'sent', 'failed', 'empty', 'unsure', 'closed']);
+/** Active staff (the commsSummarizeSweep STAFF_WHERE idiom) and never the automations user. */
+const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0 AND `user` <> 0";
+/** The last slot a 5-minute tick can still reach on its own date. */
+const GRID_LAST_MIN = 23 * 60 + 50;
+const CONFIG_KEYS = Object.freeze(['followup_digest_enabled', 'followup_digest_subject',
+  'followup_digest_default_days', 'followup_digest_default_time']);
+
+const firmTz = () => process.env.FIRM_TIMEZONE || 'America/Detroit';
+
+// ── Per-person preferences (users columns; also the update-profile route's check) ──
+
+/** Days: a list or comma string of day names → the SET value ('' = none), null → null (the firm default). */
+function parseDays(v) {
+  if (v === null || v === undefined) return { ok: true, value: null };
+  const parts = (Array.isArray(v) ? v : String(v).split(',')).map((s) => String(s).trim()).filter(Boolean);
+  if (parts.length > 7) return { ok: false, error: 'Digest days: at most the seven days of the week' };
+  const bad = parts.filter((p) => !DAYS.includes(p));
+  if (bad.length) return { ok: false, error: `Digest days: unknown day ${JSON.stringify(bad[0].slice(0, 20))}` };
+  return { ok: true, value: DAYS.filter((d) => parts.includes(d)).join(',') };
+}
+
+/**
+ * Time: 'HH:MM' (or 'HH:MM:00') on the 5-minute grid, 00:00–23:50 → 'HH:MM:00';
+ * null / '' → null (the firm default). Off the grid or later than 23:50 is
+ * refused: the tick runs every 5 minutes, so 23:58 would never come round on its date.
+ */
+function parseTime(v) {
+  if (v === null || v === undefined || v === '') return { ok: true, value: null };
+  const m = TIME_RE.exec(String(v).trim());
+  const mins = m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+  if (!m || (m[3] !== undefined && m[3] !== '00') || mins % 5 !== 0 || mins > GRID_LAST_MIN) {
+    return { ok: false, error: 'Digest time must be HH:MM (24-hour) on the 5-minute grid, 00:00 to 23:50' };
+  }
+  return { ok: true, value: `${m[1]}:${m[2]}:00` };
+}
+
+/**
+ * The digest columns an update-profile body asks to write. A key ABSENT from
+ * the body is not written (an old cached client must not switch anyone off).
+ * Returns { error } or { sets, vals }.
+ */
+function prefsFromBody(body = {}) {
+  const sets = [], vals = [];
+  if ('followup_digest_on' in body) {
+    const v = body.followup_digest_on;
+    if (![0, 1, '0', '1', true, false].includes(v)) return { error: 'Digest on/off must be 0 or 1' };
+    sets.push('followup_digest_on = ?'); vals.push(v === 1 || v === '1' || v === true ? 1 : 0);
+  }
+  if ('followup_digest_days' in body) {
+    const d = parseDays(body.followup_digest_days);
+    if (!d.ok) return { error: d.error };
+    sets.push('followup_digest_days = ?'); vals.push(d.value);
+  }
+  if ('followup_digest_time' in body) {
+    const t = parseTime(body.followup_digest_time);
+    if (!t.ok) return { error: t.error };
+    sets.push('followup_digest_time = ?'); vals.push(t.value);
+  }
+  return { sets, vals };
+}
+
+// ── Settings ──
+
+async function readConfig(db) {
+  const registry = require('../lib/settingsRegistry');   // lazy require (convention)
+  const firmConfig = require('../lib/firmConfig');        // lazy require (convention)
+  const [rows] = await db.query('SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)', [CONFIG_KEYS]);
+  const raw = Object.fromEntries(rows.map((r) => [String(r.key), r.value == null ? '' : String(r.value)]));
+  const problems = [];
+  for (const k of CONFIG_KEYS) {
+    if (!(k in raw)) continue;
+    const ok = registry.validate(k, raw[k]);
+    if (ok !== true) problems.push(`${k}: ${ok}`);
+  }
+  await firmConfig.prime();
+  const from = String(firmConfig.cfg('email_automations') ?? '').trim();
+  if (!from) problems.push('email_automations: no sender (Config → Firm → Senders)');
+  const blank = (k) => !raw[k] || !raw[k].trim();
+  return {
+    enabled: String(raw.followup_digest_enabled ?? '').trim() !== '0',
+    subject: blank('followup_digest_subject') ? 'Follow-ups' : raw.followup_digest_subject.trim(),
+    defaultDays: blank('followup_digest_default_days') ? '' : parseDays(raw.followup_digest_default_days).value || '',
+    defaultTime: blank('followup_digest_default_time') ? '18:00:00' : (parseTime(raw.followup_digest_default_time).value || '18:00:00'),
+    from,
+    problems,
+  };
+}
+
+// ── Who is due ──
+
+/** Is the office open at this firm-zone instant? (header: OFFICE OPEN). cache: per-tick Map by date. */
+async function officeOpenAt(slot, cache = new Map()) {
+  const key = slot.toISODate();
+  let restricted = cache.get(key);
+  if (!restricted) {
+    const cal = require('./calendarService');   // lazy require (convention)
+    const moment = require('moment');
+    const d0 = moment(slot.toISODate());
+    const d1 = moment(slot.plus({ days: 1 }).toISODate());
+    const events = await cal.fetchHebcalEvents(d0, d1);
+    restricted = cal.buildRestrictedSet(d0, d1, events);
+    cache.set(key, restricted);
+  }
+  const cal = require('./calendarService');
+  return !cal.isSlotRestricted(slot, restricted);
+}
+
+/** A person's slot on the office-local date of `now`, or null when today is not one of their days. */
+function slotFor(user, now, cfg) {
+  const today = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US');
+  const days = user.followup_digest_days == null ? cfg.defaultDays : String(user.followup_digest_days);
+  if (!days.split(',').includes(today.toFormat('cccc'))) return null;
+  const t = user.followup_digest_time == null ? cfg.defaultTime : String(user.followup_digest_time);
+  const m = TIME_RE.exec(t);
+  if (!m) return null;
+  return DateTime.fromObject({ year: today.year, month: today.month, day: today.day, hour: Number(m[1]), minute: Number(m[2]) },
+    { zone: firmTz() });
+}
+
+/** A ledger row a later tick may take again: failed before any provider call, attempts left. */
+const retryable = (row) => row.state === 'failed' && Number(row.attempts) < MAX_ATTEMPTS;
+
+/**
+ * At `now` (header: WHO IS DUE): { due, done, closed }.
+ *   done   — switched on, but today's ledger row is finished (never a calendar read)
+ *   due    — slot come, office open at the slot and at now: claim and send
+ *   closed — slot come, office closed at the slot or at now: the day is lost (recordClosed)
+ * Each entry carries `row`, today's ledger row or null.
+ */
+async function dueAt(db, now, cfg, cache = new Map()) {
+  const [users] = await db.query(
+    `SELECT user, user_fname, user_name, email, followup_digest_days, DATE_FORMAT(followup_digest_time, '%H:%i:%s') AS followup_digest_time
+       FROM users WHERE followup_digest_on = 1 AND email IS NOT NULL AND email <> '' AND ${STAFF_WHERE}`);
+  const nowDt = DateTime.fromJSDate(now, { zone: firmTz() });
+  const [rows] = await db.query('SELECT id, user_id, state, attempts, error FROM followup_digests WHERE digest_date = ?', [nowDt.toISODate()]);
+  const byUser = new Map(rows.map((r) => [Number(r.user_id), r]));
+  const out = { due: [], done: [], closed: [] };
+  for (const u of users) {
+    const row = byUser.get(Number(u.user)) || null;
+    if (row && !retryable(row)) { out.done.push(u); continue; }
+    const slot = slotFor(u, now, cfg);
+    if (!slot || slot.toMillis() > now.getTime()) continue;
+    const e = { ...u, slot, date: slot.toISODate(), row };
+    const open = (await officeOpenAt(slot, cache)) && (await officeOpenAt(nowDt, cache));
+    (open ? out.due : out.closed).push(e);
+  }
+  return out;
+}
+
+// ── The ledger ──
+
+/** An error → a short code safe to store (never the message). */
+function errorCode(err) {
+  const raw = err && (err.code ?? (err.cause && err.cause.code));
+  const c = typeof raw === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(raw) ? raw : null;
+  const n = err && err.name && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : 'Error';
+  return (c ? `${n}:${c}` : n).slice(0, 255);
+}
+
+/**
+ * Claim (user, date). Returns { id, attempts } or null when another tick owns it or it is done.
+ * A re-claim is a new episode: it clears error and alerted_at, so this attempt's
+ * stuck claim or terminal failure still alerts once (an alert on an earlier
+ * attempt must not silence it).
+ */
+async function claim(db, userId, date, now) {
+  try {
+    const [r] = await db.query(
+      "INSERT INTO followup_digests (user_id, digest_date, state, attempts, claimed_at) VALUES (?, ?, 'claimed', 1, ?)",
+      [userId, date, now]);
+    return { id: r.insertId, attempts: 1, retry: false };
+  } catch (err) {
+    if (err.code !== 'ER_DUP_ENTRY') throw err;
+  }
+  const [r] = await db.query(
+    `UPDATE followup_digests SET state = 'claimed', attempts = attempts + 1, claimed_at = ?, error = NULL, alerted_at = NULL
+      WHERE user_id = ? AND digest_date = ? AND state = 'failed' AND attempts < ?`,
+    [now, userId, date, MAX_ATTEMPTS]);
+  if (r.affectedRows !== 1) return null;
+  const [[row]] = await db.query('SELECT id, attempts FROM followup_digests WHERE user_id = ? AND digest_date = ?', [userId, date]);
+  return { id: row.id, attempts: row.attempts, retry: true };
+}
+
+/** Move OUR claim to its end state; refused (0 rows) if the claim is no longer ours. */
+async function finish(db, c, fields) {
+  const keys = Object.keys(fields);
+  const [r] = await db.query(
+    `UPDATE followup_digests SET ${keys.map((k) => `\`${k}\` = ?`).join(', ')} WHERE id = ? AND state = 'claimed' AND attempts = ?`,
+    [...keys.map((k) => fields[k]), c.id, c.attempts]);
+  return r.affectedRows === 1;
+}
+
+/** When the person's last SENT digest read its list — "new since your last digest" starts there. */
+async function lastSentAsOf(db, userId, date) {
+  const [[r]] = await db.query(
+    "SELECT MAX(as_of) AS a FROM followup_digests WHERE user_id = ? AND state = 'sent' AND digest_date < ?", [userId, date]);
+  return r && r.a ? new Date(r.a) : null;
+}
+
+/**
+ * Send failures known to happen BEFORE any provider call — the only ones retried
+ * (header: ONCE PER PERSON PER DAY). Each entry names the file that throws it and
+ * the literal text it starts with; tests/followupDigest.test.js pins every entry
+ * to that source (and, in an adapter, to a line before its network call). A
+ * message that drifts stops matching and the failure reads as 'unsure' — no
+ * retry, the safe side. Live (2026-12-10) email_automations is a gmail row.
+ * Not listed on purpose: anything the smtp adapter throws (its decrypt shares
+ * one try with sendMail), a Gmail HTTP error answer, a network error, a DB error
+ * in loadCredential — nothing shows the mail was not handed over.
+ */
+const PRE_SEND = Object.freeze([
+  { file: 'services/emailService.js', prefix: 'Missing required email fields (from, to, subject)' },
+  { file: 'services/emailService.js', prefix: 'Email requires at least one of: text, html' },
+  { file: 'services/emailService.js', prefix: 'No credentials found for sender: ' },
+  { file: 'services/emailService.js', prefix: 'sendEmailDirect requires emailRow with a provider' },
+  { file: 'services/emailService.js', prefix: 'Unknown email provider ' },
+  { file: 'services/emailService.js', src: ' references credential ', re: /^email_credentials \S+ references credential \S+ but it was not found$/ },
+  { file: 'lib/sentBy.js', src: ': sentBy must be a users.user', re: /^emailService\.sendEmail\w{0,6}: sentBy must be a users\.user/ },
+  { file: 'services/adapters/email/gmail.js', before: 'fetch(GMAIL_SEND_URL', prefix: 'Gmail adapter requires an oauth2 credential.' },
+  { file: 'services/adapters/email/gmail.js', before: 'fetch(GMAIL_SEND_URL', prefix: 'Gmail adapter expected credential ' },
+  { file: 'services/adapters/email/gmail.js', before: 'fetch(GMAIL_SEND_URL', prefix: 'Gmail adapter: MIME compilation failed: ' },
+  { file: 'services/adapters/email/gmail.js', before: 'fetch(GMAIL_SEND_URL', prefix: 'Gmail adapter: assembled message is ' },
+  { file: 'services/adapters/email/gmail.js', before: 'fetch(GMAIL_SEND_URL', prefix: 'Gmail adapter: could not obtain access token for credential ' },
+  { file: 'services/adapters/email/pabbly.js', before: 'fetch(row.value', prefix: 'app_settings missing key: pabbly_internal_url' },
+]);
+/** emailService's fenceError codes — all thrown before the adapter is called. */
+const PRE_SEND_CODES = Object.freeze(['bulk_sender_refused', 'bulk_row_requires_marketing_path', 'bulk_requires_bulk_row',
+  'marketing_options_require_bulk', 'adapter_lacks_capability']);
+
+function preSend(err) {
+  if (!err) return false;
+  if (typeof err.code === 'string' && PRE_SEND_CODES.includes(err.code)) return true;
+  const m = String(err.message || '');
+  return PRE_SEND.some((p) => (p.re ? p.re.test(m) : m.startsWith(p.prefix)));
+}
+
+/** Codes a retry or a later run would likely clear (a socket, a DNS blip, a timeout). */
+const TRANSIENT_CODES = Object.freeze(['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ECONNECTION', 'ESOCKET', 'EDNS', 'EAI_AGAIN',
+  'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_SEQUENCE_TIMEOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+/** The alert convention's "transient": a coded socket/timeout error, an SMTP 4xx, an HTTP 429 / 5xx. */
+function isTransient(err) {
+  if (!err) return false;
+  if (TRANSIENT_CODES.includes(err.code) || (err.cause && TRANSIENT_CODES.includes(err.cause.code))) return true;
+  const smtp = Number(err.responseCode);
+  if (smtp >= 400 && smtp < 500) return true;
+  const http = Number(err.status);
+  return http === 429 || (http >= 500 && http < 600);
+}
+/** The same judgement from a stored errorCode ('Name:CODE'). */
+const transientCode = (code) => TRANSIENT_CODES.includes(String(code || '').split(':')[1]);
+
+/** Other rows of this person alerted in the last 7 days (the convention's "repeated"). */
+async function repeats(db, userId, id, now) {
+  const [[prev]] = await db.query(
+    'SELECT COUNT(*) AS n FROM followup_digests WHERE user_id = ? AND id <> ? AND alerted_at IS NOT NULL AND alerted_at >= ?',
+    [userId, id, new Date(now.getTime() - 7 * 86_400_000)]);
+  return Number(prev.n) > 0;
+}
+
+const FAIL_WHY = Object.freeze({
+  attempts: (c) => `the send failed ${MAX_ATTEMPTS} times before reaching the mail provider (last error: ${c}). Nothing more is tried today`,
+  unsure: (c) => `the send failed in a way that may have reached the mail provider (${c}), so it is not tried again today — the mail may have gone. Check email_log for that person`,
+  closed: (c) => `the send failed (${c}) and the office closed before it could be tried again. Nothing more is sent today`,
+});
+
+/** One alert per terminal failure of a row (header). row: { id, user_id, date }. */
+async function alertFailed(db, row, now, { why, code, transient }) {
+  const alerting = require('../lib/alerting');   // lazy require (convention)
+  const [u] = await db.query('UPDATE followup_digests SET alerted_at = ? WHERE id = ? AND alerted_at IS NULL', [now, row.id]);
+  if (u.affectedRows !== 1) return false;
+  const severity = !transient || (await repeats(db, row.user_id, row.id, now)) ? 'error' : 'warning';
+  await alerting.alert(db, {
+    source: 'followups', kind: 'followup_digest_failed', group_key: 'followup_digest_failed', severity,
+    title: 'Follow-ups digest: not sent',
+    message: `The follow-ups digest of user ${Number(row.user_id)} for ${row.date} was not sent: ${FAIL_WHY[why](code || 'Error')}. (followup_digests row ${Number(row.id)}.)`,
+    ref_table: 'followup_digests', ref_id: row.id,
+    dedup_key: `followup_digest_failed:${row.id}`,
+  });
+  return true;
+}
+
+/** A slot that came while the office is closed (header): the day is lost, on the record. */
+async function recordClosed(db, e, now) {
+  if (!e.row) {
+    try {
+      await db.query("INSERT INTO followup_digests (user_id, digest_date, state, attempts, claimed_at, error) VALUES (?, ?, 'closed', 0, ?, 'office_closed')",
+        [e.user, e.date, now]);
+      return true;
+    } catch (err) {
+      if (err.code !== 'ER_DUP_ENTRY') throw err;
+      return false;
+    }
+  }
+  const [r] = await db.query("UPDATE followup_digests SET state = 'closed' WHERE id = ? AND state = 'failed' AND attempts < ?", [e.row.id, MAX_ATTEMPTS]);
+  if (r.affectedRows !== 1) return false;
+  await alertFailed(db, { id: e.row.id, user_id: e.user, date: e.date }, now, { why: 'closed', code: e.row.error, transient: transientCode(e.row.error) });
+  return true;
+}
+
+/** Stuck claims (header): one alert per row, enforced by a conditional UPDATE of alerted_at. */
+async function alertStuck(db, now) {
+  const alerting = require('../lib/alerting');   // lazy require (convention)
+  const cutoff = new Date(now.getTime() - STUCK_MIN * 60_000);
+  const [rows] = await db.query(
+    "SELECT id, user_id, digest_date FROM followup_digests WHERE state = 'claimed' AND claimed_at < ? AND alerted_at IS NULL", [cutoff]);
+  let raised = 0;
+  for (const r of rows) {
+    const [u] = await db.query("UPDATE followup_digests SET alerted_at = ?, error = 'stuck_claim' WHERE id = ? AND state = 'claimed' AND alerted_at IS NULL", [now, r.id]);
+    if (u.affectedRows !== 1) continue;
+    const date = r.digest_date instanceof Date ? r.digest_date.toISOString().slice(0, 10) : String(r.digest_date);
+    await alerting.alert(db, {
+      source: 'followups', kind: 'followup_digest_stuck', group_key: 'followup_digest_stuck',
+      severity: (await repeats(db, r.user_id, r.id, now)) ? 'error' : 'warning',
+      title: 'Follow-ups digest: a send never finished',
+      message: `The follow-ups digest of user ${r.user_id} for ${date} was claimed more than ${STUCK_MIN} minutes ago and never finished — the process probably stopped mid-send (a deploy or a crash). It is NOT re-sent automatically, because the mail may have gone. Check email_log for that person; if nothing went, delete followup_digests row ${r.id} and the next tick sends it.`,
+      ref_table: 'followup_digests', ref_id: r.id,
+      dedup_key: `followup_digest_stuck:${r.id}`,
+    });
+    raised++;
+  }
+  return raised;
+}
+
+// ── Grouping and rendering (pure) ──
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+/** Plain text: one line, no control characters, bounded. */
+const flat = (s, max = 300) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** Within a section: courts and trustees, counsel, clients, leads first; unknown last (manager ruling 2026-12-10). */
+const CATEGORY_RANK = Object.freeze({ court_trustee: 0, counsel: 1, client: 2, lead: 3, unknown: 5 });
+const PRIORITY_RANK = Object.freeze({ high: 0, normal: 1, low: 2 });
+const catRank = (r) => CATEGORY_RANK[r.category] ?? 4;
+const ms = (s) => (s ? new Date(s).getTime() : 0);
+
+/**
+ * rows: listFollowups rows (F4's shape; `state` is the effective state).
+ * → { due_soon, new, open, unknown: {count, ids} } — each row in exactly one place.
+ *   unknown   = the rows F4 groups 'unknown_calls' (never re-derived here)
+ *   due_soon  = effective_priority 'high' — nothing else: triage's effectivePriority
+ *               already raises an item whose matter has an event within 3 days
+ *   new       = opened after `since` (the person's last sent digest)
+ *   open      = the rest
+ * Never shown: category 'personal', a row that is not open, groups 'closed' / 'dropped'.
+ */
+function group(rows, { since }) {
+  const g = { due_soon: [], new: [], open: [], unknown: { count: 0, ids: [] } };
+  for (const r of rows) {
+    if (r.category === 'personal' || r.state !== 'open') continue;
+    if (r.group === 'unknown_calls') { g.unknown.count++; g.unknown.ids.push(r.id); continue; }
+    if (r.group !== 'main') continue;
+    if (r.effective_priority === 'high') g.due_soon.push(r);
+    else if (ms(r.opened_at) > since.getTime()) g.new.push(r);
+    else g.open.push(r);
+  }
+  const base = (a, b) => catRank(a) - catRank(b) || (PRIORITY_RANK[a.effective_priority] ?? 3) - (PRIORITY_RANK[b.effective_priority] ?? 3);
+  const evKey = (r) => (r.next_event && r.next_event.date) || '9999-12-31';
+  g.due_soon.sort((a, b) => base(a, b) || (evKey(a) < evKey(b) ? -1 : evKey(a) > evKey(b) ? 1 : 0) || a.id - b.id);
+  g.new.sort((a, b) => base(a, b) || ms(b.opened_at) - ms(a.opened_at) || a.id - b.id);
+  g.open.sort((a, b) => base(a, b) || ms(a.opened_at) - ms(b.opened_at) || a.id - b.id);
+  return g;
+}
+
+const shownOf = (g) => ({ due_soon: g.due_soon.map((r) => r.id), new: g.new.map((r) => r.id), open: g.open.map((r) => r.id),
+  unknown_no_message: { count: g.unknown.count, ids: g.unknown.ids } });
+const isEmpty = (g) => !g.due_soon.length && !g.new.length && !g.open.length && !g.unknown.count;
+
+const CHANNEL_LABEL = Object.freeze({ email: 'email', sms: 'text', call: 'call', voicemail: 'voicemail', web: 'website' });
+
+/** "Mon Dec 14" for a firm-local DATE string. */
+function fmtDate(d) {
+  const dt = DateTime.fromISO(String(d).slice(0, 10), { zone: firmTz() }).setLocale('en-US');
+  return dt.isValid ? dt.toFormat('ccc LLL d') : '';
+}
+
+/** One row's display parts, unescaped (the caller escapes for HTML or flattens for text). */
+function lineParts(r) {
+  const days = Number(r.days_open) || 0;
+  const ev = r.next_event ? [flat(r.next_event.title, 80), r.next_event.date ? fmtDate(r.next_event.date) : ''].filter(Boolean).join(' ') : '';
+  return {
+    // A party with no contact shows its number or address; with a case, the case leads so the reader can place it.
+    who: [r.who && r.who.kind !== 'contact' && r.case ? flat(r.case.caption || r.case.number, 80) : '',
+      flat(r.who && r.who.display, 120) || 'Someone'].filter(Boolean).join(' · '),
+    channels: (r.channels || []).map((c) => CHANNEL_LABEL[c] || flat(c, 20)).filter(Boolean).join(', '),
+    want: flat(r.want, 255),
+    matter: [r.case ? flat(r.case.number || r.case.caption, 60) : '', ev ? `next: ${ev}` : ''].filter(Boolean).join(' — '),
+    matterCase: r.case ? flat(r.case.number || r.case.caption, 60) : '',
+    matterNext: ev ? `next: ${ev}` : '',
+    age: days === 0 ? 'today' : `${days} day${days === 1 ? '' : 's'} open`,
+    urgent: r.effective_priority === 'high',
+  };
+}
+
+/** The page and item links — ids only, never a name, number or address (a URL rides the Referer). */
+function pageLink(base) { return `${base}${PAGE_PATH}`; }
+function itemLink(base, id) { return `${base}${PAGE_PATH}${ITEM_SUFFIX}${Number(id)}`; }
+
+/**
+ * The file links of one row: { who, matter } — the contact file for a contact
+ * party, the case file for its matter; null where there is none, or where the
+ * id lacks the shell's shape (shellLinks falls back to the legacy search form
+ * then, which can open another client's file — never used here).
+ */
+function fileLinks(base, r) {
+  const sl = require('../lib/shellLinks');   // lazy require (convention)
+  const exact = (u) => (u.includes('/?files=') ? u : null);
+  return {
+    who: r.who && r.who.kind === 'contact' && r.who.contact_id != null ? exact(sl.contactLink(base, r.who.contact_id)) : null,
+    matter: r.case && r.case.case_id != null ? exact(sl.caseLink(base, r.case.case_id)) : null,
+  };
+}
+
+/**
+ * The mail: { subject, html, text }. Each item is ONE self-contained block
+ * (<div data-item="id">) so per-item buttons can be added later without
+ * re-laying out the mail.
+ */
+function render(g, { now, user, subject, baseUrl }) {
+  const base = String(baseUrl || '').replace(/\/+$/, '');
+  const date = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('cccc, LLLL d');
+  const subj = `${flat(subject, 120)} — ${date}`;
+  const sections = [['Due soon', g.due_soon], ['New since your last digest', g.new], ['Still open', g.open]].filter(([, ls]) => ls.length);
+  const listed = g.due_soon.length + g.new.length + g.open.length;
+  const u = g.unknown.count;
+  const unk = `${u} unknown caller${u === 1 ? '' : 's'} left no message`;
+  const hello = `Hi ${flat(user.user_fname, 40) || 'there'}, ` + (listed
+    ? `${listed === 1 ? 'one person is' : `${listed} people are`} waiting on the office${u ? `, and ${unk}` : ''}.`
+    : `${unk}.`);
+
+  const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`];
+  const t = [hello, ''];
+  for (const [title, ls] of sections) {
+    h.push(`<h3 style="font-size:15px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid #ddd">${esc(title)} (${ls.length})</h3>`);
+    t.push(`${title.toUpperCase()} (${ls.length})`);
+    for (const r of ls) {
+      const p = lineParts(r);
+      const fl = fileLinks(base, r);
+      const item = itemLink(base, r.id);
+      const A = 'color:#1a5fb4;text-decoration:none';
+      const matter = [p.matterCase ? (fl.matter ? `<a href="${esc(fl.matter)}" style="${A}">${esc(p.matterCase)}</a>` : esc(p.matterCase)) : '',
+        p.matterNext ? esc(p.matterNext) : ''].filter(Boolean).join(' — ');
+      h.push(`<div data-item="${Number(r.id)}" style="margin:0 0 12px;padding:0 0 0 10px;border-left:3px solid ${p.urgent ? '#c0392b' : '#ccc'}">` +
+        `<div><a href="${esc(fl.who || item)}" style="${A};font-weight:bold">${esc(p.who)}</a>` +
+        `${p.channels ? ` <span style="color:#666">(${esc(p.channels)})</span>` : ''} <span style="color:#666">· ${esc(p.age)}</span>` +
+        `${p.urgent ? ' <span style="color:#c0392b;font-weight:bold">· urgent</span>' : ''}</div>` +
+        `${p.want ? `<div>${esc(p.want)}</div>` : ''}` +
+        `${matter ? `<div style="color:#666">${matter}</div>` : ''}` +
+        `<div data-actions style="margin-top:2px;font-size:12px"><a href="${esc(item)}" style="${A}">Open in Follow-ups</a></div></div>`);
+      t.push(`- ${p.who}${p.channels ? ` (${p.channels})` : ''} · ${p.age}${p.urgent ? ' · urgent' : ''}`);
+      if (p.want) t.push(`  ${p.want}`);
+      if (p.matter) t.push(`  ${p.matter}`);
+      t.push(`  ${itemLink(base, r.id)}`);
+    }
+    t.push('');
+  }
+  if (g.unknown.count) {
+    const s = unk;
+    h.push(`<p style="margin-top:20px">${esc(s)} — <a href="${esc(pageLink(base))}" style="color:#1a5fb4">see them on the Follow-ups page</a>.</p>`);
+    t.push(`${s} — see them on the Follow-ups page: ${pageLink(base)}`, '');
+  }
+  h.push(`<p style="margin-top:20px"><a href="${esc(pageLink(base))}" style="color:#1a5fb4">Open the Follow-ups page</a></p>`,
+    '<p style="color:#888;font-size:12px">You get this because the follow-ups digest is on in your My Settings. This email is automated.</p></div>');
+  t.push(`Open the Follow-ups page: ${pageLink(base)}`, '', 'You get this because the follow-ups digest is on in your My Settings. This email is automated.');
+  return { subject: subj, html: h.join('\n'), text: t.join('\n') };
+}
+
+// ── The read model seam (F4) ──
+
+/**
+ * This person's rows: their own open items plus unowned ones, from F4's shared
+ * read model (never a second query over followup_items here). state 'open' =
+ * stored open plus expired snoozes: a snooze still running stays out of today's mail.
+ */
+async function loadLines(db, user, now) {
+  const list = require('./followupListService');   // lazy require (convention)
+  const { rows } = await list.listFollowups(db, { owner: Number(user.user), includeUnowned: true, state: 'open', now });
+  return rows;
+}
+
+// ── One person, one tick ──
+
+/** The staff app's origin (the deepLinks / task-digest rule: app_url, never a public host). */
+function appBase() {
+  const { cfg } = require('../lib/firmConfig');   // lazy require (convention)
+  return String(cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+}
+
+/** Build one person's digest without sending: { group, mail, since } (the dry script and the tick share it). */
+async function buildFor(db, user, now, cfg, deps = {}) {
+  const load = deps.loadLines || loadLines;
+  const date = DateTime.fromJSDate(now, { zone: firmTz() }).toISODate();
+  const since = deps.since !== undefined ? (deps.since || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000))
+    : (await lastSentAsOf(db, user.user, date)) || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000);
+  const lines = await load(db, user, now);
+  const g = group(lines, { since });
+  const mail = isEmpty(g) ? null : render(g, { now, user, subject: cfg.subject, baseUrl: deps.baseUrl || appBase() });
+  return { group: g, mail, since };
+}
+
+/**
+ * One tick. deps: { now: Date, loadLines } — tests inject them; production
+ * uses the real clock and the read model. The send is always
+ * emailService.sendEmail with sent_by 0 (tests/followupsF1bSentByCallers).
+ */
+async function runTick(db, deps = {}) {
+  const now = deps.now || new Date();
+  const out = { enabled: null, stop: null, due: 0, sent: 0, empty: 0, failed: 0, unsure: 0, closed: 0, skipped: 0, stuck_alerts: 0 };
+  const cfg = await readConfig(db);
+  out.enabled = cfg.enabled;
+  if (!cfg.enabled) return out;
+  if (cfg.problems.length) {
+    out.stop = 'config';
+    out.problems = cfg.problems;
+    const alerting = require('../lib/alerting');   // lazy require (convention)
+    await alerting.alert(db, {
+      source: 'followups', kind: 'followup_digest_config', group_key: 'followup_digest_config', severity: 'error',
+      title: 'Follow-ups digest: a setting is wrong',
+      message: `${cfg.problems.join('\n')}\n\nNo follow-ups digest is sent until it is fixed.`,
+      dedup_key: `followup_digest_config:${DateTime.fromJSDate(now, { zone: firmTz() }).toISODate()}`,
+    });
+    return out;
+  }
+  out.stuck_alerts = await alertStuck(db, now);
+  const emailService = require('./emailService');   // lazy require (convention); tests stub its sendEmail
+  const { due, done, closed } = await dueAt(db, now, cfg, deps.workdayCache || new Map());
+  out.due = due.length;
+  out.skipped += done.length;
+  for (const e of closed) if (await recordClosed(db, e, now)) out.closed++;
+  // A failure before any provider call: retryable; the last attempt alerts.
+  const failRetryable = async (u, c, err, fields = {}) => {
+    const code = errorCode(err);
+    if (!(await finish(db, c, { ...fields, state: 'failed', error: code }))) return;
+    out.failed++;
+    if (c.attempts >= MAX_ATTEMPTS) await alertFailed(db, { id: c.id, user_id: u.user, date: u.date }, now, { why: 'attempts', code, transient: isTransient(err) });
+  };
+  for (const u of due) {
+    const c = await claim(db, u.user, u.date, now);
+    if (!c) { out.skipped++; continue; }
+    let built;
+    try {
+      built = await buildFor(db, u, now, cfg, deps);
+    } catch (err) {
+      await failRetryable(u, c, err);
+      continue;
+    }
+    const shown = JSON.stringify(shownOf(built.group));
+    if (!built.mail) {
+      if (await finish(db, c, { state: 'empty', as_of: now, shown })) out.empty++;
+      else out.skipped++;
+      continue;
+    }
+    try {
+      await emailService.sendEmail(db, { from: cfg.from, to: u.email, subject: built.mail.subject, html: built.mail.html, text: built.mail.text, sent_by: 0 });
+    } catch (err) {
+      if (preSend(err)) { await failRetryable(u, c, err, { as_of: now, shown }); continue; }
+      const code = errorCode(err);
+      if (await finish(db, c, { state: 'unsure', as_of: now, shown, error: code })) {
+        out.unsure++;
+        await alertFailed(db, { id: c.id, user_id: u.user, date: u.date }, now, { why: 'unsure', code, transient: isTransient(err) });
+      }
+      continue;
+    }
+    // A false finish means another tick finished this row: not ours to report.
+    if (await finish(db, c, { state: 'sent', sent_at: new Date(), as_of: now, shown, error: null })) out.sent++;
+    else out.skipped++;
+  }
+  return out;
+}
+
+module.exports = {
+  runTick, buildFor, dueAt, slotFor, officeOpenAt, readConfig, claim, finish, alertStuck, alertFailed, recordClosed, lastSentAsOf,
+  group, render, lineParts, fileLinks, shownOf, isEmpty, errorCode, preSend, isTransient, loadLines,
+  parseDays, parseTime, prefsFromBody,
+  DAYS, PAGE_PATH, ITEM_SUFFIX, CATEGORY_RANK, MAX_ATTEMPTS, STUCK_MIN, STATES, CONFIG_KEYS, STAFF_WHERE, PRE_SEND, PRE_SEND_CODES,
+  TRANSIENT_CODES, GRID_LAST_MIN,
+};

@@ -746,6 +746,7 @@ module.exports = {
   fetchHebcalEvents,
   buildRestrictedSet,
   isDayRestricted,
+  isSlotRestricted,   // Follow-ups F3: the digest's firm-zone "office open at this slot" (isWorkday reads the server's zone)
   nextFriendlyTime,
   // Constants exposed for reference
   START_HOUR,

@@ -45,12 +45,13 @@
   .sec-body { padding: 14px; }
 
   label.fld { display: block; color: var(--text-muted); font-size: 11px; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: .05em; }
-  input[type=text], input[type=password], input[type=email] {
+  input[type=text], input[type=password], input[type=email], input[type=time] {
     width: 100%; background: var(--page-bg); color: var(--text);
     border: 1px solid var(--border); border-radius: 5px;
     padding: 7px 9px; font-size: 13px; outline: none;
   }
   input:focus { border-color: var(--accent); }
+  input[type=time] { width: 140px; max-width: 100%; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
@@ -191,6 +192,17 @@
         </div>
         <label class="fld">Task Reminder Days</label>
         <div class="checks" id="pDays"></div>
+        <!-- Follow-ups F3: the daily follow-ups digest (users.followup_digest_*) -->
+        <label class="fld">Follow-ups Digest</label>
+        <div class="radios" id="pFdOn">
+          <label><input type="radio" name="pFdOn" value="1"> On</label>
+          <label><input type="radio" name="pFdOn" value="0"> Off</label>
+        </div>
+        <label class="fld">Digest Days</label>
+        <div class="checks" id="pFdDays"></div>
+        <label class="fld" for="pFdTime">Digest Time</label>
+        <input type="time" id="pFdTime" step="300">
+        <p class="note">A daily email of the people waiting on the office: your own follow-ups and the ones nobody owns. No days chosen = the office's default days; no time = the office's default time. A day the office is closed is skipped.</p>
         <div class="btn-row">
           <button class="btn primary" id="profileSave">Save Profile</button>
           <span class="status" id="profileStatus"></span>
@@ -340,6 +352,14 @@ function renderProfile() {
   E('pDays').innerHTML = DAYS.map(d =>
     `<label><input type="checkbox" value="${d}" ${u.task_remind_freq?.includes(d) ? 'checked' : ''}> ${d}</label>`
   ).join('');
+  // Follow-ups digest — NULL days / time = the office default (left blank here).
+  const fdOn = String(u.followup_digest_on) === '1' ? '1' : '0';
+  document.querySelectorAll('input[name=pFdOn]').forEach(r => r.checked = r.value === fdOn);
+  const fdDays = String(u.followup_digest_days || '').split(',');
+  E('pFdDays').innerHTML = DAYS.map(d =>
+    `<label><input type="checkbox" value="${d}" ${fdDays.includes(d) ? 'checked' : ''}> ${d}</label>`
+  ).join('');
+  E('pFdTime').value = u.followup_digest_time ? String(u.followup_digest_time).slice(0, 5) : '';
 
   // Default senders — options come from firmData (same lists every send
   // picker uses). These only preselect pickers; they grant no permissions
@@ -449,6 +469,9 @@ async function saveProfile() {
   const phone = E('pPhone').value.replace(/\D/g, '');
   const sms = document.querySelector('input[name=pSms]:checked')?.value === '1' ? 1 : 0;
   const days = [...document.querySelectorAll('#pDays input:checked')].map(c => c.value).join(',');
+  const fdOn = document.querySelector('input[name=pFdOn]:checked')?.value === '1' ? 1 : 0;
+  const fdDays = [...document.querySelectorAll('#pFdDays input:checked')].map(c => c.value).join(',');
+  const fdTime = E('pFdTime').value;
 
   if (!fname || !lname || !username || !email) return setStatus('profileStatus', 'Please fill all required fields', false);
   if (sms === 1 && !phone) return setStatus('profileStatus', 'Phone required when SMS reminders are on', false);
@@ -460,7 +483,10 @@ async function saveProfile() {
       user_fname: fname, user_lname: lname, username, email,
       phone: phone || null, allow_sms: sms, task_remind_freq: days,
       default_email: E('pDefaultEmail').value || null,
-      default_phone: E('pDefaultPhone').value || null
+      default_phone: E('pDefaultPhone').value || null,
+      followup_digest_on: fdOn,
+      followup_digest_days: fdDays || null,   // none chosen = the office default
+      followup_digest_time: fdTime || null
     });
     syncParentUser(data.user);
     renderProfile();

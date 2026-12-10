@@ -343,9 +343,35 @@ describe('personal sections still work', () => {
     expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/update-profile', payload: {
       user_fname: 'Shosh', user_lname: 'B', username: 'sb', email: 'sb@4lsg.com', phone: '2485550199', allow_sms: 1,
       task_remind_freq: 'Monday,Wednesday', default_email: 'billing@4lsg.com', default_phone: '2489654574',
+      followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null,
     } }]);
     expect(t.text('#profileStatus')).toBe('Profile updated');
     expect(t.w.firmData.currentUser.user_fname).toBe('Shosh');
+  });
+
+  test('My Account: the follow-ups digest controls (F3) render the row and post on / days / time; none chosen = null', async () => {
+    const t = await boot(SB);
+    expect(t.$$('input[name=pFdOn]').find((r) => r.checked).value).toBe('0');           // default off
+    expect(t.$$('#pFdDays input:checked')).toEqual([]);
+    expect(t.$('#pFdTime').value).toBe('');
+    Object.assign(t.w.firmData.currentUser, { followup_digest_on: 1, followup_digest_days: 'Sunday,Thursday', followup_digest_time: '17:30:00' });
+    t.w.renderProfile();
+    expect(t.$$('input[name=pFdOn]').find((r) => r.checked).value).toBe('1');
+    expect(t.$$('#pFdDays input:checked').map((c) => c.value)).toEqual(['Sunday', 'Thursday']);
+    expect(t.$('#pFdTime').value).toBe('17:30');
+    t.$$('#pFdDays input').find((c) => c.value === 'Monday').checked = true;
+    t.$('#pFdTime').value = '18:15';
+    let n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)[0].payload).toMatchObject({ followup_digest_on: 1, followup_digest_days: 'Sunday,Monday,Thursday', followup_digest_time: '18:15' });
+    t.$$('#pFdDays input').forEach((c) => { c.checked = false; });
+    t.$('#pFdTime').value = '';
+    t.$$('input[name=pFdOn]').find((r) => r.value === '0').checked = true;
+    n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)[0].payload).toMatchObject({ followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null });
   });
 
   test('My Account: a missing field never reaches the server; a server refusal shows its text', async () => {

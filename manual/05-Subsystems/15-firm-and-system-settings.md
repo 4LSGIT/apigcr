@@ -35,7 +35,7 @@ Every setting has exactly one place where it is changed:
 | SU db console only | Secrets (API keys, webhook secrets), the interim comms access lists, retired settings |
 
 **My Settings** (More → Settings) holds only your own things — your account,
-password, signature and who can reach which mailbox and line.
+password, signature, your follow-ups digest (below) and who can reach which mailbox and line.
 
 ## The Firm tab
 
@@ -56,7 +56,7 @@ first.
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
 | **Marketing email & consent** | Who gets consent follow-up tasks (unsubscribe-page notes, clients who opted out of texts, possible text opt-outs), the marketing footer's advertisement label and debt-relief-agency statement, the marketing reply-to address, and the campaign cap and paced rate — see [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md) and [Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md) |
 | **Automated acknowledgements** | The automated email and text a website lead gets after the form: each one's on/off switch, which sites send one, the promised response time, the subject and texts, and each one's sender — see [Leads](../01-YisraCase-overview/18-leads.md#automated-acknowledgement) |
-| **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer; how the AI sorts the list (firm context, model, limits, the categories it may close) and who owns each kind of question. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
+| **Follow-ups** | What the follow-ups list reads: the mailboxes swept, the firm lines left out, the mail labels and sender patterns that never open a follow-up, and how long an outgoing call must last to count as an answer; how the AI sorts the list (firm context, model, limits, the categories it may close) and who owns each kind of question; the daily digest's subject and its default days and time. The list itself is being built; until its page ships, these settings only shape what the sweep records (below) |
 | **Automation variables** | Settings the firm made for its own workflows (below) |
 
 **Marketing email & consent** holds six settings: *Consent follow-up
@@ -84,7 +84,7 @@ and texts may use four placeholders and no others — `{{first_name}}`,
 `{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`; saving a text with any
 other is refused.
 
-**Follow-ups** holds sixteen settings. *Mailboxes swept* (mailbox ids,
+**Follow-ups** holds nineteen settings. *Mailboxes swept* (mailbox ids,
 comma-separated; a send-as alias has no mail of its own, so list its parent;
 blank = no mail is read). *Lines not swept* (10-digit firm lines whose texts
 and calls are ignored; blank = every line counts, including a line added
@@ -119,6 +119,46 @@ questions, new inquiries, billing, and everything else (blank = the
 everything-else owner). A value triage cannot read stops triage (not the
 sweep) and emails IT once a day. Its switch, *Follow-ups triage*, is under
 System → Switches.
+
+The last three are for the **digest** (next section): *Digest: subject* (the
+office date is added; one line), *Digest: default days* and *Digest: default
+time* (for a person who left their own blank; Sunday–Thursday, 6 PM as
+seeded).
+
+### The follow-ups digest
+
+A daily email to each person who turned it on in **My Settings** (Follow-ups
+Digest: On; everyone starts Off). It lists the people waiting on the office:
+your own follow-ups and the ones nobody owns, in three groups — **Due soon**
+(marked urgent — by hand, or because the matter has an event within three days),
+**New since your last digest** (on your first one, the last 24 hours), and
+**Still open** with how many days each has waited. Courts and trustees come
+first, then counsel, clients and leads. Calls from unknown numbers that left
+no message are one line with a count. A known contact's name opens their
+contact file and the case number opens the case; every item also has an
+**Open in Follow-ups** link to it on the Follow-ups page (for a number or an
+address, the line itself goes there too). The email carries no buttons. A follow-up marked personal
+never appears, nor one that is snoozed. Nothing waiting = no email that day.
+
+It comes once a day at most, on your days, at or soon after your time (the
+check runs every 5 minutes, so a time is on the 5-minute grid, at the latest
+11:50 PM), from the automations sender, to the email on your user record.
+Only an authorized login that holds a role gets it (never the automations
+account): a disabled login, or one with no role, gets nothing, whatever its
+setting. Nothing is sent while the office is closed — all of Saturday and
+every Yom Tov, and the evening before one from 6 PM — not even late: a digest
+that has not gone by 6 PM on a Friday does not go that day. That is fixed
+hours, not candle-lighting — a 5 PM digest on a short winter Friday still
+comes. So Sunday's "new since your last digest" covers Friday through
+Sunday. A send that fails before it reaches the mail service (a sender or
+login problem) is tried again, up to three times that day. Once the mail
+service may have the message — a timeout after the hand-over, an error
+answer — it gets that one attempt only, because the email may have gone; the
+same holds if the server stopped in the middle of a send. Every digest that
+does not go for one of these reasons alerts IT, once.
+
+Its switch, *Follow-ups digest*, is under System → Switches, off until the
+follow-ups list goes live.
 
 **Email attachments** (Document storage) — what a person may file with Comms'
 **File attachments** ([Mailboxes → Reading mail](../08-Admin-Tools/08-mailboxes.md#reading-mail--comms)):
@@ -187,7 +227,7 @@ a type is used before it changes.
 | Section | What is in it |
 |---|---|
 | **Platform** | The app's URL and buckets (read-only — changed from the SU console), the force-reload date, the Cloud Tasks accelerator, the mail send budget, the landing hosts (read-only) |
-| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
+| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the follow-ups digest (off until then too; turning it off stops the next send, nothing else); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
 | **Alert thresholds** | Which severity emails, and the repeat cooldown; how many hours without an inbound text before a phone provider is reported silent |
 | **Integrations** | Which Connections credential Dropbox, e-sign and Google use, and the firm calendar |
 | **Ask Casey** | The Casey model menu (which models, in what order, a note on each) and its preselected model, plus the monthly AI spend cap (read-only — changed from the SU console). The previous Casey's per-family switches are retired keys (2026-11-24) |

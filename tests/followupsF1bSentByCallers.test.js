@@ -196,6 +196,7 @@ const INVENTORY = {
   'services/clientUploadCompletionService.js': [A('sendEmail', 'upload-complete notice')],
   'services/emailAttachmentCommsService.js': [A('sendEmail', 'filing notice: generated, from automations@ (ruled 0)')],
   'services/esignSendService.js': [A('sendEmail', 'e-sign recall notice')],
+  'services/followupDigestService.js': [A('sendEmail', 'follow-ups digest (F3), from automations@')],
   'services/eventService.js': [A('sendEmail', 'gcal failure alert'), A('sendEmail', 'upcoming events'), A('sendSms', 'upcoming events')],
   'services/issueReportService.js': [{ v: 'STAFF', fn: 'sendEmail', re: /sent_by:\s*sentBy\b/, why: 'Support Inbox reply: the admin types it; respond() gets the route\'s sentByOf(req) (F1b review)' }],
   'services/mailbox/mailboxScheduledSendService.js': [A('sendEmail', 'scheduled-send failure notice')],
@@ -270,9 +271,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 79 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 80 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(79);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-09
+    expect(n).toBe(80);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

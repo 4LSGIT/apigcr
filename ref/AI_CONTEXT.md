@@ -4633,8 +4633,9 @@ Manual: 01-YisraCase-overview/02-contacts.md.
 ## ═══════════════════════════════════════════════════════════════
 
 Design and as-built record: `ref/FOLLOWUPS_DESIGN.md` (§5 the engine, §13 per
-slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; F4
-(12-10) is the page; the digest (F3) and the acknowledgement (F5) are not built.
+slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; F3
+(12-10) the daily digest, shipped dark; F4 (12-10) is the page; the
+acknowledgement (F5) is not built.
 
 **Sweep (F1):** `followup_sweep` (recurring job `idempotency_key
 followup_sweep`, every 10 min; CTA-denied; switch `followup_sweep_enabled`,
@@ -4710,6 +4711,55 @@ Seed: `scripts/followupsF2Migrate.js
 --apply` BEFORE the backend; checkpoint and re-triage:
 `scripts/followupsF2Eval.js`. Twin: `tests/followupTriage.mysql.test.js`.
 Design §13 F2.
+
+**Digest (F3):** `followup_digest` (recurring job `idempotency_key
+followup_digest`, `*/5`; CTA-denied; switch `followup_digest_enabled`, on
+unless `'0'`, seeded `'0'`) → `services/followupDigestService.js` (header =
+contract). Each person's own switch, days and time are `users.followup_digest_on`
+/ `_days` (SET; NULL = `followup_digest_default_days`) / `_time` (TIME, office
+time; NULL = `followup_digest_default_time`), written by `POST
+/api/auth/update-profile` only when the key is in the body, edited in My
+Settings, times on the 5-minute grid 00:00–23:50 (a 5-minute tick never
+reaches 23:58); default off for everyone; active staff only (`STAFF_WHERE`:
+authorized, a role, not `automation`, not user 0). Recipient `users.email`, sender
+`email_automations` (the sweep's own address: a delivered digest never opens or
+closes an item), `sent_by` 0. Invariants: (1) due = their day and their slot
+(office date + time, Luxon in `FIRM_TIMEZONE`; the skipped spring hour moves
+forward, the repeated autumn hour resolves to its second occurrence) has come,
+for the rest of that office day, and the office open AT THE SLOT AND AT NOW by
+`calendarService.isSlotRestricted` — fixed hours (Saturday and Yom Tov dates
+closed, from 6 PM the day before), NOT candle-lighting, Hebcal failing open.
+NEVER `calendarService.isWorkday`: it reads the server's zone (UTC on Cloud
+Run). Nothing is sent while the office is closed, even late; a lost day is a
+`closed` row (`office_closed`). Today's ledger is read before any calendar
+lookup. (2) Once per person per office day: the ledger `followup_digests`,
+UNIQUE `(user_id, digest_date)`, claimed by INSERT before anything is read or
+sent; a failure known to come BEFORE any provider call (`PRE_SEND` /
+`preSend`, pinned to the throwing source) is `failed` (an error CODE only,
+never the message) and re-claimed by a conditional UPDATE up to 3 attempts;
+any other send failure is `unsure`, never retried (the provider may have it);
+every terminal failure alerts once per row (`followup_digest_failed:<id>`;
+not transient or repeated in 7 days → error); a claim left by a dead
+process is NEVER re-sent, and raises one alert per row (`alerted_at` by a
+conditional UPDATE; warning first, error when the person repeats within 7
+days); nothing to show = `empty`, no mail. `shown` = item ids per group, ids
+only (ordinary tier). (3) Content only from F4's read model
+(`followupListService.listFollowups`, `state: 'open'` — a running snooze stays
+out), own items plus unowned; Due soon = `effective_priority` 'high' only
+(triage's 3-day event bump owns "an event is near"; no second window);
+`personal` excluded outright; F4's
+`unknown_calls` group is the one collapsed line, never re-derived; every item
+string escaped; links ids only: `<app_url>/?open=tabFollowups[~item-<id>]`
+(`PAGE_PATH`, `ITEM_SUFFIX`; the item link sits in each item's action row, where
+buttons will go), a contact party's name and the matter → `lib/shellLinks`
+`contactLink` / `caseLink` (`?files=` form only; an id off the shell's shape
+gets no link, never the legacy search form); the text part carries the item
+link only. Migration: `scripts/followupsF3Migrate.js`
+`--apply` BEFORE the backend (users columns `ALGORITHM=INSTANT` under
+`lock_wait_timeout` 5, the ledger, four settings) → deploy → `--job` (refused
+unless the live build registers `followup_digest` and the switch reads `'0'`).
+Dry render (sends and writes nothing): `scripts/followupsF3DryRender.js --user
+<id>`. Twin: `tests/followupDigest.mysql.test.js`. Design §13 F3.
 
 **Page (F4):** `public/followups.html` (`#tabFollowups`; registry item
 `followups`, gate `followups.view`) → `routes/api.followups.js` →

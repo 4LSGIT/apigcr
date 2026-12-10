@@ -78,6 +78,8 @@ Each user has a few preference fields that affect how the system contacts them:
 | Phone | User's personal phone number (used for task digest SMS) |
 | Allow SMS | Whether to send the user SMS reminders for task due dates and daily digest |
 | Task Reminder Frequency | Which days of the week to receive the daily task digest (e.g., Mon, Tue, Wed, Thu, Fri) |
+| Follow-ups Digest | On / Off (default Off): a daily email of the people waiting on the office, for an authorized login that holds a role (a disabled login, or one with no role, gets nothing) — see [the follow-ups digest](../05-Subsystems/15-firm-and-system-settings.md#the-follow-ups-digest) |
+| Digest Days, Digest Time | Which days and at what office time it comes (on the 5-minute grid, at the latest 11:50 PM); none chosen / blank = the office's defaults |
 | Default Phone | Which phone line to preselect in the sending form and communicate tab dropdowns |
 | Default Email | Which sender address to preselect in the sending form and communicate tab dropdowns |
 

@@ -370,7 +370,10 @@ async function run(conn, { apply, log = console.log }) {
  * checkout's git. Resolves { commit } or throws a stopWith naming what to do;
  * every external call has a time limit.
  */
-async function liveBackendKnows({ url = VERSION_URL, fetchImpl = globalThis.fetch, cwd = path.join(__dirname, '..'), timeoutMs = 10_000 } = {}) {
+async function liveBackendKnows({ url = VERSION_URL, fetchImpl = globalThis.fetch, cwd = path.join(__dirname, '..'), timeoutMs = 10_000,
+  fn = 'followup_sweep', slice = 'F1' } = {}) {
+  // fn / slice: a later slice's --job asks the same question of its own function (Follow-ups F3: followup_digest).
+  const fnRe = fn === 'followup_sweep' ? FN_RE : `^fns\\.${fn}[[:space:]]*=`;
   const NOTHING = 'nothing was written';
   let v;
   try {
@@ -386,10 +389,10 @@ async function liveBackendKnows({ url = VERSION_URL, fetchImpl = globalThis.fetc
   const git = (args) => spawnSync('git', args, { cwd, timeout: 30_000, encoding: 'utf8' });
   const has = git(['cat-file', '-e', `${commit}^{commit}`]);
   if (has.status !== 0) throw stopWith(`the live commit ${commit.slice(0, 7)} is not in this checkout`, `${NOTHING}; git fetch origin, then rerun`);
-  const g = git(['grep', '-q', '-E', FN_RE, commit, '--', ...REGISTRY_FILES]);
+  const g = git(['grep', '-q', '-E', fnRe, commit, '--', ...REGISTRY_FILES]);
   if (g.status === 1) {
-    throw stopWith(`the live backend (${commit.slice(0, 7)}) does not register followup_sweep — every tick would fail and alert`,
-      `${NOTHING}; land and deploy the F1 code, then rerun`);
+    throw stopWith(`the live backend (${commit.slice(0, 7)}) does not register ${fn} — every tick would fail and alert`,
+      `${NOTHING}; land and deploy the ${slice} code, then rerun`);
   }
   if (g.status !== 0) throw stopWith(`git grep failed: ${(g.stderr || String(g.error || g.signal)).trim()}`, `${NOTHING}; rerun`);
   return { commit };
@@ -553,7 +556,7 @@ async function backfill(pool, days, { log = console.log, resume = false } = {}) 
   return { ok: true, out };
 }
 
-module.exports = { run, backfill, addJob, liveBackendKnows, startPositions, TABLES, SHAPES, SEED, JOB, JOB_KEY, CT_INDEX, POINTS_AT, FN_MARK, FN_RE, VERSION_URL };
+module.exports = { run, backfill, addJob, liveBackendKnows, stopWith, startPositions, TABLES, SHAPES, SEED, JOB, JOB_KEY, CT_INDEX, POINTS_AT, FN_MARK, FN_RE, VERSION_URL, REGISTRY_FILES };
 
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });

@@ -100,6 +100,7 @@ lib/internal_functions/documents.js
 lib/internal_functions/emailAttachments.js
 lib/internal_functions/esign.js
 lib/internal_functions/events.js
+lib/internal_functions/followupDigest.js
 lib/internal_functions/followupSweep.js
 lib/internal_functions/forwarding.js
 lib/internal_functions/index.js
@@ -760,6 +761,7 @@ ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
 ref/migrations/2026-12-09_followups_f1.sql
 ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
+ref/migrations/2026-12-10_followups_f3.sql
 ref/migrations/2026-12-10_followups_f4_event_comments.sql
 ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
 ref/migrations/S1_notes_migration.sql
@@ -1038,6 +1040,8 @@ scripts/followupsF1Migrate.js
 scripts/followupsF1bSentBy.js
 scripts/followupsF2Eval.js
 scripts/followupsF2Migrate.js
+scripts/followupsF3DryRender.js
+scripts/followupsF3Migrate.js
 scripts/followupsF4EventComments.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
@@ -1331,6 +1335,7 @@ services/fieldDefService.js
 services/filePlacementService.js
 services/firmBlocksService.js
 services/followupActionService.js
+services/followupDigestService.js
 services/followupListService.js
 services/followupSweepService.js
 services/followupTriageService.js
@@ -1827,6 +1832,8 @@ tests/fixtures/storageSeamD3d.steps.before.json
 tests/fixtures/wf27_v12_steps.json
 tests/followupActions.mysql.test.js
 tests/followupActions.test.js
+tests/followupDigest.mysql.test.js
+tests/followupDigest.test.js
 tests/followupList.mysql.test.js
 tests/followupList.test.js
 tests/followupSweep.mysql.test.js

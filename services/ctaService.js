@@ -162,6 +162,7 @@ const CTA_FN_DENYLIST = Object.freeze([
   // recurring job — it reads every swept mailbox and line and writes the
   // follow-up list; a public link has no business starting it.
   'followup_sweep',
+  'followup_digest',   // Follow-ups F3: emails each opted-in person their list; plumbing
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */

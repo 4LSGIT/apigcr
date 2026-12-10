@@ -3423,3 +3423,41 @@ with the other two tabs".
   template setting only (the registry knows which are templates and their
   allowed tokens — `ackTemplateCheck` in `lib/settingsRegistry.js`), never the
   data a run carries. No generic internal function renders a template today.
+
+## From the follow-ups arc — F3 the daily digest (2026-12-10) — deferred
+
+- **Unowned items go to every digest.** Design §6 said "unowned ones their
+  role covers"; no role map exists beyond the `followup_owner_*` settings that
+  assign items, so v1 sends all unowned items to every recipient
+  (`ref/FOLLOWUPS_DESIGN.md` §13, F3). A per-person or per-role map is a
+  later setting if the lists grow long.
+- **No action buttons in the digest.** Items link to the page
+  (`/?open=tabFollowups~item-<id>`); "mark done" / "snooze" buttons would be
+  CTA links minted per item (`ref/CTA_DESIGN.md`), a follow-on slice.
+  `followup_digest` itself is in `CTA_FN_DENYLIST`.
+- **No texted digest.** Email only; a short SMS ("5 people waiting — open the
+  list") for someone with Allow SMS is a later option.
+- **Nobody can set another person's digest.** The three `users` columns are
+  written only by `POST /api/auth/update-profile` (the person's own). An
+  admin editor on the users page, if the office wants to turn it on for
+  someone, is not built.
+- **My Settings does not show the firm defaults.** A person whose days or
+  time are NULL sees no box checked and a blank time, and gets
+  `followup_digest_default_days` / `_time`; the note says so but does not
+  name the values. Showing them needs the defaults in `firmData` or a read.
+  Nor can My Settings store `''` (no day — the person turns the digest Off
+  instead).
+- **A due window waits for a real `due_at`.** F4's read model carries no
+  `due_at`, and triage sets none, so the digest's Due soon is effective
+  priority high only (triage's 3-day event bump already covers "an event is
+  near"; a separate `followup_digest_due_soon_days` window was built and
+  removed at review, 2026-12-10, as a setting that only mattered above 3).
+  When items get a due date, `group()` in `services/followupDigestService.js`
+  adds it, and a window setting can come with it.
+- **`calendarService.isWorkday` reads the server's zone** (UTC on Cloud Run),
+  so near midnight and on Friday afternoons it answers for the wrong office
+  day; the digest uses `isSlotRestricted` instead. Scratch
+  `docs/20261210_isworkday_server_tz`; its other callers are unchecked.
+- **The digest ledger is never pruned.** `followup_digests` holds a row per
+  person per office day that something was due (≤ 9 users → ~2,300 rows a
+  year). A retention sweep when it matters.
