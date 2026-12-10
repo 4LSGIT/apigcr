@@ -87,6 +87,16 @@ Live today:
 | Need a call? | case | Request a callback |
 | Payments | case | Payment link |
 
+**Each portal has its own cards.** Once the firm has a
+[brand](../05-Subsystems/18-brands.md), the card editor shows a **Portal**
+picker: the firm's portal, or one brand's. A card shows on that one portal
+only. A brand's portal starts with no cards — make the ones it needs (its own
+payment link, its own welcome) and pick the brand. The six cards above are the
+firm's and never appear on a brand's portal. Card keys are unique across all
+portals, so a brand's card needs its own key (`vmc_payment`, not `payment`).
+The preview warns when the case you picked is on a different portal from the
+card.
+
 Three rules about cards that will save you time:
 
 1. **A card whose condition fails is absent, not hidden.** It never reaches the
@@ -235,7 +245,7 @@ rejected at save *and* hidden at render.
 | `/api/portal/verify-pin` | POST | One identical 401 on any failure |
 | `/api/portal/logout` | POST | Ends the session |
 | `/api/portal/me` | GET | The authed contact |
-| `/api/portal/home` | GET | `{ name, cards }` — case-less by contract |
+| `/api/portal/home` | GET | `{ name, cards }` — case-less by contract; the cards of the portal the request is for |
 | `/api/portal/branding` | GET | Logo / favicon for the login page — a [brand](../05-Subsystems/18-brands.md)'s when the request is for that brand's portal (`lib/portalBrand.js`: the brand of the portal host the request came for; no portal host exists yet, so always the firm's) |
 
 **Staff-side** (`jwtOrApiKey`):
@@ -245,7 +255,7 @@ rejected at save *and* hidden at render.
 | `/api/portal-access-admin/contacts` | GET | Search, or recent logins by default |
 | `/api/portal-access-admin/contacts/:id` | PUT | `{ portal_enabled: 0\|1 }` |
 | `/api/portal-access-admin/contacts/:id/force-logout` | POST | Bump session version |
-| `/api/portal-cards-admin/cards` | GET, POST | Card list (active *and* inactive) / create |
+| `/api/portal-cards-admin/cards` | GET, POST | Card list (active *and* inactive, every portal) / create; `brand_id` = the card's portal |
 | `/api/portal-cards-admin/cards/:id` | GET, PUT, DELETE | One card; PUT is a partial patch |
 | `/api/portal-cards-admin/meta` | GET | Field whitelist (read-only), operators, placements |
 | `/api/portal-cards-admin/preview` | POST | Renders through the real engine |
@@ -274,7 +284,7 @@ first time.
 |---|---|
 | `portal_login_pins` | Issued PINs (hash only), attempts, `consumed_at` — `consumed_at` is what "logged in" means |
 | `portal_access_log` | Every portal request, including auth outcomes like `pin_multi_match` |
-| `portal_cards` | Card definitions: key, title, body template, link, conditions, placement, sort, active |
+| `portal_cards` | Card definitions: key, title, body template, link, conditions, placement, sort, active, and `brand_id` — the portal the card is on (NULL = the firm's) |
 
 ---
 

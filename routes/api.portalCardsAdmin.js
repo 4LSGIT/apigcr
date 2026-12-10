@@ -13,6 +13,8 @@
  *          sort ASC, id ASC — active AND inactive; the admin sees everything)
  * GET    /api/portal-cards-admin/cards/:id   — one card
  * POST   /api/portal-cards-admin/cards       — create (full validateCard)
+ *          brand_id (BR13) = the portal the card is on: null = the firm's,
+ *          else an existing brand. Each portal shows only its own cards.
  * PUT    /api/portal-cards-admin/cards/:id   — partial update: the patch is
  *          merged onto the existing row and the MERGED card re-validates —
  *          an update can never leave a row validateCard would reject.
@@ -59,6 +61,7 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const engine = require('../lib/portalCardEngine');
+const brandService = require('../services/brandService');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -82,7 +85,7 @@ function fail(res, tag, err) {
 
 const CARD_COLUMNS =
   `id, card_key, title, body_type, body_template, coded_key,
-   link_url, link_label, conditions, placement, sort, active,
+   link_url, link_label, conditions, placement, sort, active, brand_id,
    created_at, updated_at`;
 
 async function fetchCard(db, id) {
@@ -99,6 +102,24 @@ function validateOrThrow(input) {
     throw httpError(400, 'Card failed validation: ' + v.errors.join(' · '), v.errors);
   }
   return v.card;
+}
+
+/**
+ * WHICH PORTAL a card is on (Brands BR13): portal_cards.brand_id — null = the
+ * firm's portal, else an existing brands.id. Each portal renders only its own
+ * cards (lib/portalBrand.cardScope). It is not part of validateCard: that is a
+ * pure check of the card, and this one reads the brands table. A retired brand
+ * is accepted — a card keeps the portal it has; the page offers active brands.
+ * → null | positive integer; throws the same 400 shape as validateOrThrow.
+ */
+async function cardBrand(db, v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = (typeof v === 'number' || (typeof v === 'string' && /^\d{1,10}$/.test(v))) ? Number(v) : NaN;
+  let error = null;
+  if (!Number.isInteger(n) || n <= 0) error = 'brand_id must be a brand id, or null for the firm\'s portal';
+  else if (!(await brandService.exists(db, n))) error = `brand_id ${n} does not exist`;
+  if (error) throw httpError(400, 'Card failed validation: ' + error, [error]);
+  return n;
 }
 
 // The patchable column set. body_type is deliberately ABSENT — immutable
@@ -129,16 +150,17 @@ async function getCard(db, id) {
 
 async function createCard(db, body) {
   const card = validateOrThrow(body || {});
+  const brandId = await cardBrand(db, (body || {}).brand_id);
   try {
     const [r] = await db.query(
       `INSERT INTO portal_cards
          (card_key, title, body_type, body_template, coded_key,
-          link_url, link_label, conditions, placement, sort, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          link_url, link_label, conditions, placement, sort, active, brand_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [card.card_key, card.title, card.body_type, card.body_template,
        card.coded_key, card.link_url, card.link_label,
        card.conditions ? JSON.stringify(card.conditions) : null,
-       card.placement, card.sort, card.active]
+       card.placement, card.sort, card.active, brandId]
     );
     return await getCard(db, r.insertId);
   } catch (err) {
@@ -197,18 +219,24 @@ async function updateCard(db, id, patch) {
     if (patch[f] !== undefined) merged[f] = patch[f];
   }
   const card = validateOrThrow(merged);
+  // The portal: absent from the patch = the card keeps the one it has (the
+  // list's active toggle sends { active } alone), unchecked — the row's own
+  // value was checked when it was written.
+  const brandId = patch.brand_id === undefined
+    ? (existing.brand_id == null ? null : existing.brand_id)
+    : await cardBrand(db, patch.brand_id);
 
   try {
     await db.query(
       `UPDATE portal_cards
           SET card_key = ?, title = ?, body_template = ?, coded_key = ?,
               link_url = ?, link_label = ?, conditions = ?,
-              placement = ?, sort = ?, active = ?
+              placement = ?, sort = ?, active = ?, brand_id = ?
         WHERE id = ?`,
       [card.card_key, card.title, card.body_template, card.coded_key,
        card.link_url, card.link_label,
        card.conditions ? JSON.stringify(card.conditions) : null,
-       card.placement, card.sort, card.active, id]
+       card.placement, card.sort, card.active, brandId, id]
     );
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {
@@ -247,6 +275,15 @@ async function deleteCard(db, id) {
  *     (caseId null), exactly as /api/portal/home renders it. Returns
  *     preview_contact instead of preview_case.
  */
+const OTHER_PORTAL_NOTE =
+  'This case is on a different portal from this card — the client would not see the card on it.';
+/** A draft's portal against a case's: both "no brand" or the same brand id. */
+function samePortal(cardBrandId, caseBrandId) {
+  const a = cardBrandId == null || cardBrandId === '' ? null : String(cardBrandId);
+  const b = caseBrandId == null ? null : String(caseBrandId);
+  return a === b;
+}
+
 async function previewDraft(db, body) {
   body = body && typeof body === 'object' ? body : {};
 
@@ -291,7 +328,7 @@ async function previewDraft(db, body) {
   // contact is that case's Primary — MIN(contact_id) among 'Primary'
   // relations, the same deterministic rule as caseService.searchCases.
   const [[caseRow]] = await db.query(
-    `SELECT c.case_id, c.case_number, c.case_number_full,
+    `SELECT c.case_id, c.case_number, c.case_number_full, c.brand_id,
             p.primary_contact_id, pc.contact_name AS primary_contact_name
        FROM cases c
        LEFT JOIN (
@@ -321,9 +358,14 @@ async function previewDraft(db, body) {
       primary_contact_id: contactId,
       primary_contact_name: caseRow.primary_contact_name || null,
     },
-    note: contactId === null
-      ? 'Case has no Primary contact — contact fields resolve as NULL in this preview.'
-      : null,
+    note: [
+      contactId === null
+        ? 'Case has no Primary contact — contact fields resolve as NULL in this preview.' : null,
+      // BR13: the preview renders the card on the case whatever its portal;
+      // say so when the client would never see the two together.
+      samePortal(body.card && body.card.brand_id, caseRow.brand_id)
+        ? null : OTHER_PORTAL_NOTE,
+    ].filter(Boolean).join(' ') || null,
     ...preview,   // passes, conditions, card, hidden_reason
   };
 }

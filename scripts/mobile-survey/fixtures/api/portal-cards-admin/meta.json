@@ -1,0 +1,41 @@
+{
+ "status": "success",
+ "whitelist": [
+  "cases.case_chapter",
+  "cases.case_number",
+  "cases.case_number_full",
+  "cases.case_type",
+  "contacts.contact_fname",
+  "contacts.contact_lname",
+  "contacts.contact_name"
+ ],
+ "operators": [
+  "empty",
+  "not_empty",
+  "in",
+  "contains",
+  "starts_with",
+  "date_future",
+  "date_past",
+  "date_within_days"
+ ],
+ "placements": [
+  "case_top",
+  "case",
+  "home"
+ ],
+ "coded_keys": [
+  "meeting341",
+  "docsNav"
+ ],
+ "sql_param_paths": [
+  "case_id",
+  "contact_id"
+ ],
+ "sql_param_paths_home": [
+  "contact_id"
+ ],
+ "home_tables": [
+  "contacts"
+ ]
+}

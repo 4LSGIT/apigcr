@@ -2,7 +2,7 @@
  * Brands BR11 — the client portal as a brand (ref/BRANDS_DESIGN.md "The portal").
  *
  *   lib/portalBrand.js             brandIdOf(req): the one seam to the request's
- *                                  host. Today null — the firm — for any request.
+ *                                  host: the brand of a role-portal host row, null (the firm) on every other.
  *   routes/portal.branding.js      getBranding(db, brandId): the brand's logo,
  *                                  favicon, website and phone over the firm's
  *                                  portal values; a blank inherits; logo_href is

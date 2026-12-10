@@ -761,6 +761,7 @@ ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
 ref/migrations/2026-12-09_followups_f1.sql
 ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
+ref/migrations/2026-12-10_brands_br13_portal_cards_brand_id.sql
 ref/migrations/2026-12-10_followups_f3.sql
 ref/migrations/2026-12-10_followups_f4_event_comments.sql
 ref/migrations/2026-12-10_followups_f4b_event_comments.sql
@@ -962,6 +963,7 @@ scripts/backfillCampaignContacts.js
 scripts/backfillCaseRoleIds.js
 scripts/backfill_court_event_calendars_2026_08.js
 scripts/bookingRedirectColumn.js
+scripts/brandsBr13PortalCardsBrandId.js
 scripts/brandsBr1Migrate.js
 scripts/brandsBr5CasesBrandId.js
 scripts/brandsBr6aStaffColumns.js
@@ -1149,6 +1151,8 @@ scripts/mobile-survey/fixtures/api/phone-lines/all/conversations.json
 scripts/mobile-survey/fixtures/api/phone-lines/all/conversations/5555550199.json
 scripts/mobile-survey/fixtures/api/phone-lines/readable.json
 scripts/mobile-survey/fixtures/api/phone-lines/readable.staff.json
+scripts/mobile-survey/fixtures/api/portal-cards-admin/cards.json
+scripts/mobile-survey/fixtures/api/portal-cards-admin/meta.json
 scripts/mobile-survey/fixtures/api/readonly-keys.json
 scripts/mobile-survey/fixtures/api/shared.json
 scripts/mobile-survey/fixtures/api/tasks.json
@@ -1471,6 +1475,8 @@ tests/brandsBr10.test.js
 tests/brandsBr11.test.js
 tests/brandsBr12.mysql.test.js
 tests/brandsBr12.test.js
+tests/brandsBr13.mysql.test.js
+tests/brandsBr13.test.js
 tests/brandsBr2.manage.test.js
 tests/brandsBr2.mysql.test.js
 tests/brandsBr2.test.js

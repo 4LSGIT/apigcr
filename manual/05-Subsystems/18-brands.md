@@ -222,8 +222,10 @@ follows it. A document already sent keeps what it said.
   show a brand when it is opened on that brand's own portal address (its
   logo and browser-tab icon on every portal page, and a login code named
   and sent as the brand), but no brand has a portal address yet,
-  so every client sees the firm's portal. The cards a signed-in client sees
-  are not branded. **Which cases they see is:** each portal shows its own —
+  so every client sees the firm's portal. **Cards:** each portal has its
+  own — a card is made for the firm's portal or for one brand's (Portal
+  Manager → Cards, the Portal picker), and a brand's portal starts with none.
+  **Which cases they see:** each portal shows its own —
   the firm's portal shows only cases with no brand, a brand's portal only
   that brand's. So a case you give a brand disappears from the client's
   portal until that brand has a portal address of its own; a client with

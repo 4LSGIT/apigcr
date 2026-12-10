@@ -9,6 +9,8 @@
 //
 //     name   — portalAuthService.getMe (the contact's first name)
 //     cards  — portalCardEngine.renderCards pinned to the authed contact
+//              and to the portal the request is for (BR13: each portal
+//              shows its own cards)
 //              with placement 'home' and caseId NULL: the home surface is
 //              CASE-LESS by contract (S5). No req.portalCaseId is ever set
 //              here — the access-log row for this route carries no case,
@@ -36,14 +38,19 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const portalAuth  = require('../services/portalAuthService');
 const cardEngine  = require('../lib/portalCardEngine');
+const portalBrand = require('../lib/portalBrand');
 
-/** The aggregate payload for one authed contact. */
-async function getHome(db, contactId) {
+/**
+ * The aggregate payload for one authed contact. brandId = the portal the
+ * request is for (portalBrand.brandIdOf; null = the firm's): the home page
+ * shows that portal's cards only (BR13).
+ */
+async function getHome(db, contactId, brandId = null) {
   // renderCards fails closed internally ([] on any engine-level error);
   // getMe throws upward to the route's 500 like its own route does.
   const [me, cards] = await Promise.all([
     portalAuth.getMe(db, contactId),
-    cardEngine.renderCards(db, { caseId: null, contactId, placement: 'home' }),
+    cardEngine.renderCards(db, { caseId: null, contactId, placement: 'home', brandId }),
   ]);
   return { name: me.name, cards };
 }
@@ -55,7 +62,7 @@ router.get(
   requireAuth({ audience: 'contact' }),
   async (req, res) => {
     try {
-      const home = await getHome(req.db, req.auth.contactId);
+      const home = await getHome(req.db, req.auth.contactId, portalBrand.brandIdOf(req));
       res.json({ status: 'success', ...home });
     } catch (err) {
       console.error('[portal] home error:', err.message);

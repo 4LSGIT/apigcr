@@ -61,6 +61,7 @@ describe('_getHome', () => {
       caseId: null,
       contactId: 42,
       placement: 'home',
+      brandId: null,   // BR13: the firm's portal, the firm's cards
     });
   });
 

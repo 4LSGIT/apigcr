@@ -918,6 +918,25 @@ async function walk(page, W, record) {
         await persona('su');
         await fr.evaluate(() => location.reload()); await sleep(2000);
       }
+      // Portal Manager → Cards with a BRAND's card open (Brands BR13,
+      // fixtures/api/portal-cards-admin/*: a long key, title and link; the brand
+      // is brands.json's long-named one): the list's portal note and the editor's
+      // Portal picker. A picker that is missing, or not on the card's brand, is a FAILURE.
+      if (id === 'portalManagerDiv' && fr) {
+        const cf = page.frames().find((f) => /portaladmin\/portalCards\.html/.test(f.url()));
+        const picked = cf ? await cf.evaluate(() => {
+          if (typeof selectCard !== 'function') return null;
+          selectCard(4);
+          const el = document.getElementById('f-portal');
+          if (!el || !document.querySelector('.portal-note')) return null;
+          el.scrollIntoView();
+          return el.value;
+        }) : null;
+        await sleep(600);
+        const m = await measure(page, fr);
+        if (picked !== '1') m.boxes = [{ sel: `#f-portal (${picked === null ? 'the editor did not open, or no portal note in the list' : 'holds "' + picked + '", not the card\'s brand'})`, missing: true }];
+        await record('panel:portalManagerDiv:cards-editor', m, await shot('panel_portal_manager_cards_editor'));
+      }
       // Portal Manager → Settings (the portal's settings home: the three emails /
       // callback-task keys, PUT-only saves), fixtures/api/app-settings.json
       if (id === 'portalManagerDiv' && fr) {

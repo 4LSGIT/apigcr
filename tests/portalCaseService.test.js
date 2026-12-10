@@ -732,10 +732,22 @@ describe('meeting341 formatter (S2.1, reshaped by E1)', () => {
     // Engine invoked with the pinned session + the case-view placements.
     expect(portalCardEngine.renderCards).toHaveBeenCalledWith(db, {
       caseId: 'AbCdEf12', contactId: 42, placement: ['case_top', 'case'],
+      brandId: null,   // BR13: the firm's portal, the firm's cards
     });
     expect(db.calls[0].sql).toContain('case_341_current');
     const keys = deepKeys(view);
     for (const k of FORBIDDEN_KEYS) expect(keys.has(k)).toBe(false);
+  });
+
+  test('on a brand\'s portal the engine is asked for that brand\'s cards (BR13)', async () => {
+    const db = stubDb([[caseRow()]]);
+    pipelineService.getPipeline.mockResolvedValueOnce(pipelinePayload());
+    portalCardEngine.renderCards.mockResolvedValueOnce([]);
+    await svc.getCaseView(db, 42, 'AbCdEf12', 3);
+    expect(portalCardEngine.renderCards).toHaveBeenCalledTimes(1);
+    expect(portalCardEngine.renderCards).toHaveBeenCalledWith(db, {
+      caseId: 'AbCdEf12', contactId: 42, placement: ['case_top', 'case'], brandId: 3,
+    });
   });
 
   test('engine did NOT pass the 341 card (e.g. past/non-BK conditions) → meeting341: null, link never leaves', async () => {

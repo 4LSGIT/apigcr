@@ -621,6 +621,7 @@ async function getCaseView(db, contactId, caseId, brandId = null) {
     caseId: row.case_id,
     contactId,
     placement: ['case_top', 'case'],
+    brandId,   // BR13: this portal's cards only (the case is already this portal's)
   });
 
   // (R3) "Your next steps". FAIL-OPEN to the timeline: the work list is

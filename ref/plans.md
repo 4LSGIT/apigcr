@@ -3065,7 +3065,9 @@ with the other two tabs".
   (BR12). Fred: if clients with cases under the firm and a brand need it, add
   a control that lists the other portal's cases — or links to that portal.
 - **What a brand's portal still says as the firm.** The pages' "Client
-  Portal" titles and header text, a card's `{{firm.*}}`, and the staff notice
+  Portal" titles and header text, a card's `{{firm.*}}` (each portal has its
+  own cards since BR13, so a brand's card can simply be written without
+  them), and the staff notice
   of a callback request (it does not say which portal asked). Nothing in
   `public/portal/` reads the branding answer's `site_url` or `phone`.
 

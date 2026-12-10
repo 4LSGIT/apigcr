@@ -126,6 +126,8 @@
     .row3 { display: flex; gap: 12px; align-items: flex-end; }
     .row3 > div { min-width: 0; }
     .hint { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+    .portal-note { font-size: 11px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+    #f-portal { width: 100%; max-width: 320px; }
     .locked-note { font-size: 11px; color: var(--warn); background: var(--warn-soft);
       border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
     .warn-note { font-size: 11px; color: var(--danger); background: var(--danger-soft);
@@ -293,6 +295,9 @@
 // drives the field subset (home → contacts.* only) across the chips,
 // the rules builder, and the sql-mode note.
 //
+// Portal (Brands BR13): each card is on ONE portal — the firm's, or a
+// brand's (portal_cards.brand_id). The picker appears once a brand exists.
+//
 // Server-rule surfacing:
 //   - the field whitelist panel is READ-ONLY reference (it's a code
 //     constant in lib/portalCardEngine.js — never editable here);
@@ -357,12 +362,64 @@ let previewCase = null;    // { case_id, label }      — case-placement preview
 let previewContact = null; // { contact_id, label }   — home-placement preview pin (S5)
 let searchTimer = null;
 let loaded = false;
+// Brands (ref/BRANDS_DESIGN.md "The portal") — a card's brand_id is the portal
+// it is on: null = the firm's. A failed load is remembered: the picker then
+// says so and Save leaves brand_id OUT of the body, so the card keeps its portal.
+let brands = [];
+let brandsFailed = false;
 
 // ── Loads ──────────────────────────────────────────────────────
 
 async function loadMeta() {
   const data = await api('/api/portal-cards-admin/meta');
   meta = data;
+}
+
+async function loadBrands() {
+  try {
+    const data = await api('/api/brands', 'GET');
+    if (!Array.isArray(data.brands)) throw new Error('no brands in the answer');
+    brands = data.brands;
+    brandsFailed = false;
+  } catch {
+    brands = [];
+    brandsFailed = true;
+  }
+}
+
+const FIRM_PORTAL_LABEL = 'The firm\u2019s portal';
+const PORTAL_HINT = 'A card shows on one portal only. A brand\u2019s portal shows just the cards made for it.';
+const PORTALS_FAILED_MSG = 'The brands could not be loaded \u2014 this card keeps the portal it has. Reload the page to change it.';
+
+/** The picker's options: the firm, then the active brands. A retired brand
+ *  (or one the list does not hold) is offered only when the card already
+ *  carries it — opening the editor must never silently move a card. */
+function portalOptions(brandId) {
+  const cur = brandId == null ? '' : String(brandId);
+  const opts = [`<option value="">${esc(FIRM_PORTAL_LABEL)}</option>`];
+  // Unloaded: the locked picker still shows the portal the card is on.
+  if (brandsFailed) return cur ? `<option value="${esc(cur)}" selected>Brand #${esc(cur)}</option>` : opts.join('');
+  for (const b of brands) {
+    const sel = String(b.id) === cur ? ' selected' : '';
+    if (b.active) opts.push(`<option value="${esc(b.id)}"${sel}>${esc(b.name)}</option>`);
+    else if (sel) opts.push(`<option value="${esc(b.id)}" selected>${esc(b.name)} (retired)</option>`);
+  }
+  if (cur && !brands.some(b => String(b.id) === cur)) {
+    opts.push(`<option value="${esc(cur)}" selected>Brand #${esc(cur)} (not found)</option>`);
+  }
+  return opts.join('');
+}
+/** The picker is shown once there is a choice to make: a brand exists, this
+ *  card carries one, or the list failed (so the reader knows why it is locked). */
+function showPortalPicker(brandId) {
+  return brandsFailed || brands.length > 0 || brandId != null;
+}
+/** The list's portal note for a card; '' for the firm's. */
+function portalNote(c) {
+  if (c.brand_id == null) return '';
+  const b = brands.find(x => String(x.id) === String(c.brand_id));
+  const text = b ? b.name + (b.active ? '' : ' (retired)') : `brand #${c.brand_id}`;
+  return `<div class="portal-note" data-brand="${esc(c.brand_id)}"><i class="fa-solid fa-globe"></i> ${esc(text)}</div>`;
 }
 
 async function loadCards(keepSelection = true) {
@@ -393,6 +450,7 @@ function renderList() {
         <span class="badge badge-${esc(c.body_type)}">${esc(c.body_type)}</span>
         ${c.active ? '' : '<span class="badge badge-inactive">inactive</span>'}
       </div>
+      ${portalNote(c)}
       <div class="meta">
         <span class="badge ${c.placement === 'case_top' ? 'badge-top' : c.placement === 'home' ? 'badge-home' : 'badge-case'}">${esc(c.placement)}</span>
         <span title="Sort order"><i class="fa-solid fa-arrow-down-1-9" style="font-size:9px"></i> ${Number(c.sort)}</span>
@@ -436,7 +494,7 @@ function newCard() {
   working = {
     id: null, card_key: '', title: '', body_type: 'template', body_template: '',
     coded_key: null, link_url: '', link_label: '', conditions: null,
-    placement: 'case', sort: 10, active: 1,
+    placement: 'case', sort: 10, active: 1, brand_id: null,
   };
   initCondState(null);
   renderList();
@@ -550,6 +608,12 @@ function renderEditor() {
             </span>
           </div>
         </div>
+        ${showPortalPicker(w.brand_id) ? `
+        <div id="f-portal-wrap" style="margin-top:10px">
+          <label for="f-portal">Portal</label>
+          <select id="f-portal" ${brandsFailed ? 'disabled' : ''}>${portalOptions(w.brand_id)}</select>
+          <div class="hint" id="f-portal-hint">${esc(brandsFailed ? PORTALS_FAILED_MSG : PORTAL_HINT)}</div>
+        </div>` : ''}
       </div>
 
       <div class="box fld" id="body-box">
@@ -694,6 +758,7 @@ function captureFormLight() {
   if (g('f-placement')) working.placement  = g('f-placement').value;
   if (g('f-sort'))      working.sort       = g('f-sort').value;
   if (g('f-active'))    working.active     = g('f-active').checked ? 1 : 0;
+  if (g('f-portal') && !brandsFailed) working.brand_id = g('f-portal').value ? Number(g('f-portal').value) : null;
   if (g('f-linkurl'))   working.link_url   = g('f-linkurl').value;
   if (g('f-linklabel')) working.link_label = g('f-linklabel').value;
   if (g('f-body') && working.body_type === 'template') working.body_template = g('f-body').value;
@@ -928,6 +993,9 @@ function gatherDraft() {
     draft.body_template = null;
     draft.coded_key = working.coded_key;
   }
+  // Brands unloaded → no brand_id key at all: the PUT is partial, so the card
+  // keeps its portal (a new card is the firm's by default).
+  if (!brandsFailed) draft.brand_id = working.brand_id == null ? null : working.brand_id;
   return draft;
 }
 
@@ -970,7 +1038,7 @@ async function deleteCard() {
   const { isConfirmed } = await Swal.fire({
     icon: 'warning',
     title: `Delete card "${working.card_key}"?`,
-    text: 'It disappears from every client portal immediately.',
+    text: 'It disappears from the client portal immediately.',
     showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: 'var(--danger-fill)',
   });
   if (!isConfirmed) return;
@@ -1101,11 +1169,14 @@ async function doPreview() {
   }
   const host = E('pv-out');
   host.innerHTML = `<div class="hint" style="margin-top:10px"><i class="fa-solid fa-spinner spin"></i> Rendering…</div>`;
+  // The preview says when the case is on another portal, so it needs the
+  // card's portal even when Save would leave it out (brands unloaded).
+  const card = Object.assign({}, draft, { brand_id: working.brand_id == null ? null : working.brand_id });
   try {
     const out = await api('/api/portal-cards-admin/preview', 'POST',
       isHome
-        ? { card: draft, contact_id: previewContact.contact_id }
-        : { card: draft, case_id: previewCase.case_id });
+        ? { card, contact_id: previewContact.contact_id }
+        : { card, case_id: previewCase.case_id });
     renderPreviewResult(out);
   } catch (e) {
     host.innerHTML = `<div class="pv-hidden"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(e.message)}</div>`;
@@ -1196,6 +1267,7 @@ async function init() {
   P.setTopbarButtons({ new: true, refresh: true });
   try {
     await loadMeta();
+    await loadBrands();
     await loadCards();
     loaded = true;
   } catch (e) {
@@ -1204,12 +1276,24 @@ async function init() {
   }
 }
 
+/** Refresh / re-show: the brands too — a brand made since the page loaded, or
+ *  a list that failed, must not need a reload of the whole app. The open editor
+ *  is redrawn only when the brands changed (a redraw clears the preview). */
+async function reloadAll() {
+  const before = JSON.stringify([brandsFailed, brands]);
+  // Read the form FIRST: the picker on screen was drawn for the brands state
+  // as it is now, and captureFormLight reads it by that state.
+  if (working && E('f-key')) captureFormLight();
+  await loadBrands();
+  await loadCards();
+  if (working && E('f-key') && JSON.stringify([brandsFailed, brands]) !== before) renderEditor();
+}
 function onShow() {
   P.setTopbarButtons({ new: true, refresh: true });
-  if (loaded) loadCards();
+  if (loaded) reloadAll();
 }
 function onHide()    {}
-function onRefresh() { loadCards(); }
+function onRefresh() { reloadAll(); }
 function onNew()     { newCard(); }
 
 window.onShow = onShow;

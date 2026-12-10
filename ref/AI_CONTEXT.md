@@ -391,7 +391,10 @@ body. Governing migrations in `ref/migrations/`.*
   (BR12): `portalBrand.caseScope(id)` — `c.brand_id IS NULL` on the firm's portal, `= ?`
   on a brand's — is in every statement that decides which case a client reads (the list,
   a case by id, its documents); a new portal read of a case takes the clause and the
-  seam's id in the same slice (`tests/brandsBr12.test.js` inventories every route of `routes/portal.*.js`). Resolver: §8. Operator
+  seam's id in the same slice (`tests/brandsBr12.test.js` inventories every route of `routes/portal.*.js`). EACH PORTAL
+  SHOWS ITS OWN CARDS (BR13): `portal_cards.brand_id` (NULL = the firm's portal) through `portalBrand.cardScope(id)` in
+  `portalCardEngine.renderCards`'s one SELECT; a new caller of `renderCards` passes `brandId` or it renders the firm's
+  cards. Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three

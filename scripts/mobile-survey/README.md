@@ -180,7 +180,9 @@ from `mailboxes/1/grants.json`); the Firm tab's setting History
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
 vocabulary tabs; a tab that does not open is a failure); the vocabulary tabs
 read-only as staff (`panel:caseConfigDiv:readonly:<id>` — a missing banner is
-a failure); Portal Manager → Settings; CTA Links → Link defaults; Tools (SU) →
+a failure); Portal Manager → Cards with a brand's card open (`cards-editor`:
+the list's portal note and the Portal picker — a picker missing or not on the
+card's brand is a failure) and → Settings; CTA Links → Link defaults; Tools (SU) →
 the editor on a restricted tool, which also fails if its role row isn't showing.
 
 Fixtures cover one case (`TESTCASE1`) with two contacts, appointments, log
