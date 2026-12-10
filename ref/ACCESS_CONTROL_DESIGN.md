@@ -523,7 +523,9 @@ him and the SU console.
   `jwt_api_audit_log`, `ai_calls`, `comms_transcripts`,
   `comms_no_transcribe`, `comms_summary_guides`, `admin_audit_log`,
   `readonly_query_log`, `casey_chats`, `casey_messages`, `casey_cards`,
-  `casey_card_steps`, `comm_consent_events` (YisraMail P3), and v1's
+  `casey_card_steps`, `comm_consent_events` (YisraMail P3), `followup_items` /
+  `followup_events` (Follow-ups F1), `cta_links` / `cta_executions` (plaintext
+  `/c/` bearer tokens, clicker IPs and plan outputs — 2026-12-11), and v1's
   `assistant_chats` / `assistant_chat_messages` — dropped at Casey v2 S6c
   (2026-11-30) but kept listed so a restore from the archive is born covered.
   Content tables: client communications, AI prompts/replies, staff notes on

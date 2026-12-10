@@ -2743,6 +2743,17 @@ role-convention item were confirmed done and dropped).
   hardcoded bad-IP ranges in the step-44 prompt rot if the campaign rotates
   subnets — revisit against gate data, together with the parked match-list
   idea.
+- **CTA tokens copied into readable tables** (2026-12-11, the CTA tier move).
+  `cta_links` / `cta_executions` are in the `lib/sqlGuard` SENSITIVE tier, but
+  a sent button's `/c/<token>` URL is copied where any `sql.ro` key reads it.
+  Measured 2026-12-11 (counts only): of 73 active, unexpired links, 26 appear
+  in `mail_messages.body_html`, 15 in `workflow_execution_steps.output_data`
+  (`create_cta` outputs `token` + `cta_url`) and at least 4 in `email_log.body`
+  (newest 30k rows checked); 232 `email_log` rows and 24
+  `workflow_executions.variables` rows hold a token-shaped `/c/` URL in all.
+  Fix: redact `/c/<token>` on write in `email_log.body` and in step
+  `output_data` / execution `variables` (the mailbox copy is the delivered
+  mail and cannot be scrubbed). Hashing at rest would not reach these copies.
 
 ---
 

@@ -16,7 +16,7 @@ describe("sqlGuard.touchesSecretTable", () => {
     // Adding a table here is an access decision — review the consumers.
     // SEC-3 split the old list in two (ACCESS_CONTROL_DESIGN §5.7).
     expect(SECRET_TABLES).toEqual(["app_settings", "email_ingest_sources"]);
-    expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events"]);
+    expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events", "cta_links", "cta_executions"]);
   });
 
   test.each([
@@ -41,13 +41,15 @@ describe("sqlGuard.touchesSecretTable", () => {
     ["SELECT body FROM jwt_api_audit_log WHERE id = 1"],
     ["SELECT a.route FROM `jwt_api_audit_log` a LIMIT 5"],
     ["SELECT COUNT(*) FROM JWT_API_AUDIT_LOG"],
+    // 2026-12-11: the CTA bearer tokens and the plan runs (ref/CTA_DESIGN.md R3)
+    ["SELECT * FROM cta_links WHERE token='x'"],
+    ["SELECT e.responder_ip FROM cta_executions e JOIN users u ON 1"],
   ])("denies: %s", (sql) => {
     expect(touchesSecretTable(sql)).toBe(true);
   });
 
   test.each([
     ["SELECT * FROM rw_scratch WHERE ns='fred'"],
-    ["SELECT * FROM cta_links WHERE token='x'"],
     ["SHOW TABLES"],
     // bare-word match only — other *_settings tables stay readable
     ["SELECT * FROM user_settings"],

@@ -35,9 +35,9 @@ Canonical first uses:
 - A live lookup link: repeatable CTA + `result_template` = always-current
   "click for contact's email" with no account and no key.
 - A scoped, expiring action grant handed to a Claude session. (Framing note,
-  per R3: the token is stored plaintext and readable by any RO-key holder, so
-  this is a *delegation convenience* scoped against outsiders — not a security
-  boundary against key holders.)
+  per R3: the token is stored plaintext, and copies of a sent one sit in tables
+  any RO-key holder can read, so this is a *delegation convenience* scoped
+  against outsiders — not a security boundary against key holders.)
 
 ### Positioning vs decisions
 
@@ -90,9 +90,15 @@ function. CTA subsumes "standalone decisions" — do not build those into
     inserted before step 1. Re-enable from `used` resets `uses_count=0` and
     re-runs the **whole** plan — check `plan_result` first.
 14. **R3:** tokens and `password_hash` stay plaintext-at-rest/bcrypt in v1
-    (every sibling token is plaintext; RO keys are Fred+SS). Exposure filed to
-    the access-control arc. **Standing rule: never add `cta_links` or
-    `cta_executions` to `QUERY_DB_ALLOWED_TABLES` or `WRITE_POLICY`.**
+    (every sibling token is plaintext). Session keys are no longer only Fred's
+    and Stuart's — worker sessions run on SU-minted child keys — so
+    `cta_links` and `cta_executions` are in the `lib/sqlGuard` SENSITIVE tier
+    (2026-12-11): a session key reads them only with `sql.ro.sensitive`. That
+    removes the INDEX of tokens (each with what its button runs), not every
+    copy: a sent button's `/c/<token>` URL is also in `email_log.body`, `mail_messages.body_html` and a workflow mint's `workflow_execution_steps.output_data` / `workflow_executions.variables` (`create_cta` outputs `token` and `cta_url`), all readable to any `sql.ro` key (ref/plans.md, "CTA tokens copied into readable
+    tables"). Hashing at rest stays filed to the access-control arc.
+    **Standing rule: never add `cta_links` or `cta_executions` to
+    `QUERY_DB_ALLOWED_TABLES` or `WRITE_POLICY`.**
 15. **R8:** `status='cancelled'` = permanent kill via PATCH; never re-enable.
 16. **R6:** `/d/:token/respond` limiter wired immediately (standalone patch,
     2026-10-07) — `postLimited` was declared 2026-08-17 and never called.
@@ -135,7 +141,7 @@ CREATE TABLE cta_executions (
   cta_id        BIGINT UNSIGNED NOT NULL,
   option_value  VARCHAR(64) NOT NULL,
   status        ENUM('running','success','failed') NOT NULL DEFAULT 'running',
-  plan_result   JSON NULL COMMENT 'per-step [{fn, ok, output|error, ms}], outputs truncated ~2k/step; readable via RO keys - redact accordingly',
+  plan_result   JSON NULL COMMENT 'per-step [{fn, ok, output|error, ms}], outputs truncated ~2k/step; can hold client data (e.g. lookup_contact). lib/sqlGuard SENSITIVE tier: a session key reads it only with sql.ro.sensitive',
   responded_via ENUM('link','app','api','timeout') NOT NULL,
   responder_user_id INT NULL,
   responder_ip  VARCHAR(45) NULL,
@@ -462,9 +468,14 @@ tier needs a shell pane. Password + attribution covers the near-term cases.
 - `prompt` is escaped text; `context_html` is the only raw-HTML slot (same
   trust contract as decisions) — and staff-authored HTML on the landing host
   is why /c/ lives there, in all three pageLanding sets.
-- At-rest exposure (R3): accepted for v1; filed to the access-control arc.
-  Standing rule: `cta_links`/`cta_executions` never enter
-  `QUERY_DB_ALLOWED_TABLES` or `WRITE_POLICY`.
+- At-rest exposure (R3): tokens are plaintext. Both CTA tables are in the
+  `lib/sqlGuard` SENSITIVE tier (2026-12-11), so an ordinary session key —
+  a worker's child key included — gets a 403 naming `sql.ro.sensitive`; the
+  report validator and query_db refuse them outright. Still readable to any
+  `sql.ro` key: a sent button's `/c/<token>` URL is also in `email_log.body`, `mail_messages.body_html` and a workflow mint's `workflow_execution_steps.output_data` / `workflow_executions.variables` (`create_cta` outputs `token` and `cta_url`), all readable to any `sql.ro` key. A key holder can click such a token; the
+  fix (redact `/c/<token>` on write) is in ref/plans.md. Hashing at rest:
+  the access-control arc. Standing rule: `cta_links`/`cta_executions` never
+  enter `QUERY_DB_ALLOWED_TABLES` or `WRITE_POLICY`.
 - Tokens: 22-char base62 (`lib/token.generateToken`), `utf8mb4_bin`,
   path-only, `isCredentialedPath` + `noindex` + `no-store`.
 

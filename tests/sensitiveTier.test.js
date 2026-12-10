@@ -73,7 +73,7 @@ describe('lib/sqlGuard — two tiers', () => {
     expect(SENSITIVE_TABLES).toEqual([
       'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
-      'followup_items', 'followup_events',
+      'followup_items', 'followup_events', 'cta_links', 'cta_executions',
     ]);
   });
 
@@ -91,7 +91,7 @@ describe('lib/sqlGuard — two tiers', () => {
   test.each([
     'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
     'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages',
-    'followup_items', 'followup_events',
+    'followup_items', 'followup_events', 'cta_links', 'cta_executions',
   ])('SENSITIVE %s: refused without the scope, readable with it', (t) => {
     for (const sql of [`SELECT COUNT(*) FROM ${t}`, `SELECT a.id FROM \`${t}\` a JOIN users u ON 1`, `select 1 from ${t.toUpperCase()}`]) {
       expect(deniedTable(sql)).toEqual({ table: t, tier: 'sensitive' });
@@ -113,6 +113,7 @@ describe('lib/sqlGuard — two tiers', () => {
     'SELECT state, SUM(est_cents) FROM comms_stt_jobs GROUP BY state',
     'SELECT * FROM rw_scratch',
     'SHOW TABLES',
+    'SELECT COUNT(*) FROM cta_links_archive',  // word match: a look-alike of a CTA table is not the table
   ])('readable by everyone: %s', (sql) => {
     expect(deniedTable(sql)).toBeNull();
     expect(deniedTable(sql, { sensitive: true })).toBeNull();

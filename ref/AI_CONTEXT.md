@@ -2972,8 +2972,13 @@ key (400). `SENSITIVE_TABLES` (`jwt_api_audit_log`, `ai_calls`,
 `admin_audit_log`, `readonly_query_log`, Casey's `casey_chats` /
 `casey_messages` / `casey_cards` / `casey_card_steps` (v1's `assistant_chats` /
 `assistant_chat_messages` stay listed after their S6c drop, 2026-11-30, so a
-restore is born covered), and the consent ledger `comm_consent_events` — its
-`evidence` holds recipients' IPs / user agents / notes since YisraMail P3) — a 403 naming `sql.ro.sensitive` unless the key
+restore is born covered), the consent ledger `comm_consent_events` — its
+`evidence` holds recipients' IPs / user agents / notes since YisraMail P3 —
+Follow-ups' `followup_items` / `followup_events`, and the CTA tables
+`cta_links` (plaintext `/c/` bearer tokens) / `cta_executions` (clicker IPs,
+inputs, plan outputs) since 2026-12-11 — copies of a sent token in
+`email_log` / `mail_messages` / workflow step output stay readable,
+ref/CTA_DESIGN.md R3) — a 403 naming `sql.ro.sensitive` unless the key
 holds it. The report-SQL validator (reports preview, Casey's `sql.read`)
 refuses both tiers outright (its deny word-scan, lib/reportSchema/validator). The `ai_spend` VIEW (ai_calls minus `error` / `request_excerpt` /
 `response`; not in `ref/database.sql` — schemaDump dumps base tables only, its
@@ -4500,7 +4505,8 @@ What a session touching unrelated code needs to know:
 - **Standing rule (review R3): `cta_links`/`cta_executions` never enter
   `QUERY_DB_ALLOWED_TABLES` or `WRITE_POLICY`** — tokens and password
   hashes live there in the clear (v1 posture; hashing filed to the
-  access-control arc).
+  access-control arc). Both are in the `lib/sqlGuard` SENSITIVE tier
+  (2026-12-11; §22).
 - **Clicker inputs are live (10-08, §12):** options may declare typed,
   length-capped inputs bound via `[[input:name]]` into params a function
   opens with `__meta.ctaInputParams` (snapshot:
