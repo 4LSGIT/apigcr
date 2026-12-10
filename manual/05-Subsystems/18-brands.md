@@ -218,9 +218,14 @@ follows it. A document already sent keeps what it said.
   table below do not exist in it, and it has no `{{brand.X}}`. A message whose
   body uses a field it does not have is not sent, and the preview shows the
   field as unresolved.
-- The **client portal** — the firm's identity. `{{brand.*}}` is refused in
-  portal cards, and in e-sign fields (an e-sign template's firm fields follow
-  the case's brand by themselves — "Documents for a brand's case" above).
+- The **client portal** — the firm's identity, today. The portal is built to
+  show a brand when it is opened on that brand's own portal address (its
+  logo and browser-tab icon on every portal page, and a login code named
+  and sent as the brand), but no brand has a portal address yet,
+  so every client sees the firm's portal. What a signed-in client sees — the
+  cases, the cards — is not branded. `{{brand.*}}` is refused in portal
+  cards, and in e-sign fields (an e-sign template's firm fields follow the
+  case's brand by themselves — "Documents for a brand's case" above).
 - **Workflow steps** in a run that is tied to no appointment and no case. A workflow
   step can use `{{firm.*}}`, `{{brand.*}}` and `{{staff.*}}`, but the brand
   and the person come from the run's own appointment or case — set on the

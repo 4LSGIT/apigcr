@@ -181,11 +181,37 @@ async function persistCounter(db, counter) {
 // ── requestPin ──────────────────────────────────────────────────────────────
 
 /**
+ * The brand a login code is sent as: { name, sms_from, email_from } (blank
+ * senders null), or null = the firm — no brand asked, the id names no row,
+ * the row has no name, or it cannot be read.
+ */
+async function pinBrand(db, brandId) {
+  if (brandId == null) return null;
+  try {
+    const row = await require('./brandService').getCached(db, brandId);   // lazy require (convention)
+    const str = (v) => (v == null ? '' : String(v).trim());
+    if (!row || !str(row.name)) return null;
+    return { name: str(row.name), sms_from: str(row.sms_from) || null, email_from: str(row.email_from) || null };
+  } catch (err) {
+    console.error('[portal] request-pin: brand read failed, sending as the firm:', err.message);
+    return null;
+  }
+}
+
+/**
  * Always resolves {ok:true} for the route (generic-200 contract). Every
  * internal branch is recorded in portal_access_log; nothing here may throw
  * for reasons that depend on whether/who matched.
+ *
+ * `brandId` (Brands BR11) — the brand whose portal asked, null = the firm:
+ * the code's message names the brand and goes out from the brand's line /
+ * address, else the firm's as before. It changes nothing else — who matches,
+ * the caps, the log. The brand is read inside the detached send, so a brand's
+ * portal answers in the same time as the firm's; a brand that cannot be read
+ * (or an id naming no row) sends the firm's message: the code matters more
+ * than the name on it.
  */
-async function requestPin(db, { identifier, ip = null }) {
+async function requestPin(db, { identifier, ip = null, brandId = null }) {
   const resolved = await resolveIdentifier(db, identifier);
 
   // Malformed shouldn't reach here (route 400s on format) — defensive: treat
@@ -245,21 +271,29 @@ async function requestPin(db, { identifier, ip = null }) {
   // a distinguishable error response would re-open the enumeration oracle.
   // pin_sent therefore means "send initiated"; a later failure appends
   // pin_send_failed + alerts.
-  const message = `Your client portal login code is ${pin}. It expires in ${PIN_TTL_MINUTES} minutes.`;
   (async () => {
+    // No await without a brand: the firm's send issues its statements in the
+    // order it always did.
+    const brand = brandId == null ? null : await pinBrand(db, brandId);
+    const portal = brand ? `${brand.name} client portal` : 'client portal';
+    const message = `Your ${portal} login code is ${pin}. It expires in ${PIN_TTL_MINUTES} minutes.`;
     if (channel === 'sms') {
-      const from = await getSetting(db, 'sms_default_from');
+      const from = (brand && brand.sms_from) || await getSetting(db, 'sms_default_from');
       await phoneService.sendSms(db, from, normalized, message, { sentBy: 0 });
     } else {
+      // The brand's address when it has one. Else, as before brands:
       // portal_email_from falls back to email_default_from ONLY when the
       // setting row is missing — never on a send failure (a failing
       // configured sender must surface as an alert, not silently reroute).
-      const s = await getSettings(db, ['portal_email_from', 'email_default_from']);
-      const from = s.portal_email_from ?? s.email_default_from;
+      let from = brand && brand.email_from;
+      if (!from) {
+        const s = await getSettings(db, ['portal_email_from', 'email_default_from']);
+        from = s.portal_email_from ?? s.email_default_from;
+      }
       await emailService.sendEmail(db, {
         from,
         to: normalized,
-        subject: 'Your client portal login code',
+        subject: `Your ${portal} login code`,
         sent_by: 0,
         text: message,
       });

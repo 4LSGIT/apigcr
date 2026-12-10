@@ -326,7 +326,12 @@ body. Governing migrations in `ref/migrations/`.*
   the brand of the public HOST the request came for (`hosts.brand_id` through
   `frontDoor.hostOf` → `publicHosts.brandOf`, the same overlay; `no-store`), else the firm
   with `favicon_url` null (hosts-routes S4c1b). `getCached` hands out copies and a generation counter stops a read in
-  flight across a write from re-caching the old row. Resolver: §8. Operator
+  flight across a write from re-caching the old row. The PORTAL takes a brand through
+  ONE seam, `lib/portalBrand.js` `brandIdOf(req)` (BR11) — null for every request until
+  the hosts arc gives a brand's portal a host; `portal.branding` lays the brand over the
+  firm's values and `portalAuthService.requestPin({brandId})` names and sends the code
+  as the brand. The two callers never read a host or a request value themselves — only
+  the seam's id: the branding route is unauthenticated. Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three

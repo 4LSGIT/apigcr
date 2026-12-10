@@ -72,7 +72,7 @@ router.post('/api/portal/request-pin', async (req, res) => {
   }
 
   try {
-    await portalAuth.requestPin(req.db, { identifier, ip });
+    await portalAuth.requestPin(req.db, { identifier, ip, brandId: require('../lib/portalBrand').brandIdOf(req) });
   } catch (err) {
     // Same generic 200 even on internal error — see oracle posture above.
     console.error('[portal] request-pin error:', err.message);

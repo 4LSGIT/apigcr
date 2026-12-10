@@ -225,12 +225,12 @@ rejected at save *and* hidden at render.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/portal/request-pin` | POST | Always one identical 200 |
+| `/api/portal/request-pin` | POST | Always one identical 200. The code is named and sent as the brand on a brand's portal, as the firm otherwise |
 | `/api/portal/verify-pin` | POST | One identical 401 on any failure |
 | `/api/portal/logout` | POST | Ends the session |
 | `/api/portal/me` | GET | The authed contact |
 | `/api/portal/home` | GET | `{ name, cards }` — case-less by contract |
-| `/api/portal/branding` | GET | Logo / favicon for the login page |
+| `/api/portal/branding` | GET | Logo / favicon for the login page — a [brand](../05-Subsystems/18-brands.md)'s when the request is for that brand's portal (`lib/portalBrand.js`; no brand has a portal address yet, so always the firm's) |
 
 **Staff-side** (`jwtOrApiKey`):
 

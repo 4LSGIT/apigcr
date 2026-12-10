@@ -37,7 +37,7 @@ What each used before brands was verified against `49423ab` and the live DB on 2
 
 Staff-facing sends stay on the firm identity and are not brand surfaces: `apptService.staffSmsFrom` and the office/provider notices, `taskService`, `lib/alerting.js`, alert-IT, CTA staff sends, the decisions function, the event digest.
 
-On the same identity but out of v1: `routes/portal.branding.js`, `services/portalAuthService.js`, `routes/api.redirects.js`, `routes/pageLanding.js`, `routes/unsubActions.js` (the unsubscribe / preferences page a marketing email links to names the firm, a brand's email included), and `campaignService.sendPromotional` (a workflow's promotional email: always the firm's footer).
+On the same identity but out of v1: `routes/api.redirects.js`, `routes/pageLanding.js`, `routes/unsubActions.js` (the unsubscribe / preferences page a marketing email links to names the firm, a brand's email included), and `campaignService.sendPromotional` (a workflow's promotional email: always the firm's footer).
 
 ## Model
 
@@ -117,7 +117,16 @@ The whitelist validators built on `scanExpressionRefs` (esign expressions agains
    - Confirmation links use `{{firm.public_url}}/m/…`.
    - Console scripts assert their base and end state.
 4. **BR6 — the person a message is from.** BR6a the two `staff_user` columns; BR6b `lib/staffRef.js`, the resolver's `staff` pseudo-table, the checked writers, the firm setting; BR6c the two screens; BR6d the run's case and appointment, and the three families in workflow steps.
-5. **BR4 — later.** Hosts tie-in, the portal (e-sign and form PDFs take the case's brand since BR8), the code that reads `cases.brand_id` (BR5). The favicon swap in book/manage.html is BR10 (the pages do it themselves; the interim proxy's swap is no longer needed).
+5. **BR4 — later.** Hosts tie-in, the portal's own host (its branding and login code take a brand since BR11 — "The portal" below; e-sign and form PDFs take the case's brand since BR8), the code that reads `cases.brand_id` (BR5). The favicon swap in book/manage.html is BR10 (the pages do it themselves; the interim proxy's swap is no longer needed).
+
+## The portal (BR11)
+
+Fred's ruling (2026-12-10): a brand's clients use the client portal, and the portal is branded **by host** — opened on a brand's host it is that brand's.
+
+- `lib/portalBrand.js` `brandIdOf(req)` is the one seam between the portal and the request's host: a `brands.id` or null (the firm). It answers null for every request: the portal is served on the app host only and no host row names a brand's portal. Which host serves a brand's portal is the hosts arc's; its lookup replaces that function's body and nothing else changes.
+- `GET /api/portal/branding` (`routes/portal.branding.js` `getBranding(db, brandId)`): the brand's `logo_url`, `favicon_url` (else the brand's logo), `site_url` and `phone` over the firm's portal values; a blank inherits; `logo_href` is null beside a brand's own logo (the setting is where the firm's logo links). The portal pages show the logo and the icon; nothing in `public/portal/` reads `site_url` or `phone` yet. A brand's answer is `no-store` (it varies by host), the firm's stays `public, max-age=300`. No brand, an id naming no row, a failed read: the firm's answer. The route is unauthenticated and its fixed-key invariant holds: the seam hands it a brand id, never a key.
+- `POST /api/portal/request-pin` (`portalAuthService.requestPin({ brandId })`): the login code's text and email say "Your <brand name> client portal login code", from the brand's `sms_from` / `email_from`, else the firm's `sms_default_from` / `portal_email_from`. The brand is read inside the detached send, so the answer's timing is the firm's; a brand that cannot be read sends the firm's message. Who matches, the monthly SMS cap and the access log do not know the brand.
+- Not branded: the signed-in pages' content (cases, cards, documents — a client sees every case of theirs whatever host they signed in on), the pages' "Client Portal" titles and header text, a card's `{{firm.*}}`, the callback request's staff notice, the session.
 
 ## Coordination with the hosts-routes arc
 

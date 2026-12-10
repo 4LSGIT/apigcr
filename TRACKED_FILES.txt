@@ -129,6 +129,7 @@ lib/maintenance.js
 lib/multipartBody.js
 lib/noteLimits.js
 lib/parseName.js
+lib/portalBrand.js
 lib/portalCardEngine.js
 lib/processAlertMeta.js
 lib/promotionalSendGate.js
@@ -1447,6 +1448,7 @@ tests/bookingViewsHtmlCheck.test.js
 tests/brands.mysql.test.js
 tests/brandsBr1.test.js
 tests/brandsBr10.test.js
+tests/brandsBr11.test.js
 tests/brandsBr2.manage.test.js
 tests/brandsBr2.mysql.test.js
 tests/brandsBr2.test.js
