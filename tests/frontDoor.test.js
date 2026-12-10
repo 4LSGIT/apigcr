@@ -1,7 +1,8 @@
 // tests/frontDoor.test.js
 //
 // The front door (lib/frontDoor.js, hosts-routes S4a): which requests are
-// believed for their host and client IP, and what `enforce` refuses.
+// believed for their host and client IP, what `enforce` refuses, and the one
+// thing `accept` refuses (S5a): an unknown host that came through the front door.
 //
 // Two halves:
 //   1. the functions, over plain request objects — the matrix of
@@ -833,6 +834,13 @@ describe('through the middleware chain (server.js order)', () => {
       expect(loopbackSeen).toEqual([]);     // the loopback test is never even consulted
     });
 
+    test('an unknown host with the correct secret is served too: off believes no secret, so nothing "came through the front door"', async () => {
+      const r = await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } });
+      serves(r, 'LOGIN');
+      expect(r.json).toMatchObject({ host: 'nobody.example', fromDoor: false });
+      serves(await call('svc-1.run.app', '/login', { headers: door }), 'LOGIN');
+    });
+
     test('the secret header never reaches a handler; the client-sent host header is logged, the secret is not', async () => {
       serves(await call('app.4lsg.com', '/login', { headers: { ...door, 'x-forwarded-host': 'app.4lsg.com:443', 'X-Original-Host': 'other.example' } }), 'LOGIN');
       expect(seenHeaders).toHaveLength(1);
@@ -908,10 +916,152 @@ describe('through the middleware chain (server.js order)', () => {
       serves(await call('4lsg.com', '/login', { headers: { 'x-original-host': 'app.4lsg.com', ...door } }), 'LOGIN');
     });
 
-    test('nothing is refused: no secret, unknown host, not loopback; from the front door with an unknown host too', async () => {
+    // ── S5a: an unknown host that came through the front door is refused ──
+    const refused421 = (r) => {
+      expect(r.status).toBe(421);
+      expect(r.text).toBe('Misdirected Request');
+      expect(r.headers['cache-control']).toBe('no-store');
+      expect(r.headers['content-type']).toMatch(/^text\/plain/);
+    };
+
+    test('NOT from the front door, nothing is refused whatever the Host: no secret, a wrong secret, an unknown host, a machine path, not loopback', async () => {
       serves(await call('svc-1.run.app', '/login'), 'LOGIN');
-      serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 'LOGIN');
+      serves(await call('nobody.example', '/login'), 'LOGIN');
+      serves(await call('nobody.example', '/api/firm-data', { headers: { 'x-original-host': 'nobody.example' } }), 'FIRMDATA');
+      const wrong = await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', [H]: WRONG_SAME_LENGTH } });
+      serves(wrong, 'LOGIN');
+      expect(wrong.json).toMatchObject({ host: 'svc-1.run.app', fromDoor: false });
+      serves(await call('svc-1.run.app', '/process-jobs', { method: 'POST' }), 'JOBS');
+      serves(await call('127.0.0.1:8080', '/api/firm-data'), 'FIRMDATA');
+      expect(loopbackSeen).toEqual([]);     // the loopback test is never consulted in accept
+    });
+
+    test('from the front door, an unknown host: 421, exactly enforce\'s answer — never the staff app', async () => {
+      refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+      refused421(await call('svc-1.run.app', '/', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+      refused421(await call('svc-1.run.app', '/api/firm-data', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+      // no x-original-host, or a blank one: the host is the raw Host, the bare run.app name — unknown
+      refused421(await call('svc-1.run.app', '/login', { headers: door }));
+      refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '', ...door } }));
+      // a name that only looks like a known one
+      refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'app.4lsg.com.evil.example', ...door } }));
+      // a machine path earns nothing for a front-door request on an unknown host; nor does the Host being a known one
+      refused421(await call('svc-1.run.app', '/process-jobs', { method: 'POST', headers: { 'x-original-host': 'nobody.example', ...door } }));
+      refused421(await call('app.4lsg.com', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+      expect(seenHeaders).toEqual([]);      // no handler ran
       expect(loopbackSeen).toEqual([]);
+    });
+
+    test('the PREVIOUS secret is the front door too: an unknown host is 421 on it', async () => {
+      refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', [H]: PREV } }));
+      expect(seenHeaders).toEqual([]);
+    });
+
+    test('from the front door, every known kind is served: public, app row, the app_url host, portal', async () => {
+      gated(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.com', ...door } }));
+      expect((await call('svc-1.run.app', '/mypage', { headers: { 'x-original-host': '4lsg.com', ...door } })).text).toContain('MYPAGE');
+      serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', ...door } }), 'LOGIN');
+      serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'app.4lsg.com', ...door } }), 'LOGIN');
+      serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'APP.4lsg.com:443', [H]: PREV } }), 'LOGIN');
+      const diag = await call('svc-1.run.app', '/api/readonly/front-door', { headers: { 'x-original-host': 'portal.vmc.example', ...door } });
+      serves(diag, 'DIAG');
+      expect(diag.json).toMatchObject({ host: 'portal.vmc.example', fromDoor: true });
+      // the portal host's own gate answers (pageLanding), not this one
+      const login = await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'portal.vmc.example', ...door } });
+      expect([login.status, login.text]).toEqual([404, 'Not Found']);
+    });
+
+    test('a cold instance: the host is judged AFTER the first load of the host list — a known host served, an unknown one 421', async () => {
+      for (const [host, check, p = '/mypage'] of [
+        ['4lsg.com', (r) => { expect(r.status).toBe(200); expect(r.text).toContain('MYPAGE'); }],
+        ['4lsg.yisracase.com', (r) => { expect(r.status).toBe(302); expect(r.headers.location).toBe('https://4lsg.com/p/mypage'); }, '/p/mypage'],
+        // judged before the load this would be served (no list: accept is open) — the 421 is the wait
+        ['nobody.example', refused421],
+      ]) {
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const hostsDb = { query: jest.fn(() => gate.then(() => [HOST_ROWS.map((r) => ({ ...r, brand_id: null }))])) };
+        try {
+          publicHosts._test({ db: hostsDb, resetCache: true });
+          const pending = call('svc-1.run.app', p, { headers: { 'x-original-host': host, ...door } });
+          setTimeout(release, 50);
+          check(await pending);
+          expect(hostsDb.query).toHaveBeenCalled();
+        } finally {
+          release();
+          publicHosts._test({ db: null, resetCache: true, loadTimeoutMs: null });
+        }
+      }
+    });
+
+    test('a first load that FAILS: accept falls open — the unknown host is served as before, and so is the app_url host', async () => {
+      const hostsDb = { query: jest.fn(async () => { throw new Error('hosts-db-down'); }) };
+      try {
+        publicHosts._test({ db: hostsDb, resetCache: true });
+        const r = await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } });
+        serves(r, 'LOGIN');
+        expect(r.json).toMatchObject({ host: 'nobody.example', fromDoor: true });
+        expect(hostsDb.query).toHaveBeenCalled();
+        // an app ROW's host is unknown to this instance: served, not taken down
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', ...door } }), 'LOGIN');
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'app.4lsg.com', ...door } }), 'LOGIN');
+      } finally {
+        publicHosts._test({ db: null, resetCache: true, loadTimeoutMs: null });
+      }
+    });
+
+    test('a refresh that FAILS after a good load keeps the last good list: known hosts served, an unknown one still 421', async () => {
+      let n = 0;
+      const hostsDb = { query: jest.fn(async () => { n += 1; if (n === 1) return [HOST_ROWS.map((r) => ({ ...r, brand_id: null }))]; throw new Error('hosts-db-down'); }) };
+      const realNow = Date.now;
+      let skew = 0;
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+      try {
+        publicHosts._test({ db: hostsDb, resetCache: true });
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', ...door } }), 'LOGIN');
+        expect(n).toBe(1);
+        skew = 10 * 60 * 1000;                                   // the list is long stale: the next reads ask again, and the asking fails
+        for (let i = 0; i < 3; i++) {
+          serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', ...door } }), 'LOGIN');
+          refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+        }
+        expect(n).toBeGreaterThan(1);                            // a refresh WAS tried, and failed
+      } finally {
+        clock.mockRestore();
+        publicHosts._test({ db: null, resetCache: true, loadTimeoutMs: null });
+      }
+    });
+
+    test('a first load that outlasts the bounded wait: accept falls open after the bound', async () => {
+      const hostsDb = { query: jest.fn(() => new Promise(() => {})) };
+      try {
+        publicHosts._test({ db: hostsDb, resetCache: true, loadTimeoutMs: 60000 });
+        const t0 = Date.now();
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', ...door } }), 'LOGIN');
+        expect(Date.now() - t0).toBeGreaterThanOrEqual(150);       // it did wait (readyWaitMs 200)
+        expect(Date.now() - t0).toBeLessThan(3000);
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 'LOGIN');
+      } finally {
+        publicHosts._test({ db: null, resetCache: true, loadTimeoutMs: null });
+      }
+    });
+
+    test('a host list of ANY one role is a list: with only a public, only an app or only a portal row loaded, an unknown host is 421', async () => {
+      for (const row of HOST_ROWS.filter((r) => [1, 3, 4].includes(r.id))) {
+        seedPublicHosts([row]);
+        refused421(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }));
+      }
+      // a load that landed NO active row reads the same as no load: open
+      seedPublicHosts([]);
+      serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 'LOGIN');
+    });
+
+    test('an error while judging the host lets the request through (accept fails open on its own errors)', async () => {
+      const spy = jest.spyOn(publicHosts, 'appHosts').mockImplementation(() => { throw new Error('kind-boom'); });
+      try {
+        serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 'LOGIN');
+        expect(errSpy.mock.calls.map((c) => c.join(' ')).join('\n')).toMatch(/\[frontDoor\] middleware error: kind-boom/);
+      } finally { spy.mockRestore(); }
     });
 
     test('the rate-limit key: a forged cf-connecting-ip without the secret changes nothing; with the secret it is the key', async () => {

@@ -207,7 +207,10 @@ gcloud run services update svpcac --region us-east1 --project lsg-api-425223 \
   --update-env-vars FRONT_DOOR_MODE=accept
 ```
 
-A new revision takes the traffic; nothing is refused in `accept`. From the
+A new revision takes the traffic. In `accept` a request that does not come
+through the front door is never refused; one that does is refused (421) only
+when its host is not a public row, an app row, a portal row or the `app_url`
+host, and not even then by an instance that could not load the host list. From the
 front door the app now believes `x-original-host` and `x-yc-client-ip`; from
 anyone else it reads neither. The env var is kept by every later deploy
 (Cloud Build updates the image only). Set it by env, not by the row: the env
@@ -234,7 +237,9 @@ row of another role, off, or carrying a brand, or that is not under
 
 - GO. Wait a minute before step 7: each instance reads the host list every
   60 s.
-- Undo: SU db console, `UPDATE hosts SET status = 'off' WHERE hostname = '<host>'`.
+- Undo — once the hostname is routed (step 7), only AFTER step 7's undo: a
+  routed host without an active row is refused, 421, within 60 s. SU db
+  console, `UPDATE hosts SET status = 'off' WHERE hostname = '<host>'`.
   After that the `host` stage REFUSES the name (it will not turn a row back
   on by itself). To bring the host back, set the row active the same way —
   `UPDATE hosts SET status = 'active' WHERE hostname = '<host>' AND role = 'app'`
@@ -529,7 +534,9 @@ that host already work (an older Worker serves these paths) or just before
 - GO. Wait a minute before (c): each instance reads the host list every 60 s.
 - NO-GO "was being inserted by another run at the same moment": two runs
   met. Nothing was written by this one; run it again.
-- Undo: SU db console,
+- Undo — once the routes name `yc-front-door` (c), only AFTER (c)'s undo: a
+  routed host without an active row is refused, 421, within 60 s, and the
+  booking and manage links on it with it. SU db console,
   `UPDATE hosts SET status = 'off' WHERE hostname = '<host>' AND role = 'public'`.
   Within 60 s the brand's links are minted where they were without the row:
   `brands.public_url`, else another active public host of the brand, else
@@ -725,9 +732,10 @@ the firm's; everything else is a 404. Below, `<host>` is the hostname and
 before; a login belongs to the origin it was made on.
 
 The order is the point: the ROW, then the Cache Rule, then the Custom Domain
-or the route. In `accept` the app serves the STAFF app for any host the
-Worker sends that it does not know, so a hostname routed before its row is
-known answers as the staff app on the origin meant for clients. For the same
+or the route. In `accept` the app refuses (421) any host the Worker sends
+that it does not know — and an instance that could not load its host list
+serves the STAFF app instead — so a hostname routed before its row is
+known answers 421, or as the staff app on the origin meant for clients. For the same
 reason the undo runs the other way: routing off first, the row after.
 
 Steps 1 to 4 (the Worker, the secret, the mode) are done once and are not
@@ -901,10 +909,11 @@ diagnostic path as written are "not sent".
 - GO → (f).
 - NO-GO "No request carrying the session key was sent": the line says which
   of the three, and what to put right; nothing was disclosed. "does not
-  answer as a portal host: … answered 200, not 404" means the app is serving
-  the staff app on the hostname — the row is under a minute old, or is not
-  the row the app reads; if it is still so after two minutes, take the
-  routing off ((c)'s undo) before finding out why.
+  answer as a portal host: … answered 421, not 404" means the app does not
+  know the hostname — the row is under a minute old, or is not the row the
+  app reads; "answered 200" means the app is serving the staff app on it (an
+  instance that could not load its host list). If either is still so after
+  two minutes, take the routing off ((c)'s undo) before finding out why.
 - NO-GO `host_kind`: the app does not know the host as a portal host.
   `cache`: (b). `branding`: the row's brand is not the one the app answers
   for. `redirect`: `/p` did not arrive as the app's own answer.
@@ -945,8 +954,9 @@ see that client's cases of this portal only.
   whenever either names another Worker.
 
 Whatever the kind, route only hosts that are a public row, an app row, a
-portal row or the `app_url` host — in `accept` the app serves the staff app
-for any other host the Worker sends.
+portal row or the `app_url` host — in `accept` the app refuses any other
+host the Worker sends (421), and an instance that could not load its host
+list serves the staff app there.
 
 ### Taking a host back out
 

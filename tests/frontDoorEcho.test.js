@@ -927,6 +927,7 @@ describe('what is never echoed, and how long a value may be', () => {
       const r = await call({ method, body: method === 'POST' ? 'x' : undefined, headers: keyed({
         'x-readonly-api-key': KEY + '_SUFFIXNOTE', authorization: BEARER, cookie: COOKIE, [frontDoor.HEADER]: SECRET,
         'x-api-key': 'internal-test-key-value', 'proxy-authorization': 'Basic dGVzdDp0ZXN0',
+        host: 'app.4lsg.com',       // a known host: in accept the secret makes this a front-door request, and an unknown host is 421
       }) });
       expect(r.status).toBe(200);
       for (const secret of [KEY, 'SUFFIXNOTE', BEARER, 'eyJ-test-token-value', COOKIE, 'cookie-test-value-123', SECRET,

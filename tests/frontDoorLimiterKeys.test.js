@@ -281,7 +281,7 @@ describe('routes/ringcentral.js: one alert an hour per (route, client IP, user a
   test('accept, from the front door: keyed on the visitor\'s address', async () => {
     await settings({ front_door_mode: 'accept', front_door_secret: SECRET });
     const ua = `jest-rc-${++n}`;
-    const door = { [H]: SECRET };
+    const door = { [H]: SECRET, 'x-original-host': '4lsg.com' };   // a known host: accept refuses an unknown one from the front door (421)
     await hit(ua, { ...door, 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.60' });
     await hit(ua, { ...door, 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.61' });   // same egress, another caller
     expect(ipLines()).toEqual(['203.0.113.60', '203.0.113.61']);

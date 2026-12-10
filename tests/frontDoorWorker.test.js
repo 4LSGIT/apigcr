@@ -620,7 +620,7 @@ describe('the contract with lib/frontDoor (accept mode, a real express origin)',
   });
 
   test('the origin\'s 302 reaches the visitor unfollowed', async () => {
-    const res = await worker.handle(visitor('https://www.4lsg.com/redirect'), ENV, toOrigin());
+    const res = await worker.handle(visitor('https://4lsg.com/redirect'), ENV, toOrigin());   // a host the origin knows: accept refuses an unknown one (421)
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(`${base}/redirect-target`);
     expect(followed).toBe(0);

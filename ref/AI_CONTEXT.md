@@ -107,7 +107,14 @@ body. Governing migrations in `ref/migrations/`.*
   `x-original-host` / `X-Forwarded-Host` that differs from the raw `Host` (`[frontDoor]
   client-sent host header …`, one line per (Host, header name) per hour showing the first value
   seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
-  the evidence for turning `accept` on. **accept** — nothing is refused; from the front door the host is
+  the evidence for turning `accept` on. **accept** — a request WITHOUT the secret is never refused,
+  whatever its `Host` (the run.app URL, Cloud Tasks, loopback); a front-door request whose host is
+  `unknown` to `kindOfHost` is refused (421 `Misdirected Request`, as in `enforce`) — never the staff
+  app on a hostname merely pointed at the Worker (Fred, 2026-12-10) — after the same bounded wait for
+  a cold instance's first host list, but ONLY while the instance holds a host list (`hostListKnown`:
+  a load has landed ≥ 1 active row of any role): with none — the first load failed or outlasted the
+  wait, or the table has no active row — `accept` FAILS OPEN and serves as before, so an unreadable
+  list never takes the routed app host down (`enforce` stays closed: 421). From the front door the host is
   `x-original-host` (the raw `Host` when missing or blank) and the client IP is
   `x-yc-client-ip`, else `cf-connecting-ip` (each only when it parses as an IP); from anyone else
   the host is the raw `Host` ONLY and the IP the last XFF element — neither client-IP header is
@@ -204,7 +211,8 @@ body. Governing migrations in `ref/migrations/`.*
   encoded way round the allowlist) — then the cache on `/portal/portal.js` and the brand seam on
   `/api/portal/branding`'s `Cache-Control` (`no-store` for a brand's portal, `public, max-age=300`
   for the firm's). The row comes BEFORE the routing and goes AFTER it: in `accept` a routed
-  hostname the app does not know is served the staff app. An APP row's hostname gets
+  hostname the app does not know is refused (421), and by an instance holding no host list is
+  served the staff app. An APP row's hostname gets
   that same whole-hostname judgement (`wholeHostState`, one function for both kinds — path routes
   alone are not "routed" for `check` and are a refusal for `prove`), then the keyless question per
   address family, before anything goes to it, and every keyed request to the target names a family

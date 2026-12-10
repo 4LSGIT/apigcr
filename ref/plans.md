@@ -427,7 +427,9 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   row `front_door_mode`; the secrets are rows (`front_door_secret` /
   `front_door_secret_prev`, compared trimmed). All of it is inert while the
   mode is unset — the production state. (b) holds in `accept` and `enforce`
-  for those limiters; (a) and (c) hold in `enforce` only.
+  for those limiters; (a) holds in `enforce` only; (c) holds in `enforce`, and
+  in `accept` for a request from the front door on an instance that holds a
+  host list (hosts-routes S5a).
   `routes/pageLanding.js`'s limiter keys on that same client IP in every mode
   (it was `cf-connecting-ip || req.ip`). `lib/publicHosts.appHosts()` reads
   the `role = 'app'` rows; `scripts/hostsS4aComments.js` (CHECK / `--apply`)
@@ -584,9 +586,16 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   In `accept`, as the app runs now:
   - **Decide whether log rows should record `getClientIp`** instead of
     `req.ip` (the runbook note above; also `legacy_route_log`).
-  - **`accept` serves the staff app for an unknown `x-original-host` from the
-    front door** (only `enforce` answers 421). The Worker is routed only on
-    hosts that are public rows, app rows or the `app_url` host.
+  - **`accept` refuses an unknown `x-original-host` from the front door
+    (421, hosts-routes S5a) only on an instance that holds a host list.** With
+    none — a first load that failed or outlasted the bounded wait — it serves
+    the request as an unknown host, the staff app, until a refresh lands
+    (`enforce` answers 421 there). "Holds a list" is read as "some active row
+    of any role is loaded" (`lib/frontDoor.js` `hostListKnown`), so a table
+    with no active row reads as no list; an explicit "a load has landed"
+    answer from `lib/publicHosts.js` would say it exactly. Every hostname
+    routed to the Worker must be a public row, an app row, a portal row or the
+    `app_url` host, or its visitors get the 421.
 - **Still to do:** the crossover: every host behind Cloudflare, an app row (or
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
