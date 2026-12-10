@@ -3403,6 +3403,24 @@ with the other two tabs".
   on the loser.
 - **F4: reassigning to the owner triage already chose is not sticky.** It is a
   no-op that writes no `reassigned` event, so the next re-triage may re-route it.
+- **F4b: a flag after a merge-restore lets Restore run again.** Restore's "already
+  restored" check reads the item's LATEST event; a later `flagged` event hides
+  it, so a second click on the dropped row runs the restore again: while the
+  person's open item is still open it writes another pair of `restored` events
+  (harmless — triage's lookup is DISTINCT), but once that open item has closed
+  it RE-OPENS the dropped one, a second open follow-up for a matter already
+  handled. The fix is to skip `flagged` in that read
+  (`services/followupActionService.js` spanRestore).
+- **F4b: Make task… preselects nobody when the default is not in the list.** Its
+  default (the item's owner, else me) may name a user the page's `fuStaff()`
+  leaves out (inactive, or no `user_type`); no option is then marked and the
+  browser picks the first staff member, so the task silently goes to them. Flag…
+  got a "Pick someone" placeholder for this; Make task cannot copy it as is,
+  because a blank `to` means "me" to the server — it needs the placeholder plus
+  a dialog check that a person was picked (`public/followups.html` fuTask).
+- **F4b: the digest does not show the Flagged chip yet.** The read model's
+  `flagged` is on every row the digest reads; adding it is a line in the
+  digest's item block.
 - **Website submissions are not items.** `followup_items.channels` has `web`,
   but the sweep has no web source: a website lead that never calls, texts or
   mails opens no follow-up (it gets F0's acknowledgement and is on the Leads

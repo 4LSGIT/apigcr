@@ -28,6 +28,15 @@
  *   days open        firm-local calendar days from opened_at to `now`.
  *   personal         want / suggested_action are null for category 'personal',
  *                    whatever the row holds (F2 stores none; this is the floor).
+ *   flagged          { task_id, reviewer: {user_id, name} } while a task a 'flagged'
+ *                    event made (Follow-ups F4b, services/followupFlagService.js)
+ *                    is still open (taskService.OPEN_TASK_STATUSES), the newest
+ *                    such flag; else null. The reviewer completing, cancelling
+ *                    or deleting the task clears it; nothing done to the item
+ *                    does. `reviewer`
+ *                    is the task's CURRENT assignee (a task can be transferred).
+ *                    Not named `to`: the sync bus reads an object with a `to` key
+ *                    as a {from, to} diff (public/js/yc-sync.js normalize).
  *
  * VIEWS
  *   dropped: true    items triage closed: state 'dismissed', or 'done' with
@@ -141,7 +150,7 @@ function who(r) {
   return { kind: 'unknown', contact_id: null, name: null, display: pk };
 }
 
-function shapeRow(r, { kept, nextEvent, now }) {
+function shapeRow(r, { kept, nextEvent, flagged = null, now }) {
   const st = effectiveState(r, now);
   const personal = r.category === 'personal';
   const ne = nextEvent || null;
@@ -175,6 +184,7 @@ function shapeRow(r, { kept, nextEvent, now }) {
     close_reason: r.close_reason || null,
     closed_by: r.closed_by != null ? Number(r.closed_by) : null,
     group: groupOf(r, kept, now),
+    flagged: flagged || null,
   };
 }
 
@@ -243,6 +253,32 @@ async function latestKept(db, ids) {
   return out;
 }
 
+/**
+ * Each item's newest flag whose task is still open → Map id → { task_id, reviewer: {user_id, name} }.
+ * Two reads, the tasks one only when a flag exists: a reader with no flag never touches tasks.
+ */
+async function openFlags(db, ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  const [evs] = await db.query(
+    `SELECT item_id, CAST(JSON_UNQUOTE(JSON_EXTRACT(detail, '$.task_id')) AS UNSIGNED) AS task_id
+       FROM followup_events WHERE action = 'flagged' AND item_id IN (?) ORDER BY id DESC`, [ids]);
+  const taskIds = [...new Set(evs.map((e) => Number(e.task_id)).filter((n) => n > 0))];
+  if (!taskIds.length) return out;
+  const { OPEN_TASK_STATUSES } = require('./taskService');   // lazy require (convention)
+  const [open] = await db.query(
+    `SELECT t.task_id, t.task_to, u.user_name FROM tasks t LEFT JOIN users u ON u.user = t.task_to
+      WHERE t.task_id IN (?) AND t.task_status IN (?)`, [taskIds, [...OPEN_TASK_STATUSES]]);
+  const byTask = new Map(open.map((t) => [Number(t.task_id), t]));
+  for (const e of evs) {                       // newest first: the first open one per item wins
+    const id = Number(e.item_id);
+    const t = byTask.get(Number(e.task_id));
+    if (!t || out.has(id)) continue;
+    out.set(id, { task_id: Number(t.task_id), reviewer: { user_id: Number(t.task_to), name: t.user_name || null } });
+  }
+  return out;
+}
+
 /** The soonest Scheduled, non-superseded event on each case from firm-local today → Map case_id → event. */
 async function nextEvents(db, caseIds, now) {
   if (!caseIds.length) return new Map();
@@ -260,12 +296,13 @@ async function nextEvents(db, caseIds, now) {
   return out;
 }
 
-/** Raw item rows (SELECT_ROWS) → shaped rows: their latest triaged marker and next event, read in two queries. */
+/** Raw item rows (SELECT_ROWS) → shaped rows: their latest triaged marker, next event and open flag. */
 async function hydrate(db, raw, now) {
   const ids = raw.map((r) => Number(r.id));
   const caseIds = [...new Set(raw.map((r) => r.case_id).filter(Boolean).map(String))];
-  const [kept, events] = await Promise.all([latestKept(db, ids), nextEvents(db, caseIds, now)]);
-  return raw.map((r) => shapeRow(r, { kept: kept.get(Number(r.id)) ?? null, nextEvent: r.case_id ? events.get(String(r.case_id)) : null, now }));
+  const [kept, events, flags] = await Promise.all([latestKept(db, ids), nextEvents(db, caseIds, now), openFlags(db, ids)]);
+  return raw.map((r) => shapeRow(r, { kept: kept.get(Number(r.id)) ?? null, nextEvent: r.case_id ? events.get(String(r.case_id)) : null,
+    flagged: flags.get(Number(r.id)) || null, now }));
 }
 
 /** One item in the list's row shape, whatever its state (the routes answer every action with it); null when none. */

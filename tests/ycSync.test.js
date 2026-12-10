@@ -3299,4 +3299,25 @@ describe('_sniff — follow-up matchers (F4)', () => {
     w.YC._sniff('GET', '/api/followups/42/done', { changes: { state: 'done' } });
     expect(seen).toEqual([]);
   });
+
+  // F4b: Flag writes no column of the item; its answer's diff is the read model's open-flag field.
+  test('a flag announces { flagged } on followup:<id> — the Flagged chip reaches every open Follow-ups frame', () => {
+    const w = mkWindow();
+    const seen = spyF(w);
+    const flagged = { task_id: 901, reviewer: { user_id: 6, name: 'Indigo' } };   // never a `to` key: normalize() would read it as a {from, to} diff
+    w.YC._sniff('POST', '/api/followups/42/flag', { status: 'success', changed: true, changes: { flagged }, task_id: 901 });
+    expect(seen).toEqual([['followup:42', { flagged }, 'auto:POST /api/followups/42/flag']]);
+  });
+
+  test('the route file has the flag route the matcher names; Report a problem (no item) announces nothing', () => {
+    const paths = require('../routes/api.followups').stack.filter((l) => l.route && l.route.methods.post).map((l) => l.route.path);
+    expect(paths).toContain('/api/followups/:id(\\d+)/flag');
+    expect(paths).toContain('/api/followups/report');
+    const w = mkWindow();
+    const seen = spyF(w);
+    w.YC._sniff('POST', '/api/followups/report', { status: 'success', task_id: 902, changes: { flagged: { task_id: 902 } } });
+    w.YC._sniff('POST', '/api/followups/42/flag/x', { changes: { flagged: { task_id: 1 } } });
+    w.YC._sniff('POST', '/api/followups/42/flag', { status: 'success', changes: {} });
+    expect(seen).toEqual([]);
+  });
 });

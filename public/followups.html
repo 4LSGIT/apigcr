@@ -30,6 +30,15 @@
     }
     .fu-spacer { flex: 1; }
     .fu-refreshed { font-size: 11px; color: var(--text-muted); }
+    /* The edge key (F4b): what the row's coloured left edge means, in words on
+       the page; the High / Low badges say it on the row too, so colour is never
+       the only signal. */
+    .fu-key { font-size: 12px; color: var(--text-2); margin: 0 0 8px; flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .fu-key span { white-space: nowrap; }
+    .fu-key i { display: inline-block; width: 4px; height: 12px; vertical-align: -1px; margin-right: 5px; border-radius: 1px; }
+    .fu-key .fu-k-high { background: var(--danger); }
+    .fu-key .fu-k-normal { background: var(--accent); }
+    .fu-key .fu-k-none { background: none; border: 1px dashed var(--border-strong); width: 2px; height: 10px; }
 
     /* The view filter: radios, not buttons — style.css's dark-mode global
        `button` rule out-ranks a class selected state (CLAUDE.md), and a radio
@@ -52,12 +61,13 @@
     .fu-group a { color: inherit; text-decoration: none; }
     .fu-group .fu-count { font-weight: normal; color: var(--text-muted); margin-left: 4px; }
 
-    /* One row per item. Five tracks on a wide pane; two below 900px; one
-       below 560px. min-width:0 on every cell so a long address or an unbroken
-       want wraps instead of widening the row. */
+    /* One row per item. Four tracks on a wide pane; two below 900px; one
+       below 560px; the buttons on their own line under them at every width.
+       min-width:0 on every cell so a long address or an unbroken want wraps
+       instead of widening the row. */
     .fu-row {
       display: grid; gap: 4px 14px; align-items: start;
-      grid-template-columns: minmax(0, 1.3fr) minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 0.9fr) auto;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 0.9fr);
       background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
       padding: 9px 12px; margin-bottom: 7px; font-size: 13px;
     }
@@ -74,24 +84,17 @@
     .fu-b-snoozed { background: var(--warn-soft); color: var(--warn-on-soft); }
     .fu-b-open { background: var(--accent-soft); color: var(--accent-on-soft); }
     .fu-b-done, .fu-b-dismissed { background: var(--ok-soft); color: var(--ok-on-soft); }
+    .fu-b-flag { background: var(--warn-soft); color: var(--warn-on-soft); }
     /* Links, not <button>s, for the detail and group toggles: style.css's
        dark-mode global `button` rule would box them. */
     .fu-link { font-size: 12px; color: var(--accent); cursor: pointer; text-decoration: none; }
-    /* Desktop: Done and Snooze… on one line, the other three behind More (a
-       button with aria-expanded; the row's .fu-more-open shows them), then
-       Details. Below 900px both groups dissolve (display: contents) into the
-       one wrapping row of every button the phone layout has always had, and
-       More is not shown. */
-    .fu-acts { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
-    .fu-acts-main, .fu-acts-more { display: flex; gap: 5px; justify-content: flex-end; flex-wrap: wrap; }
-    .fu-row:not(.fu-more-open) .fu-acts-more { display: none; }
+    /* Every button always shown (Fred, 2026-12-10: "like in appts"), one
+       wrapping row across the whole card at every width, then Details. */
+    .fu-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
     .fu-acts button { font-size: 12px; padding: 4px 9px; white-space: nowrap; }
     @media (max-width: 900px) {
       .fu-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
       .fu-row > .fu-what { grid-column: 1 / -1; }
-      .fu-acts { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; align-items: center; flex-wrap: wrap; }
-      .fu-acts .fu-acts-main, .fu-row .fu-acts .fu-acts-more { display: contents; }
-      .fu-acts .fu-more-btn { display: none; }
     }
     @media (max-width: 560px) {
       .fu-row { grid-template-columns: minmax(0, 1fr); }
@@ -101,7 +104,9 @@
     .swal2-html-container .fu-dlg-row { margin: 8px 0; text-align: left; }
     .swal2-html-container .fu-dlg-row label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
     .swal2-html-container .fu-dlg-row select,
-    .swal2-html-container .fu-dlg-row input { width: 100%; box-sizing: border-box; }
+    .swal2-html-container .fu-dlg-row input,
+    .swal2-html-container .fu-dlg-row textarea { width: 100%; box-sizing: border-box; }
+    .swal2-html-container .fu-dlg-row textarea { min-height: 90px; font: inherit; font-size: 13px; resize: vertical; }
     .swal2-html-container .fu-detail { text-align: left; font-size: 13px; }
     .swal2-html-container .fu-detail h4 { margin: 12px 0 4px; font-size: 13px; }
     .swal2-html-container .fu-snip { border-top: 1px solid var(--border); padding: 6px 0; overflow-wrap: anywhere; }
@@ -128,6 +133,13 @@
         list loaded) reloads the list and says so
     Reassign…                               an open or snoozed item
     Restore                                 a dropped item
+    Flag…                                   any item (F4b): a task for the
+        reviewer (POST /api/followups/:id/flag); the item is not changed;
+        its Flagged chip is the read model's `flagged`
+    Report a problem… (header)              no item: a task for the reviewer
+        (POST /api/followups/report) — a missing follow-up, a suggestion
+  Every button is shown at every width (no More menu, F4b). The coloured left
+  edge is explained by the key line under the filters.
     Details                                 GET /api/followups/:id — the
         item's sources (clipped text) and its history
   A second click answers 200 changed:false with a message: shown, then reload.
@@ -166,7 +178,14 @@
   </label>
   <div class="fu-spacer"></div>
   <span class="fu-refreshed" id="fu-refreshed"></span>
+  <button type="button" id="fu-report" title="Something wrong, missing or worth changing? Send it to the reviewer as a task"><i class="fa-solid fa-flag"></i> Report a problem…</button>
   <button type="button" id="fu-refresh"><i class="fa-solid fa-rotate"></i> Refresh</button>
+</div>
+
+<div class="fu-key" id="fu-key" role="note" aria-label="What the coloured edge means">
+  <span><i class="fu-k-high"></i>Red edge: high priority (marked High)</span>
+  <span><i class="fu-k-normal"></i>Blue edge: normal</span>
+  <span><i class="fu-k-none"></i>No edge: low (marked Low), or not sorted yet</span>
 </div>
 
 <div class="fu-chips" id="fu-chips" role="radiogroup" aria-label="View"></div>
@@ -347,7 +366,8 @@ function fuRowHtml(r) {
 
   const pr = r.effective_priority || r.priority;
   const cat = r.category ? `<span class="fu-badge">${escText(FU_CAT_LABEL[r.category] || r.category)}</span>` : '<span class="fu-badge">Not triaged yet</span>';
-  const prio = pr === 'high' ? '<span class="fu-badge fu-b-high">High</span>' : '';
+  const prio = pr === 'high' ? '<span class="fu-badge fu-b-high" title="High priority: the AI marked it urgent, or the matter has a hearing or other event within 3 days">High</span>'
+    : pr === 'low' ? '<span class="fu-badge" title="Low priority">Low</span>' : '';
   const want = r.want ? `<div class="fu-want">${escText(r.want)}</div>` : '';
   const act = r.suggested_action ? `<div class="fu-action">${escText(r.suggested_action)}</div>` : '';
   const last = r.last_inbound_at ? `<div class="fu-muted">Last in: ${escText(fuWhen(r.last_inbound_at))}</div>` : '';
@@ -366,26 +386,28 @@ function fuRowHtml(r) {
     : `<span class="fu-badge fu-b-${escAttr(r.state)}">${escText(FU_REASON[r.close_reason] || r.state)}</span>`;
   const owner = r.owner ? escText(r.owner.name || ('user ' + r.owner.user_id)) : '<span class="fu-muted">Unowned</span>';
   const days = `<div class="fu-muted">${Number(r.days_open)} day${Number(r.days_open) === 1 ? '' : 's'} open</div>`;
+  const fl = r.flagged;
+  const flag = fl ? `<span class="fu-badge fu-b-flag" title="${escAttr('Flagged for review: task #' + Number(fl.task_id) +
+    (fl.reviewer && fl.reviewer.name ? ' for ' + fl.reviewer.name : ''))}"><i class="fa-solid fa-flag"></i> Flagged</span>` : '';
 
   const id = escAttr(String(r.id));
   const btn = (a, icon, label, title) => `<button type="button" data-act="${a}" data-id="${id}"${title ? ` title="${escAttr(title)}"` : ''}><i class="fa-solid ${icon}"></i> ${escText(label)}</button>`;
   const acts = [];
   if (r.state === 'open' || r.state === 'snoozed') {
-    acts.push('<div class="fu-acts-main">' + btn('done', 'fa-check', 'Done', 'Handled: close it') + btn('snooze', 'fa-clock', 'Snooze…') +
-      `<button type="button" class="fu-more-btn" data-act="more" data-id="${id}" aria-expanded="false" aria-controls="fu-more-${id}"` +
-      ' title="Not needed, Reassign, Make task">More <i class="fa-solid fa-caret-down"></i></button></div>');
-    acts.push(`<div class="fu-acts-more" id="fu-more-${id}">` + btn('not-needed', 'fa-ban', 'Not needed', 'No reply is needed') +
-      btn('reassign', 'fa-user-pen', 'Reassign…') + btn('task', 'fa-list-check', 'Make task…', 'Create a task and close this') + '</div>');
+    acts.push(btn('done', 'fa-check', 'Done', 'Handled: close it'), btn('snooze', 'fa-clock', 'Snooze…'),
+      btn('not-needed', 'fa-ban', 'Not needed', 'No reply is needed'), btn('reassign', 'fa-user-pen', 'Reassign…'),
+      btn('task', 'fa-list-check', 'Make task…', 'Create a task and close this'));
   } else if (r.group === 'dropped') {
     acts.push(btn('restore', 'fa-rotate-left', 'Restore', 'Not handled after all: put it back'));
   }
+  acts.push(btn('flag', 'fa-flag', 'Flag…', 'Something wrong with this one? Send it to the reviewer as a task'));
   acts.push(`<a href="#" class="fu-link" data-act="detail" data-id="${id}">Details</a>`);
 
   return `<div class="fu-row fu-p-${escAttr(pr || 'none')}" data-id="${id}">` +
     `<div class="fu-who"><div class="fu-name">${name}</div>${sub}<div>${chans} ${inb}</div></div>` +
     `<div class="fu-what">${cat}${prio}${want}${act}${last}</div>` +
     `<div class="fu-matter">${kase}${ne}</div>` +
-    `<div class="fu-state">${stateBadge}<div class="fu-sub">${owner}</div>${days}</div>` +
+    `<div class="fu-state">${stateBadge}${flag}<div class="fu-sub">${owner}</div>${days}</div>` +
     `<div class="fu-acts">${acts.join('')}</div>` +
     '</div>';
 }
@@ -396,6 +418,7 @@ E('fu-owner').addEventListener('change', () => fuLoad());
 E('fu-category').addEventListener('change', () => fuLoad());
 E('fu-days').addEventListener('change', () => fuLoad());
 E('fu-refresh').addEventListener('click', () => fuLoad());
+E('fu-report').addEventListener('click', () => fuFlag(null));
 E('fu-chips').addEventListener('change', (e) => {
   if (e.target && e.target.name === 'fu-view') { fuView = e.target.value; fuLoad(); }
 });
@@ -409,15 +432,6 @@ E('fu-list').addEventListener('click', (e) => {
     fuRender();
     return;
   }
-  if (b.dataset.act === 'more') {
-    // Show / hide the row's other actions; no fetch, no re-render. The revealed buttons follow
-    // More in DOM order, so Tab reaches them next.
-    const row = b.closest('.fu-row');
-    const open = !row.classList.contains('fu-more-open');
-    row.classList.toggle('fu-more-open', open);
-    b.setAttribute('aria-expanded', open ? 'true' : 'false');
-    return;
-  }
   const r = (fuData.rows || []).find((x) => String(x.id) === b.dataset.id);
   if (!r) return;
   const a = b.dataset.act;
@@ -426,6 +440,7 @@ E('fu-list').addEventListener('click', (e) => {
   else if (a === 'snooze') fuSnooze(r);
   else if (a === 'reassign') fuReassign(r);
   else if (a === 'task') fuTask(r);
+  else if (a === 'flag') fuFlag(r);
 });
 
 // ── Actions ──
@@ -433,11 +448,11 @@ async function fuAct(r, seg, body) {
   if (fuBusy) return;
   fuBusy = true;
   const send = { ...body };
-  if (seg !== 'reassign' && seg !== 'restore') send.expect_last_inbound_at = r.last_inbound_at;
+  if (seg !== 'reassign' && seg !== 'restore' && seg !== 'flag') send.expect_last_inbound_at = r.last_inbound_at;
   try {
     const out = await fuApi(`/api/followups/${encodeURIComponent(r.id)}/${seg}`, 'POST', send);
     if (out && out.changed === false) Toast.fire({ icon: 'info', title: out.message || 'Nothing changed' });
-    else Toast.fire({ icon: 'success', title: (out && out.message) || 'Done' });
+    else Toast.fire({ icon: 'success', title: (out && out.message) || (seg === 'flag' ? 'Flagged: the reviewer has a task' : 'Done') });
   } catch (err) {
     const code = err.body && err.body.code;
     if (code === 'changed') Toast.fire({ icon: 'warning', title: 'They wrote in again', text: 'The list is reloaded with the new message.' });
@@ -508,13 +523,52 @@ async function fuTask(r) {
   await fuAct(r, 'task', res.value);
 }
 
+// Flag one item (r), or Report a problem with no item (r = null): a note and who gets the task.
+const FU_NOTE_MAX = 700;   // services/followupFlagService.js NOTE_MAX
+async function fuFlag(r) {
+  if (fuBusy) return;
+  const def = fuData && fuData.review_user_id != null ? Number(fuData.review_user_id) : null;
+  // the placeholder unless the default is one of the listed staff: else no option is marked and the browser
+  // silently picks the first one (the server's reviewer check is not fuStaff's)
+  const staff = fuStaff();
+  const inList = def != null && staff.some((u) => Number(u.user) === def);
+  const opts = (inList ? '' : '<option value="">Pick someone</option>') + staff.map((u) =>
+    `<option value="${escAttr(String(u.user))}"${Number(u.user) === def ? ' selected' : ''}>${escText(u.user_name || ('user ' + u.user))}</option>`).join('');
+  const res = await Swal.fire({
+    title: r ? 'Flag for review' : 'Report a problem',
+    html: `<div class="fu-dlg-row"><label for="fuFlagNote">${r ? 'What is wrong with this follow-up?' : 'What is wrong or missing? (a follow-up that should be here, a mistake, a suggestion)'}</label>` +
+      `<textarea id="fuFlagNote" maxlength="${FU_NOTE_MAX}"></textarea></div>` +
+      `<div class="fu-dlg-row"><label for="fuFlagTo">Send to</label><select id="fuFlagTo">${opts}</select></div>` +
+      `<p class="fu-muted">${r ? 'They get a task with your note and a link to this follow-up. Nothing about the follow-up changes.' : 'They get a task with your note.'}</p>`,
+    showCancelButton: true, confirmButtonText: r ? 'Flag' : 'Send', cancelButtonText: 'Cancel',
+    preConfirm: () => {
+      const note = document.getElementById('fuFlagNote').value.trim();
+      if (!note) { Swal.showValidationMessage('Say what is wrong'); return false; }
+      if (note.length > FU_NOTE_MAX) { Swal.showValidationMessage(`At most ${FU_NOTE_MAX} characters`); return false; }
+      const who = document.getElementById('fuFlagTo').value;
+      if (!who) { Swal.showValidationMessage('Pick who should look at it'); return false; }
+      return { note, to: Number(who) };
+    },
+  });
+  if (!res.isConfirmed || !res.value) return;
+  if (r) return fuAct(r, 'flag', res.value);
+  fuBusy = true;
+  try {
+    await fuApi('/api/followups/report', 'POST', res.value);
+    Toast.fire({ icon: 'success', title: 'Sent as a task' });
+  } catch (err) {
+    Toast.fire({ icon: 'error', title: 'Could not send it', text: err.message });
+  }
+  fuBusy = false;
+}
+
 // ── Details: the item's sources and history, as text ──
 // followupSweepService.EVENT_ACTIONS; an action missing here shows as its own name.
 const FU_EV_LABEL = {
   opened: 'opened', inbound: 'wrote in', reopened: 'reopened', replied: 'firm replied', marked: 'marked', rekeyed: 're-keyed',
   merged: 'merged', absorbed: 'absorbed', triaged: 'triaged', dismissed: 'dismissed by triage', no_reply_needed: 'no reply needed (triage)',
   triage_failed: 'triage failed', restored: 'restored', done: 'marked done', snoozed: 'snoozed', not_needed: 'marked not needed',
-  reassigned: 'reassigned', task_made: 'task made',
+  reassigned: 'reassigned', task_made: 'task made', flagged: 'flagged for review',
 };
 function fuSnipHtml(s) {
   const head = [FU_CHANNEL[s.kind] || s.kind, s.direction, fuWhen(s.at)].filter(Boolean).join(' · ');

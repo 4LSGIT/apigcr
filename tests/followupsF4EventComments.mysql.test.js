@@ -12,7 +12,8 @@
  * comments); CHECK writes nothing; a rerun has nothing to do; a hand-edited comment
  * and a column of another shape are refused untouched; the CLI ends on GO / NO-GO.
  * Ungated: the record in ref/migrations matches the script's text; comments fit
- * MySQL's 1024-character limit; the action list names every EVENT_ACTIONS value.
+ * MySQL's 1024-character limit; the action list names every action F4 knew (frozen:
+ * F4b's flagged is scripts/followupsF4bEventComments.js's, which checks EVENT_ACTIONS today).
  *
  * Run: YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_followups_f4_test npx jest tests/followupsF4EventComments.mysql.test.js
  */
@@ -45,15 +46,18 @@ describe('the record and the texts (ungated)', () => {
   test('each new comment fits MySQL\'s 1024-character column comment', () => {
     for (const [, , , , c] of script.TARGETS) expect(c.length).toBeLessThanOrEqual(1024);
   });
-  test('the action comment names every EVENT_ACTIONS value', () => {
+  test('the action comment names every action F4 knew (frozen; the newest comment script checks EVENT_ACTIONS)', () => {
     const action = script.TARGETS.find((t) => t[0] === 'action')[4];
-    for (const a of require('../services/followupSweepService').EVENT_ACTIONS) expect(action).toMatch(new RegExp(`(^| )${a}( |$)`));
+    const F4_ACTIONS = ['opened', 'inbound', 'reopened', 'replied', 'marked', 'rekeyed', 'merged', 'absorbed', 'triaged', 'dismissed',
+      'no_reply_needed', 'triage_failed', 'restored', 'done', 'snoozed', 'not_needed', 'reassigned', 'task_made'];
+    for (const a of F4_ACTIONS) expect(action).toMatch(new RegExp(`(^| )${a}( |$)`));
   });
-  test('the old comments are the ones ref/database.sql carries today (or F4\'s, once applied)', () => {
+  test('the old comments are the ones ref/database.sql carries today (or F4\'s, once applied; or F4b\'s after it)', () => {
     const lines = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
+    const later = new Map(require('../scripts/followupsF4bEventComments').TARGETS.map((t) => [t[0], t[4]]));
     for (const [name, , , oldC, newC] of script.TARGETS) {
       const m = lines.match(new RegExp('CREATE TABLE `followup_events`[\\s\\S]*?\\n  `' + name + '` [^\\n]*COMMENT \'((?:[^\']|\'\')*)\''));
-      expect([name, [oldC, newC].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
+      expect([name, [oldC, newC, later.get(name)].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
     }
   });
   test('the test-database override refuses anything that could be production', () => {

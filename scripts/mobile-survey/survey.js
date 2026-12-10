@@ -1027,16 +1027,19 @@ async function walk(page, W, record) {
     // (fixtures/api/followups.json — every group at once, since the mock ignores the
     // query: a long name, an overlong address, a long want holding an unbroken URL,
     // four channel badges, a snoozed lead, a closed and a dropped row); these open
-    // the folded unknown-callers group and the page's four dialogs (Details from
+    // the folded unknown-callers group and the page's six dialogs (Details from
     // fixtures/api/followups/1.json: a long subject, an unbroken text, a withheld
-    // recording). Opened through the pane's own top-level names; a stop that does
-    // not open (no pane, no dialog) is measured as it stands.
+    // recording; F4b: the Flag and Report-a-problem dialog, a flagged row with a long
+    // reviewer name, a Low row). Opened through the pane's own top-level names; a stop
+    // that does not open (no pane, no dialog) is measured as it stands.
     const FU_STOPS = [
       ['followups-unknown-open', "document.querySelector('#fu-list [data-act=\"group\"][data-group=\"unknown_calls\"]').click()"],
       ['followups-details', 'fuShowDetail(1)'],
       ['followups-snooze', 'fuSnooze(fuData.rows[0])'],
       ['followups-reassign', 'fuReassign(fuData.rows[0])'],
       ['followups-task', 'fuTask(fuData.rows[0])'],
+      ['followups-flag', 'fuFlag(fuData.rows[0])'],
+      ['followups-report', 'fuFlag(null)'],
     ];
     for (const [key, js] of FU_STOPS) {
       await page.evaluate(() => openMainTab('tabFollowups')); await sleep(1500);

@@ -5,7 +5,9 @@
  * shell's #tabFollowups; ref/FOLLOWUPS_DESIGN.md §6, §8, §13 "As built — F4").
  *
  * GET  /api/followups?owner=&category=&state=&dropped=&days=
- *      → { status: 'success', rows, groups, counts, firm_tz }   (services/followupListService.js)
+ *      → { status: 'success', rows, groups, counts, firm_tz, review_user_id }
+ *        (services/followupListService.js; review_user_id = the default reviewer
+ *        of Flag / Report a problem, or null — services/followupFlagService.js)
  * GET  /api/followups/:id
  *      → { status: 'success', item, events, snippets }  (services/followupActionService.js getDetail)
  * POST /api/followups/:id/done        { expect_last_inbound_at? }
@@ -15,6 +17,14 @@
  * POST /api/followups/:id/task        { to?, title?, due?, expect_last_inbound_at? }
  * POST /api/followups/:id/restore     {}
  *      → { status: 'success', changed, item, changes, message?, merged_into?, task_id? }
+ * POST /api/followups/:id/flag        { note, to? }   (F4b, services/followupFlagService.js)
+ *      → { status: 'success', changed: true, item, changes: { flagged }, task_id }
+ *      A task for the reviewer (`to`, else the default); the item itself is not
+ *      changed, so any item can be flagged, closed and dropped ones included.
+ * POST /api/followups/report          { note, to? }   a problem with no item
+ *      → { status: 'success', task_id }
+ *      Both: 400 bad_input (no note, a note over 700 characters, a bad `to`),
+ *      400 no_reviewer (no `to` and no reviewer set), 403 no_user, 404 (flag only).
  *      `changes` is the item's field diff — the sync bus carries it to every open
  *      Follow-ups frame (public/js/yc-sync.js MATCHERS, address followup:<id>).
  *      A second click / a lost race answers 200 changed:false with a message.
@@ -38,6 +48,7 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const listSvc = require('../services/followupListService');
 const actSvc = require('../services/followupActionService');
+const flagSvc = require('../services/followupFlagService');
 
 const view = requireAuth({ audience: 'staff', can: 'followups.view', allowApiKey: true });
 const manage = requireAuth({ audience: 'staff', can: 'followups.manage', allowApiKey: true });
@@ -59,7 +70,7 @@ router.get('/api/followups', view, async (req, res) => {
       userId: userId(req), owner: q.owner, category: q.category, state: q.state, dropped: q.dropped, days: q.days,
       includeUnowned: q.includeUnowned,
     });
-    res.json({ status: 'success', ...out, firm_tz: listSvc.FIRM_TZ });
+    res.json({ status: 'success', ...out, firm_tz: listSvc.FIRM_TZ, review_user_id: await flagSvc.reviewer(req.db) });
   } catch (err) {
     fail(res, 'list', err);
   }
@@ -90,6 +101,25 @@ for (const [seg, action] of Object.entries(ROUTE_ACTIONS)) {
     }
   });
 }
+
+// F4b: Flag (one item, any state) and Report a problem (no item) — a task for a reviewer.
+router.post('/api/followups/:id(\\d+)/flag', manage, async (req, res) => {
+  try {
+    const out = await flagSvc.flag(req.db, req.params.id, req.body || {}, { userId: userId(req) });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    fail(res, 'flag', err);
+  }
+});
+
+router.post('/api/followups/report', manage, async (req, res) => {
+  try {
+    const out = await flagSvc.report(req.db, req.body || {}, { userId: userId(req) });
+    res.json({ status: 'success', ...out });
+  } catch (err) {
+    fail(res, 'report', err);
+  }
+});
 
 router.ROUTE_ACTIONS = ROUTE_ACTIONS;
 module.exports = router;

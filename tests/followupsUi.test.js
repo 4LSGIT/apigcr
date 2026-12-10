@@ -6,7 +6,10 @@
  * evaluated first (tests/leadsUi.test.js is the harness).
  *
  *   - rows render by the server's groups; unknown callers start collapsed
- *     with a count; only the buttons that apply to the row's state
+ *     with a count; only the buttons that apply to the row's state, every one
+ *     of them shown (no More menu, F4b); Flag on every row
+ *   - F4b: the edge key, the Low / High badges and the Flagged chip; Flag… and
+ *     Report a problem… send the note and the reviewer the dialog chose
  *   - comms text (want, names, snippets) is text, never markup
  *   - every fetch outcome — success, empty, error — reassigns the row cache
  *     and re-renders; an older load cannot overwrite a newer one
@@ -167,8 +170,8 @@ test('rows render by the server\'s groups; unknown callers start collapsed with 
   expect($$('.fu-row').map((r) => r.dataset.id)).toEqual(['1', '2']);
 
   const [ann, bob] = $$('.fu-row');
-  expect(acts(ann)).toEqual(['done', 'snooze', 'more', 'not-needed', 'reassign', 'task', 'detail']);
-  expect(acts(bob)).toEqual(['done', 'snooze', 'more', 'not-needed', 'reassign', 'task', 'detail']);
+  expect(acts(ann)).toEqual(['done', 'snooze', 'not-needed', 'reassign', 'task', 'flag', 'detail']);
+  expect(acts(bob)).toEqual(['done', 'snooze', 'not-needed', 'reassign', 'task', 'flag', 'detail']);
   const link = ann.querySelector('.fu-name a.yc-file-link');
   expect([link.dataset.fileKind, link.dataset.fileId]).toEqual(['client', '11']);
   const kase = ann.querySelector('.fu-matter a.yc-file-link');
@@ -185,43 +188,136 @@ test('rows render by the server\'s groups; unknown callers start collapsed with 
   expect(window.__pwned).toBeUndefined();
 });
 
-test('desktop actions: Done and Snooze… in view, the other three behind More (aria-expanded, no fetch); a dropped row has no More', async () => {
+test('every button is shown on the row itself — no More menu, nothing hidden, one container; a dropped row: Restore, Flag', async () => {
   const t = await boot();
   const ann = t.$('.fu-row[data-id="1"]');
-  expect([...ann.querySelectorAll('.fu-acts > *')].map((el) => el.className)).toEqual(['fu-acts-main', 'fu-acts-more', 'fu-link']);
-  expect(acts(ann.querySelector('.fu-acts-main'))).toEqual(['done', 'snooze', 'more']);
-  expect(acts(ann.querySelector('.fu-acts-more'))).toEqual(['not-needed', 'reassign', 'task']);
-  const more = ann.querySelector('[data-act="more"]');
-  expect(more.tagName).toBe('BUTTON');                         // keyboard: focusable, Enter and Space click it
-  expect(more.getAttribute('aria-controls')).toBe(ann.querySelector('.fu-acts-more').id);
-  expect([more.getAttribute('aria-expanded'), ann.classList.contains('fu-more-open')]).toEqual(['false', false]);
-  const before = t.loads().length;
-  more.click();
-  expect([more.getAttribute('aria-expanded'), ann.classList.contains('fu-more-open')]).toEqual(['true', true]);
-  expect(t.$('.fu-row[data-id="2"]').classList.contains('fu-more-open')).toBe(false);   // only its own row
-  more.click();
-  expect([more.getAttribute('aria-expanded'), ann.classList.contains('fu-more-open')]).toEqual(['false', false]);
-  expect(t.loads().length).toBe(before);                       // no fetch, no re-render
-  expect(t.posts()).toEqual([]);
-  // the revealed actions still work from there
-  more.click();
-  ann.querySelector('.fu-acts-more [data-act="not-needed"]').click();
-  await tick(t.window, 5);
+  expect(ann.querySelector('[data-act="more"], .fu-acts-main, .fu-acts-more, [aria-expanded]')).toBeNull();
+  expect([...ann.querySelectorAll('.fu-acts > *')].map((el) => el.dataset.act)).toEqual(['done', 'snooze', 'not-needed', 'reassign', 'task', 'flag', 'detail']);
+  // each one dispatches from where it is rendered
+  ann.querySelector('[data-act="not-needed"]').click();
+  await tick(t.window, 10);
   expect(t.posts().map((c) => c.url)).toEqual(['/api/followups/1/not-needed']);
-  // a dropped row: Restore and Details only
   const d = await boot({ list: droppedPayload() });
-  expect(acts(d.$('.fu-row[data-id="9"]'))).toEqual(['restore', 'detail']);
+  expect(acts(d.$('.fu-row[data-id="9"]'))).toEqual(['restore', 'flag', 'detail']);
 });
 
-test('the actions CSS: desktop hides the More group until its row opens it; below 900px every button is in one row and More is gone (source)', () => {
+test('the actions CSS: one wrapping row across the card at every width; no rule hides a button (source)', () => {
   const css = HTML.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
-  const [base, rest] = css.split('@media (max-width: 900px)');
-  const mid = rest.split('@media (max-width: 560px)')[0];
-  expect(base).toMatch(/\.fu-row:not\(\.fu-more-open\) \.fu-acts-more \{ display: none; \}/);
-  expect(base).toMatch(/\.fu-acts-main, \.fu-acts-more \{ display: flex;/);
-  // the phone rule must out-rank the desktop hide (0,3,0): the same specificity, later in the sheet
-  expect(mid).toMatch(/\.fu-acts \.fu-acts-main, \.fu-row \.fu-acts \.fu-acts-more \{ display: contents; \}/);
-  expect(mid).toMatch(/\.fu-acts \.fu-more-btn \{ display: none; \}/);
+  expect(css).toMatch(/\.fu-acts \{ grid-column: 1 \/ -1; display: flex; flex-wrap: wrap;/);
+  expect(css).not.toMatch(/fu-more|fu-acts-main|fu-acts-more/);
+  expect(css).not.toMatch(/\.fu-acts[^{]*\{[^}]*display: (none|contents)/);
+  const mid = css.split('@media (max-width: 900px)')[1].split('@media (max-width: 560px)')[0];
+  expect(mid).not.toMatch(/fu-acts/);   // nothing changes for the buttons below 900px
+});
+
+test('the edge key is on the page, and the row says high / low in words too', async () => {
+  const p = payload();
+  p.rows[0].priority = 'low'; p.rows[0].effective_priority = 'low';
+  const t = await boot({ list: p });
+  const key = t.$('#fu-key').textContent.replace(/\s+/g, ' ').trim();
+  expect(key).toBe('Red edge: high priority (marked High) Blue edge: normal No edge: low (marked Low), or not sorted yet');
+  expect([t.$('#fu-key').getAttribute('role'), t.$('#fu-key').getAttribute('aria-label')]).toEqual(['note', 'What the coloured edge means']);   // a div's aria-label is announced only with a role
+  const [ann, bob] = t.$$('.fu-row');
+  expect([ann.classList.contains('fu-p-low'), [...ann.querySelectorAll('.fu-what .fu-badge')].map((b) => b.textContent)]).toEqual([true, ['Client', 'Low']]);
+  expect(bob.querySelector('.fu-b-high').getAttribute('title')).toMatch(/within 3 days/);
+});
+
+test('the Flagged chip: shown while the row carries an open flag, the reviewer\'s name as text in its title', async () => {
+  const p = payload();
+  p.rows[0].flagged = { task_id: 901, reviewer: { user_id: 7, name: HOSTILE } };
+  const t = await boot({ list: p });
+  const chip = t.$('.fu-row[data-id="1"] .fu-b-flag');
+  expect(chip.textContent.trim()).toBe('Flagged');
+  expect(chip.getAttribute('title')).toBe(`Flagged for review: task #901 for ${HOSTILE}`);
+  expect(t.$('.fu-row[data-id="1"] .fu-state img, .fu-row[data-id="1"] .fu-state b')).toBeNull();
+  expect(t.$('.fu-row[data-id="2"] .fu-b-flag')).toBeNull();
+  await tick(t.window, 5);
+  expect(t.window.__pwned).toBeUndefined();
+});
+
+test('Flag… sends the note and the reviewer (preselected from the list answer), with no stale guard, on any row; then reloads', async () => {
+  let answer = { note: HOSTILE, to: 7 };
+  const p = payload(); p.review_user_id = 7;
+  const t = await boot({ list: p, swal: () => ({ isConfirmed: true, value: answer }) });
+  t.$('.fu-row[data-id="1"] [data-act="flag"]').click();
+  await tick(t.window, 10);
+  expect(t.posts()).toEqual([{ url: '/api/followups/1/flag', method: 'POST', params: { note: HOSTILE, to: 7 } }]);
+  expect(t.loads()).toHaveLength(2);
+  expect(t.toasts.map((x) => x.title)).toEqual(['Flagged: the reviewer has a task']);
+  const dlg = new t.window.DOMParser().parseFromString(t.swals[0].html, 'text/html');
+  expect([t.swals[0].title, dlg.querySelector('#fuFlagNote').tagName, dlg.querySelector('#fuFlagNote').getAttribute('maxlength')]).toEqual(['Flag for review', 'TEXTAREA', '700']);
+  expect([...dlg.querySelectorAll('#fuFlagTo option')].map((o) => [o.value, o.hasAttribute('selected')])).toEqual([['6', false], ['7', true]]);
+  // no reviewer set: the person must pick (a placeholder first, nothing preselected)
+  const n = await boot({ swal: () => ({ isConfirmed: false }) });
+  n.$('.fu-row[data-id="1"] [data-act="flag"]').click();
+  await tick(n.window, 10);
+  const nd = new n.window.DOMParser().parseFromString(n.swals[0].html, 'text/html');
+  expect([...nd.querySelectorAll('#fuFlagTo option')].map((o) => [o.value, o.hasAttribute('selected')])).toEqual([['', false], ['6', false], ['7', false]]);
+  expect(n.posts()).toEqual([]);
+  // a closed row can be flagged too
+  answer = { note: 'Closed by mistake', to: 6 };
+  const d = await boot({ list: droppedPayload(), swal: () => ({ isConfirmed: true, value: answer }) });
+  expect(acts(d.$('.fu-row[data-id="8"]'))).toEqual(['flag', 'detail']);
+  d.$('.fu-row[data-id="8"] [data-act="flag"]').click();
+  await tick(d.window, 10);
+  expect(d.posts()).toEqual([{ url: '/api/followups/8/flag', method: 'POST', params: { note: 'Closed by mistake', to: 6 } }]);
+});
+
+test('Flag… with a reviewer the staff list leaves out (inactive, or unknown): the placeholder first, so the person must pick — never the first staff member', async () => {
+  for (const id of [8, 42]) {   // 8 is inactive (fuStaff drops it); 42 is not in firmData at all
+    const p = payload(); p.review_user_id = id;
+    const t = await boot({ list: p, swal: () => ({ isConfirmed: false }) });
+    const msgs = [];
+    t.window.Swal.showValidationMessage = (m) => msgs.push(m);
+    t.$('.fu-row[data-id="1"] [data-act="flag"]').click();
+    await tick(t.window, 10);
+    t.window.document.body.insertAdjacentHTML('beforeend', `<div id="dlg">${t.swals[0].html}</div>`);
+    const sel = t.window.document.getElementById('fuFlagTo');
+    expect([...sel.options].map((o) => [o.value, o.hasAttribute('selected')])).toEqual([['', false], ['6', false], ['7', false]]);
+    expect(sel.value).toBe('');   // what the browser would send untouched
+    t.window.document.getElementById('fuFlagNote').value = 'Wrong owner';
+    expect(t.swals[0].preConfirm()).toBe(false);
+    expect(msgs).toEqual(['Pick who should look at it']);
+    expect(t.posts()).toEqual([]);
+  }
+});
+
+test('the Flag dialog\'s own check: a blank note or no reviewer is refused in the dialog; the note is trimmed', async () => {
+  const t = await boot();
+  const msgs = [];
+  t.window.Swal.showValidationMessage = (m) => msgs.push(m);
+  t.$('.fu-row[data-id="1"] [data-act="flag"]').click();
+  await tick(t.window, 5);
+  const o = t.swals[0];
+  t.window.document.body.insertAdjacentHTML('beforeend', `<div id="dlg">${o.html}</div>`);
+  const note = t.window.document.getElementById('fuFlagNote'), to = t.window.document.getElementById('fuFlagTo');
+  note.value = '   '; to.value = '6';
+  expect(o.preConfirm()).toBe(false);
+  note.value = '  Wrong owner  '; to.value = '';
+  expect(o.preConfirm()).toBe(false);
+  to.value = '7';
+  expect(o.preConfirm()).toEqual({ note: 'Wrong owner', to: 7 });
+  expect(msgs).toEqual(['Say what is wrong', 'Pick who should look at it']);
+});
+
+test('Report a problem… (header) posts the note and the reviewer to /report, no item; a cancelled dialog posts nothing', async () => {
+  const p = payload(); p.review_user_id = 6;
+  const t = await boot({ list: p, swal: () => ({ isConfirmed: true, value: { note: 'Pat called twice and is not listed', to: 6 } }), actAnswer: { status: 'success', task_id: 902 } });
+  const btn = t.$('#fu-report');
+  expect([btn.tagName, btn.textContent.trim()]).toEqual(['BUTTON', 'Report a problem…']);
+  btn.click();
+  await tick(t.window, 10);
+  expect(t.posts()).toEqual([{ url: '/api/followups/report', method: 'POST', params: { note: 'Pat called twice and is not listed', to: 6 } }]);
+  expect(t.swals[0].title).toBe('Report a problem');
+  expect(t.toasts.map((x) => [x.icon, x.title])).toEqual([['success', 'Sent as a task']]);
+  const c = await boot({ swal: () => ({ isConfirmed: false }) });
+  c.$('#fu-report').click();
+  await tick(c.window, 10);
+  expect(c.posts()).toEqual([]);
+  const e = await boot({ swal: () => ({ isConfirmed: true, value: { note: 'x', to: 6 } }), actError: { status: 400, message: 'No reviewer is set', code: 'no_reviewer' } });
+  e.$('#fu-report').click();
+  await tick(e.window, 10);
+  expect(e.toasts.map((x) => [x.icon, x.title])).toEqual([['error', 'Could not send it']]);
 });
 
 test('comms text is text: a hostile name, want and action render inert', async () => {
@@ -320,10 +416,10 @@ test('Done and Not needed post the stale guard and reload; Restore shows only on
   expect(t.toasts.map((x) => x.icon)).toEqual(['success', 'success']);
 
   const d = await boot({ list: droppedPayload() });
-  expect(acts(d.$('.fu-row[data-id="8"]'))).toEqual(['detail']);                 // closed by a person: nothing to act on
+  expect(acts(d.$('.fu-row[data-id="8"]'))).toEqual(['flag', 'detail']);         // closed by a person: only Flag (F4b)
   expect(d.$('.fu-row[data-id="8"] .fu-state .fu-badge').textContent).toBe('closed by staff');
   const r = d.$('.fu-row[data-id="9"]');
-  expect(acts(r)).toEqual(['restore', 'detail']);
+  expect(acts(r)).toEqual(['restore', 'flag', 'detail']);
   r.querySelector('[data-act="restore"]').click();
   await tick(d.window, 10);
   expect(d.posts()).toEqual([{ url: '/api/followups/9/restore', method: 'POST', params: {} }]);

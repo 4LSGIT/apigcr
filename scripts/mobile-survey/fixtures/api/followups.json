@@ -78,7 +78,14 @@
       "closed_at": null,
       "close_reason": null,
       "closed_by": null,
-      "group": "main"
+      "group": "main",
+      "flagged": {
+        "task_id": 901,
+        "reviewer": {
+          "user_id": 1,
+          "name": "A Reviewer With A Rather Long Display Name"
+        }
+      }
     },
     {
       "id": 2,
@@ -113,7 +120,8 @@
       "closed_at": null,
       "close_reason": null,
       "closed_by": null,
-      "group": "main"
+      "group": "main",
+      "flagged": null
     },
     {
       "id": 3,
@@ -148,7 +156,8 @@
       "closed_at": null,
       "close_reason": null,
       "closed_by": null,
-      "group": "unknown_calls"
+      "group": "unknown_calls",
+      "flagged": null
     },
     {
       "id": 4,
@@ -183,7 +192,8 @@
       "closed_at": null,
       "close_reason": null,
       "closed_by": null,
-      "group": "unknown_calls"
+      "group": "unknown_calls",
+      "flagged": null
     },
     {
       "id": 5,
@@ -235,7 +245,8 @@
       "closed_at": "2026-12-09T16:00:00.000Z",
       "close_reason": "manual",
       "closed_by": 6,
-      "group": "closed"
+      "group": "closed",
+      "flagged": null
     },
     {
       "id": 6,
@@ -270,7 +281,9 @@
       "closed_at": "2026-12-09T16:00:00.000Z",
       "close_reason": "dismissed",
       "closed_by": null,
-      "group": "dropped"
+      "group": "dropped",
+      "flagged": null
     }
-  ]
+  ],
+  "review_user_id": 1
 }

@@ -128,6 +128,7 @@ describe('classification snapshot', () => {
     "followup_owner_case": "firm firm followups ui user",
     "followup_owner_default": "firm firm followups ui user",
     "followup_owner_intake": "firm firm followups ui user",
+    "followup_review_user": "firm firm followups ui user",
     "followup_triage_batch": "firm firm followups ui number",
     "followup_triage_budget_s": "firm firm followups ui number",
     "followup_triage_daily_cap": "firm firm followups ui number",

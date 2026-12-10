@@ -4808,3 +4808,19 @@ return a verdict's `want` / `suggested_action` in event detail. Capabilities `fo
 `?open=tabFollowups~item-<id>`. Comments: `scripts/followupsF4EventComments.js
 --apply` (a re-run of `followupsF2Migrate.js --apply` reverts the action
 comment). Manual `manual/01-YisraCase-overview/19-follow-ups.md`; design §13 F4.
+
+**Flag / Report a problem (F4b):** `services/followupFlagService.js` (header =
+contract; `POST /api/followups/:id/flag`, `POST /api/followups/report`,
+`followups.manage`). A flag = one task for the reviewer + one `flagged` event
+(`{task_id, to}`; the note is in the task) and NOTHING written to the item, so
+any item (closed and dropped included) can be flagged; the span locks no
+`followup_items` row (`followup_events.item_id` has no FOREIGN KEY); lost
+lock → re-run once → 409 `busy`; the assignment mail after commit. Report = a
+task only. Reviewer: `followup_review_user`, else `followup_owner_default`,
+else 400 `no_reviewer`. The task text: the note (≤ 700), who, the item id, the
+deep link — never want or message text. The Flagged chip is decided in the
+read model: `flagged = {task_id, reviewer}` while a flag's task is in
+`taskService.OPEN_TASK_STATUSES`; never name a bus field object's key `to`
+(yc-sync `normalize` reads it as a `{from, to}` diff). A flag is the item's
+latest event, so `--retriage` leaves a flagged dropped item closed. Comments:
+`scripts/followupsF4bEventComments.js --apply`. Design §13 F4b.

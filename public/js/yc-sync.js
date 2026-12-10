@@ -1287,8 +1287,12 @@
        finds the person already has an open item writes only an event on the
        dropped one and answers `merged_into`: that open item is announced with
        `yc_refetch` (its list row's facts are the server's to recompute). A
-       second click answers changed:false with an empty diff: silent. */
-    [/^\/api\/followups\/(\d+)\/(?:done|snooze|not-needed|reassign|task|restore)$/, 'followup', followupGetter, ['POST']],
+       second click answers changed:false with an empty diff: silent.
+       F4b: a flag answers `changes: { flagged }` (the read model's open-flag
+       field; the item's own columns are untouched), so every open
+       Follow-ups frame repaints its Flagged chip. Report a problem (no item)
+       writes no follow-up row and is not here. */
+    [/^\/api\/followups\/(\d+)\/(?:done|snooze|not-needed|reassign|task|restore|flag)$/, 'followup', followupGetter, ['POST']],
   ];
 
   /**

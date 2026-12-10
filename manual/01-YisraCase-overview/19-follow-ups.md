@@ -18,15 +18,26 @@ buttons need `followups.manage`, which the same roles hold.
 - **Who** — the contact's name (opens the contact), or the number or address
   when nobody on file matches; the channels they used; how many messages.
 - **What** — the category (Client, Lead, Counsel, Court / trustee, …), **High**
-  when it is urgent (a matter event within three days raises it), what they
-  want and the suggested next step, and when they last wrote. A personal item
-  shows no text.
+  or **Low** priority, what they want and the suggested next step, and when they
+  last wrote. A personal item shows no text.
 - **Matter** — the case it belongs to (opens the case), its stage, and the
   matter's next scheduled event.
-- **State** — Open, or Snoozed until a date; the owner; how many days it has
-  been open (firm calendar days).
+- **State** — Open, or Snoozed until a date; **Flagged** while someone's flag
+  is waiting for the reviewer (below); the owner; how many days it has been open
+  (firm calendar days).
 - **Details** opens the messages behind the row (clipped, text only; a
   restricted recording shows no text) and its history: who did what, when.
+
+## The coloured edge
+
+A row's left edge shows its priority, and the key under the filters says so:
+
+- **Red** — high priority, also marked **High**. High means the AI marked it
+  urgent, or the person's matter has a hearing or other scheduled event within
+  the next three days (checked each time the list loads).
+- **Blue** — normal.
+- **No edge** — low priority (marked **Low**), or not sorted by the AI yet
+  (marked *Not triaged yet*).
 
 ## Groups
 
@@ -45,9 +56,9 @@ said something. They are still open: click the group to open it.
 
 ## The buttons
 
-On a wide screen a row shows **Done** and **Snooze…**; **More** opens **Not
-needed**, **Reassign…** and **Make task…** for that row. On a narrow screen
-every button is shown.
+Every button is shown on the row, on any screen. An open or snoozed row has
+Done, Snooze…, Not needed, Reassign… and Make task…; a dropped row has Restore;
+every row has Flag….
 
 | Button | What it does |
 |---|---|
@@ -57,6 +68,16 @@ every button is shown.
 | **Reassign…** | Give it to another staff member, or to nobody. It stays theirs: triage does not move it back. |
 | **Make task…** | Creates a task (title, who it is for — the owner by default, else you — and an optional due date) linked to the matter, else the contact, and closes the follow-up. The task's description carries what they want and the item number. |
 | **Restore** | On a dropped row: it was dropped by mistake. It opens again, and triage never drops this person again. If the person already has another open follow-up, the dropped one stays closed and the restore is remembered on the open one. |
+| **Flag…** | Something is wrong with this one — a mistake, a wrong category, a suggestion. Write a note and pick who should look at it (the reviewer by default). They get a task with your note and a link to the follow-up. The follow-up itself does not change, so you can flag a closed or dropped one too. It shows **Flagged** until the reviewer completes, cancels or deletes the task. |
+
+**Report a problem…** (next to Refresh) is the same dialog with no row: for a
+follow-up that is missing from the list, or a suggestion about the page. The
+reviewer gets a task with your note.
+
+The reviewer is set in Config → Firm → Follow-ups (**Reviewer of flags**); when
+it is blank, the owner of everything else; when that is blank too, you pick.
+A flag on a dropped follow-up keeps it closed even if the firm re-runs the AI
+sorting: the reviewer decides, and **Restore** is still there.
 
 Every button records who pressed it (under View-as, the person you are viewing
 as). If the person wrote in again after your list loaded, the button refuses
@@ -70,7 +91,8 @@ new one.
 
 ## Live
 
-Another open Follow-ups tab repaints when anyone presses a button. New
+Another open Follow-ups tab repaints when anyone presses a button (a flag
+included). New
 messages arrive every ten minutes; a list left open longer than two minutes
 reloads when you come back to it.
 

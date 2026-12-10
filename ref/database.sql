@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-10T20:01:55.484Z
+-- Generated: 2026-12-10T22:28:49.223Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:974de73f12e0199471106d84700f12f5
+-- Fingerprint: sha256:d9364521918be4c0fdc9e413077bfa90
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2459,8 +2459,8 @@ CREATE TABLE `followup_events` (
   `item_id` int unsigned NOT NULL COMMENT 'followup_items.id (FK by convention)',
   `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC: when it was written (the pool runs UTC)',
   `actor` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep and triage) | cta (a digest button, F6) | user:<users.user> (a person on the Follow-ups page, F4 — services/followupActionService.js, which also sets followup_items.closed_by on every close it makes). Only system is the machine: scripts/followupsF2Eval.js --retriage re-opens an item only when its LATEST event is actor system, so a person''s action is never undone — app-validated',
-  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored | done | snoozed | not_needed | reassigned | task_made (F4, a person on the Follow-ups page; restored is what F2 triage reads: a restored party is never auto-dropped again) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
-  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}; triaged / dismissed / no_reply_needed: {verdict, hash, ai_call_id, kept, model, prompt_version}; triage_failed: {hash, code, why, prompt_version} (F2); done / not_needed: {from_state}; snoozed: {from_state, until}; reassigned: {from, to}; task_made: {from_state, task_id}; restored: {from_state, close_reason, merged_into}, and on the open item a restore folded into {restored_from} (F4)'
+  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored | done | snoozed | not_needed | reassigned | task_made (F4, a person on the Follow-ups page; restored is what F2 triage reads: a restored party is never auto-dropped again) | flagged (F4b: a person sent the item to a reviewer as a task; the item is unchanged) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
+  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}; triaged / dismissed / no_reply_needed: {verdict, hash, ai_call_id, kept, model, prompt_version}; triage_failed: {hash, code, why, prompt_version} (F2); done / not_needed: {from_state}; snoozed: {from_state, until}; reassigned: {from, to}; task_made: {from_state, task_id}; restored: {from_state, close_reason, merged_into}, and on the open item a restore folded into {restored_from} (F4); flagged: {task_id, to} (F4b; the note is in the task)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: every state change of a followup_items row — the cross-check against yesterday. Comms metadata — lib/sqlGuard sensitive tier';
 
 -- --------------------------------------------------------
@@ -2714,7 +2714,7 @@ DROP TABLE IF EXISTS `hosts`;
 CREATE TABLE `hosts` (
   `id` int unsigned NOT NULL,
   `hostname` varchar(255) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'lower-case host name, no scheme, port or path; unique',
-  `role` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT 'public | app (app-validated). public = a host the firm''s client-facing surface is served on (the landing origin); app = a host of the staff app. Both are read (lib/publicHosts.js): appHosts() names the app rows and lib/frontDoor.js treats them as hosts of the staff app, never as public hosts. A row with any other role is ignored',
+  `role` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT 'public | app | portal (app-validated). public = a host the firm''s client-facing surface is served on (the landing origin); app = a host of the staff app; portal = a host of the client portal: it serves only /portal and /api/portal (routes/pageLanding.js), and brand_id says whose portal it is (NULL = the firm''s). All three are read (lib/publicHosts.js) and kept apart: a portal host is never a public host or an app host, and no link is minted on it. A row with any other role is ignored',
   `is_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the primary of its group: the firm''s hosts (brand_id NULL) or one brand''s. Links are minted on it (lib/firmConfig publicUrl / publicUrlFor) and its group''s redirects go to it. One active public row per group should carry it (app-validated); if several or none do, the first by is_primary DESC, id leads and the reader logs it',
   `redirect_to_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = GET and HEAD on this host answer 302 to the same URL on the primary host of its group (routes/pageLanding.js); POST is answered in place. 0 = the host serves in place. Ignored on a primary itself',
   `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this host belongs to; NULL = the firm. Groups the hosts (lib/publicHosts.js): a brand''s links are minted on its own primary. Read by the host row''s status only: a retired brand''s host keeps resolving. No FK: brands are deactivated, never deleted',
@@ -3414,6 +3414,7 @@ CREATE TABLE `portal_cards` (
   `placement` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'case',
   `sort` int NOT NULL DEFAULT '0',
   `active` tinyint(1) NOT NULL DEFAULT '1',
+  `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id of the brand whose client portal shows this card; NULL = the firm''s portal. A card is on ONE portal and each portal renders only its own (lib/portalBrand.cardScope, read by lib/portalCardEngine.renderCards). Set in Portal Manager. card_key stays unique across all portals. No FK: brands are deactivated, never deleted',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

@@ -1088,6 +1088,15 @@ async function listTasks(db, {
  */
 const TASK_LINK_TYPES = new Set(['contact', 'case', 'appt', 'bill', 'event', 'email']);
 
+/**
+ * The task_status values of a task still to do (the rest — Completed, Canceled,
+ * Deleted — are finished). The one list for a caller outside this module that
+ * asks "is that task still open?" (Follow-ups F4b's Flagged chip,
+ * services/followupListService.js); tests/followupFlag.test.js pins it against
+ * the tasks.task_status enum in ref/database.sql.
+ */
+const OPEN_TASK_STATUSES = Object.freeze(['Pending', 'Due Today', 'Overdue']);
+
 function shapeRow(r) {
   let link = null;
   if      (r.task_link_type === 'contact' || (!r.task_link_type && r.contact_id))
@@ -1640,6 +1649,7 @@ async function countRecentSessionKeyTasks(db, rootKeyId) {
 
 module.exports = {
   TASK_LINK_TYPES, // comms-polish-2 C2
+  OPEN_TASK_STATUSES, // Follow-ups F4b: the Flagged chip
   listTasks,
   getTask,
   getTaskHistory,

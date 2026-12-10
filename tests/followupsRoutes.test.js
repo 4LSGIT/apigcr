@@ -32,6 +32,8 @@ const db = {
     if (/FROM api_keys WHERE key_hash/.test(s)) { const r = byHash[params[0]]; return [r ? [{ ...r }] : []]; }
     if (/^UPDATE api_keys SET last_used_at/.test(s)) return [{ affectedRows: 1 }];
     if (/followup_/.test(s)) { followupSql.push(s); return [[]]; }
+    if (/FROM app_settings/.test(s)) return [[]];   // F4b: the list names the default reviewer (none set here)
+    if (/FROM users/.test(s)) { followupSql.push(s); return [[]]; }   // F4b flag / report: a recipient or name read
     throw new Error(`unexpected query: ${s.slice(0, 80)}`);
   }),
   getConnection: jest.fn(async () => { throw new Error('no transaction expected in this suite'); }),
@@ -83,6 +85,39 @@ test.each([[['staff']], [['attorney']], [['admin']], [['it']], [['su']]])('JWT r
   expect(r.status).toBe(200);
   expect(r.body).toMatchObject({ status: 'success', rows: [], groups: [], counts: { open: 0, snoozed: 0 } });
   expect(r.body.firm_tz).toBe(require('../services/followupListService').FIRM_TZ);   // the page renders dates in the firm's zone
+  expect(r.body).toHaveProperty('review_user_id', null);   // F4b: no reviewer setting → the dialog makes the person pick
+});
+
+// ── F4b: Flag (one item) and Report a problem (no item) ─────────────────────
+const F4B = ['/api/followups/7/flag', '/api/followups/report'];
+const send = (path, headers, body) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+  body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+
+test('F4b routes: no credentials → 401; a role without the capability → 403; no query', async () => {
+  for (const p of F4B) expect([p, (await call('POST', p, {})).status]).toEqual([p, 401]);
+  for (const p of F4B) expect([p, (await call('POST', p, tok(['form_dev']))).status]).toEqual([p, 403]);
+  expect(followupSql).toEqual([]);
+});
+
+test('F4b routes: a view-scoped key → 403 naming followups.manage; a manage key and the internal key → 403 no_user; no query, no transaction', async () => {
+  for (const p of F4B) {
+    const v = await send(p, { 'x-api-key': KEYS.view.raw }, { note: 'x', to: 6 });
+    expect([p, v.status, v.body.missingCapability]).toEqual([p, 403, 'followups.manage']);
+    for (const raw of [KEYS.manage.raw, process.env.INTERNAL_API_KEY]) {
+      const r = await send(p, { 'x-api-key': raw }, { note: 'x', to: 6 });
+      expect([p, r.status, r.body.code]).toEqual([p, 403, 'no_user']);
+    }
+  }
+  expect(followupSql).toEqual([]);
+  expect(db.getConnection).not.toHaveBeenCalled();
+});
+
+test('F4b routes: a staff JWT with no note → 400 bad_input before any read', async () => {
+  for (const p of F4B) {
+    const r = await send(p, tok(['staff']), { note: '   ', to: 6 });
+    expect([p, r.status, r.body.code]).toEqual([p, 400, 'bad_input']);
+  }
+  expect(followupSql).toEqual([]);
 });
 
 test('a view-scoped key reads; every action → 403 naming followups.manage, no transaction', async () => {
