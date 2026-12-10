@@ -511,8 +511,11 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   - `prove` from a weak link fails on its own uploads and on every name
     lookup after them (two NO-GO runs before the GO, 73% packet loss to the
     router); the verdict names a failed name lookup as this machine's.
-  The interim `vmc-booking-proxy` Worker sends none of the headers (its
-  visitors share one limiter bucket until it is replaced).
+  First public host routed: virtualmediationcenter.com, 2026-12-10 (brand
+  1's primary public row; the eight path routes name `yc-front-door`;
+  `check` and `prove` GO; a booking link and a dead manage link opened by
+  hand). The earlier `vmc-booking-proxy` Worker holds no route and can be
+  deleted.
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):
   - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
     Worker every limiter keys on Cloudflare's egress address — one bucket for

@@ -15,7 +15,7 @@ The firm runs public-facing businesses that are not "Legal Solutions Group" thro
 5. **Opt-out stays global.** Consent belongs to a destination number (`services/optoutService.js`, SMS scope `all`); the sending line is never consulted, so a STOP to any line stops every brand's automated texts. This over-honours, which is the safe direction.
 6. **Per brand:** the manage-page cancel and reschedule templates and the fallback link. **Firm-wide:** `manage_allow_cancel` / `manage_allow_reschedule` / `manage_allow_rebook`, the cutoff and the horizon.
 7. **`{{firm.*}}` is merged** (brand override, else firm), with one limit: in the merge, `attorney_name`, `debt_relief_statement` and `ad_label` always return the firm's values, and a template for a brand that is not the law firm must not use them. A MARKETING email is the exception (Fred, 2026-12-09): each brand sets those three lines for its own marketing footer — the firm's, none, or its own text (`brands.marketing_footer`, "Marketing campaigns (BR9)" below).
-8. **`brands.public_url` carries the brand's base URL.** The hosts table's nullable `brand_id` (hosts-routes S3c) is the fallback behind it: a brand without a `public_url` uses its primary public host, else the firm's. No production host row carries a brand until hosts-routes S4.
+8. **`brands.public_url` carries the brand's base URL.** The hosts table's nullable `brand_id` (hosts-routes S3c) is the fallback behind it: a brand without a `public_url` uses its primary public host, else the firm's. In production virtualmediationcenter.com is brand 1's primary public host row (hosts-routes S4c, 2026-12-10).
 9. **`brands` is readable by reports and Casey**: it joins `lib/reportSchema/manifest.js`, with the grant re-provision step before the backend deploys.
 
 ## The client-facing surfaces
@@ -127,7 +127,7 @@ Shared file lanes: `routes/api.bookingViews.js`, `public/bookingviewsmanager.htm
 
 ## Interim in place
 
-- Cloudflare Worker `vmc-booking-proxy`: seven routes on virtualmediationcenter.com proxy `/b`, `/book`, `/api/book`, `/m`, `/api/m`, `/api/manage-config` to the firm's host and swap in VMC's favicon. It sends no `x-original-host`. The app sees Cloudflare's IP, so all VMC visitors share the per-IP limits (reads 30/min, bookings 5/10 min). The hosts arc's front-door Worker replaces it.
+- None on virtualmediationcenter.com: eight path routes (`/b/*`, `/book/*`, `/api/book/*`, `/m`, `/m/*`, `/api/m/*`, `/api/manage-config`, `/api/readonly/front-door*`) send the app's paths to the front-door Worker `yc-front-door`, which rewrites nothing and passes the visitor's own address, so the per-IP limits (reads 30/min, bookings 5/10 min) count per visitor; every other path is VMC's own site (`ref/FRONT_DOOR_RUNBOOK.md`, "A brand's public host on someone else's site"). The earlier Worker `vmc-booking-proxy` holds no route.
 
 ## Prerequisites outside the code
 
