@@ -1449,6 +1449,8 @@ tests/brands.mysql.test.js
 tests/brandsBr1.test.js
 tests/brandsBr10.test.js
 tests/brandsBr11.test.js
+tests/brandsBr12.mysql.test.js
+tests/brandsBr12.test.js
 tests/brandsBr2.manage.test.js
 tests/brandsBr2.mysql.test.js
 tests/brandsBr2.test.js

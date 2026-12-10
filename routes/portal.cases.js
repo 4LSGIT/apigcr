@@ -30,6 +30,7 @@ const router = express.Router();
 
 const requireAuth = require('../lib/auth.requireAuth');
 const portalCases = require('../services/portalCaseService');
+const portalBrand = require('../lib/portalBrand');   // which portal this is: its cases only (BR12)
 
 const NOT_FOUND = { status: 'error', message: 'Not found' };
 
@@ -40,7 +41,7 @@ router.get(
   requireAuth({ audience: 'contact' }),
   async (req, res) => {
     try {
-      const cases = await portalCases.listCases(req.db, req.auth.contactId);
+      const cases = await portalCases.listCases(req.db, req.auth.contactId, portalBrand.brandIdOf(req));
       res.json({ status: 'success', cases });
     } catch (err) {
       console.error('[portal] cases list error:', err.message);
@@ -59,7 +60,8 @@ router.get(
       const view = await portalCases.getCaseView(
         req.db,
         req.auth.contactId,
-        req.params.caseId
+        req.params.caseId,
+        portalBrand.brandIdOf(req)
       );
       if (!view) return res.status(404).json(NOT_FOUND);
 

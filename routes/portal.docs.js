@@ -42,6 +42,7 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const portalDocs = require('../services/portalDocsService');
+const portalBrand = require('../lib/portalBrand');   // which portal this is: its cases only (BR12)
 
 const NOT_FOUND    = { status: 'error', message: 'Not found' };
 const RATE_LIMITED = { status: 'error', message: 'Too many requests. Please try again later.' };
@@ -69,7 +70,7 @@ router.get(
   async (req, res) => {
     try {
       const docs = await portalDocs.listDocs(
-        req.db, req.auth.contactId, req.params.caseId
+        req.db, req.auth.contactId, req.params.caseId, portalBrand.brandIdOf(req)
       );
       if (!docs) return res.status(404).json(NOT_FOUND);
 
@@ -101,7 +102,8 @@ router.post(
       const { item_id, filename, size, content_type } = req.body || {};
       const result = await portalDocs.createUploadLink(
         req.db, req.auth.contactId, req.params.caseId,
-        { itemId: item_id, filename, size, contentType: content_type }
+        { itemId: item_id, filename, size, contentType: content_type },
+        portalBrand.brandIdOf(req)
       );
       if (!result) return res.status(404).json(NOT_FOUND);
 
@@ -132,7 +134,8 @@ router.post(
     try {
       const { batch, file, comment } = req.body || {};
       const result = await portalDocs.recordLanded(
-        req.db, req.auth.contactId, req.params.caseId, { batch, file, comment }
+        req.db, req.auth.contactId, req.params.caseId, { batch, file, comment },
+        portalBrand.brandIdOf(req)
       );
       if (!result) return res.status(404).json(NOT_FOUND);
 
@@ -161,7 +164,8 @@ router.post(
     try {
       const { files, comment, batch } = req.body || {};
       const ctx = await portalDocs.completeUpload(
-        req.db, req.auth.contactId, req.params.caseId, { files, comment, batch }
+        req.db, req.auth.contactId, req.params.caseId, { files, comment, batch },
+        portalBrand.brandIdOf(req)
       );
       if (!ctx) return res.status(404).json(NOT_FOUND);
 

@@ -59,7 +59,11 @@ actually using this" is the default view.
 
 - **Home** — a greeting and whatever home-placement cards you've configured.
   There is no case on this page, by design.
-- **My Cases** — their matters.
+- **My Cases** — their matters: the cases they are Primary or Secondary on.
+  A case that belongs to a [brand](../05-Subsystems/18-brands.md) is not
+  listed here and does not open by its link — each portal shows its own
+  cases, and this is the firm's. "I can't see my case" from a client whose
+  case has a brand is this rule, not a fault.
 - **A case** — the next steps from the [pipeline](../01-YisraCase-overview/13-pipelines.md),
   plus the case-placement cards.
 - **Documents** — what they've sent and what's been shared back.

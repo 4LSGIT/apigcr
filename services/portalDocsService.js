@@ -157,7 +157,10 @@ function clientStatus(status) {
 // would couple the two worktrees. Join is by value equality
 // (case_relate_case_id varchar(8) vs cases.case_id varchar(20) —
 // historical, works, leave it alone). Projection whitelist ONLY.
-async function _scopedCaseRow(db, contactId, caseId) {
+async function _scopedCaseRow(db, contactId, caseId, brandId = null) {
+  // ...and of THIS portal: the brand's cases on a brand's portal, the cases
+  // with no brand on the firm's (lib/portalBrand.js caseScope).
+  const scope = require('../lib/portalBrand').caseScope(brandId);   // lazy require (convention)
   const [[row]] = await db.query(
     `SELECT c.case_id,
             COALESCE(c.case_number_full, c.case_number, c.case_id) AS case_display
@@ -165,9 +168,9 @@ async function _scopedCaseRow(db, contactId, caseId) {
        JOIN cases c ON c.case_id = cr.case_relate_case_id
       WHERE cr.case_relate_client_id = ?
         AND cr.case_relate_case_id = ?
-        AND cr.case_relate_type IN ('Primary','Secondary')
+        AND cr.case_relate_type IN ('Primary','Secondary')${scope.sql}
       LIMIT 1`,
-    [contactId, caseId]
+    [contactId, caseId, ...scope.params]
   );
   return row || null;
 }
@@ -198,8 +201,8 @@ async function _scopedCaseRow(db, contactId, caseId) {
  *   items:{id:number, name:string, status:'needed'|'received'}[]} | null>}
  *   null = out of scope / nonexistent (route → uniform 404).
  */
-async function listDocs(db, contactId, caseId) {
-  const caseRow = await _scopedCaseRow(db, contactId, caseId);
+async function listDocs(db, contactId, caseId, brandId = null) {
+  const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
 
   const [rows] = await db.query(
@@ -265,8 +268,8 @@ async function _caseItemMap(db, canonicalCaseId, itemIds) {
  * @returns {Promise<{case_id:string, link:string} | null>}
  *   null = out of scope. Throws .status 400/404 errors otherwise.
  */
-async function createUploadLink(db, contactId, caseId, opts = {}) {
-  const caseRow = await _scopedCaseRow(db, contactId, caseId);
+async function createUploadLink(db, contactId, caseId, opts = {}, brandId = null) {
+  const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
   const cid = caseRow.case_id;
 
@@ -341,8 +344,8 @@ async function createUploadLink(db, contactId, caseId, opts = {}) {
  * @returns {Promise<{case_id:string, accepted:boolean}|null>} null = out of scope.
  *   Throws .status 400 for a bad body.
  */
-async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}) {
-  const caseRow = await _scopedCaseRow(db, contactId, caseId);
+async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}, brandId = null) {
+  const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
   const cid = caseRow.case_id;
 
@@ -396,8 +399,8 @@ async function recordLanded(db, contactId, caseId, { batch, file, comment } = {}
  * @returns {Promise<object|null>} null = out of scope; else the
  *   notification context for sendUploadNotifications.
  */
-async function completeUpload(db, contactId, caseId, { files, comment, batch } = {}) {
-  const caseRow = await _scopedCaseRow(db, contactId, caseId);
+async function completeUpload(db, contactId, caseId, { files, comment, batch } = {}, brandId = null) {
+  const caseRow = await _scopedCaseRow(db, contactId, caseId, brandId);
   if (!caseRow) return null;
   const cid = caseRow.case_id;
 
@@ -513,4 +516,5 @@ module.exports = {
   // ALLOWED_EXTENSIONS rather than forking a second copy of it.
   _extOf: extOf,
   _clientStatus: clientStatus,
+  _scopedCaseRow,   // the scope query itself, for the real-engine twin (tests/brandsBr12.mysql.test.js)
 };

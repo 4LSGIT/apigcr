@@ -331,7 +331,11 @@ body. Governing migrations in `ref/migrations/`.*
   the hosts arc gives a brand's portal a host; `portal.branding` lays the brand over the
   firm's values and `portalAuthService.requestPin({brandId})` names and sends the code
   as the brand. The two callers never read a host or a request value themselves — only
-  the seam's id: the branding route is unauthenticated. Resolver: §8. Operator
+  the seam's id: the branding route is unauthenticated. EACH PORTAL SHOWS ITS OWN CASES
+  (BR12): `portalBrand.caseScope(id)` — `c.brand_id IS NULL` on the firm's portal, `= ?`
+  on a brand's — is in every statement that decides which case a client reads (the list,
+  a case by id, its documents); a new portal read of a case takes the clause and the
+  seam's id in the same slice (`tests/brandsBr12.test.js` inventories every route of `routes/portal.*.js`). Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three

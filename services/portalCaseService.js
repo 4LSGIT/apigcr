@@ -76,6 +76,7 @@ const pipelineService = require('./pipelineService');
 const requirementService = require('./requirementService');
 const portalCardEngine = require('../lib/portalCardEngine');
 const { utcToLocal } = require('./timezoneService');
+const { caseScope } = require('../lib/portalBrand');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHARED HELPERS
@@ -482,15 +483,16 @@ const VIEW_COLUMNS =
 
 /** Fetch the contact's in-scope case rows (whitelisted columns), newest
  *  case_open_date first (NULL dates last), deterministic tiebreak. */
-async function _scopedCaseRows(db, contactId) {
+async function _scopedCaseRows(db, contactId, brandId = null) {
+  const scope = caseScope(brandId);   // this portal's cases only (lib/portalBrand.js)
   const [rows] = await db.query(
     `SELECT ${SCOPE_COLUMNS}, c.case_open_date
        FROM case_relate cr
        JOIN cases c ON c.case_id = cr.case_relate_case_id
       WHERE cr.case_relate_client_id = ?
-        AND cr.case_relate_type IN ('Primary','Secondary')
+        AND cr.case_relate_type IN ('Primary','Secondary')${scope.sql}
       ORDER BY (c.case_open_date IS NULL), c.case_open_date DESC, c.case_id ASC`,
-    [contactId]
+    [contactId, ...scope.params]
   );
   // Dedupe by case_id in JS (a contact holding both Primary AND Secondary on
   // one case would otherwise duplicate; none exist today — cheap insurance
@@ -517,11 +519,13 @@ async function _scopedCaseRows(db, contactId) {
  *
  * @param {object} db        mysql2 pool
  * @param {number} contactId authenticated portal contact
+ * @param {number|null} [brandId] the portal's brand (lib/portalBrand.js);
+ *                           null = the firm's portal: cases with no brand
  * @returns {Promise<{case_id:string, title:string, docket:string|null,
  *                    current_stage_label:string|null}[]>}
  */
-async function listCases(db, contactId) {
-  const rows = await _scopedCaseRows(db, contactId);
+async function listCases(db, contactId, brandId = null) {
+  const rows = await _scopedCaseRows(db, contactId, brandId);
 
   const out = [];
   for (const row of rows) {
@@ -587,16 +591,17 @@ async function listCases(db, contactId) {
  *                 link:{url:string,label:string}|null,
  *                 coded_key:string|null, placement:string}>} | null>}
  */
-async function getCaseView(db, contactId, caseId) {
+async function getCaseView(db, contactId, caseId, brandId = null) {
+  const scope = caseScope(brandId);   // a case of another portal is a 404 here, as in the list
   const [[row]] = await db.query(
     `SELECT ${VIEW_COLUMNS}
        FROM case_relate cr
        JOIN cases c ON c.case_id = cr.case_relate_case_id
       WHERE cr.case_relate_client_id = ?
         AND cr.case_relate_case_id = ?
-        AND cr.case_relate_type IN ('Primary','Secondary')
+        AND cr.case_relate_type IN ('Primary','Secondary')${scope.sql}
       LIMIT 1`,
-    [contactId, caseId]
+    [contactId, caseId, ...scope.params]
   );
   if (!row) return null;
 

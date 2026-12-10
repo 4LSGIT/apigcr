@@ -3008,6 +3008,16 @@ with the other two tabs".
   shows on the case; a contact related to that case sees it only when the run
   names the contact too.
 
+## From the brands arc — the portal (2026-12-10)
+
+- **"Show related" on a portal.** Each portal shows only its own cases
+  (BR12). Fred: if clients with cases under the firm and a brand need it, add
+  a control that lists the other portal's cases — or links to that portal.
+- **What a brand's portal still says as the firm.** The pages' "Client
+  Portal" titles and header text, a card's `{{firm.*}}`, and the staff notice
+  of a callback request (it does not say which portal asked). Nothing in
+  `public/portal/` reads the branding answer's `site_url` or `phone`.
+
 ## From the brands arc — BR7 (2026-12-09)
 
 - **`campaigns.send_snapshot`'s column COMMENT does not name the brand keys.**

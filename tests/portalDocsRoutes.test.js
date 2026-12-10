@@ -189,7 +189,7 @@ describe('GET /api/portal/cases/:caseId/docs', () => {
   test('service receives (db, authed contactId, raw :caseId) — never a body-supplied id', async () => {
     portalDocs.listDocs.mockResolvedValue({ case_id: 'AbCdEf12', has_upload: true, items: [] });
     await call('GET', '/api/portal/cases/ABCDEF12/docs');
-    expect(portalDocs.listDocs).toHaveBeenCalledWith(DB, CONTACT_ID, 'ABCDEF12');
+    expect(portalDocs.listDocs).toHaveBeenCalledWith(DB, CONTACT_ID, 'ABCDEF12', null);   // null: the firm's portal (BR12)
   });
 
   test('null (out of scope / nonexistent) → uniform 404', async () => {
@@ -243,7 +243,8 @@ describe('POST /api/portal/cases/:caseId/docs/upload-link', () => {
 
     expect(portalDocs.createUploadLink).toHaveBeenCalledWith(
       DB, CONTACT_ID, 'AbCdEf12',
-      { itemId: 7, filename: 'a.pdf', size: 100, contentType: 'application/pdf' }
+      { itemId: 7, filename: 'a.pdf', size: 100, contentType: 'application/pdf' },
+      null
     );
     // Unknown body keys are dropped by the destructure, not forwarded.
     expect(Object.keys(portalDocs.createUploadLink.mock.calls[0][3]).sort())
@@ -328,7 +329,7 @@ describe('POST /api/portal/cases/:caseId/docs/upload-complete', () => {
     expect(res.json).toEqual({ status: 'success', message: 'Notification received. Thank you!' });
     expect(JSON.stringify(res.json)).not.toContain('dropbox.com');
     expect(portalDocs.completeUpload).toHaveBeenCalledWith(
-      DB, CONTACT_ID, 'AbCdEf12', { files: body.files, comment: 'here you go' }
+      DB, CONTACT_ID, 'AbCdEf12', { files: body.files, comment: 'here you go' }, null
     );
     expect(finished[0].portalCaseId).toBe('AbCdEf12');
   });
@@ -409,7 +410,7 @@ describe('POST /api/portal/cases/:caseId/docs/upload-complete — the batch key 
     const files = [{ name: 'a.pdf', item_id: 7 }];
     const res = await call('POST', COMPLETE_URL, { body: { files, comment: 'x', batch: KEY } });
     expect(res.status).toBe(200);
-    expect(portalDocs.completeUpload).toHaveBeenCalledWith(DB, CONTACT_ID, 'AbCdEf12', { files, comment: 'x', batch: KEY });
+    expect(portalDocs.completeUpload).toHaveBeenCalledWith(DB, CONTACT_ID, 'AbCdEf12', { files, comment: 'x', batch: KEY }, null);
     expect(portalDocs.sendUploadNotifications).toHaveBeenCalledWith(DB, { case_id: 'AbCdEf12', batch: KEY });
   });
 });
@@ -426,7 +427,7 @@ describe('POST /api/portal/cases/:caseId/docs/upload-landed', () => {
     const res = await call('POST', LANDED_URL.replace('AbCdEf12', 'abcdef12'), { body: { ...body, contact_id: 999, extra: 1 } });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ status: 'success' });
-    expect(portalDocs.recordLanded).toHaveBeenCalledWith(DB, CONTACT_ID, 'abcdef12', { batch: KEY, file: body.file, comment: 'taxes' });
+    expect(portalDocs.recordLanded).toHaveBeenCalledWith(DB, CONTACT_ID, 'abcdef12', { batch: KEY, file: body.file, comment: 'taxes' }, null);
     expect(finished[0].portalCaseId).toBe('AbCdEf12');
   });
 
@@ -468,7 +469,7 @@ describe('POST /api/portal/cases/:caseId/docs/upload-landed', () => {
     portalDocs.recordLanded.mockResolvedValue({ case_id: 'AbCdEf12', accepted: false });
     const res = await call('POST', LANDED_URL);
     expect(res.status).toBe(200);
-    expect(portalDocs.recordLanded).toHaveBeenCalledWith(DB, CONTACT_ID, 'AbCdEf12', { batch: undefined, file: undefined, comment: undefined });
+    expect(portalDocs.recordLanded).toHaveBeenCalledWith(DB, CONTACT_ID, 'AbCdEf12', { batch: undefined, file: undefined, comment: undefined }, null);
   });
 });
 

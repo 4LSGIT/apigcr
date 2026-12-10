@@ -222,9 +222,13 @@ follows it. A document already sent keeps what it said.
   show a brand when it is opened on that brand's own portal address (its
   logo and browser-tab icon on every portal page, and a login code named
   and sent as the brand), but no brand has a portal address yet,
-  so every client sees the firm's portal. What a signed-in client sees — the
-  cases, the cards — is not branded. `{{brand.*}}` is refused in portal
-  cards, and in e-sign fields (an e-sign template's firm fields follow the
+  so every client sees the firm's portal. The cards a signed-in client sees
+  are not branded. **Which cases they see is:** each portal shows its own —
+  the firm's portal shows only cases with no brand, a brand's portal only
+  that brand's. So a case you give a brand disappears from the client's
+  portal until that brand has a portal address of its own; a client with
+  cases under the firm and under a brand signs in to each. `{{brand.*}}` is
+  refused in portal cards, and in e-sign fields (an e-sign template's firm fields follow the
   case's brand by themselves — "Documents for a brand's case" above).
 - **Workflow steps** in a run that is tied to no appointment and no case. A workflow
   step can use `{{firm.*}}`, `{{brand.*}}` and `{{staff.*}}`, but the brand
