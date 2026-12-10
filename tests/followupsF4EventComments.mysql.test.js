@@ -52,12 +52,15 @@ describe('the record and the texts (ungated)', () => {
       'no_reply_needed', 'triage_failed', 'restored', 'done', 'snoozed', 'not_needed', 'reassigned', 'task_made'];
     for (const a of F4_ACTIONS) expect(action).toMatch(new RegExp(`(^| )${a}( |$)`));
   });
-  test('the old comments are the ones ref/database.sql carries today (or F4\'s, once applied; or F4b\'s after it)', () => {
+  test('the old comments are the ones ref/database.sql carries today (or F4\'s, once applied; or F4b\'s, then F3b\'s after it)', () => {
     const lines = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
-    const later = new Map(require('../scripts/followupsF4bEventComments').TARGETS.map((t) => [t[0], t[4]]));
+    const later = new Map(require('../scripts/followupsF4bEventComments').TARGETS.map((t) => [t[0], [t[4]]]));
+    for (const t of require('../scripts/followupsF3bComments').TARGETS) {
+      if (t[0] === 'followup_events') later.set(t[1], [...(later.get(t[1]) || []), t[5]]);
+    }
     for (const [name, , , oldC, newC] of script.TARGETS) {
       const m = lines.match(new RegExp('CREATE TABLE `followup_events`[\\s\\S]*?\\n  `' + name + '` [^\\n]*COMMENT \'((?:[^\']|\'\')*)\''));
-      expect([name, [oldC, newC, later.get(name)].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
+      expect([name, [oldC, newC, ...(later.get(name) || [])].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
     }
   });
   test('the test-database override refuses anything that could be production', () => {

@@ -27,6 +27,13 @@
  *   - writes ONE followup_events row, actor 'user:<users.user>' — the format F2's
  *     --retriage (latest event actor = 'system' only) and the eval (closed_by set)
  *     already read as a person — and sets closed_by on every close;
+ *   - a DIGEST BUTTON (F3b: the followup_digest_action internal function behind a
+ *     CTA link) acts through the same spans with actor 'cta' and detail
+ *     { for_user, digest_id, via: 'digest' } added, closed_by = the recipient the
+ *     link was minted for: still a person's close, never "dropped", never re-opened.
+ *     Only done / snooze / not_needed, and only through act()'s `cta` OPTION — the
+ *     routes never pass it, and a request body's actor / as / detail keys are
+ *     overwritten, never read;
  *   - answers { changed, item (the list's row shape), changes (the field diff the
  *     sync bus carries) }.
  *
@@ -101,6 +108,9 @@ const toDate = (v) => {
 };
 const isoSec = (v) => { const d = toDate(v); return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 19) : null; };
 const actorOf = (userId) => `user:${userId}`;
+/** A digest button's actor (F3b); its detail names the recipient (for_user). */
+const CTA_ACTOR = 'cta';
+const CTA_ACTIONS = new Set(['done', 'snooze', 'not_needed']);
 const ACTIVE = new Set(['open', 'snoozed']);
 
 function clip(s, n = SNIPPET_CHARS) {
@@ -109,9 +119,10 @@ function clip(s, n = SNIPPET_CHARS) {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
-async function logEvent(conn, itemId, userId, action, detail) {
+async function logEvent(conn, itemId, userId, action, detail, as = null) {
+  const d = as ? { ...(detail || {}), ...as.detail } : detail;
   await conn.query('INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, ?, ?, ?)',
-    [itemId, actorOf(userId), action, detail ? JSON.stringify(detail) : null]);
+    [itemId, as ? CTA_ACTOR : actorOf(userId), action, d ? JSON.stringify(d) : null]);
 }
 
 /**
@@ -173,12 +184,12 @@ function followingHandle(conn, db) {
   return h;
 }
 
-async function closeItem(conn, row, userId, reason, action, detail) {
+async function closeItem(conn, row, userId, reason, action, detail, as = null) {
   const [r] = await conn.query(
     `UPDATE followup_items SET state = 'done', closed_at = UTC_TIMESTAMP(), closed_by = ?, close_reason = ?, snooze_until = NULL
       WHERE id = ? AND state IN ('open', 'snoozed')`, [userId, reason, row.id]);
   if (r.affectedRows !== 1) throw err(409, 'The follow-up changed while closing it', 'changed');
-  await logEvent(conn, row.id, userId, action, { from_state: row.state, ...(detail || {}) });
+  await logEvent(conn, row.id, userId, action, { from_state: row.state, ...(detail || {}) }, as);
   const [[after]] = await conn.query('SELECT closed_at FROM followup_items WHERE id = ?', [row.id]);
   return { state: 'done', close_reason: reason, closed_by: userId, closed_at: toDate(after.closed_at).toISOString(), snooze_until: null };
 }
@@ -186,7 +197,7 @@ async function closeItem(conn, row, userId, reason, action, detail) {
 async function spanDone(conn, row, a, reason, action) {
   if (!ACTIVE.has(row.state)) return { changed: false, message: closedMessage(row) };
   assertNotChanged(row, a.expect_last_inbound_at);
-  return { changed: true, changes: await closeItem(conn, row, a.userId, reason, action) };
+  return { changed: true, changes: await closeItem(conn, row, a.userId, reason, action, null, a.as) };
 }
 
 async function spanSnooze(conn, row, a) {
@@ -197,7 +208,7 @@ async function spanSnooze(conn, row, a) {
     return { changed: false, message: 'Already snoozed until then.' };
   }
   await conn.query("UPDATE followup_items SET state = 'snoozed', snooze_until = ? WHERE id = ?", [until, row.id]);
-  await logEvent(conn, row.id, a.userId, 'snoozed', { from_state: row.state, until: until.toISOString() });
+  await logEvent(conn, row.id, a.userId, 'snoozed', { from_state: row.state, until: until.toISOString() }, a.as);
   return { changed: true, changes: { state: 'snoozed', snooze_until: until.toISOString() } };
 }
 
@@ -285,14 +296,21 @@ async function spanRestore(conn, row, a) {
  * Apply one action. → { changed, item, changes, message?, merged_into?, task_id? }
  * Throws { status, code } — 400 bad_input, 404 not_found, 409 changed.
  */
-async function act(db, id, action, body = {}, { userId, now = new Date() } = {}) {
+async function act(db, id, action, body = {}, { userId, now = new Date(), cta = null } = {}) {
   if (!ACTIONS.includes(action)) throw err(400, 'unknown action', 'bad_input');
   if (!/^\d{1,10}$/.test(String(id))) throw err(404, 'Follow-up not found', 'not_found');
   if (userId == null || !isUserId(userId)) {
     throw err(403, 'Follow-up actions are a staff member\'s; this caller has no user', 'no_user');
   }
+  // A digest button (F3b): the option only — never the body.
+  let as = null;
+  if (cta != null) {
+    if (!CTA_ACTIONS.has(action)) throw err(400, 'a digest button only marks done, snoozes or marks not needed', 'bad_input');
+    if (!/^\d{1,10}$/.test(String(cta.digest_id)) || Number(cta.digest_id) < 1) throw err(400, 'digest_id must be a positive integer', 'bad_input');
+    as = { detail: { for_user: Number(userId), digest_id: Number(cta.digest_id), via: 'digest' } };
+  }
   const { withTransaction } = require('../lib/withTransaction'); // lazy require (convention)
-  const a = { ...body, userId: Number(userId), now, _handles: [] };
+  const a = { ...body, userId: Number(userId), now, _handles: [], as };
   let out;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -360,13 +378,16 @@ async function eventsOf(db, id) {
   const [rows] = await db.query(
     `SELECT e.id, e.at, e.actor, e.action, e.detail, u.user_name
        FROM followup_events e
-       LEFT JOIN users u ON e.actor LIKE 'user:%' AND u.user = CAST(SUBSTRING(e.actor, 6) AS UNSIGNED)
+       LEFT JOIN users u ON (e.actor LIKE 'user:%' AND u.user = CAST(SUBSTRING(e.actor, 6) AS UNSIGNED))
+         OR (e.actor = 'cta' AND u.user = CAST(JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.for_user')) AS UNSIGNED))
       WHERE e.item_id = ? ORDER BY e.id DESC LIMIT ${EVENTS_MAX}`, [id]);
   return rows.map((r) => {
     let detail = r.detail;
     if (typeof detail === 'string') { try { detail = JSON.parse(detail); } catch { detail = null; } }
     detail = withoutModelText(detail);
-    return { id: Number(r.id), at: toDate(r.at).toISOString(), actor: r.actor, actor_name: r.actor === 'system' ? 'System' : r.user_name || r.actor,
+    const name = r.actor === 'system' ? 'System'
+      : r.actor === CTA_ACTOR ? `${r.user_name || 'Someone'} (email button)` : r.user_name || r.actor;
+    return { id: Number(r.id), at: toDate(r.at).toISOString(), actor: r.actor, actor_name: name,
       action: r.action, detail: detail || null };
   });
 }

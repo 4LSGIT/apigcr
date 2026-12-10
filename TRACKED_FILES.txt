@@ -763,6 +763,7 @@ ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
 ref/migrations/2026-12-10_brands_br13_portal_cards_brand_id.sql
 ref/migrations/2026-12-10_followups_f3.sql
+ref/migrations/2026-12-10_followups_f3b_comments.sql
 ref/migrations/2026-12-10_followups_f4_event_comments.sql
 ref/migrations/2026-12-10_followups_f4b_event_comments.sql
 ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
@@ -1045,6 +1046,7 @@ scripts/followupsF2Eval.js
 scripts/followupsF2Migrate.js
 scripts/followupsF3DryRender.js
 scripts/followupsF3Migrate.js
+scripts/followupsF3bComments.js
 scripts/followupsF4EventComments.js
 scripts/followupsF4bEventComments.js
 scripts/formDraftUpdatedAtMs.js
@@ -1843,6 +1845,7 @@ tests/followupActions.mysql.test.js
 tests/followupActions.test.js
 tests/followupDigest.mysql.test.js
 tests/followupDigest.test.js
+tests/followupDigestButtons.mysql.test.js
 tests/followupFlag.mysql.test.js
 tests/followupFlag.test.js
 tests/followupList.mysql.test.js
@@ -1856,6 +1859,7 @@ tests/followupsF0.test.js
 tests/followupsF0SurveyFixture.test.js
 tests/followupsF1bSentBy.mysql.test.js
 tests/followupsF1bSentByCallers.test.js
+tests/followupsF3bComments.mysql.test.js
 tests/followupsF4EventComments.mysql.test.js
 tests/followupsF4bEventComments.mysql.test.js
 tests/followupsRoutes.test.js

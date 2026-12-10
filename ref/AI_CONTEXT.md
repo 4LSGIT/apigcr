@@ -4645,8 +4645,8 @@ Manual: 01-YisraCase-overview/02-contacts.md.
 
 Design and as-built record: `ref/FOLLOWUPS_DESIGN.md` (§5 the engine, §13 per
 slice). F1 (12-09) is the sweep and F2 (12-09) triage, both shipped dark; F3
-(12-10) the daily digest, shipped dark; F4 (12-10) is the page; the
-acknowledgement (F5) is not built.
+(12-10) the daily digest, shipped dark, with F3b's buttons (12-10); F4 (12-10)
+is the page; the acknowledgement (F5) is not built.
 
 **Sweep (F1):** `followup_sweep` (recurring job `idempotency_key
 followup_sweep`, every 10 min; CTA-denied; switch `followup_sweep_enabled`,
@@ -4761,8 +4761,8 @@ out), own items plus unowned; Due soon = `effective_priority` 'high' only
 `personal` excluded outright; F4's
 `unknown_calls` group is the one collapsed line, never re-derived; every item
 string escaped; links ids only: `<app_url>/?open=tabFollowups[~item-<id>]`
-(`PAGE_PATH`, `ITEM_SUFFIX`; the item link sits in each item's action row, where
-buttons will go), a contact party's name and the matter → `lib/shellLinks`
+(`PAGE_PATH`, `ITEM_SUFFIX`; the item link sits in each item's action row, after
+the buttons), a contact party's name and the matter → `lib/shellLinks`
 `contactLink` / `caseLink` (`?files=` form only; an id off the shell's shape
 gets no link, never the legacy search form); the text part carries the item
 link only. Migration: `scripts/followupsF3Migrate.js`
@@ -4771,6 +4771,41 @@ link only. Migration: `scripts/followupsF3Migrate.js`
 unless the live build registers `followup_digest` and the switch reads `'0'`).
 Dry render (sends and writes nothing): `scripts/followupsF3DryRender.js --user
 <id>`. Twin: `tests/followupDigest.mysql.test.js`. Design §13 F3.
+
+**Digest buttons (F3b):** Done / Snooze 2 days / Not needed under each listed
+item = ONE `once` CTA per item minted by the tick after its claim
+(`mintButtons`; `mint_source` `su` as the active SU, the `lib/alerting.js`
+pattern; `protection` `none`; 4-day expiry; switch `followup_digest_buttons`,
+on unless `'0'`, no seed). Plan step `followup_digest_action`
+(`lib/internal_functions/followupDigest.js`), CTA-ELIGIBLE ON PURPOSE, every
+param frozen (`item_id`, `action`, `for_user`, `digest_id`,
+`expect_last_inbound_at`, `snooze_days`). Invariants: (1) it acts only through
+`followupActionService.act(…, { cta: { digest_id } })` — actor `cta`, detail
+`{for_user, digest_id, via:'digest'}`, `closed_by` = `for_user`; the routes
+never pass `cta`, and a body's `actor` / `as` / `cta` / `detail` is ignored.
+(2) Anything that runs internal functions can NAME it (engine, test-step,
+scheduled jobs and the `executeJob` dispatchers, another SU mint,
+`create_cta`); what holds them is the CLICK BINDING: it acts only while a
+`running` `cta_executions` row (inserted with the claim, before the plan)
+exists for the `cta_links` row whose id the ledger recorded for that item
+(`followup_digests.shown.buttons`; an SU's same-name hand-mint has another
+id) — named `buttonName(item, digest)`, su, once, spent, attributed to
+`for_user`, that option, one step, the frozen params exactly the ones handed
+in, younger than `BUTTON_CLICK_WINDOW_MIN`. An SU with the DB console is
+outside the guard. Also: refused with
+`_execution_id`; `expect_last_inbound_at` required; the item listed in the
+`shown` of a `followup_digests` row of `for_user` in `claimed` / `sent` /
+`unsure`, at most `BUTTON_DIGEST_MAX_AGE_DAYS` old (`shown` is written before
+the send — a DB error there is pre-send, `failed` and retried — so a row
+without it accepts nothing); `for_user` active staff with
+`followups.manage`. The digest's audience is staff with `followups.view`. (3) Every expected no-op is `success: true`
+with "Nothing changed: …" — a `success:false` fails the CTA execution and
+pages IT. (4) The mail links the GET confirm page (never acts); the pages show
+the digest date and the button labels only. (5) A failed mint costs that line
+its buttons, never the digest or the ledger; one `followup_digest_buttons`
+alert per person per day. (6) The dry render mints nothing
+(`ctaLinks.PLACEHOLDER_TOKEN`). Twin: `tests/followupDigestButtons.mysql.test.js`.
+Comments: `scripts/followupsF3bComments.js --apply` (after F4b's). Design §13 F3b.
 
 **Page (F4):** `public/followups.html` (`#tabFollowups`; registry item
 `followups`, gate `followups.view`) → `routes/api.followups.js` →

@@ -54,11 +54,12 @@ describe('the record and the texts (ungated)', () => {
     expect(script.TARGETS.map((x) => x[0])).toEqual(['action', 'detail']);
     for (const [name, ddl, short, oldC] of script.TARGETS) expect([ddl, short, oldC]).toEqual([f4.get(name)[1], f4.get(name)[2], f4.get(name)[4]]);
   });
-  test('the old comments are the ones ref/database.sql carries today (or F4b\'s, once applied)', () => {
+  test('the old comments are the ones ref/database.sql carries today (or F4b\'s, once applied; or F3b\'s after it)', () => {
     const lines = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
+    const later = new Map(require('../scripts/followupsF3bComments').TARGETS.filter((t) => t[0] === 'followup_events').map((t) => [t[1], t[5]]));
     for (const [name, , , oldC, newC] of script.TARGETS) {
       const m = lines.match(new RegExp('CREATE TABLE `followup_events`[\\s\\S]*?\\n  `' + name + '` [^\\n]*COMMENT \'((?:[^\']|\'\')*)\''));
-      expect([name, [oldC, newC].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
+      expect([name, [oldC, newC, later.get(name)].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
     }
   });
   test('the test-database override refuses anything that could be production', () => {

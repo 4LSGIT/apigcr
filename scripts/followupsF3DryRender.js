@@ -6,6 +6,9 @@
  * to files. SENDS NOTHING and WRITES NOTHING to the database: it reads the
  * settings, the person's users row and F4's read model, renders through the
  * same code the tick uses (followupDigestService.buildFor), and writes
+ * (it MINTS NO BUTTON: with followup_digest_buttons on, each item's Done /
+ * Snooze / Not needed links carry ctaLinks' '<token>' placeholder on the real
+ * host — the layout and URL shape the mail would have, no cta_links row)
  *   <out>.html   the mail's HTML part
  *   <out>.txt    the subject line, then the plain-text part
  *   <out>.json   what the ledger's `shown` would record (item ids per group)
@@ -49,7 +52,8 @@ async function dryRender(pool, opts, { log = console.log, writeFile = fs.writeFi
   const cfg = await digest.readConfig(pool);
   if (cfg.problems.length) log(`  ! settings the live tick would stop on: ${cfg.problems.join('; ')}`);
   const [[t]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'followup_digests'");
-  const deps = {};
+  // F3b: never mints — the buttons carry ctaLinks' placeholder token (the real host and URL shape).
+  const deps = { buttons: cfg.buttons ? (g) => digest.placeholderButtons(g) : null };
   if (opts.since) deps.since = new Date(opts.since);
   else if (!Number(t.n)) deps.since = null;   // no ledger yet: the first-digest default
   const built = await digest.buildFor(pool, user, now, cfg, deps);

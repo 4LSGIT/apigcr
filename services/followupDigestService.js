@@ -10,7 +10,9 @@
  * WHO IS DUE at instant T (`dueAt`): users.followup_digest_on = 1, an email
  * (users.email — the address the task reminder mail uses), and active staff
  * (STAFF_WHERE: user_auth 'authorized%', a role, not the automation role, not
- * user 0 — a disabled login keeps its switch and email); no ledger row today
+ * user 0 — a disabled login keeps its switch and email) whose roles hold
+ * followups.view (rowCan — someone who cannot open the page gets no digest and
+ * no ledger row, as non-staff); no ledger row today
  * that is finished (read BEFORE any calendar lookup, so Hebcal is asked only
  * for people still to send); the office-local
  * date of T is one of their days (users.followup_digest_days, NULL = the firm
@@ -62,7 +64,8 @@
  *                      whatever the process remembers). Severity by the
  *                      convention: warning the first time for that person in
  *                      7 days, error when it repeats.
- *   `shown` holds item ids per group, ids only — "what did the digest show".
+ *   `shown` holds item ids per group, ids only — "what did the digest show" —
+ *   and, when buttons were minted, `buttons`: { "<item id>": <cta_links.id> }.
  *   Every terminal failure ('failed' at 3 attempts, 'unsure', a failed row closed
  *   by the office) raises ONE alert per row (alerted_at by a conditional UPDATE;
  *   dedup followup_digest_failed:<id>): error when the cause is not transient
@@ -79,6 +82,34 @@
  * id that does not have the shell's shape gets no link, never the legacy
  * search form. A party that is not a contact keeps its link to the item.
  * The plain-text part carries the item link only.
+ *
+ * BUTTONS (F3b): under each listed item, Done / Snooze 2 days / Not needed, in
+ * the same action row. ONE CTA per item (lib/ctaLinks + services/ctaService
+ * mintCta, the way lib/alerting mints: mint_source 'su' as the active SU,
+ * protection 'none', mode 'once' — the first choice spends the link — expiry
+ * BUTTON_TIMEOUT), its three options running the internal function
+ * followup_digest_action with every param frozen: item, action, the
+ * recipient (for_user), this digest's ledger id and the item's
+ * last_inbound_at as read (an item without one gets no buttons; the CTA's
+ * name is buttonName(item, digest) — the action finds its click by it, see
+ * lib/internal_functions/followupDigest.js). The email links GET the CTA's confirm page, which
+ * never acts (a mail scanner's prefetch changes nothing); its POST acts. The
+ * pages show only BUTTON_PROMPT and the labels — no name, number or want.
+ * Minting runs after the claim and the read, before render → send → finish,
+ * and `shown` — with `buttons`, each item's minted cta_links id, the one link
+ * row followup_digest_action accepts for it — is written on the still-claimed
+ * row BEFORE the send (a DB error there is pre-send: 'failed', retried) (a button
+ * acts only on an item its row lists: a row stuck 'claimed' after a send keeps
+ * working buttons, one that died before its send accepts none; a retry's
+ * re-claim clears the last attempt's shown);
+ * each mint is its own try, so a failed mint costs that line its buttons and
+ * nothing else — never the digest, the ledger states or the one-attempt
+ * rule. No active SU, or any failed mint: ONE alert per person per day
+ * (followup_digest_buttons; warning, error when that person had one in the
+ * last 7 days). A crash between mint and send leaves unmailed cta_links rows
+ * that expire unused. Switch followup_digest_buttons (on unless '0', no seed):
+ * off renders no buttons and mints nothing. The dry render never mints: its
+ * buttons carry ctaLinks.PLACEHOLDER_TOKEN. The plain-text part has none.
  *
  * SWITCHES: app_settings followup_digest_enabled (on unless '0'; read fresh
  * every tick — never the 60 s config cache) and each person's own switch. A
@@ -102,10 +133,34 @@ const FIRST_DIGEST_NEW_H = 24;   // a person's first digest: "new" = opened in t
 const STATES = Object.freeze(['claimed', 'sent', 'failed', 'empty', 'unsure', 'closed']);
 /** Active staff (the commsSummarizeSweep STAFF_WHERE idiom) and never the automations user. */
 const STAFF_WHERE = "user_auth LIKE 'authorized%' AND roles <> '' AND FIND_IN_SET('automation', roles) = 0 AND `user` <> 0";
+/** A users row's capability (lib/capabilities can(), judged on the row's roles SET as a staff JWT would carry it). */
+function rowCan(row, cap) {
+  const { can } = require('../lib/capabilities');   // lazy require (convention)
+  const roles = String((row && row.roles) || '').split(',').map((r) => r.trim()).filter(Boolean);
+  return can({ type: 'jwt', roles }, cap);
+}
 /** The last slot a 5-minute tick can still reach on its own date. */
 const GRID_LAST_MIN = 23 * 60 + 50;
 const CONFIG_KEYS = Object.freeze(['followup_digest_enabled', 'followup_digest_subject',
   'followup_digest_default_days', 'followup_digest_default_time']);
+/** F3b: the digest buttons' switch — on unless '0', no seed (read beside CONFIG_KEYS, never a stop). */
+const BUTTONS_KEY = 'followup_digest_buttons';
+/** How long a digest button lives: Thursday's 6 PM mail is still clickable Monday evening. */
+const BUTTON_LIVE_DAYS = 4;
+const BUTTON_TIMEOUT = `${BUTTON_LIVE_DAYS}d`;
+/** followup_digest_action refuses a digest whose office date is older than this (the links' life + a day). */
+const BUTTON_DIGEST_MAX_AGE_DAYS = BUTTON_LIVE_DAYS + 1;
+/** followup_digest_action acts only inside a click: a running cta_executions row younger than this. */
+const BUTTON_CLICK_WINDOW_MIN = 5;
+/** The one name a digest button's CTA carries — followup_digest_action finds its click by it. */
+const buttonName = (itemId, digestId) => `followup ${Number(itemId)} digest ${Number(digestId)}`;
+/** The three options of an item's CTA: value, label, the confirm page's question. */
+const BUTTON_OPTIONS = Object.freeze([
+  Object.freeze(['done', 'Done', 'Mark this follow-up done?']),
+  Object.freeze(['snooze', 'Snooze 2 days', 'Snooze this follow-up for 2 days?']),
+  Object.freeze(['not_needed', 'Not needed', 'Close this follow-up as not needing a reply?']),
+]);
+const SNOOZE_DAYS = 2;
 
 const firmTz = () => process.env.FIRM_TIMEZONE || 'America/Detroit';
 
@@ -166,7 +221,7 @@ function prefsFromBody(body = {}) {
 async function readConfig(db) {
   const registry = require('../lib/settingsRegistry');   // lazy require (convention)
   const firmConfig = require('../lib/firmConfig');        // lazy require (convention)
-  const [rows] = await db.query('SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)', [CONFIG_KEYS]);
+  const [rows] = await db.query('SELECT `key`, `value` FROM app_settings WHERE `key` IN (?)', [[...CONFIG_KEYS, BUTTONS_KEY]]);
   const raw = Object.fromEntries(rows.map((r) => [String(r.key), r.value == null ? '' : String(r.value)]));
   const problems = [];
   for (const k of CONFIG_KEYS) {
@@ -180,6 +235,7 @@ async function readConfig(db) {
   const blank = (k) => !raw[k] || !raw[k].trim();
   return {
     enabled: String(raw.followup_digest_enabled ?? '').trim() !== '0',
+    buttons: String(raw[BUTTONS_KEY] ?? '').trim() !== '0',
     subject: blank('followup_digest_subject') ? 'Follow-ups' : raw.followup_digest_subject.trim(),
     defaultDays: blank('followup_digest_default_days') ? '' : parseDays(raw.followup_digest_default_days).value || '',
     defaultTime: blank('followup_digest_default_time') ? '18:00:00' : (parseTime(raw.followup_digest_default_time).value || '18:00:00'),
@@ -231,13 +287,15 @@ const retryable = (row) => row.state === 'failed' && Number(row.attempts) < MAX_
  */
 async function dueAt(db, now, cfg, cache = new Map()) {
   const [users] = await db.query(
-    `SELECT user, user_fname, user_name, email, followup_digest_days, DATE_FORMAT(followup_digest_time, '%H:%i:%s') AS followup_digest_time
+    `SELECT user, user_fname, user_name, email, roles, followup_digest_days, DATE_FORMAT(followup_digest_time, '%H:%i:%s') AS followup_digest_time
        FROM users WHERE followup_digest_on = 1 AND email IS NOT NULL AND email <> '' AND ${STAFF_WHERE}`);
   const nowDt = DateTime.fromJSDate(now, { zone: firmTz() });
   const [rows] = await db.query('SELECT id, user_id, state, attempts, error FROM followup_digests WHERE digest_date = ?', [nowDt.toISODate()]);
   const byUser = new Map(rows.map((r) => [Number(r.user_id), r]));
   const out = { due: [], done: [], closed: [] };
   for (const u of users) {
+    // F3b: someone who cannot open the Follow-ups page gets no digest — never due, no ledger row (as non-staff).
+    if (!rowCan(u, 'followups.view')) continue;
     const row = byUser.get(Number(u.user)) || null;
     if (row && !retryable(row)) { out.done.push(u); continue; }
     const slot = slotFor(u, now, cfg);
@@ -275,7 +333,7 @@ async function claim(db, userId, date, now) {
     if (err.code !== 'ER_DUP_ENTRY') throw err;
   }
   const [r] = await db.query(
-    `UPDATE followup_digests SET state = 'claimed', attempts = attempts + 1, claimed_at = ?, error = NULL, alerted_at = NULL
+    `UPDATE followup_digests SET state = 'claimed', attempts = attempts + 1, claimed_at = ?, error = NULL, alerted_at = NULL, shown = NULL
       WHERE user_id = ? AND digest_date = ? AND state = 'failed' AND attempts < ?`,
     [now, userId, date, MAX_ATTEMPTS]);
   if (r.affectedRows !== 1) return null;
@@ -518,7 +576,7 @@ function fileLinks(base, r) {
  * (<div data-item="id">) so per-item buttons can be added later without
  * re-laying out the mail.
  */
-function render(g, { now, user, subject, baseUrl }) {
+function render(g, { now, user, subject, baseUrl, buttons = null }) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
   const date = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('cccc, LLLL d');
   const subj = `${flat(subject, 120)} — ${date}`;
@@ -548,7 +606,7 @@ function render(g, { now, user, subject, baseUrl }) {
         `${p.urgent ? ' <span style="color:#c0392b;font-weight:bold">· urgent</span>' : ''}</div>` +
         `${p.want ? `<div>${esc(p.want)}</div>` : ''}` +
         `${matter ? `<div style="color:#666">${matter}</div>` : ''}` +
-        `<div data-actions style="margin-top:2px;font-size:12px"><a href="${esc(item)}" style="${A}">Open in Follow-ups</a></div></div>`);
+        `<div data-actions style="margin-top:2px;font-size:12px">${buttonsHtml(buttons && buttons.get(Number(r.id)))}<a href="${esc(item)}" style="${A}">Open in Follow-ups</a></div></div>`);
       t.push(`- ${p.who}${p.channels ? ` (${p.channels})` : ''} · ${p.age}${p.urgent ? ' · urgent' : ''}`);
       if (p.want) t.push(`  ${p.want}`);
       if (p.matter) t.push(`  ${p.matter}`);
@@ -565,6 +623,112 @@ function render(g, { now, user, subject, baseUrl }) {
     '<p style="color:#888;font-size:12px">You get this because the follow-ups digest is on in your My Settings. This email is automated.</p></div>');
   t.push(`Open the Follow-ups page: ${pageLink(base)}`, '', 'You get this because the follow-ups digest is on in your My Settings. This email is automated.');
   return { subject: subj, html: h.join('\n'), text: t.join('\n') };
+}
+
+// ── The buttons (F3b) ──
+
+/** The rows that get buttons: the listed items (never the collapsed unknown callers). */
+const listedRows = (g) => [...g.due_soon, ...g.new, ...g.open];
+
+/** The confirm and result pages' prompt — the digest's date only: nothing about the item. */
+function buttonPrompt(now) {
+  return `A follow-up from a Follow-ups digest of ${DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('cccc, LLLL d')}.`;
+}
+
+/** One item's three CTA options, every param frozen; the result page shows the function's sentence. */
+function buttonOptions(r, { digestId, userId }) {
+  return BUTTON_OPTIONS.map(([value, label, confirm]) => {
+    const params = { item_id: Number(r.id), action: value, for_user: Number(userId), digest_id: Number(digestId),
+      expect_last_inbound_at: String(r.last_inbound_at) };
+    if (value === 'snooze') params.snooze_days = SNOOZE_DAYS;
+    return { value, label, confirm_text: confirm, plan: [{ fn: 'followup_digest_action', params }], result_template: '[[1.output.message]]' };
+  });
+}
+
+/** One alert per person per day when buttons could not be minted; warning first, error on a repeat within 7 days. */
+async function alertButtons(db, { user, now, failed, total, err }) {
+  try {
+    const date = DateTime.fromJSDate(now, { zone: firmTz() }).toISODate();
+    const [[prev]] = await db.query(
+      "SELECT COUNT(*) AS n FROM system_alerts WHERE kind = 'followup_digest_buttons' AND ref_table = 'users' AND ref_id = ? AND created_at > ? - INTERVAL 7 DAY",
+      [Number(user.user), now]);
+    const alerting = require('../lib/alerting');   // lazy require (convention)
+    await alerting.alert(db, {
+      source: 'followups', kind: 'followup_digest_buttons', group_key: 'followup_digest_buttons',
+      severity: Number(prev && prev.n) > 0 ? 'error' : 'warning',
+      title: 'Follow-ups digest: buttons could not be added',
+      message: `User ${Number(user.user)}, ${date}: ${failed} of ${total} item(s) went out without Done / Snooze / Not needed (${errorCode(err)}). ` +
+        'The digest itself was not held back; those lines link to the Follow-ups page only.',
+      ref_table: 'users', ref_id: Number(user.user),
+      dedup_key: `followup_digest_buttons:${Number(user.user)}:${date}`,
+    });
+  } catch (e) {
+    console.error('[followups digest] buttons alert failed:', e.message);
+  }
+}
+
+/**
+ * Mint one CTA per listed item → Map item id → { done, snooze, not_needed } URLs.
+ * Never throws: a failed mint leaves that item out of the Map (no buttons on its line).
+ */
+async function mintButtons(db, { digestId, user, g, now }) {
+  // An item with no last_inbound_at gets no buttons (the action requires the value the digest read).
+  const rows = listedRows(g).filter((r) => r.last_inbound_at);
+  const links = new Map();
+  if (!rows.length) return links;
+  let cta = null;
+  let ctaLinks = null;
+  let failed = 0;
+  let firstErr = null;
+  let su = null;
+  try {
+    cta = require('./ctaService');            // lazy require (convention)
+    ctaLinks = require('../lib/ctaLinks');    // lazy require (convention)
+    su = await require('../lib/alerting').activeSuUserId(db);   // the alert mint's own SU pick
+  } catch (e) { firstErr = e; }
+  if (su == null) {
+    failed = rows.length;
+    firstErr = firstErr || Object.assign(new Error('no active superuser to mint the buttons as'), { code: 'no_superuser' });
+  } else {
+    const prompt = buttonPrompt(now);
+    for (const r of rows) {
+      try {
+        const receipt = await cta.mintCta(db, {
+          name: buttonName(r.id, digestId),
+          prompt,
+          options: buttonOptions(r, { digestId, userId: user.user }),
+          mode: 'once',
+          timeout: BUTTON_TIMEOUT,
+          protection: 'none',
+          mint_source: 'su',
+          minted_by: su,
+          attributed_user_id: Number(user.user),
+        }, { now });
+        // cta_id: recorded in the ledger's shown.buttons — followup_digest_action binds to THIS link row.
+        links.set(Number(r.id), { ...ctaLinks.ctaUrls(receipt.token, receipt.options).urls, cta_id: Number(receipt.id) });
+      } catch (e) {
+        failed++;
+        if (!firstErr) firstErr = e;
+      }
+    }
+  }
+  if (failed) await alertButtons(db, { user, now, failed, total: rows.length, err: firstErr });
+  return links;
+}
+
+/** The dry render's buttons: the real URL shape on the real host, with ctaLinks' placeholder token. Mints nothing. */
+function placeholderButtons(g) {
+  const ctaLinks = require('../lib/ctaLinks');  // lazy require (convention)
+  const opts = BUTTON_OPTIONS.map(([value, label]) => ({ value, label }));
+  const urls = ctaLinks.ctaUrls(ctaLinks.PLACEHOLDER_TOKEN, opts).urls;
+  return new Map(listedRows(g).map((r) => [Number(r.id), urls]));
+}
+
+/** An item's three buttons (or '' when it has none) — ahead of its "Open in Follow-ups" link. */
+function buttonsHtml(urls) {
+  if (!urls) return '';
+  const B = 'display:inline-block;padding:4px 10px;margin:0 6px 4px 0;border:1px solid #1a5fb4;border-radius:4px;color:#1a5fb4;text-decoration:none;font-weight:bold';
+  return BUTTON_OPTIONS.map(([value, label]) => (urls[value] ? `<a href="${esc(urls[value])}" style="${B}">${esc(label)}</a>` : '')).join('');
 }
 
 // ── The read model seam (F4) ──
@@ -596,8 +760,13 @@ async function buildFor(db, user, now, cfg, deps = {}) {
     : (await lastSentAsOf(db, user.user, date)) || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000);
   const lines = await load(db, user, now);
   const g = group(lines, { since });
-  const mail = isEmpty(g) ? null : render(g, { now, user, subject: cfg.subject, baseUrl: deps.baseUrl || appBase() });
-  return { group: g, mail, since };
+  // F3b: the buttons — minted by the tick (after its claim), placeholders in the dry render, none when off.
+  const buttons = !isEmpty(g) && typeof deps.buttons === 'function' ? await deps.buttons(g) : null;
+  const mail = isEmpty(g) ? null : render(g, { now, user, subject: cfg.subject, baseUrl: deps.baseUrl || appBase(), buttons });
+  // The minted links' ids per item ({ "<item id>": <cta_links.id> }) — the dry render's placeholders carry none.
+  const buttonIds = {};
+  if (buttons) for (const [id, b] of buttons) if (b && Number.isInteger(b.cta_id)) buttonIds[String(id)] = b.cta_id;
+  return { group: g, mail, since, buttons: buttons ? buttons.size : 0, buttonIds };
 }
 
 /**
@@ -640,16 +809,30 @@ async function runTick(db, deps = {}) {
     const c = await claim(db, u.user, u.date, now);
     if (!c) { out.skipped++; continue; }
     let built;
+    const mint = deps.buttons !== undefined ? deps.buttons
+      : cfg.buttons ? (g) => mintButtons(db, { digestId: c.id, user: u, g, now }) : null;
     try {
-      built = await buildFor(db, u, now, cfg, deps);
+      built = await buildFor(db, u, now, cfg, { ...deps, buttons: mint });
     } catch (err) {
       await failRetryable(u, c, err);
       continue;
     }
-    const shown = JSON.stringify(shownOf(built.group));
+    const shownObj = shownOf(built.group);
+    if (built.mail && built.buttonIds && Object.keys(built.buttonIds).length) shownObj.buttons = built.buttonIds;
+    const shown = JSON.stringify(shownObj);
     if (!built.mail) {
       if (await finish(db, c, { state: 'empty', as_of: now, shown })) out.empty++;
       else out.skipped++;
+      continue;
+    }
+    // F3b: `shown` is on the claimed row BEFORE the send — a digest button acts only on an item its row
+    // lists, so a row stuck 'claimed' after a send keeps working buttons, and one that died before its
+    // send (shown NULL) accepts none. Not ours any more → no send.
+    // A DB error here is provably pre-send: the row goes 'failed' (retryable), the tick goes on to the next person.
+    try {
+      if (!(await finish(db, c, { shown }))) { out.skipped++; continue; }
+    } catch (err) {
+      await failRetryable(u, c, err);
       continue;
     }
     try {
@@ -671,9 +854,10 @@ async function runTick(db, deps = {}) {
 }
 
 module.exports = {
-  runTick, buildFor, dueAt, slotFor, officeOpenAt, readConfig, claim, finish, alertStuck, alertFailed, recordClosed, lastSentAsOf,
+  runTick, buildFor, mintButtons, placeholderButtons, buttonOptions, dueAt, slotFor, officeOpenAt, readConfig, claim, finish, alertStuck, alertFailed, recordClosed, lastSentAsOf,
   group, render, lineParts, fileLinks, shownOf, isEmpty, errorCode, preSend, isTransient, loadLines,
   parseDays, parseTime, prefsFromBody,
   DAYS, PAGE_PATH, ITEM_SUFFIX, CATEGORY_RANK, MAX_ATTEMPTS, STUCK_MIN, STATES, CONFIG_KEYS, STAFF_WHERE, PRE_SEND, PRE_SEND_CODES,
-  TRANSIENT_CODES, GRID_LAST_MIN,
+  TRANSIENT_CODES, GRID_LAST_MIN, BUTTONS_KEY, BUTTON_TIMEOUT, BUTTON_OPTIONS, SNOOZE_DAYS,
+  BUTTON_LIVE_DAYS, BUTTON_DIGEST_MAX_AGE_DAYS, BUTTON_CLICK_WINDOW_MIN, buttonName, rowCan,
 };

@@ -3460,10 +3460,6 @@ with the other two tabs".
   assign items, so v1 sends all unowned items to every recipient
   (`ref/FOLLOWUPS_DESIGN.md` §13, F3). A per-person or per-role map is a
   later setting if the lists grow long.
-- **No action buttons in the digest.** Items link to the page
-  (`/?open=tabFollowups~item-<id>`); "mark done" / "snooze" buttons would be
-  CTA links minted per item (`ref/CTA_DESIGN.md`), a follow-on slice.
-  `followup_digest` itself is in `CTA_FN_DENYLIST`.
 - **No texted digest.** Email only; a short SMS ("5 people waiting — open the
   list") for someone with Allow SMS is a later option.
 - **Nobody can set another person's digest.** The three `users` columns are
@@ -3490,3 +3486,30 @@ with the other two tabs".
 - **The digest ledger is never pruned.** `followup_digests` holds a row per
   person per office day that something was due (≤ 9 users → ~2,300 rows a
   year). A retention sweep when it matters.
+
+## From the follow-ups arc — F3b the digest buttons (2026-12-10) — deferred
+
+- **Digest button links are never pruned.** One `cta_links` row per listed
+  item per digest (Stuart's list: ~37 a day, ~9,000 a year), expired after 4
+  days and kept, as every CTA row is; a retry of a pre-send failure, or a
+  crash between mint and send, adds unmailed rows. A retention sweep for
+  expired `followup …` CTAs (and their `cta_executions`) when it matters
+  (`ref/FOLLOWUPS_DESIGN.md` §13 F3b). With it: the click-binding query of
+  `followup_digest_action` reads `cta_links` by id (primary key) and joins
+  `cta_executions` on `cta_id`; check its plan once the tables grow, and
+  index `cta_executions (cta_id, status)` if it scans.
+- **The CTA result frame says "✓ Done" over a no-op.** A plan that reports
+  `changed: false` ("Nothing changed: this follow-up is already closed.")
+  still renders under the fixed "✓ Done / You chose: X" heading of
+  `routes/ctaActions.js`. A neutral heading when the first step's output has
+  `changed === false` is a CTA-wide change (every result page), left for the
+  CTA owner.
+- **The `/c/` POST limiter is per client address, and the office shares
+  one.** 10 presses a minute (`routes/ctaActions.js` `postLimited`), so
+  someone working through a long digest from the office can hit "Too many
+  requests". The manual says to use the page. A per-token or per-CTA budget
+  in place of (or beside) the per-address one is a CTA-wide change.
+- **Done from the email has no undo there.** A mistaken Done or Not needed
+  is fixed on the page (a closed item's Restore is for dropped rows only, so
+  today that means waiting for the next message, or a task). An "undo" on the
+  result page, or Restore for any closed item, is not built.

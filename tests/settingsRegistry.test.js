@@ -112,6 +112,7 @@ describe('classification snapshot', () => {
     "default_task_assignee": "firm firm routing ui user",
     "documents_sweep_watermark": "state system state console number",
     "documents_sync_enabled": "system system switches ui bool",
+    "followup_digest_buttons": "system system switches ui bool",
     "followup_digest_default_days": "firm firm followups ui csv",
     "followup_digest_default_time": "firm firm followups ui string",
     "followup_digest_enabled": "system system switches ui bool",

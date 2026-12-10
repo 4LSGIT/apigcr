@@ -137,15 +137,17 @@ first, then counsel, clients and leads. Calls from unknown numbers that left
 no message are one line with a count. A known contact's name opens their
 contact file and the case number opens the case; every item also has an
 **Open in Follow-ups** link to it on the Follow-ups page (for a number or an
-address, the line itself goes there too). The email carries no buttons. A follow-up marked personal
+address, the line itself goes there too). Under each item are **Done**, **Snooze 2
+days** and **Not needed** buttons
+([Follow-ups → Buttons in the digest email](../01-YisraCase-overview/19-follow-ups.md#buttons-in-the-digest-email)). A follow-up marked personal
 never appears, nor one that is snoozed. Nothing waiting = no email that day.
 
 It comes once a day at most, on your days, at or soon after your time (the
 check runs every 5 minutes, so a time is on the 5-minute grid, at the latest
 11:50 PM), from the automations sender, to the email on your user record.
-Only an authorized login that holds a role gets it (never the automations
-account): a disabled login, or one with no role, gets nothing, whatever its
-setting. Nothing is sent while the office is closed — all of Saturday and
+Only an authorized login whose role can open the Follow-ups page (staff,
+attorney, admin, IT) gets it, never the automations account: a disabled
+login, or one with no such role, gets nothing, whatever its setting. Nothing is sent while the office is closed — all of Saturday and
 every Yom Tov, and the evening before one from 6 PM — not even late: a digest
 that has not gone by 6 PM on a Friday does not go that day. That is fixed
 hours, not candle-lighting — a 5 PM digest on a short winter Friday still
@@ -158,7 +160,9 @@ same holds if the server stopped in the middle of a send. Every digest that
 does not go for one of these reasons alerts IT, once.
 
 Its switch, *Follow-ups digest*, is under System → Switches, off until the
-follow-ups list goes live.
+follow-ups list goes live. *Follow-ups digest buttons*, beside it, is on: turned
+off, the digest goes out without the buttons (the Open in Follow-ups link
+stays), and buttons already sent keep working until they expire.
 
 **Email attachments** (Document storage) — what a person may file with Comms'
 **File attachments** ([Mailboxes → Reading mail](../08-Admin-Tools/08-mailboxes.md#reading-mail--comms)):
@@ -227,7 +231,7 @@ a type is used before it changes.
 | Section | What is in it |
 |---|---|
 | **Platform** | The app's URL and buckets (read-only — changed from the SU console), the force-reload date, the Cloud Tasks accelerator, the mail send budget, the landing hosts (read-only) |
-| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the follow-ups digest (off until then too; turning it off stops the next send, nothing else); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
+| **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the follow-ups digest (off until then too; turning it off stops the next send, nothing else) and its buttons (on; turning them off leaves them out of the next digests); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
 | **Alert thresholds** | Which severity emails, and the repeat cooldown; how many hours without an inbound text before a phone provider is reported silent |
 | **Integrations** | Which Connections credential Dropbox, e-sign and Google use, and the firm calendar |
 | **Ask Casey** | The Casey model menu (which models, in what order, a note on each) and its preselected model, plus the monthly AI spend cap (read-only — changed from the SU console). The previous Casey's per-family switches are retired keys (2026-11-24) |

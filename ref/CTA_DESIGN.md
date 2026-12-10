@@ -203,6 +203,31 @@ Chromium-backed functions (`render_submission_pdf`,
 `document_generate_from_template`) stay eligible; mint warns when
 `mode='repeatable'` (public fan-out = load).
 
+`followup_digest_action` (Follow-ups F3b) is eligible ON PURPOSE: it is the
+plan step of the follow-ups digest buttons, which
+`services/followupDigestService.js` mints itself (one `once` CTA per item,
+`mint_source='su'` as the active SU — the `lib/alerting.js` pattern —
+`protection='none'`, 4-day expiry, every param frozen, no clicker input).
+Eligibility means anything that runs internal functions can name it too —
+the workflow engine, `/workflows/test-step`, scheduled jobs and the
+`executeJob` dispatchers, another SU mint, a workflow's `create_cta` — so it
+binds itself to the click: it acts only while a `running` `cta_executions`
+row exists for the `cta_links` row the digest minted for that item — the id
+the digest recorded in its ledger row (`followup_digests.shown.buttons`), so
+an SU's hand-mint under the same name does not qualify — su-minted, once,
+spent, attributed to `for_user`, the clicked option this action, one step,
+the frozen params exactly those handed in. A superuser with the DB console is
+outside this guard. It also refuses
+with an `_execution_id` (a workflow step), requires the digest's
+`expect_last_inbound_at`, and acts only on an item a recent
+`followup_digests` row of `for_user` listed while `for_user` holds
+`followups.manage`; anything else is a quiet "Nothing changed". This leans on
+Execution step 1: the execution row is inserted with the claim, before the
+plan. Every expected no-op
+returns `success: true` with a "Nothing changed: …" sentence, so a stale
+button never reaches the failure page or pages IT (Execution 2 below).
+ref/FOLLOWUPS_DESIGN.md §13 F3b.
+
 ### Execution
 
 1. Insert the `cta_executions` row (`running`) — before step 1, so a crash
@@ -432,7 +457,8 @@ tier needs a shell pane. Password + attribution covers the near-term cases.
 - `mint_source` governs the click-time check (B1): `su` mints refuse when
   `minted_by` is no longer an active SU. Note: exactly one users row holds
   the `su` role — disabling that user, or removing its `su`, is a **global
-  kill switch** for every su-minted CTA.
+  kill switch** for every su-minted CTA — the system mints included (alert
+  links, the follow-ups digest buttons).
 - `prompt` is escaped text; `context_html` is the only raw-HTML slot (same
   trust contract as decisions) — and staff-authored HTML on the landing host
   is why /c/ lives there, in all three pageLanding sets.

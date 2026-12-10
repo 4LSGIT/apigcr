@@ -119,7 +119,11 @@ const EXPECTED_ELIGIBLE = [
   'email_attachments_file', 'email_attachments_refile',
   'emit_calendar_approaching', 'emit_stage_aged', 'enroll_sequence',
   'esign_get_status', 'esign_recall', 'esign_reconcile', 'esign_remind',
-  'esign_send_from_template', 'find_contact', 'find_live_calendar_item', 'format_string',
+  'esign_send_from_template', 'find_contact', 'find_live_calendar_item',
+  // Follow-ups F3b: the digest buttons' plan step — eligible ON PURPOSE (its own guards:
+  // no workflow step, a real digest of that person that listed the item, active staff).
+  'followup_digest_action',
+  'format_string',
   'forward_as_email', 'forward_as_sms', 'gcal_create_event', 'gcal_delete_event',
   'gcal_get_event', 'gcal_update_event', 'gcontacts_sync_pending', 'generate_firm_blocks',
   'get_appointments', 'get_events', 'get_setting', 'get_settings', 'insert_db',

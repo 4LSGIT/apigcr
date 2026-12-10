@@ -120,6 +120,13 @@ d('followup digest — real engine', () => {
     if (creates.length !== all.length) throw new Error(`schemaFor found ${creates.length} of ${all.length} tables`);
     for (const s of creates) await q(s);
     for (const s of alters) await q(s);
+    // The dump is regenerated from the live schema, which has carried F3's users columns since the
+    // migration ran (2026-12-10): drop them, so --apply below still builds them from the pre-F3 shape.
+    for (const c of ['followup_digest_on', 'followup_digest_days', 'followup_digest_time']) {
+      if ((await q("SELECT COUNT(*) n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = ?", [c]))[0].n) {
+        await q(`ALTER TABLE users DROP COLUMN \`${c}\``);
+      }
+    }
     await q(`INSERT INTO mailboxes (id, address, domain, imap_host, imap_user, alias_of) VALUES (2, 'stuart@4lsg.com', '4lsg.com', 'h', 'u', NULL)`);
     firmConfig = require('../lib/firmConfig');
     firmConfig._test({ db: pool, resetCache: true });
