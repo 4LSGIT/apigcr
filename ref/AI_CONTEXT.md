@@ -31,9 +31,9 @@ body. Governing migrations in `ref/migrations/`.*
 - **Hosts — the `hosts` table (hosts-routes S3a, 12-08):** the firm's public hosts are
   rows, not a setting (`landing_hosts` is no longer read; its row is deleted by
   `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),
-  `role` public | app, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
+  `role` public | app | portal, `is_primary`, `redirect_to_primary`, `brand_id`, `status`
   active | off. `lib/publicHosts.js` is the ONE reader — synchronous over a 60 s cache,
-  `role IN ('public', 'app') AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`, the public rows kept apart from the app rows; `list()`,
+  `role IN ('public', 'app', 'portal') AND status = 'active' ORDER BY (brand_id IS NULL) DESC, is_primary DESC, id`, the public rows kept apart from the app rows and from the portal rows; `list()`,
   `primary()`, `redirectsToPrimary(host)`. `brand_id` groups them (S3c): the firm's hosts (NULL, listed
   first) and each brand's, one primary per group — `primary()` is the firm's, `primaryFor(brandId)` a
   brand's (null when it has no host), `brandOf(host)`, `primaryOfGroup(host)`; a flagged host redirects
@@ -57,11 +57,35 @@ body. Governing migrations in `ref/migrations/`.*
   serves in place under the same allowlist; (4) two primaries or none never throw —
   the first row of the GROUP by that ORDER BY leads, and the reader logs it per group; (5) `role = 'app'`
   rows are read for ONE caller — `appHosts()` (names only), for `lib/frontDoor.kindOfHost` — and are
-  never in `list()` / `rows()`; a public row is never in `appHosts()`; any other role is ignored
-  (S4a). No editor: rows change in the SU db
+  never in `list()` / `rows()`; a public row is never in `appHosts()` (S4a); (6) `role = 'portal'`
+  rows are in `portalHosts()` / `isPortal(host)` and nowhere else — never a landing host, never an
+  app host, no link minted on one; `brandOfHost(host)` is the brand of a public OR a portal row
+  (`brandOf` stays public-only), and `lib/hostBrand.js` `hostBrand(req)` → `{ brand_id }` | null
+  (never throws) is the one function a route asks whose host a request came for; any other role
+  is ignored (S4d). No editor: rows change in the SU db
   console (other instances converge within 60 s). `landing_redirect` stays a setting.
   Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,
   `--retire-setting` after it is live).
+- **Portal hosts (hosts-routes S4d-1, 12-10):** a `hosts` row with role `portal` names an origin
+  of the client portal (`brand_id` = whose; NULL = the firm's). The portal keeps its token in
+  localStorage, so that origin serves ONLY repo portal code: on a portal request
+  `pageHostMiddleware` lets through GET/HEAD `/portal`, `/portal/`, `/portal/<one safe file
+  segment>`, GET/HEAD/POST under `/api/portal/` (the slash is part of the prefix —
+  `/api/portal-access-admin`, `/api/portal-cards-admin` are staff routes and are not it),
+  GET/HEAD `/favicon.ico`, and `/api/readonly/front-door` from the front door only; `/` → 302
+  `/portal/`; GET/HEAD of a short link (`/r/<slug>`) or a migrated public path → 302 to the same
+  URL on the portal's brand's primary public host, else the firm's (404 with no public host;
+  not gated on `landing_redirect`); EVERYTHING else is a plain 404, `no-store` — never
+  `next()`, never a page, never a `host_routes` lookup, and an error inside the middleware is a
+  404 too. Which requests: any `frontDoor.hostCandidates` name that is a portal host (the union rule;
+  `portalHostOf`); one whose candidates name a landing host too gets neither surface, a 404.
+  An allowed path carries no `%`, backslash or empty segment (`req.path` is not decoded and
+  `express.static` decodes). `kindOfHost` says
+  `portal`, so `enforce` serves it. Like the landing gate, it does not exist before the first
+  successful host load (invariant 2). The allowlist is `portalAllowed`; a new same-origin URL in
+  `public/portal/*` fails `tests/pageLanding.portalAssets.test.js` until it is on it. The portal
+  still answers on the app host as before. NO portal row exists in production, and
+  `scripts/frontDoor.js` has no stage for one yet (`ref/plans.md`).
 - **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
   `cloudflare/front-door/` (S4b1, 12-08; built, NOT deployed):** the one place that decides
   whether a request came through the firm's own proxy, and so which of its headers are believed.
@@ -88,8 +112,8 @@ body. Governing migrations in `ref/migrations/`.*
   the host is the raw `Host` ONLY and the IP the last XFF element — neither client-IP header is
   read. **enforce** — `accept`, and a request without the secret is refused (403) unless its
   SOCKET is loopback (the MCP tools and Casey's `api_get` call `127.0.0.1`) or its path is on
-  `DIRECT_PATHS`; a front-door request whose host is neither public nor app
-  (`kindOfHost`: a public row | the `app_url` host or an app row | unknown) is refused (421).
+  `DIRECT_PATHS`; a front-door request whose host is not public, portal or app
+  (`kindOfHost`: a public row | a portal row | the `app_url` host or an app row | unknown) is refused (421).
   `enforce` is for the crossover only, once every host is behind the front door. All three keys
   are PLATFORM settings, not a firm's choice (they are rows only because that is the one store
   that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
@@ -225,7 +249,9 @@ body. Governing migrations in `ref/migrations/`.*
   The run.app URL and the path through the Worker are still to be measured (`prove`); replace
   the exemption with a per-process token if either can arrive on a loopback socket
   (`ref/plans.md`). The `hosts.role` column comment is corrected by
-  `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`).
+  `scripts/hostsS4aComments.js` (CHECK / `--apply`; `ref/migrations/2026-12-08_hosts_s4a_comments.sql`), then
+  for the portal role by `scripts/hostsS4dPortalRoleComment.js` (same stages, run after it;
+  `ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql`).
 - **Addresses — `host_routes` (hosts-routes S2, 12-07):** one table binds host + path on
   a public (landing) host to what the platform already serves at a canonical path:
   kind `page` → `/p/<slug>`, `booking` → `/b/<slug>`, `form` → `/f/<key>`, `redirect` →
@@ -324,11 +350,11 @@ body. Governing migrations in `ref/migrations/`.*
   also in the booking config, from the view's brand; BR10); the view's logo still wins;
   allow flags / cutoff / horizon stay firm-wide; `/api/manage-config` (no token) is
   the brand of the public HOST the request came for (`hosts.brand_id` through
-  `frontDoor.hostOf` → `publicHosts.brandOf`, the same overlay; `no-store`), else the firm
+  `lib/hostBrand.js`: `frontDoor.hostOf` → `publicHosts.brandOfHost`, the same overlay; `no-store`), else the firm
   with `favicon_url` null (hosts-routes S4c1b). `getCached` hands out copies and a generation counter stops a read in
   flight across a write from re-caching the old row. The PORTAL takes a brand through
-  ONE seam, `lib/portalBrand.js` `brandIdOf(req)` (BR11) — null for every request until
-  the hosts arc gives a brand's portal a host; `portal.branding` lays the brand over the
+  ONE seam, `lib/portalBrand.js` `brandIdOf(req)` (BR11) — the brand of the request's
+  role-`portal` host row (hosts-routes S4d), null on every other host; `portal.branding` lays the brand over the
   firm's values and `portalAuthService.requestPin({brandId})` names and sends the code
   as the brand. The two callers never read a host or a request value themselves — only
   the seam's id: the branding route is unauthenticated. EACH PORTAL SHOWS ITS OWN CASES

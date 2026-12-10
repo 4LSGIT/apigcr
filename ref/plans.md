@@ -432,6 +432,33 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   (it was `cf-connecting-ip || req.ip`). `lib/publicHosts.appHosts()` reads
   the `role = 'app'` rows; `scripts/hostsS4aComments.js` (CHECK / `--apply`)
   corrects the `hosts.role` column comment.
+- **Built, no row yet (hosts-routes S4d-1; AI_CONTEXT §0 "Portal hosts"):** a
+  `portal` host role, app side. A `hosts` row with role `portal` (and a
+  `brand_id`, NULL for the firm) names an origin that serves only the client
+  portal — `/portal`, `/api/portal/` — and 404s the rest
+  (`routes/pageLanding.js`); `lib/frontDoor.kindOfHost` calls it `portal`, so
+  `enforce` serves it; `lib/hostBrand.js` answers whose host a request came
+  for, public or portal. `scripts/hostsS4dPortalRoleComment.js` (CHECK /
+  `--apply`, after the S4a one) corrects the `hosts.role` column comment — not
+  yet run on production. NO portal row exists in production. Still to do:
+  - **S4d-2 — the rollout script and the runbook for a portal host are not
+    built.** `scripts/frontDoor.js` has no `host --portal` stage, and `check`
+    and `prove` know only an app row and a public row; `ref/FRONT_DOOR_RUNBOOK.md`
+    has no section for a portal host. Until then no portal row is added.
+  - **Branding by host is the brands arc's.** `GET /api/portal/branding` and
+    the PIN message still answer as the firm on every host; `hostBrand(req)`
+    is there for them to use.
+  - **Site-relative links in portal data.** On a portal host a card link, or a
+    branding logo / favicon / logo link, that is site-relative is answered
+    only when it is under `/portal/`, a short link (`/r/…`) or a migrated
+    public path (those two are sent to the public host). Check the live
+    `portal_cards` links and the `portal_*_url` / `fe-firm_logo_url` settings
+    before the first portal row.
+  - **Before the first load of the host list a portal host is not known.**
+    In modes `off` and `accept` a request on it during a cold start that
+    outlasts the bounded wait, or after a first load that failed, is answered
+    as an unknown host — the whole app — exactly as a landing host is;
+    `enforce` answers 421. Name it in the portal host's rollout.
 - **Built, not deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
   door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
   request to `ORIGIN_URL` with the secret, `x-original-host` and
@@ -488,9 +515,13 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     second `deploy` with the Custom Domain in place.
   Still unmeasured:
   - The IT account is on the Workers FREE plan (Fred, 2026-12-09) — enough
-    for the platform host and a brand's booking paths; the Paid plan is a
-    prerequisite of the crossover, and the app's daily request count is to be
-    read from the Cloud Run logs before it:
+    for the platform host and a brand's booking paths, and by count for the
+    crossover too: Cloud Run served 3,300 to 9,400 requests a day over the 14
+    days to 2026-12-10 (Cloud Monitoring `run.googleapis.com/request_count`,
+    service svpcac; busiest hour 1,150). The limit is account-wide, so the
+    brand site Worker `vmc-static-site` counts against it (unmeasured). Paid
+    is insurance at the crossover, not a prerequisite — with routes that fail
+    closed, a day past the limit is an outage until midnight UTC:
     the Free plan allows 100,000 requests a day and 10 ms of CPU per request
     (Cloudflare's pricing page, read 2026-12-08). Past the daily limit Cloudflare answers error 1027;
     a ROUTE has a fail mode (Workers limits page, read 2026-12-09): fail

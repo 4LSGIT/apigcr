@@ -73,6 +73,7 @@ lib/guestCode.js
 lib/hookCredentialHeaders.js
 lib/hookDrain.js
 lib/hookSpool.js
+lib/hostBrand.js
 lib/ingestCodeGate.js
 lib/ingestSampleProjection.js
 lib/internal_functions/README.md
@@ -757,6 +758,7 @@ ref/migrations/2026-12-09_brands_br9c_campaigns_brand_id_comment.sql
 ref/migrations/2026-12-09_followups_f1.sql
 ref/migrations/2026-12-09_followups_f1b_sent_by.sql
 ref/migrations/2026-12-09_wf27_v13_web_ack.json
+ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1047,6 +1049,7 @@ scripts/hostRoutesS2Migrate.js
 scripts/hostsS3aMigrate.js
 scripts/hostsS3cComments.js
 scripts/hostsS4aComments.js
+scripts/hostsS4dPortalRoleComment.js
 scripts/ingestRuleEditStampAndChangeLog.js
 scripts/keyRenewalRequestsMigrate.js
 scripts/launcherC3MoreAdminPages.js
@@ -1932,10 +1935,12 @@ tests/hookTransforms.additions.test.js
 tests/hookTransforms.test.js
 tests/hooksGate.test.js
 tests/hooksSlugGenerate.test.js
+tests/hostBrand.test.js
 tests/hostRouteService.test.js
 tests/hostRoutes.api.test.js
 tests/hostRoutes.mysql.test.js
 tests/hostsS3aMigrate.mysql.test.js
+tests/hostsS4dPortalRoleComment.mysql.test.js
 tests/iconPickerS6a.test.js
 tests/impersonation.test.js
 tests/ingestCodeGate.routes.test.js
@@ -2088,6 +2093,8 @@ tests/orphanAdoptDialog.opts.test.js
 tests/pageLanding.coldStart.test.js
 tests/pageLanding.landingAssets.test.js
 tests/pageLanding.originsep.test.js
+tests/pageLanding.portalAssets.test.js
+tests/pageLanding.portalHost.test.js
 tests/pageLanding.submitQueue.test.js
 tests/pageLandingSubmit.mysql.test.js
 tests/pageManagerAddresses.test.js

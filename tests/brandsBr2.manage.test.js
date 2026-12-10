@@ -269,7 +269,7 @@ describe('GET /api/m/:token', () => {
     test('a host list that cannot be read: the firm, not an error', async () => {
       world();
       const publicHosts = require('../lib/publicHosts');
-      const spy = jest.spyOn(publicHosts, 'brandOf').mockImplementation(() => { throw new Error('hosts-boom'); });
+      const spy = jest.spyOn(publicHosts, 'brandOfHost').mockImplementation(() => { throw new Error('hosts-boom'); });
       try {
         const { res, json } = await config('vmc.example');
         expect(res.status).toBe(200);

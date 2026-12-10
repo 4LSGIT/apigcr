@@ -149,7 +149,10 @@ const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 beforeAll(async () => {
   for (const k of ['FRONT_DOOR_MODE', 'FRONT_DOOR_SECRET']) { savedEnv[k] = process.env[k]; delete process.env[k]; }
-  seedPublicHosts([{ id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0 }]);
+  seedPublicHosts([
+    { id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0 },
+    { id: 2, hostname: 'portal.vmc.example', role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: 7 },
+  ]);
   await setMode('accept');
 
   const app = express();
@@ -282,8 +285,9 @@ describe('the contract', () => {
     expect(r.text).not.toContain('abc123-ORD');            // cf-ray: presence only
   });
 
-  test('host_kind: public, app and unknown', async () => {
+  test('host_kind: public, portal, app and unknown', async () => {
     expect((await call({ headers: keyed({ host: '4lsg.com' }) })).json.host_kind).toBe('public');
+    expect((await call({ headers: keyed({ host: 'portal.vmc.example' }) })).json.host_kind).toBe('portal');
     expect((await call({ headers: keyed({ host: 'app.4lsg.com' }) })).json.host_kind).toBe('app');
     expect((await call({ headers: keyed({ host: 'other.example' }) })).json.host_kind).toBe('unknown');
   });

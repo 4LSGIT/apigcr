@@ -52,6 +52,7 @@ const HOST_ROWS = [
   { id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0 },
   { id: 2, hostname: 'www.4lsg.com', role: 'public', is_primary: 0, redirect_to_primary: 1 },
   { id: 3, hostname: '4lsg.yisracase.com', role: 'app', is_primary: 1, redirect_to_primary: 0 },
+  { id: 4, hostname: 'portal.vmc.example', role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: 7 },
 ];
 
 /** A request object as express would hand it over (headers lower-case). */
@@ -462,6 +463,8 @@ describe('kindOfHost', () => {
     ['app.4lsg.com', 'app'],            // the app_url setting
     ['APP.4lsg.com:8080', 'app'],
     ['4lsg.yisracase.com', 'app'],      // an active role 'app' row
+    ['portal.vmc.example', 'portal'],   // an active role 'portal' row
+    ['PORTAL.vmc.example:443', 'portal'], ['xportal.vmc.example', 'unknown'],
     ['svc-1.run.app', 'unknown'], ['evil.example', 'unknown'], ['', 'unknown'], [null, 'unknown'], [undefined, 'unknown'],
     ['sub.4lsg.com', 'unknown'], ['4lsg.com.evil.example', 'unknown'],
   ])('%j is %s', (host, kind) => {
@@ -484,8 +487,14 @@ describe('kindOfHost', () => {
     expect(frontDoor.kindOfHost('4lsg.com')).toBe('public');
   });
 
+  test('a host that is both the app_url and a portal row is a portal host (the narrower surface wins)', async () => {
+    await settings({ app_url: 'https://portal.vmc.example' });
+    expect(frontDoor.kindOfHost('portal.vmc.example')).toBe('portal');
+  });
+
   test('no host list loaded: a public host is unknown, the app_url host still app', () => {
     seedPublicHosts('');
+    expect(frontDoor.kindOfHost('portal.vmc.example')).toBe('unknown');
     expect(frontDoor.kindOfHost('4lsg.com')).toBe('unknown');
     expect(frontDoor.kindOfHost('4lsg.yisracase.com')).toBe('unknown');
     expect(frontDoor.kindOfHost('app.4lsg.com')).toBe('app');
@@ -1051,6 +1060,17 @@ describe('through the middleware chain (server.js order)', () => {
       serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'app.4lsg.com', ...door } }), 'LOGIN');
       serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': '4lsg.yisracase.com', [H]: PREV } }), 'LOGIN');
       expect(loopbackSeen).toEqual([]);
+    });
+
+    test('from the front door, a portal host is not refused 421: the diagnostic route answers and names it; the staff app does not', async () => {
+      const diag = await call('svc-1.run.app', '/api/readonly/front-door', { headers: { 'x-original-host': 'portal.vmc.example', ...door } });
+      serves(diag, 'DIAG');
+      expect(diag.json.host).toBe('portal.vmc.example');
+      const login = await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'portal.vmc.example', ...door } });
+      expect([login.status, login.text, login.headers['cache-control']]).toEqual([404, 'Not Found', 'no-store']);
+      // a name that only looks like it is still unknown
+      refused(await call('svc-1.run.app', '/api/readonly/front-door', { headers: { 'x-original-host': 'portal.vmc.example.evil.example', ...door } }), 421, 'Misdirected Request');
+      expect(seenHeaders).toHaveLength(1);
     });
 
     test('from the front door, an unknown host: 421 — never the staff app', async () => {

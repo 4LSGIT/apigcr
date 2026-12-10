@@ -530,15 +530,10 @@ router.get('/m', serveManageShell);   // tokenless / empty-token → branded fal
 // /api/m/:token or the single-segment static catch-all.
 // ─────────────────────────────────────────────────────────────
 
-/** `{ brand_id }` of the public host this request came for, or null: the firm's host, the app host, an unknown one, or a host list that cannot be read. */
-function hostBrand(req) {
-  try {
-    const brandId = require('../lib/publicHosts').brandOf(require('../lib/frontDoor').hostOf(req));   // lazy require (convention)
-    return brandId == null ? null : { brand_id: brandId };
-  } catch (_) {
-    return null;
-  }
-}
+// hostBrand: `{ brand_id }` of the host this request came for, or null — the
+// firm's host, the app host, an unknown one, or a host list that cannot be
+// read (lib/hostBrand.js; never throws).
+const { hostBrand } = require('../lib/hostBrand');
 
 router.get('/api/manage-config', async (req, res) => {
   try {

@@ -67,11 +67,11 @@ afterEach(() => {
 });
 
 describe('what it reads', () => {
-  test('one statement: the active rows of both roles, primary first, then by id', async () => {
+  test('one statement: the active rows of the three roles, primary first, then by id', async () => {
     db.answers.push(ROWS);
     await publicHosts.prime();
     expect(db.calls).toEqual([publicHosts.SELECT_SQL]);
-    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role IN \('public', 'app'\) AND status = 'active' ORDER BY \(brand_id IS NULL\) DESC, is_primary DESC, id$/);
+    expect(publicHosts.SELECT_SQL).toMatch(/FROM hosts WHERE role IN \('public', 'app', 'portal'\) AND status = 'active' ORDER BY \(brand_id IS NULL\) DESC, is_primary DESC, id$/);
     expect(publicHosts.SELECT_SQL).toMatch(/^SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id FROM hosts /);
   });
 
@@ -521,6 +521,101 @@ describe('app rows (role app) are read apart from the public hosts', () => {
     await settle();
     expect(db.calls).toHaveLength(2);
     expect(publicHosts.appHosts()).toEqual([]);
+  });
+});
+
+// hosts-routes S4d: the portal rows are read, and kept apart from both.
+describe('portal rows (role portal) are read apart from the public and the app hosts', () => {
+  const MIXED = [
+    { id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 2, hostname: 'app.4lsg.com', role: 'app', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+    { id: 3, hostname: 'vmc.example', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+    { id: 4, hostname: 'Portal.VMC.example:443', role: 'portal', is_primary: 1, redirect_to_primary: 1, brand_id: 7 },
+    { id: 5, hostname: 'portal.4lsg.com', role: 'Portal ', is_primary: 1, redirect_to_primary: 1, brand_id: null },   // the firm's own: no brand
+    { id: 6, hostname: 'portal.lonely.example', role: 'portal', is_primary: 1, redirect_to_primary: 0, brand_id: '9' },   // a brand with no public host
+    { id: 7, hostname: 'api.4lsg.com', role: 'api', is_primary: 1, redirect_to_primary: 0, brand_id: 7 },
+    { id: 8, hostname: 'portals.example', role: 'portals', is_primary: 0, redirect_to_primary: 0, brand_id: 7 },
+  ];
+  const load = async (rows = MIXED) => { db.answers.push(rows); await publicHosts.prime(); };
+
+  test('portalHosts(): the portal rows\' names, normalized, id order, a copy; isPortal() matches normalized', async () => {
+    await load([MIXED[5], MIXED[4], ...MIXED.slice(0, 4), ...MIXED.slice(6)]);
+    expect(publicHosts.portalHosts()).toEqual(['portal.vmc.example', 'portal.4lsg.com', 'portal.lonely.example']);
+    publicHosts.portalHosts().push('evil.example');
+    expect(publicHosts.portalHosts()).toHaveLength(3);
+    for (const h of ['portal.vmc.example', 'HTTPS://PORTAL.vmc.example:8443/portal/x', 'portal.4lsg.com', 'portal.lonely.example']) expect([h, publicHosts.isPortal(h)]).toEqual([h, true]);
+    for (const h of ['4lsg.com', 'vmc.example', 'app.4lsg.com', 'api.4lsg.com', 'portals.example', 'evil.example', 'xportal.vmc.example', '', null, undefined]) expect([h, publicHosts.isPortal(h)]).toEqual([h, false]);
+  });
+
+  test('a portal row is NEVER a public or an app host: no list, no rows, no primary, no group, no redirect — and it is not counted as a primary', async () => {
+    await load();
+    expect(publicHosts.list()).toEqual(['4lsg.com', 'vmc.example']);
+    expect(publicHosts.rows().map((r) => r.id)).toEqual([1, 3]);
+    expect(publicHosts.appHosts()).toEqual(['app.4lsg.com']);
+    expect(publicHosts.primary()).toBe('4lsg.com');
+    expect(publicHosts.primaryFor(7)).toBe('vmc.example');
+    expect(publicHosts.primaryFor(9)).toBeNull();                  // brand 9 has a portal row only
+    for (const h of ['portal.vmc.example', 'portal.4lsg.com', 'portal.lonely.example']) {
+      expect([h, publicHosts.primaryOfGroup(h)]).toEqual([h, null]);
+      expect([h, publicHosts.redirectsToPrimary(h)]).toEqual([h, false]);   // flagged rows — and not public rows
+      expect([h, publicHosts.brandOf(h)]).toEqual([h, null]);       // brandOf stays public-only
+    }
+    expect(errSpy).not.toHaveBeenCalled();
+  });
+
+  test('brandOfHost(): the brand of a public OR a portal host; null for the firm\'s, an app row, any other role, an unknown host', async () => {
+    await load();
+    expect(publicHosts.brandOfHost('vmc.example')).toBe(7);
+    expect(publicHosts.brandOfHost('portal.vmc.example')).toBe(7);
+    expect(publicHosts.brandOfHost('https://PORTAL.vmc.example:443/x')).toBe(7);
+    expect(publicHosts.brandOfHost('portal.lonely.example')).toBe(9);
+    for (const h of ['4lsg.com', 'portal.4lsg.com', 'app.4lsg.com', 'api.4lsg.com', 'portals.example', 'nobody.example', '', null, undefined]) expect([h, publicHosts.brandOfHost(h)]).toEqual([h, null]);
+  });
+
+  test('a row of any other role is in none of the lists', async () => {
+    await load();
+    for (const h of ['api.4lsg.com', 'portals.example']) {
+      expect(publicHosts.list()).not.toContain(h);
+      expect(publicHosts.appHosts()).not.toContain(h);
+      expect(publicHosts.portalHosts()).not.toContain(h);
+    }
+  });
+
+  test('portal rows: a blank name is skipped, a repeated one counted once', async () => {
+    await load([{ id: 3, hostname: 'p.example', role: 'portal', brand_id: 7 }, { id: 1, hostname: ' ', role: 'portal' }, { id: 2, hostname: 'P.example', role: 'portal', brand_id: 9 }, { hostname: 'noid.example', role: 'portal' }]);
+    expect(publicHosts.portalHosts()).toEqual(['noid.example', 'p.example']);
+    expect(publicHosts.brandOfHost('p.example')).toBe(7);          // the first one seen stands
+  });
+
+  test('a failed refresh keeps the last portal rows; a reset empties them; a seed sets them; a later load without them clears them', async () => {
+    await load();
+    db.answers.push(new Error('blip'));
+    await publicHosts.prime();
+    expect(publicHosts.portalHosts()).toEqual(['portal.vmc.example', 'portal.4lsg.com', 'portal.lonely.example']);
+    expect(publicHosts.brandOfHost('portal.vmc.example')).toBe(7);
+    publicHosts._test({ resetCache: true });
+    publicHosts._test({ db: null });
+    expect(publicHosts.portalHosts()).toEqual([]);
+    expect(publicHosts.isPortal('portal.vmc.example')).toBe(false);
+    publicHosts._test({ rows: [{ id: 1, hostname: '4lsg.com', is_primary: 1 }, { id: 2, hostname: 'portal.vmc.example', role: 'portal', brand_id: 7 }] });
+    expect(publicHosts.portalHosts()).toEqual(['portal.vmc.example']);
+    expect(publicHosts.list()).toEqual(['4lsg.com']);
+    publicHosts._test({ rows: [{ id: 1, hostname: '4lsg.com', is_primary: 1 }] });
+    expect(publicHosts.portalHosts()).toEqual([]);
+  });
+
+  test.each([
+    ['portalHosts', () => publicHosts.portalHosts()],
+    ['isPortal', () => publicHosts.isPortal('portal.vmc.example')],
+    ['brandOfHost', () => publicHosts.brandOfHost('portal.vmc.example')],
+  ])('%s() starts a refresh when the copy is stale, like every other read', async (_n, read) => {
+    await load();
+    now += publicHosts.TTL_MS;
+    db.answers.push([MIXED[0]]);
+    read();
+    await settle();
+    expect(db.calls).toHaveLength(2);
+    expect(publicHosts.portalHosts()).toEqual([]);
   });
 });
 

@@ -17,14 +17,19 @@
  *   mapped domain's root request never falls into public/index.html. The
  *   middleware is a closure over the db pool because it runs before the
  *   req.db-attaching middleware. Two jobs (origin separation — see the
- *   block comment above pageHostMiddleware):
+ *   block comment above pageHostMiddleware). Three kinds of host:
  *     1. LANDING HOSTS (the active public rows of `hosts`, read through
  *        lib/publicHosts.js): serve ONLY the public
  *        allowlist + pages (prefix or root-slug) + the firm's own addresses
  *        (host_routes — services/hostRouteService.js: a host + path bound to
  *        a page, booking view, form or short link); dead-end all else,
- *     2. non-landing hosts: never serve a page; 302 the migrated public GET
- *        surface to the canonical landing host when landing_redirect = '1'.
+ *     2. PORTAL HOSTS (the active role 'portal' rows of `hosts`): serve ONLY
+ *        the client portal — /portal, /portal/<file>, /api/portal/* — and
+ *        answer 404 to everything else: never the staff app, never an
+ *        authored page, never an address (portalAllowed / servePortalHost),
+ *     3. every other host (the app host, an unregistered one): never serve a
+ *        page; 302 the migrated public GET surface to the canonical landing
+ *        host when landing_redirect = '1'.
  *
  *   Effective host = lib/frontDoor.hostOf(req). With front_door_mode off
  *   (today): the x-original-host header falling back to req.hostname
@@ -509,6 +514,108 @@ function isLandingRequest(req, lHosts) {
   return candidates.some((c) => c && lHosts.includes(normalizeHostValue(c)));
 }
 
+// ─────────────────────────────────────────────────────────────
+// Portal hosts (hosts-routes S4d)
+//
+// A `hosts` row with role 'portal' names an origin of the CLIENT PORTAL
+// (portal.<brand's domain>). The portal keeps its login token in
+// localStorage, so that origin must serve OUR PORTAL CODE AND NOTHING ELSE:
+// the staff shell there would put a staff JWT beside it, and an authored page
+// there could read the client's token. So on a portal request nothing falls
+// through to the app except portalAllowed(); every other path is a plain 404
+// — not deadPage's redirect: a lost portal visitor is a client, and the
+// portal's own pages are where they belong.
+//
+//   GET/HEAD  /portal, /portal/, /portal/<file>  — public/portal/* by
+//             express.static. <file> is ONE segment of letters, digits, dot,
+//             dash and underscore, not starting with a dot and with no
+//             "..": nothing can name a file outside public/portal (an
+//             encoded slash or dot carries a '%', which the segment rule
+//             refuses; req.path is not decoded).
+//   GET/HEAD/POST  /api/portal/…                 — the portal's API (the
+//             routes/portal.*.js files). The slash is part of the prefix:
+//             /api/portal-access-admin and /api/portal-cards-admin are STAFF
+//             routes and are not this. A path with a ".." segment is refused.
+//   GET/HEAD  /favicon.ico
+//   GET/HEAD/POST  /api/readonly/front-door      — only from the front door,
+//             the public-host rule (FRONT_DOOR_DIAG in landingAllowed).
+//   GET/HEAD  /                                  — 302 /portal/
+//   GET/HEAD  a short link (/r/<slug>) or a migrated public path
+//             (isMigratedPath: /p/…, /f/…, /b/…) — a portal card may link to
+//             one site-relative (/r/payment) — 302 to the same URL on the
+//             portal's brand's primary public host, else the firm's; 404
+//             when there is no public host at all. Not gated on
+//             landing_redirect: a portal host has nothing else to do with
+//             the path. (/r/ is named here because isMigratedPath leaves it
+//             out: a short link answers in place on the app host.)
+//
+// WHICH requests: portalHostOf — the union rule of isLandingRequest, over
+// the portal hosts: ANY host candidate naming one, so a header can only
+// restrict. A request whose candidates name a landing host TOO (mode off
+// only) gets neither surface, a 404: the landing allowlist would put
+// authored pages on the portal's origin. No portal path carries an escape,
+// a backslash or an empty segment — express.static decodes what req.path
+// leaves encoded. Like the landing
+// gate, it knows nothing before the first load of the host list
+// (hostsReady below).
+// ─────────────────────────────────────────────────────────────
+
+const PORTAL_SHORTLINK_RE = /^\/r\/[^/]+$/;
+const PORTAL_FILE_RE = /^\/portal\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** The portal host this request names (normalized), or '' — any candidate, like isLandingRequest. */
+function portalHostOf(req) {
+  const pHosts = publicHosts.portalHosts();
+  if (!pHosts.length) return '';
+  for (const c of frontDoor.hostCandidates(req)) {
+    const h = c ? normalizeHostValue(c) : '';
+    if (h && pHosts.includes(h)) return h;
+  }
+  return '';
+}
+
+/**
+ * The portal-host allowlist. Method-aware, path-only. true = fall through to
+ * normal routing (express.static, the portal's own routes).
+ */
+function portalAllowed(req) {
+  const p = req.path;
+  const m = req.method;
+  const isRead = m === 'GET' || m === 'HEAD';
+  // req.path is NOT decoded, and express.static decodes and normalizes what it
+  // is handed: '/api/portal/..%2f..%2findex.html' would be the staff shell. No
+  // portal path carries an escape, a backslash or an empty segment.
+  if (p.includes('%') || p.includes('\\') || p.includes('//')) return false;
+  if (p === '/portal' || p === '/portal/') return isRead;
+  if (PORTAL_FILE_RE.test(p))          return isRead && !p.includes('..');
+  if (p.startsWith('/api/portal/'))    return (isRead || m === 'POST') && !p.split('/').includes('..');
+  if (p === '/favicon.ico')            return isRead;
+  if (p === FRONT_DOOR_DIAG)           return (isRead || m === 'POST') && frontDoor.isFromFrontDoor(req);
+  return false;
+}
+
+function portalNotFound(res) {
+  return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not Found');
+}
+
+/** Answer a request on a portal host. Never next() off the allowlist. */
+function servePortalHost(req, res, next, portalHost, lHosts) {
+  if (portalAllowed(req)) return next();
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (req.path === '/') {
+      res.set('Cache-Control', 'no-store');
+      return res.redirect(302, '/portal/');
+    }
+    if (PORTAL_SHORTLINK_RE.test(req.path) || isMigratedPath(req)) {
+      const to = publicHosts.primaryFor(publicHosts.brandOfHost(portalHost)) || lHosts[0];
+      if (!to) return portalNotFound(res);
+      res.set('Cache-Control', 'no-store');
+      return res.redirect(302, 'https://' + to + req.originalUrl);
+    }
+  }
+  return portalNotFound(res);
+}
+
 /** Hook-file names the renderer itself accepts (render.html hook loader). */
 const HOOK_FILE_RE = /^\/forms\/hooks\/[a-zA-Z0-9_-]{1,80}\.js$/;
 const F_ROUTE_RE   = /^\/f\/[^/]+$/;
@@ -894,10 +1001,19 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
   return async function pageHost(req, res, next) {
     try {
       const host = effectiveHost(req);
-      if (!host) return next();
 
       // Cold start only: wait (bounded) for the first load of the host list.
       if (!publicHosts.isReady()) await hostsReady(readyWaitMs);
+
+      // No effective host: nothing to route by — unless a candidate names a
+      // portal host (the portal gate never rests on one header).
+      // A candidate that names a LANDING host while the effective host reads as
+      // none (mode off, 'x-original-host: :80') is still a landing request:
+      // dead, never the app.
+      if (!host && !portalHostOf(req)) {
+        if (isLandingRequest(req, landingHosts())) return deadPage(res);
+        return next();
+      }
 
       // One reading of the host list for the whole request: both calls are
       // synchronous over the same cached rows.
@@ -908,6 +1024,17 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       // firm's leads then (only the landing branch below reads it).
       const groupPrimary = publicHosts.primaryOfGroup(host) || lHosts[0];
       const isLanding = isLandingRequest(req, lHosts);
+
+      // ── Portal host: the client portal and nothing else ───────────────
+      // A request whose candidates name BOTH a portal host and a landing host
+      // (mode off only: Host one, x-original-host the other) gets neither
+      // surface — the landing allowlist would put authored pages on the
+      // portal's origin.
+      const portalHost = portalHostOf(req);
+      if (portalHost) {
+        if (isLanding) return portalNotFound(res);
+        return servePortalHost(req, res, next, portalHost, lHosts);
+      }
 
       if (!isLanding) {
         // ── Non-landing host (app.4lsg.com and any unregistered host) ─────
@@ -1026,6 +1153,10 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       try {
         if (isLandingRequest(req, landingHosts())) return deadPage(res);
       } catch (_) { /* fall through */ }
+      // A portal request fails closed too: a 404, never the app.
+      try {
+        if (portalHostOf(req)) return res.headersSent ? undefined : portalNotFound(res);
+      } catch (_) { /* fall through */ }
       return next(); // never take the app down over a landing page
     }
   };
@@ -1039,5 +1170,8 @@ router.pageHostMiddleware = pageHostMiddleware;
 // /theme.css. Nothing in the app calls it through the router object; the
 // middleware closes over the function directly.
 router._landingAllowed = landingAllowed;
+// Test-only, same purpose: tests/pageLanding.portalAssets.test.js holds every
+// same-origin URL the portal's own files reference against this predicate.
+router._portalAllowed = portalAllowed;
 
 module.exports = router;

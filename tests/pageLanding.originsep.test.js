@@ -793,6 +793,14 @@ describe('landing membership is spoof-proof (union rule)', () => {
     expect(res.headers.get('location')).toBe(FIRM); // gated, not LOGIN
   });
 
+  test('an x-original-host that reads as no host at all does not un-gate a landing host', async () => {
+    // mode off: the effective host is '' — the other candidate still names the landing host
+    for (const xoh of [':80', ':', ' ']) {
+      const res = await fetch(base + '/login', { redirect: 'manual', headers: { 'x-original-host': xoh, 'x-forwarded-host': '4lsg.com' } });
+      expect([xoh, res.status, res.headers.get('location')]).toEqual([xoh, 302, FIRM]);
+    }
+  });
+
   test('spoofing the landing host FROM the app host only restricts (harmless direction)', async () => {
     const res = await onHost('4lsg.com', '/login'); // x-original-host: 4lsg.com, raw Host 127.0.0.1
     expect(res.status).toBe(302);

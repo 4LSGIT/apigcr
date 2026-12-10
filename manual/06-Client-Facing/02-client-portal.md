@@ -8,7 +8,9 @@ link, a document request, a booking page. The portal is different: the client
 proves who they are, gets a session, and can then see everything the firm has
 chosen to show them about their matter.
 
-`portal.4lsg.com` (or wherever the portal host points), and there is no password.
+The portal lives at `/portal/` on the app's own host, and there is no password. A
+hostname registered as a **portal host** serves only the portal — nothing else of
+the app answers there — but no such host is set up yet.
 
 ### How a client gets in
 
@@ -234,7 +236,7 @@ rejected at save *and* hidden at render.
 | `/api/portal/logout` | POST | Ends the session |
 | `/api/portal/me` | GET | The authed contact |
 | `/api/portal/home` | GET | `{ name, cards }` — case-less by contract |
-| `/api/portal/branding` | GET | Logo / favicon for the login page — a [brand](../05-Subsystems/18-brands.md)'s when the request is for that brand's portal (`lib/portalBrand.js`; no brand has a portal address yet, so always the firm's) |
+| `/api/portal/branding` | GET | Logo / favicon for the login page — a [brand](../05-Subsystems/18-brands.md)'s when the request is for that brand's portal (`lib/portalBrand.js`: the brand of the portal host the request came for; no portal host exists yet, so always the firm's) |
 
 **Staff-side** (`jwtOrApiKey`):
 

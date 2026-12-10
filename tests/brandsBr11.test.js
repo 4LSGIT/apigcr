@@ -118,10 +118,44 @@ beforeEach(() => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('lib/portalBrand — the seam', () => {
-  test('every request is the firm today, whatever it carries', () => {
-    for (const req of [undefined, {}, { headers: { host: 'vmc.example', 'x-original-host': 'vmc.example', 'x-forwarded-host': 'vmc.example' }, hostname: 'vmc.example', query: { brand_id: 3 }, body: { brand_id: 3 } }]) {
+  const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
+  const on = (host, extra = {}) => ({ headers: { host, ...(extra.headers || {}) }, hostname: host, query: { brand_id: 9 }, body: { brand_id: 9 } });
+  const savedMode = process.env.FRONT_DOOR_MODE;
+  beforeEach(() => {
+    delete process.env.FRONT_DOOR_MODE;   // mode off: the host is x-original-host, else Host
+    seedPublicHosts([
+      { id: 1, hostname: 'firm.example', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: null },
+      { id: 2, hostname: 'vmc.example', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: 3 },
+      { id: 3, hostname: 'portal.vmc.example', role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: 3 },
+      { id: 4, hostname: 'portal.firm.example', role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: null },
+      { id: 5, hostname: 'staff.example', role: 'app', is_primary: 0, redirect_to_primary: 0, brand_id: null },
+    ]);
+  });
+  afterEach(() => { resetPublicHosts(); if (savedMode === undefined) delete process.env.FRONT_DOOR_MODE; else process.env.FRONT_DOOR_MODE = savedMode; });
+
+  test('a brand\'s portal host is that brand; nothing the request carries chooses it', () => {
+    expect(portalBrand.brandIdOf(on('portal.vmc.example'))).toBe(3);
+    expect(portalBrand.brandIdOf(on('PORTAL.vmc.example:443'))).toBe(3);
+  });
+
+  test('a client-sent x-original-host chooses the host only in mode off; in accept it is ignored unless the front door sent it', () => {
+    const spoof = () => on('staff.example', { headers: { 'x-original-host': 'portal.vmc.example' } });   // a fresh request each time: the front door's reading is kept per request
+    expect(portalBrand.brandIdOf(spoof())).toBe(3);                     // mode off: the header IS the host (no front door yet)
+    process.env.FRONT_DOOR_MODE = 'accept';
+    expect(portalBrand.brandIdOf(spoof())).toBeNull();                  // accept: not from the front door, so the raw Host
+    expect(portalBrand.brandIdOf(on('portal.vmc.example', { headers: { 'x-original-host': 'staff.example' } }))).toBe(3);
+  });
+
+  test('everything else is the firm: no request, the app host, an unknown host, the firm\'s portal host, and a brand\'s PUBLIC host (it serves no portal)', () => {
+    for (const req of [undefined, {}, on('staff.example'), on('nobody.example'), on('portal.firm.example'), on('vmc.example'), on('firm.example')]) {
       expect(portalBrand.brandIdOf(req)).toBeNull();
     }
+  });
+
+  test('a host list that cannot be read is the firm, not an error; the answer is a value, not a Promise', () => {
+    const spy = jest.spyOn(require('../lib/publicHosts'), 'isPortal').mockImplementation(() => { throw new Error('boom'); });
+    try { expect(portalBrand.brandIdOf(on('portal.vmc.example'))).toBeNull(); } finally { spy.mockRestore(); }
+    expect(typeof portalBrand.brandIdOf(on('portal.vmc.example'))).toBe('number');
   });
 });
 

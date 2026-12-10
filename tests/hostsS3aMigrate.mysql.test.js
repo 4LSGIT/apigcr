@@ -922,11 +922,13 @@ suite('hosts on the real engine', () => {
       expect(NEW).toMatch(/appHosts\(\)/);
       expect(NEW.startsWith(OLD.slice(0, OLD.indexOf(' Only public rows')))).toBe(true);     // the first two sentences stand
       expect(NEW.length).toBeLessThanOrEqual(1024);
-      // the dump: the column as production has it — the definition the MODIFY restates, and (until --apply runs there) the old comment
+      // the dump: the column as production has it — the definition the MODIFY restates (the dump names the
+      // character set once a MODIFY has stated it), and the comment of whichever script ran there last:
+      // S3a's, this one's, or the S4d one that follows it (scripts/hostsS4dPortalRoleComment.js)
       const line = tableDdl('hosts').split('\n').find((l) => l.trim().startsWith('`role` '));
-      const m = /^\s*`role` varchar\(16\) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT '(.*)',$/.exec(line);
+      const m = /^\s*`role` varchar\(16\) (?:CHARACTER SET utf8mb4 )?COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public' COMMENT '(.*)',$/.exec(line);
       expect(m).not.toBeNull();
-      expect([OLD, NEW]).toContain(m[1].replace(/''/g, "'"));
+      expect([OLD, NEW, require('../scripts/hostsS4dPortalRoleComment').TARGETS[0][4]]).toContain(m[1].replace(/''/g, "'"));
       expect(DDL).toBe("varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'public'");
       expect([live.type, live.nullable, live.dflt, live.cs, live.collation]).toEqual(['varchar(16)', 'NO', 'public', 'utf8mb4', 'utf8mb4_general_ci']);
     });
