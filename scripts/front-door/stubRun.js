@@ -36,6 +36,9 @@
  *     would for a request the front door sent (the shape is the route's own,
  *     routes/api.readonly.js). It shows which proofs the script asks of a
  *     public host and what it concludes — not that a Worker forwards anything.
+ *     The same in step 11 for a PORTAL host: the stand-in answers as
+ *     routes/pageLanding.js does there (stubCloudflareApi.js portalHostAnswer,
+ *     a copy of that allowlist) — not the app itself, and not a Worker.
  */
 'use strict';
 
@@ -55,6 +58,9 @@ const ZONE = 'example-platform.test';
 const HOST = 'firm.' + ZONE;
 // a brand's own domain, another zone of the account: only some of its paths are routed
 const PUB = 'brand-site.test';
+// a brand's client portal on a hostname of its own, in the brand's zone; and the firm's own, under the platform domain
+const PORTAL = 'portal.' + PUB;
+const FIRM_PORTAL = 'portal.' + ZONE;
 const SESSION_KEY = 'stub-session-key-' + 'K'.repeat(24);
 const DB_URL = process.env.FRONT_DOOR_TEST_DB_URL || 'mysql://root@127.0.0.1:3379/yc_frontdoor_test';
 
@@ -407,6 +413,186 @@ function runStage(args, env) {
     stub.app.on.kind = 'app';
     r = await proveStage('prove --host <public host>: the app does not call the host public', false);
     check('NO-GO naming host_kind', /failed through brand-site\.test: host_kind\./.test(r.last), r.last);
+    stub.app.on = null;
+
+    // ── 11. a portal host: the row, the whole hostname, the proofs ──────────────
+    const rowsOf = async (h) => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?', [h]))[0];
+    const before11 = await hostCount();
+    r = await stage('host --portal: a brand\'s own domain without --allow-other-zone', ['host', '--portal', '--brand', '7', '--host', PORTAL], false);
+    check('refused: not under the platform domain; nothing written', /not under the platform domain/.test(r.last) && (await hostCount()) === before11);
+    r = await stage('host --portal --public: two roles at once', ['host', '--portal', '--public', '--brand', '7', '--host', PORTAL, '--allow-other-zone'], false);
+    check('refused as a usage error; nothing written', /--portal or --public, not both/.test(r.last) && (await hostCount()) === before11);
+    r = await stage('host --portal (read-only)', ['host', '--portal', '--brand', '7', '--host', PORTAL, '--allow-other-zone'], true);
+    check('says what --apply would insert: portal, the brand by name, not primary, no redirect; nothing written', r.last.startsWith(`GO — CHECK passed, nothing written. --apply will insert ${PORTAL} as role 'portal', active, brand 7 (Brand Seven), not primary, no redirect.`) && (await hostCount()) === before11, r.last.slice(0, 200));
+    check('names the --apply command with the same arguments, and what to look at before the row', r.last.endsWith(`Next: node scripts/frontDoor.js host --portal --brand 7 --apply --host ${PORTAL} --allow-other-zone`) && /! before the row: .*portal cards' links/.test(r.out));
+    for (const [title, brand, re] of [['a retired brand', '8', /brand 8 \(Brand Eight\) is not active/], ['a brand that does not exist', '99', /there is no brand 99/]]) {
+      for (const apply of [[], ['--apply', '--allow-unlanded']]) {
+        r = await stage(`host --portal ${apply[0] || '(read-only)'} for ${title}`, ['host', '--portal', '--brand', brand, ...apply, '--host', PORTAL, '--allow-other-zone'], false);
+        check('refused, nothing written', re.test(r.last) && (await hostCount()) === before11, r.last.slice(0, 160));
+      }
+    }
+    r = await stage('host --portal --apply', ['host', '--portal', '--brand', '7', '--apply', '--allow-unlanded', '--host', PORTAL, '--allow-other-zone'], true);
+    let por = await rowsOf(PORTAL);
+    check('one row: portal, active, brand 7, never primary, no redirect', por.length === 1 && por[0].role === 'portal' && por[0].status === 'active' && Number(por[0].brand_id) === 7 && Number(por[0].is_primary) === 0 && Number(por[0].redirect_to_primary) === 0 && (await hostCount()) === before11 + 1, JSON.stringify(por));
+    check('GO points at the runbook section "A portal host"', /runbook, "A portal host" \(the Cache Rule, then the Custom Domain or the route /.test(r.last) && !/steps 6 and 7|someone else's site/.test(r.last));
+    r = await stage('host --portal --apply again', ['host', '--portal', '--brand', '7', '--apply', '--allow-unlanded', '--host', PORTAL, '--allow-other-zone'], true);
+    check('nothing was written; still one row', /nothing was written/.test(r.last) && (await hostCount()) === before11 + 1);
+    for (const [title, args, re] of [
+      ['host --portal with no brand for the brand\'s portal host', ['host', '--portal', '--apply', '--allow-unlanded', '--host', PORTAL, '--allow-other-zone'], /is a portal row of brand 7 .*not of the firm/],
+      ['host --portal for the brand\'s PUBLIC host', ['host', '--portal', '--brand', '7', '--apply', '--allow-unlanded', '--host', PUB, '--allow-other-zone'], /role 'public'/],
+      ['host --portal for the APP host', ['host', '--portal', '--apply', '--allow-unlanded', '--host', HOST], /role 'app'/],
+      ['host --apply (the APP variant) for the portal host', ['host', '--apply', '--allow-unlanded', '--host', PORTAL, '--allow-other-zone'], /role 'portal'/],
+      ['host --public for the portal host', ['host', '--public', '--brand', '7', '--apply', '--allow-unlanded', '--host', PORTAL, '--allow-other-zone'], /role 'portal'/],
+    ]) {
+      r = await stage(title, args, false);
+      por = await rowsOf(PORTAL);
+      check('refused; the rows are as they were', re.test(r.last) && (await hostCount()) === before11 + 1 && por.length === 1 && por[0].role === 'portal' && Number(por[0].brand_id) === 7, r.last.slice(0, 200));
+    }
+
+    // check: the WHOLE hostname goes to the Worker, or the host is not routed
+    const portalRoute = (path, script) => ({ id: (++rid).toString(16).padStart(32, '0'), pattern: PORTAL + path, script });
+    r = await stage('check --host <portal host>: nothing routed', ['check', '--host', PORTAL], true);
+    check('next is the runbook section, not prove', /is a portal host; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "A portal host"/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    zone.routes.push(portalRoute('/api/*', 'yc-front-door'));
+    r = await stage('check --host <portal host>: only /api/* goes to the Worker', ['check', '--host', PORTAL], true);
+    check('a path route is not "routed": a ! naming it, and still the runbook section', /! routes sending only part of portal\.brand-site\.test to the Worker\s+portal\.brand-site\.test\/api\/\* — /.test(r.out) && /the whole hostname does not go to the Worker yet/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    zone.routes.pop();
+    zone.routes.push(portalRoute('/*', 'older-worker'));
+    r = await stage('check --host <portal host>: another Worker holds the hostname', ['check', '--host', PORTAL], false);
+    check('a ✗; NO-GO', /✗ route covering portal\.brand-site\.test\s+portal\.brand-site\.test\/\* → older-worker/.test(r.out) && /marked ✗/.test(r.last));
+    zone.routes.pop();
+    zone.routes.push(portalRoute('/*', 'yc-front-door'));
+    r = await stage('check --host <portal host>: <host>/* names yc-front-door', ['check', '--host', PORTAL], true);
+    check('routed; next is prove', r.last === `GO — mode accept, ${PORTAL} is a portal host and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${PORTAL}`, r.last);
+    check('check sent no changing request', mutating(r.reqs).length === 0);
+
+    // prove: the stand-in answers as the app does on a portal host (the allowlist of routes/pageLanding.js)
+    const provePortal = (title, expectOk, host = PORTAL) => stage(title, ['prove', '--host', host], expectOk, cfg, proveEnv);
+    const pathsThrough = (reqs) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && !q.url.startsWith('/client/v4')).map((q) => q.url);
+    const noKey = (x) => /No request carrying the session key was sent\.$/.test(x.last) && keyed(x.reqs).length === 0;
+    stub.app.on = { key: SESSION_KEY, host: PORTAL, kind: 'portal', portal: true, brand: 7, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, publicHost: PUB };
+    const wholeRoute = zone.routes.pop();
+    r = await provePortal('prove --host <portal host>: the hostname is not routed to the Worker', false);
+    check('refused: the whole hostname is not shown to go to the Worker; NO request carried the session key, and the host was asked nothing', /the whole hostname portal\.brand-site\.test is not shown to go to yc-front-door/.test(r.last) && noKey(r) && pathsThrough(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
+    zone.routes.push(portalRoute('/api/readonly/front-door*', 'yc-front-door'));
+    r = await provePortal('prove --host <portal host>: only the diagnostic path is routed to the Worker', false);
+    check('refused all the same — a portal host is the whole hostname; NO request carried the session key', /the whole hostname portal\.brand-site\.test is not shown to go to yc-front-door/.test(r.last) && noKey(r));
+    zone.routes.pop();
+    zone.routes.push({ ...wholeRoute, script: 'older-worker' });
+    r = await provePortal('prove --host <portal host>: the hostname goes to another Worker', false);
+    check('refused; NO request carried the session key', /that does not name yc-front-door might take requests for portal\.brand-site\.test: portal\.brand-site\.test\/\* → older-worker/.test(r.last) && noKey(r));
+    zone.routes.pop();
+    zone.routes.push(wholeRoute);
+    // the whole hostname is ours — and ONE page of the portal is routed elsewhere, or to no Worker: not the diagnostic path, and a refusal all the same
+    for (const [script, shown] of [['brand-site', 'brand-site'], [null, '(no Worker)']]) {
+      zone.routes.push(portalRoute('/portal/home.html*', script));
+      r = await provePortal(`prove --host <portal host>: <host>/* is ours, and /portal/home.html* names ${shown}`, false);
+      check('refused naming the route; NO request carried the session key, and the host was asked nothing', r.last.includes(`might take requests for ${PORTAL}: ${PORTAL}/portal/home.html* → ${shown} — `) && noKey(r) && pathsThrough(r.reqs).length === 0, r.last.slice(0, 220));
+      zone.routes.pop();
+    }
+    // the zone itself is not active at Cloudflare: its routes do nothing, so they count as not read
+    zone.status = 'pending';
+    r = await provePortal('prove --host <portal host>: the zone is pending at Cloudflare', false);
+    check('refused: the routes were not read; NO request carried the session key; no route list was fetched', /the Worker routes of portal\.brand-site\.test could not be read \(zone brand-site\.test is "pending" at Cloudflare, not active/.test(r.last) && noKey(r) && pathsThrough(r.reqs).length === 0 && !r.reqs.some((q) => /\/workers\/routes/.test(q.url)), r.last.slice(0, 220));
+    zone.status = 'active';
+    stub.domains.push({ id: 'f'.repeat(32), hostname: PORTAL, service: 'older-worker', zone_id: zone.id, zone_name: PUB });
+    r = await provePortal('prove --host <portal host>: the hostname is a Custom Domain of another Worker', false);
+    check('refused; NO request carried the session key', /is a Custom Domain of another Worker: portal\.brand-site\.test → older-worker/.test(r.last) && noKey(r));
+    stub.domains.pop();
+    for (const [keyless, what, re] of [[404, 'a 404', /answered 404 without a key, not the app's 401/], ['bare401', 'a bare 401 (the DNS record is not proxied)', /answered 401 without a key but with no cf-ray header/], ['nocf', 'the app\'s own answer, not through Cloudflare', /with no cf-ray header/]]) {
+      stub.app.on.keyless = keyless;
+      r = await provePortal(`prove --host <portal host>: without a key the diagnostic path answers ${what}`, false);
+      check('refused: not our key gate; NO request carried the session key', re.test(r.last) && noKey(r), `${keyed(r.reqs).length} keyed request(s)`);
+    }
+    stub.app.on.keyless = null;
+    for (const open of ['/index.html', '/api/portal/..%2f..%2findex.html']) {
+      stub.app.on.open = open;
+      r = await provePortal(`prove --host <portal host>: ${open} answers 200 (the gate leaks)`, false);
+      check('NO-GO naming the path; NO request carried the session key', r.last.includes(`does not answer as a portal host: ${open} answered 200, not 404.`) && noKey(r), r.last.slice(0, 220));
+    }
+    stub.app.on.open = null;
+    stub.app.on.portal = false;
+    r = await provePortal('prove --host <portal host>: the app answers the host as the staff app (it does not know the row)', false);
+    check('NO-GO naming GET / and the 404 paths that were not 404; NO request carried the session key', /does not answer as a portal host: GET \/ answered \d+, not 302 to \/portal\/; .*\/api\/version answered 200, not 404/.test(r.last) && noKey(r), r.last.slice(0, 260));
+    stub.app.on.portal = true;
+
+    r = await provePortal('prove --host <portal host>', true);
+    const asked11 = pathsThrough(r.reqs);
+    check('GO for a portal host, and what is left by hand', r.last === `GO — every proof passed through the portal host ${PORTAL}. Next: Fred: open https://${PORTAL}/portal/login.html by hand — the brand's logo, then request a code (runbook, "A portal host")`, r.last);
+    check('before the key: the keyless question, then /, the login page and the six must-be-404 paths — the last one raw', (() => {
+      const firstKey = r.reqs.findIndex((q) => q.headers['x-readonly-api-key']);
+      const pre = r.reqs.slice(0, firstKey).filter((q) => q.headers.host === `127.0.0.1:${port}` && !q.url.startsWith('/client/v4')).map((q) => q.url);
+      return firstKey > 0 && pre[0] === '/api/readonly/front-door' && ['/', '/portal/login.html', '/login', '/index.html', '/scripts.js', '/api/version', '/api/portal-access-admin/x', '/api/portal/..%2f..%2findex.html'].every((p) => pre.includes(p));
+    })(), asked11.join(' '));
+    check('the key went only to the diagnostic path as written (with or without a query); the four other forms were not sent', keyed(r.reqs).length > 0 && keyed(r.reqs).every((q) => /^\/api\/readonly\/front-door(\?.*)?$/.test(q.url)) && (r.out.match(/→ {2}not sent: on a portal host the session key goes only to \/api\/readonly\/front-door as written/g) || []).length === 4, [...new Set(keyed(r.reqs).map((q) => q.url))].join(' '));
+    check('the portal proofs passed: host_kind portal, both uploads whole, the portal\'s script twice and byte-for-byte, the branding route as the brand\'s', /✓ the host is a portal host/.test(r.out) && (r.out.match(/✓ upload /g) || []).length === 2 && /✓ \/portal\/portal\.js twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ \/portal\/portal\.js through the Worker is byte-for-byte the direct answer/.test(r.out) && /✓ \/api\/portal\/branding carries Cache-Control "no-store": the app took the request for the portal of brand 7/.test(r.out) && /✓ GET \/p: 302 to the public host brand-site\.test, passed on unfollowed/.test(r.out));
+    check('/scripts.js was asked once (a 404), never for its bytes; what does not apply is named', asked11.filter((u) => u === '/scripts.js').length === 1 && /NOT applicable on a portal host: \/scripts\.js/.test(r.out) && /NOT applicable on a portal host: GET \/p against the direct answer/.test(r.out));
+    check('the session key was sent, and is nowhere in the output', r.reqs.some((q) => q.headers['x-readonly-api-key'] === SESSION_KEY) && !r.out.includes(SESSION_KEY));
+    stub.app.on.cache = 'HIT';
+    r = await provePortal('prove --host <portal host>: Cloudflare\'s cache answers the portal\'s files', false);
+    check('NO-GO naming the cache proof and the Cache Rule', /proof\(s\) failed through portal\.brand-site\.test: cache\./.test(r.last) && /✗ cache: \/portal\/portal\.js twice: cf-cache-status HIT, HIT .*Cache Rule/.test(r.out), r.last);
+    stub.app.on.cache = null;
+    stub.app.on.brand = null;
+    r = await provePortal('prove --host <portal host>: the app answers the branding route as the FIRM\'s (it does not see the brand)', false);
+    check('NO-GO naming the branding proof', /1 proof\(s\) failed through portal\.brand-site\.test: branding\./.test(r.last), r.last);
+    stub.app.on.brand = 7;
+    stub.app.on.kind = 'app';
+    r = await provePortal('prove --host <portal host>: the app does not call the host a portal host', false);
+    check('NO-GO naming host_kind', /failed through portal\.brand-site\.test: host_kind\./.test(r.last), r.last);
+
+    // the firm's own portal, under the platform domain, attached as a Custom Domain
+    r = await stage('host --portal --apply with no brand: the firm\'s own portal', ['host', '--portal', '--apply', '--allow-unlanded', '--host', FIRM_PORTAL], true);
+    por = await rowsOf(FIRM_PORTAL);
+    check('one row: portal, active, no brand, not primary', por.length === 1 && por[0].role === 'portal' && por[0].brand_id === null && Number(por[0].is_primary) === 0 && /is a portal host of the firm \(no brand\)/.test(r.last), r.last.slice(0, 160));
+    stub.domains.push({ id: '9'.repeat(32), hostname: FIRM_PORTAL, service: 'yc-front-door', zone_id: stub.zoneId, zone_name: stub.zoneName });
+    r = await stage('check --host <the firm\'s portal host>: a Custom Domain of yc-front-door', ['check', '--host', FIRM_PORTAL], true);
+    check('routed by the Custom Domain; next is prove', /is a portal host and the whole hostname goes to the Worker\. Next: node scripts\/frontDoor\.js prove --host portal\.example-platform\.test$/.test(r.last), r.last);
+    stub.app.on = { key: SESSION_KEY, host: FIRM_PORTAL, kind: 'portal', portal: true, brand: null, mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, publicHost: null };
+    r = await provePortal('prove --host <the firm\'s portal host>', true, FIRM_PORTAL);
+    check('GO; the branding route is the firm\'s; /p has no public host to go to (untested)', /every proof passed through the portal host portal\.example-platform\.test/.test(r.last) && /✓ \/api\/portal\/branding carries Cache-Control "public, max-age=300": the app took the request for the firm's portal/.test(r.out) && /· GET \/p: 404 — there is no public host to send it to; untested/.test(r.out) && /✓ the Custom Domain portal\.example-platform\.test → yc-front-door \(the whole hostname\)/.test(r.out), r.last);
+    stub.domains.pop();
+    stub.app.on = null;
+
+    // ── 12. an APP host: asked without the key before anything carries it ─────
+    say('\n── 12. prove on an app host: the whole hostname by Cloudflare\'s lists, then the keyless question, then the key');
+    const proveApp = (title, expectOk) => stage(title, ['prove', '--host', HOST], expectOk, cfg, proveEnv);
+    stub.app.on = { key: SESSION_KEY, host: HOST, kind: 'app', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null };
+    for (const [keyless, what, re] of [[404, 'a 404', /answered 404 without a key, not the app's 401 \(the diagnostic route is not live\)/], [200, 'a 200 (somebody\'s site)', /answered 200 without a key, not the app's 401 — /], ['bare401', 'a bare 401 (the DNS record names another server)', /answered 401 without a key but with no cf-ray header/], ['nocf', 'the app\'s own answer, not through Cloudflare', /with no cf-ray header — the answer did not come through Cloudflare/]]) {
+      stub.app.on.keyless = keyless;
+      r = await proveApp(`prove --host <app host>: without a key the host answers ${what}`, false);
+      check('refused; NO request carried the session key, to the host or to the app\'s own URL', re.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s); ${r.last.slice(0, 160)}`);
+      check('and nothing but the keyless question was asked of the host', r.reqs.filter((q) => !q.url.startsWith('/client/v4')).every((q) => q.url === '/api/readonly/front-door' && q.method === 'GET'), [...new Set(r.reqs.map((q) => q.url))].join(' '));
+    }
+    stub.app.on.keyless = null;
+    // a PARTIALLY routed app host: path routes only — every other path is whatever the DNS record names
+    const hostAsked = (x) => x.reqs.filter((q) => !q.url.startsWith('/client/v4'));
+    const appWhole = stub.routes.splice(0);
+    const appRoute = (path, script) => ({ id: (++rid).toString(16).padStart(32, '0'), pattern: HOST + path, script });
+    stub.routes.push(appRoute('/api/readonly/front-door*', 'yc-front-door'), appRoute('/api/*', 'yc-front-door'));
+    r = await stage('check --host <app host>: only path routes go to the Worker', ['check', '--host', HOST], true);
+    check('not "routed": a ! naming the routes, and never prove', /! routes sending only part of firm\.example-platform\.test to the Worker\s+firm\.example-platform\.test\/api\/readonly\/front-door\*; firm\.example-platform\.test\/api\/\* — /.test(r.out) && /is an app host; only some of its paths are routed to the Worker/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    r = await proveApp('prove --host <app host>: only path routes go to the Worker', false);
+    check('refused: the whole hostname is not shown to go to the Worker; NO request carried the session key anywhere, and the host was asked NOTHING — not the keyless question, none of the path forms', /the whole hostname firm\.example-platform\.test is not shown to go to yc-front-door: .*\(only firm\.example-platform\.test\/api\/readonly\/front-door\*, firm\.example-platform\.test\/api\/\*\)/.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0 && hostAsked(r).length === 0, `${keyed(r.reqs).length} keyed, ${hostAsked(r).length} to the host; ${r.last.slice(0, 200)}`);
+    stub.routes.splice(0);
+    stub.routes.push(...appWhole);
+    // the whole hostname is ours, and one path of it is another Worker's
+    stub.routes.push(appRoute('/assets/*', 'older-worker'));
+    r = await proveApp('prove --host <app host>: <host>/* is ours, and /assets/* names another Worker', false);
+    check('refused naming the route; NO request carried the session key, and the host was asked nothing', r.last.includes(`might take requests for ${HOST}: ${HOST}/assets/* → older-worker — `) && keyed(r.reqs).length === 0 && hostAsked(r).length === 0, r.last.slice(0, 220));
+    stub.routes.pop();
+    stub.zoneState.status = 'pending';
+    r = await proveApp('prove --host <app host>: the platform zone is pending at Cloudflare', false);
+    check('refused: the routes were not read; NO request carried the session key, and the host was asked nothing', /the Worker routes of firm\.example-platform\.test could not be read \(zone example-platform\.test is "pending" at Cloudflare, not active/.test(r.last) && keyed(r.reqs).length === 0 && hostAsked(r).length === 0, r.last.slice(0, 220));
+    stub.zoneState.status = 'active';
+    r = await proveApp('prove --host <app host>', true);
+    check('GO; the whole hostname was shown and the keyless question asked first, and the app proofs passed', /every proof passed through firm\.example-platform\.test/.test(r.last) && /✓ firm\.example-platform\.test\/\* → yc-front-door \(the whole hostname\), and without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4( and IPv6)?: the session key may go there, over IPv4( and IPv6)? only/.test(r.out) && /✓ the host is an app host/.test(r.out), r.last);
+    check('Cloudflare\'s route list and Custom Domain list were read before the first request to the host; that request carried no key; later ones did', (() => {
+      const first = r.reqs.findIndex((q) => !q.url.startsWith('/client/v4'));
+      const pre = r.reqs.slice(0, first);
+      const mine = hostAsked(r);
+      return first > 0 && pre.some((q) => /\/workers\/routes$/.test(q.url)) && pre.some((q) => /\/workers\/domains\?/.test(q.url)) && mine.length > 3 && mine[0].url === '/api/readonly/front-door' && keyed([mine[0]]).length === 0 && keyed(mine).length > 0;
+    })(), r.reqs.slice(0, 8).map((q) => q.url.replace(/\?.*/, '')).join(' '));
+    check('the session key is nowhere in the output', !r.out.includes(SESSION_KEY) && !/refused to send the session key/.test(r.out));
     stub.app.on = null;
 
     // ── across the whole run ──────────────────────────────────────────────────

@@ -319,6 +319,28 @@ describe('the arguments', () => {
     ...['0', '-1', '03', '1.5', 'abc', '1e3', ' 3', '12345678901'].map((v) => [['host', '--public', '--host', 'a.example.test', '--brand', v], /positive whole number|needs a value/]),
   ])('refused: %j', (argv, re) => expect(() => FD.parseArgs(argv)).toThrow(re));
 
+  test('host --portal [--brand <id>]: a client-portal host — a brand\'s with --brand, the firm\'s own without', () => {
+    expect(FD.parseArgs(['host', '--portal', '--brand', '12', '--host', 'portal.brand-site.test', '--allow-other-zone'])).toMatchObject({ stage: 'host', portal: true, public: false, brand: 12, host: 'portal.brand-site.test', apply: false, allowOtherZone: true });
+    expect(FD.parseArgs(['host', '--portal', '--apply', '--host', 'portal.example.test'])).toMatchObject({ portal: true, public: false, brand: null, apply: true });
+    expect(FD.parseArgs(['host', '--apply', '--host', 'a.example.test']).portal).toBe(false);
+    expect(FD.parseArgs(['check']).portal).toBe(false);
+  });
+
+  test.each([
+    [['host', '--portal', '--public', '--brand', '3', '--host', 'a.example.test'], /^host takes --portal or --public, not both/],
+    [['host', '--public', '--brand', '3', '--portal', '--host', 'a.example.test'], /--portal or --public, not both/],
+    [['host', '--portal', '--public', '--host', 'a.example.test'], /--portal or --public, not both/],
+    [['check', '--portal'], /^--portal belongs to host$/],
+    [['prove', '--host', 'a.example.test', '--portal'], /--portal belongs to host/],
+    [['deploy', '--portal'], /--portal belongs to host/],
+    [['check', '--portal', '--brand', '3'], /belong to host/],
+    [['host', '--portal'], /needs --host/],
+    [['host', '--portal', '--brand', '0', '--host', 'a.example.test'], /positive whole number/],
+    [['host', '--portal', '--host', 'a.example.test', '--brand'], /--brand needs a value/],
+    [['host', '--brand', '3', '--host', 'a.example.test'], /--brand goes with --public \(a brand's public host\) or --portal \(a brand's client portal\)/],
+  ])('refused: %j', (argv, re) => expect(() => FD.parseArgs(argv)).toThrow(re));
+
+
   test.each([
     [[], /name a stage/], [['nonsense'], /unknown stage/], [['check', 'deploy'], /one stage at a time/], [['check', '--apply'], /read-only/],
     [['prove', '--apply', '--host', 'a.example.test'], /read-only/], [['deploy', '--yes'], /unknown argument/], [['host', '--apply'], /needs --host/],
@@ -347,7 +369,7 @@ const ZONES_URL = 'https://api.cloudflare.com/client/v4/zones?';
 const zonesAnswer = (url, owner = ACCOUNT) => {
   const q = new URL(url).searchParams;
   const hit = q.get('name') === 'example-platform.test' && q.get('account.id') === owner;
-  return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0f'.repeat(16), name: 'example-platform.test', plan: { name: 'Free Website' }, account: { id: owner } }] : [] })) };
+  return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0f'.repeat(16), name: 'example-platform.test', status: 'active', plan: { name: 'Free Website' }, account: { id: owner } }] : [] })) };
 };
 /** `inner`, with the zone list answered first — by `zones(url)` when given. */
 const withZones = (inner, zones = zonesAnswer) => async (url, opts) => (String(url).startsWith(ZONES_URL) ? zones(url) : inner(url, opts));
@@ -693,6 +715,8 @@ describe('prove', () => {
     const seenBodies = [];
     const TARGET = over.host || HOST;
     let manageAsked = 0;
+    let assetAsked = 0;
+    let brandingAsked = 0;
     const request = async (url, opts = {}) => {
       const u = new URL(url);
       const through = u.host === TARGET;
@@ -702,8 +726,8 @@ describe('prove', () => {
         // Cloudflare's API, as the public host's key gate reads it: the zone (runMain's `zones`), the Worker's switch, the Custom Domains, the routes
         if (over.cfDown) throw Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
         if (/\/subdomain$/.test(u.pathname)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
-        if (/\/workers\/domains$/.test(u.pathname)) return reply(200, { success: true, result: [] });
-        if (/\/workers\/routes$/.test(u.pathname)) return over.cfRoutesReply ? reply(...over.cfRoutesReply) : reply(200, { success: true, result: over.cfRoutes || L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: TARGET + p, script: 'yc-front-door' })) });
+        if (/\/workers\/domains$/.test(u.pathname)) return over.cfDomainsReply ? reply(...over.cfDomainsReply) : reply(200, { success: true, result: over.cfDomains || [] });
+        if (/\/workers\/routes$/.test(u.pathname)) return over.cfRoutesReply ? reply(...over.cfRoutesReply) : reply(200, { success: true, result: over.cfRoutes || (over.pubRoutes || (over.host && over.kind === 'public' && !over.portal && over.pubRoutes !== false) ? L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: TARGET + p, script: 'yc-front-door' })) : [{ pattern: TARGET + '/*', script: 'yc-front-door' }]) });
         return reply(404, { success: false });
       }
       if (u.host === 'www.cloudflare.com') return reply(200, u.pathname === '/ips-v4' ? Array.from({ length: 12 }, (_, i) => `173.245.${48 + i}.0/24`).join('\n') : '2400:cb00::/32\n2606:4700::/32');
@@ -711,6 +735,26 @@ describe('prove', () => {
       if (over.uploadTimeout && opts.method === 'POST' && through) throw Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT' });
       if (over.dnsDown && opts.method === 'POST') throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${u.host}`), { code: 'ENOTFOUND' });
       if (opts.family === 6 && !over.v6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
+      if (over.portal && !through && p === FD.PORTAL_ASSET) return reply(over.assetStatus || 200, 'portal()');
+      if (over.portal && through && !p.startsWith(FD.DIAG)) {
+        // a portal host, as routes/pageLanding.js answers it (the stand-in's copy of its allowlist, pinned to the source below); `over.bend` replaces one answer
+        if (over.bend) { const b = over.bend(p, opts); if (b) return b; }
+        if (p === '/p' && over.followed) return reply(200, '');
+        const a = require('../scripts/front-door/stubCloudflareApi').portalHostAnswer(opts.method || 'GET', p, { publicHost: 'public.example.test' });
+        if (a) return { status: a.status, headers: a.headers, body: Buffer.from(a.text) };
+        if (p === FD.PORTAL_PAGE) return reply(200, '<!doctype html>', { 'content-type': 'text/html; charset=utf-8' });
+        if (p === FD.PORTAL_ASSET) {
+          const cache = over.assetCache ? over.assetCache[assetAsked++] : over.cache;
+          return reply(over.assetStatus || 200, over.poison ? 'other bytes' : 'portal()', cache ? { 'cf-cache-status': cache } : {});
+        }
+        if (p === FD.PORTAL_BRANDING) {
+          const i = brandingAsked++;
+          const cache = over.brandingCache ? over.brandingCache[i] : over.cache;
+          const cc = 'brandingCc' in over ? over.brandingCc : (over.brand == null ? 'public, max-age=300' : 'no-store');
+          return reply(over.brandingStatus ? over.brandingStatus[i] : 200, { firm_name: 'x' }, { ...(cc ? { 'cache-control': cc } : {}), ...(cache ? { 'cf-cache-status': cache } : {}) });
+        }
+        return reply(404, 'the stand-in has no such portal path');
+      }
       if (p === '/p') return reply(over.followed && through ? 200 : 302, '', over.followed && through ? {} : { location: 'https://public.example.test/p' });
       if (p === '/scripts.js') return reply(200, over.poison && through ? 'other bytes' : 'console.log(1)', through && over.cache ? { 'cf-cache-status': over.cache } : {});
       if (p === '/api/manage-config' && through) {
@@ -722,7 +766,7 @@ describe('prove', () => {
       const key = (opts.headers || {})['x-readonly-api-key'];
       if (over.keylessThrows && through && !key) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
       if (over.keylessStatus && through && !key && opts.method !== 'POST') return reply(over.keylessStatus, 'the brand\'s own site');
-      if (over.status && through && (key || !over.host)) return reply(over.status, { error: 'x' });
+      if (over.status && through && (key || (!over.host && ![401, 403].includes(over.status)))) return reply(over.status, { error: 'x' });
       // no key: the app's key gate as the app answers it (lib/auth.readonly.js + the route's guard); through the host it came through Cloudflare
       if (!key) {
         const a = { status: 401, headers: { 'cache-control': 'no-store, no-transform', ...(through ? { 'cf-ray': '8f00stub-DTW' } : {}) }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) };
@@ -768,7 +812,7 @@ describe('prove', () => {
       return res;
     };
     const conn = fakeConn(over && over.db ? over.db : DB);
-    return runMain([...argv, '--config', configFile()], { runChild: fakeRunner([]).run, request, env, uploadBytes: UP, connect: async () => conn, ...deps }).then((r) => ({ ...r, w, calls, conn }));
+    return runMain([...argv, '--config', configFile()], { runChild: fakeRunner(baseRules()).run, request, env, uploadBytes: UP, connect: async () => conn, ...deps }).then((r) => ({ ...r, w, calls, conn }));
   };
 
   test('everything as the contract says → GO; the uploads are typed as the proof type, one with a length and one chunked', async () => {
@@ -945,8 +989,15 @@ describe('prove', () => {
   test('an error that quotes the session key back does not get it printed', async () => {
     const lines = [];
     const r = await FD.main(['prove', '--host', HOST, '--config', configFile()], {
-      write: (s) => lines.push(s), sleep: async () => {}, env: { YC_SESSION_KEY: KEY }, runChild: fakeRunner([]).run, connect: async () => fakeConn(DB), uploadBytes: UP,
-      request: async (_u, opts) => { throw new Error(`Invalid character in header content ["x-readonly-api-key"]: ${opts.headers['x-readonly-api-key']}`); },
+      write: (s) => lines.push(s), sleep: async () => {}, env: { YC_SESSION_KEY: KEY }, runChild: fakeRunner(baseRules()).run, connect: async () => fakeConn(DB), uploadBytes: UP,
+      // Cloudflare's lists show the whole hostname as the Worker's; the keyless question is answered as the app's key gate (IPv4; no road over IPv6); the first request with the key throws
+      request: withZones(async (_u, opts = {}) => {
+        if (new URL(_u).host === 'api.cloudflare.com') return world().request(_u, opts);
+        const k = (opts.headers || {})['x-readonly-api-key'];
+        if (k) throw new Error(`Invalid character in header content ["x-readonly-api-key"]: ${k}`);
+        if (opts.family === 6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
+        return { status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) };
+      }),
     });
     expect(r.ok).toBe(false);
     expect(lines.join('\n')).toMatch(/did not answer \(Invalid character in header content/);
@@ -956,7 +1007,187 @@ describe('prove', () => {
   test('an unreachable host is a NO-GO', async () => {
     const r = await prove({ unreachable: true });
     expectOneVerdict(r, false);
-    expect(r.verdicts[0]).toMatch(/did not answer/);
+    expect(r.verdicts[0]).toMatch(/^NO-GO — over IPv4, firm\.example-platform\.test\/api\/readonly\/front-door asked without a key ended in ETIMEDOUT — not a missing network, so whatever is there is not shown to be the app\. No request carrying the session key was sent\.$/);
+    expect(r.calls.filter((c) => c.key)).toEqual([]);
+  });
+
+  // ── an app host: the keyless question first, then the key only over a family that passed ──
+  describe('an app host is asked without the key before anything carries it', () => {
+    const hostCalls = (r) => r.calls.filter((c) => new URL(c.url).host === HOST);
+    const noKeySent = (r) => {
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/No request carrying the session key was sent\.$/);
+      expect(r.calls.filter((c) => c.key)).toEqual([]);
+      expect(r.w.seenBodies).toEqual([]);
+      expect(r.text).not.toContain(KEY);
+    };
+
+    test('GO: the question goes out over IPv4 and IPv6 before the first request with the key; every keyed request to the host names a family that passed; Cloudflare\'s lists are read before the host is asked anything', async () => {
+      const r = await prove();
+      expectOneVerdict(r, true);
+      const first = r.calls.findIndex((c) => c.key);
+      const before = r.calls.slice(0, first);
+      const isCf = (c) => new URL(c.url).host === 'api.cloudflare.com';
+      expect(before.filter((c) => !isCf(c)).map((c) => [new URL(c.url).host, c.family, c.key, c.path, c.gate])).toEqual([[HOST, 4, null, FD.DIAG, true], [HOST, 6, null, FD.DIAG, false]]);
+      // the route list and the Custom Domain list, both, and before the first request to the host
+      const firstHost = before.findIndex((c) => new URL(c.url).host === HOST);
+      for (const re of [/\/workers\/routes$/, /\/workers\/domains$/]) expect(before.slice(0, firstHost).filter((c) => isCf(c) && re.test(new URL(c.url).pathname))).toHaveLength(1);
+      expect(before.slice(firstHost).some(isCf)).toBe(false);
+      const keyed = hostCalls(r).filter((c) => c.key);
+      expect(keyed.length).toBeGreaterThan(5);
+      expect(keyed.every((c) => c.family === 4 && c.key === KEY)).toBe(true);
+      expect(r.text).toMatch(/· IPv6: firm\.example-platform\.test not reachable over it from this machine \(ENETUNREACH\) — untested/);
+      expect(r.text).toMatch(/^ {2}✓ firm\.example-platform\.test\/\* → yc-front-door \(the whole hostname\), and without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4: the session key may go there, over IPv4 only$/m);
+      expect(r.text).not.toMatch(/refused to send the session key/);
+      // the direct path is the app's own URL (the app_url row): it is not the target, and its requests name what they like
+      expect(r.calls.filter((c) => new URL(c.url).host === 'app.example.test' && c.key).length).toBeGreaterThan(0);
+    }, 30000);
+
+
+    // ── Cloudflare's lists first: the WHOLE hostname goes to the Worker, or nothing is asked of the host at all ──
+    const ALL_FORMS = [FD.DIAG, `${FD.DIAG}?x=%2F`, `${FD.DIAG}?a=1&a=2&b=%20x`, `/${FD.DIAG}`, '/api/readonly/a/../front-door', `${FD.DIAG}/%2e%2e/front-door`, '/api/readonly/%66ront-door'];
+    const OURS = (...paths) => paths.map((p) => ({ pattern: HOST + p, script: 'yc-front-door' }));
+    const zoneAs = (over) => (url) => {
+      const q = new URL(url).searchParams;
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: [{ id: '0f'.repeat(16), name: q.get('name'), status: 'active', plan: { name: 'Free Website' }, account: { id: ACCOUNT }, ...over }] })) };
+    };
+    const nothingAsked = (r) => {
+      noKeySent(r);
+      expect(hostCalls(r)).toEqual([]);                          // not the keyless question, and none of the path forms
+      for (const p of ALL_FORMS) expect([p, r.calls.some((c) => c.path === p)]).toEqual([p, false]);
+    };
+    test.each([
+      ['only path routes: the diagnostic path and /api/* (the DNS record may name any server for the rest)', { cfRoutes: OURS('/api/readonly/front-door*', '/api/*') }, /^NO-GO — the whole hostname firm\.example-platform\.test is not shown to go to yc-front-door: it has no Custom Domain naming the Worker and no route firm\.example-platform\.test\/\* does \(only firm\.example-platform\.test\/api\/readonly\/front-door\*, firm\.example-platform\.test\/api\/\*\) — whatever the hostname's DNS record names would answer\. Add one \(runbook step 7\)\. No request carrying the session key was sent\.$/],
+      ['only the diagnostic path is routed', { cfRoutes: OURS('/api/readonly/front-door*') }, /the whole hostname \S+ is not shown to go to yc-front-door/],
+      ['all eight of a public host\'s path routes', { pubRoutes: true }, /the whole hostname \S+ is not shown/],
+      ['<host>/* for http only', { cfRoutes: [{ pattern: `http://${HOST}/*`, script: 'yc-front-door' }] }, /the whole hostname \S+ is not shown/],
+      ['no route and no Custom Domain', { cfRoutes: [] }, /is not shown to go to yc-front-door: it has no Custom Domain naming the Worker and no route firm\.example-platform\.test\/\* does — whatever/],
+      ['a Custom Domain of another HOST names our Worker', { cfRoutes: [], cfDomains: [{ hostname: 'x' + HOST, service: 'yc-front-door' }] }, /the whole hostname \S+ is not shown/],
+      ['ours whole, and a path route of the host names another Worker', { cfRoutes: [...OURS('/*'), { pattern: `${HOST}/assets/*`, script: 'older-worker' }] }, /^NO-GO — a route of the zone that does not name yc-front-door might take requests for firm\.example-platform\.test: firm\.example-platform\.test\/assets\/\* → older-worker — whatever is behind it would answer them, and it is not known to lose to a route of ours\. Repoint or delete it \(runbook step 7\)\. No request/],
+      ['ours whole, and a path route of the host names NO Worker', { cfRoutes: [...OURS('/*'), { pattern: `${HOST}/api/readonly/*`, script: null }] }, /might take requests for \S+: \S+\/api\/readonly\/\* → \(no Worker\) —/],
+      ['<host>/* names another Worker, and the diagnostic path ours', { cfRoutes: [{ pattern: `${HOST}/*`, script: 'older-worker' }, ...OURS('/api/readonly/front-door*')] }, /might take requests for \S+: firm\.example-platform\.test\/\* → older-worker —/],
+      ['a Custom Domain is ours, and a wildcard-host /* names another Worker (a route runs before a Custom Domain)', { cfRoutes: [{ pattern: '*.example-platform.test/*', script: 'other' }], cfDomains: [{ hostname: HOST, service: 'yc-front-door' }] }, /might take requests for \S+: \*\.example-platform\.test\/\* → other —/],
+      ['the host is a Custom Domain of another Worker, ours routed', { cfDomains: [{ hostname: HOST, service: 'other' }] }, /^NO-GO — firm\.example-platform\.test is a Custom Domain of another Worker: firm\.example-platform\.test → other — the key would go to it\. Remove that Custom Domain \(runbook step 7\)\. No request/],
+      ['Cloudflare refuses the route list', { cfRoutesReply: [403, { success: false }] }, /^NO-GO — the Worker routes of firm\.example-platform\.test could not be read \(routes of example-platform\.test unread \(HTTP 403\)\) — that the hostname goes to yc-front-door and to no other Worker was not shown\. No request/],
+      ['Cloudflare refuses the Custom Domain list', { cfDomainsReply: [403, { success: false }] }, /^NO-GO — the Custom Domains of firm\.example-platform\.test could not be read \(custom domains of example-platform\.test unread \(HTTP 403\)\) — that no other Worker is the origin of the hostname was not shown\. No request/],
+      ['Cloudflare\'s API does not answer', { cfDown: true }, /could not be read/],
+    ])('NOTHING is asked of the host — no keyless question, none of the path forms, no key anywhere — when %s', async (_n, over, re) => {
+      const r = await prove(over);
+      nothingAsked(r);
+      expect(r.verdicts[0]).toMatch(re);
+    });
+
+    test.each([
+      ['pending', { status: 'pending' }, /^NO-GO — the Worker routes of firm\.example-platform\.test could not be read \(zone example-platform\.test is "pending" at Cloudflare, not active — its routes do nothing, so nothing of it counts as read\) — that the hostname goes/],
+      ['moved', { status: 'moved' }, /is "moved" at Cloudflare, not active/],
+      ['of no stated status', { status: undefined }, /is "undefined" at Cloudflare, not active/],
+      ['another zone by name', { name: 'example-platform.test.evil.test' }, /could not be read \(zone example-platform\.test unread \(Cloudflare answered with another zone's name\)\)/],
+    ])('a zone that is %s is a zone whose routes were NOT READ: nothing is asked of an app host', async (_n, zone, re) => {
+      const r = await prove({}, { YC_SESSION_KEY: KEY }, ['prove', '--host', HOST], { zones: zoneAs(zone) });
+      nothingAsked(r);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(r.calls.some((c) => /\/workers\/(routes|domains)/.test(c.url))).toBe(false);          // a list of such a zone is not even fetched
+    });
+
+    test('a Custom Domain naming our Worker, with no route at all, is the whole hostname: GO; and with our exact <host>/* a less specific wildcard to another Worker is a ! and no refusal', async () => {
+      let r = await prove({ cfRoutes: [], cfDomains: [{ hostname: HOST, service: 'yc-front-door' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/^ {2}✓ the Custom Domain firm\.example-platform\.test → yc-front-door \(the whole hostname\), and without a key/m);
+      r = await prove({ cfRoutes: [...OURS('/*'), { pattern: '*.example-platform.test/*', script: 'other' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/^ {2}! less specific route covering firm\.example-platform\.test: \*\.example-platform\.test\/\* → other — not yc-front-door; firm\.example-platform\.test\/\* → yc-front-door is the more specific pattern and wins for this host$/m);
+    });
+
+    // ── the row's role, read as the app reads it ──
+    test.each([['App'], ['APP  '], ['app ']])('an app row whose role is written %j is an app host, as it is to the app: all six forms go', async (role) => {
+      const r = await prove({ db: { appUrl: APP, hosts: [{ hostname: HOST, role }] } });
+      expectOneVerdict(r, true);
+      expect([...new Set(hostCalls(r).filter((c) => c.key).map((c) => c.path))].sort()).toEqual([...ALL_FORMS].sort());
+    });
+
+    test.each([['staff'], [' public'], ['public-site'], ['pub lic'], ['app\tx']])('a row whose role is %j is no kind this script knows: a NO-GO naming the row, and not one request to anything', async (role) => {
+      const r = await prove({ db: { appUrl: APP, hosts: [{ hostname: HOST, role }] } });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — the hosts row of firm\.example-platform\.test \(id 1\) has role '.*' — not app, public or portal: the app serves no such host and this script will not guess what it is\. Correct the row\. Nothing was sent/);
+      expect(r.calls).toEqual([]);
+      expect(r.text).not.toContain(KEY);
+    });
+
+    // ── the app's own host is the app_url ORIGIN, not its name ──
+    test('an app_url on another PORT of the same name is not "the app\'s own host": the row is looked up and the host is gated', async () => {
+      const db = { appUrl: `https://${HOST}:8443`, hosts: [{ hostname: HOST }] };
+      const r = await prove({ db });
+      expect(r.conn.calls.some((q) => /FROM hosts/.test(q))).toBe(true);
+      const firstKeyedToHost = r.calls.findIndex((c) => c.key && new URL(c.url).host === HOST);
+      const before = r.calls.slice(0, firstKeyedToHost < 0 ? r.calls.length : firstKeyedToHost);
+      expect(before.some((c) => /\/workers\/routes$/.test(new URL(c.url).pathname))).toBe(true);
+      expect(before.some((c) => new URL(c.url).host === HOST && !c.key && c.path === FD.DIAG && c.gate)).toBe(true);
+      // and with the lists against it, nothing reaches the host
+      nothingAsked(await prove({ db, cfRoutes: OURS('/api/*') }));
+    });
+    test.each([['', false], [':443', false], [':8443', true]])('app_url https://<host>%s: looked up = %s (the default port is the same origin)', async (port, looked) => {
+      const r = await prove({ db: { appUrl: `https://${HOST}${port}`, hosts: [{ hostname: HOST }] } });
+      expect(r.conn.calls.some((q) => /FROM hosts/.test(q))).toBe(looked);
+      expect(r.calls.some((c) => new URL(c.url).host === 'api.cloudflare.com')).toBe(looked);
+    });
+
+    test('both families pass: each family\'s client-address proof goes over its own, the rest over the first', async () => {
+      const r = await prove({ v6: true });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/over IPv4 and IPv6: the session key may go there, over IPv4 and IPv6 only$/m);
+      const keyed = hostCalls(r).filter((c) => c.key);
+      expect(keyed.filter((c) => c.family === 6)).toHaveLength(1);
+      expect(keyed.every((c) => c.family === 4 || c.family === 6)).toBe(true);
+    }, 30000);
+
+    test('no road over IPv4: everything with the key goes over IPv6', async () => {
+      const r = await prove({ v6: true, keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('x'), { code: 'EHOSTUNREACH' }); } });
+      expectOneVerdict(r, true);
+      const keyed = hostCalls(r).filter((c) => c.key);
+      expect(keyed.length).toBeGreaterThan(5);
+      expect([...new Set(keyed.map((c) => c.family))]).toEqual([6]);
+    }, 30000);
+
+    test.each([
+      ['a 200 (somebody\'s site)', { keylessStatus: 200 }, /^NO-GO — over IPv4, firm\.example-platform\.test\/api\/readonly\/front-door answered 200 without a key, not the app's 401 — whatever answered is not shown to be the app/],
+      ['a 522', { status: 522 }, /answered 522 without a key, not the app's 401 \(no Worker route yet\) — whatever answered/],
+      ['a 503', { status: 503 }, /answered 503 without a key, not the app's 401 \(the Worker is routed but lacks a secret\) — /],
+      ['a 404', { status: 404 }, /answered 404 without a key, not the app's 401 \(the diagnostic route is not live\) — /],
+      ['a bare 401 with no cf-ray (the DNS record names another server)', { keyless: () => ({ status: 401, headers: {}, body: Buffer.from('Unauthorized') }) }, /answered 401 without a key but with no cf-ray header/],
+      ['through Cloudflare, a 401 with another body', { keyless: (a) => { a.body = Buffer.from('{"error":"Unauthorized"}'); } }, /a body that is not the app's key gate's/],
+      ['through Cloudflare, another Cache-Control', { keyless: (a) => { a.headers['cache-control'] = 'no-store'; } }, /with Cache-Control "no-store", not the app's/],
+      ['a reset', { keylessThrows: true }, /asked without a key ended in ECONNRESET — not a missing network/],
+      ['IPv4 passes and IPv6 ANSWERS as something else', { v6: true, keyless: (a, opts) => (opts.family === 6 ? { status: 200, headers: {}, body: Buffer.from('a site') } : null) }, /^NO-GO — over IPv6, \S+ answered 200 without a key/],
+      ['no road over either family', { keyless: () => { throw Object.assign(new Error('x'), { code: 'ENETUNREACH' }); } }, /did not answer the question asked without a key over either address family \(IPv4: ENETUNREACH; IPv6: ENETUNREACH\)/],
+    ])('NO-GO, and NOT ONE request carried the session key — to the host or anywhere — when the keyless answer is %s', async (_n, over, re) => {
+      const r = await prove(over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(hostCalls(r).every((c) => c.path === FD.DIAG)).toBe(true);
+    });
+
+    test('the app\'s OWN host (the app_url row) is not asked: the key goes there on every run by design', async () => {
+      const r = await prove({ host: 'app.example.test' }, { YC_SESSION_KEY: KEY }, ['prove', '--host', 'app.example.test']);
+      expect(r.text).not.toMatch(/without a key app\.example\.test|No request carrying the session key was sent/);
+      expect(r.calls[0]).toMatchObject({ key: KEY, path: FD.DIAG });
+      expect(r.calls.some((c) => !c.key && c.path === FD.DIAG && (c.family === 4 || c.family === 6) && r.calls.indexOf(c) < 2)).toBe(false);
+    }, 30000);
+
+    test('the sender for an app host: any path may carry the key, but only over a family that passed', async () => {
+      const sent = [];
+      const ctx = { req: async (url, opts) => { sent.push({ url, opts }); return { status: 200, headers: {}, body: Buffer.alloc(0) }; } };
+      const send = FD.keyedSender(ctx, KEY, { origin: `https://${HOST}`, families: [4], what: 'app' });
+      let err = await send(`https://${HOST}${FD.DIAG}`, { family: 6 }).catch((e) => e);
+      expect(err).toBeInstanceOf(L.Stop);
+      expect(err.message).toBe("refused to send the session key to an app host over IPv6 — it goes only over a family whose keyless question the app's key gate answered (IPv4). Nothing was sent for it");
+      err = await send(`https://${HOST}${FD.DIAG}`).catch((e) => e);
+      expect(err.message).toMatch(/^refused to send the session key to an app host without naming an address family/);
+      expect(sent).toEqual([]);
+      await send(`https://${HOST}/`, { rawPath: '/api/readonly/a/../front-door', family: 4 });
+      await send(`https://${HOST}/scripts.js`, { family: 4 });
+      await send('https://app.example.test/anything');                    // another origin names what it likes
+      expect(sent.map((x) => x.opts.headers['x-readonly-api-key'])).toEqual([KEY, KEY, KEY]);
+    });
   });
 
   // ── a brand's public host: the proofs are picked by the ROLE of the host's active row ──
@@ -965,7 +1196,7 @@ describe('prove', () => {
     const pubZones = (url) => {
       const q = new URL(url).searchParams;
       const hit = q.get('name') === 'example.test' && q.get('account.id') === ACCOUNT;
-      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0e'.repeat(16), name: 'example.test', plan: { name: 'Free Website' }, account: { id: ACCOUNT } }] : [] })) };
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0e'.repeat(16), name: 'example.test', status: 'active', plan: { name: 'Free Website' }, account: { id: ACCOUNT } }] : [] })) };
     };
     // the key gate reads the zone's routes with wrangler's token, as check does
     // the net under every run of the public variant: whatever else a test asserts, a request that carried the key
@@ -1132,10 +1363,11 @@ describe('prove', () => {
       expect(keyedFamilies(r)).toEqual([6]);
     });
 
-    test('an APP host asks no keyless question per family — its proofs are what they were', async () => {
+    test('an APP host is asked the keyless question per family too, after Cloudflare\'s lists', async () => {
       const r = await prove({ v6: true });
       expectOneVerdict(r, true);
-      for (const fam of [4, 6]) expect(r.calls.filter((c) => new URL(c.url).host === HOST && c.family === fam).map((c) => !!c.key)).toEqual([true]);
+      for (const fam of [4, 6]) expect(r.calls.filter((c) => new URL(c.url).host === HOST && c.family === fam && c.path === FD.DIAG && !c.key && c.gate)).toHaveLength(1);
+      expect(r.calls.findIndex((c) => /\/workers\/routes$/.test(new URL(c.url).pathname))).toBeLessThan(r.calls.findIndex((c) => new URL(c.url).host === HOST));
     }, 30000);
 
     // ── notOurKeyGate, and the two copies of the app's answer it compares with ──
@@ -1206,7 +1438,6 @@ describe('prove', () => {
       const app = await prove();
       expect([...new Set(app.calls.filter((c) => c.key && new URL(c.url).host === HOST).map((c) => c.path))].sort()).toEqual([...ALL_FORMS].sort());
       expect(app.text).not.toMatch(/not sent/);
-      expect(app.calls.some((c) => new URL(c.url).host === 'api.cloudflare.com')).toBe(false);
     });
 
     test('a diagnostic route WITHOUT the trailing *: the key goes only to the exact path, and the %2F proof fails saying why', async () => {
@@ -1327,7 +1558,11 @@ describe('prove', () => {
         expect(src.split("'x-readonly-api-key'")).toHaveLength(2);
         const fn = src.slice(src.indexOf('function keyedSender('), src.indexOf('async function diag('));
         expect(fn).toContain("'x-readonly-api-key': key");
-        expect(src).toMatch(/const send = keyedSender\(ctx, key, pub \? \{ origin: new URL\(via\)\.origin, families: gate\.families \} : false\);/);
+        expect(src).toMatch(/const send = keyedSender\(ctx, key, gate \? \{ origin: new URL\(via\)\.origin, families: gate\.families, what: kind \} : false\);/);
+        // no gate = no restriction, and that is ONE case: the app's own host
+        expect(src).toMatch(/portal \? await assertKeyMayGoToWholeHost\(ctx, host, via, PORTAL_RUNBOOK\) : own \? null : await assertKeyMayGoToWholeHost\(ctx, host, via, 'runbook step 7', APP_KEYLESS_HINT\);/);
+        expect(src.match(/\bown: true\b/g)).toHaveLength(1);
+        expect(src).toContain("if (new URL(app).origin === new URL(`https://${host}`).origin) return { app, via: `https://${host}`, kind: 'app', own: true };");
         expect(src.match(/keyedSender\(/g)).toHaveLength(3);          // the definition, prove --direct's (an app host), and the stage's one
       });
     });
@@ -1422,6 +1657,27 @@ describe('prove', () => {
       expect(r.calls.filter((c) => new URL(c.url).host === PUB).map((c) => [c.family, !!c.key])).toEqual([[4, false], [6, false], [4, true]]);
     });
 
+    test.each([['Public'], ['public '], ['PUBLIC  ']])('a public row whose role is written %j is a PUBLIC host to the script, as it is to the app: only the diagnostic path as written carries the key', async (role) => {
+      const r = await provePub({ db: { appUrl: APP, hosts: [{ hostname: PUB, role }] } });
+      expectOneVerdict(r, true);
+      expect([...new Set(r.calls.filter((c) => c.key && new URL(c.url).host === PUB).map((c) => c.path))].sort()).toEqual([...SENT].sort());
+      for (const p of UNSENT) {
+        expect([p, r.calls.some((c) => c.path === p)]).toEqual([p, false]);
+        expect(r.text).toContain(`${p}  →  not sent: on a public host`);
+      }
+      expect(r.calls.some((c) => c.path === '/scripts.js' || c.path === '/p')).toBe(false);          // and none of the app proofs
+    });
+
+    test.each([
+      ['pending', { status: 'pending' }, /^NO-GO — the Worker routes of public\.example\.test could not be read \(zone example\.test is "pending" at Cloudflare, not active — its routes do nothing, so nothing of it counts as read\) — on a public host/],
+      ['another zone by name', { name: 'example.test.evil.test' }, /could not be read \(zone example\.test unread \(Cloudflare answered with another zone's name\)\)/],
+    ])('a zone that is %s is a zone whose routes were NOT READ: nothing is asked of a public host', async (_n, zone, re) => {
+      const r = await provePub({}, { zones: (url) => { const a = JSON.parse(pubZones(url).body.toString()); a.result = a.result.map((z) => ({ ...z, ...zone })); return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(a)) }; } });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(r.calls.filter((c) => new URL(c.url).host === PUB)).toEqual([]);
+    });
+
     test('the ROW decides, not what the origin says: an APP row whose origin answers "public" fails host_kind and still gets the app proofs', async () => {
       const r = await prove({ kind: 'public' });
       expectOneVerdict(r, false);
@@ -1430,7 +1686,6 @@ describe('prove', () => {
       expect(r.text).toMatch(/\/scripts\.js twice/);
       expect(r.text).not.toMatch(/NOT tested on a public host|is a PUBLIC host/);
       expect(r.calls.some((c) => new URL(c.url).pathname === '/api/manage-config')).toBe(false);
-      expect(r.calls.some((c) => new URL(c.url).host === 'api.cloudflare.com')).toBe(false);        // the app variant asks Cloudflare nothing
     });
 
     test('the app\'s own host is never looked up and gets the app proofs, whatever rows exist', async () => {
@@ -1451,6 +1706,365 @@ describe('prove', () => {
 
     test('a failure of this machine\'s network is named on a public host as on an app host', async () => {
       const r = await provePub({ dnsDown: true });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/Every one was THIS MACHINE'S NETWORK failing/);
+    });
+  });
+
+  // ── a portal host: ours, whole, and the client portal only ──────────────────────
+  describe('a portal host (the row\'s role is portal)', () => {
+    const POR = 'portal.example.test';                       // its zone is example.test
+    const PDB = (brand = 7) => ({ appUrl: APP, hosts: [{ hostname: HOST }, { hostname: POR, role: 'portal', brand_id: brand }, { hostname: 'public.example.test', role: 'public' }] });
+    const porZones = (url) => {
+      const q = new URL(url).searchParams;
+      const hit = q.get('name') === 'example.test' && q.get('account.id') === ACCOUNT;
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0e'.repeat(16), name: 'example.test', status: 'active', plan: { name: 'Free Website' }, account: { id: ACCOUNT } }] : [] })) };
+    };
+    const GATE_PATHS = ['/', FD.PORTAL_PAGE, ...FD.PORTAL_404];
+    // the net under every run: a request that carried the key went to the portal host or the app's own host, on the
+    // diagnostic path exactly as written, to the portal host only over a NAMED family whose keyless question the app's
+    // key gate answered earlier — and only after EVERY path of the portal's allowlist proof had been asked without it
+    const keyNet = (r) => {
+      expect(r.text).not.toMatch(/refused to send the session key/);
+      r.calls.forEach((c, i) => {
+        if (!c.key) return;
+        expect([POR, new URL(APP).host]).toContain(new URL(c.url).host);
+        expect(c.path).toMatch(FD.PUBLIC_KEY_PATH);
+        expect(c.key).toBe(KEY);
+        const before = r.calls.slice(0, i).filter((k) => new URL(k.url).host === POR && k.key === null);
+        for (const p of GATE_PATHS) expect([p, before.some((k) => k.path === p)]).toEqual([p, true]);
+        expect(r.calls.slice(0, i).some((k) => /\/workers\/routes$/.test(k.url))).toBe(true);
+        expect(r.calls.slice(0, i).some((k) => /\/workers\/domains$/.test(new URL(k.url).pathname))).toBe(true);
+        if (new URL(c.url).host !== POR) return;
+        expect([4, 6]).toContain(c.family);
+        expect(before.some((k) => k.family === c.family && k.path === FD.DIAG && k.gate === true)).toBe(true);
+      });
+      return r;
+    };
+    const provePor = (over = {}, deps = {}) => prove({ host: POR, kind: 'portal', portal: true, brand: 7, db: PDB(over.rowBrand === undefined ? 7 : over.rowBrand), ...over }, { YC_SESSION_KEY: KEY }, ['prove', '--host', POR], { runChild: fakeRunner(baseRules()).run, zones: porZones, ...deps }).then(keyNet);
+    const porCalls = (r) => r.calls.filter((c) => new URL(c.url).host === POR);
+    const noKeySent = (r) => {
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/No request carrying the session key was sent\.$/);
+      expect(r.calls.filter((c) => c.key)).toEqual([]);
+      expect(r.w.seenBodies).toEqual([]);
+      expect(r.text).not.toContain(KEY);
+    };
+    const WHOLE = [{ pattern: `${POR}/*`, script: 'yc-front-door' }];
+
+    test('the must-be-404 paths are the staff shell, its script, two staff APIs and the encoded way round the allowlist; the page and the script are the portal\'s own files', () => {
+      expect([...FD.PORTAL_404]).toEqual(['/login', '/index.html', '/scripts.js', '/api/version', '/api/portal-access-admin/x', '/api/portal/..%2f..%2findex.html']);
+      expect(Object.isFrozen(FD.PORTAL_404)).toBe(true);
+      expect([FD.PORTAL_PAGE, FD.PORTAL_ASSET, FD.PORTAL_BRANDING]).toEqual(['/portal/login.html', '/portal/portal.js', '/api/portal/branding']);
+      for (const f of [FD.PORTAL_PAGE, FD.PORTAL_ASSET]) expect(fs.existsSync(path.join(__dirname, '..', 'public', f))).toBe(true);
+      // the branding route's two Cache-Control values, which the proof reads the brand from
+      const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'portal.branding.js'), 'utf8');
+      expect(src).toContain("res.set('Cache-Control', brandId == null ? 'public, max-age=300' : 'no-store');");
+      expect(src).toContain("router.get('/api/portal/branding', brandingHandler);");
+    });
+
+    test('everything as the contract says → GO naming what is left by hand; the proofs asked only paths that exist on a portal host', async () => {
+      const r = await provePor();
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the portal host portal.example.test. Next: Fred: open https://portal.example.test/portal/login.html by hand — the brand\'s logo, then request a code (runbook, "A portal host")');
+      expect(r.text).toMatch(/· portal\.example\.test is a PORTAL host \(brand 7\)/);
+      expect(r.text).toMatch(/✓ portal\.example\.test\/\* → yc-front-door \(the whole hostname\), and without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4: the session key may go there, over IPv4 only$/m);
+      expect(r.text).toMatch(/✓ GET \/ is a 302 to \/portal\/, passed on unfollowed; \/portal\/login\.html is 200 html$/m);
+      expect(r.text).toContain('✓ 404, as on a portal host they must be: /login  /index.html  /scripts.js  /api/version  /api/portal-access-admin/x  /api/portal/..%2f..%2findex.html');
+      expect(r.text).toMatch(/✓ the host is a portal host/);
+      expect(r.text).not.toMatch(/the host is an app host|the host is a public host|sign in at the host|runbook step 8|someone else's site/);
+      // through the host: the diagnostic path (three forms), the allowlist proof, /p, the portal's script and the branding route — nothing else
+      const SENT = [FD.DIAG, `${FD.DIAG}?x=%2F`, `${FD.DIAG}?a=1&a=2&b=%20x`];
+      expect([...new Set(porCalls(r).map((c) => c.path))].sort()).toEqual([...SENT, ...GATE_PATHS, '/p', FD.PORTAL_ASSET, FD.PORTAL_BRANDING].sort());
+      expect(porCalls(r).filter((c) => c.path === FD.PORTAL_ASSET)).toHaveLength(2);
+      expect(porCalls(r).filter((c) => c.path === FD.PORTAL_BRANDING)).toHaveLength(2);
+      expect(porCalls(r).filter((c) => c.path === '/scripts.js')).toHaveLength(1);          // once, for its 404 — never for its bytes
+      // of the app's own host: the diagnostic path and the portal's script, for the byte comparison
+      expect([...new Set(r.calls.filter((c) => new URL(c.url).host === 'app.example.test').map((c) => c.path))].sort()).toEqual([...SENT, FD.PORTAL_ASSET].sort());
+      expect(r.text.match(/NOT applicable on a portal host: \/scripts\.js \(twice, and against the direct answer\)/g)).toHaveLength(1);
+      expect(r.text.match(/NOT applicable on a portal host: GET \/p against the direct answer/g)).toHaveLength(1);
+      expect(r.text).toMatch(/✓ GET \/p: 302 to the public host public\.example\.test, passed on unfollowed/);
+      expect(r.text).toMatch(/✓ \/portal\/portal\.js twice: cf-cache-status ABSENT, ABSENT — not served from Cloudflare's cache/);
+      expect(r.text).toMatch(/✓ \/portal\/portal\.js through the Worker is byte-for-byte the direct answer/);
+      expect(r.text).toMatch(/✓ \/api\/portal\/branding twice: 200, cf-cache-status ABSENT, ABSENT — Cloudflare neither served nor stored it \(the app's own header there is "no-store"\)$/m);
+      expect(r.text).toMatch(/✓ \/api\/portal\/branding carries Cache-Control "no-store": the app took the request for the portal of brand 7$/m);
+      expect(r.text).toMatch(/NOT tested here: the portal in a browser .*before its first load of the host list — runbook, "A portal host", "What prove cannot see"\./);
+      // the uploads and the client address are the app variant's proofs, unchanged
+      expect(r.w.seenBodies.filter((b) => b.through && b.type === FD.PROOF_TYPE).map((b) => [b.chunked, b.bytes])).toEqual([[false, UP], [true, UP]]);
+      expect(r.text).toMatch(/✓ IPv4: the client address through the Worker is this machine's public address, the same one the direct path reports/);
+      expect(r.text).toMatch(/\?x=%2F {2}→ {2}200 \/api\/readonly\/front-door\?x=%2F/);
+      expect(r.text).not.toContain(KEY);
+      expect(r.text).not.toContain(MY_V4);
+    }, 30000);
+
+    test('the order: Cloudflare\'s routes and Custom Domains, the keyless question per family, the portal\'s allowlist without a key over the family that passed — and only then the first request with the key', async () => {
+      const r = await provePor();
+      const firstKey = r.calls.findIndex((c) => c.key);
+      const pre = r.calls.slice(0, firstKey).filter((c) => new URL(c.url).host === POR);
+      expect(pre.map((c) => [c.family, c.key, c.path])).toEqual([[4, null, FD.DIAG], [6, null, FD.DIAG], ...GATE_PATHS.map((p) => [4, null, p])]);
+      expect(r.calls[firstKey]).toMatchObject({ family: 4, path: FD.DIAG });
+      expect(r.calls.findIndex((c) => /\/workers\/routes$/.test(c.url))).toBeLessThan(r.calls.findIndex((c) => new URL(c.url).host === POR));
+      expect(r.calls.filter((c) => new URL(c.url).host === 'api.cloudflare.com').every((c) => c.key === null)).toBe(true);
+      // the encoded path went on the wire as written
+      expect(pre.some((c) => c.path === '/api/portal/..%2f..%2findex.html')).toBe(true);
+    }, 30000);
+
+    test('IPv4 unreachable: the allowlist proof and every keyed request go over IPv6', async () => {
+      const r = await provePor({ v6: true, keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('x'), { code: 'EHOSTUNREACH' }); } });
+      expectOneVerdict(r, true);
+      expect(porCalls(r).filter((c) => GATE_PATHS.includes(c.path)).every((c) => c.family === 6)).toBe(true);
+      expect([...new Set(porCalls(r).filter((c) => c.key).map((c) => c.family))]).toEqual([6]);
+    }, 30000);
+
+    // ── before ANY request carries the key ──
+    test.each([
+      ['no route and no Custom Domain', { cfRoutes: [] }, /^NO-GO — the whole hostname portal\.example\.test is not shown to go to yc-front-door: it has no Custom Domain naming the Worker and no route portal\.example\.test\/\* does — whatever the hostname's DNS record names would answer\. Add one \(runbook, "A portal host"\)\. No request/],
+      ['only the diagnostic path is routed to our Worker', { cfRoutes: [{ pattern: `${POR}/api/readonly/front-door*`, script: 'yc-front-door' }] }, /the whole hostname portal\.example\.test is not shown to go to yc-front-door/],
+      ['all eight of a public host\'s path routes', { cfRoutes: L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: POR + p, script: 'yc-front-door' })) }, /the whole hostname \S+ is not shown/],
+      ['<host>/* for http only', { cfRoutes: [{ pattern: `http://${POR}/*`, script: 'yc-front-door' }] }, /the whole hostname \S+ is not shown/],
+      ['the whole route is another host\'s', { cfRoutes: [{ pattern: `x${POR}/*`, script: 'yc-front-door' }, { pattern: 'example.test/*', script: 'yc-front-door' }] }, /the whole hostname \S+ is not shown/],
+      ['a Custom Domain of another HOST names our Worker', { cfRoutes: [], cfDomains: [{ hostname: 'www.example.test', service: 'yc-front-door' }] }, /the whole hostname \S+ is not shown/],
+      ['<host>/* names another Worker', { cfRoutes: [{ pattern: `${POR}/*`, script: 'older-worker' }] }, /^NO-GO — a route of the zone that does not name yc-front-door might take requests for portal\.example\.test: portal\.example\.test\/\* → older-worker — whatever is behind it would answer them, and it is not known to lose to a route of ours\. Repoint or delete it \(runbook, "A portal host"\)\. No request/],
+      ['<host>/* names no Worker', { cfRoutes: [{ pattern: `${POR}/*`, script: null }] }, /might take requests for \S+: \S+ → \(no Worker\) —/],
+      ['ours is there, and a path route of the host names another Worker', { cfRoutes: [...WHOLE, { pattern: `${POR}/api/*`, script: 'older-worker' }] }, /might take requests for \S+: portal\.example\.test\/api\/\* → older-worker —/],
+      // a route on ANY path of the host, not only the diagnostic one: whatever answers a path of this origin can read the client's login
+      ['ours is there, and a route of one portal page names another Worker', { cfRoutes: [...WHOLE, { pattern: `${POR}/portal/home.html*`, script: 'brand-site' }] }, /^NO-GO — a route of the zone that does not name yc-front-door might take requests for portal\.example\.test: portal\.example\.test\/portal\/home\.html\* → brand-site —/],
+      ['ours is there, and a route of one portal page names NO Worker', { cfRoutes: [...WHOLE, { pattern: `${POR}/portal/home.html*`, script: null }] }, /might take requests for \S+: portal\.example\.test\/portal\/home\.html\* → \(no Worker\) —/],
+      ['ours is there, and a route of a path the portal does not even serve names another Worker', { cfRoutes: [...WHOLE, { pattern: `${POR}/blog/*`, script: 'brand-site' }] }, /might take requests for \S+: portal\.example\.test\/blog\/\* → brand-site —/],
+      ['ours is there, and a wildcard-host route with a longer path names another Worker', { cfRoutes: [...WHOLE, { pattern: '*.example.test/portal/*', script: 'brand-site' }] }, /might take requests for \S+: \*\.example\.test\/portal\/\* → brand-site —/],
+      ['ours is a wildcard-host /*, and another wildcard-host /* names another Worker (nothing outranks it)', { cfRoutes: [{ pattern: '*.example.test/*', script: 'yc-front-door' }, { pattern: '*example.test/*', script: 'brand-site' }] }, /might take requests for \S+: \*example\.test\/\* → brand-site —/],
+      ['a Custom Domain is ours, and a wildcard-host /* names another Worker (a route runs before a Custom Domain)', { cfRoutes: [{ pattern: '*.example.test/*', script: 'brand-site' }], cfDomains: [{ hostname: POR, service: 'yc-front-door' }] }, /might take requests for \S+: \*\.example\.test\/\* → brand-site —/],
+      ['a Custom Domain of the host names another Worker, ours routed', { cfDomains: [{ hostname: POR, service: 'brand-site' }] }, /^NO-GO — portal\.example\.test is a Custom Domain of another Worker: portal\.example\.test → brand-site — the key would go to it\. Remove that Custom Domain \(runbook, "A portal host"\)\. No request/],
+      ['a Custom Domain of the host names no Worker', { cfDomains: [{ hostname: POR, service: null }] }, /is a Custom Domain of another Worker: \S+ → \(no Worker\)/],
+      ['two Custom Domains of the host, one ours and one not', { cfDomains: [{ hostname: POR, service: 'yc-front-door' }, { hostname: POR, service: 'brand-site' }] }, /is a Custom Domain of another Worker/],
+      ['Cloudflare refuses the route list', { cfRoutesReply: [403, { success: false }] }, /^NO-GO — the Worker routes of portal\.example\.test could not be read \(routes of example\.test unread \(HTTP 403\)\) — that the hostname goes to yc-front-door and to no other Worker was not shown\. No request/],
+      ['Cloudflare refuses the Custom Domain list', { cfDomainsReply: [403, { success: false }] }, /^NO-GO — the Custom Domains of portal\.example\.test could not be read \(custom domains of example\.test unread \(HTTP 403\)\) — that no other Worker is the origin of the hostname was not shown\. No request/],
+      ['Cloudflare answers the Custom Domain list with something else', { cfDomainsReply: [200, { success: true, result: null }] }, /the Custom Domains of \S+ could not be read/],
+      ['Cloudflare\'s API does not answer', { cfDown: true }, /could not be read/],
+      ['without a key the diagnostic path answers 404', { keylessStatus: 404 }, /over IPv4, portal\.example\.test\/api\/readonly\/front-door answered 404 without a key, not the app's 401/],
+      ['without a key the diagnostic path answers 200', { keylessStatus: 200 }, /answered 200 without a key/],
+      ['a bare 401 from whatever the DNS record names (no cf-ray)', { keyless: () => ({ status: 401, headers: {}, body: Buffer.from('Unauthorized') }) }, /answered 401 without a key but with no cf-ray header/],
+      ['through Cloudflare, a 401 with another body', { keyless: (a) => { a.body = Buffer.from('{"error":"Unauthorized"}'); } }, /a body that is not the app's key gate's/],
+      ['through Cloudflare, another Cache-Control', { keyless: (a) => { a.headers['cache-control'] = 'no-store'; } }, /with Cache-Control "no-store", not the app's/],
+      ['the keyless question ends in a reset', { keylessThrows: true }, /asked without a key ended in ECONNRESET — not a missing network/],
+    ])('refused, and NO request carried the session key: %s', async (_n, over, re) => {
+      const r = await provePor(over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+      // and the portal's allowlist was not even asked: the stage ended at the first question
+      expect(porCalls(r).filter((c) => c.path !== FD.DIAG)).toEqual([]);
+    });
+
+    test('ours is the exact <host>/*, and a less specific wildcard-host /* names another Worker: ours wins (Cloudflare\'s "most specific pattern") — a ! line, and the run goes on', async () => {
+      const r = await provePor({ cfRoutes: [...WHOLE, { pattern: '*.example.test/*', script: 'brand-site' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/^ {2}! less specific route covering portal\.example\.test: \*\.example\.test\/\* → brand-site — not yc-front-door; portal\.example\.test\/\* → yc-front-door is the more specific pattern and wins for this host$/m);
+    });
+
+    test.each([['Portal'], ['portal '], ['PORTAL']])('a portal row whose role is written %j is a PORTAL host to the script, as it is to the app: the allowlist is asked first, and no app proof runs', async (role) => {
+      const r = await provePor({ db: { appUrl: APP, hosts: [{ hostname: POR, role, brand_id: 7 }] } });
+      expectOneVerdict(r, true);
+      expect(porCalls(r).filter((c) => c.key).every((c) => FD.PUBLIC_KEY_PATH.test(c.path))).toBe(true);
+      for (const p of GATE_PATHS) expect([p, porCalls(r).some((c) => c.path === p && !c.key)]).toEqual([p, true]);
+    });
+
+    test.each([
+      ['pending', { status: 'pending' }, /^NO-GO — the Worker routes of portal\.example\.test could not be read \(zone example\.test is "pending" at Cloudflare, not active — its routes do nothing, so nothing of it counts as read\) — that the hostname goes/],
+      ['another zone by name', { name: 'example.test.evil.test' }, /could not be read \(zone example\.test unread \(Cloudflare answered with another zone's name\)\)/],
+    ])('a zone that is %s is a zone whose routes were NOT READ: nothing is asked of a portal host', async (_n, zone, re) => {
+      const r = await provePor({}, { zones: (url) => { const a = JSON.parse(porZones(url).body.toString()); a.result = a.result.map((z) => ({ ...z, ...zone })); return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(a)) }; } });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(porCalls(r)).toEqual([]);
+    });
+
+    test('nothing at all is asked of the host until Cloudflare\'s lists say the whole hostname is the Worker\'s', async () => {
+      for (const over of [{ cfRoutes: [] }, { cfRoutes: [{ pattern: `${POR}/*`, script: 'older-worker' }] }, { cfDomains: [{ hostname: POR, service: 'brand-site' }] }, { cfDomainsReply: [403, { success: false }] }, { cfRoutesReply: [403, { success: false }] }]) {
+        const r = await provePor(over);
+        noKeySent(r);
+        expect(porCalls(r)).toEqual([]);
+      }
+    });
+
+    test.each([
+      ['a Custom Domain naming our Worker and no route', { cfRoutes: [], cfDomains: [{ hostname: POR, service: 'yc-front-door' }] }, /✓ the Custom Domain portal\.example\.test → yc-front-door \(the whole hostname\)/],
+      ['a wildcard-hostname /* route naming our Worker', { cfRoutes: [{ pattern: '*.example.test/*', script: 'yc-front-door' }] }, /✓ \*\.example\.test\/\* → yc-front-door \(the whole hostname\)/],
+      ['both a Custom Domain and the route', { cfDomains: [{ hostname: POR, service: 'yc-front-door' }] }, /✓ the Custom Domain portal\.example\.test, portal\.example\.test\/\* → yc-front-door/],
+      ['a foreign route that cannot take the path, and another host\'s Custom Domain', { cfRoutes: [...WHOLE, { pattern: 'www.example.test/*', script: 'brand-site' }, { pattern: `x${POR}/*`, script: 'brand-site' }], cfDomains: [{ hostname: 'www.example.test', service: 'brand-site' }] }, /✓ portal\.example\.test\/\* → yc-front-door/],
+    ])('NOT refused: %s', async (_n, over, re) => {
+      const r = await provePor(over);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(re);
+    }, 30000);
+
+    // ── the portal's allowlist, held through the front door, before the key ──
+    const answer = (status, headers = {}, body = 'x') => ({ status, headers, body: Buffer.from(body) });
+    test.each(FD.PORTAL_404.map((p) => [p]))('%s answering 200 — the staff app\'s answer — is a NO-GO naming the path, and NO request carried the session key', async (leak) => {
+      const r = await provePor({ bend: (p) => (p === leak ? answer(200, { 'content-type': 'text/html' }, '<html>') : null) });
+      noKeySent(r);
+      expect(r.verdicts[0]).toBe(`NO-GO — portal.example.test does not answer as a portal host: ${leak} answered 200, not 404. A portal host serves the client portal and nothing else (routes/pageLanding.js); either the app does not know the host as one (the row is under a minute old, or an instance has not loaded the host list), or something else answers these paths. No request carrying the session key was sent.`);
+    });
+
+    test.each([
+      ['a must-be-404 path answers 403', (p) => (p === '/index.html' ? answer(403) : null), /: \/index\.html answered 403, not 404\. A portal host/],
+      ['a must-be-404 path redirects', (p) => (p === '/login' ? answer(302, { location: '/portal/' }) : null), /: \/login answered 302 to \/portal\/, not 404\. A portal host/],
+      ['a must-be-404 path answers 204', (p) => (p === '/api/version' ? answer(204) : null), /\/api\/version answered 204, not 404/],
+      ['a must-be-404 path does not answer', (p) => { if (p === '/scripts.js') throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); return null; }, /: \/scripts\.js: no answer \(ECONNRESET\)\. A portal host/],
+      ['GET / answers 200 (the staff shell)', (p) => (p === '/' ? answer(200) : null), /: GET \/ answered 200, not 302 to \/portal\/\. A portal host/],
+      ['GET / is a 302 to somewhere else', (p) => (p === '/' ? answer(302, { location: '/login' }) : null), /: GET \/ answered 302 to \/login, not 302 to \/portal\/\./],
+      ['GET / is a 302 to the portal on another host', (p) => (p === '/' ? answer(302, { location: 'https://portal.example.test/portal/' }) : null), /GET \/ answered 302 to https:\/\/portal\.example\.test\/portal\/, not 302 to \/portal\/\./],
+      ['GET / is a 301', (p) => (p === '/' ? answer(301, { location: '/portal/' }) : null), /GET \/ answered 301 to \/portal\/, not 302 to \/portal\//],
+      ['GET / was followed by the Worker (200 html)', (p) => (p === '/' ? answer(200, { 'content-type': 'text/html' }) : null), /GET \/ answered 200, not 302/],
+      ['the login page is a 404', (p) => (p === '/portal/login.html' ? answer(404) : null), /: GET \/portal\/login\.html answered 404, not 200 html\. A portal host/],
+      ['the login page is a 404 that says it is html', (p) => (p === '/portal/login.html' ? answer(404, { 'content-type': 'text/html; charset=utf-8' }) : null), /: GET \/portal\/login\.html answered 404, not 200 html\. A portal host/],
+      ['the login page is 200 but not html', (p) => (p === '/portal/login.html' ? answer(200, { 'content-type': 'application/json' }) : null), /GET \/portal\/login\.html answered 200, not 200 with an html body \(its Content-Type is not text\/html\)/],
+      ['the login page is 200 with no Content-Type', (p) => (p === '/portal/login.html' ? answer(200) : null), /GET \/portal\/login\.html answered 200, not 200 with an html body/],
+      ['the host answers everything as the staff app (it does not know the row)', (p) => (p === '/' ? answer(302, { location: '/login' }) : answer(200, { 'content-type': 'text/html' })), /: GET \/ answered 302 to \/login, not 302 to \/portal\/; \/login answered 200, not 404; \/index\.html answered 200, not 404; \/scripts\.js answered 200, not 404; \/api\/version answered 200, not 404; \/api\/portal-access-admin\/x answered 200, not 404; \/api\/portal\/\.\.%2f\.\.%2findex\.html answered 200, not 404\. A portal host/],
+    ])('NO-GO before the key when %s', async (_n, bend, re) => {
+      const r = await provePor({ bend });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — portal\.example\.test does not answer as a portal host: /);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(r.text).not.toMatch(/✓ 404, as on a portal host/);
+    });
+
+    test('text/html in any case and with a charset is html', async () => {
+      const r = await provePor({ bend: (p) => (p === '/portal/login.html' ? answer(200, { 'content-type': 'Text/HTML; charset=UTF-8' }) : null) });
+      expectOneVerdict(r, true);
+    }, 30000);
+
+    // ── past the gate: the proofs ──
+    test.each([
+      ['the mode is off', { j: (j) => { j.mode = 'off'; } }, /^ mode\.$/],
+      ['the origin does not recognise the Worker', { j: (j) => { j.from_front_door = false; } }, /^ from_front_door\.$/],
+      ['the origin sees another host', { j: (j) => { j.host = 'svc.run.app'; } }, /^ host\.$/],
+      ['the origin calls the host an APP host', { kind: 'app' }, /^ host_kind\.$/],
+      ['the origin calls the host a PUBLIC host', { kind: 'public' }, /^ host_kind\.$/],
+      ['the origin does not know the host', { kind: 'unknown' }, /^ host_kind\.$/],
+      ['the client address is not x-yc-client-ip', { j: (j) => { j.seen.x_yc_client_ip = '198.51.100.99'; } }, /^ client_ip IPv4\.$/],
+      ['an upload arrives short', { truncate: true }, /^ upload with content-length, upload streamed \(chunked\)\.$/],
+      ['Cloudflare\'s cache answered the portal\'s files (HIT)', { cache: 'HIT' }, /^ cache\.$/],
+      ['only the SECOND answer for the script came from the cache', { assetCache: [null, 'HIT'] }, /^ cache\.$/],
+      ['only the FIRST answer for the script was cacheable (MISS)', { assetCache: ['MISS', null] }, /^ cache\.$/],
+      ['only the branding route is cached', { brandingCache: ['MISS', 'HIT'] }, /^ cache\.$/],
+      ['the portal\'s script differs from the direct answer', { poison: true }, /^ cache\.$/],
+      ['the portal\'s script is a 404 on both paths', { assetStatus: 404 }, /^ cache\.$/],
+      ['the branding route fails the second time', { brandingStatus: [200, 503] }, /^ branding\.$/],
+      ['the branding route fails the first time', { brandingStatus: [500, 200] }, /^ branding(, branding)?\.$/],
+      ['a brand\'s portal answered as the FIRM\'s (public, max-age=300)', { brand: null }, /^ branding\.$/],
+      ['the firm\'s portal answered as a brand\'s (no-store)', { rowBrand: null }, /^ branding\.$/],
+      ['the branding route carries no Cache-Control', { brandingCc: null }, /^ branding\.$/],
+      ['the Worker followed the redirect of /p', { followed: true }, /^ redirect\.$/],
+      ['the path %2F reached the origin decoded', { j: (j) => { if (/x=%2F/.test(j.seen.path)) j.seen.path = '/api/readonly/front-door?x=/'; } }, /^ path %2F\.$/],
+    ])('NO-GO when %s, naming exactly that proof', async (_n, over, re) => {
+      const r = await provePor(over);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/proof\(s\) failed through portal\.example\.test:/);
+      expect(r.verdicts[0].split('failed through portal.example.test:')[1]).toMatch(re);
+    }, 30000);
+
+    test('what each failure says', async () => {
+      let r = await provePor({ cache: 'HIT' });
+      expect(r.text).toMatch(/✗ cache: \/portal\/portal\.js twice: cf-cache-status HIT, HIT — Cloudflare's cache is in the path \(the Cache Rule for portal\.example\.test: runbook, "A portal host"\)/);
+      expect(r.text).toMatch(/✗ cache: \/api\/portal\/branding twice: cf-cache-status HIT, HIT — Cloudflare's cache is in the path/);
+      expect(r.text).not.toMatch(/runbook step 6/);
+      r = await provePor({ brand: null });
+      expect(r.text).toMatch(/✗ branding: \/api\/portal\/branding carries Cache-Control "public, max-age=300", not "no-store" — the app did not take the request for the portal of brand 7/);
+      r = await provePor({ kind: 'app' });
+      expect(r.text).toMatch(/✗ host_kind: the origin calls the host "app", not "portal" \(the hosts row is not yet read — wait a minute\)/);
+      r = await provePor({ poison: true });
+      expect(r.text).toMatch(/✗ cache: \/portal\/portal\.js differs from the direct answer \(200 \| 200\)/);
+      r = await provePor({ followed: true });
+      expect(r.text).toMatch(/✗ redirect: GET \/p answered 200 through the Worker — on a portal host it is a 302 to the public host or a 404/);
+      r = await provePor({ brandingStatus: [200, 503] });
+      expect(r.text).toMatch(/✗ branding: \/api\/portal\/branding answered 200, 503, not 200 twice/);
+    }, 30000);
+
+    test.each([['BYPASS'], ['DYNAMIC']])('cf-cache-status %s on the portal\'s files passes', async (cache) => {
+      expectOneVerdict(await provePor({ cache }), true);
+    }, 30000);
+
+    test('the firm\'s own portal (a portal row with no brand): the branding route is the firm\'s, cacheable by its own header — said so', async () => {
+      const r = await provePor({ rowBrand: null, brand: null });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the portal host portal.example.test. Next: Fred: open https://portal.example.test/portal/login.html by hand — the firm\'s logo, then request a code (runbook, "A portal host")');
+      expect(r.text).toMatch(/is a PORTAL host \(the firm's\)/);
+      expect(r.text).toMatch(/✓ \/api\/portal\/branding twice: 200, cf-cache-status ABSENT, ABSENT — Cloudflare neither served nor stored it \(the app's own header there is "public, max-age=300": a browser may keep the firm's answer five minutes, by design\)$/m);
+      expect(r.text).toMatch(/✓ \/api\/portal\/branding carries Cache-Control "public, max-age=300": the app took the request for the firm's portal$/m);
+    }, 30000);
+
+    test('the branding header is compared without regard to case and spaces', async () => {
+      expectOneVerdict(await provePor({ brandingCc: 'No-Store' }), true);
+      expectOneVerdict(await provePor({ rowBrand: null, brand: null, brandingCc: 'public,max-age=300' }), true);
+    }, 30000);
+
+    test('/p answering 404 (no public host to send it to) is untested, not a failure; any other answer is', async () => {
+      let r = await provePor({ bend: (p) => (p === '/p' ? answer(404) : null) });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/· GET \/p: 404 — there is no public host to send it to; untested/);
+      for (const a of [answer(302, { location: '/portal/' }), answer(302, { location: 'https://public.example.test/other' }), answer(302, { location: 'http://public.example.test/p' }), answer(301, { location: 'https://public.example.test/p' }), answer(302)]) {
+        r = await provePor({ bend: (p) => (p === '/p' ? a : null) });
+        expectOneVerdict(r, false);
+        expect(r.verdicts[0]).toMatch(/failed through portal\.example\.test: redirect\.$/);
+      }
+    }, 30000);
+
+    test('only the diagnostic path AS WRITTEN carries the key on a portal host; the four other forms are not sent, and say why', async () => {
+      const r = await provePor();
+      for (const p of [`/${FD.DIAG}`, '/api/readonly/a/../front-door', `${FD.DIAG}/%2e%2e/front-door`, '/api/readonly/%66ront-door']) {
+        expect(r.calls.some((c) => c.path === p)).toBe(false);
+        expect(r.text).toContain(`${p}  →  not sent: on a portal host the session key goes only to /api/readonly/front-door as written; the app answers every other path there 404 or as the portal`);
+      }
+      expect(r.calls.filter((c) => c.key && !FD.PUBLIC_KEY_PATH.test(c.path))).toEqual([]);
+      // every keyless proof was asked WITHOUT the key
+      expect(r.calls.filter((c) => [...GATE_PATHS, '/p', FD.PORTAL_ASSET, FD.PORTAL_BRANDING].includes(c.path)).every((c) => c.key === null)).toBe(true);
+    }, 30000);
+
+    test.each([
+      [404, /^NO-GO — portal\.example\.test\/api\/readonly\/front-door answered 404 with the key — on a portal host the route answers only a request the app takes as the front door's: the secrets differ or the mode is off, or the app no longer knows the host as a portal host\.$/],
+      [503, /answered 503 \(the Worker is routed but lacks a secret\)/],
+      [401, /answered 401 \(YC_SESSION_KEY is not a live session key\)/],
+      [403, /answered 403 \(the session key in YC_SESSION_KEY lacks the sql\.ro scope/],
+    ])('past the gates, the diagnostic path answering %i WITH the key is a NO-GO that says why', async (status, re) => {
+      const r = await provePor({ status });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(porCalls(r).filter((c) => c.key)).toHaveLength(1);
+    });
+
+    test('the sender names a portal host in its refusals, and holds it to the public host\'s two rules', async () => {
+      const sent = [];
+      const ctx = { req: async (url, opts) => { sent.push({ url, opts }); return { status: 200, headers: {}, body: Buffer.alloc(0) }; } };
+      const send = FD.keyedSender(ctx, KEY, { origin: `https://${POR}`, families: [4], what: 'portal' });
+      let err = await send(`https://${POR}/portal/login.html`, { family: 4 }).catch((e) => e);
+      expect(err).toBeInstanceOf(L.Stop);
+      expect(err.message).toBe('refused to send the session key to the path /portal/login.html of a portal host — it goes only to /api/readonly/front-door, as written. Nothing was sent for it');
+      err = await send(`https://${POR}${FD.DIAG}`, { family: 6 }).catch((e) => e);
+      expect(err.message).toMatch(/^refused to send the session key to a portal host over IPv6 — it goes only over a family whose keyless question the app's key gate answered \(IPv4\)/);
+      err = await send(`https://${POR}${FD.DIAG}`).catch((e) => e);
+      expect(err.message).toMatch(/^refused to send the session key to a portal host without naming an address family/);
+      expect(sent).toEqual([]);
+      await send(`https://${POR}${FD.DIAG}?x=1`, { family: 4 });
+      expect(sent).toHaveLength(1);
+      // any label that is not a kind is a public host's: both rules
+      const pub = FD.keyedSender(ctx, KEY, { origin: `https://${POR}`, families: [4], what: 'staff' });
+      expect((await pub(`https://${POR}/x`, { family: 4 }).catch((e) => e)).message).toMatch(/of a public host/);
+    });
+
+    test('the ROW decides: a portal row that is off is not a host this database names; an APP row whose origin answers "portal" gets the app proofs and fails host_kind', async () => {
+      let r = await prove({ host: POR, kind: 'portal', portal: true, db: { appUrl: APP, hosts: [{ hostname: POR, role: 'portal', status: 'off' }] } }, { YC_SESSION_KEY: KEY }, ['prove', '--host', POR], { runChild: fakeRunner(baseRules()).run, zones: porZones });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/not an active row of the hosts table/);
+      expect(r.calls).toEqual([]);
+      r = await prove({ kind: 'portal' });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/failed through firm\.example-platform\.test: host_kind\.$/);
+      expect(r.text).toMatch(/\/scripts\.js twice/);
+      expect(r.text).not.toMatch(/is a PORTAL host|NOT applicable on a portal host/);
+    }, 30000);
+
+    test('a failure of this machine\'s network is named on a portal host as on an app host', async () => {
+      const r = await provePor({ dnsDown: true });
       expectOneVerdict(r, false);
       expect(r.verdicts[0]).toMatch(/Every one was THIS MACHINE'S NETWORK failing/);
     });
@@ -1485,7 +2099,7 @@ describe('prove', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null } = {}) {
   const calls = [];
-  const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: 0, redirect_to_primary: 0, brand_id: null, status: h.status || 'active' });
+  const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: 0, redirect_to_primary: 0, brand_id: h.brand_id == null ? null : h.brand_id, status: h.status || 'active' });
   const query = async (sql) => {
     calls.push(sql);
     if (/^SET SESSION /.test(sql)) return [[]];
@@ -1501,8 +2115,85 @@ function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet =
   return { calls, query, end: async () => {} };
 }
 
+describe('a row\'s role, read as the app reads it', () => {
+  test('roleOf is lib/publicHosts.js roleOf, value for value', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'publicHosts.js'), 'utf8');
+    const m = src.match(/\nfunction roleOf\(r\) \{\n[\s\S]*?\n\}\n/);
+    expect(m).not.toBeNull();
+    const appRoleOf = new Function(`return (${m[0].trim()})`)();          // eslint-disable-line no-new-func
+    const rows = [null, undefined, {}, { role: null }, { role: undefined }, { role: 'app' }, { role: 'App' }, { role: 'PUBLIC' }, { role: 'public ' }, { role: 'portal  ' }, { role: ' portal' }, { role: 'Portal\t' }, { role: 'staff' }, { role: '' }, { role: ' ' }, { role: 7 }];
+    for (const r of rows) expect([JSON.stringify(r), L.roleOf(r)]).toEqual([JSON.stringify(r), appRoleOf(r)]);
+    expect(rows.map((r) => L.roleOf(r))).toEqual(['public', 'public', 'public', 'public', 'public', 'app', 'app', 'public', 'public', 'portal', ' portal', 'portal', 'staff', '', '', '7']);
+    expect([...L.HOST_ROLES]).toEqual(['app', 'public', 'portal']);
+    expect(Object.isFrozen(L.HOST_ROLES)).toBe(true);
+  });
+
+  test('hostRole: one of the three, or a Stop naming the row — never a fallback', () => {
+    expect(['App ', 'PUBLIC', 'portal', null].map((role) => L.hostRole({ id: 3, hostname: 'h.test', role }))).toEqual(['app', 'public', 'portal', 'public']);
+    for (const role of ['staff', '', ' app', 'apps', 'public,app']) {
+      let e = null;
+      try { L.hostRole({ id: 3, hostname: 'h.test', role }); } catch (x) { e = x; }
+      expect(e instanceof L.Stop).toBe(true);
+      expect(e.message).toMatch(/^the hosts row of h\.test \(id 3\) has role '.*' — not app, public or portal: .* Correct the row\. Nothing was sent$/);
+    }
+    // a role as long as someone likes is not echoed whole
+    let e = null;
+    try { L.hostRole({ id: 3, hostname: 'h.test', role: 'x'.repeat(500) }); } catch (x) { e = x; }
+    expect(e.message).toContain(`'${'x'.repeat(40)}'`);
+    expect(e.message).not.toContain('x'.repeat(41));
+  });
+
+  test('readHosts hands every row on with its role already read that way', async () => {
+    const conn = { query: async () => [[{ id: 1, hostname: 'a.test', role: 'Public ', status: 'active' }, { id: 2, hostname: 'b.test', role: 'APP', status: 'active' }, { id: 3, hostname: 'c.test', role: 'staff', status: 'active' }]] };
+    expect((await L.readHosts(conn)).map((r) => r.role)).toEqual(['public', 'app', 'staff']);
+  });
+
+  test('no role is compared raw anywhere in the script: every comparison is roleOf\'s, or of a row readHosts returned', () => {
+    const lib = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
+    expect(lib.match(/\b\w+\.role\s*[!=]==?/g) || []).toEqual(['row.role ==']);          // roleOf's own null test
+    expect(lib.match(/roleOf\((row|made)\) !== '(app|public|portal)'/g)).toHaveLength(6);
+    const fd = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+    // the script's comparisons are all of rows from L.readHosts (stageCheck, hostApp, proveTarget) or go through L.roleOf / L.hostRole (nextStep, proveTarget)
+    expect(fd.match(/\bL\.readHosts\(conn\)/g)).toHaveLength(3);
+    expect(fd).not.toMatch(/FROM hosts/);
+    expect(fd).toContain("const role = row ? L.roleOf(row) : null;");
+    expect(fd).toContain("const kindOf = (row) => (row ? L.hostRole(row) : 'app');");
+  });
+});
+
+describe('wholeHostState: who answers the whole of an app or a portal host', () => {
+  const H = 'h.zone.test';
+  const o = (pattern) => ({ pattern, script: 'yc-front-door' });
+  const x = (pattern, script = 'other') => ({ pattern, script });
+  const pick = (ws) => ({ whole: ws.whole.map((r) => r.pattern), exact: ws.exact, part: ws.part.map((r) => r.pattern), wins: ws.wins.map((r) => r.pattern), loses: ws.loses.map((r) => r.pattern), domain: ws.domain, otherDomains: ws.otherDomains.length });
+  test.each([
+    ['our exact route', [o(`${H}/*`)], [], { whole: [`${H}/*`], exact: true, part: [], wins: [], loses: [], domain: false, otherDomains: 0 }],
+    ['our wildcard-host route only: whole, not exact', [o('*.zone.test/*')], [], { whole: ['*.zone.test/*'], exact: false, part: [], wins: [], loses: [], domain: false, otherDomains: 0 }],
+    ['path routes only', [o(`${H}/api/*`), o(H)], [], { whole: [], exact: false, part: [`${H}/api/*`, H], wins: [], loses: [], domain: false, otherDomains: 0 }],
+    ['exact ours + a foreign wildcard /*: it loses', [o(`${H}/*`), x('*.zone.test/*')], [], { whole: [`${H}/*`], exact: true, part: [], wins: [], loses: ['*.zone.test/*'], domain: false, otherDomains: 0 }],
+    ['wildcard ours + a foreign wildcard /*: nothing outranks it', [o('*.zone.test/*'), x('*zone.test/*')], [], { whole: ['*.zone.test/*'], exact: false, part: [], wins: ['*zone.test/*'], loses: [], domain: false, otherDomains: 0 }],
+    ['exact ours + a foreign path route, a foreign wildcard with a path, a no-Worker route', [o(`${H}/*`), x(`${H}/a/*`), x('*.zone.test/a/*'), x(`${H}/b`, null)], [], { whole: [`${H}/*`], exact: true, part: [], wins: [`${H}/a/*`, '*.zone.test/a/*', `${H}/b`], loses: [], domain: false, otherDomains: 0 }],
+    // somebody else's route in a form the strict reader does not see at all: each is a doubt, and a doubt wins
+    ['exact ours + foreign routes with a port, a trailing dot, an unknown scheme, an unreadable pattern', [o(`${H}/*`), x(`${H}:443/x*`), x(`${H}./x*`), x('*.zone.test:443/x*'), x(`ftp://${H}/x*`), x(null), x('')], [], { whole: [`${H}/*`], exact: true, part: [], wins: [`${H}:443/x*`, `${H}./x*`, '*.zone.test:443/x*', `ftp://${H}/x*`, null, ''], loses: [], domain: false, otherDomains: 0 }],
+    ['exact ours + a foreign wildcard /* written with a scheme or a port: not known to lose', [o(`${H}/*`), x('https://*.zone.test/*'), x('*.zone.test:443/*')], [], { whole: [`${H}/*`], exact: true, part: [], wins: ['https://*.zone.test/*', '*.zone.test:443/*'], loses: [], domain: false, otherDomains: 0 }],
+    ['ours written with https://: whole, but not the exact route that outranks a wildcard', [o(`https://${H}/*`), x('*.zone.test/*')], [], { whole: [`https://${H}/*`], exact: false, part: [], wins: ['*.zone.test/*'], loses: [], domain: false, otherDomains: 0 }],
+    ['routes of other hosts are nobody\'s business here', [o(`x${H}/*`), x('other.zone.test/*'), x('zone.test/*')], [], { whole: [], exact: false, part: [], wins: [], loses: [], domain: false, otherDomains: 0 }],
+    ['a Custom Domain of ours; one of another host; one of another Worker', [], [{ hostname: H, service: 'yc-front-door' }, { hostname: 'x' + H, service: 'other' }, { hostname: H, service: 'other' }, { hostname: H, service: null }], { whole: [], exact: false, part: [], wins: [], loses: [], domain: true, otherDomains: 2 }],
+  ])('%s', (_n, routes, domains, want) => {
+    expect(pick(FD.wholeHostState(routes, domains, H))).toEqual(want);
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
+  test('routeCoversWholeHost: only the bare /* of a pattern whose hostname covers the host — never a path, the root alone, or http only', () => {
+    const H = 'portal.brand-site.test';
+    for (const p of [`${H}/*`, `https://${H}/*`, `PORTAL.Brand-Site.test/*`, '*.brand-site.test/*', '*brand-site.test/*', '*/*']) expect([p, L.routeCoversWholeHost(p, H)]).toEqual([p, true]);
+    for (const p of [`${H}/api/*`, `${H}/api/readonly/front-door*`, H, `${H}/`, `${H}/portal/*`, `http://${H}/*`, `x${H}/*`, 'brand-site.test/*', `www.brand-site.test/*`, `${H}/**`, `${H}/*/`, '', null, undefined]) expect([p, L.routeCoversWholeHost(p, H)]).toEqual([p, false]);
+    expect(L.routeCoversWholeHost(`${H}/*`, '')).toBe(false);
+  });
+
+
   test.each([
     // pattern, host, covers
     ['firm.example.com/*', 'firm.example.com', true],
@@ -1530,7 +2221,9 @@ describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
   });
 
   test.each([
-    ['*.example.com/*', true], ['*example.com/*', true], ['*/*', true], ['https://*.Example.com/*', true],
+    ['*.example.com/*', true], ['*example.com/*', true], ['*/*', true], ['*.Example.com/*', true],
+    // not the plain documented form: a scheme, a port, a trailing dot — not known to lose
+    ['https://*.example.com/*', false], ['http://*.example.com/*', false], ['*.example.com:443/*', false], ['*.example.com./*', false],
     ['*.example.com/api/*', false], ['*.example.com', false], ['*.example.com/', false],
     ['firm.example.com/*', false], ['firm.example.com/api/*', false], ['', false], [null, false],
   ])('our exact <host>/* is known to outrank %s: %s (only a wildcard hostname with the bare /* path)', (pattern, loses) => {
@@ -1649,10 +2342,12 @@ describe('check: what comes next', () => {
     ['the mode is unread', { mode: null }, true, /mode could not be read.*Next: log gcloud in and run check again$/],
     ['mode off, the log read', { mode: 'off' }, true, /still runs mode off\. Next: Fred: runbook step 4 \(FRONT_DOOR_MODE=accept/],
     ['mode off, the log read and empty', { mode: 'off', log: { unread: null } }, true, /runbook step 4/],
-    ['no hosts row: both forms of the host stage are named', { hosts: [] }, true, /^GO — mode accept; no hosts row for the host yet\. Next: node scripts\/frontDoor\.js host --apply --host firm\.example-platform\.test \(an app host under the platform domain\), or node scripts\/frontDoor\.js host --public --brand <id> --host firm\.example-platform\.test \(a brand's public host\)$/],
+    ['no hosts row: both forms of the host stage are named', { hosts: [] }, true, /^GO — mode accept; no hosts row for the host yet\. Next: node scripts\/frontDoor\.js host --apply --host firm\.example-platform\.test \(an app host under the platform domain\), or node scripts\/frontDoor\.js host --public --brand <id> --host firm\.example-platform\.test \(a brand's public host\), or node scripts\/frontDoor\.js host --portal \[--brand <id>\] --host firm\.example-platform\.test \(a client-portal host\)$/],
     ['the row is off', { hosts: [{ hostname: H, role: 'app', status: 'off' }] }, true, /host --apply --host/],
     ['the row is public and off', { hosts: [{ hostname: H, role: 'public', status: 'off' }] }, true, /no hosts row for the host yet\. Next: node scripts\/frontDoor\.js host --apply --host/],
-    ['a row of an unknown role', { hosts: [{ hostname: H, role: 'staff', status: 'active' }] }, true, /host --apply --host/],
+    ['a row of an unknown role', { hosts: [{ hostname: H, role: 'staff', status: 'active' }] }, false, /^NO-GO — the hosts row of firm\.example-platform\.test has role 'staff' — not app, public or portal: the app serves no such host and this script will not guess what it is\. Correct the row\.$/],
+    ['an app row with only path routes', { routed: false, part: 2 }, true, /^GO — mode accept, firm\.example-platform\.test is an app host; only some of its paths are routed to the Worker \(the ! line above\) — the whole hostname does not go to it yet\. Next: Fred: runbook step 7 \(a Custom Domain or the route firm\.example-platform\.test\/\*\), then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
+    ['an app row whose routes or Custom Domains were not read — even when "routed"', { routed: true, unread: true }, true, /^GO — mode accept, firm\.example-platform\.test is an app host; its routes or its Custom Domains were not read \(the ! line above\)\. Next: put that right, then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
     ['a public row of another host', { hosts: [{ hostname: 'x' + H, role: 'public', status: 'active' }] }, true, /host --apply --host/],
     ['a public row, every expected route names the Worker', { hosts: PUBROW, missing: [] }, true, /^GO — mode accept, firm\.example-platform\.test is a public host and all 8 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host firm\.example-platform\.test$/],
     ['a public row, no expected route', { hosts: PUBROW, missing: [...L.PUBLIC_ROUTE_PATHS], routed: false }, true, /is a public host; none of its 8 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site" \(the Cache Rule, then the path routes\), then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
@@ -1677,6 +2372,42 @@ describe('check: what comes next', () => {
     expect(FD.nextStep({ ...full, ...pubRow, mode: 'off' }).line).toMatch(/runbook step 4/);
     expect(FD.nextStep({ ...full, ...pubRow, secretSet: false }).line).toMatch(/secret --apply$/);
   });
+
+  // ── a portal host: the whole hostname, or not routed ─────────────────────────
+  const PORROW = [{ hostname: H, role: 'portal', status: 'active' }];
+  test.each([
+    ['the whole hostname goes to the Worker', { routed: true, unread: false }, /^GO — mode accept, firm\.example-platform\.test is a portal host and the whole hostname goes to the Worker\. Next: node scripts\/frontDoor\.js prove --host firm\.example-platform\.test$/],
+    ['not routed', { routed: false, unread: false }, /^GO — mode accept, firm\.example-platform\.test is a portal host; the whole hostname does not go to the Worker yet \(no Custom Domain and no route firm\.example-platform\.test\/\* names it\)\. Next: Fred: runbook, "A portal host" \(the Cache Rule, then the Custom Domain or the route firm\.example-platform\.test\/\*\), then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
+    ['routed is not literally true', { routed: 'yes', unread: false }, /does not go to the Worker yet/],
+    ['routed undefined', { routed: undefined, unread: false }, /does not go to the Worker yet/],
+    ['the routes or the Custom Domains were not read — even when "routed"', { routed: true, unread: true }, /^GO — mode accept, firm\.example-platform\.test is a portal host; its routes or its Custom Domains were not read \(the ! line above\)\. Next: put that right, then node scripts\/frontDoor\.js check --host firm\.example-platform\.test$/],
+    ['nobody said whether they were read', { routed: true }, /were not read/],
+    ['unread is null', { routed: true, unread: null }, /were not read/],
+  ])('a portal row, %s', (_n, over, re) => {
+    const r = FD.nextStep({ ...full, hosts: PORROW, ...over });
+    expect(r.ok).toBe(true);
+    expect(r.line).toMatch(re);
+  });
+
+  test('a portal row never gets the app host\'s steps 6 and 7 nor the public section; never prove unless routed and read; an off portal row is no row', () => {
+    for (const over of [{ routed: false, unread: false }, { routed: true, unread: true }, { routed: true }, {}]) {
+      const line = FD.nextStep({ ...full, hosts: PORROW, routed: undefined, ...over }).line;
+      expect(line).not.toMatch(/steps 6 and 7|someone else's site|prove --host/);
+    }
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'portal', status: 'off' }] }).line).toMatch(/no hosts row for the host yet/);
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: 'x' + H, role: 'portal', status: 'active' }] }).line).toMatch(/no hosts row for the host yet/);
+    // the rungs before the host row are the same for every kind
+    expect(FD.nextStep({ ...full, hosts: PORROW, routed: true, unread: false, mode: 'off' }).line).toMatch(/runbook step 4/);
+    expect(FD.nextStep({ ...full, hosts: PORROW, routed: true, unread: false, secretSet: false }).line).toMatch(/secret --apply$/);
+    // a row handed over as the table holds it is read as the app reads it
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'Portal ', status: 'active' }], routed: true, unread: false }).line).toMatch(/is a portal host and the whole hostname goes to the Worker/);
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'PUBLIC', status: 'active' }], missing: [] }).line).toMatch(/is a public host and all 8/);
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'App', status: 'active' }] }).line).toMatch(/is routed to the Worker/);
+    // an app row is the whole hostname's too: lists that were not read never lead to prove
+    expect(FD.nextStep({ ...full, unread: true }).line).not.toMatch(/prove --host/);
+    expect(FD.nextStep({ ...full, unread: false }).line).toMatch(/is routed to the Worker\. Next: .*prove --host/);
+  });
+
 
   test.each([
     ['gcloud failed', 'gcloud: exit 1: not logged in'],
@@ -1720,7 +2451,7 @@ describe('check: what comes next', () => {
   // ── the stage itself, every outside thing replaced ──────────────────────────
   const APP = 'https://app.example.test';
   const describeJson = (envList = []) => JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: envList }] } } } });
-  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() }, hostDiag = null } = {}) {
+  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() }, hostDiag = null, hostDiagAnswer = null } = {}) {
     const f = fakeRunner(baseRules([
       [/^git .* merge-base --is-ancestor e38b21e /, {}],
       [/ secret list --format json$/, { stdout: JSON.stringify(secrets.map((name) => ({ name, type: 'secret_text' }))) }],
@@ -1735,8 +2466,9 @@ describe('check: what comes next', () => {
       if (url === APP + FD.DIAG) return reply(401, { error: 'no key' });
       if (url === `https://${H}/api/version`) return reply(200, { commit: 'c'.repeat(40) }, { 'cf-ray': 'x' });
       if (hostDiag != null && url === `https://${H}${FD.DIAG}`) return reply(hostDiag, { error: 'x' }, { 'cf-ray': 'x' });
+      if (hostDiagAnswer && url === `https://${H}${FD.DIAG}`) return hostDiagAnswer;
       if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/scripts\/yc-front-door\/subdomain$/.test(url)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
-      if (/api\.cloudflare\.com\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(url)) return reply(200, { success: true, result: routes });
+      if (/api\.cloudflare\.com\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(url)) return routes === null ? reply(403, { success: false }) : reply(200, { success: true, result: routes });
       if (/api\.cloudflare\.com\/client\/v4\/accounts\/[0-9a-f]{32}\/workers\/domains\?/.test(url)) return domainsReply || reply(200, { success: true, result: domains });
       return noRequest(url);
     };
@@ -1807,8 +2539,14 @@ describe('check: what comes next', () => {
   const WILD = [
     ['a wildcard over the zone\'s subdomains', '*.example-platform.test/*'],
     ['a wildcard over the zone', '*example-platform.test/*'],
-    ['a wildcard over everything, with a scheme', 'https://*/*'],
+    ['a wildcard over everything', '*/*'],
   ];
+  test.each([['with a scheme', 'https://*/*'], ['with a port', '*.example-platform.test:443/*']])('a wildcard-host /* route to ANOTHER Worker written %s is not known to lose to ours: a ✗ and a NO-GO, never prove', async (_n, pattern) => {
+    const r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern, script: 'another-worker' }, OURS] }));
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ route covering/);
+    expect(r.verdicts[0]).not.toMatch(/prove --host/);
+  });
   test.each(WILD)('a wildcard-host /* route to ANOTHER Worker (%s) WITH our exact route in place: a ! naming it, and the GO stands', async (_n, pattern) => {
     const r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern, script: 'another-worker' }, OURS] }));
     expectOneVerdict(r, true);
@@ -1859,6 +2597,190 @@ describe('check: what comes next', () => {
     expectOneVerdict(r, true);
     expect(r.verdicts[0]).toMatch(/is routed to the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
   });
+
+  // ── the row's role as the app reads it; a zone that is not active; an app host is the whole hostname's ──
+  describe('check judges a host by its row\'s role as the app reads it, and by lists that were really read', () => {
+    const zoneOf = (over) => (url) => { const a = JSON.parse(zonesAnswer(url).body.toString()); a.result = a.result.map((z) => ({ ...z, ...over })); return { status: 200, headers: {}, body: Buffer.from(JSON.stringify(a)) }; };
+    const WHOLE = { pattern: `${H}/*`, script: 'yc-front-door' };
+    const gateAnswer = () => ({ status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) });
+
+    test.each([['Public'], ['public  ']])('a row written %j is a PUBLIC host: <host>/* to our Worker is the ✗ it is on a public host, never "routed"', async (role) => {
+      const r = await check(checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role }] }, hostDiag: 401, routes: [WHOLE] }));
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ route sending more of \S+ to the Worker/);
+      expect(r.text).toMatch(/hosts rows\s+firm\.example-platform\.test \[public\]/);
+    });
+
+    test.each([['Portal'], ['PORTAL ']])('a row written %j is a PORTAL host: path routes are not the whole hostname', async (role) => {
+      const r = await check(checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role }] }, hostDiagAnswer: gateAnswer(), routes: [{ pattern: `${H}/api/*`, script: 'yc-front-door' }] }));
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/is a portal host; the whole hostname does not go to the Worker yet/);
+    });
+
+    test.each([['staff'], [' app']])('a row of role %j: NO-GO naming it, never a next step for some kind it might be', async (role) => {
+      const r = await check(checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role }] }, routes: [WHOLE] }));
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — the hosts row of firm\.example-platform\.test has role '.*' — not app, public or portal/);
+      expect(r.verdicts[0]).not.toMatch(/prove|host --apply/);
+    });
+
+    test('an app host with a path route to our Worker AND a foreign route on another path: a ✗, and the part is named', async () => {
+      const r = await check(checkWorld({ conn: { mode: 'accept' }, routes: [{ pattern: `${H}/api/readonly/front-door*`, script: 'yc-front-door' }, { pattern: `${H}/assets/*`, script: 'older-worker' }] }));
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ route covering \S+\s+\S+\/assets\/\* → older-worker/);
+      expect(r.text).toMatch(/! routes sending only part of \S+ to the Worker\s+firm\.example-platform\.test\/api\/readonly\/front-door\* — /);
+    });
+
+    test.each([
+      ['an app host', { mode: 'accept' }, {}, true, /is an app host; its routes or its Custom Domains were not read \(the ! line above\)/],
+      ['a portal host', { mode: 'accept', hosts: [{ hostname: H, role: 'portal' }] }, { hostDiagAnswer: 'gate' }, true, /is a portal host; its routes or its Custom Domains were not read/],
+      ['a public host', { mode: 'accept', hosts: [{ hostname: H, role: 'public' }] }, { hostDiag: 401 }, false, /./],
+    ])('a zone that is pending is a zone that was not read — %s never goes to prove on it', async (_n, conn, o, ok, re) => {
+      for (const zone of [{ status: 'pending' }, { name: 'example-platform.test.evil.test' }]) {
+        const w = checkWorld({ conn, routes: [WHOLE], ...o, ...(o.hostDiagAnswer ? { hostDiagAnswer: gateAnswer() } : {}) });
+        const r = await check(w, undefined, { zones: zoneOf(zone) });
+        // another zone's name under the platform zone's own question is the account guard's NO-GO for every kind
+        expectOneVerdict(r, zone.status ? ok : false);
+        expect(r.verdicts[0]).toMatch(zone.status ? re : /^NO-GO — /);
+        expect(r.verdicts[0]).not.toMatch(/prove --host/);
+        expect(r.text).toMatch(zone.status ? /! Cloudflare \(read\)\s+zone example-platform\.test is "pending" at Cloudflare, not active — its routes do nothing, so nothing of it counts as read/ : /! Cloudflare \(read\)\s+zone example-platform\.test unread \(Cloudflare answered with another zone's name\)/);
+        expect(r.text).not.toMatch(/✓ zone example-platform\.test/);
+        expect(w.requests.some((q) => /\/workers\/(routes|domains)/.test(q.url))).toBe(false);
+      }
+    });
+  });
+
+  // ── a portal host: ours, whole — a Custom Domain or <host>/* ──────────────────
+  describe('a portal host and its whole hostname', () => {
+    const porConn = { mode: 'accept', hosts: [{ hostname: H, role: 'portal' }] };
+    const gateAnswer = () => ({ status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) });
+    const porCheck = (o) => check(checkWorld({ conn: porConn, hostDiagAnswer: gateAnswer(), ...o }));
+    const lineOf = (r, re) => r.lines.find((l) => re.test(l));
+    const WHOLE = { pattern: `${H}/*`, script: 'yc-front-door' };
+
+    test('<host>/* names our Worker: next is prove; the host is asked for the diagnostic path without a key, never /api/version', async () => {
+      const w = checkWorld({ conn: porConn, routes: [WHOLE], hostDiagAnswer: gateAnswer() });
+      const r = await check(w);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept, ${H} is a portal host and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${H}`);
+      const asked = w.requests.filter((q) => new URL(q.url).host === H);
+      expect(asked.map((q) => new URL(q.url).pathname)).toEqual([FD.DIAG]);
+      expect(asked.every((q) => !q.headers.authorization && !q.headers['x-readonly-api-key'])).toBe(true);
+      expect(lineOf(r, /https:\/\/firm\.example-platform\.test\/api\/readonly\/front-door/)).toMatch(/^\s+✓ https:\S+\s+401 without a key, through Cloudflare — the app's key gate: the hostname reaches the app through the Worker$/);
+      expect(r.text).toMatch(/hosts rows\s+firm\.example-platform\.test \[portal\]/);
+      expect(r.text).not.toMatch(/^\s+✗ \S|routes sending only part/m);
+    });
+
+    test('a Custom Domain naming our Worker, with no route at all: routed', async () => {
+      const r = await porCheck({ domains: [{ hostname: H, service: 'yc-front-door' }] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/is a portal host and the whole hostname goes to the Worker\. Next: .*prove --host/);
+    });
+
+    test('a wildcard-hostname /* route naming our Worker covers the whole hostname', async () => {
+      const r = await porCheck({ routes: [{ pattern: '*.example-platform.test/*', script: 'yc-front-door' }] });
+      expect(r.verdicts[0]).toMatch(/the whole hostname goes to the Worker/);
+    });
+
+    test('nothing routed: the runbook section, never prove', async () => {
+      const r = await porCheck({ routes: [{ pattern: `other.${H}/*`, script: 'yc-front-door' }] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/is a portal host; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "A portal host"/);
+      expect(r.text).not.toMatch(/routes sending only part/);
+    });
+
+    test.each([
+      ['the diagnostic path only', [`${H}/api/readonly/front-door*`]],
+      ['/api/* and /portal/*', [`${H}/api/*`, `${H}/portal/*`]],
+      ['the root alone', [H]],
+      ['<host>/* for http only', [`http://${H}/*`]],
+    ])('path routes to our Worker are NOT the whole hostname (%s): a ! naming them, and never prove — and an APP host with the same routes is not routed either', async (_n, patterns) => {
+      const routes = patterns.map((pattern) => ({ pattern, script: 'yc-front-door' }));
+      const r = await porCheck({ routes });
+      expectOneVerdict(r, true);
+      expect(lineOf(r, /routes sending only part/)).toMatch(new RegExp(`^\\s+! routes sending only part of ${H.replace(/\./g, '\\.')} to the Worker\\s+${patterns.join('; ').replace(/[.*+?/]/g, '\\$&')} — every other path is answered by whatever the hostname's DNS record names, on the origin that holds the client's portal login\\. A portal host takes a Custom Domain or the route \\S+ \\(runbook, "A portal host"\\)$`));
+      expect(r.verdicts[0]).toMatch(/the whole hostname does not go to the Worker yet/);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+      const app = await check(checkWorld({ conn: { mode: 'accept' }, routes }));
+      expectOneVerdict(app, true);
+      expect(app.verdicts[0]).toMatch(/is an app host; only some of its paths are routed to the Worker \(the ! line above\) — the whole hostname does not go to it yet\. Next: Fred: runbook step 7/);
+      expect(app.verdicts[0]).not.toMatch(/prove --host/);
+      expect(lineOf(app, /routes sending only part/)).toMatch(new RegExp(`^\\s+! routes sending only part of ${H.replace(/\./g, '\\.')} to the Worker\\s+${patterns.join('; ').replace(/[.*+?/]/g, '\\$&')} — every other path is answered by whatever the hostname's DNS record names\\. An app host takes a Custom Domain or the route \\S+/\\* \\(runbook step 7\\)$`));
+    });
+
+    test('not routed, and the only route of the hostname is ANOTHER Worker\'s: the ✗ names it, and it is never listed as a part sent to our Worker', async () => {
+      const r = await porCheck({ routes: [{ pattern: `${H}/api/*`, script: 'another-worker' }] });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ route covering \S+\s+\S+\/api\/\* → another-worker/);
+      expect(r.text).not.toMatch(/routes sending only part/);
+    });
+
+    test('a portal row that is OFF is no portal host to check: the host is asked /api/version as before, and its path routes are not called a part', async () => {
+      const w = checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role: 'portal', status: 'off' }] }, routes: [{ pattern: `${H}/api/*`, script: 'yc-front-door' }], hostDiagAnswer: gateAnswer() });
+      const r = await check(w);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toMatch(/no hosts row for the host yet/);
+      expect(r.text).not.toMatch(/routes sending only part/);
+      expect(w.requests.filter((q) => new URL(q.url).host === H).map((q) => new URL(q.url).pathname)).toEqual(['/api/version']);
+    });
+
+    test('a path route beside the whole-hostname route or a Custom Domain is no fault', async () => {
+      for (const o of [{ routes: [WHOLE, { pattern: `${H}/api/*`, script: 'yc-front-door' }] }, { routes: [{ pattern: `${H}/api/*`, script: 'yc-front-door' }], domains: [{ hostname: H, service: 'yc-front-door' }] }]) {
+        const r = await porCheck(o);
+        expect(r.verdicts[0]).toMatch(/the whole hostname goes to the Worker/);
+        expect(r.text).not.toMatch(/routes sending only part/);
+      }
+    });
+
+    test('another Worker on the hostname is judged as on an app host: a route not known to lose is a ✗, a Custom Domain of another Worker is a ✗; a less specific wildcard is a !', async () => {
+      let r = await porCheck({ routes: [WHOLE, { pattern: `${H}/api/*`, script: 'another-worker' }] });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ route covering \S+\s+\S+\/api\/\* → another-worker/);
+      r = await porCheck({ routes: [WHOLE], domains: [{ hostname: H, service: 'another-worker' }] });
+      expectOneVerdict(r, false);
+      expect(lineOf(r, /✗ Custom Domain/)).toMatch(/→ another-worker — not yc-front-door: the host's origin is another Worker/);
+      r = await porCheck({ routes: [WHOLE, { pattern: '*.example-platform.test/*', script: 'another-worker' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! less specific route covering/);
+      expect(r.verdicts[0]).toMatch(/prove --host/);
+    });
+
+    test('routes or Custom Domains NOT READ: never prove, whatever the other read shows', async () => {
+      let r = await porCheck({ routes: null, domains: [{ hostname: H, service: 'yc-front-door' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! Cloudflare \(read\)\s+routes of example-platform\.test unread/);
+      expect(r.verdicts[0]).toMatch(/is a portal host; its routes or its Custom Domains were not read \(the ! line above\)\. Next: put that right/);
+      r = await porCheck({ routes: [WHOLE], domainsReply: { status: 403, headers: {}, body: Buffer.from('{"success":false}') } });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! Cloudflare \(read\)\s+custom domains of example-platform\.test unread/);
+      expect(r.verdicts[0]).toMatch(/were not read/);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+    });
+
+    test.each([
+      ['a 404 (the app does not take the request as the front door\'s)', (a) => { a.status = 404; }, /answered 404 without a key, not the app's 401 — the hostname does not reach the app as a portal host/],
+      ['a 401 that did not come through Cloudflare', (a) => { delete a.headers['cf-ray']; }, /no cf-ray header .* — the hostname does not reach the app as a portal host: it is not routed to the Worker, the Worker lacks a secret, the mode is off, or the app has not read the row yet/],
+      ['a 401 with somebody else\'s body', (a) => { a.body = Buffer.from('{"error":"x"}'); }, /a body that is not the app's key gate's — the hostname does not reach/],
+    ])('the host answering the keyless question with %s is a fact with its reason, not a ✓ — and not a ✗', async (_n, bend, re) => {
+      const a = gateAnswer();
+      bend(a);
+      const r = await porCheck({ routes: [WHOLE], hostDiagAnswer: a });
+      expectOneVerdict(r, true);
+      const line = lineOf(r, /https:\/\/firm\.example-platform\.test\/api\/readonly\/front-door/);
+      expect(line).toMatch(re);
+      expect(line).toMatch(/^ {4}https:/);
+    });
+
+    test('the host not answering is a ! and blocks nothing', async () => {
+      const w = checkWorld({ conn: porConn, routes: [WHOLE] });
+      const inner = w.request;
+      w.request = async (url, opts) => { if (url === `https://${H}${FD.DIAG}`) throw new Error('getaddrinfo ENOTFOUND'); return inner(url, opts); };
+      const r = await check(w);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! https:\/\/firm\.example-platform\.test\s+no answer \(getaddrinfo ENOTFOUND\)/);
+    });
+  });
+
 
   // ── a brand's public host: path routes, each a route of its own ───────────────
   describe('a public host and its path routes', () => {
@@ -2063,15 +2985,16 @@ describe('check: what comes next', () => {
     expect(r.text).toMatch(/✗ route covering .*→ another-worker/);
   });
 
-  test('Custom Domains unread: a ! line, never "routed"; a route alone still routes', async () => {
+  test('Custom Domains unread: a ! line, and never prove — with our whole-hostname route in place too (the list could hide another Worker as the origin)', async () => {
     const bad = { status: 403, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000 }] })) };
     let r = await check(checkWorld({ conn: { mode: 'accept' }, domainsReply: bad }));
     expectOneVerdict(r, true);
     expect(r.text).toMatch(/! Cloudflare \(read\)\s+custom domains of \S+ unread \(HTTP 403\)/);
-    expect(r.verdicts[0]).toMatch(/neither a route nor a Custom Domain/);
+    expect(r.verdicts[0]).toMatch(/is an app host; its routes or its Custom Domains were not read/);
     r = await check(checkWorld({ conn: { mode: 'accept' }, domainsReply: bad, routes: [OURS] }));
     expectOneVerdict(r, true);
-    expect(r.verdicts[0]).toMatch(/is routed to the Worker/);
+    expect(r.verdicts[0]).toMatch(/is an app host; its routes or its Custom Domains were not read \(the ! line above\)\. Next: put that right/);
+    expect(r.verdicts[0]).not.toMatch(/prove --host/);
   });
 
   test('--app-url that is not the app_url row: NO-GO, and no request was made anywhere', async () => {
@@ -2089,7 +3012,7 @@ describe('the wrong-account guard: the platform zone is a zone of the configured
   // the two ids swapped in the config file: wrangler's login lists BOTH accounts, so only the zone tells
   const swapped = () => configFile('', { account: OTHER, other: ACCOUNT });
   const reply = (status, obj) => ({ status, headers: {}, body: Buffer.from(JSON.stringify(obj)) });
-  const zoneObj = (over = {}) => ({ id: '0f'.repeat(16), name: 'example-platform.test', plan: { name: 'Free Website' }, account: { id: ACCOUNT }, ...over });
+  const zoneObj = (over = {}) => ({ id: '0f'.repeat(16), name: 'example-platform.test', status: 'active', plan: { name: 'Free Website' }, account: { id: ACCOUNT }, ...over });
   const BAD = [
     ['the ids swapped (the zone is not listed to that account)', { cfg: swapped }, /is NOT a zone of the configured account .*names the wrong account/],
     ['the API ignoring the account filter and naming another account', { zones: () => reply(200, { success: true, result: [zoneObj({ account: { id: OTHER } })] }) }, /lists the zone example-platform\.test under another account/],
@@ -2226,6 +3149,27 @@ describe('host --apply runs only from a clean checkout of a landed commit', () =
     expect(r.verdicts[0]).toMatch(/brand-site\.test is not under the platform domain example-platform\.test — a firm's own domain takes --allow-other-zone; nothing was written/);
     expect(opened).toBe(0);
   });
+
+  test.each([
+    ['uncommitted changes', ['--brand', '3'], { status: { stdout: ' M scripts/frontDoor.js\n' } }, /uncommitted changes/],
+    ['a commit that is not on origin/main', ['--brand', '3'], { anc: { code: 1 } }, /not on origin\/main/],
+    ['a commit that is not on origin/main (the firm\'s own portal)', [], { anc: { code: 1 } }, /not on origin\/main/],
+  ])('host --portal --apply is refused on %s before the brand or the host is read for the write: no INSERT, no transaction, no brands query', async (_n, brand, over, re) => {
+    const conn = fakeConn();
+    const f = fakeRunner(git(over));
+    const r = await runMain(['host', '--portal', ...brand, '--apply', '--host', 'firm.example-platform.test', '--config', configFile()], { runChild: f.run, connect: async () => conn });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+    expect(conn.calls.some((q) => /INSERT|START TRANSACTION|FOR UPDATE|brands/.test(q))).toBe(false);
+  });
+
+  test('host --portal: the platform-zone rule is the app variant\'s — a brand\'s own domain needs --allow-other-zone, and the database is not opened without it', async () => {
+    let opened = 0;
+    const r = await runMain(['host', '--portal', '--brand', '3', '--host', 'portal.brand-site.test', '--config', configFile()], { runChild: fakeRunner([]).run, connect: async () => { opened += 1; return fakeConn(); } });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(/portal\.brand-site\.test is not under the platform domain example-platform\.test — a firm's own domain takes --allow-other-zone; nothing was written/);
+    expect(opened).toBe(0);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2267,6 +3211,145 @@ describe('ensurePublicHost: the engine ending this run for another one', () => {
     expect(err).not.toBeInstanceOf(L.Stop);
     expect(err.message).toBe(`engine says ${code}`);
     expect(c.calls.filter((q) => q === 'ROLLBACK')).toHaveLength(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The same for a portal host: with a brand (the brand's row is read first) and
+// without one (the firm's own portal: no statement names the brands table).
+describe('ensurePortalHost: the engine ending this run for another one', () => {
+  function conn(failAt, code) {
+    const calls = [];
+    const query = async (sql) => {
+      calls.push(sql);
+      if (failAt.test(sql)) throw Object.assign(new Error(`engine says ${code}`), { code });
+      if (/information_schema\.COLUMNS .*'hosts'/.test(sql)) return [['id', 'hostname', 'role', 'is_primary', 'redirect_to_primary', 'brand_id', 'status'].map((c) => ({ c }))];
+      if (/information_schema\.STATISTICS/.test(sql)) return [[{ i: 'uq_hosts_hostname' }]];
+      if (/information_schema\.COLUMNS .*'brands'/.test(sql)) return [['id', 'name', 'active'].map((c) => ({ c }))];
+      if (/^(START TRANSACTION|ROLLBACK|COMMIT)$/.test(sql)) return [[]];
+      if (/FROM brands WHERE id = \? FOR UPDATE$/.test(sql)) return [[{ id: 7, name: 'Brand Seven', active: 1 }]];
+      if (/FROM hosts WHERE hostname = \? FOR UPDATE$/.test(sql)) return [[]];
+      throw new Error('a statement this stand-in does not answer: ' + sql.slice(0, 60));
+    };
+    return { calls, query };
+  }
+  const AT = [['the brand\'s row', /FROM brands WHERE id/, 7], ['the host\'s row', /FROM hosts WHERE hostname = \? FOR UPDATE/, 7], ['the insert', /^INSERT INTO hosts/, 7], ['the host\'s row (no brand)', /FROM hosts WHERE hostname = \? FOR UPDATE/, null], ['the insert (no brand)', /^INSERT INTO hosts/, null]];
+
+  test.each(AT.flatMap(([n, re, brand]) => ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT', 'ER_DUP_ENTRY'].map((code) => [code, n, re, brand])))('%s at %s: a Stop that says run it again and that nothing was written; rolled back, never committed', async (code, _n, re, brand) => {
+    const c = conn(re, code);
+    const err = await L.ensurePortalHost(c, 'portal.brand-site.test', brand).then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(L.Stop);
+    expect(err.message).toBe('portal.brand-site.test was being inserted by another run at the same moment — run the stage again; nothing was written');
+    expect(c.calls.filter((q) => q === 'ROLLBACK')).toHaveLength(1);
+    expect(c.calls).not.toContain('COMMIT');
+  });
+
+  test.each([['ER_NO_SUCH_TABLE'], ['ECONNRESET'], [undefined]])('any other error (%s) is not dressed up as that: it comes back as it was, after the rollback', async (code) => {
+    const c = conn(/^INSERT INTO hosts/, code);
+    const err = await L.ensurePortalHost(c, 'portal.brand-site.test', 7).then(() => null, (e) => e);
+    expect(err).not.toBeInstanceOf(L.Stop);
+    expect(err.message).toBe(`engine says ${code}`);
+    expect(c.calls.filter((q) => q === 'ROLLBACK')).toHaveLength(1);
+  });
+
+  test('the firm\'s own portal asks nothing of the brands table; a brand\'s reads the brand FOR UPDATE before the host', async () => {
+    let c = conn(/^INSERT INTO hosts/, 'ER_DUP_ENTRY');
+    await L.ensurePortalHost(c, 'portal.example.test', null).catch(() => {});
+    expect(c.calls.some((q) => /brands/.test(q))).toBe(false);
+    c = conn(/^INSERT INTO hosts/, 'ER_DUP_ENTRY');
+    await L.ensurePortalHost(c, 'portal.example.test', 7).catch(() => {});
+    const brandAt = c.calls.findIndex((q) => /FROM brands WHERE id = \? FOR UPDATE$/.test(q));
+    const hostAt = c.calls.findIndex((q) => /FROM hosts WHERE hostname = \? FOR UPDATE$/.test(q));
+    expect(brandAt).toBeGreaterThan(c.calls.indexOf('START TRANSACTION'));
+    expect(hostAt).toBeGreaterThan(brandAt);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('the stand-in for a portal host is the allowlist of routes/pageLanding.js', () => {
+  const S = require('../scripts/front-door/stubCloudflareApi');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'pageLanding.js'), 'utf8');
+  const stub = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'stubCloudflareApi.js'), 'utf8');
+  const MIG_NAMES = ['F_ROUTE_RE', 'BOOK_ROUTE_RE', 'M_ROUTE_RE', 'V_ROUTE_RE', 'T_ROUTE_RE', 'D_ROUTE_RE', 'D_VALUE_RE', 'C_ROUTE_RE', 'C_VALUE_RE', 'U_ROUTE_RE'];      // isMigratedPath's patterns, in the stand-in's order
+  const fnOf = (text, head) => { const at = text.indexOf(head); expect(at).toBeGreaterThanOrEqual(0); return text.slice(at, text.indexOf('\n}\n', at)); };
+
+  test('the patterns are the app\'s, character for character', () => {
+    expect(src).toContain(`const PORTAL_FILE_RE = ${String(S.PORTAL_FILE_RE)};`);
+    expect(src).toContain(`const PORTAL_SHORTLINK_RE = ${String(S.PORTAL_SHORTLINK_RE)};`);
+    expect(src).toMatch(/^const FRONT_DOOR_DIAG {3}= '\/api\/readonly\/front-door';$/m);
+    for (const [i, name] of MIG_NAMES.entries()) {
+      expect(src).toMatch(new RegExp(`^const ${name}\\s+= ${String(S.MIGRATED[i]).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')};`, 'm'));
+    }
+    expect(S.MIGRATED).toHaveLength(MIG_NAMES.length);
+  });
+
+  test('portalAllowed: the same lines, in the same order, and no line the copy lacks', () => {
+    const app = fnOf(src, 'function portalAllowed(req) {');
+    const copy = fnOf(stub, 'function portalAllowed(method, p, fromFrontDoor) {');
+    const lines = [
+      ["if (p.includes('%') || p.includes('\\\\') || p.includes('//')) return false;", "if (p.includes('%') || p.includes('\\\\') || p.includes('//')) return false;"],
+      ["if (p === '/portal' || p === '/portal/') return isRead;", "if (p === '/portal' || p === '/portal/') return isRead;"],
+      ["if (PORTAL_FILE_RE.test(p))          return isRead && !p.includes('..');", "if (PORTAL_FILE_RE.test(p)) return isRead && !p.includes('..');"],
+      ["if (p.startsWith('/api/portal/'))    return (isRead || m === 'POST') && !p.split('/').includes('..');", "if (p.startsWith('/api/portal/')) return (isRead || method === 'POST') && !p.split('/').includes('..');"],
+      ["if (p === '/favicon.ico')            return isRead;", "if (p === '/favicon.ico') return isRead;"],
+      ["if (p === FRONT_DOOR_DIAG)           return (isRead || m === 'POST') && frontDoor.isFromFrontDoor(req);", "if (p === FRONT_DOOR_DIAG) return (isRead || method === 'POST') && fromFrontDoor;"],
+    ];
+    let a = -1; let b = -1;
+    for (const [theirs, ours] of lines) {
+      const ai = app.indexOf(theirs); const bi = copy.indexOf(ours);
+      expect([theirs, ai > a]).toEqual([theirs, true]);
+      expect([ours, bi > b]).toEqual([ours, true]);
+      a = ai; b = bi;
+    }
+    // one return per line above and the closing `return false` — a new line in the app's allowlist fails here
+    expect(app.match(/\breturn\b/g)).toHaveLength(lines.length + 1);
+    expect(copy.match(/\breturn\b/g)).toHaveLength(lines.length + 1);
+    expect(app).toMatch(/const isRead = m === 'GET' \|\| m === 'HEAD';/);
+    expect(app.trimEnd().endsWith('return false;')).toBe(true);
+    expect(copy.trimEnd().endsWith('return false;')).toBe(true);
+  });
+
+  test('servePortalHost and the 404 are the app\'s: / to /portal/, a short link or a migrated path to the public host, everything else a no-store 404', () => {
+    const app = fnOf(src, 'function servePortalHost(req, res, next, portalHost, lHosts) {');
+    expect(app).toContain('if (portalAllowed(req)) return next();');
+    expect(app).toMatch(/if \(req\.path === '\/'\) \{\s+res\.set\('Cache-Control', 'no-store'\);\s+return res\.redirect\(302, '\/portal\/'\);/);
+    expect(app).toMatch(/if \(PORTAL_SHORTLINK_RE\.test\(req\.path\) \|\| isMigratedPath\(req\)\) \{[\s\S]*if \(!to\) return portalNotFound\(res\);[\s\S]*return res\.redirect\(302, 'https:\/\/' \+ to \+ req\.originalUrl\);/);
+    expect(app.trimEnd().endsWith('return portalNotFound(res);')).toBe(true);
+    expect(src).toContain("return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not Found');");
+    const mig = fnOf(src, 'function isMigratedPath(req) {');
+    expect(mig).toContain("if (p === '/p' || p === '/p/' || p.startsWith('/p/')) return true;");
+    expect(mig).toContain("if (p === '/forms/render.html' && req.query && req.query.ext === '1') return true;");
+    for (const name of MIG_NAMES) expect(mig).toContain(`if (${name}.test(p)) return true;`);
+    expect(mig.match(/\breturn true;/g)).toHaveLength(2 + MIG_NAMES.length);          // the two above and the patterns: a new migrated path fails here
+  });
+
+  const NF = { status: 404, text: 'Not Found', headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
+  const to = (location) => ({ status: 302, text: '', headers: { 'cache-control': 'no-store', location } });
+  test.each([
+    ['GET', '/portal', null], ['HEAD', '/portal/', null], ['GET', '/portal/login.html', null], ['GET', '/portal/portal.js', null], ['GET', '/portal/login.html?next=1', null],
+    ['GET', '/api/portal/branding', null], ['POST', '/api/portal/auth/pin', null], ['GET', '/favicon.ico', null], ['GET', '/api/readonly/front-door', null], ['POST', '/api/readonly/front-door', null], ['GET', '/api/readonly/front-door?x=%2F', null],
+    ['GET', '/', to('/portal/')], ['HEAD', '/', to('/portal/')], ['GET', '/?x=1', to('/portal/')],
+    ['GET', '/r/payment', to('https://pub.test/r/payment')], ['GET', '/p', to('https://pub.test/p')], ['GET', '/p/intake?a=1', to('https://pub.test/p/intake?a=1')], ['GET', '/b/slug', to('https://pub.test/b/slug')],
+    ['GET', '/m', to('https://pub.test/m')], ['GET', '/d/abcdefghij/yes', to('https://pub.test/d/abcdefghij/yes')], ['GET', '/c/abcdefghij', to('https://pub.test/c/abcdefghij')], ['GET', '/c/abcdefghij/v1', to('https://pub.test/c/abcdefghij/v1')], ['GET', '/u/ABCDEFGHIJ', to('https://pub.test/u/ABCDEFGHIJ')],
+    ['GET', '/u/ABCDEFGHIJ/prefs', NF], ['GET', '/t/abcdefghij/status.svg', NF], ['POST', '/u/ABCDEFGHIJ', NF], ['GET', '/forms/render.html?ext=1', to('https://pub.test/forms/render.html?ext=1')],
+    ['POST', '/', NF], ['POST', '/r/payment', NF], ['POST', '/portal/login.html', NF], ['PUT', '/api/portal/branding', NF], ['DELETE', '/api/portal/x', NF], ['POST', '/favicon.ico', NF],
+    ['GET', '/login', NF], ['GET', '/index.html', NF], ['GET', '/scripts.js', NF], ['GET', '/api/version', NF], ['GET', '/api/portal-access-admin/x', NF], ['GET', '/api/portal-cards-admin', NF], ['GET', '/api/portal', NF],
+    ['GET', '/api/portal/..%2f..%2findex.html', NF], ['GET', '/api/portal/../index.html', NF], ['GET', '/api/portal//x', NF], ['GET', '/api/portal/a\\b', NF], ['GET', '/portal/%2e%2e/index.html', NF],
+    ['GET', '/portal/.env', NF], ['GET', '/portal/a/b.html', NF], ['GET', '/portal/..', NF], ['GET', '/portal/a..b', NF], ['GET', '/forms/render.html', NF], ['GET', '/r/a/b', NF], ['GET', '/api/readonly/sql', NF], ['GET', '/api/readonly/front-door/x', NF],
+  ])('%s %s', (method, url, want) => {
+    expect(S.portalHostAnswer(method, url, { publicHost: 'pub.test' })).toEqual(want);
+  });
+
+  test('with no public host a short link and a migrated path are 404; the diagnostic route answers only the front door', () => {
+    for (const u of ['/r/payment', '/p', '/b/slug']) expect(S.portalHostAnswer('GET', u, {})).toEqual(NF);
+    expect(S.portalHostAnswer('GET', '/', {})).toEqual(to('/portal/'));
+    expect(S.portalHostAnswer('GET', '/api/readonly/front-door', { fromFrontDoor: false })).toEqual(NF);
+    expect(S.portalAllowed('POST', '/api/readonly/front-door', true)).toBe(true);
+  });
+
+  test('every path prove asks of a portal host is judged by the app as prove expects: the page, the script and the branding route allowed; the six a 404', () => {
+    for (const p of [FD.PORTAL_PAGE, FD.PORTAL_ASSET, FD.PORTAL_BRANDING, FD.DIAG]) expect([p, S.portalHostAnswer('GET', p, {})]).toEqual([p, null]);
+    for (const p of FD.PORTAL_404) expect([p, S.portalHostAnswer('GET', p, { publicHost: 'pub.test' })]).toEqual([p, NF]);
   });
 });
 

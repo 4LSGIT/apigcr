@@ -84,8 +84,9 @@ body. Governing migrations in `ref/migrations/`.*
   `portal`, so `enforce` serves it. Like the landing gate, it does not exist before the first
   successful host load (invariant 2). The allowlist is `portalAllowed`; a new same-origin URL in
   `public/portal/*` fails `tests/pageLanding.portalAssets.test.js` until it is on it. The portal
-  still answers on the app host as before. NO portal row exists in production, and
-  `scripts/frontDoor.js` has no stage for one yet (`ref/plans.md`).
+  still answers on the app host as before. NO portal row exists in production; its rollout
+  is `scripts/frontDoor.js` `host --portal` / `check` / `prove` and the runbook's "A portal host"
+  (the rollout tooling, below), rehearsed and never run against the real account.
 - **Front door — `lib/frontDoor.js` (hosts-routes S4a, 12-08) + the Worker
   `cloudflare/front-door/` (S4b1, 12-08; built, NOT deployed):** the one place that decides
   whether a request came through the firm's own proxy, and so which of its headers are believed.
@@ -191,7 +192,28 @@ body. Governing migrations in `ref/migrations/`.*
   (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
   row's role); for `prove` the diagnostic route is on the public-host allowlist, exact path,
   GET / HEAD / POST, ONLY for a request the front door sent (`landingAllowed`) — its siblings
-  stay dead ends on every public host. A FIRM's own public host behind the Worker (the
+  stay dead ends on every public host. A PORTAL host (`host --portal [--brand <id>]`; no brand = the firm's own) is the
+  whole hostname or nothing, because whatever answers any path of that origin can read the
+  client's login: `check` counts it routed only by a Custom Domain or a route `<host>/*` (path
+  routes are a `!`) and never points at `prove` while the routes or the Custom Domains are
+  unread; `prove`, before ANY request goes to the host, reads both lists (unread, or a zone not `active`,
+  = refusal) and refuses a route covering the hostname on ANY path that names another Worker or
+  none (a wildcard-hostname `/*` loses to our exact `<host>/*` and is only a `!`),
+  asks the keyless question a public host is asked, and holds the host to the portal allowlist
+  without a key (`/` → 302 `/portal/`, the login page, six paths that must be 404, one of them the
+  encoded way round the allowlist) — then the cache on `/portal/portal.js` and the brand seam on
+  `/api/portal/branding`'s `Cache-Control` (`no-store` for a brand's portal, `public, max-age=300`
+  for the firm's). The row comes BEFORE the routing and goes AFTER it: in `accept` a routed
+  hostname the app does not know is served the staff app. An APP row's hostname gets
+  that same whole-hostname judgement (`wholeHostState`, one function for both kinds — path routes
+  alone are not "routed" for `check` and are a refusal for `prove`), then the keyless question per
+  address family, before anything goes to it, and every keyed request to the target names a family
+  that passed (`keyedSender` refuses any other; the path rule stays public / portal only). Only the
+  app's own host — the ORIGIN of `app_url`, port included — is not judged or asked: the key goes
+  there on every run. A row's role is read by ONE reader (`lib.js` `roleOf`, `lib/publicHosts.js`
+  `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
+  already read so); a role outside app / public / portal is a NO-GO naming the row, never a
+  fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host behind the Worker (the
   crossover) is covered by neither stage yet. Invariants: (1) the secret lives in the row and on the Worker only and
   reaches wrangler on stdin; the row is written first, then 75 s (one `firmConfig` TTL + margin),
   then the Worker — the wait does NOT mean every instance knows the value: an instance re-reads

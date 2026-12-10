@@ -4,7 +4,9 @@
  * A local stand-in for the part of Cloudflare's API that wrangler 4.168.0
  * calls for `whoami`, `deploy`, `secret put`, `secret list` and
  * `auth token`, plus the three GETs scripts/frontDoor.js makes itself, and —
- * for `prove` — the two paths of the APP a public host's proofs ask. It
+ * for `prove` — the two paths of the APP a public host's proofs ask, and the
+ * app's answers on a PORTAL host (portalHostAnswer below, a copy of the
+ * allowlist in routes/pageLanding.js). It
  * RECORDS every request (method, URL, headers, body) so a rehearsal can
  * assert what the real CLI sent (scripts/front-door/stubRun.js).
  *
@@ -30,6 +32,58 @@
 const http = require('http');
 const crypto = require('crypto');
 
+// ── a PORTAL host, as the app answers one ───────────────────────────────────
+// [src routes/pageLanding.js: PORTAL_FILE_RE, PORTAL_SHORTLINK_RE, portalAllowed, portalNotFound, servePortalHost,
+//  isMigratedPath and its route patterns] — copies; tests/frontDoorScript.test.js reads that file and fails when a
+//  pattern or a line of the allowlist no longer stands there as it does here.
+const PORTAL_FILE_RE = /^\/portal\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const PORTAL_SHORTLINK_RE = /^\/r\/[^/]+$/;
+const FRONT_DOOR_DIAG = '/api/readonly/front-door';
+const MIGRATED = [
+  /^\/f\/[^/]+$/, /^\/(?:book|b)\/[^/]+$/, /^\/m(?:\/[^/]*)?$/, /^\/v\/[^/]+$/,
+  /^\/t\/[A-Za-z0-9_-]{10,40}$/, /^\/d\/[A-Za-z0-9_-]{10,40}$/, /^\/d\/[A-Za-z0-9_-]{10,40}\/[A-Za-z0-9_-]{1,64}$/,
+  /^\/c\/[A-Za-z0-9_-]{10,40}$/, /^\/c\/[A-Za-z0-9_-]{10,40}\/[A-Za-z0-9_-]{1,64}$/, /^\/u\/[A-Za-z0-9_-]{10,40}$/,
+];
+
+/** portalAllowed: `p` is req.path — the path as sent, not decoded, not normalized. */
+function portalAllowed(method, p, fromFrontDoor) {
+  const isRead = method === 'GET' || method === 'HEAD';
+  if (p.includes('%') || p.includes('\\') || p.includes('//')) return false;
+  if (p === '/portal' || p === '/portal/') return isRead;
+  if (PORTAL_FILE_RE.test(p)) return isRead && !p.includes('..');
+  if (p.startsWith('/api/portal/')) return (isRead || method === 'POST') && !p.split('/').includes('..');
+  if (p === '/favicon.ico') return isRead;
+  if (p === FRONT_DOOR_DIAG) return (isRead || method === 'POST') && fromFrontDoor;
+  return false;
+}
+
+/** isMigratedPath, for the paths a portal host redirects (the ext-mode form renderer needs the query). */
+function isMigratedPath(p, query) {
+  if (p === '/p' || p === '/p/' || p.startsWith('/p/')) return true;
+  if (p === '/forms/render.html' && query.get('ext') === '1') return true;
+  return MIGRATED.some((re) => re.test(p));
+}
+
+/**
+ * servePortalHost: null = the request falls through to normal routing; else
+ * the answer. `publicHost` = the host a short link or a migrated public path
+ * is sent to (the brand's primary public host, else the firm's), or null.
+ */
+function portalHostAnswer(method, rawUrl, { fromFrontDoor = true, publicHost = null } = {}) {
+  const q = rawUrl.indexOf('?');
+  const p = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
+  if (portalAllowed(method, p, fromFrontDoor)) return null;
+  const notFound = { status: 404, text: 'Not Found', headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
+  if (method === 'GET' || method === 'HEAD') {
+    if (p === '/') return { status: 302, text: '', headers: { 'cache-control': 'no-store', location: '/portal/' } };
+    if (PORTAL_SHORTLINK_RE.test(p) || isMigratedPath(p, new URLSearchParams(q >= 0 ? rawUrl.slice(q + 1) : ''))) {
+      if (!publicHost) return notFound;
+      return { status: 302, text: '', headers: { 'cache-control': 'no-store', location: 'https://' + publicHost + rawUrl } };
+    }
+  }
+  return notFound;
+}
+
 function createStub({ accountId, otherAccountId, zoneName = 'example-platform.test', appCommit = 'stubstubstubstubstubstubstubstubstubstub' } = {}) {
   const requests = [];                 // every request, in order
   const unmodelled = [];               // requests no route below knows
@@ -41,16 +95,23 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   const uuid = () => crypto.randomUUID();
   // other zones of the account (a brand's own domain): name → { id, routes: [{ id, pattern, script }] }.
   // A path route is a route like any other: only its pattern differs.
+  // A zone's `status` is what Cloudflare says of it [docs 2026-12-10, List Zones: initializing | pending | active | moved];
+  // zoneState.status is the platform zone's. A rehearsal bends either to show a zone that is not active.
   const zones = new Map();
+  const zoneState = { status: 'active' };
   const addZone = (name) => {
-    const z = { id: crypto.createHash('md5').update(name).digest('hex'), name, routes: [] };
+    const z = { id: crypto.createHash('md5').update(name).digest('hex'), name, status: 'active', routes: [] };
     zones.set(name, z);
     return z;
   };
   // The app as `prove` sees it, off until a rehearsal sets it:
   //   { key, host, kind, mode, throughHost, cache, keyless }   throughHost = the Host header (host:port) that means
   //   "this request came through the Worker"; any other Host is the direct path. cache = a cf-cache-status to answer with.
+  // For a PORTAL host also: portal: true (the allowlist above holds for every request through the host), brand (the
+  //   row's brand id or null — it decides the branding route's Cache-Control), publicHost (where /r/… and /p go),
+  //   open (one path the allowlist does NOT hold for: it answers 200, as the staff app would — a gate that leaks).
   const app = { on: null };
+  const PORTAL_JS = 'console.log("the portal\'s own script");';
 
   const ok = (result, extra = {}) => ({ status: 200, body: { success: true, errors: [], messages: [], result, ...extra } });
   const err = (status, code, message) => ({ status, body: { success: false, errors: [{ code, message }], messages: [], result: null } });
@@ -60,6 +121,31 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     const u = new URL(url, 'http://stub');
     const p = u.pathname;
 
+    // ── a portal host: the allowlist comes first, as the gate does in the app (API calls share this server's address) ──
+    const viaPortal = !!app.on && app.on.portal === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4');
+    if (viaPortal) {
+      if (app.on.open && url === app.on.open) return { status: 200, text: '<!doctype html><title>the staff app</title>', headers: { 'content-type': 'text/html; charset=utf-8' } };
+      const gate = portalHostAnswer(method, url, { fromFrontDoor: true, publicHost: app.on.publicHost || null });
+      if (gate) return gate;
+    }
+    // [src public/portal/*: static files, served on the app host too; routes/portal.branding.js: unauthenticated,
+    //  { status: 'success', … }, Cache-Control `public, max-age=300` for the firm and `no-store` on a brand's portal]
+    if (app.on && (method === 'GET' || method === 'HEAD')) {
+      const cf = viaPortal && app.on.cache ? { 'cf-cache-status': app.on.cache } : {};
+      if (url === '/portal/login.html') return { status: 200, text: '<!doctype html><title>Client portal</title>', headers: { 'content-type': 'text/html; charset=utf-8', ...cf } };
+      if (url === '/portal/portal.js') return { status: 200, text: PORTAL_JS, headers: { 'content-type': 'application/javascript; charset=utf-8', ...cf } };
+      if (url === '/api/portal/branding') {
+        const brand = viaPortal ? (app.on.brand == null ? null : app.on.brand) : null;
+        return { status: 200, raw: true, body: { status: 'success', logo_url: null, favicon_url: null, logo_href: null, site_url: null, phone: null }, headers: { 'cache-control': brand == null ? 'public, max-age=300' : 'no-store', ...cf } };
+      }
+    }
+    // an APP host's two proofs that are not the diagnostic route: the shell's script (a static file of public/, the same
+    // bytes on both paths) and /p, which the app answers with a redirect to the public host
+    // [src routes/pageLanding.js: isMigratedPath('/p') on the app host → res.redirect(302, 'https://' + host + req.originalUrl)]
+    if (app.on && app.on.kind === 'app' && !app.on.portal && method === 'GET') {
+      if (url === '/scripts.js') return { status: 200, text: 'console.log("the staff shell")', headers: { 'content-type': 'application/javascript; charset=utf-8', ...(headers.host === app.on.throughHost && app.on.cache ? { 'cf-cache-status': app.on.cache } : {}) } };
+      if (url === '/p') return { status: 302, text: '', headers: { location: 'https://public.example.test/p' } };
+    }
     // ── the stand-in for the app itself (the origin URL is proven before it is stored) ──
     if (p === '/api/version') return { status: 200, body: { commit: appCommit }, raw: true };
     // [src routes/api.readonly.js frontDoorEcho + frontDoorSeen: the fields and where each comes from; the key gate answers 401 first]
@@ -117,8 +203,8 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       const mine = u.searchParams.get('account.id') === accountId;
       const hit = mine && u.searchParams.get('name') === zoneName;
       const more = mine ? zones.get(u.searchParams.get('name')) : null;
-      if (more) return ok([{ id: more.id, name: more.name, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }]);
-      return ok(hit ? [{ id: zoneId, name: zoneName, status: 'active', plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
+      if (more) return ok([{ id: more.id, name: more.name, status: more.status, plan: { name: 'Free Website' }, account: { id: accountId } }]);
+      return ok(hit ? [{ id: zoneId, name: zoneName, status: zoneState.status, plan: { name: 'Free Website' }, account: { id: accountId } }] : []);
     }
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
     for (const z of zones.values()) {
@@ -224,12 +310,12 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       res.statusCode = out.status;
       res.setHeader('content-type', 'application/json');
       for (const [k, v] of Object.entries(out.headers || {})) res.setHeader(k, v);
-      res.end(JSON.stringify(out.body));
+      res.end(out.text != null ? out.text : JSON.stringify(out.body));
     });
   });
 
   return {
-    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, addZone, app,
+    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, app,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
@@ -261,4 +347,4 @@ function parseMultipart(body, contentType) {
   return parts;
 }
 
-module.exports = { createStub, parseMultipart };
+module.exports = { createStub, parseMultipart, portalAllowed, portalHostAnswer, isMigratedPath, PORTAL_FILE_RE, PORTAL_SHORTLINK_RE, MIGRATED };

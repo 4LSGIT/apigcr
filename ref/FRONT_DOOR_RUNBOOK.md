@@ -99,6 +99,21 @@ client-sent host headers in the last 7 days.
   (`N more client-sent host header pairs not shown`). Such a line in the last
   7 days means the pairs listed are not all of them. Find the sender from the
   pairs that were logged; the NO-GO clears when the line is older than 7 days.
+- NO-GO "the hosts row of `<host>` has role '…' — not app, public or
+  portal": the script reads a row's role as the app does (letter case and
+  trailing spaces aside) and judges nothing about a row whose role is none
+  of the three. Correct the row in the SU db console.
+- GO "only some of its paths are routed to the Worker": an app host has
+  path routes naming the Worker and no route for the whole hostname — the
+  `!` line "routes sending only part of `<host>` to the Worker" names them.
+  Every other path is answered by whatever the hostname's DNS record names:
+  step 7. `check` counts an app host routed only by a Custom Domain or the
+  route `<host>/*`.
+- GO "its routes or its Custom Domains were not read": the `!` line above
+  says which — the wrangler login, the zone not in the account, or a zone
+  Cloudflare does not list as `active` (a pending zone's routes do nothing,
+  so they are not counted as read). `check` never points at `prove` for an
+  app host while either list is unread.
 - A `!` is something to read, not a stop. Two matter before step 4: the
   **off-mode log** line (below) and a diagnostic route that is not live
   (`prove` cannot run until it is).
@@ -277,7 +292,43 @@ export YC_SESSION_KEY=…          # a session key holding sql.ro
 node scripts/frontDoor.js prove --host <host>
 ```
 
-Read-only. Through the host it asks the app's diagnostic route what the origin
+Read-only; it needs the wrangler login, as `check` does, for every host but
+the app's own (`app_url`), where it reads no list. A `hosts` row says
+nothing about where the name's DNS points, nor that every path of the name
+reaches the Worker, so before ANY request goes to `<host>`, with a key or
+without:
+
+1. it reads the zone's routes and the Custom Domains from Cloudflare and
+   requires the WHOLE hostname to go to `yc-front-door` — a Custom Domain
+   naming it, or a route `<host>/*`; path routes alone are a refusal. No
+   route covering the hostname on any path may name another Worker, or
+   none — the one exception is a wildcard-hostname `/*` route (such as
+   `*.<zone>/*`) while our exact `<host>/*` exists, which Cloudflare's "most
+   specific pattern wins" makes ours (a `!` line names it). No Custom Domain
+   of the hostname may name another Worker. A list that could not be read —
+   or a zone Cloudflare does not list as `active` — is a refusal;
+2. it asks the diagnostic route WITHOUT a key, once over IPv4 and once over
+   IPv6, and requires the answer to be the app's key gate reached through
+   Cloudflare — status `401`, a `cf-ray` header, `Cache-Control`
+   `no-store, no-transform`, and the app's own JSON body for a missing key.
+   A family this machine has no road to the host over is "untested" and
+   left out; any other failure, or any other answer, over either family is
+   a refusal; at least one family must pass.
+
+Either failing ends it NO-GO with "No request carrying the session key was
+sent." After them every request with the key to `<host>` names a family that
+passed — the one function that sends the key refuses any other. The row's
+role is read as the app reads it (letter case and trailing spaces aside); a
+role that is not app, public or portal is a NO-GO naming the row, with
+nothing sent. The app's own host — the origin of the `app_url` row, port
+included — is not judged or asked: the key goes there on every run, on the
+direct path the proofs compare with, and that URL is the `app_url` row of
+the database and nothing else (`--app-url` may only repeat it).
+
+What the two steps do not show: the keyless answer shows our app answered,
+not that nothing else sits in the path in front of it.
+
+Then, through the host, it asks the app's diagnostic route what the origin
 saw, and requires: the origin recognises the Worker; the host is `<host>` and
 an app host; the mode is accept or enforce; the secret header is gone before
 any route sees it; `cf-worker` is present; the `Host` the origin received is
@@ -294,6 +345,22 @@ socket the origin sees on each path.
 
 - GO, then **sign in at `https://<host>` by hand** — a login (its
   `Set-Cookie`) is the one thing the script cannot do.
+- NO-GO "No request carrying the session key was sent", before the host
+  was asked anything: Cloudflare's lists — "the whole hostname … is not
+  shown to go to yc-front-door" (no Custom Domain and no `<host>/*`; path
+  routes are named in brackets): step 7; "a route of the zone that does not
+  name yc-front-door might take requests for `<host>`": repoint or delete
+  that route; "is a Custom Domain of another Worker": remove it; "could not
+  be read": the wrangler login, or the zone.
+- NO-GO "No request carrying the session key was sent" after that: the
+  keyless answer was not the app's key gate through Cloudflare, and the line
+  says how —
+  "answered 522 … (no Worker route yet)": step 7; "answered 503 … (the Worker
+  is routed but lacks a secret)": step 3; "answered 404 … (the diagnostic
+  route is not live)": the app's deploy; "no cf-ray header": the hostname's
+  DNS record is not proxied, or names another server; "ended in ETIMEDOUT" or
+  another error that is not a missing network: something is there and is not
+  shown to be the app. Nothing was disclosed; put it right and run it again.
 - NO-GO whose lines read `ENOTFOUND`, `EPIPE`, `ETIMEDOUT` or "no answer
   within" on the uploads and on everything after them: **look at this
   machine's link before the route.** `prove` sends 20 MB four times; on a weak
@@ -368,13 +435,15 @@ picks its proofs by the role of the host's active `hosts` row. For an app row
 byte for byte.
 
 A BRAND's public host whose website is hosted somewhere else, with only some
-of its paths routed to the Worker, is the next section.
+of its paths routed to the Worker, is the next section. A PORTAL host — a
+hostname that serves the client portal and nothing else — is the one after
+it; `prove` requires the origin to call such a host `portal`.
 
 Putting a FIRM's public host (the firm's website name, the whole hostname)
 behind the Worker is not this runbook: it is the crossover, with its own
 order and its own proof (`ref/plans.md`, "Front door"). The `host` stage
-writes app rows and a brand's public rows, never a firm's public row
-(`--public` without `--brand` is refused). `prove` on a firm's public row
+writes app rows, a brand's public rows and portal rows, never a firm's
+public row (`--public` without `--brand` is refused). `prove` on a firm's public row
 runs the public proofs of the next section, which ask two paths and say
 nothing about a whole hostname: the crossover is not covered by them.
 
@@ -592,7 +661,8 @@ uploads and the query forms; its own for each family's client-address proof
 — and the one function that sends the key refuses a request to the host
 that names no family, or one that did not pass. What this does not see:
 each request resolves the name again, so a DNS record changed DURING a run
-is not noticed. After that, through a public host the
+is not noticed; and the keyless answer shows our app answered, not that
+nothing else sits in the path in front of it. After that, through a public host the
 key goes only to `/api/readonly/front-door` exactly as written, with or
 without a query string — one function in the script sends every request
 that carries the key and refuses any other path.
@@ -640,9 +710,243 @@ it exposes: any request the front door passes on for that path gets the app's ke
 without a key; a session key holding `sql.ro` unlocks the answer. If it is deleted, `check --host <host>` reports it missing
 and `prove --host <host>` refuses before the session key is sent anywhere.
 
-Whatever the kind, route only hosts that are a public row, an app row or the
-`app_url` host — in `accept` the app serves the staff app for any other host
-the Worker sends.
+### A portal host
+
+When it applies: a hostname of ours is to serve the CLIENT PORTAL and
+nothing else — a brand's portal (`brands` row, active) or the firm's own.
+The portal keeps the client's login token in the browser, and whatever
+answers ANY path of that origin can read it, so the WHOLE hostname goes to
+the Worker and the app answers only the portal there
+(`routes/pageLanding.js`): `/portal`, `/portal/`, one file of `/portal/`,
+`/api/portal/…`, `/favicon.ico`; `/` is a 302 to `/portal/`; a short link
+(`/r/…`) or a migrated public path is a 302 to the brand's public host, else
+the firm's; everything else is a 404. Below, `<host>` is the hostname and
+`<id>` the brand's id. The portal goes on answering on the app host as
+before; a login belongs to the origin it was made on.
+
+The order is the point: the ROW, then the Cache Rule, then the Custom Domain
+or the route. In `accept` the app serves the STAFF app for any host the
+Worker sends that it does not know, so a hostname routed before its row is
+known answers as the staff app on the origin meant for clients. For the same
+reason the undo runs the other way: routing off first, the row after.
+
+Steps 1 to 4 (the Worker, the secret, the mode) are done once and are not
+repeated here. The zone of `<host>` must be a zone of
+`CLOUDFLARE_ACCOUNT_ID`; the script takes it to be the host's last two
+labels, as in the section above, and reads the zone's route list as one page
+(UNVERIFIED whether Cloudflare pages it).
+
+**Before the row**
+
+A portal host answers 404 to every site-relative URL that is not the
+portal's. Three places hold URLs the portal shows a client; look at each
+before the row exists, and fix what is found there — nothing here is checked
+by the script:
+
+- The portal cards' links (with a session key):
+
+  ```
+  SELECT id, card_key, link_url FROM portal_cards
+   WHERE active = 1 AND link_url LIKE '/%' AND link_url NOT LIKE '/portal/%'
+  ```
+
+  Of what comes back, a short link (`/r/<slug>`) and a migrated public path
+  (`/p…`, `/f/…`, `/b/…`, `/book/…`, `/m…`, `/v/…`, `/t/…`, `/d/…`, `/c/…`,
+  `/u/…`, `/forms/render.html?ext=1`) work: the portal host sends them to
+  the public host. Any other row is a dead link on a portal host — make it
+  an absolute `https://` URL.
+- The portal's branding settings — `portal_logo_url`, `portal_favicon_url`,
+  `portal_logo_href`, and `fe-firm_logo_url`, which the first two fall back
+  to (`GET /api/readonly/settings` with a session key). A
+  logo or favicon that is site-relative and not under `/portal/` is a broken
+  image there; a site-relative logo link is a 404, or a redirect to the
+  public host when it is a short link or a migrated path.
+- For a brand's portal, the brand's own logo and browser-tab icon
+  (`logo_url`, `favicon_url`; Admin → Brands): the same rule.
+
+And for a route (not for a Custom Domain, which makes its own record): the
+hostname's DNS record in the zone is PROXIED. `check` and `prove` cannot
+read the record; `prove` infers it from the `cf-ray` header of an answer.
+
+**(a) The row — `host --portal`**
+
+```
+node scripts/frontDoor.js host --portal --brand <id> --host <host>            # a brand's portal
+node scripts/frontDoor.js host --portal --host <host>                         # the firm's own
+node scripts/frontDoor.js host --portal [--brand <id>] --apply --host <host>
+```
+
+Add `--allow-other-zone` when `<host>` is not under `FRONT_DOOR_APP_ZONE`
+(a brand's own domain). The read-only run says exactly what `--apply`
+inserts — role `portal`, active, the brand by id and name or "the firm's (no
+brand)", not primary, no redirect — and refuses what `--apply` refuses: a
+brand that does not exist or is not active; a name that is already a row of
+another role (a host has one role); a portal row of another owner (a brand's
+asked for the firm, the firm's asked for a brand, another brand's); a portal
+row switched off; that owner's active portal row with `is_primary` or
+`redirect_to_primary` set — a row made by hand, not the row this stage
+writes. A name that is already that owner's active portal row, with both
+at 0, is a GO that writes nothing. `--portal` with `--public` is refused.
+
+Until the hostname is routed the row changes nothing a client sees.
+
+- GO. Wait a minute before (c): each instance reads the host list every 60 s.
+- NO-GO "was being inserted by another run at the same moment": two runs
+  met. Nothing was written by this one; run it again.
+- Undo — only AFTER (c)'s undo: SU db console,
+  `UPDATE hosts SET status = 'off' WHERE hostname = '<host>' AND role = 'portal'`.
+  After that the stage REFUSES the name; to bring it back set the row active
+  the same way and run the read-only command — it must answer "is an active
+  portal host … already".
+
+**(b) (by hand) The Cache Rule — before (c)**
+
+Step 6 as written, in the zone of `<host>`, with the hostname `<host>`: the
+whole hostname is ours, so the rule is hostname-wide.
+
+- Verify: `prove` reads `cf-cache-status` on `/portal/portal.js` — a `.js`
+  file is what Cloudflare caches unasked.
+- Undo: delete the rule.
+
+**(c) (by hand) The Custom Domain, or the route `<host>/*`**
+
+Step 7 as written: either **Add** → **Custom Domain** → `<host>` (Cloudflare
+makes the DNS record and the certificate), or **Add** → **Route** →
+`<host>/*` with a proxied DNS record of the hostname. One of the two, for
+the whole hostname:
+
+- never path routes (`<host>/portal/*`, `<host>/api/*`): every path they
+  leave out is answered by whatever the DNS record names, on the origin that
+  holds the client's login. `check` lists them with a `!` and does not count
+  the host as routed; `prove` refuses;
+- a route is set to fail closed, as in the section above (the dashboard's
+  wording for the choice is UNVERIFIED): failing open "as if no Worker is
+  configured" hands the origin to whatever the record names once the
+  account is past its daily limit. What a Custom Domain does past that limit
+  is UNVERIFIED.
+
+- Undo: the same page → the Custom Domain or the route → delete. Do this
+  BEFORE switching the row off.
+
+**(d) `check --host <host>`**
+
+```
+node scripts/frontDoor.js check --host <host>
+```
+
+- GO "is a portal host and the whole hostname goes to the Worker" → (e).
+- GO "the whole hostname does not go to the Worker yet" → (c). A `!` line
+  "routes sending only part of `<host>` to the Worker" names path routes
+  that must be replaced by one of the two.
+- GO "its routes or its Custom Domains were not read" → put the `!` line
+  above it right (the wrangler login, the zone) and run it again. `check`
+  never points at `prove` for a portal host while either list is unread.
+- NO-GO with a ✗: another Worker's route covers the hostname and is not
+  known to lose to ours, or the hostname is a Custom Domain of another
+  Worker.
+
+It asks the host for the diagnostic path without a key, not `/api/version`
+(a 404 on a portal host): "401 without a key, through Cloudflare — the app's
+key gate" is the ✓. Anything else is printed as a fact with its reason — the
+hostname not routed yet, the Worker without its secret, the mode off, or the
+row under a minute old.
+
+**(e) `prove --host <host>`**
+
+```
+export YC_SESSION_KEY=…          # a session key holding sql.ro
+node scripts/frontDoor.js prove --host <host>
+```
+
+A `hosts` row says nothing about where the hostname's DNS points, so before
+ANY request carries the session key `prove` (it needs the wrangler login, as
+`check` does):
+
+1. reads the zone's routes and the Custom Domains from Cloudflare and
+   requires the whole hostname to go to `yc-front-door` (a Custom Domain
+   naming it, or a route `<host>/*`), no route covering the hostname ON ANY
+   PATH that names anything else, or nothing — one page of the portal
+   routed elsewhere is enough to read the client's login; the one exception
+   is a wildcard-hostname `/*` route while our exact `<host>/*` exists,
+   which loses to it (a `!` line names it) — and no Custom Domain of the
+   hostname naming another Worker. A list that could not be read, or a zone
+   Cloudflare does not list as `active`, is a refusal. It is the judgement
+   step 8 makes for an app host;
+2. asks the diagnostic path WITHOUT a key over IPv4 and over IPv6 and
+   requires the app's key gate through Cloudflare, by the four marks of the
+   section above;
+3. asks, still without a key, over the first family that passed: `/` (must
+   be a 302 to `/portal/`, arriving unfollowed), `/portal/login.html` (200,
+   html), and six paths that must be 404 — `/login`, `/index.html`,
+   `/scripts.js`, `/api/version`, `/api/portal-access-admin/x` and
+   `/api/portal/..%2f..%2findex.html` (sent as written).
+
+Any of the three failing ends it NO-GO with "No request carrying the session
+key was sent." After them the key goes only to `/api/readonly/front-door` as
+written, over a family that passed — the one function that sends the key
+refuses anything else on a portal host.
+
+Then it requires what step 8 requires of an app host, with these
+differences: the origin must call the host `portal`; the cache is judged on
+`/portal/portal.js` asked twice and compared, byte for byte, with the app's
+own; `/api/portal/branding` is asked twice (200 both times, not from
+Cloudflare's cache) and its `Cache-Control` must be the one the app sets for
+the row's owner — `no-store` for a brand's portal, `public, max-age=300` for
+the firm's — which shows the app took the request for that owner's portal;
+`/p` must arrive as the 302 to the public host (a 404, when there is no
+public host, is "untested"); `/scripts.js` and the direct comparison of `/p`
+are "NOT applicable"; of the path forms, the four that are not the
+diagnostic path as written are "not sent".
+
+- GO → (f).
+- NO-GO "No request carrying the session key was sent": the line says which
+  of the three, and what to put right; nothing was disclosed. "does not
+  answer as a portal host: … answered 200, not 404" means the app is serving
+  the staff app on the hostname — the row is under a minute old, or is not
+  the row the app reads; if it is still so after two minutes, take the
+  routing off ((c)'s undo) before finding out why.
+- NO-GO `host_kind`: the app does not know the host as a portal host.
+  `cache`: (b). `branding`: the row's brand is not the one the app answers
+  for. `redirect`: `/p` did not arrive as the app's own answer.
+  `from_front_door`: step 3. On any NO-GO that is not this machine's
+  network, take the routing off before finding out why.
+
+**(f) (by hand) The portal in a browser**
+
+Open `https://<host>/portal/login.html`. The logo is the brand's (the
+firm's on the firm's own portal). Request a login code for a test client:
+it arrives naming the brand, from the brand's line or address. Sign in, and
+see that client's cases of this portal only.
+
+**What `prove` cannot see**
+
+- The portal as a browser shows it: the logo, the favicon, a card's link,
+  a login code arriving — (f).
+- A request that reaches an instance BEFORE its first load of the host list
+  (a cold start that outlasts the bounded wait, or a first load that
+  failed). The portal host is not known to that instance yet: in modes `off`
+  and `accept` the request is answered as an unknown host — the whole app,
+  the staff shell included — and in `enforce` it is a 421. `prove` asks an
+  instance that is already up.
+- The other instances. `prove`'s requests land on whichever instances
+  answer them; one that has not re-read the host list (up to 60 s after the
+  row) still answers as before the row.
+- A short link, and the migrated paths other than `/p`.
+- A route's failure mode ((c)), and a DNS record changed during the run.
+- Anything in the path in front of the app: the keyless answer shows our
+  app answered, not that nothing else sits in front of it.
+- How Cloudflare passes `/api/portal/..%2f..%2findex.html` on is UNVERIFIED:
+  the rehearsal's stand-in hands the path on as written. If Cloudflare
+  itself refuses or rewrites it, `prove` ends NO-GO naming that path with
+  the status it got — that answer is Cloudflare's, not a leak, and the
+  proof is to be changed, not the host.
+- That route precedence between a Custom Domain and a zone route is as the
+  script assumes is UNVERIFIED: with both on one hostname, `prove` refuses
+  whenever either names another Worker.
+
+Whatever the kind, route only hosts that are a public row, an app row, a
+portal row or the `app_url` host — in `accept` the app serves the staff app
+for any other host the Worker sends.
 
 ### Taking a host back out
 
@@ -696,10 +1000,13 @@ Not this runbook. What it still needs is the "Before `enforce`" list in
     warning, and whatever it then does without a terminal, has never run
     here. Do not edit the Worker's settings in the dashboard; if someone did,
     read `deploy`'s output line by line;
-  - a Worker in front of `prove`: for a brand's public host the stand-in
-    answers the diagnostic route as the app does for a request the front
-    door sent. That shows which proofs the script asks and what it concludes,
-    not that a Worker forwards anything;
+  - a Worker in front of `prove`: for an app host, a brand's public host and
+    a portal host the stand-in answers as the app does for a request the front door
+    sent — for a portal host from a copy of the app's allowlist, which
+    `tests/frontDoorScript.test.js` holds to `routes/pageLanding.js` line by
+    line. That shows which proofs the script asks and what it concludes, not
+    that a Worker forwards anything, nor what Cloudflare does to a path on
+    the way;
   - the login: the rehearsal gives wrangler a token, so the OAuth refresh and
     an expired login never run there (the read-only `check` is what shows the
     real login works);

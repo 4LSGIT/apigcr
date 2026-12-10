@@ -4,7 +4,7 @@
  * The parts of scripts/frontDoor.js that are worth testing on their own
  * (hosts-routes S4b2): the output masker, the bounded child runner, the
  * config file, host-name and address judgement, and the database half of the
- * `secret` / `rotate` / `host` stages (an app host, and a brand's public host). No stage logic lives here and nothing
+ * `secret` / `rotate` / `host` stages (an app host, a brand's public host, and a portal host). No stage logic lives here and nothing
  * here prints: scripts/frontDoor.js owns every line that reaches a terminal.
  *
  * Tests: tests/frontDoorScript.test.js (in memory) and
@@ -431,6 +431,17 @@ function expectedPublicRoute(pattern, host) {
   return r.scheme !== 'http' && r.host === host && PUBLIC_ROUTE_PATHS.includes(r.path) ? r.path : null;
 }
 
+/**
+ * Does `pattern` send EVERY https request for `host` to its Worker? Only the
+ * bare `/*` path does (a wildcard hostname that covers the host counts); a
+ * pattern that names http:// covers no https request. What an app host and a
+ * portal host need: the whole hostname, not some of its paths.
+ */
+function routeCoversWholeHost(pattern, host) {
+  const r = routeSplit(pattern);
+  return r.scheme !== 'http' && r.path === '/*' && routeCoversHost(pattern, host);
+}
+
 /** Can two route paths (each exact, or a prefix ending in *) match one URL? */
 function routePathsOverlap(a, b) {
   const pa = a.endsWith('*') ? a.slice(0, -1) : null;
@@ -451,8 +462,10 @@ function routePathsOverlap(a, b) {
  * lose.
  */
 function exactRouteOutranks(pattern) {
-  const r = routeParts(pattern);
-  return r.host.startsWith('*') && r.path === '/*';
+  // Only the plain form Cloudflare documents: no scheme, a wildcard hostname of ordinary characters (no port, no
+  // trailing dot), the bare /* path. Anything else is not KNOWN to lose, so it is not said to.
+  const r = routeSplit(pattern);
+  return r.scheme === '' && /^\*[a-z0-9.-]*[a-z0-9]$|^\*$/.test(r.host) && r.path === '/*';
 }
 
 function v4ToInt(a) {
@@ -745,7 +758,30 @@ async function assertHostsShape(conn) {
 
 async function readHosts(conn) {
   const [rows] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY role, id');
-  return rows;
+  return rows.map((r) => ({ ...r, role: roleOf(r) }));
+}
+
+/** The three roles a hosts row can have. */
+const HOST_ROLES = Object.freeze(['app', 'public', 'portal']);
+
+/**
+ * A row's role as the APP reads it — lib/publicHosts.js roleOf, mirrored: the
+ * way the column's collation compares (case-insensitive, trailing spaces
+ * ignored), and a row with no role is a public row. The ONE role reader of
+ * this script: every comparison of a role goes through it (readHosts hands
+ * its rows on already read this way), so the script and the app cannot
+ * disagree on what a row is.
+ */
+function roleOf(row) {
+  if (!row || row.role == null) return 'public';
+  return String(row.role).toLowerCase().trimEnd();
+}
+
+/** roleOf, for a row whose kind decides what is sent where: a role that is none of the three is a Stop naming the row. */
+function hostRole(row) {
+  const role = roleOf(row);
+  if (!HOST_ROLES.includes(role)) throw new Stop(`the hosts row of ${row.hostname} (id ${row.id}) has role '${String(row.role).slice(0, 40)}' — not app, public or portal: the app serves no such host and this script will not guess what it is. Correct the row. Nothing was sent`);
+  return role;
 }
 
 /**
@@ -761,7 +797,7 @@ async function ensureAppHost(conn, hostname) {
     const row = rows[0];
     if (row) {
       await conn.query('COMMIT');
-      if (row.role !== 'app') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host is public or app, never both; nothing was written`);
+      if (roleOf(row) !== 'app') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
       if (row.status !== 'active') throw new Stop(`${hostname} is an app row with status '${row.status}' (id ${row.id}) — set it active in the SU db console if that is meant; nothing was written`);
       if (row.brand_id != null) throw new Stop(`${hostname} is an app row carrying brand ${row.brand_id} (id ${row.id}) — an app host belongs to the firm; nothing was written`);
       return { wrote: false, row };
@@ -770,7 +806,7 @@ async function ensureAppHost(conn, hostname) {
       "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'app', 0, 0, NULL, 'active')", [hostname]);
     if (r.affectedRows !== 1) throw new Stop(`the insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
     const [[made]] = await conn.query('SELECT id, hostname, role, is_primary, brand_id, status FROM hosts WHERE hostname = ?', [hostname]);
-    if (!made || made.role !== 'app' || made.status !== 'active' || made.hostname !== hostname) {
+    if (!made || roleOf(made) !== 'app' || made.status !== 'active' || made.hostname !== hostname) {
       throw new Stop('the row read back is not the row that was inserted — nothing was committed');
     }
     await conn.query('COMMIT');
@@ -819,7 +855,7 @@ async function planPublicHost(conn, hostname, brandId, { lock = false } = {}) {
   const [rows] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?' + tail, [hostname]);
   const row = rows[0];
   if (row) {
-    if (row.role !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host is public or app, never both; nothing was written`);
+    if (roleOf(row) !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
     if (row.brand_id == null) throw new Stop(`${hostname} is a public row of the firm (id ${row.id}, no brand) — moving a host between the firm and a brand is not this stage; nothing was written`);
     if (Number(row.brand_id) !== brandId) throw new Stop(`${hostname} is a public row of brand ${row.brand_id} (id ${row.id}), not of brand ${brandId} — nothing was written`);
     if (row.status !== 'active') throw new Stop(`${hostname} is a public row of brand ${brandId} with status '${row.status}' (id ${row.id}) — set it active in the SU db console if that is meant; nothing was written`);
@@ -850,7 +886,7 @@ async function ensurePublicHost(conn, hostname, brandId) {
       "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'public', ?, 0, ?, 'active')", [hostname, plan.isPrimary, brandId]);
     if (r.affectedRows !== 1) throw new Stop(`the insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
     const [[made]] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?', [hostname]);
-    if (!made || made.role !== 'public' || made.status !== 'active' || made.hostname !== hostname || Number(made.brand_id) !== brandId
+    if (!made || roleOf(made) !== 'public' || made.status !== 'active' || made.hostname !== hostname || Number(made.brand_id) !== brandId
       || Number(made.is_primary) !== plan.isPrimary || Number(made.redirect_to_primary) !== 0) {
       throw new Stop('the row read back is not the row that was inserted — nothing was committed');
     }
@@ -861,6 +897,86 @@ async function ensurePublicHost(conn, hostname, brandId) {
     // Two runs for one NAME under two brands each hold their own brand's row and
     // the gap where the name goes: the engine ends one of them (a deadlock) or
     // it waits out its lock; either way that run wrote nothing.
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
+      throw new Stop(`${hostname} was being inserted by another run at the same moment — run the stage again; nothing was written`);
+    }
+    throw err;
+  }
+}
+
+/** How a portal host's owner is said: the brand by id and name, or the firm. */
+const portalOwner = (brand) => (brand ? brandLabel(brand) : "the firm's (no brand)");
+
+/**
+ * What making `hostname` an active PORTAL host would do, from the rows as they
+ * are — every refusal of ensurePortalHost is made here, so the read-only run
+ * of the stage refuses exactly what --apply does. `brandId` is a brand's id,
+ * or null for the firm's own portal. `lock` (inside ensurePortalHost's
+ * transaction): the brand's row, when there is one, and the host's row (or
+ * the gap where it goes) are read FOR UPDATE.
+ * → { brand: { id, name } | null, row }   row = the host's row when it is
+ *   already what is asked for (then nothing is to be written), else null.
+ * A portal row is never primary and never redirects: both columns belong to
+ * public hosts (lib/publicHosts.js reads a portal row's name and brand only).
+ * Throws Stop on anything it will not write over.
+ */
+async function planPortalHost(conn, hostname, brandId, { lock = false } = {}) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  if (brandId !== null && (!Number.isSafeInteger(brandId) || brandId < 1)) throw new Stop('the brand is named by its id, a positive whole number (or left out: the firm\'s own portal)');
+  const tail = lock ? ' FOR UPDATE' : '';
+  let brand = null;
+  if (brandId !== null) {
+    const [brands] = await conn.query('SELECT id, name, active FROM brands WHERE id = ?' + tail, [brandId]);
+    const b = brands[0];
+    if (!b) throw new Stop(`there is no brand ${brandId} in the brands table — nothing was written`);
+    if (Number(b.active) !== 1) throw new Stop(`${brandLabel(b)} is not active — a retired brand is given no new host; nothing was written`);
+    brand = { id: Number(b.id), name: b.name };
+  }
+  const [rows] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?' + tail, [hostname]);
+  const row = rows[0];
+  if (row) {
+    const whose = (id) => (id == null ? 'the firm (no brand)' : `brand ${id}`);
+    if (roleOf(row) !== 'portal') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role, and a portal host serves the client portal only; nothing was written`);
+    const have = row.brand_id == null ? null : Number(row.brand_id);
+    if (have !== brandId) throw new Stop(`${hostname} is a portal row of ${whose(have)} (id ${row.id}), not of ${whose(brandId)} — moving a portal between owners is not this stage; nothing was written`);
+    if (row.status !== 'active') throw new Stop(`${hostname} is a portal row of ${whose(have)} with status '${row.status}' (id ${row.id}) — set it active in the SU db console if that is meant; nothing was written`);
+    // a portal row is never primary and never redirects: one that says otherwise was made by hand, and is not "already done"
+    if (Number(row.is_primary) !== 0 || Number(row.redirect_to_primary) !== 0) throw new Stop(`${hostname} is a portal row of ${whose(have)} with is_primary = ${Number(row.is_primary)} and redirect_to_primary = ${Number(row.redirect_to_primary)} (id ${row.id}) — not the row this stage writes (a portal row has both at 0); set them to 0 in the SU db console if the row is meant; nothing was written`);
+  }
+  return { brand, row: row || null };
+}
+
+/**
+ * Make `hostname` an active portal host of brand `brandId` (null = the
+ * firm's). One transaction, as ensurePublicHost: the row is read back and
+ * judged before COMMIT.
+ * → { wrote: boolean, row, brand } ; throws Stop on anything it will not overwrite.
+ */
+async function ensurePortalHost(conn, hostname, brandId) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  await assertHostsShape(conn);
+  if (brandId !== null) await assertBrandsShape(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const plan = await planPortalHost(conn, hostname, brandId, { lock: true });
+    if (plan.row) {
+      await conn.query('COMMIT');
+      return { wrote: false, row: plan.row, brand: plan.brand };
+    }
+    const [r] = await conn.query(
+      "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'portal', 0, 0, ?, 'active')", [hostname, brandId]);
+    if (r.affectedRows !== 1) throw new Stop(`the insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    const [[made]] = await conn.query('SELECT id, hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts WHERE hostname = ?', [hostname]);
+    const madeBrand = made && made.brand_id != null ? Number(made.brand_id) : null;
+    if (!made || roleOf(made) !== 'portal' || made.status !== 'active' || made.hostname !== hostname || madeBrand !== brandId
+      || Number(made.is_primary) !== 0 || Number(made.redirect_to_primary) !== 0) {
+      throw new Stop('the row read back is not the row that was inserted — nothing was committed');
+    }
+    await conn.query('COMMIT');
+    return { wrote: true, row: made, brand: plan.brand };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    // as ensurePublicHost: two runs for one name each hold the gap where it goes
     if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
       throw new Stop(`${hostname} was being inserted by another run at the same moment — run the stage again; nothing was written`);
     }
@@ -884,9 +1000,9 @@ module.exports = {
   WRANGLER_ENV_PASS, wranglerEnv, assertWorkerDir,
   parseEnvFile, loadConfig, judgeConfig,
   isHostname, isUnderZone, routeCoversHost, routeParts, exactRouteOutranks,
-  routeSplit, routeCoversUrl, routeMightTake, PUBLIC_ROUTE_PATHS, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
+  routeSplit, routeCoversUrl, routeCoversWholeHost, routeMightTake, PUBLIC_ROUTE_PATHS, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
   go, noGo, Stop,
   KEY_CUR, KEY_PREV, LOCK_NAME, SETTINGS_WAIT_S, WORKER_SPREAD_WAIT_S, ROTATE_MIN_AGE_S, TEST_DB,
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
-  assertHostsShape, readHosts, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, assertTestUrl,
+  assertHostsShape, readHosts, HOST_ROLES, roleOf, hostRole, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, portalOwner, planPortalHost, ensurePortalHost, assertTestUrl,
 };

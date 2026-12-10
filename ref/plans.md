@@ -440,25 +440,36 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   `enforce` serves it; `lib/hostBrand.js` answers whose host a request came
   for, public or portal. `scripts/hostsS4dPortalRoleComment.js` (CHECK /
   `--apply`, after the S4a one) corrects the `hosts.role` column comment — not
-  yet run on production. NO portal row exists in production. Still to do:
-  - **S4d-2 — the rollout script and the runbook for a portal host are not
-    built.** `scripts/frontDoor.js` has no `host --portal` stage, and `check`
-    and `prove` know only an app row and a public row; `ref/FRONT_DOOR_RUNBOOK.md`
-    has no section for a portal host. Until then no portal row is added.
-  - **Branding by host is the brands arc's.** `GET /api/portal/branding` and
-    the PIN message still answer as the firm on every host; `hostBrand(req)`
-    is there for them to use.
-  - **Site-relative links in portal data.** On a portal host a card link, or a
-    branding logo / favicon / logo link, that is site-relative is answered
-    only when it is under `/portal/`, a short link (`/r/…`) or a migrated
-    public path (those two are sent to the public host). Check the live
-    `portal_cards` links and the `portal_*_url` / `fe-firm_logo_url` settings
-    before the first portal row.
+  yet run on production. NO portal row exists in production. The rollout is
+  built and rehearsed (hosts-routes S4d-2), and has NEVER run against the real
+  account: `scripts/frontDoor.js` `host --portal [--brand <id>]`, `check` and
+  `prove` for a portal row, and `ref/FRONT_DOOR_RUNBOOK.md` "A portal host".
+  The portal's branding and its login code follow the host's brand
+  (`lib/portalBrand.brandIdOf`); `prove` reads that from
+  `/api/portal/branding`'s `Cache-Control`. Still to do:
+  - **The first portal host.** By the runbook section, in its order: the
+    "Before the row" look at the live `portal_cards` links and the
+    `portal_*_url` / `fe-firm_logo_url` settings (a site-relative value is
+    answered on a portal host only under `/portal/`, or sent to the public
+    host when it is a short link or a migrated public path), the row, the
+    Cache Rule, the Custom Domain or `<host>/*`, `check`, `prove`, the browser.
+  - **UNVERIFIED until that run:** how Cloudflare passes the encoded path
+    `prove` sends (`/api/portal/..%2f..%2findex.html`) — a refusal or a rewrite
+    by Cloudflare would be a false NO-GO naming that path; what a Custom
+    Domain does past the account's daily request limit; whether the zone's
+    route list is paged.
+  - **Two limits of the script's route judgement, known and left.** A host
+    in a zone delegated below its last two labels is judged from the parent
+    zone's routes (`cloudflareTriggers` takes the zone as the host's last two
+    labels). And `prove` on a PUBLIC host does not read the Custom Domains:
+    there another Worker's Custom Domain is the brand's own site by design,
+    and the path routes run before it.
   - **Before the first load of the host list a portal host is not known.**
     In modes `off` and `accept` a request on it during a cold start that
     outlasts the bounded wait, or after a first load that failed, is answered
     as an unknown host — the whole app — exactly as a landing host is;
-    `enforce` answers 421. Name it in the portal host's rollout.
+    `enforce` answers 421. `prove` cannot see it (the runbook says so); it
+    ends with `enforce`.
 - **Built, not deployed (hosts-routes S4b1; contract in AI_CONTEXT §0 "Front
   door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
   request to `ORIGIN_URL` with the secret, `x-original-host` and

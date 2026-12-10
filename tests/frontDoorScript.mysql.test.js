@@ -668,6 +668,227 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
   });
 
   // ───────────────────────────────────────────────────────────────────────────
+  describe('ensurePortalHost: a client-portal host — a brand\'s, or the firm\'s own', () => {
+    const H = 'portal.brand-site.test';
+    const rows = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY id'))[0];
+    const brand = (id, name = `Brand ${id}`, active = 1) => conn.query('INSERT INTO brands (id, slug, name, active) VALUES (?, ?, ?, ?)', [id, `b${id}`, name, active]);
+    const host = (hostname, role, status, brandId, isPrimary = 0) => conn.query('INSERT INTO hosts (hostname, role, status, brand_id, is_primary) VALUES (?, ?, ?, ?, ?)', [hostname, role, status, brandId, isPrimary]);
+    const nothingHeld = async () => {
+      await other.query('UPDATE brands SET updated_by = 1');
+      await other.query('UPDATE hosts SET redirect_to_primary = redirect_to_primary');
+      const [[t]] = await conn.query('SELECT COUNT(*) AS n FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = CONNECTION_ID()');
+      expect(Number(t.n)).toBe(0);
+    };
+    const made = (brandId, hostname = H) => ({ hostname, role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: brandId, status: 'active' });
+    beforeEach(async () => { await brand(7, 'Brand Seven'); });
+
+    test('a brand\'s portal: role portal, active, the brand\'s, NOT primary, no redirect; the brand comes back by name', async () => {
+      const r = await L.ensurePortalHost(conn, H, 7);
+      expect(r).toMatchObject({ wrote: true, brand: { id: 7, name: 'Brand Seven' } });
+      expect(r.row).toMatchObject(made(7));
+      expect(await rows()).toEqual([made(7)]);
+      await nothingHeld();
+    });
+
+    test('the firm\'s own portal: the same row with no brand, and no brand comes back', async () => {
+      const r = await L.ensurePortalHost(conn, 'portal.example.test', null);
+      expect(r).toMatchObject({ wrote: true, brand: null });
+      expect(await rows()).toEqual([made(null, 'portal.example.test')]);
+      await nothingHeld();
+    });
+
+    test('never primary, whatever else the brand has or lacks — and no other row is touched', async () => {
+      await host('brand-site.test', 'public', 'active', 7, 1);
+      await host('firm.example-platform.test', 'app', 'active', null, 0);
+      await host('old.brand-site.test', 'portal', 'off', 7, 0);
+      const before = await rows();
+      await L.ensurePortalHost(conn, H, 7);
+      await L.ensurePortalHost(conn, 'clients.brand-site.test', 7);        // a brand may have two portal hosts
+      expect(await rows()).toEqual([...before, made(7), made(7, 'clients.brand-site.test')]);
+    });
+
+    test('a second run writes nothing and says so — for a brand\'s and for the firm\'s', async () => {
+      await L.ensurePortalHost(conn, H, 7);
+      await L.ensurePortalHost(conn, 'portal.example.test', null);
+      const before = await rows();
+      expect(await L.ensurePortalHost(conn, H, 7)).toMatchObject({ wrote: false, brand: { id: 7, name: 'Brand Seven' }, row: { hostname: H, role: 'portal', brand_id: 7 } });
+      expect(await L.ensurePortalHost(conn, 'portal.example.test', null)).toMatchObject({ wrote: false, brand: null, row: { hostname: 'portal.example.test', brand_id: null } });
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+    });
+
+    test.each([
+      ['an app host', [H, 'app', 'active', null], 7, /^portal\.brand-site\.test is already a hosts row with role 'app' \(id \d+\) — a host has one role, and a portal host serves the client portal only; nothing was written$/],
+      ['an app host, for the firm\'s portal', [H, 'app', 'active', null], null, /role 'app'/],
+      ['this brand\'s PUBLIC host', [H, 'public', 'active', 7], 7, /already a hosts row with role 'public' \(id \d+\)/],
+      ['the firm\'s public host, for the firm\'s portal', [H, 'public', 'active', null], null, /role 'public'/],
+      ['a row with an unknown role', [H, 'staff', 'active', 7], 7, /role 'staff'/],
+      ['a portal of another brand', [H, 'portal', 'active', 9], 7, /^portal\.brand-site\.test is a portal row of brand 9 \(id \d+\), not of brand 7 — moving a portal between owners is not this stage; nothing was written$/],
+      ['the FIRM\'s portal, asked for a brand', [H, 'portal', 'active', null], 7, /is a portal row of the firm \(no brand\) \(id \d+\), not of brand 7 — moving/],
+      ['a brand\'s portal, asked for the firm', [H, 'portal', 'active', 7], null, /is a portal row of brand 7 \(id \d+\), not of the firm \(no brand\) — moving/],
+      ['this brand\'s portal, switched off', [H, 'portal', 'off', 7], 7, /^portal\.brand-site\.test is a portal row of brand 7 with status 'off' \(id \d+\) — set it active in the SU db console if that is meant; nothing was written$/],
+      ['the firm\'s portal, switched off', [H, 'portal', 'off', null], null, /is a portal row of the firm \(no brand\) with status 'off' \(id \d+\)/],
+      ['another brand\'s portal, switched off (the owner is said first)', [H, 'portal', 'off', 9], 7, /is a portal row of brand 9 \(id \d+\), not of brand 7/],
+    ])('refused when the name is already %s — the row is untouched, no other row appears, nothing is held; the read-only plan refuses the same way', async (_n, existing, brandId, re) => {
+      await host(...existing);
+      const before = await rows();
+      const err = await L.ensurePortalHost(conn, H, brandId).then(() => null, (e) => e);
+      expect(err).toBeInstanceOf(L.Stop);
+      expect(err.message).toMatch(re);
+      expect(err.message).toMatch(/nothing was written$/);
+      const planned = await L.planPortalHost(conn, H, brandId).then(() => null, (e) => e);
+      expect(planned).toBeInstanceOf(L.Stop);
+      expect(planned.message).toBe(err.message);
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+    });
+
+    test.each([
+      ['is_primary = 1', 1, 0, /^portal\.brand-site\.test is a portal row of brand 7 with is_primary = 1 and redirect_to_primary = 0 \(id \d+\) — not the row this stage writes \(a portal row has both at 0\); set them to 0 in the SU db console if the row is meant; nothing was written$/],
+      ['redirect_to_primary = 1', 0, 1, /with is_primary = 0 and redirect_to_primary = 1 \(id \d+\) — not the row this stage writes/],
+      ['both', 1, 1, /with is_primary = 1 and redirect_to_primary = 1 \(id \d+\) — not the row this stage writes/],
+    ])('a hand-made portal row of the same owner with %s is NOT "already done": refused, untouched, by the plan and by the write alike', async (_n, isPrimary, redirect, re) => {
+      await conn.query('INSERT INTO hosts (hostname, role, status, brand_id, is_primary, redirect_to_primary) VALUES (?, ?, ?, ?, ?, ?)', [H, 'portal', 'active', 7, isPrimary, redirect]);
+      const before = await rows();
+      expect(before[0]).toMatchObject({ is_primary: isPrimary, redirect_to_primary: redirect });
+      for (const fn of [L.ensurePortalHost, L.planPortalHost]) {
+        const err = await fn(conn, H, 7).then(() => null, (e) => e);
+        expect(err).toBeInstanceOf(L.Stop);
+        expect(err.message).toMatch(re);
+      }
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+      // and the same row with both at 0 IS what is asked
+      await conn.query('UPDATE hosts SET is_primary = 0, redirect_to_primary = 0 WHERE hostname = ?', [H]);
+      expect(await L.ensurePortalHost(conn, H, 7)).toMatchObject({ wrote: false });
+    });
+
+    test('a row whose role is written another way is the role the app reads: "Portal" is this portal (already done), "PUBLIC " is a public row (refused)', async () => {
+      await host(H, 'Portal', 'active', 7);
+      expect(await L.ensurePortalHost(conn, H, 7)).toMatchObject({ wrote: false });
+      await host('www.brand-site.test', 'PUBLIC ', 'active', 7);
+      await expect(L.ensurePortalHost(conn, 'www.brand-site.test', 7)).rejects.toThrow(/is already a hosts row with role 'PUBLIC ?' \(id \d+\) — a host has one role/);
+      expect((await L.readHosts(conn)).map((r) => r.role).sort()).toEqual(['portal', 'public']);
+      await nothingHeld();
+    });
+
+    test('an unknown brand, and a retired one, are refused with nothing written — a retired brand even when its row is already right; the firm\'s portal needs no brand at all', async () => {
+      await brand(8, 'Brand Eight', 0);
+      await expect(L.ensurePortalHost(conn, H, 99)).rejects.toThrow(/^there is no brand 99 in the brands table — nothing was written$/);
+      await expect(L.ensurePortalHost(conn, H, 8)).rejects.toThrow(/^brand 8 \(Brand Eight\) is not active — a retired brand is given no new host; nothing was written$/);
+      expect(await rows()).toHaveLength(0);
+      await L.ensurePortalHost(conn, H, 7);
+      await conn.query('UPDATE brands SET active = 0 WHERE id = 7');
+      const before = await rows();
+      await expect(L.ensurePortalHost(conn, H, 7)).rejects.toThrow(/brand 7 \(Brand Seven\) is not active/);
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+      await conn.query('DROP TABLE brands');
+      expect((await L.ensurePortalHost(conn, 'portal.example.test', null)).wrote).toBe(true);
+      await expect(L.ensurePortalHost(conn, 'p2.brand-site.test', 7)).rejects.toThrow(/there is no brands table/);
+      expect((await rows()).map((x) => x.hostname)).toEqual([H, 'portal.example.test']);
+    });
+
+    test.each([[0], [-7], [7.5], ['7'], [undefined], [NaN], [false], [{}]])('refused: %p is neither a brand id nor null — nothing written, nothing held (undefined is not "the firm")', async (id) => {
+      await expect(L.ensurePortalHost(conn, H, id)).rejects.toThrow(/^the brand is named by its id, a positive whole number \(or left out: the firm's own portal\)$/);
+      await expect(L.planPortalHost(conn, H, id)).rejects.toBeInstanceOf(L.Stop);
+      expect(await rows()).toHaveLength(0);
+      await nothingHeld();
+    });
+
+    test.each(['Portal.brand-site.test', 'portal.brand-site.test:443', 'https://portal.brand-site.test', 'portal.brand-site.test/portal', 'localhost', '', '10.0.0.1'])(
+      'refused: %p is not a lower-case DNS name', async (h) => {
+        await expect(L.ensurePortalHost(conn, h, 7)).rejects.toThrow(/not a lower-case DNS host name/);
+        await expect(L.ensurePortalHost(conn, h, null)).rejects.toThrow(/not a lower-case DNS host name/);
+        expect(await rows()).toHaveLength(0);
+      });
+
+    test('a brands table without `active`, no hosts table, hosts without its unique key: each refused before any write', async () => {
+      await conn.query('ALTER TABLE hosts DROP INDEX uq_hosts_hostname');
+      await expect(L.ensurePortalHost(conn, H, 7)).rejects.toThrow(/no unique key/);
+      await expect(L.ensurePortalHost(conn, H, null)).rejects.toThrow(/no unique key/);
+      await testDb.rebuild(conn);
+      await brand(7);
+      await conn.query('ALTER TABLE brands DROP COLUMN active');
+      await expect(L.ensurePortalHost(conn, H, 7)).rejects.toThrow(/brands has no column `active`/);
+      expect(await rows()).toHaveLength(0);
+      await conn.query('DROP TABLE hosts');
+      await expect(L.ensurePortalHost(conn, H, null)).rejects.toThrow(/no hosts table/);
+    });
+
+    test('two runs for one NAME at the same moment (a brand\'s and the firm\'s; two brands): one row; the loser ends on a Stop, never on the engine\'s own error', async () => {
+      for (let i = 0; i < 8; i++) {
+        await brand(40 + i);
+        const name = `same${i}.brand-site.test`;
+        const rival = i % 2 ? null : 7;
+        const got = await Promise.allSettled([L.ensurePortalHost(conn, name, 40 + i), L.ensurePortalHost(other, name, rival)]);
+        const won = got.filter((g) => g.status === 'fulfilled');
+        const lost = got.filter((g) => g.status === 'rejected');
+        expect([won.length, lost.length]).toEqual([1, 1]);
+        expect(lost[0].reason).toBeInstanceOf(L.Stop);
+        expect(lost[0].reason.message).toMatch(/nothing was written$/);
+        const [rowsOf] = await conn.query('SELECT brand_id, role, is_primary FROM hosts WHERE hostname = ?', [name]);
+        expect(rowsOf).toEqual([{ brand_id: won[0].value.row.brand_id, role: 'portal', is_primary: 0 }]);
+        await nothingHeld();
+      }
+    }, 120000);
+
+    test('two runs for the SAME name and owner at the same moment: one row, and neither run ends on the engine\'s own error', async () => {
+      for (let i = 0; i < 6; i++) {
+        const name = `twice${i}.brand-site.test`;
+        const got = await Promise.allSettled([L.ensurePortalHost(conn, name, 7), L.ensurePortalHost(other, name, 7)]);
+        for (const g of got) if (g.status === 'rejected') expect(g.reason).toBeInstanceOf(L.Stop);
+        expect(got.filter((g) => g.status === 'fulfilled' && g.value.wrote)).toHaveLength(1);
+        const [[n]] = await conn.query('SELECT COUNT(*) AS n FROM hosts WHERE hostname = ?', [name]);
+        expect(Number(n.n)).toBe(1);
+        await nothingHeld();
+      }
+    }, 120000);
+
+    test('planPortalHost (the read-only judgement) says what the write then does, and writes nothing itself', async () => {
+      expect(await L.planPortalHost(conn, H, 7)).toEqual({ brand: { id: 7, name: 'Brand Seven' }, row: null });
+      expect(await L.planPortalHost(conn, H, null)).toEqual({ brand: null, row: null });
+      expect(await rows()).toHaveLength(0);
+      await L.ensurePortalHost(conn, H, 7);
+      const p = await L.planPortalHost(conn, H, 7);
+      expect(p.row).toMatchObject({ hostname: H, role: 'portal', brand_id: 7, status: 'active' });
+      expect(p.brand).toEqual({ id: 7, name: 'Brand Seven' });
+      expect(await rows()).toHaveLength(1);
+      await nothingHeld();
+    });
+
+    test('the other host stages leave a portal row alone: ensureAppHost and ensurePublicHost refuse its name, and the row is what it was', async () => {
+      await L.ensurePortalHost(conn, H, 7);
+      const before = await rows();
+      await expect(L.ensureAppHost(conn, H)).rejects.toBeInstanceOf(L.Stop);
+      await expect(L.ensurePublicHost(conn, H, 7)).rejects.toThrow(/already a hosts row with role 'portal'/);
+      expect(await rows()).toEqual(before);
+      await nothingHeld();
+    });
+
+    test('the real lib/publicHosts reads the row as a PORTAL host of its owner — never a public host, an app host or a primary', async () => {
+      await conn.query("INSERT INTO hosts (hostname, role, is_primary) VALUES ('example.test', 'public', 1), ('firm.example-platform.test', 'app', 0)");
+      await host('brand-site.test', 'public', 'active', 7, 1);
+      await L.ensurePortalHost(conn, H, 7);
+      await L.ensurePortalHost(conn, 'portal.example.test', null);
+      jest.resetModules();
+      const publicHosts = require('../lib/publicHosts');
+      publicHosts._test({ db: conn, resetCache: true });
+      await publicHosts.prime();
+      expect(publicHosts.portalHosts().map((h) => (typeof h === 'string' ? h : h.hostname)).sort()).toEqual(['portal.example.test', H].sort());
+      expect([publicHosts.isPortal(H), publicHosts.isPortal('portal.example.test'), publicHosts.isPortal('brand-site.test'), publicHosts.isPortal('firm.example-platform.test')]).toEqual([true, true, false, false]);
+      expect(publicHosts.brandOfHost(H)).toBe(7);
+      expect(publicHosts.brandOfHost('portal.example.test')).toBeNull();
+      expect(publicHosts.brandOf(H)).toBeNull();
+      expect(publicHosts.list().sort()).toEqual(['brand-site.test', 'example.test']);
+      expect(publicHosts.appHosts()).toEqual(['firm.example-platform.test']);
+      expect(publicHosts.primaryFor(7)).toBe('brand-site.test');
+      expect(publicHosts.primary()).toBe('example.test');
+      publicHosts._test({ db: null, resetCache: true });
+    });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
   // The stages, through main(), on the real connection
   // ───────────────────────────────────────────────────────────────────────────
   describe('the secret and rotate stages (main)', () => {
@@ -1460,6 +1681,120 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         expect(r.code).toBe(1);
         expect(r.last).toMatch(/role 'public', status 'active', brand 7\) that this stage will not change\.$/);
       }, 60000);
+    });
+
+    // ── host --portal [--brand]: a client-portal host ──────────────────────────
+    describe('--portal', () => {
+      const P = 'portal.brand-site.test';
+      const F = 'portal.example-platform.test';
+      const por = (extra = [], brandId = '7', host = P) => cli(['host', '--portal', ...(brandId ? ['--brand', brandId] : []), ...extra, '--host', host, '--allow-other-zone']);
+      const all = async () => (await conn.query('SELECT hostname, role, is_primary, redirect_to_primary, brand_id, status FROM hosts ORDER BY id'))[0];
+      const NEXT = (h) => `Next: Fred: runbook, "A portal host" (the Cache Rule, then the Custom Domain or the route ${h}/*), then node scripts/frontDoor.js check --host ${h}`;
+      beforeEach(async () => {
+        await conn.query("INSERT INTO brands (id, slug, name, active) VALUES (7, 'seven', 'Brand Seven', 1), (8, 'eight', 'Brand Eight', 0)");
+      });
+
+      test('a brand\'s portal — check → apply → check → apply again: the read-only run says exactly what --apply inserts and what to look at first; one row; one verdict line each', async () => {
+        let r = por();
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toBe("GO — CHECK passed, nothing written. --apply will insert portal.brand-site.test as role 'portal', active, brand 7 (Brand Seven), not primary, no redirect. Next: node scripts/frontDoor.js host --portal --brand 7 --apply --host portal.brand-site.test --allow-other-zone");
+        expect(r.out).toMatch(/^ {2}! before the row: a portal host answers 404 to every path that is not the portal's — look at the portal cards' links and the portal logo \/ favicon \/ logo-link settings first \(runbook, "A portal host", "Before the row"\)$/m);
+        expect(await count()).toBe(0);
+        r = por(['--apply']);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toMatch(new RegExp(`^GO — portal\\.brand-site\\.test is a portal host of brand 7 \\(Brand Seven\\) \\(id \\d+\\): the app serves the client portal there and nothing else\\. Every instance reads the host list again within 60 s — wait a minute before routing\\. ${NEXT(P).replace(/[.*+?()[\]/]/g, '\\$&')}$`));
+        expect(r.out).toMatch(/✓ inserted portal\.brand-site\.test as a portal host of brand 7 \(Brand Seven\) \(id \d+\)/);
+        expect(r.out).not.toMatch(/before the row/);
+        expect(await all()).toEqual([{ hostname: P, role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: 7, status: 'active' }]);
+        r = por();
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/^GO — CHECK passed: portal\.brand-site\.test is an active portal host of brand 7 \(Brand Seven\) already \(id \d+\); nothing left to write\. Next: Fred: runbook, "A portal host"/);
+        expect(r.out).not.toMatch(/before the row/);
+        r = por(['--apply']);
+        expect(r.code).toBe(0);
+        expect(r.last).toMatch(/is an active portal host of brand 7 \(Brand Seven\) already \(id \d+\); nothing was written\. Next: Fred: runbook, "A portal host"/);
+        expect(await count()).toBe(1);
+      }, 120000);
+
+      test('the firm\'s own portal (no --brand), under the platform domain without --allow-other-zone: the row has no brand, and no brands table is needed', async () => {
+        await conn.query('DROP TABLE brands');
+        let r = cli(['host', '--portal', '--host', F]);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toBe("GO — CHECK passed, nothing written. --apply will insert portal.example-platform.test as role 'portal', active, the firm's (no brand), not primary, no redirect. Next: node scripts/frontDoor.js host --portal --apply --host portal.example-platform.test");
+        expect(await count()).toBe(0);
+        r = cli(['host', '--portal', '--apply', '--host', F]);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.last).toMatch(/^GO — portal\.example-platform\.test is a portal host of the firm \(no brand\) \(id \d+\): the app serves the client portal there and nothing else\./);
+        expect(r.last.endsWith(NEXT(F))).toBe(true);
+        expect(await all()).toEqual([{ hostname: F, role: 'portal', is_primary: 0, redirect_to_primary: 0, brand_id: null, status: 'active' }]);
+        r = cli(['host', '--portal', '--apply', '--host', F]);
+        expect(r.last).toMatch(/is an active portal host of the firm \(no brand\) already \(id \d+\); nothing was written\./);
+        expect(await count()).toBe(1);
+      }, 120000);
+
+      test.each([
+        ['a brand that does not exist', null, '99', /there is no brand 99 in the brands table/],
+        ['a retired brand', null, '8', /brand 8 \(Brand Eight\) is not active/],
+        ['the name is an app row', "('portal.brand-site.test', 'app', 'active', NULL)", '7', /already a hosts row with role 'app' \(id \d+\) — a host has one role/],
+        ['the name is the brand\'s public row', "('portal.brand-site.test', 'public', 'active', 7)", '7', /already a hosts row with role 'public'/],
+        ['the name is another brand\'s portal', "('portal.brand-site.test', 'portal', 'active', 9)", '7', /is a portal row of brand 9 \(id \d+\), not of brand 7/],
+        ['the name is the firm\'s portal, asked for a brand', "('portal.brand-site.test', 'portal', 'active', NULL)", '7', /is a portal row of the firm \(no brand\) \(id \d+\), not of brand 7/],
+        ['the name is a brand\'s portal, asked for the firm', "('portal.brand-site.test', 'portal', 'active', 7)", null, /is a portal row of brand 7 \(id \d+\), not of the firm \(no brand\)/],
+        ['the name is this brand\'s portal, switched off', "('portal.brand-site.test', 'portal', 'off', 7)", '7', /with status 'off'/],
+      ])('refused the SAME way read-only and with --apply, exit 1, nothing written: %s', async (_n, existing, brandId, re) => {
+        if (existing) await conn.query(`INSERT INTO hosts (hostname, role, status, brand_id) VALUES ${existing}`);
+        const before = await all();
+        const said = [];
+        for (const extra of [[], ['--apply']]) {
+          const r = por(extra, brandId);
+          expect([r.code, r.verdicts.length]).toEqual([1, 1]);
+          expect(r.last).toMatch(/^NO-GO — /);
+          expect(r.last).toMatch(re);
+          expect(r.last).toMatch(/nothing was written$/);
+          said.push(r.last);
+          expect(await all()).toEqual(before);
+        }
+        expect(said[0]).toBe(said[1]);
+      }, 120000);
+
+      test('no brands table with --brand: NO-GO read-only and with --apply', async () => {
+        await conn.query('DROP TABLE brands');
+        for (const extra of [[], ['--apply']]) {
+          const r = por(extra);
+          expect(r.code).toBe(1);
+          expect(r.last).toMatch(/^NO-GO — there is no brands table/);
+        }
+        expect(await count()).toBe(0);
+      }, 60000);
+
+      test('the platform-zone rule and the arguments, as the CLI: no --allow-other-zone, --portal with --public, a bad --brand — each exit 1, nothing written', async () => {
+        for (const [args, re] of [
+          [['host', '--portal', '--brand', '7', '--apply', '--host', P], /portal\.brand-site\.test is not under the platform domain example-platform\.test — a firm's own domain takes --allow-other-zone; nothing was written/],
+          [['host', '--portal', '--apply', '--host', P], /not under the platform domain example-platform\.test/],
+          [['host', '--portal', '--public', '--brand', '7', '--apply', '--host', P, '--allow-other-zone'], /host takes --portal or --public, not both: a host has one role/],
+          [['host', '--portal', '--brand', '0', '--apply', '--host', P, '--allow-other-zone'], /positive whole number/],
+          [['check', '--portal', '--host', P], /--portal belongs to host/],
+        ]) {
+          const r = cli(args);
+          expect([r.code, r.verdicts.length]).toEqual([1, 1]);
+          expect(r.last).toMatch(re);
+        }
+        expect(await count()).toBe(0);
+      }, 60000);
+
+      test('the other variants beside a portal row: the app variant and the public variant refuse its name, read-only and with --apply; the row is what it was', async () => {
+        por(['--apply']);
+        const before = await all();
+        for (const extra of [[], ['--apply']]) {
+          let r = cli(['host', ...extra, '--host', P, '--allow-other-zone']);
+          expect(r.code).toBe(1);
+          expect(r.last).toMatch(extra.length ? /^NO-GO — portal\.brand-site\.test is already a hosts row with role 'portal' \(id \d+\) — a host has one role; nothing was written$/ : /role 'portal', status 'active', brand 7\) that this stage will not change\.$/);
+          r = cli(['host', '--public', '--brand', '7', ...extra, '--host', P, '--allow-other-zone']);
+          expect(r.code).toBe(1);
+          expect(r.last).toMatch(/already a hosts row with role 'portal' \(id \d+\) — a host has one role; nothing was written$/);
+        }
+        expect(await all()).toEqual(before);
+      }, 120000);
     });
 
     test('a host that is already a public row: NO-GO from the read-only check too', async () => {
