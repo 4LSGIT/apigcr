@@ -12,6 +12,7 @@
  *   node scripts/followupsF2Eval.js --retriage --since <date>    # CHECK: what a re-triage would touch
  *   node scripts/followupsF2Eval.js --retriage --since <date> --apply
  *   node scripts/followupsF2Eval.js --dry [--ids 1,2] [--limit N] [--model M]
+ *   node scripts/followupsF2Eval.js --folds [--ask] [--model M]  # T5: what the no_message marker would fold
  *
  * --retriage (after a prompt change): for items opened on or after <date>
  * (firm-local), clears triage_hash on the OPEN ones (the next tick re-sends
@@ -27,6 +28,16 @@
  * --dry triages open items and PRINTS each verdict and what code would do,
  * writing nothing (aiService still records each call in ai_calls, as spend,
  * under consumer_ref followup_dry:<id>; the daily cap counts it).
+ * --folds (T5) reads every OPEN item of an unknown number (category unknown,
+ * a phone: party) and prints code's half of the no_message fold for each —
+ * allowed, or the first reason it refuses (triage's nothingSaidWhy) — and the
+ * items already folded today. READ-ONLY without --ask: no model call, nothing
+ * written. With --ask it also dry-triages the items code allows (one model
+ * call each, recorded in ai_calls like --dry, nothing else written) and prints
+ * "would fold N of M open unknown items" — the two halves agreeing. It also
+ * prints, per OLD reason (the whole transcript read, nothing dropped), how many
+ * items pass with the caller-side reading and what still refuses the rest, and
+ * how many recording_untranscribed refusals are older than a day.
  *
  * THE REFERENCE FILE is private client data (names, numbers). It lives in the
  * gitignored local/ folder and is read from the path given; nothing from it is
@@ -60,6 +71,16 @@
  * are listed one per line. `expect: closed` entries left open are noise the
  * list already names. NOISE = open needs-reply items in the window that match
  * no entry, one line each (party kind, category, channels) for a human to judge.
+ *
+ * FOLDED (T5). An item is folded when the page puts it in the unknown-callers
+ * group (followupListService.groupOf over its latest triaged event's `kept`).
+ * An `expect: open` entry is FOLDED-REAL when it is found open and every open
+ * item it matched is folded: nobody sees it in the main list. It must be zero,
+ * or each one explained; it is listed, never a NO-GO by itself (the item is
+ * open, one click away). FOLD-ALLOWED is code's half alone, before any model
+ * says no_message: the open unknown-number items whose facts would let the
+ * marker fold them — an upper bound, and the same count for expect: open
+ * entries.
  */
 
 'use strict';
@@ -127,6 +148,10 @@ function evaluate({ entries, items }) {
   const expOpen = rows.filter((r) => r.entry.expect === 'open');
   const found = expOpen.filter((r) => ['open', 'replied', 'manual'].includes(r.outcome));
   const noise = items.filter((it) => !matchedItemIds.has(it.id) && outcomeOf(it) === 'open');
+  const openHits = (r) => items.filter((it) => itemMatches(r.entry, it) && outcomeOf(it) === 'open');
+  const allOpen = (r, fn) => r.outcome === 'open' && openHits(r).every(fn);
+  const isFolded = (it) => it.group === 'unknown_calls';
+  const openItems = items.filter((it) => outcomeOf(it) === 'open');
   return {
     expect_open: expOpen.length,
     found: found.length,
@@ -135,6 +160,11 @@ function evaluate({ entries, items }) {
     missing: expOpen.filter((r) => r.outcome === 'missing'),
     closed_left_open: rows.filter((r) => r.entry.expect === 'closed' && r.outcome === 'open'),
     noise,
+    folded: openItems.filter(isFolded),
+    folded_by: countBy(openItems.filter(isFolded), (it) => it.kept || '?'),
+    folded_real: expOpen.filter((r) => allOpen(r, isFolded)),
+    fold_allowed: openItems.filter((it) => it.fold_allowed === true),
+    fold_allowed_real: expOpen.filter((r) => allOpen(r, (it) => it.fold_allowed === true || isFolded(it))),
     rows,
   };
 }
@@ -161,7 +191,12 @@ function format(r) {
   const byKind = countBy(r.noise, (it) => `${kindOf(it.party_key)}/${it.category || 'untriaged'}`);
   L.push(`  by party kind / category: ${Object.entries(byKind).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
   for (const it of r.noise) L.push(`  - item ${it.id} ${kindOf(it.party_key)} · ${it.category || 'untriaged'} · ${it.channels || '-'}${it.want ? ` · ${it.want}` : ''}`);
-  L.push(`\nSUMMARY recall ${r.found}/${r.expect_open} · dropped-real ${r.dropped_real.length} · missing ${r.missing.length} · closed-left-open ${r.closed_left_open.length} · noise ${r.noise.length}`);
+  L.push(`\nFOLDED into unknown callers (open): ${r.folded.length} (${Object.entries(r.folded_by).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})`);
+  L.push(`expect:open FOLDED (must be zero, or each explained): ${r.folded_real.length}`);
+  for (const x of r.folded_real) L.push(`  ↓ ${x.entry.who} — item ${x.item.id} · kept ${x.item.kept || '-'}`);
+  L.push(`FOLD-ALLOWED by code (an upper bound, before the model): ${r.fold_allowed.length} open item(s) · expect:open ${r.fold_allowed_real.length}`);
+  for (const x of r.fold_allowed_real) L.push(`  ~ ${x.entry.who} — item ${x.item.id}`);
+  L.push(`\nSUMMARY recall ${r.found}/${r.expect_open} · dropped-real ${r.dropped_real.length} · missing ${r.missing.length} · closed-left-open ${r.closed_left_open.length} · noise ${r.noise.length} · folded-real ${r.folded_real.length}`);
   return L;
 }
 
@@ -180,10 +215,19 @@ const asJson = (v) => { if (v == null || typeof v !== 'string') return v; try { 
 
 /** Items with an inbound on or after `since` (UTC), with the identities the matcher needs. */
 async function loadEvalItems(db, since) {
+  const { groupOf, latestKept } = require('../services/followupListService');
   const [items] = await db.query(
-    `SELECT id, party_key, contact_id, state, close_reason, closed_by, category, needs_reply, want, channels,
-            last_inbound_at, opened_at, source_refs
-       FROM followup_items WHERE last_inbound_at >= ? ORDER BY id`, [since]);
+    `SELECT i.id, i.party_key, i.contact_id, i.state, i.close_reason, i.closed_by, i.category, i.needs_reply, i.want, i.channels,
+            i.last_inbound_at, i.opened_at, i.source_refs, i.snooze_until,
+            (SELECT JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.kept')) FROM followup_events e
+              WHERE e.item_id = i.id AND e.action = 'triaged' ORDER BY e.id DESC LIMIT 1) AS kept
+       FROM followup_items i WHERE i.last_inbound_at >= ? ORDER BY i.id`, [since]);
+  const now = new Date();
+  const fresh = await latestKept(db, items.map((it) => it.id));   // the read model's own fold test
+  for (const it of items) {
+    if (it.kept === 'null') it.kept = null;
+    it.group = groupOf(it, fresh.has(it.id) ? fresh.get(it.id) : null, now);
+  }
   const cids = [...new Set(items.map((i) => i.contact_id).filter((x) => x != null))];
   const q = async (sql, ids) => (ids.length ? (await db.query(sql, [ids]))[0] : []);
   const names = await q('SELECT contact_id, contact_name, contact_fname, contact_lname FROM contacts WHERE contact_id IN (?)', cids);
@@ -264,7 +308,86 @@ async function retriage(db, since, { apply = false, log = console.log } = {}) {
   return { ok: true, cleared: Number(open.n), reopened: ids2.length, blocked: blocked.length, applied: true };
 }
 
-module.exports = { evaluate, format, outcomeOf, itemMatches, idForm, loadEvalItems, retriage, localStartUtc };
+/**
+ * T5: code's half of the no_message fold for every OPEN item of an unknown number (category
+ * unknown, a phone: party) — triage's own loadContext, so the same reasons in the same order.
+ * Read-only. → [{ id, veto (null = code allows), bare_call, kept, group }], by id.
+ */
+async function foldChecks(db, { now = new Date(), ids } = {}) {
+  const { loadContext } = require('../services/followupTriageService');
+  const { groupOf, latestKept } = require('../services/followupListService');
+  const [items] = await db.query(
+    `SELECT i.*, (SELECT JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.kept')) FROM followup_events e
+                   WHERE e.item_id = i.id AND e.action = 'triaged' ORDER BY e.id DESC LIMIT 1) AS kept
+       FROM followup_items i
+      WHERE i.state = 'open' AND i.category = 'unknown' AND i.party_key LIKE 'phone:%'${ids ? ' AND i.id IN (?)' : ''}
+      ORDER BY i.id`, ids ? [ids] : []);
+  if (!items.length) return [];
+  const fresh = await latestKept(db, items.map((it) => it.id));   // the read model's own fold test
+  const out = [];
+  for (let k = 0; k < items.length; k += 25) {             // the render pass reads text: in slices, never all at once
+    const part = items.slice(k, k + 25);
+    const ctx = await loadContext(db, part, { now, text: true, rawVeto: true });
+    for (const it of part) {
+      const c = ctx.get(it.id);
+      const kept = it.kept === 'null' ? null : it.kept;
+      out.push({ id: it.id, veto: c.foldVeto, raw_veto: c.foldVetoRaw, call: c.foldCall, bare_call: !!c.bareCall, kept, group: groupOf(it, fresh.has(it.id) ? fresh.get(it.id) : null, now),
+        unheard: c.unheard, elsewhere: c.elsewhere.length });
+    }
+  }
+  // When the call that refused was logged (processed_at, UTC): how old an untranscribed recording is.
+  const calls = [...new Set(out.filter((c) => c.call != null).map((c) => c.call))];
+  const at = new Map(calls.length ? (await db.query('SELECT id, processed_at FROM phone_event_log WHERE id IN (?)', [calls]))[0]
+    .map((r) => [Number(r.id), r.processed_at]) : []);
+  for (const c of out) c.call_at = c.call != null ? (at.get(c.call) || null) : null;
+  return out;
+}
+
+const UNHEARD_MAX_S = () => require('../services/followupTriageService').limits.unheardMaxS;
+/** The --folds lines. checks: foldChecks's answer; dry: runTriage's dry answer over the allowed ids, or null. */
+function formatFolds(checks, dry, { now = new Date() } = {}) {
+  const L = [];
+  const allowed = checks.filter((c) => c.veto === null);
+  const already = checks.filter((c) => c.group === 'unknown_calls');
+  L.push(`open unknown-number items: ${checks.length} · folded already ${already.length} (${Object.entries(countBy(already, (c) => c.kept || '?')).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})`);
+  L.push(`triage's last marker: ${Object.entries(countBy(checks, (c) => c.kept || 'none')).sort().map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  L.push(`code allows the no_message fold: ${allowed.length} · refuses ${checks.length - allowed.length}`);
+  L.push(`  refused, by first reason: ${Object.entries(countBy(checks.filter((c) => c.veto !== null), (c) => c.veto)).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  L.push(`  allowed: ${allowed.map((c) => c.id).join(', ') || 'none'}`);
+  // Before / after the caller-side reading (T5 review): each OLD reason (the whole transcript, nothing dropped),
+  // how many of its items pass now, and what still refuses the rest.
+  const byRaw = new Map();
+  for (const c of checks) if (c.raw_veto != null) {
+    if (!byRaw.has(c.raw_veto)) byRaw.set(c.raw_veto, []);
+    byRaw.get(c.raw_veto).push(c);
+  }
+  L.push(`cue spans cut (vs the whole transcript): ${checks.filter((c) => c.raw_veto === null).length} allowed before, ${allowed.length} now`);
+  for (const [why, list] of [...byRaw].sort((a, b) => b[1].length - a[1].length)) {
+    const pass = list.filter((c) => c.veto === null).length;
+    const still = Object.entries(countBy(list.filter((c) => c.veto !== null), (c) => c.veto)).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ');
+    L.push(`  was ${why} ${list.length} → passes now ${pass}${still ? ` · still refused: ${still}` : ''}`);
+  }
+  const untx = checks.filter((c) => c.veto === 'recording_untranscribed');
+  const day = now.getTime() - 24 * 3600 * 1000;
+  const old = untx.filter((c) => c.call_at && new Date(c.call_at).getTime() < day);
+  L.push(`recording_untranscribed ${untx.length}: older than a day ${old.length}${old.length ? ` (items ${old.map((c) => c.id).join(', ')})` : ''}`);
+  // unheard_remainder's measure (recording length − last segment end), over every item with a measurable transcript
+  const measured = checks.filter((c) => c.unheard != null);
+  const over = measured.filter((c) => c.unheard > UNHEARD_MAX_S());
+  L.push(`recording not covered by its transcript: ${measured.length} items measured, most ${measured.length ? Math.max(...measured.map((c) => c.unheard)).toFixed(1) : '-'} s; over ${UNHEARD_MAX_S()} s ${over.length}${over.length ? ` (items ${over.map((c) => c.id).join(', ')})` : ''}`);
+  const vm = checks.filter((c) => c.elsewhere > 0);
+  L.push(`a voicemail of the number near its calls, not shown: ${vm.length}${vm.length ? ` (items ${vm.map((c) => c.id).join(', ')})` : ''}`);
+  if (dry) {
+    const folded = new Set([...(dry.folded || []), ...already.map((c) => c.id)]);
+    L.push(`model asked about ${dry.called} (failed ${dry.failed || 0}${dry.capped ? ', stopped at the daily cap' : ''}): no_message folds ${(dry.folded || []).length} — ${(dry.folded || []).join(', ') || 'none'}`);
+    L.push(`\nwould fold ${folded.size} of ${checks.length} open unknown items`);
+  } else {
+    L.push(`\nat most ${new Set([...allowed.map((c) => c.id), ...already.map((c) => c.id)]).size} of ${checks.length} open unknown items could fold (code alone; --ask asks the model)`);
+  }
+  return L;
+}
+
+module.exports = { evaluate, format, outcomeOf, itemMatches, idForm, loadEvalItems, retriage, localStartUtc, foldChecks, formatFolds };
 
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
@@ -276,8 +399,8 @@ if (require.main === module) {
   (async () => {
     let pool;
     try {
-      const modes = ['--reference', '--retriage', '--dry'].filter((m) => argv.includes(m));
-      if (modes.length !== 1) throw new Error('give exactly one of --reference <path>, --retriage --since <date> [--apply], --dry');
+      const modes = ['--reference', '--retriage', '--dry', '--folds'].filter((m) => argv.includes(m));
+      if (modes.length !== 1) throw new Error('give exactly one of --reference <path>, --retriage --since <date> [--apply], --dry, --folds [--ask]');
       const proxy = await ensureSqlProxy();
       if (proxy.status === 'failed') throw new Error(`the Cloud SQL proxy is not working: ${proxy.reason}`);
       for (const k of ['host', 'user', 'password', 'database']) if (!process.env[k]) throw new Error(`missing env var "${k}" (is .env present?)`);
@@ -287,6 +410,8 @@ if (require.main === module) {
         const ref = JSON.parse(fs.readFileSync(path.resolve(val('--reference')), 'utf8'));
         const since = localStartUtc(ref.window.from_local, ref.window.tz || FIRM_TZ);
         const items = await loadEvalItems(pool, since);
+        const veto = new Map((await foldChecks(pool)).map((c) => [c.id, c.veto]));
+        for (const it of items) if (veto.has(it.id)) it.fold_allowed = veto.get(it.id) === null;
         const r = evaluate({ entries: ref.entries, items });
         for (const l of format(r)) console.log(l);
         console.log(r.dropped_real.length === 0 ? '\nGO — no real person dropped.' : `\nNO-GO — ${r.dropped_real.length} real person(s) dropped by triage.`);
@@ -303,6 +428,18 @@ if (require.main === module) {
           console.log(apply ? `\nGO — re-triage applied: ${r.cleared} hash(es) cleared, ${r.reopened} item(s) re-opened. The next ticks re-send them.`
             : `\nGO — CHECK, nothing written. Next: node scripts/followupsF2Eval.js --retriage --since ${val('--since')} --apply`);
         } finally { await lock.release(); }
+      } else if (modes[0] === '--folds') {
+        const checks = await foldChecks(pool);
+        let dry = null;
+        const allowed = checks.filter((c) => c.veto === null && c.group !== 'unknown_calls').map((c) => c.id);
+        if (argv.includes('--ask') && allowed.length) {
+          require('../lib/firmConfig')._test({ db: pool, resetCache: true });
+          dry = await require('../services/followupTriageService').runTriage(pool, {
+            dryRun: true, ids: allowed, limit: allowed.length, model: val('--model'), log: () => {} });
+          if (dry.stop) throw new Error(`triage would not run: ${dry.stop}${dry.problems ? ` — ${dry.problems.join('; ')}` : ''}`);
+        } else if (argv.includes('--ask')) dry = { called: 0, failed: 0, folded: [] };
+        for (const l of formatFolds(checks, dry)) console.log(l);
+        console.log(dry ? '\nGO — dry: nothing written but the model calls in ai_calls.' : '\nGO — read-only: no model call, nothing written.');
       } else {
         require('../lib/firmConfig')._test({ db: pool, resetCache: true });
         const ids = val('--ids') ? val('--ids').split(',').map((x) => Number(x.trim())).filter(Boolean) : undefined;

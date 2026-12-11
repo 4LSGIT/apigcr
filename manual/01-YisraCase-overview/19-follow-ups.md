@@ -42,9 +42,29 @@ A row's left edge shows its priority, and the key under the filters says so:
 ## Groups
 
 The list is grouped: **Waiting** first. **Unknown callers, no message** —
-calls from numbers nobody on file has, with no voicemail or text to read —
-sit folded at the bottom with a count, so they do not bury the people who
-said something. They are still open: click the group to open it.
+calls from numbers nobody on file has, where nothing they left says who they
+are or what they want (no voicemail or text to read, or only a hello, a
+hang-up or hold music) — sit folded at the bottom with a count, so they do
+not bury the people who said something. They are still open: click the group
+to open it. A call is folded only when what was said comes down to a
+greeting — a hello, an okay, a phone system's own recording, hold music —
+with no number, no name and not one other word, and every recording of the
+call was read to the end. So a caller who said anything at all — a first
+name, "divorce?" — stays in Waiting. A follow-up whose only recording could
+not be read (too short to transcribe, failed, deleted) stays in Waiting too,
+and so does a caller who called more than five times (the AI reads the
+latest five) or left a voicemail near the call.
+A follow-up with nothing else to read and a recording not read yet —
+including a voicemail from the same number left near the call — stays in
+Waiting until it is read (for a call with no voicemail, the phone system can
+take up to a week to say so); a fresh voicemail or recording waiting to be
+read also keeps the AI from closing the follow-up. Once someone acts on an
+item (reassigns it, flags it, or presses a button in the digest), it comes
+back to Waiting at once, and so does a caller who calls again.
+
+Once someone at the firm has acted on a follow-up — any follow-up, not only
+an unknown caller's — the AI never closes or folds it again until the person
+writes or calls again; until then only a person closes it.
 
 ## Filters
 

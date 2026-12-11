@@ -15,9 +15,24 @@
  * Every OPEN item (snoozed / closed ones are not triaged). For each, the input
  * is assembled in bulk (one query per kind for all items) and split in two:
  *   FACTS — hashed (triage_hash): only things that change when something
- *     HAPPENS: the item's inbound refs (table, id), each shown call's newest
- *     transcript id and state once SETTLED (transcribed, summarized, skipped,
- *     failed, purged — pending / transcribing are no fact yet), F1's own
+ *     HAPPENS: the item's inbound refs (table, id), EACH transcript id and
+ *     state of each shown call once SETTLED (transcribed, summarized, skipped,
+ *     failed, purged — pending / transcribing are no fact yet; a call with one
+ *     transcript or none reads as before T5, a call with two or more hashes
+ *     differently from before T5 on EVERY item, a client's included), two T5
+ *     facts present only where they apply: the prompt version on an item of
+ *     a phone: party with no contact (a person's act is NOT a fact: it
+ *     re-sends nothing — the read model unfolds a fold a person acted after,
+ *     followupListService.latestKept), and what is not read yet, each id with
+ *     its strength (unreadOf(): a pending or archived recording of a shown
+ *     call with no settled transcript; the party's voicemail near a shown call,
+ *     pending or archived-unsettled, that is not one of its recordings) — on
+ *     an unknown number every entry; on any other item only those strong
+ *     without the clock (an archived recording), so a weak placeholder
+ *     never re-sends a client. Strength is the clock's one entry: a pending
+ *     voicemail of a no-answer call is strong for its first 24 h, so on an
+ *     unknown number the fact flips ONCE and the item is read again once
+ *     (never daily); F1's own
  *     record of the newest send it counts as a person's answer to this party
  *     (followup_items.last_outbound_at — after F1's commit lag, by its
  *     recipient rule; an automated send, a pre-F1b app send, an unconnected or
@@ -74,16 +89,58 @@
  *   restored party            → stays open (a restore — followup_events
  *                               'restored', written by F4 — is honoured for the
  *                               party under any of its identifiers);
+ *   withheld (T5)             → stays open, kept 'withheld', and in Waiting
+ *                               (never folded): no readable text AND a shown
+ *                               call whose content is withheld (restricted media);
+ *   unread (T5)               → stays open, kept 'unread', and in Waiting
+ *                               (never folded, never closed): no readable text
+ *                               AND something not read yet (the 'unread' fact
+ *                               above); read later, the item is triaged again;
+ *   unheard (T5)              → stays open, kept 'unheard', and in Waiting
+ *                               (never folded, never closed): no readable text
+ *                               AND a shown call with a media row in a state
+ *                               other than 'none' and no readable transcript of
+ *                               its own (failed, gone, purged, skipped, an empty
+ *                               transcript) — a recording nobody could read;
+ *   a person acted (T5)       → stays open, kept 'person_acted', in Waiting
+ *                               (never folded, never closed), ANY category: the
+ *                               newest event by user:<id> or cta is not older
+ *                               than last_inbound_at — a re-send for another
+ *                               reason (a new prompt version, a task, a case
+ *                               change) never closes what a person handled; a
+ *                               new inbound after the act restores this order;
  *   bare call                 → stays open: nothing the model reads shows what
  *                               the party wanted — no readable text: no shown
  *                               mail or text whose clipped text is non-blank
  *                               (attachment-only, empty MMS count as none), no
- *                               shown call whose newest transcript has a non-
- *                               blank summary or text (restricted media, and
- *                               any transcript not shown, count as none);
+ *                               transcript of a shown call with a non-blank
+ *                               summary or text; and every media row of the
+ *                               shown calls 'none', or none at all — and the
+ *                               model saw everything (unseenWhy: no inbound
+ *                               past the shown, no voicemail mark of an unshown
+ *                               call, no voicemail of the number nearby), else
+ *                               kept 'not_shown' (open, in Waiting, never
+ *                               folded, never closed);
+ *   a strong unread recording (T5: an archived one without a settled
+ *   transcript, a pending voicemail of a no-answer call in its first 24 h, an
+ *   RC voicemail not fetched yet) and a verdict that would close
+ *                             → stays open, kept 'unread' (the recording may be
+ *                               the message); the weak ones (a pending
+ *                               placeholder of a completed call, Quo's 404
+ *                               hold after 24 h) do not stop a close;
  *   category in the dropped set (followup_triage_drop_categories)
  *                             → state dismissed, close_reason dismissed;
  *   needs_reply = false       → state done, close_reason no_reply_needed;
+ *   nothing said (T5)         → stays open, kept 'no_message' (it FOLDS into
+ *                               the unknown-callers group; it never closes):
+ *                               the model says no_message AND category
+ *                               unknown AND code's own facts agree
+ *                               (nothingSaid(), below — every doubt keeps
+ *                               the item unfolded). The words judged are every
+ *                               speaker's minus the cue SPANS of a recording,
+ *                               a call screen or the firm's stock greeting
+ *                               (callerText) and the noise tags ([music] …), and
+ *                               no content word may remain (saidWhy);
  *   otherwise                 → stays open, fields filled.
  * personal keeps no want / suggested_action. handled_live and ack_eligible
  * live only in the event detail (F5 reads them). owner_user_id comes from the
@@ -138,7 +195,8 @@ const OWNER_ROLES = Object.freeze(['attorney', 'case', 'intake', 'billing', 'off
 const ROLE_KEY = Object.freeze({ attorney: KEYS.ownerAttorney, case: KEYS.ownerCase, intake: KEYS.ownerIntake, billing: KEYS.ownerBilling, office: KEYS.ownerDefault });
 /** Models aiService has run in production (ai_calls, 2026-12): the summariser's and Casey's. */
 const MODELS = Object.freeze(['claude-haiku-5-5', 'claude-sonnet-5-5']);
-const VERDICT_KEYS = Object.freeze(['category', 'needs_reply', 'handled_live', 'want', 'suggested_action', 'priority', 'owner_role', 'ack_eligible']);
+const VERDICT_KEYS = Object.freeze(['category', 'needs_reply', 'handled_live', 'want', 'suggested_action', 'priority', 'owner_role', 'ack_eligible',
+  'no_message']);
 const DEFAULTS = Object.freeze({ batch: 8, budgetS: 30, dailyCap: 600 });
 const FIRM_CONTEXT_MAX = 4000;
 const OPEN_TASK = ['Pending', 'Due Today', 'Overdue'];
@@ -159,6 +217,9 @@ const limits = {
   eventsHorizonDays: 30,
   tasksShown: 5,
   textMax: 255,
+  unheardMaxS: 15,     // T5: seconds of a transcribed recording no segment may leave uncovered (unheardOf)
+  voicemailNearMs: 2 * 3600 * 1000,   // T5: the party's voicemail this near a call is one we must read (voicemail_elsewhere)
+  strongPendingMs: 24 * 3600 * 1000,  // T5: a no-answer call's pending voicemail stops a close this long (Quo re-checks a 404 daily)
 };
 
 const asJson = (v) => {
@@ -241,7 +302,7 @@ function validateVerdict(j) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false, why: 'not an object' };
   for (const k of VERDICT_KEYS) if (!(k in j)) return { ok: false, why: `missing ${k}` };
   if (!CATEGORIES.includes(j.category)) return { ok: false, why: 'category' };
-  for (const k of ['needs_reply', 'handled_live', 'ack_eligible']) if (typeof j[k] !== 'boolean') return { ok: false, why: k };
+  for (const k of ['needs_reply', 'handled_live', 'ack_eligible', 'no_message']) if (typeof j[k] !== 'boolean') return { ok: false, why: k };
   if (!PRIORITIES.includes(j.priority)) return { ok: false, why: 'priority' };
   if (!OWNER_ROLES.includes(j.owner_role)) return { ok: false, why: 'owner_role' };
   const line = (v, k) => {
@@ -255,17 +316,239 @@ function validateVerdict(j) {
   try { want = line(j.want, 'want'); action = line(j.suggested_action, 'suggested_action'); } catch (e) { return { ok: false, why: e.message }; }
   return { ok: true, verdict: {
     category: j.category, needs_reply: j.needs_reply, handled_live: j.handled_live, want, suggested_action: action,
-    priority: j.priority, owner_role: j.owner_role, ack_eligible: j.ack_eligible,
+    priority: j.priority, owner_role: j.owner_role, ack_eligible: j.ack_eligible, no_message: j.no_message,
   } };
 }
 
-/** What code does with a valid verdict. */
-function decide(verdict, { restored, bareCall, dropSet }) {
+/**
+ * What code does with a valid verdict. `nothingSaid` is code's own check (nothingSaid() below,
+ * true only when every fact agrees the party left nothing); the 'no_message' marker comes AFTER
+ * both closes, so it only folds an item that stays open anyway — it never closes or keeps open
+ * anything the rules before it would not.
+ */
+function decide(verdict, { restored, withheld = false, unread = false, unheard = false, personHold = false, notShown = false, holdClose = false, bareCall, dropSet, nothingSaid = false }) {
   if (restored) return { state: 'open', close_reason: null, action: 'triaged', kept: 'restored' };
-  if (bareCall) return { state: 'open', close_reason: null, action: 'triaged', kept: 'bare_call' };
+  // T5: nothing readable AND a call whose content is withheld (restricted), or not read yet (a
+  // recording waiting for its transcript, the party's voicemail nearby), or that nobody could read
+  // (failed, gone, purged, skipped, empty) — stays open and in Waiting (never folded: none is a
+  // group marker), whatever the model says.
+  if (withheld) return { state: 'open', close_reason: null, action: 'triaged', kept: 'withheld' };
+  if (unread) return { state: 'open', close_reason: null, action: 'triaged', kept: 'unread' };
+  if (unheard) return { state: 'open', close_reason: null, action: 'triaged', kept: 'unheard' };
+  // T5 (the manager's ruling): a person acted on the item after its last inbound — any category.
+  // Triage never closes it and never folds it; the verdict's fields are still written. A new
+  // inbound after the act (last_inbound_at moves past it) restores ordinary triage.
+  if (personHold) return { state: 'open', close_reason: null, action: 'triaged', kept: 'person_acted' };
+  // a bare call folds only when the model saw everything there is (third review D); else open, in Waiting
+  if (bareCall) return { state: 'open', close_reason: null, action: 'triaged', kept: notShown ? 'not_shown' : 'bare_call' };
+  // T5: a recording strongly expected to hold a message, not read yet, stops a close (not the fields).
+  if (holdClose && (dropSet.has(verdict.category) || verdict.needs_reply === false)) {
+    return { state: 'open', close_reason: null, action: 'triaged', kept: 'unread' };
+  }
   if (dropSet.has(verdict.category)) return { state: 'dismissed', close_reason: 'dismissed', action: 'dismissed', kept: null };
   if (verdict.needs_reply === false) return { state: 'done', close_reason: 'no_reply_needed', action: 'no_reply_needed', kept: null };
+  if (verdict.no_message === true && verdict.category === 'unknown' && nothingSaid === true) {
+    return { state: 'open', close_reason: null, action: 'triaged', kept: 'no_message' };
+  }
   return { state: 'open', close_reason: null, action: 'triaged', kept: null };
+}
+
+// ── "Nothing said" (Follow-ups T5) — code's half of the no_message marker ──────────────────────
+// The model reads the calls and may say no_message; code folds only when its OWN facts agree, and
+// any doubt keeps the item unfolded (a real person's short voicemail folded away is the failure
+// that costs). Applied to what was said on the call (every speaker of every transcript, the set
+// phrases cut) and to the summariser's grounded
+// fields; the summariser's own prose is checked for digits only (it describes, often in negations:
+// "did not ask for a call back").
+const SPELLED_DIGITS = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b(?:[\s,.-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b){2,}/i;
+/** Named reasons, for the --folds report only: the allowlist in saidWhy decides (T5 review D2). */
+const SAID_PATTERNS = Object.freeze([
+  ['digits', SPELLED_DIGITS],
+  ['name', /\b(?:this is|my name|name is|calling (?:from|for|about|regarding|on behalf)|on behalf of|i'?m calling|speaking with|it'?s me)\b/i],   // "it's me": someone who expects to be known
+  ['name', /\b(?:it'?s|i'?m) [a-z]+/i],
+  ['request', /\b(?:call(?:ing)? (?:me |us )?back|callback|call me|give me a (?:call|ring)|return(?:ing)? (?:my|the|this|your|a) call|reach me|get back to me|get in touch|contact me|text me|e-?mail me|my (?:number|phone|cell)|number is|question|help|need|want|please|urgent|asap|emergency)\b/i],
+  ['matter', /\b(?:case|court|hearing|trustee|bankrupt\w*|chapter|attorney|lawyer|law office|payment|pay|paid|owe\w*|garnish\w*|foreclos\w*|repossess\w*|filing|file|appointment|meeting|consult\w*|document\w*|paperwork|refund|invoice|bill\w*)\b/i],
+]);
+const SAID_MAX_CONTENT = 0;   // content words left after the cue spans and the noise (T5 re-review H1: a one-word message is a message)
+/**
+ * Noise the transcriber writes as words (T5 re-review H1): a bracketed or parenthesised tag of
+ * these ("[Music]", "(inaudible)", "[background noise]"), or the bare word. Small and explicit:
+ * a tag naming speech ("[foreign]", "(speaking Spanish)") is not here and stays a content word.
+ */
+const NOISE_WORDS = Object.freeze(['music', 'inaudible', 'unintelligible', 'silence', 'static', 'noise', 'background noise',
+  'beep', 'beeping', 'tone', 'dial tone', 'ringing', 'laughs', 'laughter', 'laughing', 'coughs', 'coughing', 'crosstalk',
+  'breathing', 'sighs', 'blank_audio', 'no audio']);
+const NOISE_TAG = new RegExp(`[\\[(]\\s*(?:${NOISE_WORDS.join('|')})\\s*[\\])]`, 'gi');
+const NOISE_BARE = /\b(?:music|inaudible|unintelligible|silence|static)\b/gi;
+/**
+ * What is NOT the caller, as SPANS (T5 review D1): the matched words alone are cut, never the
+ * sentence or anything around them, and a span holding a digit (any script) is never cut. Two
+ * lists: the comms summary's own recording cues (commsSummarizeSweep GATE_CUES — voicemail
+ * greetings, menus, hold and queue messages, "you've reached") and SYSTEM_SPANS below — a call
+ * screen's prompt, the firm side's stock greeting. Each is a fixed phrase with bounded options:
+ * what a phrase does not cover stays and counts. Explicit and short on purpose: no caller's own
+ * words are cut ("thank you for calling me back" keeps every word; "how can I help my son" is not
+ * "how can I help you").
+ */
+const SYSTEM_SPANS = Object.freeze([
+  '(?:please )?stay on the line',
+  "(?:the )?(?:person|party) (?:that )?you(?:'re| are) (?:calling|trying to reach) (?:is )?screening (?:this |your |the |their )?calls?(?: (?:with|using|through) google voice)?",
+  "(?:is|are) screening (?:this |your |the |their )?calls?(?: (?:with|using|through) google voice)?",
+  '(?:please )?(?:state|say) your (?:full )?name(?: and (?:the )?reason (?:for|of) (?:your |the )?call(?:ing)?)?(?:,? (?:after|at) the (?:tone|beep))?(?:,? and google voice will (?:try to )?connect you)?',
+  'google voice will (?:try to )?connect you',
+  'this call (?:may|will|is going to) be (?:recorded|monitored)(?: (?:and|or) (?:recorded|monitored))?(?: for (?:quality|training)(?: assurance| and training)? purposes)?',
+  'for (?:quality|training) (?:assurance |and training )?purposes',
+  '(?:our|the) office is (?:currently |now )?closed',
+  'thank(?:s| you) for (?:calling|holding)(?! (?:me|us|back)\\b)',
+  'how (?:can|may) (?:i|we) (?:help|assist) you(?: today)?',
+  'how (?:can|may) (?:i|we) direct your call',
+]);
+const SYSTEM_SPAN = new RegExp(`\\b(?:${SYSTEM_SPANS.join('|')})\\b`, 'gi');
+/** The text as the spans see it: NFKC, one kind of apostrophe, whitespace runs → one space. */
+const flat = (text) => String(text == null ? '' : text).normalize('NFKC').replace(/[‘’ʼ]/g, "'").replace(/\s+/g, ' ').trim();
+/** `text` without the cue spans (SYSTEM_SPANS, GATE_CUES); a span holding a digit stays. */
+function stripSystem(text) {
+  const { GATE_CUES } = require('./commsSummarizeSweep'); // lazy require (convention)
+  const gate = new RegExp(GATE_CUES.source, 'gi');
+  const cut = (m) => (/\p{N}/u.test(m) ? m : ' ');
+  return flat(flat(text).replace(SYSTEM_SPAN, cut).replace(gate, cut));
+}
+const asSegments = (v) => {
+  const a = asJson(v);
+  return Array.isArray(a) ? a.filter((s) => s && typeof s.t === 'string') : [];
+};
+/**
+ * The words of one transcript that count (T5 review D1): every speaker's segments (or full_text
+ * when there are none), minus the cue spans. Nobody is dropped by speaker: a summary that swaps
+ * the roles would drop the caller, so only the spans are cut, whoever said them.
+ * raw: the whole text, nothing cut — the scorecard's before / after only.
+ */
+function callerText(segments, fullText, { raw = false } = {}) {
+  const segs = asSegments(segments);
+  const text = segs.length ? segs.map((s) => s.t).join(' ') : String(fullText || '');
+  return raw ? flat(text) : stripSystem(text);
+}
+/**
+ * null when the words left carry nothing, else why (T5 review D2). An ALLOWLIST: at most
+ * SAID_MAX_CONTENT content word (commsSummaryGround.contentWords — greetings, fillers, dead air
+ * removed) may remain, and any digit in any script or any letter outside basic Latin refuses.
+ * The named patterns only name the reason for the report; what they miss is still refused.
+ */
+function saidWhy(text) {
+  const t = flat(flat(text).replace(NOISE_TAG, ' ').replace(NOISE_BARE, ' '));   // noise is not words (H1)
+  if (/\p{N}/u.test(t)) return 'digits';
+  if ((t.match(/\p{L}/gu) || []).some((c) => !/[A-Za-z]/.test(c))) return 'not_latin';
+  for (const [why, re] of SAID_PATTERNS) if (re.test(t)) return why;
+  const { contentWords } = require('./commsSummaryGround'); // lazy require (convention)
+  if (contentWords(t).length > SAID_MAX_CONTENT) return 'words';
+  return null;
+}
+const SUMMARY_LISTS = Object.freeze(['commitments', 'dates', 'documents_requested', 'amounts', 'case_refs']);
+/** The first reason a grounded summary shows content, or null (no summary JSON → 'no_summary_json'). */
+function summaryWhy(s) {
+  if (!s || typeof s !== 'object') return 'no_summary_json';
+  if (s.follow_up && s.follow_up.needed === true) return 'follow_up';
+  for (const k of SUMMARY_LISTS) if (Array.isArray(s[k]) && s[k].length) return k;
+  if (Array.isArray(s.parties) && s.parties.some((p) => p && p.name)) return 'name';   // any named party, firm-labelled too (a role can be misread)
+  if (Array.isArray(s.flags) && s.flags.length) return 'flags';
+  return null;
+}
+/**
+ * How much of a transcribed recording no segment covers: comms_media.duration_s (the STT vendor's
+ * measured length) minus the last segment's end, in seconds — null when either is missing.
+ * Evidence for the bound (limits.unheardMaxS, 15 s): 13 live folds read 2026-12-11 (8 long calls of
+ * 80–89 s and 5 short ones) left at most 10 s of their recordings uncovered.
+ */
+function unheardOf(t) {
+  const segs = asSegments(t && t.segments);
+  if (!t || t.duration_s == null || !segs.length) return null;
+  return Number(t.duration_s) - Math.max(...segs.map((x) => Number(x.b) || 0));
+}
+/** One transcript: null when it provably carries nothing, else why not. */
+function transcriptWhy(t, { raw = false } = {}) {
+  const st = String(t.state);
+  // skipped of any reason — short included: under comms_min_transcribe_s the sweep never listened (T5 re-review M3)
+  if (st === 'skipped') return `skipped_${t.skip_reason || 'unknown'}`;
+  if (st !== 'transcribed' && st !== 'summarized') return `transcript_${st}`;   // pending, transcribing, failed, purged
+  const w = saidWhy(callerText(t.segments, t.full_text, { raw }));
+  if (w) return w;
+  if (st === 'summarized') {
+    const sw = summaryWhy(asJson(t.summary));
+    if (sw) return sw;
+    if (/\p{N}/u.test(String(t.summary_text || ''))) return 'digits';
+  }
+  // a recording the transcript does not cover, or cannot be measured against, is not "nothing"
+  const u = unheardOf(t);
+  if (u == null || u > limits.unheardMaxS) return 'unheard_remainder';
+  return null;
+}
+/**
+ * One shown call: null when it provably carries nothing, else why not (T5 review D3: EVERY
+ * transcript of the call, and every recording the provider has or may yet have).
+ *   trs    its transcript rows (with media_id, media restricted / kind / duration_s, summary JSON,
+ *          texts, segments, skip_reason) — an array, or one row, or nothing
+ *   media  its comms_media rows ([{id, state, restricted}])
+ */
+function callWhy(trs, media, { raw = false } = {}) {
+  const list = (Array.isArray(trs) ? trs : (trs ? [trs] : [])).slice().sort((a, b) => Number(a.id) - Number(b.id));
+  const med = media || [];
+  if (med.some((m) => Number(m.restricted) === 1) || list.some((t) => Number(t.restricted) === 1)) return 'restricted';
+  // no transcript to read: nothing only when the provider listed no recording at all
+  if (!list.length) return !med.length ? 'no_media_row' : med.every((m) => m.state === 'none') ? null : 'recording_untranscribed';
+  // a recording (a call recording, a voicemail — pending, archived, failed or gone) without a transcript of its own
+  const read = new Set(list.map((t) => Number(t.media_id)));
+  if (med.some((m) => m.state !== 'none' && !read.has(Number(m.id)))) return 'recording_untranscribed';
+  for (const t of list) {
+    const w = transcriptWhy(t, { raw });
+    if (w) return w;
+  }
+  return null;
+}
+/**
+ * What the model was not shown, at the item level, or null: more inbound than it is shown, a
+ * voicemail mark whose transcript is not of a shown call, the party's voicemail near its calls.
+ * Shared by the no_message check and the bare-call fold (third review D): neither folds what the
+ * model never saw.
+ */
+function unseenWhy({ refs, trById, elsewhere = [] }) {
+  const inbound = refs.filter((r) => r.t === 'mail_messages' || r.t === 'phone_event_log');
+  if (inbound.length > limits.inboundShown) return 'more_than_shown';
+  const calls = new Set(inbound.filter((r) => r.t === 'phone_event_log').map((r) => Number(r.id)));
+  for (const r of refs.filter((x) => x.t === 'comms_transcripts')) {
+    const t = trById.get(Number(r.id));
+    if (!t || t.phone_event_id == null || !calls.has(Number(t.phone_event_id))) return 'voicemail_not_shown';
+  }
+  if (elsewhere.length) return 'voicemail_elsewhere';
+  return null;
+}
+/**
+ * Code's half of the no_message marker for one item: null when every fact agrees the party left
+ * nothing a person could act on, else the first reason not to fold. Every unknown → a reason.
+ */
+function nothingSaidWhy(args, opts) { return nothingSaid(args, opts).why; }
+/** nothingSaidWhy with the call that refused, when a call did ({why, call}). */
+function nothingSaid({ item, refs, phones, trByCall, trById, mediaByCall, shownOutbound, person, elsewhere = [] }, { raw = false } = {}) {
+  const res = (why, call = null) => ({ why, call });
+  const pk = String(item.party_key);
+  if (!pk.startsWith('phone:') || item.contact_id != null) return res('not_unknown_number');
+  if (person != null) return res('person_acted');
+  if (item.last_outbound_at != null || (shownOutbound || []).some((o) => o.by === 'staff')) return res('outbound');
+  const unseen = unseenWhy({ refs, trById, elsewhere });
+  if (unseen) return res(unseen);
+  const inbound = refs.filter((r) => r.t === 'mail_messages' || r.t === 'phone_event_log');
+  if (refs.some((r) => !['phone_event_log', 'comms_transcripts'].includes(r.t))) return res('not_calls_only');
+  const calls = new Set();
+  for (const r of inbound) {
+    const p = phones.get(Number(r.id));
+    if (!p || p.event_type !== 'call') return res('not_calls_only');
+    calls.add(Number(p.id));
+  }
+  if (!calls.size) return res('no_call');
+  for (const id of calls) {
+    const w = callWhy(trByCall.get(id) || [], mediaByCall.get(id), { raw });
+    if (w) return res(w, id);
+  }
+  return res(null);
 }
 
 /**
@@ -327,6 +610,18 @@ function attribute(sweep, cfg, firm, r, isMail) {
   return { by: Number(r.via_auto) === 1 ? 'automation' : 'unknown', out: false, at: ev.at, to };
 }
 
+/** What the model reads of one transcript ({kind, summary | transcript, reached_voicemail}), or null when it has no text. */
+function renderTranscript(t) {
+  const summary = clip(t.summary_text, limits.transcriptChars);
+  const full = t.state !== 'purged' ? clip(t.full_text, limits.transcriptChars) : '';
+  if (summary) {
+    const s = asJson(t.summary) || {};
+    return { kind: t.media_kind, summary, reached_voicemail: s.reached_voicemail === true || t.media_kind === 'voicemail' };
+  }
+  if (full) return { kind: t.media_kind, transcript: full, reached_voicemail: t.media_kind === 'voicemail' ? true : null };
+  return null;
+}
+
 /**
  * Everything the items need, one query per kind. Two passes, same facts:
  *   text: false — every open item, every tick: the FACTS and their hash only, no message bodies;
@@ -334,7 +629,7 @@ function attribute(sweep, cfg, firm, r, isMail) {
  *                 bare-call verdict, the identities, the linked case.
  * → Map itemId → { facts, hash, render?, bareCall?, idents, caseId, eventDates }
  */
-async function loadContext(db, items, { now = new Date(), text = true } = {}) {
+async function loadContext(db, items, { now = new Date(), text = true, rawVeto = false } = {}) {
   const sweep = require('./followupSweepService'); // lazy require (convention)
   const refsOf = new Map(items.map((it) => [it.id, (Array.isArray(asJson(it.source_refs)) ? asJson(it.source_refs) : [])]));
   const mailIds = new Set(), phoneIds = new Set(), trIds = new Set();
@@ -349,20 +644,55 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
     [...mailIds])).map((r) => [Number(r.id), r]));
   const phones = new Map((await inQ(db,
     text ? 'SELECT id, event_type, direction, body, raw_extra, processed_at FROM phone_event_log WHERE id IN (?)'
-      : 'SELECT id, event_type FROM phone_event_log WHERE id IN (?)',
+      : 'SELECT id, event_type, raw_extra, processed_at FROM phone_event_log WHERE id IN (?)',
     [...phoneIds])).map((r) => [Number(r.id), r]));
   const callIds = [...phones.values()].filter((p) => p.event_type === 'call').map((p) => Number(p.id));
   const trRows = callIds.length || trIds.size
     ? (await db.query(
-      `SELECT t.id, t.phone_event_id, t.state, m.restricted, m.kind AS media_kind${text ? ', t.summary, t.summary_text, t.full_text' : ''}
+      `SELECT t.id, t.phone_event_id, t.media_id, t.state, m.restricted, m.kind AS media_kind${text ? ', m.duration_s, t.summary, t.summary_text, t.full_text, t.segments, t.skip_reason' : ''}
          FROM comms_transcripts t JOIN comms_media m ON m.id = t.media_id
         WHERE t.phone_event_id IN (?) OR t.id IN (?)`, [callIds.length ? callIds : [0], trIds.size ? [...trIds] : [0]]))[0]
     : [];
+  // T5 (review D3): EVERY transcript of a call (a Quo call can carry a recording's and a voicemail's), oldest first.
   const trByCall = new Map();
-  for (const t of trRows) if (t.phone_event_id != null) {
+  for (const t of [...trRows].sort((a, b) => Number(a.id) - Number(b.id))) if (t.phone_event_id != null) {
     const k = Number(t.phone_event_id);
-    if (!trByCall.has(k) || Number(t.id) > Number(trByCall.get(k).id)) trByCall.set(k, t);
+    if (!trByCall.has(k)) trByCall.set(k, []);
+    trByCall.get(k).push(t);
   }
+  const trById = new Map(trRows.map((t) => [Number(t.id), t]));
+  // T5: the newest event a PERSON wrote on each item — on the page (user:<id>) or by a digest button (cta) …
+  const personOf = new Map((await inQ(db,
+    "SELECT item_id, MAX(id) AS id, MAX(at) AS at FROM followup_events WHERE item_id IN (?) AND (actor LIKE 'user:%' OR actor = 'cta') GROUP BY item_id",
+    items.map((it) => it.id))).map((r) => [Number(r.item_id), { id: Number(r.id), at: r.at }]));
+  // … each call's recordings (nothingSaid proves "no recording" from them; a recording not read yet is a fact) …
+  const mediaByCall = new Map();
+  for (const m of await inQ(db,
+    "SELECT id, source_id, kind, state, restricted, captured_at FROM comms_media WHERE source_table = 'phone_event_log' AND source_id IN (?) AND kind IN ('call_recording', 'voicemail')",
+    callIds)) {
+    const k = Number(m.source_id);
+    if (!mediaByCall.has(k)) mediaByCall.set(k, []);
+    mediaByCall.get(k).push(m);
+  }
+  // … and the voicemails of the calls' numbers near them, whatever their source (idx_comms_media_party):
+  // one that is not a recording of the item's own calls is a message the item does not show.
+  const callSpan = (p) => {
+    const ex = asJson(p.raw_extra) || {};
+    const a = ex.started_at ? new Date(ex.started_at) : new Date(p.processed_at);
+    const b = ex.ended_at ? new Date(ex.ended_at) : a;
+    return isNaN(a) ? null : [a.getTime(), isNaN(b) ? a.getTime() : b.getTime()];
+  };
+  const spans = new Map();
+  for (const p of phones.values()) if (p.event_type === 'call') { const sp = callSpan(p); if (sp) spans.set(Number(p.id), sp); }
+  const vmParties = [...new Set(items.map((it) => String(it.party_key)).filter((k) => k.startsWith('phone:')).map((k) => k.slice(6)))];
+  const allSpans = [...spans.values()];
+  const nearVm = vmParties.length && allSpans.length ? (await db.query(
+    `SELECT m.id, m.source_table, m.source_id, m.party, m.captured_at, m.state,
+            EXISTS (SELECT 1 FROM comms_transcripts t WHERE t.media_id = m.id AND t.state IN (?)) AS settled
+       FROM comms_media m
+      WHERE m.kind = 'voicemail' AND m.state <> 'none' AND m.party IN (?) AND m.captured_at BETWEEN ? AND ?`,
+    [[...SETTLED_TR], vmParties, new Date(Math.min(...allSpans.map((x) => x[0])) - limits.voicemailNearMs),
+      new Date(Math.max(...allSpans.map((x) => x[1])) + limits.voicemailNearMs)]))[0] : [];
 
   const contactIds = [...new Set(items.map((it) => it.contact_id).filter((x) => x != null).map(Number))];
   const contacts = new Map((await inQ(db,
@@ -453,10 +783,51 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
     const calls = [];
     const trFact = (phoneId, t) => (t && SETTLED_TR.has(String(t.state))
       ? [phoneId, Number(t.id), String(t.state), Number(t.restricted) === 1 ? 1 : 0] : [phoneId, null, null, 0]);
+    const itemCalls = new Set();
     for (const r of inboundRefs) {
       if (r.t !== 'phone_event_log') continue;
       const p = phones.get(Number(r.id));
-      if (p && p.event_type === 'call') calls.push(trFact(Number(p.id), trByCall.get(Number(p.id))));
+      if (!p || p.event_type !== 'call') continue;
+      itemCalls.add(Number(p.id));
+      // one fact per transcript (T5 review D3) — a call with one transcript or none reads as it always did
+      const trs = trByCall.get(Number(p.id)) || [];
+      if (!trs.length) calls.push(trFact(Number(p.id), undefined));
+      for (const t of trs) calls.push(trFact(Number(p.id), t));
+    }
+    // T5: what is not read yet — a recording of a shown call (pending or archived) without a settled
+    // transcript, and the party's voicemail near a shown call that is not a recording of one of them
+    // (nor a transcript the item refers to). A fact: the item is triaged again when it is read.
+    // Each id → strong (1: stops a close) or weak (0: holds only an item with nothing readable).
+    const unread = new Map();
+    const steady = new Set();   // strong without the clock: an archived recording of a shown call (the nearby voicemail is an unknown number's only)
+    for (const id of itemCalls) {
+      const trs = trByCall.get(id) || [];
+      const status = String((asJson(phones.get(id).raw_extra) || {}).provider_status || '');
+      for (const m of mediaByCall.get(id) || []) {
+        if (m.state !== 'pending' && m.state !== 'archived') continue;
+        if (trs.some((x) => Number(x.media_id) === Number(m.id) && SETTLED_TR.has(String(x.state)))) continue;
+        const at = m.captured_at ? new Date(m.captured_at).getTime() : (spans.get(id) || [NaN])[0];
+        const strong = m.state === 'archived'
+          || (m.kind === 'voicemail' && status === 'no-answer' && now.getTime() - at < limits.strongPendingMs);
+        unread.set(Number(m.id), strong ? 1 : 0);
+        if (m.state === 'archived') steady.add(Number(m.id));
+      }
+    }
+    const refMedia = new Set(refs.filter((x) => x.t === 'comms_transcripts').map((x) => trById.get(Number(x.id))).filter(Boolean).map((t) => Number(t.media_id)));
+    const myPhone = String(it.party_key).startsWith('phone:') ? String(it.party_key).slice(6) : null;
+    const elsewhere = myPhone == null ? [] : nearVm.filter((v) => String(v.party) === myPhone
+      && !(v.source_table === 'phone_event_log' && itemCalls.has(Number(v.source_id))) && !refMedia.has(Number(v.id))
+      && [...itemCalls].some((id) => {
+        const sp = spans.get(id);
+        const at = new Date(v.captured_at).getTime();
+        return sp && at >= sp[0] - limits.voicemailNearMs && at <= sp[1] + limits.voicemailNearMs;
+      })).map((v) => Number(v.id));
+    // L1: the veto stands for any of them; only one still to be read (pending, or archived with no
+    // settled transcript) is unread — strong when archived or an RC voicemail (a real message).
+    for (const v of nearVm.filter((x) => elsewhere.includes(Number(x.id)))) {
+      if (v.state === 'pending' || (v.state === 'archived' && !Number(v.settled))) {
+        unread.set(Number(v.id), v.state === 'archived' || v.source_table === 'rc_message' ? 1 : 0);
+      }
     }
     // Voicemail marks (transcript refs): a fact once settled; never content (the model is not shown them).
     for (const r of refs.filter((x) => x.t === 'comms_transcripts')) {
@@ -505,8 +876,26 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
     const threads = new Set(inboundRefs.filter((r) => r.t === 'mail_messages' && mails.get(Number(r.id))).map((r) => mails.get(Number(r.id)).thread_key).filter(Boolean));
     const young = [...partyPhones.get(it.id)].some((p) => recent.phones.has(p)) || [...threads].some((t) => recent.threads.has(t))
       || inboundRefs.some((r) => (r.t === 'mail_messages' ? recent.mailIds : recent.phoneIds).has(Number(r.id)));
+    // T5 (review D4): two facts, each present only where it matters. The prompt version, only on an
+    // item of a phone: party with no contact (the items the no_message marker can fold; the number
+    // becoming a contact removes it). A person's act is NOT a fact (re-review M1): it would re-send the
+    // item and an ordinary verdict could close what the person just routed — the read model unfolds a
+    // fold a person acted after. What is unread, with its strength, only while something is.
+    const pe = personOf.get(it.id) || null;
+    const person = pe ? pe.id : null;
+    // the act is not older than the last inbound (the same second counts as after: fail closed)
+    const personHold = !!pe && (it.last_inbound_at == null || new Date(pe.at).getTime() >= new Date(it.last_inbound_at).getTime());
+    const unknownNumber = pk.startsWith('phone:') && cid == null;
+    if (unknownNumber) facts.prompt = promptVersion();
+    // Unread as a fact (third review B): on an unknown number every entry with its strength (the 24 h
+    // flip re-sends it once — ruled); on any other item only the entries strong WITHOUT the clock
+    // (an archived recording): a weak placeholder, or a no-answer voicemail's first 24 h, never
+    // re-sends a client (at the deploy, when Quo's hold ends, at the 24 h mark).
+    const hashedUnread = unknownNumber ? [...unread] : [...unread].filter(([id]) => steady.has(id)).map(([id]) => [id, 1]);
+    if (hashedUnread.length) facts.unread = hashedUnread.sort((a, b) => a[0] - b[0]);
     const entry = { facts, hash: hashFacts(facts), idents, caseId: caseRow ? caseRow.case_id : null,
-      eventDates: events.map((e) => dateCol(e.event_date)), young };
+      eventDates: events.map((e) => dateCol(e.event_date)), young, unread: [...unread.keys()],
+      strongUnread: [...unread].filter(([, s]) => s === 1).map(([id]) => id), elsewhere, person, personHold };
     ctx.set(it.id, entry);
     if (!text) continue;
 
@@ -514,6 +903,8 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
     // an item with none is a bare call (decide() keeps it open).
     const inbound = [];
     let contentful = false;
+    let withheld = false;
+    let unheard = false;    // a shown call's recording (state not 'none') with no readable transcript of its own
     for (const r of inboundRefs) {
       if (r.t === 'mail_messages') {
         const m = mails.get(Number(r.id));
@@ -537,23 +928,20 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
         inbound.push(row);
         continue;
       }
-      const t = trByCall.get(Number(p.id));
+      const trs = trByCall.get(Number(p.id)) || [];
+      const med = mediaByCall.get(Number(p.id)) || [];
       const started = extra.started_at ? new Date(extra.started_at) : null;
       const ended = extra.ended_at ? new Date(extra.ended_at) : null;
       const secs = started && ended && !isNaN(started) && !isNaN(ended) ? Math.max(0, Math.round((ended - started) / 1000)) : null;
       const call = { channel: 'call', ...localWhen(r.at || started || p.processed_at), status: clip(extra.provider_status || '', 40) || null, seconds: secs };
-      const summary = t ? clip(t.summary_text, limits.transcriptChars) : '';
-      const full = t && t.state !== 'purged' ? clip(t.full_text, limits.transcriptChars) : '';
-      if (t && Number(t.restricted) === 1) call.content = 'withheld';
-      else if (summary) {
-        const s = asJson(t.summary) || {};
-        call.summary = summary;
-        call.reached_voicemail = s.reached_voicemail === true || t.media_kind === 'voicemail';
-        contentful = true;
-      } else if (full) {
-        call.transcript = full;
-        call.reached_voicemail = t.media_kind === 'voicemail' ? true : null;
-        contentful = true;
+      if (trs.some((t) => Number(t.restricted) === 1) || med.some((m) => Number(m.restricted) === 1)) { call.content = 'withheld'; withheld = true; }
+      else {
+        // T5 (review D3): every transcript of the call — one reads as it always did, two or more as `recordings`
+        const parts = trs.map(renderTranscript).filter(Boolean);
+        if (med.some((m) => m.state !== 'none' && !trs.some((t) => Number(t.media_id) === Number(m.id) && renderTranscript(t)))) unheard = true;
+        if (parts.length === 1) { const { kind, ...one } = parts[0]; Object.assign(call, one); }
+        else if (parts.length > 1) call.recordings = parts;
+        if (parts.length) contentful = true;
       }
       inbound.push(call);
     }
@@ -601,6 +989,19 @@ async function loadContext(db, items, { now = new Date(), text = true } = {}) {
     } : null;
     entry.render = { today: today.toISODate(), party, matter, channels: it.channels || '', inbound, last_outbound: outbound };
     entry.bareCall = !contentful;
+    entry.notShown = !contentful ? unseenWhy({ refs, trById, elsewhere }) : null;   // T5 (third review D)
+    entry.withheld = !contentful && withheld;    // T5: decide() keeps it open AND in Waiting
+    entry.unreadHold = !contentful && unread.size > 0;   // T5: nothing readable and something to read (withheld is decided first)
+    entry.unheardHold = !contentful && unheard;            // T5: nothing readable and a recording nobody could read
+    entry.holdClose = entry.strongUnread.length > 0;      // T5: a strong unread recording stops a close
+    // the report's measure: the most of a transcribed recording any segment leaves uncovered
+    const gaps = [...itemCalls].flatMap((id) => (trByCall.get(id) || []).map(unheardOf)).filter((x) => x != null);
+    entry.unheard = gaps.length ? Math.max(...gaps) : null;
+    const said = { item: it, refs, phones, trByCall, trById, mediaByCall, shownOutbound: outbound, person, elsewhere };
+    const ns = nothingSaid(said);
+    entry.foldVeto = ns.why;
+    entry.foldCall = ns.call;
+    if (rawVeto) entry.foldVetoRaw = nothingSaidWhy(said, { raw: true });   // the scorecard's before / after
   }
   return ctx;
 }
@@ -761,6 +1162,8 @@ async function writeVerdict(db, item, c, verdict, d, { callId, cfg }) {
   const want = personal ? null : verdict.want;
   const action = personal ? null : verdict.suggested_action;
   const owner = cfg.owners[verdict.owner_role] != null ? cfg.owners[verdict.owner_role] : cfg.owners.office;
+  // T5 (third review A): a person's act DURING the model call (an event newer than the one read at
+  // context time) makes the write a race — the next tick re-sends the item with the person hold.
   // A person's reassignment sticks for the life of the item (Follow-ups F4 review, 2026-12-10): when the
   // item has a 'reassigned' event the routed owner is NOT written — decided in this one UPDATE, never by
   // a read-then-write that a click between the two could slip past.
@@ -773,9 +1176,11 @@ async function writeVerdict(db, item, c, verdict, d, { callId, cfg }) {
               case_id = ?,
               ai_call_id = ?, triaged_at = UTC_TIMESTAMP(), triage_hash = ?,
               state = ?, closed_at = IF(? = 'open', NULL, UTC_TIMESTAMP()), closed_by = NULL, close_reason = ?
-        WHERE id = ? AND state = 'open' AND last_inbound_at <=> ?`,
+        WHERE id = ? AND state = 'open' AND last_inbound_at <=> ?
+          AND NOT EXISTS (SELECT 1 FROM followup_events p WHERE p.item_id = followup_items.id
+                            AND (p.actor LIKE 'user:%' OR p.actor = 'cta') AND p.id > ?)`,
       [verdict.category, verdict.needs_reply ? 1 : 0, want, action, verdict.priority, owner, c.caseId,
-        callId || null, c.hash, d.state, d.state, d.close_reason, item.id, item.last_inbound_at]);
+        callId || null, c.hash, d.state, d.state, d.close_reason, item.id, item.last_inbound_at, c.person || 0]);
     if (u.affectedRows !== 1) return false;
     await conn.query('INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, ?, ?, ?)', [item.id, 'system', d.action,
       JSON.stringify({ verdict: { ...verdict, want, suggested_action: action }, hash: c.hash, ai_call_id: callId || null, kept: d.kept,
@@ -812,7 +1217,8 @@ async function writeFailure(db, item, hash, code, why) {
 
 function newOut() {
   return { enabled: false, considered: 0, unchanged: 0, skipped_failures: 0, queued: 0, called: 0, triaged: 0, dismissed: 0,
-    no_reply_needed: 0, kept_restored: 0, kept_bare_call: 0, failed: 0, raced: 0, deferred: 0, capped: false, budget_stop: false, stop: null };
+    no_reply_needed: 0, kept_restored: 0, kept_bare_call: 0, kept_withheld: 0, kept_unread: 0, kept_unheard: 0, kept_person_acted: 0, kept_not_shown: 0, kept_no_message: 0, failed: 0, raced: 0, deferred: 0, capped: false, budget_stop: false, stop: null,
+    folded: [] };
 }
 
 /**
@@ -895,16 +1301,24 @@ async function runTriage(db, opts = {}) {
       await writeFailure(db, it, c.hash, r && r.ok ? 'invalid' : ((r && r.error) || 'failed'), v.why);
       continue;
     }
-    const d = decide(v.verdict, { restored: isRestored(restored, c), bareCall: c.bareCall, dropSet: cfg.dropCategories });
+    const d = decide(v.verdict, { restored: isRestored(restored, c), withheld: c.withheld, unread: c.unreadHold, unheard: c.unheardHold, personHold: c.personHold, notShown: !!c.notShown, holdClose: c.holdClose, bareCall: c.bareCall, dropSet: cfg.dropCategories, nothingSaid: c.foldVeto === null });
     if (opts.dryRun) {
-      (opts.log || console.log)(`item ${it.id} ${String(it.party_key).split(':')[0]} → ${d.action}${d.kept ? ` (kept: ${d.kept})` : ''} · ${v.verdict.category} · needs_reply ${v.verdict.needs_reply} · ${v.verdict.priority} · ${v.verdict.owner_role}${v.verdict.want ? ` · ${v.verdict.want}` : ''}`);
+      const veto = v.verdict.no_message && d.kept !== 'no_message' && c.foldVeto ? ` (no_message, not folded: ${c.foldVeto})` : '';
+      (opts.log || console.log)(`item ${it.id} ${String(it.party_key).split(':')[0]} → ${d.action}${d.kept ? ` (kept: ${d.kept})` : ''}${veto} · ${v.verdict.category} · needs_reply ${v.verdict.needs_reply} · ${v.verdict.priority} · ${v.verdict.owner_role}${v.verdict.want ? ` · ${v.verdict.want}` : ''}`);
       out[d.action === 'triaged' ? 'triaged' : d.action]++;
+      if (d.kept === 'no_message') { out.kept_no_message++; out.folded.push(it.id); }
       continue;
     }
     const wrote = await writeVerdictOrRace(db, it, c, v.verdict, d, { callId: r.callId, cfg });
     if (!wrote) { out.raced++; continue; }
     if (d.kept === 'restored') out.kept_restored++;
     if (d.kept === 'bare_call') out.kept_bare_call++;
+    if (d.kept === 'withheld') out.kept_withheld++;
+    if (d.kept === 'unread') out.kept_unread++;
+    if (d.kept === 'unheard') out.kept_unheard++;
+    if (d.kept === 'person_acted') out.kept_person_acted++;
+    if (d.kept === 'not_shown') out.kept_not_shown++;
+    if (d.kept === 'no_message') { out.kept_no_message++; out.folded.push(it.id); }
     out[d.action === 'triaged' ? 'triaged' : d.action]++;
   }
   out.duration_ms = Date.now() - t0;
@@ -913,5 +1327,6 @@ async function runTriage(db, opts = {}) {
 
 module.exports = {
   runTriage, readTriageConfig, loadContext, validateVerdict, decide, effectivePriority, hashFacts, bestCase, stripQuoted, safeJson,
+  saidWhy, summaryWhy, callWhy, transcriptWhy, unseenWhy, unheardOf, nothingSaidWhy, nothingSaid, callerText, stripSystem, SYSTEM_SPANS, SAID_MAX_CONTENT,
   callsToday, crashGrade, partyIdents, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
 };

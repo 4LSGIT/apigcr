@@ -4750,15 +4750,44 @@ prompt `lib/aiPrompts/followupTriage.js`; stage two of the sweep tick, under
 the same lock (one writer), never in the backfill, switch
 `followup_triage_enabled` (on unless `'0'`, seeded `'0'`). Invariants:
 (1) `triage_hash` covers only facts that change when something HAPPENS —
-inbound refs, settled transcript id + state, F1's own
+inbound refs, every settled transcript id + state of each call, F1's own
 `last_outbound_at` (an automated send never moves it), case id + stage,
 Scheduled event ids + dates in a window ANCHORED on the last inbound (never
-today), open task ids — never the clock, or every item is re-sent daily;
+today), open task ids; T5 adds two facts only where they apply, so every
+item without them hashes as before — the prompt version on a `phone:` party
+with no contact (a person's act is NOT a fact and re-sends nothing), and the
+unread recordings while any are (every entry with its strength on an unknown
+number; elsewhere only those strong without the clock — an archived recording —
+so a weak placeholder never re-sends a client); a call with two or more
+settled transcripts hashes differently from before T5 on every item, clients
+included — never the clock, or every item is re-sent daily (one exception: a
+no-answer call's pending voicemail is strong for 24 h, so that fact flips once);
 the rendered input (today, in N days) is built after hashing. (2) The model
-proposes, `decide()` closes: restored party → open; bare call (no readable
-text among what the model is shown) → open; dropped category → `dismissed`;
-`needs_reply` false → `no_reply_needed`. No free text closes anything; a
-failure never closes. (3) The item is JSON with `<`/`>` escaped inside
+proposes, `decide()` closes: restored party → open; no readable text + a
+withheld call → open, `kept: withheld`, in Waiting (T5); no readable text + a
+recording not read yet (pending / archived without a settled transcript, or
+the number's pending / unsettled voicemail within 2 h of a call) → open,
+`kept: unread`; no readable text + a media row not `none` that nobody could
+read (failed, gone, purged, skipped, empty) → open, `kept: unheard`; a person's
+event (`user:%`, `cta`) not older than `last_inbound_at`, ANY category → open,
+`kept: person_acted`, never closed or folded until a new inbound; bare call
+(no readable text, every media row `none` or none) → open, folded only when
+the model saw everything (`unseenWhy`: no inbound past the five shown, no
+unshown voicemail mark, no voicemail of the number nearby) — else `kept:
+not_shown`, in Waiting; a person's event newer than the one read before the
+model call makes the verdict write a race; a STRONG unread
+recording (archived unsettled, a no-answer call's voicemail in its first 24 h,
+an RC voicemail) + a verdict that would close → open, `kept: unread` (T5); dropped category → `dismissed`;
+`needs_reply` false → `no_reply_needed`; the model's `no_message` + category
+`unknown` + code's `nothingSaidWhy` null → still open, `kept: no_message`
+(T5: folds, never closes; every transcript of every call is read, all
+speakers, with only the matched SPAN of a recording / call-screen /
+firm-greeting phrase cut and transcriber noise tags dropped, and what is
+left is an allowlist — NO content word, no digit in any script, no non-Latin
+letter, no named party; any doubt — a recording untranscribed, skipped (short
+included) or heard short by > 15 s, the number's voicemail nearby, a withheld
+or unsettled transcript, a person's event or answer — refuses it). No free text
+closes anything; a failure never closes. (3) The item is JSON with `<`/`>` escaped inside
 aiService's untrusted block; the party never as a number (digits can still
 ride in bodies, SMS-gateway addresses, titles, docket numbers — design §13);
 no SSN, DOB or restricted content; outbound shown only when it reached this
@@ -4888,7 +4917,10 @@ actions + details). Invariants: (1) the effective state, the group and the
 dropped set are decided ONLY in the read model — an expired snooze reads
 `open` everywhere, at read time, never written back; `unknown_calls` = active
 + category `unknown` + `phone:` party + latest `triaged` event's `detail.kept`
-in `GROUP_MARKERS` (`bare_call`), never channels or text. (2) Every action is
+in `GROUP_MARKERS` (`bare_call`, `no_message`), never channels or text, and only
+while that fold is FRESH (`latestKept`): not older than `last_inbound_at`, and no
+`inbound` / `reopened` / person (`user:%`, `cta`) event after it
+(`FOLD_BREAKERS`) — else Waiting at once, no model call. (2) Every action is
 one `withTransaction(retries:0)`. An active item is locked in the SWEEP'S
 order — plain read of `open_uniq` on the pool BEFORE the span (inside, it
 would start the span's snapshot before the lock), then `… WHERE open_uniq = ?

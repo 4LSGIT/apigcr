@@ -530,7 +530,7 @@ d('Follow-ups actions + detail over HTTP (real MySQL)', () => {
       const [r] = await db.query("INSERT INTO ai_calls (prompt_key, model, status, consumer_ref, created_at) VALUES (?, ?, 'ok', ?, UTC_TIMESTAMP())",
         [o.promptKey, o.model, o.consumerRef]);
       return { callId: r.insertId, ok: true, json: { category: 'spam', needs_reply: false, handled_live: false, want: 'Sells SEO.',
-        suggested_action: 'Ignore.', priority: 'low', owner_role: 'office', ack_eligible: false } };
+        suggested_action: 'Ignore.', priority: 'low', owner_role: 'office', ack_eligible: false, no_message: false } };
     });
 
     test('a dismissed item re-opens; the real triage then never auto-drops the party — this item or a later one', async () => {

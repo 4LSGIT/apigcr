@@ -886,4 +886,4 @@ async function runSummarizeSweep(db) {
 }
 
 module.exports = { runSummarizeSweep, readConfig, limits, KEYS, LOCK_EXPR, PROMPT_KEY, consumerRef, FIRM_CONTEXT_MAX, STAFF_WHERE, MODELS, NOTE_FRAMING,
-  selfAddressHint, substantiveSpeakers, SUBSTANTIVE_MIN_WORDS, speechGate, SPEECH_MIN_WORDS, RECORDING, GATE_CUES };
+  selfAddressHint, substantiveSpeakers, SUBSTANTIVE_MIN_WORDS, speechGate, SPEECH_MIN_WORDS, RECORDING, GATE_CUES, sentencesOf };

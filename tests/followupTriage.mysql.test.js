@@ -72,7 +72,7 @@ const q = async (sql, p) => (await pool.query(sql, p))[0];
 
 // ── The model stub ───────────────────────────────────────────────────────────
 const V = (o = {}) => ({ category: 'client', needs_reply: true, handled_live: false, want: 'Wants a call back about the hearing.',
-  suggested_action: 'Call back.', priority: 'normal', owner_role: 'case', ack_eligible: true, ...o });
+  suggested_action: 'Call back.', priority: 'normal', owner_role: 'case', ack_eligible: true, no_message: false, ...o });
 let answer;          // (opts, db) => what aiService.call returns (without callId)
 let seen;            // every aiService.call opts, in order
 function installAi() {
@@ -216,6 +216,9 @@ d('followup triage — real engine', () => {
     const u = new URL(URL_);
     const dbName = u.pathname.replace(/^\//, '');
     if (!/_test$/.test(dbName)) throw new Error('YC_TEST_MYSQL_URL must name a *_test database');
+    if (!['127.0.0.1', 'localhost'].includes(u.hostname) || Number(u.port || 3306) === 3306) {
+      throw new Error('YC_TEST_MYSQL_URL must name a LOCAL database on a port other than 3306 (3306 is production here)');
+    }
     const root = await mysql.createConnection({ host: u.hostname, port: Number(u.port || 3306), user: decodeURIComponent(u.username),
       password: decodeURIComponent(u.password || '') });
     await root.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
@@ -249,6 +252,721 @@ d('followup triage — real engine', () => {
   });
   afterAll(async () => { if (pool) await pool.end(); });
   beforeEach(() => reset());
+
+  // ── T5: the no_message marker — folds, never closes ───────────────────────
+  describe('T5 — "caller said nothing" (no_message): folds into unknown callers, never closes', () => {
+    const NM = (o = {}) => V({ category: 'unknown', needs_reply: true, want: null, suggested_action: 'Call back if you wish.', priority: 'low',
+      owner_role: 'office', ack_eligible: false, no_message: true, ...o });
+    const EMPTY = { follow_up: { needed: false, why: '' }, parties: [{ speaker: 'A', role: 'other', name: null }], commitments: [], dates: [] };
+    async function media(callId, { state = 'archived', restricted = 0, kind = 'voicemail', duration = 5 } = {}) {
+      const r = await q("INSERT INTO comms_media (channel, kind, source_table, source_id, restricted, state, duration_s) VALUES ('phone', ?, 'phone_event_log', ?, ?, ?, ?)",
+        [kind, callId, restricted, state, state === 'archived' ? duration : null]);
+      return r.insertId;
+    }
+    // segments: undefined = one segment of full_text ending at 3 s (the recording is 5 s: covered); null = none
+    async function trans(callId, mediaId, { state = 'summarized', full_text = 'Hello? Hello?', summary = EMPTY,
+      summary_text = 'The caller said hello and hung up without leaving a message.', skip_reason = null, segments } = {}) {
+      const segs = segments === undefined ? (full_text && full_text.trim() && ['transcribed', 'summarized'].includes(state) ? [{ s: 'A', a: 0, b: 3, t: full_text }] : null) : segments;
+      const r = await q('INSERT INTO comms_transcripts (media_id, phone_event_id, state, full_text, summary, summary_text, skip_reason, segments) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [mediaId, callId, state, full_text, summary == null ? null : JSON.stringify(summary), summary_text, skip_reason, segs == null ? null : JSON.stringify(segs)]);
+      return r.insertId;
+    }
+    /** An unknown number's calls, each with a voicemail and a transcript (o.tr) unless o.noTranscript; o.media its media row. */
+    async function caller(phone, { calls = 1, tr: t = {}, media: m = {}, noTranscript = false, extra = [], last = T } = {}) {
+      const refs = [];
+      const ids = [];
+      for (let i = 0; i < calls; i++) {
+        const c = await callIn(phone, { at: last });
+        ids.push(c);
+        const mid = await media(c, m);
+        if (!noTranscript) await trans(c, mid, t);
+        refs.push(['phone_event_log', c]);
+      }
+      const id = await item({ party: `phone:${phone}`, refs: [...refs, ...extra], channels: 'call,voicemail', last });
+      return { id, calls: ids };
+    }
+    const lastTriaged = async (id) => (await evs(id)).filter((e) => e.action === 'triaged').pop();
+    const veto = async (id) => (await triage.loadContext(pool, [await row(id)], { now: NOW })).get(id).foldVeto;
+    const groupOf = async (id) => {
+      const list = require('../services/followupListService');
+      const res = await list.listFollowups(pool, { now: NOW });
+      return (res.rows.find((r) => r.id === id) || {}).group;
+    };
+    beforeEach(() => { answer = () => ({ ok: true, json: NM() }); });
+
+    test('model and code agree → the item stays OPEN, kept no_message; the page and the digest fold it', async () => {
+      const { id } = await caller('2025550100');
+      const r = await tri();
+      expect(r).toMatchObject({ called: 1, triaged: 1, kept_no_message: 1, folded: [id], dismissed: 0, no_reply_needed: 0 });
+      expect(await row(id)).toMatchObject({ state: 'open', category: 'unknown', needs_reply: 1, close_reason: null, closed_at: null });
+      expect((await lastTriaged(id)).detail).toMatchObject({ kept: 'no_message', prompt_version: 'v5', verdict: { no_message: true } });
+      expect(await groupOf(id)).toBe('unknown_calls');
+      const list = require('../services/followupListService');
+      const digest = require('../services/followupDigestService');
+      const g = digest.group((await list.listFollowups(pool, { now: NOW })).rows, { since: new Date(0) });
+      expect(g.unknown).toEqual({ count: 1, ids: [id] });
+      expect([g.due_soon, g.new, g.open].flat().map((x) => x.id)).not.toContain(id);
+    });
+
+    test.each([
+      // no readable text and no recording (every media row 'none') is F2's bare call; T5 adds the calls that HAVE text saying nothing
+      ['no recording: the provider listed none', { media: { state: 'none' }, noTranscript: true }, 'bare_call', null],
+      ['hold music', { tr: { full_text: '[music]' } }, 'no_message', null],
+      ['three calls, each a hang-up', { calls: 3 }, 'no_message', null],
+    ])('folds: %s', async (_n, o, kept, why) => {
+      const { id } = await caller('2025550101', o);
+      await tri();
+      expect((await lastTriaged(id)).detail.kept).toBe(kept);
+      expect(await veto(id)).toBe(why);
+      expect(await groupOf(id)).toBe('unknown_calls');
+    });
+
+    test.each([
+      // re-review Q1 / M3: no readable text and a recording nobody could read → held in Waiting, never a bare call
+      ['a short media the archive skipped (never listened to)', { tr: { state: 'skipped', skip_reason: 'short', full_text: null, summary: null, summary_text: null } }, 'skipped_short'],
+      ['a recording skipped over the cap', { tr: { state: 'skipped', skip_reason: 'over_cap', full_text: null, summary: null, summary_text: null } }, 'skipped_over_cap'],
+      ['a transcript of nothing', { tr: { state: 'transcribed', full_text: '   ', summary: null, summary_text: null } }, 'unheard_remainder'],
+      ['a recording that failed to fetch, no transcript', { media: { state: 'failed' }, noTranscript: true }, 'recording_untranscribed'],
+      ['a recording gone at the provider, no transcript', { media: { state: 'gone' }, noTranscript: true }, 'recording_untranscribed'],
+      ['a purged transcript', { media: { state: 'purged' }, tr: { state: 'purged', full_text: null, summary: null, summary_text: null } }, 'transcript_purged'],
+    ])('held, never folded: %s → kept unheard, in Waiting', async (_n, o, why) => {
+      const { id } = await caller('2025550135', o);
+      expect(await veto(id)).toBe(why);
+      expect(await tri()).toMatchObject({ kept_unheard: 1, kept_bare_call: 0 });
+      expect((await lastTriaged(id)).detail.kept).toBe('unheard');
+      expect(await row(id)).toMatchObject({ state: 'open' });
+      expect(await groupOf(id)).toBe('main');
+    });
+
+    test('a call with no transcript folds only when the provider listed no recording (media state none)', async () => {
+      const a = await caller('2025550102', { calls: 1 });
+      const c2 = await callIn('2025550102', { at: T });
+      await media(c2, { state: 'none' });
+      await q("UPDATE followup_items SET source_refs = JSON_ARRAY_APPEND(source_refs, '$', JSON_OBJECT('t', 'phone_event_log', 'id', ?, 'at', '2026-12-08T15:00:00Z')) WHERE id = ?", [c2, a.id]);
+      expect(await veto(a.id)).toBeNull();
+      await q("UPDATE comms_media SET state = 'archived' WHERE source_id = ?", [c2]);
+      expect(await veto(a.id)).toBe('recording_untranscribed');
+      await q('DELETE FROM comms_media WHERE source_id = ?', [c2]);
+      expect(await veto(a.id)).toBe('no_media_row');
+    });
+
+    // Each doubt keeps the item unfolded — the model saying no_message is never enough.
+    test.each([
+      ['a callback request', { tr: { full_text: 'Hi, please call me back.' } }, 'request'],
+      ['a digit string', { tr: { full_text: 'two four eight five five five' } }, 'digits'],
+      ['a name', { tr: { full_text: 'Hello, this is Sam.' } }, 'name'],
+      ['a matter word', { tr: { full_text: 'It is about my case.' } }, 'matter'],
+      ['two content words no pattern names', { tr: { full_text: 'Anybody home?' } }, 'words'],
+      ['a non-Latin message', { tr: { full_text: 'שלום' } }, 'not_latin'],
+      ['16 s of the recording no segment covers', { tr: { segments: [{ s: 'A', a: 0, b: 4, t: 'Hello?' }] }, media: { duration: 20 } }, 'unheard_remainder'],
+      ['a transcript with no segments', { tr: { segments: null } }, 'unheard_remainder'],
+      ['the summary asks for follow-up', { tr: { summary: { follow_up: { needed: true, why: 'x' } } } }, 'follow_up'],
+      ['the summary names the caller', { tr: { summary: { ...EMPTY, parties: [{ speaker: 'A', role: 'other', name: 'Sam' }] } } }, 'name'],
+      ['the summary heard a date', { tr: { summary: { ...EMPTY, dates: [{ what: 'x', date_text: 'Monday', quote: 'Monday' }] } } }, 'dates'],
+      ['a digit in the summary prose', { tr: { summary_text: 'A 4 second voicemail.' } }, 'digits'],
+      ['summarized without its JSON', { tr: { summary: null } }, 'no_summary_json'],
+      // a withheld call with nothing readable beside it: kept 'withheld' — open and in Waiting, never folded
+      ['restricted media', { media: { restricted: 1 } }, 'restricted', 'withheld'],
+      ['a transcript still pending', { tr: { state: 'pending' } }, 'transcript_pending'],
+      ['a failed transcript', { tr: { state: 'failed' } }, 'transcript_failed'],
+      ['a purged transcript', { tr: { state: 'purged' } }, 'transcript_purged'],
+      ['skipped over the cap', { tr: { state: 'skipped', skip_reason: 'over_cap', full_text: 'Hello?' } }, 'skipped_over_cap'],
+      ['more calls than the model saw', { calls: 6 }, 'more_than_shown'],
+    ])('fails open: %s', async (_n, o, why, kept = null) => {
+      const { id } = await caller('2025550103', o);
+      expect(await veto(id)).toBe(why);
+      await tri();
+      expect((await lastTriaged(id)).detail.kept).toBe(kept);
+      expect(await groupOf(id)).toBe('main');
+      expect((await row(id)).state).toBe('open');
+    });
+
+    test('a withheld call beside a text that says something is decided normally (withheld is only for "nothing readable")', async () => {
+      const c = await callIn('2025550104');
+      await trans(c, await media(c, { restricted: 1 }), {});              // shown as content: 'withheld'
+      const s = await phoneEv({ other: '2025550104', body: 'Buy cheap pills' });
+      const id = await item({ party: 'phone:2025550104', refs: [['phone_event_log', c], ['phone_event_log', s]], channels: 'sms,call' });
+      answer = () => ({ ok: true, json: NM({ category: 'spam' }) });
+      await tri();
+      expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'dismissed' });
+    });
+
+    test('fails open: a text or an email among what they left, a person\'s answer, a voicemail the model was not shown', async () => {
+      const a = await caller('2025550105');
+      const s = await phoneEv({ other: '2025550105', body: 'hello' });
+      await q("UPDATE followup_items SET source_refs = JSON_ARRAY_INSERT(source_refs, '$[0]', JSON_OBJECT('t', 'phone_event_log', 'id', ?, 'at', '2026-12-08T15:00:00Z')) WHERE id = ?", [s, a.id]);
+      expect(await veto(a.id)).toBe('not_calls_only');
+      const b = await caller('2025550106');
+      await q("UPDATE followup_items SET last_outbound_at = '2026-12-08 14:00:00' WHERE id = ?", [b.id]);
+      expect(await veto(b.id)).toBe('outbound');
+      const c = await caller('2025550107');
+      const other = await callIn('2025550109');
+      const vmId = await trans(other, await media(other), {});
+      await q("UPDATE followup_items SET source_refs = JSON_ARRAY_APPEND(source_refs, '$', JSON_OBJECT('t', 'comms_transcripts', 'id', ?, 'at', '2026-12-08T15:00:00Z')) WHERE id = ?", [vmId, c.id]);
+      expect(await veto(c.id)).toBe('voicemail_not_shown');
+      const m = await mailIn({ from: 'x@example.org', body: 'hello' });
+      const e = await item({ party: 'phone:2025550108', refs: [['mail_messages', m]], channels: 'email' });
+      expect(await veto(e)).toBe('not_calls_only');
+      await tri();
+      for (const id of [a.id, b.id, c.id, e]) expect((await lastTriaged(id)).detail.kept).not.toBe('no_message');
+    });
+
+    test('a contact\'s call, a lead or a client, and a model that says no_message false never fold', async () => {
+      await contact(201, { phones: ['2025550110'] });
+      const c1 = await callIn('2025550110');
+      await trans(c1, await media(c1), {});
+      const known = await item({ party: 'contact:201', contact: 201, refs: [['phone_event_log', c1]], channels: 'call' });
+      expect(await veto(known)).toBe('not_unknown_number');
+      // each half of "an unknown number" on its own: a phone: key already tied to a contact, and a key that is not a phone
+      const tied = await caller('2025550115');
+      await q('UPDATE followup_items SET contact_id = 201 WHERE id = ?', [tied.id]);
+      expect(await veto(tied.id)).toBe('not_unknown_number');
+      const notPhone = await caller('2025550116');
+      await q("UPDATE followup_items SET party_key = 'email:nobody@example.org' WHERE id = ?", [notPhone.id]);
+      expect(await veto(notPhone.id)).toBe('not_unknown_number');
+      await q('DELETE FROM followup_items WHERE id IN (?)', [[tied.id, notPhone.id]]);
+      const lead = await caller('2025550112');
+      const client = await caller('2025550113');
+      const plain = await caller('2025550114');
+      answer = (o) => ({ ok: true, json: itemOf(o) === lead.id ? NM({ category: 'lead' }) : itemOf(o) === client.id ? NM({ category: 'client' })
+        : itemOf(o) === plain.id ? NM({ no_message: false }) : NM() });
+      const r = await tri();
+      expect(r.kept_no_message).toBe(0);
+      for (const id of [known, lead.id, client.id, plain.id]) {
+        expect((await lastTriaged(id)).detail.kept).toBeNull();
+        expect(await groupOf(id)).toBe('main');
+      }
+    });
+
+    test('never closes: no_message with needs_reply false closes exactly as before (no_reply_needed); a dropped category dismisses', async () => {
+      const a = await caller('2025550117');
+      const b = await caller('2025550118');
+      answer = (o) => ({ ok: true, json: itemOf(o) === a.id ? NM({ needs_reply: false }) : NM({ category: 'spam' }) });
+      await tri();
+      expect(await row(a.id)).toMatchObject({ state: 'done', close_reason: 'no_reply_needed' });
+      expect(await row(b.id)).toMatchObject({ state: 'dismissed', close_reason: 'dismissed' });
+    });
+
+    test('restored, reassigned or flagged never fold; a reassign or flag AFTER the fold unfolds it with no model call', async () => {
+      // restored party: an older closed item of the same number was restored by a person
+      const old = await item({ party: 'phone:2025550119', refs: [['phone_event_log', await callIn('2025550119')]], state: 'dismissed', closeReason: 'dismissed', channels: 'call' });
+      await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'user:5', 'restored', '{}')", [old]);
+      await q("UPDATE followup_items SET state = 'done', close_reason = 'merged', open_uniq = NULL WHERE id = ?", [old]).catch(() => {});
+      const restored = await caller('2025550119');
+      const reassigned = await caller('2025550120');
+      await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'user:5', 'reassigned', '{\"from\":null,\"to\":5}')", [reassigned.id]);
+      const flagged = await caller('2025550121');
+      await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'user:6', 'flagged', '{\"task_id\":1,\"to\":6}')", [flagged.id]);
+      expect(await veto(reassigned.id)).toBe('person_acted');
+      expect(await veto(flagged.id)).toBe('person_acted');
+      await tri();
+      expect((await lastTriaged(restored.id)).detail.kept).toBe('restored');
+      // the act is newer than the last inbound: the person hold (the manager's ruling) — open, in Waiting
+      expect((await lastTriaged(reassigned.id)).detail.kept).toBe('person_acted');
+      expect((await lastTriaged(flagged.id)).detail.kept).toBe('person_acted');
+      for (const x of [reassigned, flagged]) expect(await groupOf(x.id)).toBe('main');
+      // a folded item a person then touches (re-review M1): the act is not a fact — nothing is re-sent, so no
+      // verdict can close what the person routed — and the read model puts it in Waiting at once
+      const later = await caller('2025550123');
+      await tri();
+      expect((await lastTriaged(later.id)).detail.kept).toBe('no_message');
+      expect(await groupOf(later.id)).toBe('unknown_calls');
+      await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'user:6', 'flagged', '{\"task_id\":2,\"to\":6}')", [later.id]);
+      expect(await tri()).toMatchObject({ called: 0, unchanged: 4 });
+      expect((await lastTriaged(later.id)).detail.kept).toBe('no_message');
+      expect(await row(later.id)).toMatchObject({ state: 'open' });
+      expect(await groupOf(later.id)).toBe('main');
+    });
+
+    test.each([
+      ['a digest button (actor cta) after the fold', (id) => q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'cta', 'snoozed')", [id])],
+      ['an inbound event after the fold', (id) => q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'system', 'inbound')", [id])],
+      ['a reopened event after the fold', (id) => q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'system', 'reopened')", [id])],
+      ['a last inbound later than the fold\'s event', (id) => q("UPDATE followup_items SET last_inbound_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) WHERE id = ?", [id])],
+    ])('M2: a fold is fresh or it is Waiting — %s → main at once, no model call', async (_n, bend) => {
+      const { id } = await caller('2025550136');
+      await tri();
+      expect(await groupOf(id)).toBe('unknown_calls');
+      await setSettings({ followup_triage_enabled: '0' });   // a re-triage that never comes
+      await bend(id);
+      expect(await groupOf(id)).toBe('main');
+      const list = require('../services/followupListService');
+      const digest = require('../services/followupDigestService');
+      expect(digest.group((await list.listFollowups(pool, { now: NOW })).rows, { since: new Date(0) }).unknown.count).toBe(0);
+    });
+    test('M2: a system event that is not an inbound (a failed triage) leaves the fold as it is', async () => {
+      const { id } = await caller('2025550137');
+      await tri();
+      await q("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'system', 'triage_failed', '{}')", [id]);
+      expect(await groupOf(id)).toBe('unknown_calls');
+    });
+
+    test('a folded item that gets a NEW inbound with content unfolds — even when the model still says no_message', async () => {
+      const { id } = await caller('2025550124');
+      await tri();
+      expect(await groupOf(id)).toBe('unknown_calls');
+      const c = await callIn('2025550124', { at: '2026-12-08 16:00:00' });
+      await trans(c, await media(c), { full_text: 'Hi, it is about my case, please call me back.', summary: { ...EMPTY, follow_up: { needed: true, why: 'call back' } } });
+      await q("UPDATE followup_items SET source_refs = JSON_ARRAY_INSERT(source_refs, '$[0]', JSON_OBJECT('t', 'phone_event_log', 'id', ?, 'at', '2026-12-08T16:00:00Z')), last_inbound_at = '2026-12-08 16:00:00' WHERE id = ?", [c, id]);
+      const r = await tri();
+      expect(r).toMatchObject({ called: 1, kept_no_message: 0 });
+      expect((await lastTriaged(id)).detail.kept).toBeNull();
+      expect(await groupOf(id)).toBe('main');
+    });
+
+    // T5 review: the CALLER's words — synthetic shapes of the firm's greeting and a call screen, never a real transcript
+    const GREET = 'Thank you for calling. How can I help you?';
+    const NAMED = 'Thank you for calling the law office, this is Avery. How can I help you?';
+    const SCREEN = 'Please state your name after the tone and Google Voice will try to connect you.';
+    const roles = (o = {}) => ({ ...EMPTY, parties: [{ speaker: 'A', role: 'firm', name: null }, { speaker: 'B', role: 'other', name: null }], ...o });
+    test.each([
+      ['the firm\'s stock greeting, then a hello (roles known)', { full_text: `${GREET} Hello? Hello?`, segments: [{ s: 'A', t: GREET }, { s: 'B', t: 'Hello? Hello?' }], summary: roles() }],
+      ['a call screen\'s prompt and nothing else (transcribed, no roles)', { state: 'transcribed', full_text: SCREEN, segments: [{ s: 'A', t: SCREEN }], summary: null, summary_text: null }],
+      ['a call screen, then silence from the caller', { full_text: `${SCREEN} Hm.`, segments: [{ s: 'A', t: SCREEN }, { s: 'B', t: 'Hm.' }], summary: roles({ parties: [{ speaker: 'A', role: 'other', name: null }, { speaker: 'B', role: 'other', name: null }] }) }],
+    ])('folds on the caller\'s words: %s', async (_n, t) => {
+      const { id } = await caller('2025550125', { tr: t });
+      expect(await veto(id)).toBeNull();
+      await tri();
+      expect((await lastTriaged(id)).detail.kept).toBe('no_message');
+      expect(await groupOf(id)).toBe('unknown_calls');
+    });
+    test.each([
+      ['the caller says their name to the screen', { full_text: `${SCREEN} It's Dana.`, segments: [{ s: 'A', t: SCREEN }, { s: 'B', t: "It's Dana." }], summary: roles() }, 'name'],
+      ['the caller asks for a call back after the greeting', { full_text: `${GREET} Please call me.`, segments: [{ s: 'A', t: GREET }, { s: 'B', t: 'Please call me.' }], summary: roles() }, 'request'],
+      ['a role reversal (both firm) drops nobody: the caller\'s words still count', { full_text: `${GREET} Call me back.`, segments: [{ s: 'A', t: GREET }, { s: 'B', t: 'Call me back.' }],
+        summary: roles({ parties: [{ speaker: 'A', role: 'firm', name: null }, { speaker: 'B', role: 'firm', name: null }] }) }, 'request'],
+      ['a greeting that names the firm and a person: nobody is dropped by speaker, so it counts', { full_text: `${NAMED} Hello?`, segments: [{ s: 'A', t: NAMED }, { s: 'B', t: 'Hello?' }], summary: roles() }, 'name'],
+      ['the firm side\'s own words beyond the stock greeting count too', { full_text: `${GREET} One moment, please. Hello?`, segments: [{ s: 'A', t: `${GREET} One moment, please.` }, { s: 'B', t: 'Hello?' }], summary: roles() }, 'request'],
+      ['a digit the caller left after the greeting still counts', { full_text: `${GREET} 248.`, segments: [{ s: 'A', t: GREET }, { s: 'B', t: '248.' }], summary: roles() }, 'digits'],
+    ])('still refuses: %s', async (_n, t, why) => {
+      const { id } = await caller('2025550126', { tr: t });
+      expect(await veto(id)).toBe(why);
+      await tri();
+      expect((await lastTriaged(id)).detail.kept).toBeNull();
+      expect(await groupOf(id)).toBe('main');
+    });
+    test('foldChecks reports the old reading beside the new, and when an untranscribed recording\'s call was logged', async () => {
+      const evalScript = require('../scripts/followupsF2Eval');
+      const g = await caller('2025550127', { tr: { full_text: `${GREET} Hello?`, segments: [{ s: 'A', t: GREET }, { s: 'B', t: 'Hello?' }], summary: roles() } });
+      const u = await caller('2025550128', { noTranscript: true });
+      await q("UPDATE followup_items SET category = 'unknown' WHERE id IN (?)", [[g.id, u.id]]);
+      await q("UPDATE phone_event_log SET processed_at = '2026-12-06 09:00:00' WHERE id = ?", [u.calls[0]]);
+      const checks = await evalScript.foldChecks(pool, { now: NOW });
+      const by = Object.fromEntries(checks.map((c) => [c.id, c]));
+      expect(by[g.id]).toMatchObject({ raw_veto: 'request', veto: null, call: null, unheard: 5, elsewhere: 0 });
+      expect(by[u.id]).toMatchObject({ raw_veto: 'recording_untranscribed', veto: 'recording_untranscribed', call: u.calls[0] });
+      expect(new Date(by[u.id].call_at).toISOString()).toBe('2026-12-06T09:00:00.000Z');
+      const L = evalScript.formatFolds(checks, null, { now: NOW });
+      expect(L).toContain('  was request 1 → passes now 1');
+      expect(L).toContain(`recording_untranscribed 1: older than a day 1 (items ${u.id})`);
+    });
+
+    test('the eval script: foldChecks (read-only, code\'s half), the scorecard\'s group, and the dry ask that writes nothing', async () => {
+      const evalScript = require('../scripts/followupsF2Eval');
+      const a = await caller('2025550129');
+      const b = await caller('2025550130', { tr: { full_text: 'Please call me back.' } });
+      await contact(202, { phones: ['2025550131'] });
+      const c1 = await callIn('2025550131');
+      await trans(c1, await media(c1), {});
+      await item({ party: 'contact:202', contact: 202, refs: [['phone_event_log', c1]], channels: 'call' });
+      await tri();
+      const d = await caller('2025550132');                                    // untriaged; the scan reads category unknown only
+      await q("UPDATE followup_items SET category = 'unknown' WHERE id = ?", [d.id]);
+      const before = await q('SELECT COUNT(*) n FROM followup_events');
+      const checks = await evalScript.foldChecks(pool, { now: NOW });
+      expect(checks).toMatchObject([
+        { id: a.id, veto: null, bare_call: false, kept: 'no_message', group: 'unknown_calls' },
+        { id: b.id, veto: 'request', bare_call: false, kept: null, group: 'main' },
+        { id: d.id, veto: null, bare_call: false, kept: null, group: 'main' },
+      ]);
+      const items = await evalScript.loadEvalItems(pool, new Date('2026-12-01T00:00:00Z'));
+      const byId = Object.fromEntries(items.map((x) => [x.id, [x.kept, x.group]]));
+      expect(byId[a.id]).toEqual(['no_message', 'unknown_calls']);
+      expect(byId[b.id]).toEqual([null, 'main']);
+      const dry = await triage.runTriage(pool, { now: NOW, dryRun: true, ids: [d.id], limit: 1, log: () => {} });
+      expect(dry).toMatchObject({ called: 1, folded: [d.id] });
+      expect(evalScript.formatFolds(checks, dry).pop()).toBe('\nwould fold 2 of 3 open unknown items');
+      expect(await q('SELECT COUNT(*) n FROM followup_events')).toEqual(before);
+      expect((await row(d.id)).triaged_at).toBeNull();
+    });
+
+    test('review D4 / M1: a new prompt version re-sends only the unknown numbers; a person\'s act is no fact and re-sends nothing', async () => {
+      const { id: client } = await clientItem();
+      const { id: unknown } = await caller('2025550138');
+      const { id: acted } = await caller('2025550139');
+      await q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'cta', 'snoozed')", [acted]);
+      await tri();
+      expect(await tri()).toMatchObject({ called: 0, unchanged: 3 });
+      const facts = async (id) => (await triage.loadContext(pool, [await row(id)], { now: NOW, text: false })).get(id).facts;
+      expect(await facts(unknown)).toMatchObject({ prompt: 'v5' });
+      expect(await facts(acted)).toMatchObject({ prompt: 'v5' });
+      expect(await facts(client)).not.toHaveProperty('prompt');
+      for (const id of [client, unknown, acted]) expect(await facts(id)).not.toHaveProperty('person');
+      expect(Object.keys(await facts(client)).sort()).toEqual(['calls', 'case', 'contact', 'events', 'inbound', 'outbound', 'party', 'tasks']);
+      const p = require('../lib/aiPrompts/followupTriage');
+      const was = p.version;
+      p.version = 'v-next';
+      try {
+        expect(await tri()).toMatchObject({ called: 2 });
+        expect(seen.slice(-2).map(itemOf).sort((a, b) => a - b)).toEqual([unknown, acted].sort((a, b) => a - b));
+        expect(await tri()).toMatchObject({ called: 0, unchanged: 3 });
+      } finally { p.version = was; }
+      await tri();
+      // a person's act (page or button) after that: not a fact — the hash is unchanged, nothing is sent
+      const before = (await row(unknown)).triage_hash;
+      await q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'user:6', 'reassigned')", [unknown]);
+      await q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'cta', 'done')", [unknown]);
+      expect(await tri()).toMatchObject({ called: 0, unchanged: 3 });
+      expect((await triage.loadContext(pool, [await row(unknown)], { now: NOW, text: false })).get(unknown).hash).toBe(before);
+    });
+    test('M1: a phone: item that already has a contact (between a match and its re-key) carries no prompt fact', async () => {
+      await contact(102);
+      const { id } = await caller('2025550140');
+      const facts = async () => (await triage.loadContext(pool, [await row(id)], { now: NOW, text: false })).get(id).facts;
+      expect(await facts()).toMatchObject({ prompt: 'v5' });
+      await q('UPDATE followup_items SET contact_id = 102 WHERE id = ?', [id]);
+      expect(await facts()).not.toHaveProperty('prompt');
+    });
+
+    // the manager's ruling: a person's act after the last inbound — triage never closes, never folds
+    const bump = async (fn) => {
+      const p = require('../lib/aiPrompts/followupTriage');
+      const was = p.version;
+      p.version = 'v-next';
+      try { return await fn(); } finally { p.version = was; }
+    };
+    test.each([
+      ['reassigned on the page', 'user:6', 'reassigned'],
+      ['flagged on the page', 'user:6', 'flagged'],
+      ['snoozed by a digest button', 'cta', 'snoozed'],
+    ])('a person\'s act (%s), then a v5 re-send with a dismissing verdict → open, kept person_acted; a newer inbound → ordinary', async (_n, actor, action) => {
+      const { id } = await caller('2025550141');
+      await tri();
+      await q("INSERT INTO followup_events (item_id, actor, action, at) VALUES (?, ?, ?, '2026-12-08 17:00:00')", [id, actor, action]);
+      answer = () => ({ ok: true, json: NM({ category: 'spam', needs_reply: false }) });
+      await bump(async () => {
+        expect(await tri()).toMatchObject({ called: 1, kept_person_acted: 1, dismissed: 0, no_reply_needed: 0 });
+        expect(await row(id)).toMatchObject({ state: 'open', close_reason: null });
+        const t = await lastTriaged(id);
+        expect(t.detail.kept).toBe('person_acted');
+        expect(t.detail.verdict).toMatchObject({ category: 'spam', needs_reply: false });   // the fields are written
+        expect(await groupOf(id)).toBe('main');
+        const c = await callIn('2025550141', { at: '2026-12-08 18:00:00' });
+        await trans(c, await media(c));
+        await q("UPDATE followup_items SET source_refs = JSON_ARRAY_INSERT(source_refs, '$[0]', JSON_OBJECT('t', 'phone_event_log', 'id', ?, 'at', '2026-12-08T18:00:00Z')), last_inbound_at = '2026-12-08 18:00:00' WHERE id = ?", [c, id]);
+        expect(await tri()).toMatchObject({ called: 1, kept_person_acted: 0, dismissed: 1 });
+        expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'dismissed' });
+      });
+    });
+    test('the person hold is any category\'s: a client a person acted on is not closed by a re-send (a new task); a newer mail → ordinary', async () => {
+      const { id } = await clientItem();
+      answer = () => ({ ok: true, json: V() });
+      await tri();
+      await q("INSERT INTO followup_events (item_id, actor, action, at) VALUES (?, 'user:6', 'reassigned', '2026-12-08 17:00:00')", [id]);
+      await task('case', 'C-1001', { title: 'File the amendment' });
+      answer = () => ({ ok: true, json: V({ needs_reply: false }) });
+      expect(await tri()).toMatchObject({ called: 1, kept_person_acted: 1, no_reply_needed: 0 });
+      expect(await row(id)).toMatchObject({ state: 'open' });
+      expect((await lastTriaged(id)).detail.kept).toBe('person_acted');
+      const m = await mailIn({ body: 'Thanks, nothing else needed.', at: '2026-12-08 18:00:00' });
+      await q("UPDATE followup_items SET source_refs = JSON_ARRAY_INSERT(source_refs, '$[0]', JSON_OBJECT('t', 'mail_messages', 'id', ?, 'at', '2026-12-08T18:00:00Z')), last_inbound_at = '2026-12-08 18:00:00' WHERE id = ?", [m, id]);
+      expect(await tri()).toMatchObject({ called: 1, kept_person_acted: 0, no_reply_needed: 1 });
+      expect(await row(id)).toMatchObject({ state: 'done', close_reason: 'no_reply_needed' });
+    });
+    test('the same second as the last inbound counts as after the act (fail closed); one second before it does not hold', async () => {
+      const { id: a } = await caller('2025550143');
+      const { id: b } = await caller('2025550144');
+      await q("INSERT INTO followup_events (item_id, actor, action, at) VALUES (?, 'user:6', 'reassigned', ?), (?, 'user:6', 'reassigned', '2026-12-08 14:59:59')", [a, T, b]);
+      const ctx = await triage.loadContext(pool, [await row(a), await row(b)], { now: NOW, text: false });
+      expect(ctx.get(a).personHold).toBe(true);
+      expect(ctx.get(b).personHold).toBe(false);
+    });
+
+    // ── T5 review: every recording read, nothing unread folds ───────────────
+    describe('review: every transcript and recording of a call, voicemails near it, the holds', () => {
+      const vmAt = (phone, at, { state = 'pending', source = 'rc_message', id = 9001 } = {}) =>
+        q("INSERT INTO comms_media (channel, kind, source_table, source_id, party, captured_at, state) VALUES ('phone', 'voicemail', ?, ?, ?, ?, ?)",
+          [source, id, phone, at, state]);
+      test('D3: a voicemail transcript with a name and a number beside a newer silent call recording → refused, and the model is shown both', async () => {
+        const c = await callIn('2025550134');
+        const vm = await media(c, { kind: 'voicemail' });
+        await trans(c, vm, { full_text: 'This is Sam, call me at two four eight five five five.', summary: { ...EMPTY, parties: [{ speaker: 'A', role: 'other', name: 'Sam' }] } });
+        const rec = await media(c, { kind: 'call_recording' });
+        await trans(c, rec, { full_text: 'Hello?' });
+        const id = await item({ party: 'phone:2025550134', refs: [['phone_event_log', c]], channels: 'call,voicemail' });
+        expect(await veto(id)).toBe('digits');
+        await tri();
+        expect((await lastTriaged(id)).detail.kept).toBeNull();
+        const shown = seen[seen.length - 1].messages || seen[seen.length - 1];
+        const input = JSON.parse(shown.userInput);
+        expect(input.inbound[0].recordings.map((r) => r.kind)).toEqual(['voicemail', 'call_recording']);
+      });
+      test('D5: a digest button\'s act (actor cta) is a person\'s act', async () => {
+        const { id } = await caller('2025550143');
+        await q("INSERT INTO followup_events (item_id, actor, action) VALUES (?, 'cta', 'snoozed')", [id]);
+        expect(await veto(id)).toBe('person_acted');
+      });
+      test('a pending voicemail beside a transcribed recording → recording_untranscribed, never folded; when the provider says none, it folds', async () => {
+        const c = await callIn('2025550145');
+        await trans(c, await media(c, { kind: 'call_recording' }));
+        const vm = await media(c, { kind: 'voicemail', state: 'pending' });
+        const id = await item({ party: 'phone:2025550145', refs: [['phone_event_log', c]], channels: 'call' });
+        expect(await veto(id)).toBe('recording_untranscribed');
+        await tri();
+        expect((await lastTriaged(id)).detail.kept).toBeNull();
+        expect(await groupOf(id)).toBe('main');
+        // 'none' = the provider answered "no voicemail" (Quo: a 404 held 7 days): nothing to read
+        await q("UPDATE comms_media SET state = 'none', duration_s = NULL WHERE id = ?", [vm]);
+        expect(await veto(id)).toBeNull();
+        expect(await tri()).toMatchObject({ called: 1, kept_no_message: 1 });
+        expect(await groupOf(id)).toBe('unknown_calls');
+      });
+      test('nothing readable and a recording not read yet → kept unread: open, in Waiting; read later, the item is triaged again', async () => {
+        const c = await callIn('2025550146');
+        const vm = await media(c, { kind: 'voicemail', state: 'pending' });
+        const id = await item({ party: 'phone:2025550146', refs: [['phone_event_log', c]], channels: 'call' });
+        answer = () => ({ ok: true, json: NM({ category: 'spam', needs_reply: false }) });
+        expect(await tri()).toMatchObject({ kept_unread: 1, kept_bare_call: 0, dismissed: 0 });
+        expect((await lastTriaged(id)).detail.kept).toBe('unread');
+        expect(await row(id)).toMatchObject({ state: 'open' });
+        expect(await groupOf(id)).toBe('main');
+        expect(await tri()).toMatchObject({ called: 0, unchanged: 1 });
+        await q("UPDATE comms_media SET state = 'none' WHERE id = ?", [vm]);
+        answer = () => ({ ok: true, json: NM() });
+        expect(await tri()).toMatchObject({ called: 1, kept_bare_call: 1 });
+        expect(await groupOf(id)).toBe('unknown_calls');
+      });
+      test('the nit: restricted media with a transcript still pending, or none at all → kept withheld, never a bare call', async () => {
+        const c = await callIn('2025550147');
+        const m = await media(c, { kind: 'voicemail', restricted: 1, state: 'pending' });
+        await trans(c, m, { state: 'pending', full_text: null, summary: null, summary_text: null });
+        const a = await item({ party: 'phone:2025550147', refs: [['phone_event_log', c]], channels: 'call' });
+        const c2 = await callIn('2025550148');
+        await media(c2, { kind: 'call_recording', restricted: 1 });
+        const b = await item({ party: 'phone:2025550148', refs: [['phone_event_log', c2]], channels: 'call' });
+        expect(await tri()).toMatchObject({ kept_withheld: 2, kept_bare_call: 0 });
+        for (const id of [a, b]) expect(await groupOf(id)).toBe('main');
+      });
+      test.each([
+        ['an RC voicemail 30 min after the call', '2026-12-08 15:30:00', {}, 'voicemail_elsewhere'],
+        ['a voicemail of another call of the number, an hour before', '2026-12-08 14:00:00', { source: 'phone_event_log', id: 999999 }, 'voicemail_elsewhere'],
+        ['an archived one', '2026-12-08 16:30:00', { state: 'archived' }, 'voicemail_elsewhere'],
+        ['more than two hours after the call ends', '2026-12-08 17:01:00', {}, null],
+        ['one the provider says is none', '2026-12-08 15:30:00', { state: 'none' }, null],
+      ])('the number\'s voicemail near its calls: %s', async (_n, at, o, why) => {
+        const { id } = await caller('2025550149');
+        await vmAt('2025550149', at, o);
+        expect(await veto(id)).toBe(why);
+      });
+      test.each([
+        ['pending', 'pending', false, true],
+        ['archived, not transcribed yet', 'archived', false, true],
+        ['archived and transcribed', 'archived', true, false],
+        ['gone', 'gone', false, false],
+        ['failed', 'failed', false, false],
+        ['purged', 'purged', false, false],
+      ])('L1: the number\'s voicemail nearby, %s → the veto stands; unread only while it is still to be read', async (_n, state, settled, unread) => {
+        const { id } = await caller('2025550151');
+        const vm = (await vmAt('2025550151', '2026-12-08 15:30:00', { state })).insertId;
+        if (settled) await trans(null, vm, { state: 'transcribed', full_text: 'Hello.' });
+        const ctx = (await triage.loadContext(pool, [await row(id)], { now: NOW })).get(id);
+        expect(ctx.foldVeto).toBe('voicemail_elsewhere');
+        expect(ctx.elsewhere).toEqual([vm]);
+        expect(ctx.unread.includes(vm)).toBe(unread);
+      });
+      test('a voicemail of another number, or one of the item\'s own calls, is not "elsewhere"', async () => {
+        const { id, calls } = await caller('2025550150');
+        await vmAt('2025550155', '2026-12-08 15:10:00');
+        expect(await veto(id)).toBeNull();
+        expect((await triage.loadContext(pool, [await row(id)], { now: NOW })).get(id).elsewhere).toEqual([]);
+        expect(calls).toHaveLength(1);
+      });
+      // re-review Q2 (revised): beside readable text, only STRONG evidence of a message stops a close
+      test.each([
+        ['an archived voicemail with no transcript yet', { status: 'Missed' }, { state: 'archived' }, null, true],
+        ['a pending voicemail of a no-answer call in its first 24 h', { status: 'no-answer' }, { state: 'pending' }, null, true],
+        ['an RC voicemail of the number nearby, not fetched yet', { status: 'Missed' }, null, { state: 'pending', source: 'rc_message' }, true],
+        ['a pending voicemail of a completed call (a placeholder)', { status: 'completed' }, { state: 'pending' }, null, false],
+        ['a pending voicemail of a no-answer call after 24 h', { status: 'no-answer', at: '2026-12-07 19:00:00' }, { state: 'pending' }, null, false],
+        ['a Quo placeholder of another call of the number, pending', { status: 'Missed' }, null, { state: 'pending', source: 'phone_event_log', id: 999998 }, false],
+      ])('beside readable text: %s → stops the close: %s', async (_n, callO, mediaO, nearO, holds) => {
+        const at = callO.at || T;
+        const c = await callIn('2025550140', { ...callO, at });
+        if (mediaO) await media(c, { kind: 'voicemail', ...mediaO });
+        if (nearO) await vmAt('2025550140', at.replace(/:00:00$/, ':30:00'), nearO);
+        const sms = await phoneEv({ other: '2025550140', body: 'Thanks, all set.', at });
+        const id = await item({ party: 'phone:2025550140', refs: [['phone_event_log', c], ['phone_event_log', sms]], channels: 'sms,call', last: at });
+        answer = () => ({ ok: true, json: V({ category: 'unknown', needs_reply: false }) });
+        await tri();
+        if (holds) {
+          expect(await row(id)).toMatchObject({ state: 'open', close_reason: null });
+          expect((await lastTriaged(id)).detail.kept).toBe('unread');
+          expect(await groupOf(id)).toBe('main');
+        } else {
+          expect(await row(id)).toMatchObject({ state: 'done', close_reason: 'no_reply_needed' });
+        }
+      });
+      test('a dropped category is stopped the same way, and once the recording is read the item closes as the model says', async () => {
+        const c = await callIn('2025550141');
+        const vm = await media(c, { kind: 'voicemail', state: 'archived' });
+        const sms = await phoneEv({ other: '2025550141', body: 'Buy cheap pills' });
+        const id = await item({ party: 'phone:2025550141', refs: [['phone_event_log', c], ['phone_event_log', sms]], channels: 'sms,call' });
+        answer = () => ({ ok: true, json: V({ category: 'spam' }) });
+        expect(await tri()).toMatchObject({ called: 1, kept_unread: 1, dismissed: 0 });
+        await trans(c, vm, { full_text: 'Cheap pills, call now.' });
+        expect(await tri()).toMatchObject({ called: 1, dismissed: 1 });
+        expect(await row(id)).toMatchObject({ state: 'dismissed' });
+      });
+      test('the 24 h is the hash\'s one use of the clock: it flips once, the item is read again once, then closes', async () => {
+        const c = await callIn('2025550142', { status: 'no-answer' });
+        await media(c, { kind: 'voicemail', state: 'pending' });
+        const sms = await phoneEv({ other: '2025550142', body: 'Thanks, all set.' });
+        const id = await item({ party: 'phone:2025550142', refs: [['phone_event_log', c], ['phone_event_log', sms]], channels: 'sms,call' });
+        answer = () => ({ ok: true, json: V({ category: 'unknown', needs_reply: false }) });
+        expect(await tri()).toMatchObject({ called: 1, kept_unread: 1 });
+        const later = new Date(NOW.getTime() + 20 * 3600 * 1000);                       // 25 h after the call
+        expect(await tri({ now: new Date(NOW.getTime() + 3600 * 1000) })).toMatchObject({ called: 0 });
+        expect(await tri({ now: later })).toMatchObject({ called: 1, no_reply_needed: 1 });
+        expect(await row(id)).toMatchObject({ state: 'done' });
+      });
+      test('the 24 h flip happens once and cannot flap: strong until 24 h, weak from then on, one re-send in a week', async () => {
+        const c = await callIn('2025550145', { status: 'no-answer' });
+        const vm = await media(c, { kind: 'voicemail', state: 'pending' });
+        const sms = await phoneEv({ other: '2025550145', body: 'Please call me about the hearing.' });
+        const id = await item({ party: 'phone:2025550145', refs: [['phone_event_log', c], ['phone_event_log', sms]], channels: 'sms,call' });
+        answer = () => ({ ok: true, json: V({ category: 'unknown' }) });   // an open verdict: the item stays open throughout
+        const at = (h) => new Date(NOW.getTime() + h * 3600 * 1000);       // NOW is 5 h after the call
+        const strength = async (h) => (await triage.loadContext(pool, [await row(id)], { now: at(h), text: false })).get(id).facts.unread;
+        const calls = [];
+        for (const h of [0, 1, 18, 18.99, 19, 20, 48, 100, 163]) {
+          calls.push((await tri({ now: at(h) })).called);
+          expect(await strength(h)).toEqual([[vm, h < 19 ? 1 : 0]]);
+        }
+        expect(calls).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 0]);
+      });
+      test('a voicemail of the item\'s own call, with its number and time, is its own recording, not "elsewhere"', async () => {
+        const { id, calls } = await caller('2025550156');
+        await q("UPDATE comms_media SET party = '2025550156', captured_at = '2026-12-08 15:00:30' WHERE source_table = 'phone_event_log' AND source_id = ?", [calls[0]]);
+        expect(await veto(id)).toBeNull();
+      });
+      test('the two-hour window is each item\'s own: another number\'s later call widens the read, not this item\'s window', async () => {
+        const { id: a } = await caller('2025550157');
+        const c2 = await callIn('2025550158', { at: '2026-12-08 19:00:00' });
+        await trans(c2, await media(c2));
+        const b = await item({ party: 'phone:2025550158', refs: [['phone_event_log', c2]], channels: 'call', last: '2026-12-08 19:00:00' });
+        await vmAt('2025550157', '2026-12-08 18:00:00');   // inside the batch's window (b's call), 3 h after a's
+        const ctx = await triage.loadContext(pool, [await row(a), await row(b)], { now: NOW });
+        expect(ctx.get(a).foldVeto).toBeNull();
+        expect(ctx.get(a).elsewhere).toEqual([]);
+      });
+      // third review A: a person's act while the model is answering
+      test.each([
+        ['a flag on the page', 'user:6', 'flagged'],
+        ['a digest button', 'cta', 'snoozed'],
+      ])('A: a person\'s act DURING the model call (%s) → the write races; the next tick re-sends it with the hold', async (_n, actor, action) => {
+        const { id } = await caller('2025550163');
+        answer = async () => {
+          await q('INSERT INTO followup_events (item_id, actor, action) VALUES (?, ?, ?)', [id, actor, action]);
+          return { ok: true, json: NM({ category: 'spam', needs_reply: false }) };
+        };
+        expect(await tri()).toMatchObject({ called: 1, raced: 1, dismissed: 0, kept_no_message: 0 });
+        expect(await row(id)).toMatchObject({ state: 'open', triage_hash: null });
+        expect((await evs(id)).map((e) => e.action)).toEqual([action]);
+        answer = () => ({ ok: true, json: NM({ category: 'spam', needs_reply: false }) });
+        expect(await tri()).toMatchObject({ called: 1, raced: 0, kept_person_acted: 1, dismissed: 0 });
+        expect(await row(id)).toMatchObject({ state: 'open' });
+        expect(await groupOf(id)).toBe('main');
+      });
+      // third review B: a weak placeholder is a fact only on an unknown number
+      test('B: a client\'s weak unread placeholder is no fact — no re-send at 24 h or when Quo\'s hold ends; an archived recording is one', async () => {
+        await contact(103, { phones: ['2025550164'] });
+        const c = await callIn('2025550164', { status: 'no-answer' });
+        const m = await media(c, { kind: 'voicemail', state: 'pending' });
+        const id = await item({ party: 'contact:103', contact: 103, refs: [['phone_event_log', c]], channels: 'call' });
+        const at = async (now) => (await triage.loadContext(pool, [await row(id)], { now, text: false })).get(id);
+        const first = await at(NOW);
+        expect(first.facts).not.toHaveProperty('unread');
+        expect(first.strongUnread).toEqual([m]);                                     // the close hold still sees it
+        expect((await at(new Date(NOW.getTime() + 30 * 3600 * 1000))).hash).toBe(first.hash);   // past the 24 h mark
+        await q("UPDATE comms_media SET state = 'none' WHERE id = ?", [m]);
+        expect((await at(NOW)).hash).toBe(first.hash);                                // Quo's hold ended
+        await q("UPDATE comms_media SET state = 'archived', duration_s = 5 WHERE id = ?", [m]);
+        const archived = await at(NOW);
+        expect(archived.facts.unread).toEqual([[m, 1]]);
+        expect(archived.hash).not.toBe(first.hash);
+      });
+      // third review D: a bare call folds only when the model saw everything there is
+      test.each([
+        ['more inbound than shown (an early call asked for a call back, six missed calls after)', 'more', 'more_than_shown'],
+        ['the number\'s voicemail nearby', 'vm', 'voicemail_elsewhere'],
+        ['a voicemail mark of a call not shown', 'mark', 'voicemail_not_shown'],
+      ])('D: no readable text but %s → kept not_shown, open, in Waiting — never a bare-call fold, never closed', async (_n, shape, why) => {
+        const phone = '2025550165';
+        const refs = [];
+        if (shape === 'more') {
+          const c0 = await callIn(phone, { at: '2026-12-08 09:00:00' });
+          await trans(c0, await media(c0), { full_text: 'Call me back about the garnishment.', summary: { ...EMPTY, follow_up: { needed: true, why: 'call back' } } });
+          refs.push(['phone_event_log', c0, '2026-12-08 09:00:00']);
+          for (let h = 10; h <= 15; h++) {
+            const at = `2026-12-08 ${h}:00:00`;
+            refs.push(['phone_event_log', await callIn(phone, { at }), at]);
+          }
+        } else {
+          refs.push(['phone_event_log', await callIn(phone)]);
+          if (shape === 'vm') await vmAt(phone, '2026-12-08 15:30:00', { state: 'gone' });
+          if (shape === 'mark') {
+            const c2 = await callIn(phone, { at: '2026-12-01 10:00:00' });
+            refs.push(['comms_transcripts', await trans(c2, await media(c2), { full_text: 'This is Dana, my number is on file.' })]);
+          }
+        }
+        refs.reverse();   // F1 keeps source_refs newest first: the five shown are the newest
+        const id = await item({ party: `phone:${phone}`, refs, channels: 'call' });
+        const ctx = (await triage.loadContext(pool, [await row(id)], { now: NOW })).get(id);
+        expect(ctx.bareCall).toBe(true);
+        expect(ctx.notShown).toBe(why);
+        answer = () => ({ ok: true, json: NM({ category: 'spam', needs_reply: false }) });
+        expect(await tri()).toMatchObject({ called: 1, kept_not_shown: 1, kept_bare_call: 0, dismissed: 0 });
+        expect((await lastTriaged(id)).detail.kept).toBe('not_shown');
+        expect(await row(id)).toMatchObject({ state: 'open' });
+        expect(await groupOf(id)).toBe('main');
+      });
+      test('D: a bare call the model saw whole still folds (kept bare_call), and its notShown is null', async () => {
+        const id = await item({ party: 'phone:2025550166', refs: [['phone_event_log', await callIn('2025550166')]], channels: 'call' });
+        expect((await triage.loadContext(pool, [await row(id)], { now: NOW })).get(id).notShown).toBeNull();
+        expect(await tri()).toMatchObject({ kept_bare_call: 1, kept_not_shown: 0 });
+        expect(await groupOf(id)).toBe('unknown_calls');
+      });
+      test.each(['pending', 'archived'])('nothing readable and a %s recording with no transcript → kept unread', async (state) => {
+        const c = await callIn('2025550159');
+        await media(c, { kind: 'voicemail', state });
+        const id = await item({ party: 'phone:2025550159', refs: [['phone_event_log', c]], channels: 'call' });
+        expect(await tri()).toMatchObject({ kept_unread: 1, kept_bare_call: 0 });
+        expect(await groupOf(id)).toBe('main');
+      });
+      test('every transcript of a call is a fact: an older one settling differently sends the item again', async () => {
+        const c = await callIn('2025550160');
+        const m1 = await media(c, { kind: 'voicemail' });
+        const t1 = await trans(c, m1, { state: 'failed', full_text: null, summary: null, summary_text: null });
+        await trans(c, await media(c, { kind: 'call_recording' }));
+        await item({ party: 'phone:2025550160', refs: [['phone_event_log', c]], channels: 'call' });
+        expect(await tri()).toMatchObject({ called: 1 });
+        expect(await tri()).toMatchObject({ called: 0, unchanged: 1 });
+        await q("UPDATE comms_transcripts SET state = 'purged' WHERE id = ?", [t1]);
+        expect(await tri()).toMatchObject({ called: 1 });
+      });
+      test('nothing readable and the number\'s voicemail nearby → kept unread; the voicemail is a fact', async () => {
+        const c = await callIn('2025550162');
+        await media(c, { kind: 'call_recording', state: 'none' });
+        const id = await item({ party: 'phone:2025550162', refs: [['phone_event_log', c]], channels: 'call' });
+        await tri();
+        expect((await lastTriaged(id)).detail.kept).toBe('bare_call');
+        await vmAt('2025550162', '2026-12-08 15:20:00');
+        expect(await tri()).toMatchObject({ called: 1, kept_unread: 1 });
+        expect((await lastTriaged(id)).detail.kept).toBe('unread');
+        expect(await groupOf(id)).toBe('main');
+      });
+    });
+  });
 
   // ── The hash: only facts that change when something HAPPENS ───────────────
   describe('the triage hash', () => {
@@ -329,7 +1047,7 @@ d('followup triage — real engine', () => {
       const [e] = await evs(id);
       expect(e.action).toBe('triaged');
       expect(e.actor).toBe('system');
-      expect(e.detail).toMatchObject({ verdict: V(), hash: it.triage_hash, ai_call_id: it.ai_call_id, kept: null, model: 'claude-haiku-5-5', prompt_version: 'v4' });
+      expect(e.detail).toMatchObject({ verdict: V(), hash: it.triage_hash, ai_call_id: it.ai_call_id, kept: null, model: 'claude-haiku-5-5', prompt_version: 'v5' });
     });
 
     test('a dropped category → dismissed: open_uniq NULL, so the party may open a new item (and only one)', async () => {
@@ -424,10 +1142,10 @@ d('followup triage — real engine', () => {
       const gone = await item({ party: 'email:gone@example.com', refs: [['mail_messages', 999999]] });   // a row that is not there
       const none = await item({ party: 'email:none@example.com', refs: [] });                          // no inbound ref at all
       const r = await tri();
-      expect(r).toMatchObject({ called: 6, kept_bare_call: 4, dismissed: 2 });
+      expect(r).toMatchObject({ called: 6, kept_bare_call: 3, kept_withheld: 1, dismissed: 2 });
       for (const id of [bare, withheld, gone, none]) {
         expect(await row(id)).toMatchObject({ state: 'open', category: 'spam' });
-        expect((await evs(id))[0].detail.kept).toBe('bare_call');
+        expect((await evs(id))[0].detail.kept).toBe(id === withheld ? 'withheld' : 'bare_call');   // T5: withheld stays in Waiting
       }
       expect((await row(summarized)).state).toBe('dismissed');
       expect((await row(withText)).state).toBe('dismissed');
@@ -623,7 +1341,7 @@ d('followup triage — real engine', () => {
       expect(sentFor(c).last_outbound).toEqual([expect.objectContaining({ channel: 'email', by: 'automation' })]);
     });
 
-    test('no readable text is no content: an attachment-only or blank email, an empty text, a blank summary are kept open; the input says no_text', async () => {
+    test('no readable text is no content: an attachment-only or blank email, an empty text are kept open (a blank summary of a recording: held unheard); the input says no_text', async () => {
       answer = () => ({ ok: true, json: V({ category: 'spam', needs_reply: false }) });
       const m1 = await mailIn({ from: 'Lee Roe <lee@example.com>', body: '' });
       await q('UPDATE mail_messages SET attachments = ? WHERE id = ?', [JSON.stringify([{ part: '2', filename: 'stubs.pdf', size: 1, mime: 'application/pdf' }]), m1]);
@@ -634,9 +1352,10 @@ d('followup triage — real engine', () => {
       await tr(c, { summary_text: '   ' });
       const blankSummary = await item({ party: 'phone:2025550182', refs: [['phone_event_log', c]], channels: 'call' });
       const real = await item({ party: 'email:ann@example.com', refs: [['mail_messages', await mailIn({ from: 'ann@example.com', body: 'Please stop emailing me.' })]] });
-      expect(await tri()).toMatchObject({ called: 5, kept_bare_call: 4, dismissed: 1 });
+      expect(await tri()).toMatchObject({ called: 5, kept_bare_call: 3, kept_unheard: 1, dismissed: 1 });
       for (const id of [att, blankMail, mms, blankSummary]) {
-        expect({ id, state: (await row(id)).state, kept: (await evs(id))[0].detail.kept }).toEqual({ id, state: 'open', kept: 'bare_call' });
+        expect({ id, state: (await row(id)).state, kept: (await evs(id))[0].detail.kept })
+          .toEqual({ id, state: 'open', kept: id === blankSummary ? 'unheard' : 'bare_call' });   // Q1: a recording with nothing readable is held
       }
       expect((await row(real)).state).toBe('dismissed');
       expect(sentFor(att).inbound).toEqual([{ channel: 'email', date: '2026-12-08', time: '10:00', from: 'Lee Roe <lee@example.com>', subject: 'Question', no_text: true, attachments: 1 }]);
@@ -648,7 +1367,7 @@ d('followup triage — real engine', () => {
       expect(sentFor(real).inbound[0]).not.toHaveProperty('no_text');
     });
 
-    test('content counts only where it is shown: an older transcript behind a pending or restricted one, a call past the five shown, a voicemail mark', async () => {
+    test('content counts only where it is shown — every transcript of a shown call (review D3), never a call past the five shown or a voicemail mark', async () => {
       answer = () => ({ ok: true, json: V({ category: 'spam', needs_reply: false }) });
       const c1 = await callIn('2025550183');
       await tr(c1, { summary_text: 'Asked about the hearing.' });
@@ -666,9 +1385,15 @@ d('followup triage — real engine', () => {
       const c4 = await callIn('2025550186');
       const t4 = await tr(c4, { summary_text: 'Left a message about the payment.', kind: 'voicemail' });
       const markOnly = await item({ party: 'phone:2025550186', refs: [['comms_transcripts', t4]], channels: 'call' });
-      expect(await tri()).toMatchObject({ called: 4, kept_bare_call: 4 });
-      for (const id of [behindPending, behindRestricted, pastFive, markOnly]) expect((await row(id)).state).toBe('open');
-      expect(sentFor(behindPending).inbound).toEqual([{ channel: 'call', date: '2026-12-08', time: '10:00', status: 'Missed', seconds: 40 }]);
+      // third review D: neither pastFive nor markOnly is a bare-call fold — the model did not see everything
+      expect(await tri()).toMatchObject({ called: 4, kept_bare_call: 0, kept_not_shown: 2, kept_withheld: 1, dismissed: 1 });
+      expect((await evs(pastFive)).filter((e) => e.action === 'triaged').pop().detail.kept).toBe('not_shown');
+      expect((await evs(markOnly)).filter((e) => e.action === 'triaged').pop().detail.kept).toBe('not_shown');
+      // the older transcript behind a pending one is read now: content, so the model's verdict stands
+      expect((await row(behindPending)).state).toBe('dismissed');
+      for (const id of [behindRestricted, pastFive, markOnly]) expect((await row(id)).state).toBe('open');
+      expect(sentFor(behindPending).inbound).toEqual([{ channel: 'call', date: '2026-12-08', time: '10:00', status: 'Missed', seconds: 40,
+        summary: 'Asked about the hearing.', reached_voicemail: false }]);
       expect(sentFor(behindRestricted).inbound[0].content).toBe('withheld');
       expect(sentFor(pastFive).inbound).toHaveLength(5);
       expect(JSON.stringify(sentFor(pastFive))).not.toContain('call back');
@@ -682,7 +1407,10 @@ d('followup triage — real engine', () => {
       const id = await item({ party: `phone:${P}`, refs: [['phone_event_log', c], ['mail_messages', m]], channels: 'sms,call' });
       await smsOut(P, { at: '2026-12-08 15:30:00', sentBy: 6, body: 'Call you at four.' });
       expect(await tri()).toMatchObject({ called: 1 });
+      // T5: a recording waiting for its transcript IS a fact ('unread' — read later, the item is read again);
+      // the transcript's own pending → transcribing is not
       const t = await tr(c, { state: 'pending' });
+      expect(await tri()).toMatchObject({ called: 1 });
       expect(await tri()).toMatchObject({ called: 0, unchanged: 1 });
       await q("UPDATE comms_transcripts SET state = 'transcribing' WHERE id = ?", [t]);
       expect(await tri()).toMatchObject({ called: 0, unchanged: 1 });
@@ -770,7 +1498,7 @@ d('followup triage — real engine', () => {
       expect(e.map((x) => [x.action, x.detail.code, x.detail.why])).toEqual([
         ['triage_failed', 'timeout', 'timeout'], ['triage_failed', 'invalid', 'category'], ['triage_failed', 'invalid', 'missing ack_eligible']]);
       expect(new Set(e.map((x) => x.detail.hash)).size).toBe(1);
-      expect(e[0].detail.prompt_version).toBe('v4');
+      expect(e[0].detail.prompt_version).toBe('v5');
       // a fourth tick: no call
       expect(await tri()).toMatchObject({ called: 0, skipped_failures: 1 });
       // a new fact earns fresh tries
@@ -840,7 +1568,7 @@ d('followup triage — real engine', () => {
         const q0 = conn.query.bind(conn);
         conn.query = async (sql, params, ...rest) => {
           if (/^\s*UPDATE followup_items\s+SET category = \?/.test(String(sql)) && Array.isArray(params)
-            && Number(params[params.length - 2]) === itemId && left > 0) {
+            && Number(params[params.length - 3]) === itemId && left > 0) {   // …, id, last_inbound_at, person event id
             left--;
             throw Object.assign(new Error('Deadlock found when trying to get lock; try restarting transaction'), { code });
           }

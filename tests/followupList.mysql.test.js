@@ -226,8 +226,11 @@ d('followupListService (real MySQL)', () => {
   test('groupOf: the marker set is the one place a second marker goes', () => {
     const r = { state: 'open', category: 'unknown', party_key: 'phone:2025550130' };
     expect(svc.groupOf(r, 'bare_call', NOW)).toBe('unknown_calls');
+    expect(svc.groupOf(r, 'no_message', NOW)).toBe('unknown_calls');       // T5
+    expect(svc.groupOf({ ...r, category: 'lead' }, 'no_message', NOW)).toBe('main');
+    expect(svc.groupOf({ ...r, party_key: 'contact:7' }, 'no_message', NOW)).toBe('main');
     expect(svc.groupOf(r, 'greeting_only', NOW)).toBe('main');
-    expect([...svc.GROUP_MARKERS]).toEqual(['bare_call']);
+    expect([...svc.GROUP_MARKERS]).toEqual(['bare_call', 'no_message']);
     svc.GROUP_MARKERS.add('greeting_only');
     try { expect(svc.groupOf(r, 'greeting_only', NOW)).toBe('unknown_calls'); } finally { svc.GROUP_MARKERS.delete('greeting_only'); }
     expect(svc.groupOf(r, null, NOW)).toBe('main');

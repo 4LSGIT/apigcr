@@ -18,11 +18,19 @@
  *   group            groupOf(): 'main' | 'unknown_calls' | 'dropped' | 'closed'.
  *                    unknown_calls = an active item, category 'unknown', a phone
  *                    party, whose LATEST 'triaged' event's detail.kept is a marker
- *                    in GROUP_MARKERS (today: 'bare_call' — F2's verdict that
- *                    nothing the model read shows what the party wanted). Never
- *                    derived from channels or from text: a call-only unknown can
- *                    carry real content (manager ruling, 2026-12-10). A second
- *                    marker is one entry in GROUP_MARKERS.
+ *                    in GROUP_MARKERS: 'bare_call' (F2: nothing the model read
+ *                    shows what the party wanted) and 'no_message' (T5: the model
+ *                    and code's own facts agree the calls hold only silence, a
+ *                    hang-up, a bare greeting, hold music — followupTriageService
+ *                    nothingSaidWhy). Never derived here from channels or from
+ *                    text: a call-only unknown can carry real content (manager
+ *                    ruling, 2026-12-10). A marker is one entry in GROUP_MARKERS.
+ *                    A fold holds only while it is FRESH (T5 re-review M1 / M2,
+ *                    latestKept): its event is not older than last_inbound_at,
+ *                    and no inbound / reopened event and no person's event
+ *                    (actor user:<id> or cta) came after it — otherwise the
+ *                    item is in Waiting at once, with no model call (a re-triage
+ *                    may be deferred, capped or failing).
  *   priority         effective_priority = followupTriageService.effectivePriority
  *                    (the "event within 3 days" raise is the clock: read time).
  *   days open        firm-local calendar days from opened_at to `now`.
@@ -68,7 +76,7 @@ const DEFAULT_DAYS = 14;
 const MAX_ROWS = 1000;
 
 /** detail.kept values of a 'triaged' event that put an item in the unknown_calls group. */
-const GROUP_MARKERS = Object.freeze(new Set(['bare_call']));
+const GROUP_MARKERS = Object.freeze(new Set(['bare_call', 'no_message']));
 
 const GROUPS = Object.freeze([
   { key: 'main', label: 'Waiting' },
@@ -240,16 +248,28 @@ const SELECT_ROWS = `
     LEFT JOIN cases k ON k.case_id = i.case_id
     LEFT JOIN users u ON u.user = i.owner_user_id`;
 
-/** detail.kept of each item's latest 'triaged' event → Map id → kept|null. */
+/** What makes a fold stale: an event after it that is a new inbound or a person's act (SQL, alias n). */
+const FOLD_BREAKERS = "(n.action IN ('inbound', 'reopened') OR n.actor LIKE 'user:%' OR n.actor = 'cta')";
+/**
+ * detail.kept of each item's latest 'triaged' event → Map id → kept|null. A GROUP marker is
+ * returned only while the fold is fresh: its event not older than the item's last_inbound_at and
+ * no FOLD_BREAKERS event after it (T5 re-review M1 / M2); a stale one reads null (Waiting).
+ */
 async function latestKept(db, ids) {
   if (!ids.length) return new Map();
   const [rows] = await db.query(
-    `SELECT e.item_id, JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.kept')) AS kept
+    `SELECT e.item_id, JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.kept')) AS kept,
+            (e.at < i.last_inbound_at
+             OR EXISTS (SELECT 1 FROM followup_events n WHERE n.item_id = e.item_id AND n.id > e.id AND ${FOLD_BREAKERS})) AS stale
        FROM followup_events e
        JOIN (SELECT item_id, MAX(id) AS id FROM followup_events WHERE action = 'triaged' AND item_id IN (?) GROUP BY item_id) m
-         ON m.id = e.id`, [ids]);
+         ON m.id = e.id
+       JOIN followup_items i ON i.id = e.item_id`, [ids]);
   const out = new Map();
-  for (const r of rows) out.set(Number(r.item_id), r.kept == null || r.kept === 'null' ? null : r.kept);
+  for (const r of rows) {
+    const kept = r.kept == null || r.kept === 'null' ? null : r.kept;
+    out.set(Number(r.item_id), kept != null && GROUP_MARKERS.has(kept) && Number(r.stale) ? null : kept);
+  }
   return out;
 }
 
@@ -378,6 +398,8 @@ module.exports = {
   isDroppedRow,
   formatPhone,
   GROUP_MARKERS,
+  latestKept,
+  FOLD_BREAKERS,
   GROUPS,
   DEFAULT_DAYS,
   FIRM_TZ,

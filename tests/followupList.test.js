@@ -42,7 +42,7 @@ describe('groupOf', () => {
     expect(svc.groupOf({ ...bare, state: 'done', close_reason: 'no_reply_needed', closed_by: null }, null, NOW)).toBe('dropped');
     expect(svc.groupOf({ ...bare, state: 'dismissed' }, null, NOW)).toBe('dropped');
   });
-  test('the marker set holds exactly bare_call today', () => expect([...svc.GROUP_MARKERS]).toEqual(['bare_call']));
+  test('the marker set holds exactly bare_call and no_message (T5)', () => expect([...svc.GROUP_MARKERS]).toEqual(['bare_call', 'no_message']));
 });
 
 describe('daysOpen (firm-local calendar days)', () => {

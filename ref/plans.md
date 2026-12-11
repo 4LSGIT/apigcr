@@ -3536,6 +3536,32 @@ with the other two tabs".
 - **F4b: the digest does not show the Flagged chip yet.** The read model's
   `flagged` is on every row the digest reads; adding it is a line in the
   digest's item block.
+- **T5: the set phrases and the filler words are English.** `saidWhy` refuses
+  on any digit in any script and any letter outside basic Latin, and counts
+  content words after the set phrases are cut; but the phrases
+  (`SYSTEM_SPANS`, the comms summary's `GATE_CUES`) and the filler words
+  (`commsSummaryGround`) are English, and the named reasons are English
+  (report only). A machine greeting worded otherwise stays as words and
+  refuses the fold (fail open), and so does a Latin-script greeting the filler
+  list lacks ("hola" counts as a content word). Widen the lists from
+  `--folds`' before / after lines, never from a guess.
+- **T5: unheard items stay in Waiting until a person acts.** A call with a
+  recording nobody could read (failed, gone, purged, skipped, empty) is
+  `kept: unheard` and never folds or expires on its own; if they pile up,
+  the fix is a rule about them, not a fold.
+- **T5: with transcription off, sampled or capped, archived recordings block
+  every close.** An archived recording without a settled transcript is a
+  strong unread recording, so a verdict that would close is held (`kept:
+  unread`) for as long as the transcription sweep leaves it unread. Under
+  `comms_transcribe_mode` `off` or `sample`, or past its caps, a recording
+  the policy will never read keeps its item open until a person closes it —
+  decide whether such a recording should stay strong (the live mode was not
+  read for this note).
+- **T5: the 24 h voicemail flip reads the clock once.** A no-answer call's
+  pending voicemail is a strong unread recording for 24 h, so its hash fact
+  changes once and the item is re-sent once (one model call). The alternative
+  — hold the close until the next fact change, up to the 7-day Quo hold —
+  costs no call and keeps such items open longer.
 - **Website submissions are not items.** `followup_items.channels` has `web`,
   but the sweep has no web source: a website lead that never calls, texts or
   mails opens no follow-up (it gets F0's acknowledgement and is on the Leads
