@@ -1670,6 +1670,7 @@ tests/contactColumns.c2.test.js
 tests/contactColumns.s1.test.js
 tests/contactColumns.s2.test.js
 tests/contactFormRoles.sync.test.js
+tests/contactNameLookup.mysql.test.js
 tests/contactOrgKind.test.js
 tests/contactRelationService.updateType.test.js
 tests/contactRelations.routeEcho.test.js

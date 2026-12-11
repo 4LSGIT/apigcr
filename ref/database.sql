@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-11T02:36:16.074Z
+-- Generated: 2026-12-11T13:19:07.802Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:f71872a1845294061d308a9f9172ef71
+-- Fingerprint: sha256:0b96bdc3f16ded064442d79636cd86e4
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2442,7 +2442,7 @@ CREATE TABLE `followup_digests` (
   `claimed_at` datetime NOT NULL COMMENT 'UTC: the latest claim',
   `sent_at` datetime DEFAULT NULL COMMENT 'UTC',
   `as_of` datetime DEFAULT NULL COMMENT 'UTC: when the list was read; the next digest''s "new since your last digest" starts here',
-  `shown` json DEFAULT NULL COMMENT 'what the digest showed: followup_items ids per group {due_soon, new, open, open_folded: {count, ids}, unknown_no_message: {count, ids}} (open_folded, F3c: the Still-open items folded into one counted line — no buttons, and not a list a digest button acts on), and buttons {"<item id>": cta_links.id} when buttons were minted (F3b: the one link a digest button acts through). Written on the claimed row before the send. Ids only — no text, no address',
+  `shown` json DEFAULT NULL COMMENT 'what the digest showed: followup_items ids per group {due_soon, new, open, open_folded: {count, ids}, unknown_no_message: {count, ids}, expired: {count, ids}} (open_folded, F3c: the Still-open items folded into one counted line — no buttons, and not a list a digest button acts on; expired, T5: the items expiry closed since the last digest, one counted line — no buttons, not acted on either), and buttons {"<item id>": cta_links.id} when buttons were minted (F3b: the one link a digest button acts through). Written on the claimed row before the send. Ids only — no text, no address',
   `error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'a failed, unsure, closed or stuck row: an error code or class only (office_closed, stuck_claim) — never an address or message text',
   `alerted_at` datetime DEFAULT NULL COMMENT 'UTC: the alert for this row was raised — a stuck claim or a send that failed for good (once per row, so once per person per day)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups F3: the daily digest ledger — one row per person per office day the digest ran for them, and what it showed. Ids only, no text';
@@ -2459,8 +2459,8 @@ CREATE TABLE `followup_events` (
   `item_id` int unsigned NOT NULL COMMENT 'followup_items.id (FK by convention)',
   `at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC: when it was written (the pool runs UTC)',
   `actor` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'system (the sweep and triage) | cta (a digest button, F3b — lib/internal_functions/followupDigest.js followup_digest_action; detail.for_user names the person the digest went to, and closed_by is set to them) | user:<users.user> (a person on the Follow-ups page, F4 — services/followupActionService.js, which also sets followup_items.closed_by on every close it makes). Only system is the machine: scripts/followupsF2Eval.js --retriage re-opens an item only when its LATEST event is actor system, so a person''s action is never undone — app-validated',
-  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored | done | snoozed | not_needed | reassigned | task_made (F4, a person on the Follow-ups page; restored is what F2 triage reads: a restored party is never auto-dropped again) | flagged (F4b: a person sent the item to a reviewer as a task; the item is unchanged) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
-  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}; triaged / dismissed / no_reply_needed: {verdict, hash, ai_call_id, kept, model, prompt_version}; triage_failed: {hash, code, why, prompt_version} (F2); done / not_needed: {from_state}; snoozed: {from_state, until}; reassigned: {from, to}; task_made: {from_state, task_id}; restored: {from_state, close_reason, merged_into}, and on the open item a restore folded into {restored_from} (F4); flagged: {task_id, to} (F4b; the note is in the task); any action with actor cta (F3b, a digest button: done / not_needed / snoozed) adds {for_user, digest_id, via: ''digest''}'
+  `action` varchar(24) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'opened | inbound | reopened | replied | marked | rekeyed | merged | absorbed (F1) | triaged | dismissed | no_reply_needed | triage_failed (F2 triage) | restored | done | snoozed | not_needed | reassigned | task_made (F4, a person on the Follow-ups page; restored is what F2 triage reads: a restored party is never auto-dropped again) | flagged (F4b: a person sent the item to a reviewer as a task; the item is unchanged) | expired (T5: the system closed a folded unknown caller after followup_unknown_expire_days days folded; actor system) — services/followupSweepService.js EVENT_ACTIONS, app-validated',
+  `detail` json DEFAULT NULL COMMENT 'opened / inbound / reopened / replied / marked: {source: {t, id}, channel}; rekeyed: {from, to}; merged: {into, party_key}; absorbed: {from, party_key}; triaged / dismissed / no_reply_needed: {verdict, hash, ai_call_id, kept, model, prompt_version}; triage_failed: {hash, code, why, prompt_version} (F2); done / not_needed: {from_state}; snoozed: {from_state, until}; reassigned: {from, to}; task_made: {from_state, task_id}; restored: {from_state, close_reason, merged_into}, and on the open item a restore folded into {restored_from} (F4); flagged: {task_id, to} (F4b; the note is in the task); any action with actor cta (F3b, a digest button: done / not_needed / snoozed) adds {for_user, digest_id, via: ''digest''}; expired: {days, kept, last_inbound_at, folded_at} (T5)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups: every state change of a followup_items row — the cross-check against yesterday. Comms metadata — lib/sqlGuard sensitive tier';
 
 -- --------------------------------------------------------
@@ -2492,7 +2492,7 @@ CREATE TABLE `followup_items` (
   `snooze_until` datetime DEFAULT NULL COMMENT 'UTC; set with state snoozed (F4). A new inbound re-opens a snoozed item and clears it',
   `closed_at` datetime DEFAULT NULL COMMENT 'UTC: when it closed (for replied, the reply''s own time)',
   `closed_by` tinyint DEFAULT NULL COMMENT 'users.user who closed it; NULL with closed_at set = the system',
-  `close_reason` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'replied | manual | dismissed | no_reply_needed | merged — app-validated (CLOSE_REASONS)',
+  `close_reason` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'replied | manual | dismissed | no_reply_needed | merged | expired (T5: the system closed a folded unknown caller — no message, folded followup_unknown_expire_days days — with state dismissed, so it sits in the Dropped view and Restore works; services/followupExpiryService.js) — app-validated (CLOSE_REASONS)',
   `ack_sent_at` datetime DEFAULT NULL COMMENT 'UTC; F5 acknowledgement bookkeeping',
   `ack_channel` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'F5: email | sms',
   `source_refs` json DEFAULT NULL COMMENT 'the newest 10 sources: [{t: table, id, at: ISO UTC}], newest first',

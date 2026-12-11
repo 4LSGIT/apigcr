@@ -10,6 +10,10 @@
  * contactService.resolveContactsByValue — see that function for matching
  * rules, source precedence, and fail-soft semantics.
  *
+ * GET /api/contact-lookup/by-name?name=&limit=
+ *
+ * Same-name contacts as a hint (contactService.findContactsByName).
+ *
  * Auto-mounted by the routes loader; no entry-point edits needed.
  *
  * Naming convention: matches /api/contact-phones and /api/contact-emails —
@@ -82,6 +86,30 @@ router.get('/api/contact-lookup', jwtOrApiKey, async (req, res) => {
   } catch (err) {
     console.error('GET /api/contact-lookup error:', err);
     res.status(500).json({ status: 'error', message: 'Failed to resolve contacts' });
+  }
+});
+
+
+// ─── GET /api/contact-lookup/by-name?name=&limit= ───
+//
+// Same-name contacts — a HINT for a person to judge (two unrelated people can
+// share a name), never identity. contactService.findContactsByName has the
+// matching rules. Separate from the phone/email lookup above on purpose: that
+// one's matches are evidence and its contract is unchanged.
+//
+// Response: { status, matches } — HTTP 200 with zero matches; 400 when name is
+// blank. A name without both a first and a last part matches nothing.
+router.get('/api/contact-lookup/by-name', jwtOrApiKey, async (req, res) => {
+  try {
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    if (!name.trim()) {
+      return res.status(400).json({ status: 'error', message: 'name required' });
+    }
+    const matches = await contactService.findContactsByName(req.db, name, { limit: req.query.limit });
+    res.json({ status: 'success', matches });
+  } catch (err) {
+    console.error('GET /api/contact-lookup/by-name error:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to look up contacts by name' });
   }
 });
 

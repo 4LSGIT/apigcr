@@ -90,6 +90,7 @@ const { assertNoteLengths } = require('../lib/noteLimits');
 const domainEvents = require('../lib/domainEvents'); // Trigger T3
 const fieldDefs = require('./fieldDefService'); // custom fields S2 — cf_ write chokepoint
 const { escapeLike } = require('../lib/escapeLike');
+const { parseName } = require('../lib/parseName');
 const { DateTime } = require('luxon');
 const { FIRM_TZ } = require('./timezoneService');
 
@@ -3327,6 +3328,102 @@ async function resolveContactsByValue(db, { phone, email } = {}, opts = {}) {
   };
 }
 
+// ─────────────────────────────────────────────────────────────
+// findContactsByName — same-name contacts, as a HINT
+// ─────────────────────────────────────────────────────────────
+
+// The case relations that make a contact a party to the case (the same two
+// the e-sign intake's name matching counts). 'Other' / 'Bystander' don't.
+const NAME_HINT_CASE_RELATIONS = ['Primary', 'Secondary'];
+
+/**
+ * Person contacts whose first + last name equal the given full name, or whose
+ * whole contact_name does. Backs GET /api/contact-lookup/by-name — the New
+ * Client dialog's "same name on file" hint.
+ *
+ * A HINT, never identity: names collide (two unrelated Michael Walkers are
+ * normal), so callers list these for a person to judge and never pick one.
+ * That is also why this is a separate call from resolveContactsByValue, whose
+ * phone/email matches ARE identity evidence.
+ *
+ * Matching: lib/parseName's first and last name, so "Michael J Walker" finds
+ * Michael / Walker. A suffix is tried both ways ("Smith Jr" or "Smith").
+ * Equality, not prefix — "Mike" does not find "Michael". The columns are
+ * utf8mb4_general_ci, so the comparison is case-insensitive.
+ *
+ * Each match carries its case count and its latest case (by relation), so the
+ * person can tell a lead-list namesake from a client at a glance. Ordered
+ * contacts-with-cases first, then newest.
+ *
+ * @param {object} db
+ * @param {string} name   full name as typed
+ * @param {object} [opts]
+ * @param {number} [opts.limit=10]  1–25
+ * @returns {Promise<object[]>} [{ contact_id, contact_name, contact_type,
+ *   contact_phone, contact_email, case_count,
+ *   latest_case: { case_id, case_type, case_subtype, case_status, case_open_date } | null }]
+ */
+async function findContactsByName(db, name, { limit = 10 } = {}) {
+  const full = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+  const { firstName, lastName, suffix } = parseName(full);
+  if (!firstName || !lastName) return [];
+  const lastBare = suffix ? lastName.slice(0, lastName.length - suffix.length).trim() : lastName;
+  const lasts = [...new Set([lastName, lastBare].filter(Boolean))];
+  const lim = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 25);
+
+  const relPh = NAME_HINT_CASE_RELATIONS.map(() => '?').join(',');
+  const lastPh = lasts.map(() => '?').join(',');
+  const [rows] = await db.query(
+    `SELECT c.contact_id, c.contact_name, c.contact_type, c.contact_phone, c.contact_email,
+            (SELECT COUNT(*) FROM case_relate cr
+              WHERE cr.case_relate_client_id = c.contact_id
+                AND cr.case_relate_type IN (${relPh})) AS case_count
+       FROM contacts c
+      WHERE c.contact_kind = 'person'
+        AND ((c.contact_fname = ? AND c.contact_lname IN (${lastPh})) OR c.contact_name = ?)
+      ORDER BY (case_count > 0) DESC, c.contact_id DESC
+      LIMIT ${lim}`,
+    [...NAME_HINT_CASE_RELATIONS, firstName, ...lasts, full]
+  );
+  if (!rows.length) return [];
+
+  const ids = rows.map((r) => r.contact_id);
+  const [caseRows] = await db.query(
+    `SELECT cr.case_relate_client_id AS contact_id, cs.case_id, cs.case_type, cs.case_subtype,
+            cs.case_status, cs.case_open_date
+       FROM case_relate cr
+       JOIN cases cs ON cs.case_id = cr.case_relate_case_id
+      WHERE cr.case_relate_client_id IN (${ids.map(() => '?').join(',')})
+        AND cr.case_relate_type IN (${relPh})
+      ORDER BY cr.case_relate_id DESC`,
+    [...ids, ...NAME_HINT_CASE_RELATIONS]
+  );
+  const latest = new Map();
+  for (const k of caseRows) {
+    if (latest.has(k.contact_id)) continue;
+    const opened = k.case_open_date instanceof Date
+      ? k.case_open_date.toISOString().slice(0, 10)
+      : (k.case_open_date ? String(k.case_open_date).slice(0, 10) : null);
+    latest.set(k.contact_id, {
+      case_id:      k.case_id,
+      case_type:    k.case_type || null,
+      case_subtype: k.case_subtype || null,
+      case_status:  k.case_status || null,
+      case_open_date: opened,
+    });
+  }
+
+  return rows.map((r) => ({
+    contact_id:    r.contact_id,
+    contact_name:  r.contact_name,
+    contact_type:  r.contact_type || null,
+    contact_phone: r.contact_phone || null,
+    contact_email: r.contact_email || null,
+    case_count:    Number(r.case_count) || 0,
+    latest_case:   latest.get(r.contact_id) || null,
+  }));
+}
+
 /**
  * Private worker: run the UNION-ALL multi-source query for ONE kind.
  * Returns rows shaped `[{contact_id, source}, ...]` — application-side
@@ -3528,4 +3625,5 @@ module.exports = {
   listContactSequences,
   listContactWorkflows,
   resolveContactsByValue,
+  findContactsByName,
 };

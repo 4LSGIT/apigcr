@@ -191,6 +191,21 @@ Changing the phone or email at any point before saving asks again. If the
 contact is saved but a later step (the case, the appointment) fails, trying
 again reuses that contact rather than making a second one.
 
+**Same name on file?** Then the dialog checks the name. Contacts with the same
+first and last name (a middle name is ignored; "Mike" does not match
+"Michael") are listed under **Same name on file**, each with how many cases
+they have, their latest case, and their phone and email. That way a client is
+easy to tell apart from an old lead with the same name. This stops the save
+**once** per name:
+
+- **Use** — same as above: the existing contact is used as-is. The phone and
+  email you typed are **not** added to them. Add those on their file.
+- **Add again** (or **Create a separate new contact**) — the new contact is
+  made. A shared name is not proof of the same person, so it never blocks.
+
+Changing the name asks again. If the name check itself fails, the save goes
+through.
+
 From a case's **Add Person → Create new** the dialog makes the person only —
 no Case Type, no **Add & Open Case** and no appointment box, since the person
 is being added to the case you're on.

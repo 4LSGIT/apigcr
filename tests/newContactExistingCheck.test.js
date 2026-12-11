@@ -22,6 +22,12 @@
  *   - prefill.checked (the orphan-adopt create-new): that value is not looked
  *     up again, any other phone/email still is, and the box offers no "Use";
  *   - contactOnly renders no case controls and never creates a case.
+ *   - same-name hint (GET /api/contact-lookup/by-name): stops the submit ONCE
+ *     per name and lists the namesakes with their cases; Add again creates;
+ *     "Use" on one writes no contact and says the typed phone/email are not
+ *     added; a failed name lookup never blocks; a contact already listed by
+ *     phone/email isn't listed again; editing the name asks again; using an
+ *     existing contact skips the name lookup.
  *
  * Run:  npx jest tests/newContactExistingCheck.test.js
  */
@@ -41,7 +47,7 @@ const tick = (w, ms = 20) => new Promise((r) => w.setTimeout(r, ms));
 
 const JOHN = { contact_id: 41, contact_name: 'John Doe', matched_by_phone: { source: 'child_active' }, matched_by_email: null };
 
-function boot({ matches = [], lookupFails = false, caseFailsOnce = false } = {}) {
+function boot({ matches = [], lookupFails = false, caseFailsOnce = false, nameMatches = [], nameFails = false } = {}) {
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://app.4lsg.com/index.html', runScripts: 'dangerously' });
   DOMS.push(dom);
   const { window } = dom;
@@ -49,6 +55,10 @@ function boot({ matches = [], lookupFails = false, caseFailsOnce = false } = {})
   window.apiSend = async (url, method, body) => {
     calls.push({ url, method, body });
     if (url.startsWith('/api/calendar-types/options')) return { status: 'success', data: [] };
+    if (url.startsWith('/api/contact-lookup/by-name')) {
+      if (nameFails) throw new Error('name lookup down');
+      return { status: 'success', matches: typeof nameMatches === 'function' ? nameMatches(body) : nameMatches };
+    }
     if (url.startsWith('/api/contact-lookup')) {
       if (lookupFails) throw new Error('lookup down');
       return { status: 'success', matches, summary: {} };
@@ -85,7 +95,8 @@ function boot({ matches = [], lookupFails = false, caseFailsOnce = false } = {})
 
 const E = (w, id) => w.document.getElementById(id);
 const posts = (calls, url) => calls.filter((c) => c.url === url && c.method === 'POST');
-const lookups = (calls) => calls.filter((c) => c.url.startsWith('/api/contact-lookup'));
+const lookups = (calls) => calls.filter((c) => c.url === '/api/contact-lookup');
+const nameLookups = (calls) => calls.filter((c) => c.url === '/api/contact-lookup/by-name');
 
 async function open(opts, prefill) {
   const t = boot(opts);
@@ -254,5 +265,128 @@ describe('newContact existing-contact check', () => {
     click(t.window, 'button[data-nc="separate"]');
     expect(await t.swal.last.preDeny()).not.toBe(false);
     expect(posts(t.calls, '/api/intake/contact')[0].body).toMatchObject({ email: 'john@doe.test', duplicate: 'duplicate' });
+  });
+
+  // ── Same-name hint ──
+  const LEAD = { contact_id: 2835, contact_name: 'Jane Doe', contact_type: 'person', contact_phone: null,
+    contact_email: 'jd1965@example.test', case_count: 0, latest_case: null };
+  const CLIENT = { contact_id: 4356, contact_name: 'Jane Doe', contact_type: 'Client', contact_phone: '8105550000',
+    contact_email: null, case_count: 1,
+    latest_case: { case_id: 'YNFT', case_type: 'Bankruptcy', case_subtype: 'Chapter 13', case_status: 'Lead', case_open_date: '2026-12-10' } };
+
+  test('same name on file: stops once, lists the namesakes, Add again creates', async () => {
+    const { window, calls, swal } = await open({ nameMatches: [CLIENT, LEAD] });
+    expect(await swal.last.preDeny()).toBe(false);
+    expect(swal.validation).toMatch(/with this name is already on file/);
+    expect(nameLookups(calls).map((c) => c.body)).toEqual([{ name: 'Jane Doe' }]);
+    const box = E(window, 'NCMatch');
+    expect(box.style.display).toBe('');
+    expect(box.textContent).toMatch(/Same name on file/);
+    expect(box.textContent).toMatch(/name only — may be someone else/);
+    expect(box.textContent).not.toMatch(/Already on file/);
+    expect(box.textContent).toMatch(/#4356 · 1 case · latest Chapter 13, Lead, opened 2026-12-10 · \(810\) 555-0000/);
+    expect(box.textContent).toMatch(/#2835 · no cases · jd1965@example\.test/);
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(0);
+    // Add again: no second stop, no second name lookup — the new contact is made
+    expect(await swal.last.preDeny()).not.toBe(false);
+    expect(nameLookups(calls)).toHaveLength(1);
+    expect(posts(calls, '/api/intake/contact')[0].body).toMatchObject({ name: 'Jane Doe', duplicate: 'duplicate' });
+    expect(posts(calls, '/api/intake/case')[0].body).toMatchObject({ contact_id: 77 });
+  });
+
+  test('Use on a namesake → no contact write, case on them, and the box says the typed values are not added', async () => {
+    const { window, calls, swal } = await open({ nameMatches: [CLIENT, LEAD] });
+    await swal.last.preDeny();
+    click(window, 'button[data-nc="use"][data-src="name"][data-id="4356"]');
+    expect(E(window, 'NCMatch').textContent).toMatch(/Using Jane Doe as-is .*phone\/email typed here are not added/);
+    const out = await swal.last.preDeny();
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(0);
+    expect(posts(calls, '/api/intake/case')[0].body).toMatchObject({ contact_id: 4356 });
+    expect(out.contactData).toMatchObject({ id: 4356, action: 'existing' });
+  });
+
+  test('a failed name lookup never blocks the add', async () => {
+    const { calls, swal } = await open({ nameFails: true });
+    expect(await swal.last.preDeny()).not.toBe(false);
+    expect(nameLookups(calls)).toHaveLength(1);
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(1);
+  });
+
+  test('no namesakes → one click creates, as before', async () => {
+    const { calls, swal } = await open();
+    expect(await swal.last.preDeny()).not.toBe(false);
+    expect(nameLookups(calls)).toHaveLength(1);
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(1);
+  });
+
+  test('a contact already listed by phone/email is not listed again by name', async () => {
+    const SAME = { ...LEAD, contact_id: 41, contact_name: 'John Doe' };
+    const { window, calls, swal } = await open({ matches: [JOHN], nameMatches: [SAME] });
+    await swal.last.preDeny();                                   // phone match stop
+    click(window, 'button[data-nc="separate"]');
+    expect(await swal.last.preDeny()).not.toBe(false);           // #41 filtered → no name stop
+    expect(nameLookups(calls)).toHaveLength(1);
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(1);
+  });
+
+  test('phone match AND a different namesake: both listed after Create separately', async () => {
+    const { window, calls, swal } = await open({ matches: [JOHN], nameMatches: [LEAD] });
+    await swal.last.preDeny();
+    click(window, 'button[data-nc="separate"]');
+    expect(await swal.last.preDeny()).toBe(false);               // the namesake's one stop
+    const box = E(window, 'NCMatch');
+    expect(box.textContent).toMatch(/Already on file:.*John Doe/s);
+    expect(box.textContent).toMatch(/Same name on file:.*#2835/s);
+    expect(await swal.last.preDeny()).not.toBe(false);
+    expect(posts(calls, '/api/intake/contact')).toHaveLength(1);
+  });
+
+  test('using a phone/email match skips the name lookup', async () => {
+    const { window, calls, swal } = await open({ matches: [JOHN], nameMatches: [LEAD] });
+    await swal.last.preDeny();
+    click(window, 'button[data-nc="use"][data-id="41"]');
+    expect(await swal.last.preDeny()).not.toBe(false);
+    expect(nameLookups(calls)).toHaveLength(0);
+    expect(posts(calls, '/api/intake/case')[0].body).toMatchObject({ contact_id: 41 });
+  });
+
+  test('editing the name after the hint asks again; a namesake Use is dropped with it', async () => {
+    const { window, calls, swal } = await open({ nameMatches: (b) => (b.name === 'Jane Doe' ? [LEAD] : []) });
+    await swal.last.preDeny();
+    click(window, 'button[data-nc="use"][data-src="name"][data-id="2835"]');
+    E(window, 'NCName').value = 'Jane Q Doe';
+    expect(await swal.last.preDeny()).not.toBe(false);           // re-checked: no namesake for the new name → created
+    expect(nameLookups(calls).map((c) => c.body)).toEqual([{ name: 'Jane Doe' }, { name: 'Jane Q Doe' }]);
+    expect(posts(calls, '/api/intake/contact')[0].body).toMatchObject({ name: 'Jane Q Doe' });
+  });
+
+  test('a namesake Use dropped by a phone edit shows the namesakes again (never a silent new contact)', async () => {
+    const { window, calls, swal } = await open({ nameMatches: [LEAD] });
+    await swal.last.preDeny();
+    click(window, 'button[data-nc="use"][data-src="name"][data-id="2835"]');
+    E(window, 'NCPhone').value = '(555) 555-0000';
+    expect(await swal.last.preDeny()).toBe(false);
+    expect(swal.validation).toMatch(/with this name is already on file/);
+    expect(nameLookups(calls)).toHaveLength(2);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  test('a namesake Use clicked after the name was edited is refused', async () => {
+    const { window, calls, swal } = await open({ nameMatches: [LEAD] });
+    await swal.last.preDeny();
+    E(window, 'NCName').value = 'Janet Doe';
+    click(window, 'button[data-nc="use"][data-src="name"][data-id="2835"]');
+    expect(swal.validation).toMatch(/name changed/);
+    expect(E(window, 'NCMatch').style.display).toBe('none');
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  test('a phone edited after the name hint is still checked at the next submit', async () => {
+    const t = await open({ nameMatches: [LEAD] });
+    await t.swal.last.preDeny();                                  // phone looked up, namesake stop
+    E(t.window, 'NCPhone').value = '(555) 555-0000';
+    t.window.document.querySelector('#NCMatch button[data-nc="separate"]').click();
+    await t.swal.last.preDeny();
+    expect(lookups(t.calls).map((c) => c.body)).toEqual([{ phone: '5555551212' }, { phone: '5555550000' }]);
   });
 });

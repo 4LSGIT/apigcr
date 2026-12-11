@@ -2631,6 +2631,17 @@ function ycApptTypePick(sel, ids) {
    is tied to the values the lookup ran on (ncMatchKey), and once a contact
    exists the dialog holds it as "Use", so a retry after a failed case/appt
    step never creates a second contact.
+
+   Same-name hint: after that check, unless an existing contact is being
+   used, the name goes through GET /api/contact-lookup/by-name. Contacts with
+   the same first + last name (less any already listed by phone/email) are
+   listed under "Same name on file", each with its case count, latest case,
+   phone and email, and the submit stops ONCE for that name: Use one, or click
+   Add again to create the new contact. A name is a hint, not identity (two
+   Michael Walkers are normal), so it never blocks: a failed lookup lets the
+   add through, and editing the name asks again. Use on a name match uses the
+   contact as-is — the phone/email typed here are NOT added to it, and the box
+   says so.
    ────────────────────────────────────────────────────────────────────────── */
 /* ── Lead channel on the entry dialogs (New Client, New Case) ──────────────
    How the lead reached the firm, picked as staff enter them. Only when the
@@ -2685,6 +2696,8 @@ function newContact(prefill = {}, onSuccess = null) {
   let ncChoice = null;
   let ncMatches = [];
   let ncMatchKey = null;   // the phone|email ncMatches was looked up for
+  let ncNameMatches = [];  // same-name hint (see header)
+  let ncNameKey = null;    // the name ncNameMatches was looked up for = shown once
 
   const phoneStartHtml = hasPhoneStart
     ? `<label class="input-label">Phone start date</label>
@@ -2878,16 +2891,28 @@ function newContact(prefill = {}, onSuccess = null) {
         if (!b) return;
         // The list is for the values it was looked up with: edited since →
         // drop it and look again, never answer for values nobody checked.
-        if (_ncKey() !== ncMatchKey) {
+        // A same-name row answers for the NAME it was looked up with.
+        const byName = b.dataset.src === "name";
+        if (byName && _ncNameKey() !== ncNameKey) {
+          ncNameMatches = []; ncNameKey = null; _ncRenderMatch();
+          Swal.showValidationMessage("The name changed — click Add again to re-check.");
+          return;
+        }
+        if (ncMatches.length && _ncKey() !== ncMatchKey) {
           ncChoice = null; ncMatches = []; _ncRenderMatch();
           Swal.showValidationMessage("The phone or email changed — click Add again to re-check.");
           return;
         }
-        const key = ncMatchKey;
+        // The phone|email this answer stands for: what was looked up — or,
+        // with nothing to look up (all values prefill.checked), what the
+        // submit had. Never the current fields: a phone edited after the
+        // lookup must still be checked at the next submit.
+        const key = ncMatchKey != null ? ncMatchKey : (ncChoice ? ncChoice.key : _ncKey());
         if (b.dataset.nc === "use") {
-          const m = ncMatches.find(x => String(x.contact_id) === b.dataset.id);
+          const m = (byName ? ncNameMatches : ncMatches).find(x => String(x.contact_id) === b.dataset.id);
           if (!m) return;
-          ncChoice = { key, useId: m.contact_id, useName: m.contact_name || `Contact ${m.contact_id}` };
+          ncChoice = { key, useId: m.contact_id, useName: m.contact_name || `Contact ${m.contact_id}`,
+                       ...(byName ? { viaName: true, nameKey: ncNameKey } : {}) };
         } else {
           ncChoice = { key, separate: true };
         }
@@ -3024,7 +3049,11 @@ function newContact(prefill = {}, onSuccess = null) {
 
     // ── Existing-contact check (see header). An answer given for other
     //    values doesn't carry: editing the phone/email asks again. ──
-    if (ncChoice && ncChoice.key !== _ncKey()) { ncChoice = null; ncMatches = []; _ncRenderMatch(); }
+    if (ncChoice && (ncChoice.key !== _ncKey() || (ncChoice.viaName && ncChoice.nameKey !== _ncNameKey()))) {
+      // A "Use" picked from the same-name list goes with its name hint: show it again.
+      if (ncChoice.viaName) { ncNameMatches = []; ncNameKey = null; }
+      ncChoice = null; ncMatches = []; _ncRenderMatch();
+    }
     const q = {};
     if (phone && phone !== checkedPhone) q.phone = phone;
     if (email && email.toLowerCase() !== checkedEmail) q.email = email;
@@ -3045,6 +3074,28 @@ function newContact(prefill = {}, onSuccess = null) {
         return false;
       }
       ncChoice = { key: _ncKey(), separate: true };   // nothing on file
+    }
+
+    // ── Same-name hint (see header): once per name, never when an existing
+    //    contact is being used, and never a blocker — Add again goes through.
+    if (!(ncChoice && ncChoice.useId != null) && _ncNameKey() !== ncNameKey) {
+      const nk = _ncNameKey();
+      let named = [];
+      try {
+        const r = await P.apiSend("/api/contact-lookup/by-name", "GET", { name });
+        named = (r && Array.isArray(r.matches)) ? r.matches : [];
+      } catch (err) {
+        console.warn("[newContact] same-name check failed:", err && err.message);
+      }
+      ncNameKey = nk;
+      const listed = new Set(ncMatches.map(m => String(m.contact_id)));
+      ncNameMatches = named.filter(m => !listed.has(String(m.contact_id)));
+      if (ncNameMatches.length) {
+        _ncRenderMatch();
+        Swal.showValidationMessage("Someone with this name is already on file — Use them below, or click Add again to create a new contact.");
+        return false;
+      }
+      _ncRenderMatch();
     }
 
     try {
@@ -3112,10 +3163,14 @@ function newContact(prefill = {}, onSuccess = null) {
     return `${E("NCPhone").value.replace(/\D/g, "")}|${E("NCEmail").value.trim().toLowerCase()}`;
   }
 
+  function _ncNameKey() {
+    return E("NCName").value.replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
   function _ncRenderMatch() {
     const box = E("NCMatch");
     if (!box) return;
-    if (!ncMatches.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+    if (!ncMatches.length && !ncNameMatches.length) { box.style.display = "none"; box.innerHTML = ""; return; }
     const tick = (on) => on ? "&#10003; " : "";
     const rows = ncMatches.map(m => {
       // "same" = the contact holds it now (it would move); "had" = an ended
@@ -3127,13 +3182,28 @@ function newContact(prefill = {}, onSuccess = null) {
         <span class="yc-hint">#${escAttr(m.contact_id)} · ${by}</span>
         ${canUse ? `<button type="button" class="cad-create-btn" data-nc="use" data-id="${escAttr(m.contact_id)}">Use</button>` : ""}</div>`;
     }).join("");
+    // Same name only — a hint (see header): each row says what would tell
+    // the person apart — cases, latest case, phone, email.
+    const nameRows = ncNameMatches.map(m => {
+      const n = Number(m.case_count) || 0;
+      const lc = m.latest_case;
+      const cases = n
+        ? `${n} case${n === 1 ? "" : "s"}` + (lc ? ` · latest ${[lc.case_subtype || lc.case_type, lc.case_status, lc.case_open_date ? `opened ${lc.case_open_date}` : ""].filter(Boolean).join(", ")}` : "")
+        : "no cases";
+      const reach = [m.contact_phone ? fmtPhone(m.contact_phone) : "", m.contact_email || ""].filter(Boolean).join(" · ");
+      const nm = escAttr(m.contact_name || `Contact ${m.contact_id}`);
+      return `<div style="margin:6px 0">${tick(ncChoice && ncChoice.useId === m.contact_id)}<b>${nm}</b>
+        <span class="yc-hint">#${escAttr(m.contact_id)} · ${escAttr(cases)}${reach ? ` · ${escAttr(reach)}` : ""}</span>
+        ${canUse ? `<button type="button" class="cad-create-btn" data-nc="use" data-src="name" data-id="${escAttr(m.contact_id)}">Use</button>` : ""}</div>`;
+    }).join("");
     const status = (ncChoice && ncChoice.useId != null)
-      ? `<div style="margin-top:6px">Using <b>${escAttr(ncChoice.useName)}</b> as-is — nothing on their record changes. Click Add &amp; Open to continue.</div>`
+      ? `<div style="margin-top:6px">Using <b>${escAttr(ncChoice.useName)}</b> as-is — nothing on their record changes${ncChoice.viaName ? ": the phone/email typed here are <b>not</b> added to them (add them on their file)" : ""}. Click Add &amp; Open to continue.</div>`
       : (ncChoice && ncChoice.separate)
         ? `<div style="margin-top:6px">A separate new contact will be created. Click Add &amp; Open to continue.</div>`
         : "";
     const active = ncMatches.some(m => [m.matched_by_phone, m.matched_by_email].some(mb => mb && mb.source === "child_active"));
-    box.innerHTML = `<b>Already on file:</b>${rows}
+    box.innerHTML = `${ncMatches.length ? `<b>Already on file:</b>${rows}` : ""}
+      ${ncNameMatches.length ? `<div${ncMatches.length ? ' style="margin-top:8px"' : ""}><b>Same name on file:</b> <span class="yc-hint">name only — may be someone else</span></div>${nameRows}` : ""}
       <div style="margin-top:6px"><button type="button" class="cad-create-btn" data-nc="separate">${tick(ncChoice && ncChoice.separate)}Create a separate new contact</button>
       ${active ? `<div class="yc-hint">The new contact takes over a phone/email marked "same" — it ends on the contact that has it now. To leave it there, clear that field instead.</div>` : ""}</div>
       ${status}`;

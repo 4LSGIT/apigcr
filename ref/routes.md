@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-10T22:28:41.941Z_  
-_906 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_Generated 2026-12-11T13:19:00.112Z_  
+_907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -216,6 +216,7 @@ _906 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 354, PUT: 42, _ALL:
 | DELETE | `/api/contact-emails/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/contact-emails/:id` | `jwtOrApiKey` | — |
 | GET | `/api/contact-lookup` | `jwtOrApiKey` | — |
+| GET | `/api/contact-lookup/by-name` | `jwtOrApiKey` | — |
 | POST | `/api/contact-phones` | `jwtOrApiKey` | — |
 | DELETE | `/api/contact-phones/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/contact-phones/:id` | `jwtOrApiKey` | — |
@@ -1186,4 +1187,4 @@ _906 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 354, PUT: 42, _ALL:
 
 ---
 
-_906 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
