@@ -1101,7 +1101,9 @@ What differs from every other kind of host:
    - the name itself, asked WITHOUT a key over each address family that has
      a road (`https://<host>/api/readonly/front-door`), answers as our app
      does for a host it has no active row for: `421`, a `cf-ray` header,
-     `Cache-Control: no-store`, `text/plain`, the body `Misdirected Request`,
+     `Cache-Control: no-store`, `text/plain`, the body `Misdirected Request`
+     and the app's own header `x-yc-refused: unknown-host` (on that answer
+     and no other; a build of the app older than the header is a NO-GO),
      over a certificate this machine verified. That answer is given only to
      a request that carried the Worker's secret, so it shows Cloudflare
      sends the name to our Worker and our Worker to our app. A `401` there
@@ -1111,9 +1113,9 @@ What differs from every other kind of host:
      not refuse.
 
    The same three are asked by the read-only run once both statuses read
-   active. What the keyless answer does NOT show: it is the shape of an
-   answer, and a proxy of the client's could imitate it; no key is ever
-   sent to find out more.
+   active. What the keyless answer does NOT show: the header is a fixed
+   value, not a secret, and a proxy of the client's could imitate the
+   answer; no key is ever sent to find out more.
    Then the row becomes `active`, and PRIMARY only when its owner (the
    brand, or the firm) has no other active public host — then the owner's
    client links are minted on it. Activations run one at a time (a named

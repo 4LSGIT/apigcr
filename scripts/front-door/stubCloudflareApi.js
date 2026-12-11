@@ -250,13 +250,13 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     // ── a hostname the app has NO active row for (a client hostname whose row is still pending), come through the
     //    front door: lib/frontDoor.js refuses it — 421, text/plain "Misdirected Request", no-store — whatever the
     //    path, key or no key. app.on.unknownHost = true, or an object that bends ONE thing of the answer:
-    //    { status, cacheControl, contentType, text, noCf } ──
+    //    { status, cacheControl, contentType, text, noCf, noMark } ──
     if (!!app.on && app.on.unknownHost && headers.host === app.on.throughHost && !url.startsWith('/client/v4')) {
       const b = app.on.unknownHost === true ? {} : app.on.unknownHost;
       return {
         status: b.status || 421,
         text: b.text != null ? b.text : 'Misdirected Request',
-        headers: { 'content-type': b.contentType || 'text/plain; charset=utf-8', 'cache-control': b.cacheControl || 'no-store', ...(b.noCf ? {} : { 'cf-ray': '8f0000000000stub-DTW' }) },
+        headers: { 'content-type': b.contentType || 'text/plain; charset=utf-8', 'cache-control': b.cacheControl || 'no-store', ...(b.noCf ? {} : { 'cf-ray': '8f0000000000stub-DTW' }), ...(b.noMark ? {} : { 'x-yc-refused': b.mark || 'unknown-host' }) },
       };
     }
 

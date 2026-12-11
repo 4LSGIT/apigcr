@@ -505,14 +505,14 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     reports moved or deleted until `check` or `hostname status` is run: the
     row stays active and the app goes on counting the name as a host. Signup
     by API needs both as a job.
-  - **The proof before activation is the shape of an answer.** `hostname
-    status --apply` turns a row on only after the name, asked without a key,
-    answers the app's `421` for an unknown host through Cloudflare. That
-    answer carries nothing only our app and Worker can produce — its body is
-    the standard phrase — where the key gate's `401` at least carries a
-    sentence of ours. A stronger proof needs an app-side change (a marker of
-    ours on the front door's `421`, or a row activated non-primary first,
-    proven by the key gate's `401`, and made primary after): Fred's call.
+  - **The proof before activation is a fixed answer, not a secret.**
+    `hostname status --apply` turns a row on only after the name, asked
+    without a key, answers the app's `421` for an unknown host through
+    Cloudflare, carrying the app's own `x-yc-refused: unknown-host` header.
+    No other server sends that by accident; whoever controls the name could
+    imitate it, and would only turn on a name that does not serve. A proof
+    nobody could imitate needs the row activated non-primary first, proven
+    by `prove`, and made primary after.
   - **The keyed proofs are never made on a client hostname** (the client
     address, the upload, the path forms): the session key does not go to a
     name whose DNS is someone else's. If one of them ever has to be shown

@@ -4107,10 +4107,14 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
   });
 
   describe('the app\'s refusal of a host it has no active row for — what a pending client hostname must answer', () => {
-    const ours = (over = {}) => ({ status: 421, headers: { 'cf-ray': '8f00-DTW', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(over.headers || {}) }, body: Buffer.from('Misdirected Request'), ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'headers')) });
+    const ours = (over = {}) => ({ status: 421, headers: { 'cf-ray': '8f00-DTW', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', 'x-yc-refused': 'unknown-host', ...(over.headers || {}) }, body: Buffer.from('Misdirected Request'), ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'headers')) });
     test('the copy is what lib/frontDoor.js sends: 421, "Misdirected Request", no-store, text/plain', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'frontDoor.js'), 'utf8');
-      expect(src).toContain(`refuse(res, ${FD.APP_UNKNOWN_HOST_STATUS}, '${FD.APP_UNKNOWN_HOST_BODY}')`);
+      expect(src).toContain(`res.set(REFUSAL_HEADER, REFUSAL_UNKNOWN_HOST);\n        return refuse(res, ${FD.APP_UNKNOWN_HOST_STATUS}, '${FD.APP_UNKNOWN_HOST_BODY}')`);
+      expect(src.split('res.set(REFUSAL_HEADER').length).toBe(2);                      // on this answer and no other
+      const app = require('../lib/frontDoor');
+      expect([FD.APP_REFUSAL_HEADER, FD.APP_REFUSAL_UNKNOWN_HOST]).toEqual([app.REFUSAL_HEADER, app.REFUSAL_UNKNOWN_HOST]);
+      expect([app.REFUSAL_HEADER, app.REFUSAL_UNKNOWN_HOST]).toEqual(['x-yc-refused', 'unknown-host']);
       expect(src).toContain("res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text);");
       expect(FD.APP_UNKNOWN_HOST_STATUS).toBe(421);
       expect(FD.APP_UNKNOWN_HOST_BODY).toBe('Misdirected Request');
@@ -4132,6 +4136,8 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
       ['text/plainish', ours({ headers: { 'content-type': 'text/plainish' } }), /a content type that is not the app's text\/plain/],
       ['another body', ours({ body: Buffer.from('Misdirected Request\n') }), /a body that is not the app's/],
       ['no body', ours({ body: null }), /a body that is not the app's/],
+      ['no header of ours', ours({ headers: { 'x-yc-refused': undefined } }), /without the app's own x-yc-refused: unknown-host header/],
+      ['another value in the header of ours', ours({ headers: { 'x-yc-refused': 'forbidden' } }), /without the app's own x-yc-refused: unknown-host header/],
     ])('not ours: %s', (_n, r, re) => {
       expect(FD.notOurMisdirect(r)).toMatch(re);
     });
@@ -4146,9 +4152,10 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
         expect(r.headers['content-type']).toBe('text/plain; charset=utf-8');           // express: .type('text/plain')
         expect(r.headers['cache-control']).toBe('no-store');
         expect(r.body.toString('utf8')).toBe('Misdirected Request');
+        expect(r.headers['x-yc-refused']).toBe('unknown-host');
         expect(FD.notOurMisdirect(r)).toBe(null);
       }
-      for (const bend of [{ status: 200 }, { noCf: true }, { cacheControl: 'public' }, { contentType: 'text/html' }, { text: 'x' }]) {
+      for (const bend of [{ status: 200 }, { noCf: true }, { cacheControl: 'public' }, { contentType: 'text/html' }, { text: 'x' }, { noMark: true }, { mark: 'other' }]) {
         stub.app.on.unknownHost = bend;
         expect(FD.notOurMisdirect(await FD.request(`http://127.0.0.1:${port}/api/readonly/front-door`, {}))).not.toBe(null);
       }

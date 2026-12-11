@@ -2686,6 +2686,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
             ['a 421 that is a page', () => unknownHost({ contentType: 'text/html; charset=utf-8' }), /a content type that is not the app's text\/plain/],
             ['a 421 with another body', () => unknownHost({ text: 'Misdirected Request.' }), /a body that is not the app's/],
             ['a 421 with an empty body', () => unknownHost({ text: '' }), /a body that is not the app's/],
+            ['a 421 without the header of ours', () => unknownHost({ noMark: true }), /without the app's own x-yc-refused: unknown-host header/],
           ])('the name itself answers %s: NO-GO, read-only and --apply, the row stays pending', async (_n, on, re) => {
             await pendingReady();
             stub.app.on = on();

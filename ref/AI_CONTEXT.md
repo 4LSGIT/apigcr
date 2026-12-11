@@ -109,7 +109,7 @@ body. Governing migrations in `ref/migrations/`.*
   seen, ≤ 200 keys; pairs that find the map full are counted and the count logged once an hour) —
   the evidence for turning `accept` on. **accept** — a request WITHOUT the secret is never refused,
   whatever its `Host` (the run.app URL, Cloud Tasks, loopback); a front-door request whose host is
-  `unknown` to `kindOfHost` is refused (421 `Misdirected Request`, as in `enforce`) — never the staff
+  `unknown` to `kindOfHost` is refused (421 `Misdirected Request` with `x-yc-refused: unknown-host`, as in `enforce`) — never the staff
   app on a hostname merely pointed at the Worker (Fred, 2026-12-10) — after the same bounded wait for
   a cold instance's first host list, but ONLY while the instance holds a host list (`hostListKnown`:
   a load has landed ≥ 1 active row of any role): with none — the first load failed or outlasted the
@@ -235,7 +235,8 @@ body. Governing migrations in `ref/migrations/`.*
   the row is inserted `pending` — a status `lib/publicHosts.js` does not load — never primary, and turned `active` only by
   `hostname status --apply` when Cloudflare reports the hostname AND its certificate active AND, before the write, the whole
   platform judgement holds and the name itself, asked without a key per address family, answers the app's refusal of an unknown
-  host through Cloudflare (`421`, `cf-ray`, `no-store`, `text/plain`, `Misdirected Request` — a copy of `lib/frontDoor.js`'s
+  host through Cloudflare (`421`, `cf-ray`, `no-store`, `text/plain`, `Misdirected Request`, the app's own header
+  `x-yc-refused: unknown-host`, set on that answer and no other — a copy of `lib/frontDoor.js`'s
   `refuse`, pinned by `tests/frontDoorScript.test.js`; change the app's answer and that copy in one slice); primary only when
   its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
   activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then

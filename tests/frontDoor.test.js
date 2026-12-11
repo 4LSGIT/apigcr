@@ -811,7 +811,7 @@ describe('through the middleware chain (server.js order)', () => {
   }
   const door = { [H]: SECRET };
   const gated = (r) => { expect(r.status).toBe(302); expect(r.headers.location).toBe(FIRM); };
-  const serves = (r, probe) => { expect(r.status).toBe(200); expect(r.json.probe).toBe(probe); };
+  const serves = (r, probe) => { expect(r.status).toBe(200); expect(r.json.probe).toBe(probe); expect(r.headers[frontDoor.REFUSAL_HEADER]).toBe(undefined); };
 
   describe('mode off — today, whatever the secret', () => {
     beforeEach(() => settings({ front_door_mode: 'off', ...both }));
@@ -922,6 +922,7 @@ describe('through the middleware chain (server.js order)', () => {
       expect(r.text).toBe('Misdirected Request');
       expect(r.headers['cache-control']).toBe('no-store');
       expect(r.headers['content-type']).toMatch(/^text\/plain/);
+      expect(r.headers[frontDoor.REFUSAL_HEADER]).toBe('unknown-host');   // ours: scripts/frontDoor.js tells this 421 from any other by it
     };
 
     test('NOT from the front door, nothing is refused whatever the Host: no secret, a wrong secret, an unknown host, a machine path, not loopback', async () => {
@@ -1164,6 +1165,8 @@ describe('through the middleware chain (server.js order)', () => {
       expect(r.text).toBe(text);
       expect(r.headers['cache-control']).toBe('no-store');
       expect(r.headers['content-type']).toMatch(/^text\/plain/);
+      // the header of ours rides the refusal of an unknown host and no other answer
+      expect([status, r.headers[frontDoor.REFUSAL_HEADER]]).toEqual([status, status === 421 ? 'unknown-host' : undefined]);
     };
 
     test('no secret: 403 on the app host, a public host, the run.app host — every path that is not exempt', async () => {

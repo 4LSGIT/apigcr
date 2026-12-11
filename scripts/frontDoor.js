@@ -1535,12 +1535,15 @@ async function assertModeRefusesStrangers(ctx, conn, tail) {
 // What OUR app answers, through the Worker, to a request for a host it has no
 // active row for — a copy; tests/frontDoorScript.test.js reads lib/frontDoor.js
 // and fails when it no longer holds these.
-//   [src lib/frontDoor.js middleware: refuse(res, 421, 'Misdirected Request'); refuse():
+//   [src lib/frontDoor.js middleware: res.set(REFUSAL_HEADER, REFUSAL_UNKNOWN_HOST);
+//    refuse(res, 421, 'Misdirected Request'); refuse():
 //    res.status(status).set('Cache-Control', 'no-store').type('text/plain').send(text)]
 // It is reached only by a request that carried the Worker's secret (fromDoor)
 // for a host the app does not know: accept and enforce alike.
 const APP_UNKNOWN_HOST_STATUS = 421;
 const APP_UNKNOWN_HOST_BODY = 'Misdirected Request';
+const APP_REFUSAL_HEADER = 'x-yc-refused';          // a name of ours, on this answer and no other
+const APP_REFUSAL_UNKNOWN_HOST = 'unknown-host';
 
 /** Why an answer is NOT the app's refusal of an unknown host come through Cloudflare — null when it is. Pure. */
 function notOurMisdirect(r) {
@@ -1552,6 +1555,7 @@ function notOurMisdirect(r) {
   if (!/^text\/plain\b/i.test(String(h['content-type'] || ''))) return `answered ${APP_UNKNOWN_HOST_STATUS} with a content type that is not the app's text/plain`;
   const body = Buffer.isBuffer(r.body) ? r.body.toString('utf8') : String(r.body == null ? '' : r.body);
   if (body !== APP_UNKNOWN_HOST_BODY) return `answered ${APP_UNKNOWN_HOST_STATUS} with a body that is not the app's`;
+  if (String(h[APP_REFUSAL_HEADER] == null ? '' : h[APP_REFUSAL_HEADER]).trim() !== APP_REFUSAL_UNKNOWN_HOST) return `answered ${APP_UNKNOWN_HOST_STATUS} without the app's own ${APP_REFUSAL_HEADER}: ${APP_REFUSAL_UNKNOWN_HOST} header — another server's 421, or a build of the app older than that header`;
   return null;
 }
 
@@ -1573,10 +1577,12 @@ function hostVia(ctx, host) {
  * address family, as keylessFamilies: a family with no road is untested; a
  * family that answers anything else, or fails any other way (a certificate
  * that does not verify is one), ends the stage; one must pass. No request
- * carries a key. The marker is the SHAPE of an answer anyone could imitate —
- * as the key gate's 401 is — and its body is a standard phrase, not a
- * sentence of ours: it shows the name is proxied by Cloudflare to something
- * answering as our gate does, over a certificate this machine verified.
+ * carries a key. The answer carries a header of ours (APP_REFUSAL_HEADER),
+ * which no other server sends by accident; it is a fixed value, not a
+ * secret, so whoever controls the name could imitate it — as the key gate's
+ * 401 could be — and would only turn on a name that does not serve. It shows
+ * the name is proxied by Cloudflare to something answering as our gate
+ * does, over a certificate this machine verified.
  * Throws Stop otherwise. → the families that passed.
  */
 async function pendingHostFamilies(ctx, host, tail) {
@@ -2604,7 +2610,7 @@ async function main(argv, deps = {}) {
   return { ok: result.ok, line };
 }
 
-module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
 
 if (require.main === module) {
   for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));
