@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-11T01:32:23.785Z
+-- Generated: 2026-12-11T02:36:16.074Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:fab20620ac5fe504b9c2cc59df9c9546
+-- Fingerprint: sha256:f71872a1845294061d308a9f9172ef71
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2442,7 +2442,7 @@ CREATE TABLE `followup_digests` (
   `claimed_at` datetime NOT NULL COMMENT 'UTC: the latest claim',
   `sent_at` datetime DEFAULT NULL COMMENT 'UTC',
   `as_of` datetime DEFAULT NULL COMMENT 'UTC: when the list was read; the next digest''s "new since your last digest" starts here',
-  `shown` json DEFAULT NULL COMMENT 'what the digest showed: followup_items ids per group {due_soon, new, open, unknown_no_message: {count, ids}}, and buttons {"<item id>": cta_links.id} when buttons were minted (F3b: the one link a digest button acts through). Written on the claimed row before the send. Ids only — no text, no address',
+  `shown` json DEFAULT NULL COMMENT 'what the digest showed: followup_items ids per group {due_soon, new, open, open_folded: {count, ids}, unknown_no_message: {count, ids}} (open_folded, F3c: the Still-open items folded into one counted line — no buttons, and not a list a digest button acts on), and buttons {"<item id>": cta_links.id} when buttons were minted (F3b: the one link a digest button acts through). Written on the claimed row before the send. Ids only — no text, no address',
   `error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'a failed, unsure, closed or stuck row: an error code or class only (office_closed, stuck_claim) — never an address or message text',
   `alerted_at` datetime DEFAULT NULL COMMENT 'UTC: the alert for this row was raised — a stuck claim or a send that failed for good (once per row, so once per person per day)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Follow-ups F3: the daily digest ledger — one row per person per office day the digest ran for them, and what it showed. Ids only, no text';

@@ -129,7 +129,10 @@ one — see the next section).
 ### The follow-ups digest
 
 A daily email to each person who turned it on in **My Settings** (Follow-ups
-Digest: On; everyone starts Off). It lists the people waiting on the office:
+Digest: On; everyone starts Off). Under the greeting, a short note says what
+the email is, as of what time, and links to the Follow-ups page (and, when
+older ones are folded into one line, where they are counted). It lists the
+people waiting on the office:
 your own follow-ups and the ones nobody owns, in three groups — **Due soon**
 (marked urgent — by hand, or because the matter has an event within three days),
 **New since your last digest** (on your first one, the last 24 hours), and

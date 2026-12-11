@@ -236,8 +236,10 @@ Its confirm and result pages show the item's line from the digest email,
 frozen at mint (`context_html` built and escaped by the digest service; the
 options' `result_template` text) — the holder of a button got it from that
 email; the prompt (the digest's date) names no item, so a spent link's page
-and the JSON descriptor carry none.
-ref/FOLLOWUPS_DESIGN.md §13 F3b.
+and the JSON descriptor carry none. The links minted before that change get
+their `context_html` once, after mint, from `scripts/followupsF3dButtonContext.js`
+(the same service builder; nothing else on the row changes).
+ref/FOLLOWUPS_DESIGN.md §13 F3b, F3d.
 
 ### Execution
 

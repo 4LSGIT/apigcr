@@ -1052,6 +1052,7 @@ scripts/followupsF3DryRender.js
 scripts/followupsF3Migrate.js
 scripts/followupsF3bComments.js
 scripts/followupsF3cShownComment.js
+scripts/followupsF3dButtonContext.js
 scripts/followupsF4EventComments.js
 scripts/followupsF4bEventComments.js
 scripts/formDraftUpdatedAtMs.js
@@ -1868,6 +1869,7 @@ tests/followupsF1bSentBy.mysql.test.js
 tests/followupsF1bSentByCallers.test.js
 tests/followupsF3bComments.mysql.test.js
 tests/followupsF3cShownComment.mysql.test.js
+tests/followupsF3dButtonContext.mysql.test.js
 tests/followupsF4EventComments.mysql.test.js
 tests/followupsF4bEventComments.mysql.test.js
 tests/followupsRoutes.test.js

@@ -4835,7 +4835,11 @@ confirm pages show the item's email line (F3c: `context_html`, escaped by
 `buttonContext` — the /c/ pages render it raw) and the result page the same
 line above the sentence (`result_template` text; an item's `[[` broken up);
 the prompt (digest date) names no item — a spent link's page and the JSON
-descriptor carry none. (5) A failed mint costs that line
+descriptor carry none; links minted before F3c get theirs once from
+`scripts/followupsF3dButtonContext.js` (live, unused, su, right name, still
+NULL; the binding never reads `context_html`). The mail opens with an intro
+under the greeting (F3d: what it is, the time, the buttons, one page link).
+(5) A failed mint costs that line
 its buttons, never the digest or the ledger; one `followup_digest_buttons`
 alert per person per day. (6) The dry render mints nothing
 (`ctaLinks.PLACEHOLDER_TOKEN`). Twin: `tests/followupDigestButtons.mysql.test.js`.

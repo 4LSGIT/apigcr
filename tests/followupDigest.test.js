@@ -168,6 +168,56 @@ describe('render (pure)', () => {
     expect(m.html).toContain(`<a href="${B}/?files=cCASE0001&amp;open=file:0" style="color:#1a5fb4;text-decoration:none">26-1</a>`);
     expect(m.text).not.toContain('?files=');
   });
+  describe('the intro (F3d, Fred 2026-12-11): what the mail is, what to do, one link — above the first section', () => {
+    const B = 'https://app.example.com';
+    const PAGE = `${B}/?open=tabFollowups`;
+    const introOf = (html) => (html.match(/<p data-intro [^>]*>.*?<\/p>/) || [''])[0];
+    const btn = (ids) => new Map(ids.map((id) => [id, { done: `${B}/c/X?o=done`, cta_id: id }]));
+    test('with buttons: the time (firm-local), the buttons sentence, the page link; after the greeting, before the first section; the text part mirrors it', () => {
+      const g = svc.group([row({ id: 1, who: { kind: 'contact', display: 'Pat Doe' }, want: 'call me 555' })], { since: now });
+      const m = svc.render(g, { now, user: { user_fname: 'Avery' }, subject: 'Follow-ups', baseUrl: `${B}/`, buttons: btn([1]) });
+      expect(introOf(m.html)).toBe('<p data-intro style="color:#444">These are the people waiting to hear back from the firm, as of 6:00 PM. ' +
+        `Use the buttons under a line when it is handled, or open the full list: <a href="${PAGE}" style="color:#1a5fb4;font-weight:bold">Open Follow-ups</a></p>`);
+      const at = m.html.indexOf('data-intro');
+      expect(at).toBeGreaterThan(m.html.indexOf('Hi Avery'));
+      expect(at).toBeLessThan(m.html.indexOf('<h3'));
+      const t = m.text.split('\n');
+      expect(t.slice(0, 4)).toEqual(['Hi Avery, one person is waiting on the office.', '',
+        `These are the people waiting to hear back from the firm, as of 6:00 PM. Use the buttons under a line when it is handled, or open the full list: ${PAGE}`, '']);
+      expect(m.html).not.toContain('data-intro-folded');
+      expect(m.text).not.toContain('counted at the end of Still open');
+    });
+    test('the time is firm-local in summer too (EDT, not a fixed offset)', () => {
+      const summer = new Date('2026-07-09T22:00:00Z');
+      const m = svc.render(svc.group([row({ id: 1 })], { since: summer }), { now: summer, user: {}, subject: 'Follow-ups', baseUrl: B, buttons: btn([1]) });
+      expect(introOf(m.html)).toContain('as of 6:00 PM.');
+    });
+    test('no buttons (switch off, or every mint failed): the sentence names no buttons', () => {
+      const g = svc.group([row({ id: 1 })], { since: now });
+      for (const buttons of [null, new Map()]) {
+        const m = svc.render(g, { now, user: {}, subject: 'Follow-ups', baseUrl: B, buttons });
+        expect(introOf(m.html)).toContain('as of 6:00 PM. To see them all or mark one handled, open the full list: <a ');
+        expect(m.html).not.toContain('Use the buttons');
+        expect(m.text.split('\n')[2]).toBe(`These are the people waiting to hear back from the firm, as of 6:00 PM. To see them all or mark one handled, open the full list: ${PAGE}`);
+      }
+    });
+    test('only unknown callers: no buttons sentence even with a buttons map', () => {
+      const g = svc.group([row({ id: 1, group: 'unknown_calls', category: null })], { since: now });
+      const m = svc.render(g, { now, user: {}, subject: 'Follow-ups', baseUrl: B, buttons: btn([1]) });
+      expect(introOf(m.html)).toContain('To see them all or mark one handled');
+    });
+    test('something folded: one more line, in HTML and text, before the first section; no names, no numbers', () => {
+      const g = svc.group([row({ id: 1 }), row({ id: 2, category: 'vendor', who: { kind: 'contact', display: 'Acme 42' } })], { since: now, openDays: 3 });
+      expect(g.folded.count).toBe(1);
+      const m = svc.render(g, { now, user: {}, subject: 'Follow-ups', baseUrl: B, buttons: btn([1]) });
+      const note = 'Older follow-ups that are not from a client, a lead, the court or trustee, or counsel are counted at the end of Still open.';
+      expect(m.html).toContain(`<p data-intro-folded style="color:#444">${note}</p>`);
+      expect(m.html.indexOf('data-intro-folded')).toBeLessThan(m.html.indexOf('<h3'));
+      expect(m.html.indexOf('data-intro-folded')).toBeGreaterThan(m.html.indexOf('data-intro '));
+      expect(m.text.split('\n')[3]).toBe(note);
+      expect(introOf(m.html) + note).not.toMatch(/Pat|Acme|42/);
+    });
+  });
   test('a closed, snoozed, personal or dropped row is never shown', () => {
     const g = svc.group([row({ id: 1, state: 'snoozed' }), row({ id: 2, category: 'personal' }), row({ id: 3, group: 'dropped' }),
       row({ id: 4, state: 'done', group: 'closed' }), row({ id: 5 })], { since: now });

@@ -627,8 +627,19 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
     ? `${listed === 1 ? 'one person is' : `${listed} people are`} waiting on the office${u ? `, and ${unk}` : ''}.`
     : `${unk}.`);
 
-  const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`];
-  const t = [hello, ''];
+  // F3d (Fred 2026-12-11): what this mail is and what to do with it, above the first section — counts only, no names.
+  const time = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('h:mm a');
+  const hasButtons = !!(buttons && buttons.size);
+  const intro = [`These are the people waiting to hear back from the firm, as of ${time}.`,
+    listed && hasButtons ? 'Use the buttons under a line when it is handled, or open the full list:' : 'To see them all or mark one handled, open the full list:'];
+  const foldNote = fc ? `Older follow-ups that are not from a client, a lead, the court or trustee, or counsel are counted at the end of Still open.` : '';
+  const A0 = 'color:#1a5fb4';
+  const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`,
+    `<p data-intro style="color:#444">${esc(intro[0])} ${esc(intro[1])} <a href="${esc(pageLink(base))}" style="${A0};font-weight:bold">Open Follow-ups</a></p>`];
+  if (foldNote) h.push(`<p data-intro-folded style="color:#444">${esc(foldNote)}</p>`);
+  const t = [hello, '', `${intro[0]} ${intro[1]} ${pageLink(base)}`];
+  if (foldNote) t.push(foldNote);
+  t.push('');
   for (const [title, ls, folded] of sections) {
     h.push(`<h3 style="font-size:15px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid #ddd">${esc(title)} (${ls.length + folded})</h3>`);
     t.push(`${title.toUpperCase()} (${ls.length + folded})`);
