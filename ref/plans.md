@@ -3583,6 +3583,27 @@ with the other two tabs".
   changes once and the item is re-sent once (one model call). The alternative
   — hold the close until the next fact change, up to the 7-day Quo hold —
   costs no call and keeps such items open longer.
+- **T5c: a silent caller the model gives another category never expires.**
+  `needs_reply` false on a caller code says left nothing keeps the item open,
+  `kept: no_message`, whatever the category; the read model and expiry fold
+  only category `unknown`, so a "lead" or "vendor" verdict stays in Waiting
+  until a person closes it. Deliberate for now (the model's doubt should be
+  seen); folding any category on code's word alone is the alternative.
+- **T5c: a voicemail near an unknown caller's calls holds the item for a
+  person for good.** A verdict that would close an item with a call is held
+  (`kept: not_shown`, in Waiting) while the number has a voicemail near its
+  calls with content the model did not see — settled with a transcript,
+  archived, gone or failed (the manager's ruling B, 2026-12-11). Triage never
+  renders such a voicemail, so it never becomes "shown": the item waits until
+  a person acts or the number writes or calls again — spam with an RC
+  voicemail beside it can no longer be dropped. Count them with
+  `node scripts/followupsF2Eval.js --folds` (READ-ONLY): "a close held for a
+  person (not shown)" by reason, and "of which a nearby voicemail with
+  content the model is never shown" lists the items. Live 2026-12-11: 3 held,
+  all `more_than_shown`; `voicemail_elsewhere` 0. THE CURE (not built): render
+  the transcript of a settled nearby voicemail to the model (as another
+  recording of the party, with its time) and count it as shown — then the
+  guard releases for it, and only an unread or lost one still holds.
 - **Website submissions are not items.** `followup_items.channels` has `web`,
   but the sweep has no web source: a website lead that never calls, texts or
   mails opens no follow-up (it gets F0's acknowledgement and is on the Leads

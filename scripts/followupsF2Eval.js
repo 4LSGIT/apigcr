@@ -13,6 +13,8 @@
  *   node scripts/followupsF2Eval.js --retriage --since <date> --apply
  *   node scripts/followupsF2Eval.js --dry [--ids 1,2] [--limit N] [--model M]
  *   node scripts/followupsF2Eval.js --folds [--ask] [--model M]  # T5: what the no_message marker would fold
+ *   node scripts/followupsF2Eval.js --silent-closes             # T5c: no-reply closes code says should have folded
+ *   node scripts/followupsF2Eval.js --refold --ids 1,2 [--apply]  # T5c: put those back as folds
  *
  * --retriage (after a prompt change): for items opened on or after <date>
  * (firm-local), clears triage_hash on the OPEN ones (the next tick re-sends
@@ -38,6 +40,18 @@
  * prints, per OLD reason (the whole transcript read, nothing dropped), how many
  * items pass with the caller-side reading and what still refuses the rest, and
  * how many recording_untranscribed refusals are older than a day.
+ * --silent-closes (T5c) lists the items a verdict of the CURRENT prompt version closed
+ * no_reply_needed (closed_by NULL, that close still the item's latest event) where code's own
+ * nothingSaid agrees the caller left nothing — the closes T5c turns into folds — with each one's
+ * category, whether the party has an open or later item, and whether its facts changed since.
+ * READ-ONLY: no model call, nothing written. Ids and counts only.
+ * --refold --ids … (T5c) puts listed closes back as the fold T5c would have made (open, a system
+ * 'reopened' then a 'triaged' {kept: 'no_message', refold: true}): expiry's N days start then and
+ * the digest follows; no model call. Every guard is read again at write time — still triage's v5
+ * no-reply close (closed_by NULL, that close its latest event), category unknown, code's nothingSaid
+ * still agrees and nothing unshown, facts unchanged, not a restored party, no open or later item of
+ * the party. Under the sweep's tick lock; CHECK by default; --apply writes only when every id passes
+ * the CHECK, one transaction per item, then re-reads the end state. Rerun-safe.
  *
  * THE REFERENCE FILE is private client data (names, numbers). It lives in the
  * gitignored local/ folder and is read from the path given; nothing from it is
@@ -252,6 +266,17 @@ async function loadEvalItems(db, since) {
   });
 }
 
+// The party is every identifier of it (the restore lookup's expansion): an open item, or ANY later
+// item, under any of them — e.g. a later contact:7 item closed replied for a phone:X now on contact 7.
+async function blockers(conn, r, ids) {
+  const { idents, contacts } = ids;
+  const cs = contacts.size ? [...contacts] : [-1];
+  const [[o]] = await conn.query(
+    'SELECT MIN(id) AS id FROM followup_items WHERE open_uniq IS NOT NULL AND id <> ? AND (open_uniq IN (?) OR contact_id IN (?))', [r.id, [...idents], cs]);
+  const [[l]] = await conn.query('SELECT MIN(id) AS id FROM followup_items WHERE id > ? AND (party_key IN (?) OR contact_id IN (?))', [r.id, [...idents], cs]);
+  return { open_id: o.id, later_id: l.id };
+}
+
 // A triage close: closed dismissed / no_reply_needed, and the item's LATEST
 // event is the system's close (a person's later action, or a reopen, makes it not).
 const LATEST_EVENT_SQL = '(SELECT MAX(e2.id) FROM followup_events e2 WHERE e2.item_id = i.id)';
@@ -267,16 +292,6 @@ async function retriage(db, since, { apply = false, log = console.log } = {}) {
       WHERE i.state IN ('done', 'dismissed') AND i.close_reason IN ('dismissed', 'no_reply_needed') AND i.opened_at >= ?
         AND e.actor = 'system' AND e.action IN ('dismissed', 'no_reply_needed')
       ORDER BY i.id`, [since]);
-  // The party is every identifier of it (the restore lookup's expansion): an open item, or ANY later
-  // item, under any of them — e.g. a later contact:7 item closed replied for a phone:X now on contact 7.
-  const blockers = async (conn, r, ids) => {
-    const { idents, contacts } = ids;
-    const cs = contacts.size ? [...contacts] : [-1];
-    const [[o]] = await conn.query(
-      'SELECT MIN(id) AS id FROM followup_items WHERE open_uniq IS NOT NULL AND id <> ? AND (open_uniq IN (?) OR contact_id IN (?))', [r.id, [...idents], cs]);
-    const [[l]] = await conn.query('SELECT MIN(id) AS id FROM followup_items WHERE id > ? AND (party_key IN (?) OR contact_id IN (?))', [r.id, [...idents], cs]);
-    return { open_id: o.id, later_id: l.id };
-  };
   const ids = await partyIdents(db, closed);
   for (const r of closed) Object.assign(r, await blockers(db, r, ids.get(r.id)));
   const why = (r) => (r.open_id != null ? `open item ${r.open_id}` : r.later_id != null ? `a later item ${r.later_id} of the same party` : null);
@@ -332,7 +347,7 @@ async function foldChecks(db, { now = new Date(), ids } = {}) {
       const c = ctx.get(it.id);
       const kept = it.kept === 'null' ? null : it.kept;
       out.push({ id: it.id, veto: c.foldVeto, raw_veto: c.foldVetoRaw, call: c.foldCall, bare_call: !!c.bareCall, kept, group: groupOf(it, fresh.has(it.id) ? fresh.get(it.id) : null, now),
-        unheard: c.unheard, elsewhere: c.elsewhere.length });
+        unheard: c.unheard, elsewhere: c.elsewhere.length, lost: (c.elsewhereClose || []).length, close_hold: c.unseen || null });
     }
   }
   // When the call that refused was logged (processed_at, UTC): how old an untranscribed recording is.
@@ -341,6 +356,164 @@ async function foldChecks(db, { now = new Date(), ids } = {}) {
     .map((r) => [Number(r.id), r.processed_at]) : []);
   for (const c of out) c.call_at = c.call != null ? (at.get(c.call) || null) : null;
   return out;
+}
+
+/**
+ * T5c (b): the items a CURRENT-prompt verdict closed no_reply_needed although code's own facts say
+ * the caller left nothing (nothingSaid agrees: foldVeto null) — the closes T5c now turns into folds.
+ * An item is one when it is closed done / no_reply_needed with closed_by NULL and its LATEST event is
+ * the system's no_reply_needed carrying this prompt version (a person's later act, a reopen or a
+ * restore makes it not); then triage's own loadContext decides, the same reasons in the same order.
+ * Read-only. → { found: [{ id, category, hash_same, open_id, later_id }], refused: [{ id, why }], scanned }.
+ * hash_same: the facts hash now equals triage_hash (false → a re-fold would be re-sent next tick).
+ */
+async function silentCloses(db, { now = new Date(), ids } = {}) {
+  const { loadContext, partyIdents, loadRestored, isRestored } = require('../services/followupTriageService');
+  const version = require('../lib/aiPrompts/followupTriage').version;
+  const restored = await loadRestored(db);
+  const [items] = await db.query(
+    `SELECT i.*, e.id AS event_id
+       FROM followup_items i
+       JOIN followup_events e ON e.id = ${LATEST_EVENT_SQL}
+      WHERE i.state = 'done' AND i.close_reason = 'no_reply_needed' AND i.closed_by IS NULL
+        AND e.actor = 'system' AND e.action = 'no_reply_needed'
+        AND JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.prompt_version')) = ?${ids ? ' AND i.id IN (?)' : ''}
+      ORDER BY i.id`, ids ? [version, ids] : [version]);
+  const found = [];
+  const refused = [];
+  for (let k = 0; k < items.length; k += 25) {             // the render pass reads text: in slices
+    const part = items.slice(k, k + 25);
+    const ctx = await loadContext(db, part, { now, text: true });
+    for (const it of part) {
+      const c = ctx.get(it.id);
+      if (c.foldVeto !== null) { refused.push({ id: it.id, why: c.foldVeto }); continue; }
+      found.push({ id: it.id, category: it.category, hash_same: c.hash === it.triage_hash, restored: isRestored(restored, c), event_id: it.event_id, party_key: it.party_key, contact_id: it.contact_id });
+    }
+  }
+  const pids = found.length ? await partyIdents(db, found) : new Map();
+  for (const f of found) Object.assign(f, await blockers(db, f, pids.get(f.id)));
+  return { scanned: items.length, found: found.map(({ id, category, hash_same, restored: rs, open_id, later_id }) => ({ id, category, hash_same, restored: rs, open_id, later_id })), refused, version };
+}
+
+/**
+ * T5c (b): one item's re-fold check, every guard read NOW (in the write's transaction when conn is
+ * one). → { ok, item, verdict } | { done: true } (already re-folded: a rerun) | { why }.
+ */
+async function refoldState(db, id, { now, version }) {
+  const { loadContext, partyIdents, loadRestored, isRestored } = require('../services/followupTriageService');
+  const [[it]] = await db.query(
+    `SELECT i.*, e.id AS event_id, e.actor AS ev_actor, e.action AS ev_action, e.detail AS ev_detail
+       FROM followup_items i LEFT JOIN followup_events e ON e.id = ${LATEST_EVENT_SQL} WHERE i.id = ?`, [id]);
+  if (!it) return { why: 'no such item' };
+  const d = asJson(it.ev_detail) || {};
+  if (it.state === 'open' && it.ev_actor === 'system' && it.ev_action === 'triaged' && d.refold === true) return { done: true };
+  if (it.state !== 'done' || it.close_reason !== 'no_reply_needed') return { why: `not a no-reply close (${it.state} / ${it.close_reason || '-'})` };
+  if (it.closed_by != null) return { why: 'closed by a person' };
+  if (it.ev_actor !== 'system' || it.ev_action !== 'no_reply_needed') return { why: 'its latest event is not triage\'s close' };
+  if (d.prompt_version !== version) return { why: `closed under prompt ${d.prompt_version || 'unknown'}, not ${version}` };
+  if (it.category !== 'unknown') return { why: `category ${it.category || 'none'}` };
+  const c = (await loadContext(db, [it], { now, text: true })).get(id);
+  if (c.foldVeto !== null) return { why: `code refuses the fold now: ${c.foldVeto}` };
+  if (c.unseen != null) return { why: `the model was not shown everything: ${c.unseen}` };
+  if (c.hash !== it.triage_hash) return { why: 'its facts changed since the verdict' };
+  if (isRestored(await loadRestored(db), c)) return { why: 'a restored party' };
+  const b = await blockers(db, it, (await partyIdents(db, [it])).get(id));
+  if (b.open_id != null) return { why: `the party has open item ${b.open_id}` };
+  if (b.later_id != null) return { why: `the party has a later item ${b.later_id}` };
+  return { ok: true, item: it, verdict: d.verdict || null };
+}
+
+/**
+ * T5c (b): --refold. Puts a pre-T5c no-reply close back as the fold T5c would have made: state
+ * open, then a system 'reopened' {by:'refold'} and a system 'triaged' {verdict, hash: triage_hash,
+ * kept:'no_message', refold:true, prompt_version, closed_event} — a FRESH fold (the reopened event
+ * comes first, so it breaks nothing), so the read model folds it and expiry counts its N days from
+ * the re-fold; no model call, nothing re-sent (the hash is unchanged). Not a person's Restore.
+ * CHECK unless apply; apply only when every id passes the CHECK (or is re-folded already), then one
+ * transaction per item re-reading every guard; afterwards the end state is re-read and asserted.
+ * Run it under the sweep's tick lock. Rerun-safe: a re-folded item reads `done`.
+ */
+async function refold(db, idsIn, { apply = false, now = new Date(), log = console.log } = {}) {
+  const ids = [...new Set(idsIn)];
+  const version = require('../lib/aiPrompts/followupTriage').version;
+  const checked = [];
+  for (const id of ids) checked.push({ id, ...(await refoldState(db, id, { now, version })) });
+  const ready = checked.filter((r) => r.ok).map((r) => r.id);
+  const done = checked.filter((r) => r.done).map((r) => r.id);
+  const refused = checked.filter((r) => r.why).map((r) => ({ id: r.id, why: r.why }));
+  await log(`asked ${ids.length}: re-fold ${ready.length}${ready.length ? ` (${ready.join(', ')})` : ''} · re-folded already ${done.length}${done.length ? ` (${done.join(', ')})` : ''} · refused ${refused.length}`);
+  for (const r of refused) log(`  · item ${r.id}: refused — ${r.why}`);
+  const out = { ready, done, refused, written: [], raced: [], failed: null, not_written: [], applied: false };
+  if (!apply || refused.length || !ready.length) return out;
+  const { withTransaction } = require('../lib/withTransaction');
+  for (const [k, id] of ready.entries()) {
+    let why;
+    try {
+      why = await withTransaction(db, async (conn) => {
+        await conn.query('SELECT id FROM followup_items WHERE id = ? FOR UPDATE', [id]);
+        const st = await refoldState(conn, id, { now, version });
+        if (!st.ok) return st.done ? 're-folded meanwhile' : st.why;
+        const [u] = await conn.query(
+          `UPDATE followup_items i SET i.state = 'open', i.closed_at = NULL, i.close_reason = NULL
+            WHERE i.id = ? AND i.state = 'done' AND i.close_reason = 'no_reply_needed' AND i.closed_by IS NULL
+              AND i.triage_hash <=> ? AND ${LATEST_EVENT_SQL} = ?`, [id, st.item.triage_hash, st.item.event_id]);
+        if (u.affectedRows !== 1) return 'changed under the run';
+        await conn.query("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'system', 'reopened', ?)", [id, JSON.stringify({ by: 'refold' })]);
+        await conn.query("INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, 'system', 'triaged', ?)", [id, JSON.stringify({
+          verdict: st.verdict, hash: st.item.triage_hash, kept: 'no_message', refold: true, prompt_version: version, closed_event: st.item.event_id })]);
+        return null;
+      }, { retries: 0 });
+    } catch (err) {
+      // A deadlock against a page click, ER_DUP_ENTRY on uk_followup_open (a person restored another item
+      // of the party after the blockers read), a dropped connection: this item rolled back; stop here.
+      out.failed = { id, code: err.code || null, message: String(err.message || err) };
+      out.not_written = ready.slice(k);
+      break;
+    }
+    if (why) out.raced.push({ id, why }); else out.written.push(id);
+  }
+  out.applied = true;
+  // The end state: open, the latest event the re-fold, and the read model folding it.
+  if (out.written.length) {
+    const { latestKept, groupOf } = require('../services/followupListService');
+    let kept;
+    let rows;
+    try {
+      kept = await latestKept(db, out.written);
+      [rows] = await db.query(`SELECT i.*, e.action AS ev_action, e.detail AS ev_detail FROM followup_items i
+                                     JOIN followup_events e ON e.id = ${LATEST_EVENT_SQL} WHERE i.id IN (?)`, [out.written]);
+    } catch (err) {
+      throw new Error(`the end state could not be read (${err.message}); written: ${out.written.join(', ')} — check them`);
+    }
+    const bad = out.written.filter((id) => {
+      const r = rows.find((x) => Number(x.id) === id);
+      return !r || r.state !== 'open' || r.ev_action !== 'triaged' || (asJson(r.ev_detail) || {}).refold !== true
+        || groupOf(r, kept.has(id) ? kept.get(id) : null, now) !== 'unknown_calls';
+    });
+    if (bad.length) throw new Error(`end state wrong for item(s) ${bad.join(', ')} (written: ${out.written.join(', ')})`);
+  }
+  return out;
+}
+
+/** The --silent-closes lines: ids and counts only. */
+function formatSilentCloses(r) {
+  const L = [];
+  const why = (f) => (f.open_id != null ? `open item ${f.open_id}` : f.later_id != null ? `a later item ${f.later_id}` : null);
+  const unknown = r.found.filter((f) => f.category === 'unknown');
+  const ready = unknown.filter((f) => !why(f) && f.hash_same && !f.restored);   // exactly what --refold accepts
+  L.push(`closed no_reply_needed by a ${r.version} verdict, latest event that close: ${r.scanned}`);
+  L.push(`code's nothingSaid agrees (T5c would have folded): ${r.found.length} — ${r.found.map((f) => f.id).join(', ') || 'none'}`);
+  L.push(`  by category: ${Object.entries(countBy(r.found, (f) => f.category || 'none')).sort().map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  L.push(`code refuses (the close stands): ${r.refused.length} — ${Object.entries(countBy(r.refused, (f) => f.why)).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
+  for (const f of r.found) {
+    const b = why(f);
+    if (f.category !== 'unknown') L.push(`  · item ${f.id}: category ${f.category || 'none'} — a re-fold keeps it in Waiting, never expires`);
+    else if (b) L.push(`  · item ${f.id}: the party has ${b} — leave it`);
+    else if (f.restored) L.push(`  · item ${f.id}: a restored party — leave it`);
+    else if (!f.hash_same) L.push(`  · item ${f.id}: facts changed since the verdict — a re-fold would be re-sent`);
+  }
+  L.push(`\nre-foldable as they stand (unknown, no open or later item, facts unchanged, not restored): ${ready.length} — ${ready.map((f) => f.id).join(', ') || 'none'}`);
+  return L;
 }
 
 const UNHEARD_MAX_S = () => require('../services/followupTriageService').limits.unheardMaxS;
@@ -377,9 +550,14 @@ function formatFolds(checks, dry, { now = new Date() } = {}) {
   L.push(`recording not covered by its transcript: ${measured.length} items measured, most ${measured.length ? Math.max(...measured.map((c) => c.unheard)).toFixed(1) : '-'} s; over ${UNHEARD_MAX_S()} s ${over.length}${over.length ? ` (items ${over.map((c) => c.id).join(', ')})` : ''}`);
   const vm = checks.filter((c) => c.elsewhere > 0);
   L.push(`a voicemail of the number near its calls, not shown: ${vm.length}${vm.length ? ` (items ${vm.map((c) => c.id).join(', ')})` : ''}`);
+  // T5c ruling B: a close is held for a person by what the model was not shown; a nearby voicemail with content for good
+  const held = checks.filter((c) => c.close_hold != null);
+  L.push(`a close held for a person (not shown): ${held.length}${held.length ? ` — ${Object.entries(countBy(held, (c) => c.close_hold)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`);
+  const lost = checks.filter((c) => c.lost > 0);
+  L.push(`  of which a nearby voicemail with content the model is never shown (held until a person acts): ${lost.length}${lost.length ? ` (items ${lost.map((c) => c.id).join(', ')})` : ''}`);
   if (dry) {
     const folded = new Set([...(dry.folded || []), ...already.map((c) => c.id)]);
-    L.push(`model asked about ${dry.called} (failed ${dry.failed || 0}${dry.capped ? ', stopped at the daily cap' : ''}): no_message folds ${(dry.folded || []).length} — ${(dry.folded || []).join(', ') || 'none'}`);
+    L.push(`model asked about ${dry.called} (failed ${dry.failed || 0}${dry.capped ? ', stopped at the daily cap' : ''}): no_message folds ${(dry.folded || []).length} — ${(dry.folded || []).join(', ') || 'none'}${dry.kept_no_message_unfolded ? ` · kept no_message under another category (stays in Waiting) ${dry.kept_no_message_unfolded}` : ''}`);
     L.push(`\nwould fold ${folded.size} of ${checks.length} open unknown items`);
   } else {
     L.push(`\nat most ${new Set([...allowed.map((c) => c.id), ...already.map((c) => c.id)]).size} of ${checks.length} open unknown items could fold (code alone; --ask asks the model)`);
@@ -387,7 +565,7 @@ function formatFolds(checks, dry, { now = new Date() } = {}) {
   return L;
 }
 
-module.exports = { evaluate, format, outcomeOf, itemMatches, idForm, loadEvalItems, retriage, localStartUtc, foldChecks, formatFolds };
+module.exports = { evaluate, format, outcomeOf, itemMatches, idForm, loadEvalItems, retriage, localStartUtc, foldChecks, formatFolds, silentCloses, formatSilentCloses, refold };
 
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
@@ -399,8 +577,8 @@ if (require.main === module) {
   (async () => {
     let pool;
     try {
-      const modes = ['--reference', '--retriage', '--dry', '--folds'].filter((m) => argv.includes(m));
-      if (modes.length !== 1) throw new Error('give exactly one of --reference <path>, --retriage --since <date> [--apply], --dry, --folds [--ask]');
+      const modes = ['--reference', '--retriage', '--dry', '--folds', '--silent-closes', '--refold'].filter((m) => argv.includes(m));
+      if (modes.length !== 1) throw new Error('give exactly one of --reference <path>, --retriage --since <date> [--apply], --dry, --folds [--ask], --silent-closes, --refold --ids <a,b> [--apply]');
       const proxy = await ensureSqlProxy();
       if (proxy.status === 'failed') throw new Error(`the Cloud SQL proxy is not working: ${proxy.reason}`);
       for (const k of ['host', 'user', 'password', 'database']) if (!process.env[k]) throw new Error(`missing env var "${k}" (is .env present?)`);
@@ -428,6 +606,37 @@ if (require.main === module) {
           console.log(apply ? `\nGO — re-triage applied: ${r.cleared} hash(es) cleared, ${r.reopened} item(s) re-opened. The next ticks re-send them.`
             : `\nGO — CHECK, nothing written. Next: node scripts/followupsF2Eval.js --retriage --since ${val('--since')} --apply`);
         } finally { await lock.release(); }
+      } else if (modes[0] === '--refold') {
+        const raw = val('--ids') || '';
+        const ids = raw.split(',').map((x) => x.trim()).filter(Boolean).map(Number);
+        if (!ids.length || ids.some((x) => !Number.isInteger(x) || x <= 0)) throw new Error('--refold needs --ids <id,id,…> (positive integers)');
+        const apply = argv.includes('--apply');
+        const common = require('../services/commsArchiveCommon');
+        const { LOCK_EXPR } = require('../services/followupSweepService');
+        const lock = await common.acquireLock(pool, LOCK_EXPR, 30);
+        if (!lock) throw new Error('a sweep tick holds the lock for more than 30 s — nothing was written; rerun');
+        try {
+          const r = await refold(pool, ids, { apply });
+          const okIds = [...r.ready, ...r.done];
+          if (r.failed) {
+            console.log(`\nNO-GO — stopped on item ${r.failed.id}: ${r.failed.code ? `${r.failed.code} ` : ''}${r.failed.message}. Written: ${r.written.join(', ') || 'none'}; not written: ${r.not_written.join(', ')}${r.raced.length ? `; refused at write time: ${r.raced.map((x) => `${x.id} (${x.why})`).join(', ')}` : ''}. A rerun is safe: it checks again.`);
+            process.exitCode = 1;
+          } else if (r.refused.length) {
+            console.log(`\nNO-GO — ${r.refused.length} refused, nothing written${apply ? '' : ' (CHECK)'}.${okIds.length ? ` Next, without them: node scripts/followupsF2Eval.js --refold --ids ${okIds.join(',')}` : ''}`);
+            process.exitCode = 1;
+          } else if (!apply) {
+            console.log(r.ready.length ? `\nGO — CHECK, nothing written: ${r.ready.length} to re-fold. Next: node scripts/followupsF2Eval.js --refold --ids ${[...new Set(ids)].join(',')} --apply`
+              : `\nGO — nothing to do: all ${r.done.length} re-folded already.`);
+          } else if (r.raced.length) {
+            console.log(`\nNO-GO — re-folded ${r.written.length}${r.written.length ? ` (${r.written.join(', ')})` : ''}; not written: ${r.raced.map((x) => `${x.id} (${x.why})`).join(', ')}. A rerun is safe: it checks again.`);
+            process.exitCode = 1;
+          } else {
+            console.log(`\nGO — re-folded ${r.written.length} (${r.written.join(', ') || 'none'})${r.done.length ? `, ${r.done.length} already` : ''}; each open, folded, its N days counted from now.`);
+          }
+        } finally { await lock.release(); }
+      } else if (modes[0] === '--silent-closes') {
+        for (const l of formatSilentCloses(await silentCloses(pool))) console.log(l);
+        console.log('\nGO — read-only: no model call, nothing written.');
       } else if (modes[0] === '--folds') {
         const checks = await foldChecks(pool);
         let dry = null;

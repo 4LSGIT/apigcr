@@ -4777,8 +4777,13 @@ unshown voicemail mark, no voicemail of the number nearby) — else `kept:
 not_shown`, in Waiting; a person's event newer than the one read before the
 model call makes the verdict write a race; a STRONG unread
 recording (archived unsettled, a no-answer call's voicemail in its first 24 h,
-an RC voicemail) + a verdict that would close → open, `kept: unread` (T5); dropped category → `dismissed`;
-`needs_reply` false → `no_reply_needed`; the model's `no_message` + category
+an RC voicemail) + a verdict that would close → open, `kept: unread` (T5); `closeUnseenWhy` set (an item
+with a call or voicemail ref only: more than five inbound, an unshown voicemail mark, the number's
+voicemail nearby when settled / archived / gone / failed — never a pending placeholder or purged) + a
+verdict that would close → open, `kept: not_shown` (T5c: the model never closes what it was not shown); dropped category → `dismissed`;
+`needs_reply` false + code's `nothingSaidWhy` null → open, `kept: no_message`, any
+`no_message` (T5c: a silent caller is never closed on the model's word; a
+non-unknown category stays in Waiting); `needs_reply` false → `no_reply_needed`; the model's `no_message` + category
 `unknown` + code's `nothingSaidWhy` null → still open, `kept: no_message`
 (T5: folds, never closes; every transcript of every call is read, all
 speakers, with only the matched SPAN of a recording / call-screen /
@@ -4806,7 +4811,9 @@ verdict's UPDATE leaves `owner_user_id` alone when the item has a
 `reassigned` event (decided in that one statement, never read-then-write).
 Seed: `scripts/followupsF2Migrate.js
 --apply` BEFORE the backend; checkpoint and re-triage:
-`scripts/followupsF2Eval.js`. Twin: `tests/followupTriage.mysql.test.js`.
+`scripts/followupsF2Eval.js` (T5c: `--silent-closes` lists v5 no-reply closes code
+says were silent, READ-ONLY; `--refold --ids … [--apply]` puts them back as fresh
+folds — a row write, Fred runs `--apply`). Twin: `tests/followupTriage.mysql.test.js`.
 Design §13 F2.
 
 **Digest (F3):** `followup_digest` (recurring job `idempotency_key

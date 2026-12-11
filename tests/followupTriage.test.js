@@ -72,7 +72,19 @@ describe('decide — code decides, in order', () => {
     ['nothing said by code alone → plain open', V({ category: 'unknown', no_message: false }), { ...base, nothingSaid: true }, ['open', null, 'triaged', null]],
     ['nothing said never applies to a lead', V({ category: 'lead', no_message: true }), { ...base, nothingSaid: true }, ['open', null, 'triaged', null]],
     ['nothing said never applies to a client', V({ category: 'client', no_message: true }), { ...base, nothingSaid: true }, ['open', null, 'triaged', null]],
-    ['nothing said never keeps open what no-reply closes', V({ category: 'unknown', no_message: true, needs_reply: false }), { ...base, nothingSaid: true }, ['done', 'no_reply_needed', 'no_reply_needed', null]],
+    // T5c (live 2026-12-11): code's nothingSaid beats the model's needs_reply false — the item folds, never vanishes
+    ['T5c: nothing said + no-reply folds (model no_message true)', V({ category: 'unknown', no_message: true, needs_reply: false }), { ...base, nothingSaid: true }, ['open', null, 'triaged', 'no_message']],
+    ['T5c: nothing said + no-reply folds (model no_message false)', V({ category: 'unknown', no_message: false, needs_reply: false }), { ...base, nothingSaid: true }, ['open', null, 'triaged', 'no_message']],
+    ['T5c: another category keeps the marker and stays open', V({ category: 'lead', no_message: false, needs_reply: false }), { ...base, nothingSaid: true }, ['open', null, 'triaged', 'no_message']],
+    ['T5c: a dropped category still dismisses first', V({ category: 'spam', needs_reply: false }), { ...base, nothingSaid: true }, ['dismissed', 'dismissed', 'dismissed', null]],
+    ['T5c: code refuses → no-reply closes as before', V({ category: 'unknown', no_message: true, needs_reply: false }), { ...base, nothingSaid: false }, ['done', 'no_reply_needed', 'no_reply_needed', null]],
+    ['T5c: a strong unread recording still holds it as unread', V({ category: 'unknown', needs_reply: false }), { ...base, nothingSaid: true, holdClose: true }, ['open', null, 'triaged', 'unread']],
+    // T5c (the manager's ruling): a verdict that would close, on an item the model was not wholly shown → not_shown
+    ['T5c: unseen + no-reply → not_shown (a client)', V({ category: 'client', needs_reply: false }), { ...base, unseen: true }, ['open', null, 'triaged', 'not_shown']],
+    ['T5c: unseen + a dropped category → not_shown', V({ category: 'spam', needs_reply: true }), { ...base, unseen: true }, ['open', null, 'triaged', 'not_shown']],
+    ['T5c: unseen and nothing to close → plain open', V({ category: 'client', needs_reply: true }), { ...base, unseen: true }, ['open', null, 'triaged', null]],
+    ['T5c: a strong unread recording comes first', V({ category: 'client', needs_reply: false }), { ...base, unseen: true, holdClose: true }, ['open', null, 'triaged', 'unread']],
+    ['T5c: the person hold comes first', V({ category: 'client', needs_reply: false }), { ...base, unseen: true, personHold: true }, ['open', null, 'triaged', 'person_acted']],
     ['nothing said never keeps open what a dropped category dismisses', V({ category: 'spam', no_message: true }), { ...base, nothingSaid: true }, ['dismissed', 'dismissed', 'dismissed', null]],
     ['a bare call stays bare_call', V({ category: 'unknown', no_message: true }), { ...base, bareCall: true, nothingSaid: true }, ['open', null, 'triaged', 'bare_call']],
     ['restored beats nothing said', V({ category: 'unknown', no_message: true }), { ...base, restored: true, nothingSaid: true }, ['open', null, 'triaged', 'restored']],
@@ -485,6 +497,9 @@ describe('followupsF2Eval.evaluate', () => {
     expect(ro[ro.length - 1]).toBe('\nat most 3 of 5 open unknown items could fold (code alone; --ask asks the model)');
     const dry = evalScript.formatFolds(checks, { called: 2, failed: 0, folded: [2] });
     expect(dry[dry.length - 1]).toBe('\nwould fold 2 of 5 open unknown items');
+    // T5c: a no_message kept under another category does not fold — counted apart
+    const other = evalScript.formatFolds(checks, { called: 2, failed: 0, folded: [2], kept_no_message_unfolded: 1 });
+    expect(other).toContain('model asked about 2 (failed 0): no_message folds 1 — 2 · kept no_message under another category (stays in Waiting) 1');
   });
   test('T5 review: formatFolds — triage\'s markers, each old reason, untranscribed older than a day, the unheard measure, voicemails near', () => {
     const now = new Date('2026-12-11T12:00:00Z');

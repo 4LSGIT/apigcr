@@ -62,6 +62,16 @@ read also keeps the AI from closing the follow-up. Once someone acts on an
 item (reassigns it, flags it, or presses a button in the digest), it comes
 back to Waiting at once, and so does a caller who calls again.
 
+The AI never closes an unknown caller who left nothing as "no reply
+needed": it folds the follow-up instead, so it closes only after the days
+below and the digest says so. (If the AI files such a caller under another
+category — a lead, say — the follow-up stays in Waiting until someone
+closes it.) A caller who said something can still be
+closed that way, but only when the AI was shown everything: a follow-up
+with a call and more than five messages, or with a voicemail the AI is not
+shown — such as a voicemail left from the same number near the call —
+stays in Waiting for a person whatever the AI says.
+
 Once someone at the firm has acted on a follow-up — any follow-up, not only
 an unknown caller's — the AI never closes or folds it again until the person
 writes or calls again; until then only a person closes it.

@@ -128,8 +128,24 @@
  *                               the message); the weak ones (a pending
  *                               placeholder of a completed call, Quo's 404
  *                               hold after 24 h) do not stop a close;
+ *   something the model was not shown (T5c, the manager's rulings) and a
+ *   verdict that would close, on an item with a call or voicemail ref (a mail /
+ *   text-only item keeps F2) — closeUnseenWhy: inbound past the shown, a
+ *   voicemail mark of an unshown call, a voicemail of the number nearby that has
+ *   or may have content (settled, archived, gone, failed; never a pending
+ *   placeholder, never purged)
+ *                             → stays open, kept 'not_shown', in Waiting: the
+ *                               model never closes what it was not shown;
  *   category in the dropped set (followup_triage_drop_categories)
  *                             → state dismissed, close_reason dismissed;
+ *   needs_reply = false AND code's own facts say nothing was said (nothingSaid,
+ *   T5c — the model's no_message is not asked)
+ *                             → stays open, kept 'no_message' (never closed on
+ *                               the model's word: it folds when its category is
+ *                               unknown, expiry closes it after N days and the
+ *                               digest says so; any other category stays in
+ *                               Waiting with the marker — groupOf folds unknown
+ *                               only);
  *   needs_reply = false       → state done, close_reason no_reply_needed;
  *   nothing said (T5)         → stays open, kept 'no_message' (it FOLDS into
  *                               the unknown-callers group; it never closes):
@@ -324,9 +340,11 @@ function validateVerdict(j) {
  * What code does with a valid verdict. `nothingSaid` is code's own check (nothingSaid() below,
  * true only when every fact agrees the party left nothing); the 'no_message' marker comes AFTER
  * both closes, so it only folds an item that stays open anyway — it never closes or keeps open
- * anything the rules before it would not.
+ * anything the rules before it would not. One exception, T5c (live 2026-12-11): needs_reply false
+ * on an item nothingSaid agrees on is NOT closed — it keeps the marker and stays open (the drop set
+ * still dismisses first), so a silent caller never vanishes on the model's word.
  */
-function decide(verdict, { restored, withheld = false, unread = false, unheard = false, personHold = false, notShown = false, holdClose = false, bareCall, dropSet, nothingSaid = false }) {
+function decide(verdict, { restored, withheld = false, unread = false, unheard = false, personHold = false, notShown = false, holdClose = false, unseen = false, bareCall, dropSet, nothingSaid = false }) {
   if (restored) return { state: 'open', close_reason: null, action: 'triaged', kept: 'restored' };
   // T5: nothing readable AND a call whose content is withheld (restricted), or not read yet (a
   // recording waiting for its transcript, the party's voicemail nearby), or that nobody could read
@@ -345,7 +363,17 @@ function decide(verdict, { restored, withheld = false, unread = false, unheard =
   if (holdClose && (dropSet.has(verdict.category) || verdict.needs_reply === false)) {
     return { state: 'open', close_reason: null, action: 'triaged', kept: 'unread' };
   }
+  // T5c (the manager's rulings): the model never closes what it was not shown (closeUnseenWhy) — a
+  // contentful item included; the verdict's fields are still written, the item waits for a person.
+  if (unseen && (dropSet.has(verdict.category) || verdict.needs_reply === false)) {
+    return { state: 'open', close_reason: null, action: 'triaged', kept: 'not_shown' };
+  }
   if (dropSet.has(verdict.category)) return { state: 'dismissed', close_reason: 'dismissed', action: 'dismissed', kept: null };
+  // T5c (live, 2026-12-11): a caller code's own facts say left nothing (nothingSaid) is never closed
+  // no_reply_needed on the model's word — the model answered needs_reply:false for silent callers
+  // the prompt told it to leave alone. It folds instead (whatever the model said of no_message), so
+  // expiry closes it after N days and the digest says so (Fred: "so things dont just vanish").
+  if (verdict.needs_reply === false && nothingSaid === true) return { state: 'open', close_reason: null, action: 'triaged', kept: 'no_message' };
   if (verdict.needs_reply === false) return { state: 'done', close_reason: 'no_reply_needed', action: 'no_reply_needed', kept: null };
   if (verdict.no_message === true && verdict.category === 'unknown' && nothingSaid === true) {
     return { state: 'open', close_reason: null, action: 'triaged', kept: 'no_message' };
@@ -520,6 +548,18 @@ function unseenWhy({ refs, trById, elsewhere = [] }) {
   }
   if (elsewhere.length) return 'voicemail_elsewhere';
   return null;
+}
+/**
+ * T5c (the manager's ruling B): what stops a CLOSE — content the model was not shown, never a
+ * placeholder. Only an item with a call or voicemail ref (a mail- or text-only item keeps F2: the model
+ * reads the newest five, spam drops, no-reply closes); then unseenWhy over `elsewhereClose`, the
+ * nearby voicemails that have or may have content (settled with a transcript, archived, gone,
+ * failed — never a pending placeholder, never purged: a purge is a person's decision).
+ */
+function closeUnseenWhy({ refs, phones, trById, elsewhereClose = [] }) {
+  const voice = refs.some((r) => r.t === 'comms_transcripts'
+    || (r.t === 'phone_event_log' && String((phones.get(Number(r.id)) || {}).event_type) === 'call'));
+  return voice ? unseenWhy({ refs, trById, elsewhere: elsewhereClose }) : null;
 }
 /**
  * Code's half of the no_message marker for one item: null when every fact agrees the party left
@@ -822,6 +862,12 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
         const at = new Date(v.captured_at).getTime();
         return sp && at >= sp[0] - limits.voicemailNearMs && at <= sp[1] + limits.voicemailNearMs;
       })).map((v) => Number(v.id));
+    // T5c ruling B: of those, the ones that stop a close (content the model did not see, or may not
+    // have); the fold veto above still stands for every one. Each holds the item for a person for good —
+    // a nearby voicemail is never rendered to the model — counted by the eval's --folds.
+    const nearOf = (v) => elsewhere.includes(Number(v.id));
+    const elsewhereClose = nearVm.filter((v) => nearOf(v) && v.state !== 'purged'
+      && (['archived', 'gone', 'failed'].includes(String(v.state)) || Number(v.settled) === 1)).map((v) => Number(v.id));
     // L1: the veto stands for any of them; only one still to be read (pending, or archived with no
     // settled transcript) is unread — strong when archived or an RC voicemail (a real message).
     for (const v of nearVm.filter((x) => elsewhere.includes(Number(x.id)))) {
@@ -895,7 +941,7 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
     if (hashedUnread.length) facts.unread = hashedUnread.sort((a, b) => a[0] - b[0]);
     const entry = { facts, hash: hashFacts(facts), idents, caseId: caseRow ? caseRow.case_id : null,
       eventDates: events.map((e) => dateCol(e.event_date)), young, unread: [...unread.keys()],
-      strongUnread: [...unread].filter(([, s]) => s === 1).map(([id]) => id), elsewhere, person, personHold };
+      strongUnread: [...unread].filter(([, s]) => s === 1).map(([id]) => id), elsewhere, elsewhereClose, person, personHold };
     ctx.set(it.id, entry);
     if (!text) continue;
 
@@ -989,7 +1035,8 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
     } : null;
     entry.render = { today: today.toISODate(), party, matter, channels: it.channels || '', inbound, last_outbound: outbound };
     entry.bareCall = !contentful;
-    entry.notShown = !contentful ? unseenWhy({ refs, trById, elsewhere }) : null;   // T5 (third review D)
+    entry.unseen = closeUnseenWhy({ refs, phones, trById, elsewhereClose });   // T5c ruling B: stops a close
+    entry.notShown = !contentful ? unseenWhy({ refs, trById, elsewhere }) : null;   // T5 (third review D): stops a fold
     entry.withheld = !contentful && withheld;    // T5: decide() keeps it open AND in Waiting
     entry.unreadHold = !contentful && unread.size > 0;   // T5: nothing readable and something to read (withheld is decided first)
     entry.unheardHold = !contentful && unheard;            // T5: nothing readable and a recording nobody could read
@@ -1189,6 +1236,16 @@ async function writeVerdict(db, item, c, verdict, d, { callId, cfg }) {
   }, { retries: 1 });
 }
 
+/**
+ * kept no_message folds only an unknown-category item (the read model's groupOf; T5c keeps the marker on
+ * another category, which stays in Waiting): folded / kept_no_message count the folds, the rest
+ * kept_no_message_unfolded.
+ */
+function countNoMessage(out, d, verdict, id) {
+  if (d.kept !== 'no_message') return;
+  if (verdict.category === 'unknown') { out.kept_no_message++; out.folded.push(id); } else out.kept_no_message_unfolded++;
+}
+
 /** The errors that mean writeVerdict's span lost a lock — rolled back whole, safe to re-run. */
 const LOCK_LOST = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
 
@@ -1217,7 +1274,7 @@ async function writeFailure(db, item, hash, code, why) {
 
 function newOut() {
   return { enabled: false, considered: 0, unchanged: 0, skipped_failures: 0, queued: 0, called: 0, triaged: 0, dismissed: 0,
-    no_reply_needed: 0, kept_restored: 0, kept_bare_call: 0, kept_withheld: 0, kept_unread: 0, kept_unheard: 0, kept_person_acted: 0, kept_not_shown: 0, kept_no_message: 0, failed: 0, raced: 0, deferred: 0, capped: false, budget_stop: false, stop: null,
+    no_reply_needed: 0, kept_restored: 0, kept_bare_call: 0, kept_withheld: 0, kept_unread: 0, kept_unheard: 0, kept_person_acted: 0, kept_not_shown: 0, kept_no_message: 0, kept_no_message_unfolded: 0, failed: 0, raced: 0, deferred: 0, capped: false, budget_stop: false, stop: null,
     folded: [] };
 }
 
@@ -1301,12 +1358,12 @@ async function runTriage(db, opts = {}) {
       await writeFailure(db, it, c.hash, r && r.ok ? 'invalid' : ((r && r.error) || 'failed'), v.why);
       continue;
     }
-    const d = decide(v.verdict, { restored: isRestored(restored, c), withheld: c.withheld, unread: c.unreadHold, unheard: c.unheardHold, personHold: c.personHold, notShown: !!c.notShown, holdClose: c.holdClose, bareCall: c.bareCall, dropSet: cfg.dropCategories, nothingSaid: c.foldVeto === null });
+    const d = decide(v.verdict, { restored: isRestored(restored, c), withheld: c.withheld, unread: c.unreadHold, unheard: c.unheardHold, personHold: c.personHold, notShown: !!c.notShown, holdClose: c.holdClose, unseen: !!c.unseen, bareCall: c.bareCall, dropSet: cfg.dropCategories, nothingSaid: c.foldVeto === null });
     if (opts.dryRun) {
       const veto = v.verdict.no_message && d.kept !== 'no_message' && c.foldVeto ? ` (no_message, not folded: ${c.foldVeto})` : '';
       (opts.log || console.log)(`item ${it.id} ${String(it.party_key).split(':')[0]} → ${d.action}${d.kept ? ` (kept: ${d.kept})` : ''}${veto} · ${v.verdict.category} · needs_reply ${v.verdict.needs_reply} · ${v.verdict.priority} · ${v.verdict.owner_role}${v.verdict.want ? ` · ${v.verdict.want}` : ''}`);
       out[d.action === 'triaged' ? 'triaged' : d.action]++;
-      if (d.kept === 'no_message') { out.kept_no_message++; out.folded.push(it.id); }
+      countNoMessage(out, d, v.verdict, it.id);
       continue;
     }
     const wrote = await writeVerdictOrRace(db, it, c, v.verdict, d, { callId: r.callId, cfg });
@@ -1318,7 +1375,7 @@ async function runTriage(db, opts = {}) {
     if (d.kept === 'unheard') out.kept_unheard++;
     if (d.kept === 'person_acted') out.kept_person_acted++;
     if (d.kept === 'not_shown') out.kept_not_shown++;
-    if (d.kept === 'no_message') { out.kept_no_message++; out.folded.push(it.id); }
+    countNoMessage(out, d, v.verdict, it.id);
     out[d.action === 'triaged' ? 'triaged' : d.action]++;
   }
   out.duration_ms = Date.now() - t0;
@@ -1327,6 +1384,6 @@ async function runTriage(db, opts = {}) {
 
 module.exports = {
   runTriage, readTriageConfig, loadContext, validateVerdict, decide, effectivePriority, hashFacts, bestCase, stripQuoted, safeJson,
-  saidWhy, summaryWhy, callWhy, transcriptWhy, unseenWhy, unheardOf, nothingSaidWhy, nothingSaid, callerText, stripSystem, SYSTEM_SPANS, SAID_MAX_CONTENT,
+  saidWhy, summaryWhy, callWhy, transcriptWhy, unseenWhy, closeUnseenWhy, unheardOf, nothingSaidWhy, nothingSaid, callerText, stripSystem, SYSTEM_SPANS, SAID_MAX_CONTENT,
   callsToday, crashGrade, partyIdents, loadRestored, isRestored, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
 };
