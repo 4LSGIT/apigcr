@@ -638,13 +638,15 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
   reads the row as unset and runs `off`. A FIRM's public host behind the Worker needs
-  its own proof, to be written with the crossover: `scripts/frontDoor.js prove`
+  its own proof, to be written with the crossover ("Missing before the
+  crossover", below): `scripts/frontDoor.js prove`
   has an app variant (`host_kind === 'app'`, `/scripts.js` equal to the app's
   own) and a variant for a BRAND's host routed by path (`host --public
   --brand`; the runbook's section on a brand's public host), and neither fits
   a whole public hostname served by the app. Before `enforce`:
-  - **The loopback exemption: measured sound on ONE of three paths — measure
-    the other two before `enforce`.** It reads `req.socket.remoteAddress`.
+  - **The loopback exemption: measured sound on both ways into the service —
+    measure again once the app host is behind the Worker.** It reads
+    `req.socket.remoteAddress`.
     Measured 2026-12-08 (the manager, `/api/readonly/front-door` through the
     direct `app.4lsg.com` path): `socket.address` is link-local
     `::ffff:169.254.169.126`, `loopback: false`; X-Forwarded-For has exactly
@@ -652,8 +654,14 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     streamed with its `content-length` intact; an `application/octet-stream`
     body was NOT buffered upstream. So on that path an outside request does
     not arrive on a loopback socket and the exemption admits nothing it
-    should not. Still to be measured, by `prove`: the service's own `run.app`
-    URL (what the Worker calls) and the path through the Worker. `req.ip` is no
+    should not. The service's own `run.app` URL, as the Worker calls it, is
+    measured too (`prove --host 4lsg.yisracase.com`, 2026-12-08, the run
+    record above: link-local, not loopback), and `prove` prints that socket
+    on every run. What no stage asks: the `run.app` URL from a caller that is
+    not Cloudflare — `prove --direct` asks the `app_url` host only, and the
+    session key goes to no host the database does not name. It is the same
+    Google front end and the same container port as the Worker's call, so
+    nothing is expected to differ; it is not measured. `req.ip` is no
     evidence either way: in production it is the caller's address (measured
     2026-12-08 in `email_ingest_executions.remote_ip`: 29,173 rows of public
     IPv4 over 199 addresses, 21 IPv6, 4 `0.0.0.0`, and 9 `::1` — one burst
@@ -710,6 +718,87 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     `routes/badge-ask-route.js` mounts pathless `express.raw` / `express.json`
     parsers that therefore apply to every route loaded after it — scoping
     those is a server-wide cleanup, not this arc's.
+- **Missing before the crossover** (the firm's own public hosts, `4lsg.com`
+  and `www.4lsg.com`, whole behind the Worker — the draft procedure is
+  `ref/FRONT_DOOR_RUNBOOK.md`, "The firm's own hosts (4lsg.com, www)"; it is
+  not to be run until the first three items exist). What answers on those
+  names is our app on a direct Cloud Run domain mapping, every path of it, so
+  the whole hostname is routed (`<host>/*`), not the eight paths of a brand's
+  host:
+  - **`check` for a firm's whole public host.** Today an active public row
+    with no custom-hostname id is judged as a brand's path-routed host: with
+    `4lsg.com/*` in place `check --host 4lsg.com` marks it ✗ ("route sending
+    more of … to the Worker … Delete it") and ends NO-GO, and before it the
+    GO points at the brand section's eight routes. Wanted: a public row of
+    the FIRM (`brand_id` NULL, no custom-hostname id) is judged like an app
+    or a portal host — `wholeHostState` over the routes AND the Custom
+    Domains: `<host>/*` naming the Worker, no route covering the host on any
+    path naming another Worker or none, path routes a `!`, a Custom Domain
+    of the host a ✗ (the DNS record is the undo; a Custom Domain replaces
+    it), an unread list a NO-GO — and its own next-step lines naming the
+    runbook section. A brand's row keeps today's path-route judgement. If a
+    brand's host is ever handed whole to the app, the row needs a marker
+    saying so; until then `brand_id` decides.
+  - **`prove` for a firm's whole public host** (the proof this list has
+    promised since S4b2). Before any request with the key: the whole-host
+    judgement above, then the keyless key-gate question per address family.
+    Then, still without a key, the landing boundary through the Worker, as
+    the portal variant asks its allowlist: `/` and `/login`, `/index.html`,
+    `/scripts.js`, `/api/version` are dead ends (a 302 to the firm's site or
+    a 404, `no-store`, never a 200, arriving unfollowed); `/api/manage-config`
+    200 twice and not from Cloudflare's cache; `/theme.css` twice — a file
+    Cloudflare caches by extension — not from its cache and byte-for-byte
+    the app's own. With the key, to the diagnostic path only: `host_kind`
+    public, the row's owner the firm, the visitor's address per family, the
+    uploads. Last, the cross-host cache proof step 8 of the runbook cannot
+    make with one host: ask `/scripts.js` on the public host, then on a
+    routed app host, and require the app host's answer to equal the direct
+    one. The rehearsal (`scripts/front-door/stubRun.js`) gains a step for
+    it, its stand-in answering from a copy of `landingAllowed` pinned to
+    `routes/pageLanding.js` as the portal one is.
+  - **A public host that redirects to the primary** (`www`:
+    `redirect_to_primary` = 1). `routes/pageLanding.js` canonicalizes a
+    `GET` / `HEAD` BEFORE the allowlist, so the diagnostic route's `GET`
+    there is a 302 to the primary and both `check`'s host line and `prove`'s
+    keyless question read it as "not the app's 401" — `prove --host
+    www.4lsg.com` can never pass. Wanted, in the script only: for such a row
+    the keyless question and every keyed request are a `POST` (answered in
+    place; the route takes `GET` and `POST`, and the app gives the key
+    gate's 401 there only to a request the front door sent), and one more
+    keyless proof — `GET /` is a 302 to the same path on the row's primary,
+    `no-store`, through Cloudflare. The other way, an app change that lets
+    the diagnostic path through ahead of the canonical redirect for a
+    front-door request, moves a line of the landing gate for a proof's sake:
+    not preferred.
+  - **Nothing reads a DNS record.** Whether a record is proxied is inferred
+    from a `cf-ray` header, and the move of the zone is checked by eye. A
+    read-only stage (`zone --host <host> [--expect <file>]`) with the API
+    token (DNS read on the zone; UNVERIFIED whether wrangler's login may
+    read DNS records, so the token it is): list the zone's records, every
+    page; require the records of each routed `hosts` row to be proxied and
+    the record of the `app_url` host to be DNS only for as long as that host
+    has no route; with `--expect`, compare type, name and content of EVERY
+    record with a saved export of the old DNS host (a gitignored file under
+    `local/`), in both directions, and end NO-GO naming each difference —
+    printing names and types, never a `TXT` value. That turns "the mail
+    records were not disturbed" from a look into an assertion, before the
+    nameservers change and again after.
+  - **Nothing reads the undo.** Putting a firm host back is its DNS record
+    to DNS only, which works only while the Cloud Run domain mapping of the
+    name exists and Google holds a valid certificate for it. A `check` line
+    for a firm's public host: the mapping exists and its certificate is
+    ready (`gcloud beta run domain-mappings describe`), a `!` when not.
+    UNVERIFIED whether Google renews that certificate while the name is
+    proxied by Cloudflare; the first renewal after the crossover settles
+    it, and if it does not renew, the runbook's undo changes.
+  - **Still unread, as for every route:** a route's failure mode (fail
+    closed is set by hand and seen by nobody), the zone's edge certificate,
+    the zone's encryption mode.
+  - **Not this list, but before `enforce`:** the app host (`app.4lsg.com`,
+    the `app_url` host) behind the Worker — its own procedure, not written:
+    every webhook sender, the Gmail ingest and the OAuth redirects arrive
+    there, and the Scheduler and Cloud Tasks paths are the only ones
+    `DIRECT_PATHS` lets by.
 - **The three `front_door_*` keys are PLATFORM settings, not a firm's choice**
   (Fred, 2026-12-08). They live in `app_settings` only because, with one
   tenant, that is the only store that changes without a deploy (and the mode

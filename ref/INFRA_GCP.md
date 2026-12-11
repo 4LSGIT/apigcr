@@ -48,7 +48,8 @@ that chain pointless and it was deleted (≈ $7–8/mo). If a fixed address is e
 again, §6 steps 2–4 rebuild it; the address will be a new one.
 
 Front door: `app.4lsg.com` is a **Cloud Run domain mapping** (DNS CNAME →
-`ghs.googlehosted.com`). Uploads: GCS bucket `uploads.4lsg.com` served via DNS CNAME →
+`ghs.googlehosted.com`), and so are the firm's two public hosts, `4lsg.com` and
+`www.4lsg.com` (§2). Uploads: GCS bucket `uploads.4lsg.com` served via DNS CNAME →
 `c.storage.googleapis.com`.
 
 ## 2. Inventory (as of 2026-09-20; Cloud SQL rows, the NAT chain's removal and the comms archive 2026-10)
@@ -71,6 +72,7 @@ Front door: `app.4lsg.com` is a **Cloud Run domain mapping** (DNS CNAME →
 | GCS | bucket `uploads.4lsg.com` (US multi-region) | Served via CNAME `uploads.4lsg.com → c.storage.googleapis.com` (HTTP path). |
 | GCS (comms archive) | bucket `lsg-yc-comms-archive`, us-east1 | Call recordings, MMS files, later email (`ref/COMMS_ARCHIVE_DESIGN.md` §4). Default class **Archive**, uniform access, public access prevention **enforced**, soft delete **30 days**. Deliberately NO retention policy, NO Bucket Lock, NO lifecycle rule, versioning off, Google-managed key: "keep ten years" is the absence of deletion, not a rule. The only bucket-level grant is the runtime SA's `roles/storage.objectUser` (create/get/list/delete/update/restore objects): create, get and list for the archive sweep (its pre-flight checks all three), delete for SU purge (`ref/COMMS_ARCHIVE_DESIGN.md` §8). The app serves its bytes only through 5-minute V4 signed URLs (design P5). Holds one non-client object on purpose: `_s0/probe.txt` (the signing check reads it; delete detection and any unregistered-object check skip `_s0/`). Created and checked by `scripts/commsArchive/s0_infra.sh`. Delete detection: the app's nightly job `comms_archive_verify` (`15 7 * * *` UTC) stats 1/7 of the archived objects each night (the whole slice, paged; a slice it cannot finish alerts `comms_archive_verify_incomplete`), so every object is checked every 7 days (within 14 if a night is missed, 21 if two), inside the 30-day soft-delete window while it is still restorable; it skips `_s0/`, alerts `comms_archive_missing`, and runs regardless of the archive kill switch. |
 | Domain mapping | `app.4lsg.com` → svpcac | DNS: CNAME `app` → `ghs.googlehosted.com.` (DNS-only record at the DNS host; NOT proxied through Cloudflare — Express/GFE headers visible). |
+| Domain mapping | `4lsg.com`, `www.4lsg.com` → svpcac | The firm's public hosts (`ref/archive/ORIGIN_SEPARATION_ROLLOUT.md`; the app serves only the public allowlist there, `routes/pageLanding.js`). DNS, read 2026-12-11: apex `A` → `216.239.32.21` / `.34.21` / `.36.21` / `.38.21`, `www` CNAME → `ghs.googlehosted.com.`; the zone's nameservers are the registrar's (`dns1` / `dns2.registrar-servers.com`), not Cloudflare's. Moving them behind the Cloudflare Worker: `ref/FRONT_DOOR_RUNBOOK.md`, "The firm's own hosts (4lsg.com, www)". |
 | Secret Manager | **not used** | All config is plain env vars on the service (§5). `gcloud secrets list` prompts to enable the API — that's the tell. |
 | Other SAs | `firebase-adminsdk-kg83l@…`, `local-fred@…` (Fred's local dev), appspot default | A `runapps` firebase-hosting integration (2024-07) is still annotated on the service — legacy, not in the serving path. |
 

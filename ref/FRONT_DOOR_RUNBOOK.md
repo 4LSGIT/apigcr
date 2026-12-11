@@ -446,9 +446,10 @@ of its paths routed to the Worker, is the next section. A PORTAL host — a
 hostname that serves the client portal and nothing else — is the one after
 it; `prove` requires the origin to call such a host `portal`.
 
-Putting a FIRM's public host (the firm's website name, the whole hostname)
-behind the Worker is not this runbook: it is the crossover, with its own
-order and its own proof (`ref/plans.md`, "Front door"). The `host` stage
+Putting a FIRM's public host (the whole hostname) behind the Worker is the
+crossover: "The firm's own hosts (4lsg.com, www)", below — a draft, with its
+own order, and a proof the script does not have yet (`ref/plans.md`,
+"Missing before the crossover"). The `host` stage
 writes app rows, a brand's public rows and portal rows, never a firm's
 public row (`--public` without `--brand` is refused). `prove` on a firm's public row
 runs the public proofs of the next section, which ask two paths and say
@@ -1203,9 +1204,387 @@ answers there are invented and marked so in
 - the dashboard wording of steps 2 to 6 beyond what is quoted;
 - that the zone's Cache Rule applies to a custom hostname's requests.
 
+### The firm's own hosts (4lsg.com, www)
+
+When it applies: the firm's own public hosts — the `hosts` rows `4lsg.com`
+(public, primary) and `www.4lsg.com` (public), no brand — go behind the
+Worker as WHOLE hostnames. This is the crossover of the public side.
+`app.4lsg.com` is not part of it: its DNS record is not touched in any step
+below, it stays a direct Cloud Run domain mapping, and staff notice nothing.
+
+**A draft. No step of this section has run, and it is NOT to be run as it
+stands:** `check` and `prove` have no variant for a firm's whole public host
+and today give a wrong verdict on both names (below, "What the script says
+today"). What has to be built first is `ref/plans.md`, "Missing before the
+crossover". The one part that needs no script and can be done ahead is
+"Once: the zone" — it changes no answer of any name.
+
+**What answers on these names today** (from the repository —
+`ref/archive/ORIGIN_SEPARATION_ROLLOUT.md` — and from public DNS, asked with
+`dig` on 2026-12-11):
+
+- Both names are Cloud Run domain mappings of the service, like
+  `app.4lsg.com`. Verified 2026-12-11: the apex answers four `A` records,
+  `216.239.32.21`, `.34.21`, `.36.21` and `.38.21` (Google's front end);
+  `www` is a `CNAME` to `ghs.googlehosted.com`, and so is `app`. The apex
+  `AAAA` records the rollout record names were not asked.
+- The zone is NOT at Cloudflare: its nameservers are
+  `dns1.registrar-servers.com` and `dns2.registrar-servers.com` — the
+  registrar's own (Namecheap), verified the same day. Not asked, and so
+  unread: the `MX` and `TXT` records, and every other name of the zone.
+- So the APP answers every path of both names; nothing else does. The firm's
+  website is another domain: `/` and every path the app does not serve there
+  is a 302 to the `fe-firm_site_url` setting
+  (`routes/pageLanding.js`, "Dead end").
+- What the app serves on a public host is the allowlist of
+  `routes/pageLanding.js` (`landingAllowed`): landing pages (`/p/…`, a page's
+  slug at the root, an address of `host_routes`), external forms (`/f/…`,
+  `/forms/render.html`, `/api/ext/…`), short links (`/r/…`), booking (`/b/…`,
+  `/book/…`, `/api/book/…`), manage (`/m`, `/m/…`, `/api/m/…`,
+  `/api/manage-config`), video pages (`/v/…`, `/api/v/…`), the action links
+  (`/t/…`, `/d/…`, `/c/…`), unsubscribe (`/u/…`), a few static files
+  (`/theme.css`, `/css/yc-forms.css`, `/js/yc-forms.js`, two vendored files,
+  `/favicon.ico`) and — for a request the front door sent — the diagnostic
+  route.
+- `4lsg.com` is the firm's PRIMARY public host: every client link is minted
+  on it (`lib/firmConfig.js` `publicUrl`), and with `landing_redirect` = `1`
+  the app host sends the migrated `GET`s there. While these names are down,
+  every booking, manage, form, unsubscribe and button link the firm ever
+  sent is down. That is what each step's undo is for.
+- `www.4lsg.com` was seeded with `redirect_to_primary` = 1 (UNVERIFIED on the
+  live row): there every `GET` and `HEAD` is a 302 to the same URL on
+  `4lsg.com`, BEFORE the allowlist is asked; a `POST` is answered in place.
+
+**What is routed, and why**
+
+The WHOLE hostname, each by ONE route — `4lsg.com/*` and `www.4lsg.com/*` —
+not the eight path routes of a brand's host:
+
+- Path routes are for a hostname whose other paths belong to somebody else's
+  server. Here there is no such server: the app answers all of it already,
+  the root-slug pages and the addresses of `host_routes` can be ANY path, and
+  a path left unrouted would go on reaching the app without the secret — the
+  raw `Host`, Cloudflare's address as the visitor's (one rate-limit bucket
+  for everybody), and a 403 once the mode is `enforce`.
+- A ROUTE, not a Custom Domain. A route runs in front of the DNS record that
+  is already there, so the record keeps naming Google and the undo is one
+  switch on that record (below). A Custom Domain replaces the record with
+  Cloudflare's own — its undo leaves a name that does not resolve (step 7) —
+  and Cloudflare refuses one "on a hostname with an existing CNAME DNS
+  record" (its Custom Domains page, read 2026-12-11), which `www` is.
+- Fail closed, as in "A brand's public host" (c). Failing open here would
+  not hand the name to a stranger — the record names our own service — but
+  the request would arrive without the secret.
+- No route for `app.4lsg.com`, and no wildcard route (`*.4lsg.com/*`,
+  `*4lsg.com/*`): either would take the app host the moment its record is
+  proxied.
+
+**What must be true first**
+
+| What | What shows it |
+|---|---|
+| The Worker exists with both secrets, no workers.dev address | `node scripts/frontDoor.js check` — the `Worker yc-front-door` line ✓ and "workers.dev address: off" |
+| The app runs mode `accept` (not `off`: behind the Worker every limiter would key on Cloudflare's address) | `check` — "the mode in effect: accept" |
+| The app's secret and the Worker's are the same | `node scripts/frontDoor.js prove --host 4lsg.yisracase.com` GO (its `from_front_door` proof) — run it the same day |
+| Both rows are active public rows of the firm; `4lsg.com` is the primary | `check` — the `hosts rows` line. Nothing is inserted in this section: the `host` stage refuses a firm's public row (`host --public needs --brand`) |
+| The zone `4lsg.com` is an ACTIVE zone of `CLOUDFLARE_ACCOUNT_ID` — a route can only name a Worker of the zone's own account | `check --host 4lsg.com` — "zone 4lsg.com: in the configured account". "is not in the configured account" or "not active": "Once: the zone" |
+| Cloudflare holds an active edge certificate for the apex and `www` | dashboard → the zone → SSL/TLS → Edge Certificates → the Universal certificate reads **Active**. No stage reads it |
+| Every record of the zone equals what the old DNS host answered, and every one is DNS only | by hand today ("Once: the zone", step 4); no stage reads a DNS record — "Missing before the crossover" |
+| The Cloud Run domain mappings of both names still exist and their certificates are valid — they are the undo | `gcloud beta run domain-mappings describe --domain 4lsg.com --region us-east1 --project lsg-api-425223` (and `--domain www.4lsg.com`); written by intent, UNVERIFIED. No stage reads it |
+| The account's Workers plan and the day's request count | dashboard → Workers & Pages. Free allows 100,000 requests a day for the whole account; the service saw 3,300 to 9,400 a day (`ref/plans.md`). Past the limit a fail-closed route answers error 1027 until midnight UTC: the undo of (c) is the way out that day |
+| The script knows a firm's whole public host | "Missing before the crossover" landed, and its rehearsal ends `REHEARSAL GO` |
+
+**Once: the zone** — `4lsg.com` is not a zone at Cloudflare (its nameservers
+are the registrar's, 2026-12-11), so this part comes first. If the domain
+turns out to sit, pending, in the OTHER Cloudflare account, remove it there
+before step 3: one domain is added to one account.
+
+Cloudflare's Free plan has one way to take a domain: all of its DNS (a
+"full setup" — the nameservers change at the registrar). The setup that
+leaves DNS where it is (CNAME / partial) is "only available to customers on
+a Business or Enterprise plan" (its page, read 2026-12-11). So this moves
+EVERY record of `4lsg.com`, the mail's and the app host's included, and that
+is the dangerous part of the whole section. Done in this order it changes no
+answer of any name:
+
+1. (by hand) At the present DNS host: export or screenshot EVERY record, and
+   note what is not a DNS record at all — a URL Redirect / forwarding record
+   (the record of 2026-08-16 names a `*` wildcard URL Redirect), email
+   forwarding, parking. Those do not exist at Cloudflare and are NOT copied;
+   each needs a decision before step 5. Note whether DNSSEC is on.
+2. (by hand) If DNSSEC is on at the registrar: turn it off there and wait a
+   day before step 5 ("Wait at least 24 hours" — Cloudflare's own words;
+   changing nameservers with a DS record in place makes the whole domain
+   fail to resolve, mail included).
+3. (by hand) Cloudflare dashboard, the IT account → add the domain
+   `4lsg.com`, Free plan. Cloudflare scans for records and proposes a list.
+4. (by hand) Make the list equal the export of step 1, record by record —
+   the scan finds what it guesses at, not what exists — and set EVERY `A`,
+   `AAAA` and `CNAME` record to **DNS only** (the grey cloud). Cloudflare:
+   "With a new domain, make sure all of your DNS records have a proxy status
+   of DNS-only." The records known from the 2026-08-16 record (the list
+   today is UNVERIFIED — the export of step 1 decides, not this list):
+   - `app` `CNAME` `ghs.googlehosted.com` — **DNS only, and it stays so
+     through every step of this section.** A proxied `app` record is the
+     staff app, every webhook sender and the Gmail ingest going through
+     Cloudflare unplanned, on a certificate that may not exist yet;
+   - the apex `A` ×4 and `AAAA` ×4, and `www` `CNAME` `ghs.googlehosted.com`
+     — DNS only until (c);
+   - mail: every `MX` on the apex, the SPF `TXT`, every DKIM record (`TXT`
+     or `CNAME` under `_domainkey` — `mlsend2._domainkey` is one), a
+     `_dmarc` `TXT` if there is one, `email` and `mta` (`CNAME`). A DKIM or
+     verification `CNAME` must be DNS only and not flattened (Cloudflare's
+     "Verify a domain with CNAME" page): proxied, it answers Cloudflare's
+     addresses and the mail provider's check fails;
+   - `google-site-verification` and any other `TXT` on the apex;
+   - `uploads` `CNAME` `c.storage.googleapis.com` (the uploads bucket — DNS
+     only: it is served over plain HTTP by Google), `go` `CNAME` (the old
+     short-link service), `bk` `A`;
+   - `it` — an `NS` set: a delegated subdomain. Copy every `NS` record of
+     it; whatever lives under `it.4lsg.com` is held elsewhere and is not in
+     the export.
+5. (by hand) At the registrar: replace the nameservers with the two
+   Cloudflare assigned. Wait until the zone reads **Active** (Cloudflare
+   says up to 24 hours at some registrars).
+6. (by hand) Verify, from a network that is not the office's: `app.4lsg.com`
+   loads and a login works; `https://4lsg.com/` is still the 302 to the
+   firm's site and carries NO `cf-ray` header (`curl -sI`); a test mail to
+   and from an `@4lsg.com` address arrives; `dig +short MX 4lsg.com` and
+   `dig +short TXT 4lsg.com` equal the export.
+7. (by hand) SSL/TLS → Overview: the encryption mode is **Full (strict)**
+   (by intent; the wording is UNVERIFIED). Leave off whatever rewrites a
+   page or challenges a visitor — Rocket Loader, Email Address Obfuscation,
+   Bot Fight Mode: the landing pages are HTML we serve as written, and a
+   mailbox provider's one-click unsubscribe `POST` is not a browser
+   (UNVERIFIED which of these a new zone turns on by itself).
+8. Wait for the Universal certificate to read **Active** (SSL/TLS → Edge
+   Certificates; "within 15 minutes to 24 hours of domain activation").
+   Until it does, a proxied record of this zone answers a certificate error.
+
+- GO for this part: step 6 passes with every record DNS only. Nothing a
+  visitor or a mail server sees has changed; only who answers DNS has.
+- Undo: at the registrar, put the old nameservers back. UNVERIFIED whether
+  the old DNS host still holds its records after the change — that is what
+  the export of step 1 is for. Keep the old host's records untouched for a
+  week.
+- From here on, DNS changes for `4lsg.com` are made at Cloudflare. A record
+  added at the old host is seen by nobody.
+
+**(a) (by hand) The Cache Rule — before the routes**
+
+Step 6 of the main list, in the zone `4lsg.com`, once for each hostname
+(or one rule, expression `(http.host in {"4lsg.com" "www.4lsg.com"})` —
+written by intent, UNVERIFIED in the dashboard): the whole hostname is ours,
+so the rule is hostname-wide. Never a rule for the zone as a whole: `app` is
+in it.
+
+- Undo: delete the rule.
+
+**(b) (by hand) The routes — while the records are still DNS only**
+
+Step 7's page: **Workers & Pages** → `yc-front-door` → **Settings** →
+**Domains & Routes** → **Add** → **Route** → zone `4lsg.com`:
+`www.4lsg.com/*`, then `4lsg.com/*`, each to `yc-front-door`, fail closed.
+No scheme in the pattern: the script's exact route of a host is `<host>/*`
+written without one (with `https://`, plain http is left to whatever else
+covers the host).
+
+On a DNS-only record a route does nothing, so this step changes no answer:
+the route is in place before the first proxied request, never after it.
+
+- Verify: `node scripts/frontDoor.js check --host 4lsg.com` lists both
+  routes on its "Worker routes of the zone" line. (Its verdict: "What the
+  script says today".) `curl -sI https://4lsg.com/` still shows no `cf-ray`.
+- Undo: delete the two routes — only while both records are DNS only.
+
+**(c) (by hand) `www` first: its record to Proxied**
+
+The zone → DNS → Records → `www` → **Proxied**. From this moment requests
+for `www.4lsg.com` go Cloudflare → the Worker → the app. `www` goes first
+because it carries almost nothing: every `GET` on it is a redirect to the
+apex.
+
+Verify at once, by hand (no stage can: on a host that redirects to the
+primary the diagnostic route's `GET` is the canonical 302, not the key gate
+— "Missing before the crossover"):
+
+```
+curl -sI https://www.4lsg.com/                                     # 302, Location https://4lsg.com/, cf-ray present, Cache-Control no-store
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://www.4lsg.com/api/readonly/front-door   # 401
+curl -sI https://www.4lsg.com/login                                # 302 to https://4lsg.com/login — never a page
+```
+
+The `POST` is the one that shows the Worker: the app answers `401` there
+only to a request that carried the secret; reached any other way it is the
+303 of a dead end. A `503` is the Worker without its secret (step 3), a
+`421` the app not knowing the host (the row), a `1027` page the account's
+daily limit, a certificate error step 8 of "Once: the zone".
+
+- GO: the three answers above. Leave it an hour (a day is better) before
+  (d), and read the Worker's request and error counts in the dashboard.
+- Undo: the record back to **DNS only**. Cloudflare stops proxying at once;
+  resolvers follow within the record's TTL (a proxied record answers with a
+  TTL of 300 s — Cloudflare's "Proxy status" page; UNVERIFIED here). The
+  name is then served as before (b), by the Cloud Run domain mapping. Leave
+  the route: it is inert again.
+
+**(d) (by hand) The apex: its records to Proxied**
+
+At the quiet hour. The zone → DNS → Records → every `A` and `AAAA` record of
+`4lsg.com` → **Proxied**, all of them in one sitting (UNVERIFIED whether
+Cloudflare allows records of one name to differ in proxy status; do not
+leave them mixed). The `MX` and `TXT` records of the apex are other record
+types and are not touched: proxying applies to `A`, `AAAA` and `CNAME`
+only, and mail does not pass through it.
+
+Verify at once:
+
+```
+curl -sI https://4lsg.com/                                         # 302 to the firm's site, cf-ray present, Cache-Control no-store
+curl -s -o /dev/null -w '%{http_code}\n' https://4lsg.com/api/readonly/front-door   # 401 (before (d): 302)
+curl -sI https://4lsg.com/login                                    # 302 to the firm's site — never a page. If it answers 200, undo NOW
+curl -s -o /dev/null -w '%{http_code}\n' https://app.4lsg.com/api/version           # 200, and curl -sI shows NO cf-ray
+dig +short MX 4lsg.com                                             # as the export
+```
+
+- Undo: every `A` and `AAAA` record of the apex back to **DNS only**. Same
+  as (c)'s. This is the undo for any doubt, at any later hour: it needs no
+  script, no deploy and no login but Cloudflare's.
+
+**(e) `check`, then `prove`**
+
+```
+node scripts/frontDoor.js check --host 4lsg.com
+export YC_SESSION_KEY=…          # a session key holding sql.ro
+node scripts/frontDoor.js prove --host 4lsg.com
+node scripts/frontDoor.js prove --host 4lsg.yisracase.com
+```
+
+The GO lines of the first two are the missing variant's to define; until it
+lands, see "What the script says today". The third is the run step 8 asks for
+once a public host is routed whole: ask `https://4lsg.com/scripts.js` first (a
+302 — a public host's dead end), then run it; its `/scripts.js through the
+Worker is byte-for-byte the direct answer` line now shows a public host's
+answer for a path does not reach an app host asking for the same path.
+Expected: `GO — every proof passed through 4lsg.yisracase.com.`
+
+**(f) (by hand) In a browser**
+
+On `https://4lsg.com`: a landing page and its form (submit a test lead and
+find it in the hook's executions), an external form link with a real
+`case_id`, a booking link, a manage link, a short link, an unsubscribe link
+from a test mail, a button (`/c/…`) link. On `https://app.4lsg.com`: sign
+in; open a form from a case (the app host's redirect to `4lsg.com`). Then
+`email_log` / the provider: a test mail to and from the domain.
+
+**What the script says today (before "Missing before the crossover")**
+
+- `check --host 4lsg.com` and `check --host www.4lsg.com` judge the row as a
+  brand's path-routed host. Before (b): `GO — … is a public host; none of
+  its 8 expected routes exists.`, pointing at the brand section. After (b):
+  a ✗ line "route sending more of 4lsg.com to the Worker … Delete it" and
+  `NO-GO — a line above is marked ✗`. **Do not delete the route on that
+  line's word; and do not run the crossover on a script whose verdict has to
+  be read around.** That is the reason this section waits.
+- `prove --host 4lsg.com` would run the brand variant: it accepts
+  `4lsg.com/*` as covering the diagnostic path, asks that path and
+  `/api/manage-config`, and says nothing about the rest of the hostname. It
+  does not read the Custom Domains on a public host.
+- `prove --host www.4lsg.com` ends `NO-GO — … answered 302 without a key,
+  not the app's 401 … No request carrying the session key was sent.` — the
+  canonical redirect, not a fault.
+- No stage reads a DNS record, an edge certificate, a route's failure mode
+  or a Cloud Run domain mapping.
+
+**Rollback, step by step**
+
+| After | Undo | What it costs |
+|---|---|---|
+| "Once: the zone" | the old nameservers back at the registrar | up to a day of mixed answers; none differ while both hosts hold the same records |
+| (a) | delete the rule | nothing |
+| (b) | delete the routes (records DNS only) | nothing |
+| (c) | `www` back to DNS only | nothing; up to 5 min of resolvers still on Cloudflare |
+| (d) | the apex records back to DNS only | the same |
+| any time, Cloudflare itself failing | the same two switches — if the dashboard answers. If it does not: the nameservers back at the registrar (hours, not minutes) | the reason to keep the old DNS host's records for a while |
+| the account past its daily limit | the same two switches, or Workers Paid | until midnight UTC otherwise |
+
+Order of an undo: the RECORD first, the route after, the Cache Rule last —
+never the route while the record is proxied (the requests would reach the
+app without the secret: one rate-limit bucket for all visitors in `accept`).
+The rows are never switched off: they were active before this section and
+the app needs them on the direct path too.
+
+The undo of (c) and (d) works only while the Cloud Run domain mappings of
+the two names exist and Google holds a valid certificate for each.
+UNVERIFIED whether Google renews a domain mapping's certificate while the
+name is proxied by Cloudflare; if it does not, that undo is good for the
+remaining life of the certificate (the `describe` command of "What must be
+true first" shows it) and after that the only way back is through
+Cloudflare. Do not delete the two domain mappings as tidying-up.
+
+**What `prove` shows afterwards, and what it does not**
+
+Once the whole-public-host variant exists (its spec is in `ref/plans.md`):
+that Cloudflare's lists send the whole hostname to `yc-front-door` and
+nothing else; that the app took the request for a public host of the firm
+(`host_kind` public); the visitor's address per family; that the dead ends
+are dead through the Worker (`/login`, `/index.html`, `/scripts.js`,
+`/api/version`); that a cacheable-by-extension file (`/theme.css`) is not
+served from Cloudflare's cache and equals the app's own; and the cross-host
+cache proof of (e).
+
+Never shown by any stage: a page, a form submission, a booking, a login
+code or a mail — (f); a route's failure mode; whether a record is proxied
+(only inferred from `cf-ray`); the mail records; an instance that has not
+loaded its host list (in `accept` it serves a request for a public host
+UNGATED — the staff app on `4lsg.com` — exactly as it does today on the
+direct path; `enforce` answers 421 there); anything in the path in front of
+the app.
+
+**The order relative to `enforce`**
+
+This section does not make `enforce` possible by itself: `app.4lsg.com` —
+the `app_url` host, where every webhook sender, the Gmail ingest and the
+OAuth redirects arrive — is still a direct domain mapping after it, and
+under `enforce` every request to it would be a 403. The order is: this
+section → the app host behind the Worker (its own section, not written) →
+the list below → `enforce`, by the env var.
+
+The "Before `enforce`" list of `ref/plans.md`, each item as the code stands
+at the commit this section was written on:
+
+| Item | Status |
+|---|---|
+| The loopback exemption, measured on every path | DONE for the two ways in that exist: the direct `app.4lsg.com` domain mapping and the service's own `run.app` URL as the Worker calls it both measured link-local, not loopback (2026-12-08, `ref/plans.md`). `prove --direct` asks the `app_url` host only; no stage asks the `run.app` URL from a caller that is not Cloudflare, and `prove` prints the Worker path's socket on every run. Measure again after the app host goes behind the Worker |
+| A cold `enforce` instance must not hold a request for the `app_url` host 3 s | MISSING. `lib/frontDoor.js` `middleware` waits for the host list (`READY_WAIT_MS`) on every front-door request of an instance that has none, whatever the host |
+| Rotation order: the row, the wait, then the Worker | DONE — the `rotate` stage |
+| A rotation without a refused request: one awaited re-read on a mismatch | MISSING. `secretMatches` compares against the cached settings and never re-reads |
+| The Scheduler job URLs exact | DONE in code (`DIRECT_PATHS` is exact and anchored); the two jobs' URLs live in their own config and are not checked by anything |
+| Direct callers not known from the repository | OPEN — an inventory in other consoles (whether `CLOUD_TASKS_TARGET_URL` is set, each webhook sender's host, uptime checks). No code can close it |
+| `enforce` off by gcloud, rehearsed once | NOT DONE (no record of a rehearsal). The command is in `ref/plans.md` |
+| A health path | NOTHING TO DO while the startup probe is TCP; a configured HTTP probe needs a `DIRECT_PATHS` entry first |
+| The global body parsers ahead of the key gate on the diagnostic route | LEFT — a server-wide cleanup, not this arc's |
+| Whether limiter keys group an IPv6 /64, and whether log rows record the visitor's address ("decide before the crossover") | UNDECIDED. Both matter more from (d) on: every public request then carries the visitor's address in `x-yc-client-ip` while `req.ip` names Cloudflare |
+| A firm's whole public host proven by `prove` | MISSING — "Missing before the crossover" |
+
+UNVERIFIED in this section, beyond what is marked where it stands:
+
+- the zone's records beyond the four names asked on 2026-12-11 (the
+  nameservers, the apex `A` records, `www`, `app`): the `MX` and `TXT`
+  records, the apex `AAAA` records, every other name, and DNSSEC;
+- that `www`'s live row redirects to the primary;
+- that a request Cloudflare proxies to Google's front end for these names
+  (a route failing open, or a route deleted under a proxied record) is
+  served at all — it depends on Google's certificate and on the zone's
+  encryption mode;
+- what the zone's own features do to an answer that came from a Worker
+  route;
+- the dashboard wording of every step that is not quoted.
+
 ### Taking a host back out
 
-A client's own hostname: `hostname remove`, in its section above. Any other
+A client's own hostname: `hostname remove`, in its section above. The firm's
+own hosts: the record back to DNS only, in their section above. Any other
 host: delete the route or the Custom Domain (step 7's undo). That alone takes the
 host off the Worker. The rule, the row, the Worker and the secrets can stay:
 none does anything without one of the two.
@@ -1220,7 +1599,9 @@ none does anything without one of the two.
 ### `enforce`
 
 Not this runbook. What it still needs is the "Before `enforce`" list in
-`ref/plans.md`; the first item is what `prove --direct` measures.
+`ref/plans.md`; the first item is what `prove --direct` measures. Where each
+item stands, and what comes between the firm's public hosts and `enforce`:
+"The firm's own hosts (4lsg.com, www)", "The order relative to `enforce`".
 
 ## Facts worth knowing
 
