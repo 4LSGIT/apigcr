@@ -720,6 +720,18 @@ describe('dropSecretHeader', () => {
     frontDoor.dropSecretHeader(req);
     expect(req).toEqual({ headers: { host: 'a' } });
   });
+  // node builds req.headers lazily, from rawHeaders and the header COUNT it took at parse time. Splice rawHeaders
+  // before the first read and that read throws ("reading 'length'") — for every request through the front door, in
+  // whatever reads a header next. dropSecretHeader reads req.headers FIRST; this pins that order on node's own
+  // message object, where nothing has read the headers yet.
+  test('on a request whose headers nothing has read yet: both places are cleared and req.headers still reads', () => {
+    const req = new (require('http').IncomingMessage)(new (require('net').Socket)());
+    const raw = ['Host', 'a', 'X-YC-Front-Door', SECRET, 'x-api-key', 'k'];
+    req._addHeaderLines(raw, raw.length);
+    frontDoor.dropSecretHeader(req);
+    expect(req.rawHeaders).toEqual(['Host', 'a', 'x-api-key', 'k']);
+    expect(req.headers).toEqual({ host: 'a', 'x-api-key': 'k' });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -950,7 +950,11 @@ describe('what is never echoed, and how long a value may be', () => {
     ['left in rawHeaders only', (req) => { delete req.headers[frontDoor.HEADER]; }],
   ])('secret_header_present says true when the header is %s (the probe is not inert)', async (_n, half) => {
     const app = express();
-    app.use((req, _res, next) => { req.db = db; half(req); next(); });
+    // node builds req.headers lazily, from rawHeaders and the header count it took at parse time: a rawHeaders
+    // splice BEFORE the first read makes that read throw ("reading 'length'") — in the key check, inside an async
+    // handler, so the request was never answered and this test timed out whenever nothing had read the headers
+    // yet (CI, twice, 2026-12-11). Read them first: "left in req.headers only" means exactly that state.
+    app.use((req, _res, next) => { req.db = db; void req.headers; half(req); next(); });
     app.use(router);
     const s = http.createServer(app);
     await new Promise((resolve) => s.listen(0, '127.0.0.1', resolve));
