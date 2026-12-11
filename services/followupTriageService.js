@@ -1328,5 +1328,5 @@ async function runTriage(db, opts = {}) {
 module.exports = {
   runTriage, readTriageConfig, loadContext, validateVerdict, decide, effectivePriority, hashFacts, bestCase, stripQuoted, safeJson,
   saidWhy, summaryWhy, callWhy, transcriptWhy, unseenWhy, unheardOf, nothingSaidWhy, nothingSaid, callerText, stripSystem, SYSTEM_SPANS, SAID_MAX_CONTENT,
-  callsToday, crashGrade, partyIdents, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
+  callsToday, crashGrade, partyIdents, loadRestored, isRestored, LAG_S, OUTBOUND_SCAN, isTransientCrash, CRASH_GROUP, limits, KEYS, CATEGORIES, PRIORITIES, OWNER_ROLES, MODELS, PROMPT_KEY, DEFAULTS, FIRM_CONTEXT_MAX,
 };

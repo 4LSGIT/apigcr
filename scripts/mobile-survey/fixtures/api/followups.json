@@ -24,7 +24,7 @@
     {
       "key": "dropped",
       "label": "Dropped",
-      "count": 1
+      "count": 2
     }
   ],
   "rows": [
@@ -280,6 +280,42 @@
       "snooze_ended": false,
       "closed_at": "2026-12-09T16:00:00.000Z",
       "close_reason": "dismissed",
+      "closed_by": null,
+      "group": "dropped",
+      "flagged": null
+    },
+    {
+      "id": 7,
+      "party_key": "phone:2025550177",
+      "who": {
+        "kind": "phone",
+        "contact_id": null,
+        "name": null,
+        "display": "(202) 555-0177"
+      },
+      "channels": [
+        "call"
+      ],
+      "category": "unknown",
+      "needs_reply": true,
+      "want": null,
+      "suggested_action": null,
+      "priority": "low",
+      "effective_priority": "low",
+      "case": null,
+      "next_event": null,
+      "owner": null,
+      "opened_at": "2026-11-28T15:00:00.000Z",
+      "last_inbound_at": "2026-11-28T15:00:00.000Z",
+      "last_outbound_at": null,
+      "days_open": 11,
+      "inbound_count": 1,
+      "state": "dismissed",
+      "stored_state": "dismissed",
+      "snooze_until": null,
+      "snooze_ended": false,
+      "closed_at": "2026-12-07T16:00:00.000Z",
+      "close_reason": "expired",
       "closed_by": null,
       "group": "dropped",
       "flagged": null

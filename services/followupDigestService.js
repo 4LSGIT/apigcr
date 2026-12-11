@@ -65,7 +65,8 @@
  *                      convention: warning the first time for that person in
  *                      7 days, error when it repeats.
  *   `shown` holds item ids per group, ids only — "what did the digest show" —
- *   the folded Still-open items under `open_folded` {count, ids} (F3c), and,
+ *   the folded Still-open items under `open_folded` {count, ids} (F3c), the items
+ *   expiry closed under `expired` {count, ids} (T5), and,
  *   when buttons were minted, `buttons`: { "<item id>": <cta_links.id> }.
  *   Every terminal failure ('failed' at 3 attempts, 'unsure', a failed row closed
  *   by the office) raises ONE alert per row (alerted_at by a conditional UPDATE;
@@ -93,6 +94,17 @@
  * linking to the page; they get no buttons and are recorded in shown under
  * `open_folded` (ids only), which followup_digest_action does not accept. Due
  * soon, New and the unknown-callers line are never folded. The text part mirrors it.
+ *
+ * WHAT EXPIRY CLOSED (T5 part 2): one line after the unknown callers — "N unknown callers who
+ * left no message were closed after D days without calling again — they are in the Dropped view
+ * of the Follow-ups page" — counting the items services/followupExpiryService.js closed since
+ * `since` (the person's last sent digest) up to this digest's own as_of, theirs plus unowned,
+ * still closed by it and not restored (followupListService.expiredSince; D only when every close
+ * was made with the same number). Each close is counted in exactly one digest.
+ * Counts only, no buttons, never a number or a name; recorded in shown under `expired` (ids
+ * only), which followup_digest_action does not accept. A digest whose only line it is still
+ * goes out (Fred: "so things dont just vanish") — its greeting says nobody is waiting, and it has
+ * no intro. The text part mirrors it.
  *
  * BUTTONS (F3b): under each listed item, Done / Snooze 2 days / Not needed, in
  * the same action row. ONE CTA per item (lib/ctaLinks + services/ctaService
@@ -559,10 +571,13 @@ function group(rows, { since, openDays = 0 }) {
   return g;
 }
 
+const expiredOf = (g) => (g.expired && g.expired.count ? g.expired : { count: 0, ids: [], days: [] });
 const shownOf = (g) => ({ due_soon: g.due_soon.map((r) => r.id), new: g.new.map((r) => r.id), open: g.open.map((r) => r.id),
   open_folded: { count: g.folded.count, ids: g.folded.ids },
-  unknown_no_message: { count: g.unknown.count, ids: g.unknown.ids } });
-const isEmpty = (g) => !g.due_soon.length && !g.new.length && !g.open.length && !g.folded.count && !g.unknown.count;
+  unknown_no_message: { count: g.unknown.count, ids: g.unknown.ids },
+  expired: { count: expiredOf(g).count, ids: expiredOf(g).ids } });
+// The expired line counts (T5): a digest whose only line it is still goes out — the line is the notice.
+const isEmpty = (g) => !g.due_soon.length && !g.new.length && !g.open.length && !g.folded.count && !g.unknown.count && !expiredOf(g).count;
 
 const CHANNEL_LABEL = Object.freeze({ email: 'email', sms: 'text', call: 'call', voicemail: 'voicemail', web: 'website' });
 
@@ -623,9 +638,10 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
   const listed = g.due_soon.length + g.new.length + g.open.length + fc;
   const u = g.unknown.count;
   const unk = `${u} unknown caller${u === 1 ? '' : 's'} left no message`;
+  const ex = expiredOf(g);
   const hello = `Hi ${flat(user.user_fname, 40) || 'there'}, ` + (listed
     ? `${listed === 1 ? 'one person is' : `${listed} people are`} waiting on the office${u ? `, and ${unk}` : ''}.`
-    : `${unk}.`);
+    : u ? `${unk}.` : 'nobody is waiting on the office.');
 
   // F3d (Fred 2026-12-11): what this mail is and what to do with it, above the first section — counts only, no names.
   const time = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('h:mm a');
@@ -634,10 +650,14 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
     listed && hasButtons ? 'Use the buttons under a line when it is handled, or open the full list:' : 'To see them all or mark one handled, open the full list:'];
   const foldNote = fc ? `Older follow-ups that are not from a client, a lead, the court or trustee, or counsel are counted at the end of Still open.` : '';
   const A0 = 'color:#1a5fb4';
-  const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`,
-    `<p data-intro style="color:#444">${esc(intro[0])} ${esc(intro[1])} <a href="${esc(pageLink(base))}" style="${A0};font-weight:bold">Open Follow-ups</a></p>`];
+  const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`];
+  const t = [hello, ''];
+  // The intro describes a list; a mail that carries only the expired line (T5) has none to describe.
+  if (listed || u) {
+    h.push(`<p data-intro style="color:#444">${esc(intro[0])} ${esc(intro[1])} <a href="${esc(pageLink(base))}" style="${A0};font-weight:bold">Open Follow-ups</a></p>`);
+    t.push(`${intro[0]} ${intro[1]} ${pageLink(base)}`);
+  }
   if (foldNote) h.push(`<p data-intro-folded style="color:#444">${esc(foldNote)}</p>`);
-  const t = [hello, '', `${intro[0]} ${intro[1]} ${pageLink(base)}`];
   if (foldNote) t.push(foldNote);
   t.push('');
   for (const [title, ls, folded] of sections) {
@@ -673,6 +693,12 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
     const s = unk;
     h.push(`<p style="margin-top:20px">${esc(s)} — <a href="${esc(pageLink(base))}" style="color:#1a5fb4">see them on the Follow-ups page</a>.</p>`);
     t.push(`${s} — see them on the Follow-ups page: ${pageLink(base)}`, '');
+  }
+  if (ex.count) {   // T5: what expiry closed since the last digest — counts only, never a number or a name
+    const after = ex.days.length === 1 ? ` after ${ex.days[0]} day${ex.days[0] === 1 ? '' : 's'}` : '';
+    const s = `${ex.count} unknown caller${ex.count === 1 ? ' who left no message was' : 's who left no message were'} closed${after} without calling again`;
+    h.push(`<p data-expired style="margin-top:20px">${esc(s)} — <a href="${esc(pageLink(base))}" style="color:#1a5fb4">they are in the Dropped view of the Follow-ups page</a>.</p>`);
+    t.push(`${s} — they are in the Dropped view of the Follow-ups page: ${pageLink(base)}`, '');
   }
   h.push(`<p style="margin-top:20px"><a href="${esc(pageLink(base))}" style="color:#1a5fb4">Open the Follow-ups page</a></p>`,
     '<p style="color:#888;font-size:12px">You get this because the follow-ups digest is on in your My Settings. This email is automated.</p></div>');
@@ -840,6 +866,9 @@ async function buildFor(db, user, now, cfg, deps = {}) {
     : (await lastSentAsOf(db, user.user, date)) || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000);
   const lines = await load(db, user, now);
   const g = group(lines, { since, openDays: cfg.openDays });
+  // T5: what expiry closed since the last digest, in the same owner scope (theirs plus unowned).
+  // until = now, the as_of this digest stores: each close is counted in exactly one digest (review L2).
+  g.expired = await require('./followupListService').expiredSince(db, { owner: Number(user.user), includeUnowned: true, since, until: now }); // lazy require (convention)
   // F3b: the buttons — minted by the tick (after its claim), placeholders in the dry render, none when off.
   const buttons = !isEmpty(g) && typeof deps.buttons === 'function' ? await deps.buttons(g) : null;
   const mail = isEmpty(g) ? null : render(g, { now, user, subject: cfg.subject, baseUrl: deps.baseUrl || appBase(), buttons });

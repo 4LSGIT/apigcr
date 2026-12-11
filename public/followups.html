@@ -225,7 +225,7 @@ const FU_CATEGORIES = [
 ];
 const FU_CAT_LABEL = Object.fromEntries(FU_CATEGORIES);
 const FU_COLLAPSED = new Set(['unknown_calls']);   // groups that start collapsed
-const FU_REASON = { replied: 'replied', manual: 'closed by staff', dismissed: 'dismissed', no_reply_needed: 'no reply needed', merged: 'merged' };
+const FU_REASON = { replied: 'replied', manual: 'closed by staff', dismissed: 'dismissed', no_reply_needed: 'no reply needed', merged: 'merged', expired: 'no message, closed' };
 const FU_CHANNEL = { email: 'Email', sms: 'Text', mms: 'Text', call: 'Call', voicemail: 'Voicemail' };
 
 // MUST stay below the consts above (the Leads TDZ note: the shell is already

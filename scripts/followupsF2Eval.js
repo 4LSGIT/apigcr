@@ -88,7 +88,7 @@
 const path = require('path');
 
 const OPEN_STATES = new Set(['open', 'snoozed']);
-const TRIAGE_CLOSES = new Set(['dismissed', 'no_reply_needed']);
+const TRIAGE_CLOSES = new Set(['dismissed', 'no_reply_needed', 'expired']);   // expired: T5's system close of a folded unknown caller
 const RANK = { open: 5, replied: 4, manual: 3, dropped: 2, merged: 1 };
 
 const norm = (s) => String(s || '').trim().toLowerCase();

@@ -1045,7 +1045,8 @@ async function walk(page, W, record) {
     // Follow-ups F4 (public/followups.html): the plain tab pass measures the rows
     // (fixtures/api/followups.json — every group at once, since the mock ignores the
     // query: a long name, an overlong address, a long want holding an unbroken URL,
-    // four channel badges, a snoozed lead, a closed and a dropped row); these open
+    // four channel badges, a snoozed lead, a closed row and two dropped rows — one closed by
+    // T5's expiry, whose reason reads "no message, closed"); these open
     // the folded unknown-callers group and the page's six dialogs (Details from
     // fixtures/api/followups/1.json: a long subject, an unbroken text, a withheld
     // recording; F4b: the Flag and Report-a-problem dialog, a flagged row with a long

@@ -11,7 +11,7 @@
  * CHECK writes nothing; a rerun has nothing to do; a hand-edited comment and a column of
  * another shape or collation are refused untouched; the CLI ends on GO / NO-GO.
  * Ungated: the record in ref/migrations matches the script's text; comments fit MySQL's
- * 1024-character limit; the action list names every EVENT_ACTIONS value; the old texts
+ * 1024-character limit; the action list names every EVENT_ACTIONS value F4b knew (frozen); the old texts
  * are F4's new ones (the script is the next step after F4's).
  *
  * Run: YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_followups_f4_test npx jest tests/followupsF4bEventComments.mysql.test.js
@@ -45,21 +45,23 @@ describe('the record and the texts (ungated)', () => {
   test('each new comment fits MySQL\'s 1024-character column comment', () => {
     for (const [, , , , c] of script.TARGETS) expect(c.length).toBeLessThanOrEqual(1024);
   });
-  test('the action comment names every EVENT_ACTIONS value', () => {
+  test('the action comment names every EVENT_ACTIONS value of F4b (T5\'s expired is in scripts/followupsT5ExpiryComments.js)', () => {
     const action = script.TARGETS.find((t) => t[0] === 'action')[4];
-    for (const a of require('../services/followupSweepService').EVENT_ACTIONS) expect(action).toMatch(new RegExp(`(^| )${a}( |$)`));
+    const f4b = require('../services/followupSweepService').EVENT_ACTIONS.filter((a) => a !== 'expired');
+    for (const a of f4b) expect(action).toMatch(new RegExp(`(^| )${a}( |$)`));
   });
   test('the old texts are F4\'s new ones, and only action / detail change', () => {
     const f4 = new Map(require('../scripts/followupsF4EventComments').TARGETS.map((x) => [x[0], x]));
     expect(script.TARGETS.map((x) => x[0])).toEqual(['action', 'detail']);
     for (const [name, ddl, short, oldC] of script.TARGETS) expect([ddl, short, oldC]).toEqual([f4.get(name)[1], f4.get(name)[2], f4.get(name)[4]]);
   });
-  test('the old comments are the ones ref/database.sql carries today (or F4b\'s, once applied; or F3b\'s after it)', () => {
+  test('the old comments are the ones ref/database.sql carries today (or F4b\'s, once applied; or F3b\'s / T5\'s after it)', () => {
     const lines = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
     const later = new Map(require('../scripts/followupsF3bComments').TARGETS.filter((t) => t[0] === 'followup_events').map((t) => [t[1], t[5]]));
+    const t5 = new Map(require('../scripts/followupsT5ExpiryComments').TARGETS.filter((t) => t[0] === 'followup_events').map((t) => [t[1], t[5]]));
     for (const [name, , , oldC, newC] of script.TARGETS) {
       const m = lines.match(new RegExp('CREATE TABLE `followup_events`[\\s\\S]*?\\n  `' + name + '` [^\\n]*COMMENT \'((?:[^\']|\'\')*)\''));
-      expect([name, [oldC, newC, later.get(name)].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
+      expect([name, [oldC, newC, later.get(name), t5.get(name)].includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
     }
   });
   test('the test-database override refuses anything that could be production', () => {

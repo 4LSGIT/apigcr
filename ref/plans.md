@@ -3557,6 +3557,27 @@ with the other two tabs".
   the policy will never read keeps its item open until a person closes it —
   decide whether such a recording should stay strong (the live mode was not
   read for this note).
+- **T5 part 2: the digest's expired line links to the page, not the Dropped
+  view.** `public/followups.html` takes only `?open=tabFollowups~item-<id>`;
+  a `~view-dropped` segment would let the line (and the folded Still-open
+  line) open the right view. The line says where to look meanwhile.
+- **T5 part 2: the scan of 200 can be crowded out.** `candidates()` reads at
+  most `limits.scan` (200) folded items, oldest first, and filters the hash /
+  restored / voicemail / commit-lag tests in JS after the read. A fold whose
+  hash stays stale for good (its facts moved and triage never writes a new
+  verdict on it — the daily cap, repeated failures) still passes the SQL and
+  takes a scan slot every tick; 200 of them would starve every younger fold.
+  Not near today (34 folds live, 2026-12-11). The fix is the hash compare in
+  SQL where it can be (stored hash vs the latest verdict's is already there),
+  or a scan that pages past the first 200.
+- **T5 part 2: the "N closed" line reaches only the item's current owner.**
+  `expiredSince` counts an expiry for its owner and for everyone whose digest
+  includes unowned items (every digest does). An owned item whose owner has
+  the digest off is told to nobody. Reported to Fred (2026-12-11).
+- **T5 part 2: an expired item's owner is read now.** The digest counts an
+  expiry in the scope of the item's CURRENT owner (theirs plus unowned), like
+  the list; a reassign after the close moves the count to the new owner's
+  next digest. Nobody reassigns a closed item today.
 - **T5: the 24 h voicemail flip reads the clock once.** A no-answer call's
   pending voicemail is a strong unread recording for 24 h, so its hash fact
   changes once and the item is re-sent once (one model call). The alternative

@@ -66,6 +66,17 @@ Once someone at the firm has acted on a follow-up — any follow-up, not only
 an unknown caller's — the AI never closes or folds it again until the person
 writes or calls again; until then only a person closes it.
 
+An unknown caller who stays folded and does not call again is closed after
+seven days in the group (Config → Firm → Follow-ups, *Close silent unknown
+callers after (days)*; 0 = never). It goes to the **Dropped** view, marked
+"no message, closed", where **Restore** brings it back — and a restored
+number is never closed this way again. The digest says how many were closed
+since the last one. Nothing is closed this way once someone at the firm has
+acted on it, while a recording of it is still waiting to be read, once a
+voicemail from the number turns up near its calls — waiting to be read or
+already read — or if the number calls again (the new call opens a new
+follow-up).
+
 ## Filters
 
 - **Owner** — mine and unowned (the default), mine, unowned, everyone.

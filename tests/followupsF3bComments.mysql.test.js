@@ -59,13 +59,15 @@ describe('the record and the texts (ungated)', () => {
     expect(T('followup_events', 'actor')[5]).not.toMatch(/F6/);
     expect(T('followup_events', 'detail')[5]).toMatch(/\{for_user, digest_id, via: 'digest'\}/);
   });
-  test('the old comments are the ones ref/database.sql carries today (detail: F4\'s until F4b is applied; or the new, once applied; shown: or F3c\'s after it)', () => {
+  test('the old comments are the ones ref/database.sql carries today (detail: F4\'s until F4b is applied; or the new, once applied; shown: or F3c\'s after it; or T5\'s after it)', () => {
     const dump = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
     const f4bDetailOld = require('../scripts/followupsF4bEventComments').TARGETS.find((x) => x[0] === 'detail')[3];
     const f3cShownNew = require('../scripts/followupsF3cShownComment').TARGETS[0][5];
+    const t5 = require('../scripts/followupsT5ExpiryComments').TARGETS;
     for (const [table, name, , , oldC, newC] of script.TARGETS) {
       const m = dump.match(new RegExp('CREATE TABLE `' + table + '`[\\s\\S]*?\\n  `' + name + '` [^\\n]*COMMENT \'((?:[^\']|\'\')*)\''));
-      const ok = [oldC, newC].concat(name === 'detail' ? [f4bDetailOld] : [], name === 'shown' ? [f3cShownNew] : []);
+      const later = t5.find((t) => t[0] === table && t[1] === name);
+      const ok = [oldC, newC].concat(name === 'detail' ? [f4bDetailOld] : [], name === 'shown' ? [f3cShownNew] : [], later ? [later[5]] : []);
       expect([name, ok.includes(m[1].replace(/''/g, "'"))]).toEqual([name, true]);
     }
   });

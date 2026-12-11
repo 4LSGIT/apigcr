@@ -4908,6 +4908,26 @@ automated_notice, spam, unknown — are one counted line to the page, no
 buttons, ids in `shown.open_folded` — never a list `followup_digest_action`
 accepts. Comment: `scripts/followupsF3cShownComment.js --apply` (after F3b's).
 Design §13 F3c.
+**Expiry (T5 part 2):** `services/followupExpiryService.js`, stage three of a
+caught-up, unforced sweep tick under its lock, closes a folded unknown caller
+(`phone:` party, no contact, category `unknown`, latest verdict a fresh fold
+whose hash is still the facts hash now, no `triage_failed` after it, no person
+or `cta` event ever, not restored, and — what the hash does not carry — no
+nearby voicemail of the number read or not (`elsewhere`), nothing `unread`,
+nothing inside F1's commit lag (`young`)) once FOLDED
+`followup_unknown_expire_days` days (blank 7, `0` off, 1–90; a bad value stops
+the stage with one warning a day) from the later of `last_inbound_at` and the
+fold's start (which restarts at the last verdict that did not fold AND at the
+last `FOLD_BREAKERS` event): one guarded UPDATE restating every
+condition → `dismissed` / `close_reason` `expired` / `closed_by` NULL, plus a
+system `expired` event, ≤ 25 a tick, a no-match is `raced`. It is a dropped
+row everywhere (Dropped view, Restore, `--retriage` leaves it). The digest
+counts what expiry closed in (last sent `as_of`, this digest's `as_of`] —
+each close in exactly one sent digest — (`followupListService.expiredSince`:
+theirs + unowned, still closed by it, no `restored` event after it) in
+ONE line, no buttons, ids in `shown.expired` (never a list the action
+accepts); a digest of that line alone still sends. Comments:
+`scripts/followupsT5ExpiryComments.js --apply` (after F3c's). Design §13 T5 part 2.
 
 **Page (F4):** `public/followups.html` (`#tabFollowups`; registry item
 `followups`, gate `followups.view`) → `routes/api.followups.js` →
@@ -4920,7 +4940,8 @@ dropped set are decided ONLY in the read model — an expired snooze reads
 in `GROUP_MARKERS` (`bare_call`, `no_message`), never channels or text, and only
 while that fold is FRESH (`latestKept`): not older than `last_inbound_at`, and no
 `inbound` / `reopened` / person (`user:%`, `cta`) event after it
-(`FOLD_BREAKERS`) — else Waiting at once, no model call. (2) Every action is
+(`FOLD_BREAKERS`) — else Waiting at once, no model call; part 2's expiry SQL
+repeats the same test. (2) Every action is
 one `withTransaction(retries:0)`. An active item is locked in the SWEEP'S
 order — plain read of `open_uniq` on the pool BEFORE the span (inside, it
 would start the span's snapshot before the lock), then `… WHERE open_uniq = ?

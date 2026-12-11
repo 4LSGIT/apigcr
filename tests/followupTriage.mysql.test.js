@@ -61,6 +61,7 @@ const DEFAULTS = {
   followup_owner_intake: '',
   followup_owner_billing: '',
   followup_owner_default: '6',
+  followup_unknown_expire_days: null,      // absent (= 7) unless a test sets it
 };
 // The item's last inbound and the tick's clock (15:00 and 15:00+5h Detroit-ish; fixed, so dates are exact).
 const T = '2026-12-08 15:00:00';
@@ -964,6 +965,473 @@ d('followup triage — real engine', () => {
         expect(await tri()).toMatchObject({ called: 1, kept_unread: 1 });
         expect((await lastTriaged(id)).detail.kept).toBe('unread');
         expect(await groupOf(id)).toBe('main');
+      });
+    });
+
+    // ── T5 part 2: expiry — a folded silent caller closes after N days ──────
+    describe('expiry (part 2): a folded unknown caller closes into Dropped after N days', () => {
+      const ex = () => require('../services/followupExpiryService');
+      const OLD = '2026-11-30 15:00:00';                  // 8 days 5 hours before NOW
+      const OLD_ISO = '2026-11-30T15:00:00.000Z';
+      const savedLimits = { ...require('../services/followupExpiryService').limits };
+      afterEach(() => Object.assign(ex().limits, savedLimits));
+      const run = (o = {}) => ex().runExpiry(pool, { now: NOW, ...o });
+      /** An unknown caller triaged (folded unless the model is told otherwise), last inbound OLD unless o.last;
+       *  the verdict's event is dated at the last inbound unless o.foldedAt (triage writes the real clock). */
+      async function folded(phone, o = {}) {
+        const { foldedAt, ...rest } = o;
+        const c = await caller(phone, { last: OLD, ...rest });
+        await tri();
+        await q("UPDATE followup_events SET at = ? WHERE item_id = ? AND action = 'triaged'", [foldedAt || rest.last || OLD, c.id]);
+        return c.id;
+      }
+      /** A verdict event written by hand at a given time (the hash defaults to the item's own). */
+      async function verdictAt(id, at, kept, { action = 'triaged', hash } = {}) {
+        const h = hash || (await row(id)).triage_hash;
+        await q('INSERT INTO followup_events (item_id, actor, action, detail, at) VALUES (?, ?, ?, ?, ?)', [id, 'system', action, JSON.stringify({ kept, hash: h }), at]);
+      }
+      const ev = (id, actor, action, detail = null) =>
+        q('INSERT INTO followup_events (item_id, actor, action, detail) VALUES (?, ?, ?, ?)', [id, actor, action, detail && JSON.stringify(detail)]);
+      async function stays(id) {
+        expect(await run()).toMatchObject({ expired: 0 });
+        expect((await row(id)).close_reason).toBeNull();
+        expect(['open', 'snoozed']).toContain((await row(id)).state);
+        expect((await evs(id)).map((e) => e.action)).not.toContain('expired');
+      }
+
+      test('the bounds are 25 a tick over a scan of 200', () => {
+        expect(ex().limits).toEqual({ perTick: 25, scan: 200 });
+        expect([ex().KEY, ex().DEFAULT_DAYS]).toEqual(['followup_unknown_expire_days', 7]);
+      });
+
+      test('a no_message item 7+ days old closes: dismissed / expired, closed_by NULL, one system event; Dropped lists it; nothing re-opens it', async () => {
+        const id = await folded('2025550163');
+        expect((await lastTriaged(id)).detail.kept).toBe('no_message');
+        expect(await run()).toEqual({ days: 7, considered: 1, expired: 1, raced: 0, ids: [id] });
+        expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'expired', closed_by: null, snooze_until: null, open_uniq: null });
+        expect((await row(id)).closed_at).toBeInstanceOf(Date);
+        const last = (await evs(id)).pop();
+        expect(last).toMatchObject({ action: 'expired', actor: 'system' });
+        expect(last.detail).toEqual({ days: 7, kept: 'no_message', last_inbound_at: OLD_ISO, folded_at: OLD_ISO });
+        const list = require('../services/followupListService');
+        const dropped = await list.listFollowups(pool, { now: new Date(), dropped: true });
+        expect(dropped.rows.map((x) => [x.id, x.group])).toEqual([[id, 'dropped']]);
+        expect(await run()).toMatchObject({ considered: 0, expired: 0 });
+        expect(await tri()).toMatchObject({ called: 0 });
+        // --retriage re-opens only triage's own dismissed / no_reply_needed closes
+        const chk = await evalScript.retriage(pool, new Date('2026-01-01T00:00:00Z'), { apply: false, log: () => {} });
+        expect(chk).toMatchObject({ reopened: 0, blocked: 0 });
+        expect(evalScript.outcomeOf(await row(id))).toBe('dropped');
+      });
+
+      test('a bare_call item (no readable text, no recording) expires the same way', async () => {
+        const id = await folded('2025550164', { media: { state: 'none' }, noTranscript: true });
+        expect((await lastTriaged(id)).detail.kept).toBe('bare_call');
+        expect(await run()).toMatchObject({ expired: 1, ids: [id] });
+        expect((await evs(id)).pop().detail.kept).toBe('bare_call');
+      });
+
+      test('the day boundary: last inbound exactly N days before now closes; one second younger does not', async () => {
+        const id = await folded('2025550165');
+        const at = new Date(Date.parse(OLD_ISO) + 7 * DAY);
+        expect(await run({ now: new Date(at.getTime() - 1000) })).toMatchObject({ considered: 0, expired: 0 });
+        expect((await row(id)).state).toBe('open');
+        expect(await run({ now: at })).toMatchObject({ considered: 1, expired: 1 });
+      });
+
+      test('the setting: absent = 7; 1–90 that many days; \'0\' = off; anything else stops the stage; blank = 7', async () => {
+        const id = await folded('2025550166');                           // 8 days 5 hours old
+        await setSettings({ followup_unknown_expire_days: '9' });
+        expect(await run()).toMatchObject({ days: 9, considered: 0 });
+        await setSettings({ followup_unknown_expire_days: '90' });
+        expect(await run()).toMatchObject({ days: 90, considered: 0 });
+        await setSettings({ followup_unknown_expire_days: '0' });
+        expect(await run()).toEqual({ days: 0, considered: 0, expired: 0, raced: 0, ids: [], stop: 'off' });
+        for (const bad of ['91', '100', 'abc', '-1', '7.5', '7 days']) {
+          await setSettings({ followup_unknown_expire_days: bad });
+          expect([bad, await run()]).toEqual([bad, expect.objectContaining({ stop: 'config', expired: 0, problem: expect.stringMatching(/^followup_unknown_expire_days = .* is not a whole number 0–90$/) })]);
+        }
+        expect((await row(id)).state).toBe('open');
+        await setSettings({ followup_unknown_expire_days: ' ' });
+        expect(await run()).toMatchObject({ days: 7, expired: 1 });
+      });
+
+      test('3 days: a 4-day-old item closes', async () => {
+        const id = await folded('2025550167', { last: '2026-12-04 15:00:00' });
+        expect(await run()).toMatchObject({ expired: 0 });
+        await setSettings({ followup_unknown_expire_days: '3' });
+        expect(await run()).toMatchObject({ days: 3, expired: 1, ids: [id] });
+        expect((await evs(id)).pop().detail).toMatchObject({ days: 3 });
+      });
+
+      test('not folded: the model\'s verdict kept it in the main list → never expires', async () => {
+        answer = () => ({ ok: true, json: NM({ no_message: false }) });
+        const id = await folded('2025550168');
+        expect((await row(id)).state).toBe('open');
+        await stays(id);
+      });
+
+      test('withheld (a restricted recording) → never expires', async () => {
+        const id = await folded('2025550169', { media: { restricted: 1 } });
+        expect((await lastTriaged(id)).detail.kept).toBe('withheld');
+        await stays(id);
+      });
+
+      test('the verdict was made on another hash than the item\'s', async () => {
+        const id = await folded('2025550170');
+        await q("UPDATE followup_events SET detail = JSON_SET(detail, '$.hash', 'other') WHERE item_id = ? AND action = 'triaged'", [id]);
+        await stays(id);
+      });
+
+      test('a later verdict event of another action is the latest verdict', async () => {
+        const id = await folded('2025550180');
+        const { triage_hash: h } = await row(id);
+        await ev(id, 'system', 'no_reply_needed', { kept: 'no_message', hash: h });
+        await stays(id);
+      });
+
+      test('folded for N days, not merely old: an old call folded today waits N days from the fold', async () => {
+        const id = await folded('2025550100', { foldedAt: '2026-12-08 19:00:00' });   // inbound 8 days ago, folded an hour ago
+        await stays(id);
+        expect(await run({ now: new Date('2026-12-15T18:59:59Z') })).toMatchObject({ expired: 0 });
+        expect(await run({ now: new Date('2026-12-15T19:00:00Z') })).toMatchObject({ expired: 1, ids: [id] });
+        expect((await evs(id)).pop().detail).toMatchObject({ folded_at: '2026-12-08T19:00:00.000Z', last_inbound_at: OLD_ISO });
+      });
+
+      test('M2: a fold older than the last inbound is stale — never expires (the read model shows it in Waiting)', async () => {
+        const id = await folded('2025550100', { last: '2026-12-02 15:00:00', foldedAt: '2026-11-25 10:00:00' });
+        expect(await groupOf(id)).toBe('main');
+        expect(await run({ now: new Date('2026-12-30T00:00:00Z') })).toMatchObject({ considered: 0, expired: 0 });
+      });
+
+      test.each([
+        ['an inbound event', 'system', 'inbound'],
+        ['a reopened event', 'system', 'reopened'],
+      ])('M2: %s after the fold (its re-triage not yet run) → never expires', async (_n, actor, action) => {
+        const id = await folded('2025550100');
+        await ev(id, actor, action);
+        expect(await groupOf(id)).toBe('main');
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);   // the read itself leaves it out
+        await stays(id);
+      });
+
+      test('M2: the write re-checks freshness too — an inbound event between the read and the write → raced', async () => {
+        const id = await folded('2025550100');
+        const [c] = await ex().candidates(pool, { now: NOW, days: 7 });
+        expect(c.item.id).toBe(id);
+        await ev(id, 'system', 'inbound');
+        expect(await ex().expireOne(pool, c, 7)).toBe(false);
+        expect(await row(id)).toMatchObject({ state: 'open' });
+      });
+
+      test.each([
+        ['unread (held for a voicemail check)', 'triaged', 'unread'],
+        ['withheld', 'triaged', 'withheld'],
+        ['no marker (the main list)', 'triaged', null],
+      ])('a fold interrupted by a %s verdict starts again from the next fold', async (_n, action, kept) => {
+        const id = await folded('2025550100');                                        // folded at OLD (11-30)
+        await verdictAt(id, '2026-12-03 15:00:00', kept, { action });
+        await verdictAt(id, '2026-12-05 15:00:00', 'bare_call');                      // folded again: the run starts here
+        await stays(id);                                                              // 3 days 5 hours of the 7
+        expect(await run({ now: new Date('2026-12-12T15:00:00Z') })).toMatchObject({ expired: 1, ids: [id] });
+        expect((await evs(id)).pop().detail).toMatchObject({ folded_at: '2026-12-05T15:00:00.000Z', kept: 'bare_call' });
+      });
+
+      test('two folds in a row: the run is the first of them', async () => {
+        const id = await folded('2025550100');                                        // at OLD
+        await verdictAt(id, '2026-12-07 15:00:00', 'bare_call');
+        expect(await run()).toMatchObject({ expired: 1, ids: [id] });
+        expect((await evs(id)).pop().detail.folded_at).toBe(OLD_ISO);
+      });
+
+      test('the Quo case: held unread for its voicemail check, then folded on the last day, expires N days after the fold', async () => {
+        const c = await callIn('2025550100', { at: OLD });
+        const vm = await media(c, { kind: 'voicemail', state: 'pending' });
+        const id = await item({ party: 'phone:2025550100', refs: [['phone_event_log', c]], channels: 'call', last: OLD });
+        await tri();
+        expect((await lastTriaged(id)).detail.kept).toBe('unread');
+        await q("UPDATE followup_events SET at = ? WHERE item_id = ? AND action = 'triaged'", [OLD, id]);
+        await q("UPDATE comms_media SET state = 'none' WHERE id = ?", [vm]);           // the 7-day 404 hold ended
+        await tri();
+        expect((await lastTriaged(id)).detail.kept).toBe('bare_call');
+        await q("UPDATE followup_events SET at = '2026-12-07 15:00:00' WHERE item_id = ? AND action = 'triaged' AND JSON_UNQUOTE(JSON_EXTRACT(detail, '$.kept')) = 'bare_call'", [id]);
+        await stays(id);                                                              // the inbound is 8 days old; the fold is a day old
+        expect(await run({ now: new Date('2026-12-14T15:00:00Z') })).toMatchObject({ expired: 1, ids: [id] });
+      });
+
+      test('E: a recording the media sweep discovers after a bare-call fold is a new fact → never expires before triage reads it', async () => {
+        const id = await folded('2025550170', { media: { state: 'none' }, noTranscript: true });
+        const [r] = await q("SELECT JSON_UNQUOTE(JSON_EXTRACT(source_refs, '$[0].id')) AS c FROM followup_items WHERE id = ?", [id]);
+        await media(Number(r.c), { kind: 'call_recording', state: 'pending' });   // its voicemail row is 'none'; a call recording turns up
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);
+        await stays(id);
+      });
+      test('E: a triage_failed after the fold → never expires, and the write re-checks it', async () => {
+        const id = await folded('2025550171');
+        const [c] = await ex().candidates(pool, { now: NOW, days: 7 });
+        expect(c.item.id).toBe(id);
+        await ev(id, 'system', 'triage_failed', { hash: 'x', code: 'invalid', why: 'test' });
+        expect(await ex().expireOne(pool, c, 7)).toBe(false);
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);
+        await stays(id);
+      });
+      test('M1: an RC voicemail of the number turns up after the fold and is transcribed with no verdict in between → never expires', async () => {
+        const id = await folded('2025550172');
+        expect((await ex().candidates(pool, { now: NOW, days: 7 })).map((c) => c.item.id)).toEqual([id]);
+        const vm = (await q("INSERT INTO comms_media (channel, kind, source_table, source_id, party, captured_at, state, duration_s) VALUES ('phone', 'voicemail', 'rc_message', 9101, '2025550172', '2026-11-30 15:30:00', 'archived', 20)")).insertId;
+        await q("INSERT INTO comms_transcripts (media_id, phone_event_id, state, full_text) VALUES (?, NULL, 'transcribed', 'Hi, this is Sam about my case, call me back.')", [vm]);
+        // what made the bug: a settled voicemail is no hash fact and no ref, so the hash is still the verdict's
+        const c = (await triage.loadContext(pool, [await row(id)], { now: NOW, text: false })).get(id);
+        expect([c.hash, c.elsewhere]).toEqual([(await row(id)).triage_hash, [vm]]);
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);
+        await stays(id);
+      });
+      test('M1: a recording still to be read keeps it open (unread), whatever the hash', async () => {
+        const id = await folded('2025550173', { media: { state: 'none' }, noTranscript: true });
+        const [r] = await q("SELECT JSON_UNQUOTE(JSON_EXTRACT(source_refs, '$[0].id')) AS c FROM followup_items WHERE id = ?", [id]);
+        const rec = await media(Number(r.c), { kind: 'call_recording', state: 'pending' });   // the call's own recording, not a voicemail nearby
+        const c = (await triage.loadContext(pool, [await row(id)], { now: NOW, text: false })).get(id);
+        expect([c.unread, c.elsewhere]).toEqual([[rec], []]);
+        await q("UPDATE followup_items SET triage_hash = ? WHERE id = ?", [c.hash, id]);               // as if a verdict had been written on it
+        await q("UPDATE followup_events SET detail = JSON_SET(detail, '$.hash', ?) WHERE item_id = ? AND action = 'triaged'", [c.hash, id]);
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);
+        await stays(id);
+      });
+      test('L1: a row of the number inside F1\'s commit lag (not swept yet) → not this tick', async () => {
+        const id = await folded('2025550174');
+        const nowSql = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        const fresh = await phoneEv({ type: 'call', other: '2025550174', at: nowSql });
+        expect(await ex().candidates(pool, { now: NOW, days: 7 })).toEqual([]);
+        await stays(id);
+        await q("UPDATE phone_event_log SET processed_at = '2026-12-01 00:00:00' WHERE id = ?", [fresh]);   // past the lag
+        expect(await run()).toMatchObject({ expired: 1, ids: [id] });
+      });
+      test('L4: an inbound event after the fold (a late-attached older call), then a re-fold → the run starts at the re-fold', async () => {
+        const id = await folded('2025550175');                                          // fold at OLD, last inbound OLD
+        await q("INSERT INTO followup_events (item_id, actor, action, detail, at) VALUES (?, 'system', 'inbound', NULL, '2026-12-07 15:00:00')", [id]);
+        await verdictAt(id, '2026-12-07 15:00:01', 'no_message');
+        await stays(id);
+        const [c] = await ex().candidates(pool, { now: new Date('2026-12-14T15:00:01Z'), days: 7 });
+        expect([c.item.id, new Date(c.item.folded_at).toISOString()]).toEqual([id, '2026-12-07T15:00:01.000Z']);
+      });
+      test('the facts changed since the verdict (a call joined the item) → stays until triage folds it again', async () => {
+        const id = await folded('2025550100');
+        const c2 = await callIn('2025550100', { at: '2026-11-29 15:00:00' });
+        await media(c2, { state: 'none' });
+        await q("UPDATE followup_items SET source_refs = JSON_ARRAY_APPEND(source_refs, '$', JSON_OBJECT('t', 'phone_event_log', 'id', ?, 'at', '2026-11-29T15:00:00Z')) WHERE id = ?", [c2, id]);
+        await stays(id);
+        expect(await tri()).toMatchObject({ called: 1, kept_no_message: 1 });
+        expect(await run()).toMatchObject({ expired: 1, ids: [id] });
+      });
+
+      test.each([
+        ['a digest button (actor cta)', 'cta'],
+        ['a person (actor user:6)', 'user:6'],
+      ])('%s acted on the item → never expires', async (_n, actor) => {
+        const id = await folded('2025550100');
+        await ev(id, actor, 'snoozed');
+        await stays(id);
+      });
+
+      test('a restored party (a Restore on another item of the number) → never expires', async () => {
+        const id = await folded('2025550100');
+        const other = await item({ party: 'phone:2025550100', refs: [], state: 'dismissed', closeReason: 'dismissed', last: '2026-11-01 10:00:00', channels: 'call' });
+        await ev(other, 'user:6', 'restored');
+        await stays(id);
+      });
+
+      test.each([
+        ['snoozed', "state = 'snoozed', snooze_until = '2027-01-01 00:00:00'"],
+        ['another category', "category = 'client'"],
+        ['a contact', 'contact_id = 101'],
+        ['not a phone party', "party_key = 'email:x@example.com'"],
+      ])('%s → never expires', async (_n, set) => {
+        const id = await folded('2025550100');
+        await q(`UPDATE followup_items SET ${set} WHERE id = ?`, [id]);
+        await stays(id);
+      });
+
+      test('the write re-checks each condition: a click, an inbound, a re-triage or a snooze between the read and the write → false, nothing written', async () => {
+        const id = await folded('2025550100');
+        const [c] = await ex().candidates(pool, { now: NOW, days: 7 });
+        expect(c.item.id).toBe(id);
+        const h = c.item.triage_hash;
+        const cases = [
+          [() => ev(id, 'cta', 'done'), () => q("DELETE FROM followup_events WHERE item_id = ? AND actor = 'cta'", [id])],
+          [() => ev(id, 'user:6', 'note'), () => q("DELETE FROM followup_events WHERE item_id = ? AND actor = 'user:6'", [id])],
+          [() => q("UPDATE followup_items SET last_inbound_at = '2026-11-30 15:00:01' WHERE id = ?", [id]), () => q('UPDATE followup_items SET last_inbound_at = ? WHERE id = ?', [OLD, id])],
+          [() => q("UPDATE followup_items SET triage_hash = 'other' WHERE id = ?", [id]), () => q('UPDATE followup_items SET triage_hash = ? WHERE id = ?', [h, id])],
+          [() => q("UPDATE followup_items SET state = 'snoozed', snooze_until = '2027-01-01 00:00:00' WHERE id = ?", [id]), () => q("UPDATE followup_items SET state = 'open', snooze_until = NULL WHERE id = ?", [id])],
+          // a newer verdict on the same hash (any kept) between the read and the write
+          [() => verdictAt(id, '2026-12-01 00:00:00', 'no_message', { hash: h }), () => q("DELETE FROM followup_events WHERE item_id = ? AND action = 'triaged' AND at = '2026-12-01 00:00:00'", [id])],
+        ];
+        for (const [bend, undo] of cases) {
+          await bend();
+          expect(await ex().expireOne(pool, c, 7)).toBe(false);
+          await undo();
+        }
+        expect((await evs(id)).map((e) => e.action)).not.toContain('expired');
+        expect(await row(id)).toMatchObject({ state: 'open', close_reason: null });
+        expect(await ex().expireOne(pool, c, 7)).toBe(true);
+        expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'expired' });
+      });
+
+      test('runExpiry counts a lost race as raced, not expired', async () => {
+        const id = await folded('2025550100');
+        const real = triage.loadContext;
+        const spy = jest.spyOn(triage, 'loadContext').mockImplementation(async (...a) => {
+          const out = await real.apply(triage, a);
+          await ev(id, 'cta', 'done');
+          return out;
+        });
+        try { expect(await run()).toEqual({ days: 7, considered: 1, expired: 0, raced: 1, ids: [] }); } finally { spy.mockRestore(); }
+        expect((await row(id)).state).toBe('open');
+      });
+
+      /** Make the expiry UPDATE of `itemId` fail as a lost lock, `times` times. */
+      function loseLock(itemId, times, code = 'ER_LOCK_DEADLOCK') {
+        let left = times;
+        const proto = Object.getPrototypeOf(pool);
+        return jest.spyOn(pool, 'getConnection').mockImplementation(async function () {
+          const conn = await proto.getConnection.call(pool);
+          const q0 = conn.query.bind(conn);
+          conn.query = async (sql, params, ...rest) => {
+            if (/^\s*UPDATE followup_items\s+SET state = 'dismissed'/.test(String(sql)) && Array.isArray(params) && Number(params[0]) === itemId && left > 0) {
+              left--;
+              throw Object.assign(new Error('Deadlock found when trying to get lock; try restarting transaction'), { code });
+            }
+            return q0(sql, params, ...rest);
+          };
+          const rel = conn.release.bind(conn);
+          conn.release = () => { conn.query = q0; rel(); };
+          return conn;
+        });
+      }
+      test.each(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'])('a span that loses its lock once (%s) re-runs and closes', async (code) => {
+        const id = await folded('2025550100');
+        const spy = loseLock(id, 1, code);
+        try { expect(await run()).toMatchObject({ expired: 1, raced: 0 }); } finally { spy.mockRestore(); }
+        expect((await evs(id)).filter((e) => e.action === 'expired')).toHaveLength(1);
+      });
+      test('lost twice → raced, nothing written; any other error stops the stage', async () => {
+        const id = await folded('2025550100');
+        let spy = loseLock(id, 2);
+        try { expect(await run()).toMatchObject({ expired: 0, raced: 1 }); } finally { spy.mockRestore(); }
+        expect(await row(id)).toMatchObject({ state: 'open', close_reason: null });
+        spy = loseLock(id, 1, 'ER_BAD_FIELD_ERROR');
+        try { await expect(run()).rejects.toMatchObject({ code: 'ER_BAD_FIELD_ERROR' }); } finally { spy.mockRestore(); }
+        expect((await evs(id)).map((e) => e.action)).not.toContain('expired');
+      });
+
+      test('at most limits.perTick a tick, oldest first; the rest on the next tick', async () => {
+        ex().limits.perTick = 2;
+        const c = await folded('2025550100', { last: '2026-11-30 10:00:00' });
+        const b = await folded('2025550101', { last: '2026-11-29 10:00:00' });
+        const a = await folded('2025550102', { last: '2026-11-28 10:00:00' });
+        expect(await run()).toMatchObject({ considered: 2, expired: 2, ids: [a, b] });
+        expect(await run()).toMatchObject({ considered: 1, expired: 1, ids: [c] });
+      });
+
+      test('the scan counts folded items only: old unfolded unknown items never crowd them out', async () => {
+        ex().limits.scan = 1;
+        answer = () => ({ ok: true, json: NM({ no_message: false }) });
+        await folded('2025550100', { last: '2026-11-01 10:00:00' });
+        answer = () => ({ ok: true, json: NM() });
+        const id = await folded('2025550101');
+        expect(await run()).toMatchObject({ expired: 1, ids: [id] });
+      });
+
+      test('Restore after an expiry re-opens the item, and the party never expires again', async () => {
+        const id = await folded('2025550100');
+        await run();
+        const actions = require('../services/followupActionService');
+        const r = await actions.act(pool, id, 'restore', {}, { userId: 6 });
+        expect(r).toMatchObject({ changed: true });
+        expect((await row(id)).state).toBe('open');
+        await tri();
+        expect(await run({ now: new Date(NOW.getTime() + 60 * DAY) })).toMatchObject({ expired: 0 });
+        expect(await row(id)).toMatchObject({ state: 'open', close_reason: null });
+        expect((await evs(id)).map((e) => e.action).filter((a) => a === 'expired')).toHaveLength(1);
+      });
+
+      test('in the sweep: stage three after triage on a caught-up tick; behind, it says so; forced (the backfill), it does not run', async () => {
+        const id = await folded('2025550100');
+        await skipSources();
+        const forced = await sweep.runSweep(pool, { force: true });
+        expect(forced.expiry).toBeUndefined();
+        for (let i = 0; i < 3; i++) await phoneEv({ other: `202555046${i + 5}`, body: 'hello', at: '2026-12-08 12:00:00' });
+        const saved = { ...sweep.limits };
+        try {
+          Object.assign(sweep.limits, { batch: 1, tickBudgetMs: -1 });
+          const behind = await sweep.runSweep(pool);
+          expect(behind.caught_up).toBe(false);
+          expect(behind.expiry).toEqual({ stop: 'sweep_behind' });
+        } finally { Object.assign(sweep.limits, saved); }
+        expect((await row(id)).state).toBe('open');
+        const out = await sweep.runSweep(pool);            // the real clock: OLD is 7+ days ago
+        expect(out.caught_up).toBe(true);
+        expect(out.expiry).toMatchObject({ days: 7, expired: 1, ids: [id] });
+        expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'expired' });
+      });
+
+      test('a crash of the stage is the stage\'s: the tick keeps its result and raises one graded alert', async () => {
+        await folded('2025550100');
+        await skipSources();
+        const spy = jest.spyOn(triage, 'loadRestored').mockRejectedValue(Object.assign(new Error('boom'), { code: 'ER_BAD_FIELD_ERROR' }));
+        let out;
+        try { out = await sweep.runSweep(pool); } finally { spy.mockRestore(); }
+        expect(out.caught_up).toBe(true);
+        expect(out.expiry).toEqual({ stop: 'error', error: 'boom', expired: 0 });
+        const calls = alerting.alert.mock.calls.filter(([, a]) => a.kind === 'followup_expiry_error');
+        expect(calls).toHaveLength(1);
+        expect(calls[0][1]).toMatchObject({ group_key: 'followup_expiry_error', severity: 'error', title: 'Follow-ups expiry failed',
+          dedup_key: expect.stringMatching(/^followup_expiry_error:error:\d{4}-\d{2}-\d{2}$/) });
+        expect(calls[0][1].message).toBe('boom\n\nNothing was closed by this failure; expiry runs again next tick.');
+      });
+
+      test('L5: a failure after some closes says how many were closed, and which', async () => {
+        const a = await folded('2025550100', { last: '2026-11-28 10:00:00' });
+        const b = await folded('2025550101', { last: '2026-11-29 10:00:00' });
+        await skipSources();
+        const proto = Object.getPrototypeOf(pool);
+        const spy = jest.spyOn(pool, 'getConnection').mockImplementation(async function () {
+          const conn = await proto.getConnection.call(pool);
+          const q0 = conn.query.bind(conn);
+          conn.query = async (sql, params, ...rest) => {
+            if (/^INSERT INTO followup_events .*'expired'/.test(String(sql)) && Array.isArray(params) && Number(params[0]) === b) {
+              throw Object.assign(new Error('boom'), { code: 'ER_BAD_FIELD_ERROR' });
+            }
+            return q0(sql, params, ...rest);
+          };
+          const rel = conn.release.bind(conn);
+          conn.release = () => { conn.query = q0; rel(); };
+          return conn;
+        });
+        let out;
+        try { out = await sweep.runSweep(pool); } finally { spy.mockRestore(); }
+        expect(out.expiry).toEqual({ stop: 'error', error: 'boom', expired: 1 });
+        expect([(await row(a)).close_reason, (await row(b)).close_reason]).toEqual(['expired', null]);
+        const [call] = alerting.alert.mock.calls.filter(([, x]) => x.kind === 'followup_expiry_error');
+        expect(call[1].message).toBe(`boom\n\n1 follow-up was closed before the failure (ids ${a}); the rest stay open; expiry runs again next tick.`);
+        expect(call[1].context).toEqual({ error: 'boom', expired_before: 1 });
+      });
+
+      test('L7: a bad setting stops the stage in the sweep with ONE warning a day naming the key; nothing closes', async () => {
+        const id = await folded('2025550100');
+        await skipSources();
+        await setSettings({ followup_unknown_expire_days: 'abc' });
+        const out = await sweep.runSweep(pool);
+        expect(out.expiry).toMatchObject({ stop: 'config', expired: 0 });
+        const calls = alerting.alert.mock.calls.filter(([, x]) => x.kind === 'followup_expiry_config');
+        expect(calls).toHaveLength(1);
+        expect(calls[0][1]).toMatchObject({ group_key: 'followup_expiry_config', severity: 'warning', title: 'Follow-ups expiry: a setting is wrong',
+          dedup_key: `followup_expiry_config:${new Date().toISOString().slice(0, 10)}` });
+        expect(calls[0][1].message).toMatch(/^followup_unknown_expire_days = "abc" is not a whole number 0–90\n\nNothing is closed by expiry until followup_unknown_expire_days is fixed/);
+        expect((await row(id)).state).toBe('open');
+        await setSettings({ followup_unknown_expire_days: '7' });
+        alerting.alert.mockClear();
+        await sweep.runSweep(pool);
+        expect(alerting.alert.mock.calls.filter(([, x]) => x.kind === 'followup_expiry_config')).toHaveLength(0);
       });
     });
   });

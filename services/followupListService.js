@@ -389,8 +389,39 @@ async function listFollowups(db, opts = {}) {
   return { rows, groups, counts };
 }
 
+/**
+ * T5 part 2 — the items EXPIRY closed in (since, until] (services/followupExpiryService.js): the
+ * digest's "N unknown callers who left no message were closed" line, so a closed caller never just
+ * vanishes. An item counts when it has an 'expired' event with since < at <= until AND is still closed
+ * by it (state 'dismissed', close_reason 'expired') AND no 'restored' event after it — a restore
+ * either re-opens it (back on the list) or, when the party already has an open item, folds into that
+ * one and leaves this row dismissed / expired (followupActionService spanRestore's merged path);
+ * neither is counted. `until` is compared as CAST(? AS DATETIME): the digest passes its `now`, which
+ * it stores as as_of the same way (DATETIME(0), rounded), and the next digest's `since` is that stored
+ * as_of — so a close is counted in exactly one sent digest (review L2; an 'unsure' send is not a sent
+ * digest, so the next one reads its window again — the safe side). Owner scope as listFollowups
+ * (opts.owner / includeUnowned; the digest: theirs plus unowned, by the item's owner now).
+ * → { count, ids, days } — ids ascending; days = the distinct detail.days the closes were made with
+ * (ascending; the line names one number only when there is one).
+ */
+async function expiredSince(db, opts = {}) {
+  for (const k of ['since', 'until']) {
+    if (!(opts[k] instanceof Date) || Number.isNaN(opts[k].getTime())) throw badInput(`${k} must be a Date`);
+  }
+  const oc = ownerCategoryWhere(normalize({ owner: opts.owner, userId: opts.userId, includeUnowned: opts.includeUnowned }));
+  const [rows] = await db.query(
+    `SELECT i.id, MAX(CAST(JSON_UNQUOTE(JSON_EXTRACT(e.detail, '$.days')) AS UNSIGNED)) AS days
+       FROM followup_events e JOIN followup_items i ON i.id = e.item_id
+      WHERE e.action = 'expired' AND e.at > ? AND e.at <= CAST(? AS DATETIME) AND i.state = 'dismissed' AND i.close_reason = 'expired'
+        AND NOT EXISTS (SELECT 1 FROM followup_events r WHERE r.item_id = i.id AND r.action = 'restored' AND r.id > e.id)${oc.w.length ? ` AND ${oc.w.join(' AND ')}` : ''}
+      GROUP BY i.id ORDER BY i.id`, [opts.since, opts.until, ...oc.p]);
+  const days = [...new Set(rows.map((r) => Number(r.days)).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
+  return { count: rows.length, ids: rows.map((r) => Number(r.id)), days };
+}
+
 module.exports = {
   listFollowups,
+  expiredSince,
   rowById,
   effectiveState,
   groupOf,

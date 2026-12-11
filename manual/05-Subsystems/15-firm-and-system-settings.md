@@ -84,7 +84,7 @@ and texts may use four placeholders and no others — `{{first_name}}`,
 `{{firm.name}}`, `{{firm.phone}}`, `{{response_time}}`; saving a text with any
 other is refused.
 
-**Follow-ups** holds nineteen settings. *Mailboxes swept* (mailbox ids,
+**Follow-ups** holds twenty-two settings. *Mailboxes swept* (mailbox ids,
 comma-separated; a send-as alias has no mail of its own, so list its parent;
 blank = no mail is read). *Lines not swept* (10-digit firm lines whose texts
 and calls are ignored; blank = every line counts, including a line added
@@ -118,9 +118,18 @@ The five *Owner* settings say who answers attorney questions, case
 questions, new inquiries, billing, and everything else (blank = the
 everything-else owner). A value triage cannot read stops triage (not the
 sweep) and emails IT once a day. Its switch, *Follow-ups triage*, is under
-System → Switches.
+System → Switches. *Reviewer of flags* is who gets a flagged follow-up
+([Follow-ups → The buttons](../01-YisraCase-overview/19-follow-ups.md#the-buttons)).
 
-The last three are for the **digest** (next section): *Digest: subject* (the
+*Close silent unknown callers after (days)* (blank = 7; 0 = never; at most
+90): a call from an unknown number that left no message sits folded under
+*Unknown callers, no message*; once it has sat there this many days without
+calling again, and nobody at the firm has touched it, it closes into the
+Dropped view, where **Restore** brings it back. The digest says how many
+closed (next section). A value it cannot read stops these closes (nothing
+closes) until it is fixed, and emails IT a warning once a day.
+
+The last four are for the **digest** (next section): *Digest: subject* (the
 office date is added; one line), *Digest: default days* and *Digest: default
 time* (for a person who left their own blank; Sunday–Thursday, 6 PM as
 seeded), and *Digest: Still open in full (days)* (blank = 3; 0 = list every
@@ -144,13 +153,18 @@ whatever its age, or the AI has not sorted it yet; the older ones (staff,
 vendors, sales pitches, automated notices, spam, unknown) are one line at the
 end of the section, "N older follow-ups are still open", with
 a link to the Follow-ups page, and have no buttons. Calls from unknown numbers that left
-no message are one line with a count. A known contact's name opens their
+no message are one line with a count. So are the ones that closed since your
+last digest after sitting there without calling again (*Close silent unknown
+callers after (days)*): "N unknown callers who left no message were closed
+after 7 days without calling again — they are in the Dropped view of the
+Follow-ups page". That line alone is still a digest: the email goes out to
+say so. A known contact's name opens their
 contact file and the case number opens the case; every item also has an
 **Open in Follow-ups** link to it on the Follow-ups page (for a number or an
 address, the line itself goes there too). Under each item are **Done**, **Snooze 2
 days** and **Not needed** buttons
 ([Follow-ups → Buttons in the digest email](../01-YisraCase-overview/19-follow-ups.md#buttons-in-the-digest-email)). A follow-up marked personal
-never appears, nor one that is snoozed. Nothing waiting = no email that day.
+never appears, nor one that is snoozed. Nothing waiting and nothing closed = no email that day.
 
 It comes once a day at most, on your days, at or soon after your time (the
 check runs every 5 minutes, so a time is on the 5-minute grid, at the latest

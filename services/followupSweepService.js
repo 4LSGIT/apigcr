@@ -148,11 +148,13 @@ const SOURCES = Object.freeze(['mail_messages', 'phone_event_log', 'comms_transc
 const CONNECTED_STATUSES = new Set(['call connected', 'completed']);
 const CHANNELS = Object.freeze(['email', 'sms', 'call', 'voicemail', 'web']);
 const STATES = Object.freeze(['open', 'snoozed', 'done', 'dismissed']);
-const CLOSE_REASONS = Object.freeze(['replied', 'manual', 'dismissed', 'no_reply_needed', 'merged']);
+const CLOSE_REASONS = Object.freeze(['replied', 'manual', 'dismissed', 'no_reply_needed', 'merged',
+  'expired']);   // T5: an unknown caller who left no message, folded for N days (services/followupExpiryService.js; state dismissed)
 const EVENT_ACTIONS = Object.freeze(['opened', 'inbound', 'reopened', 'replied', 'marked', 'rekeyed', 'merged', 'absorbed',
   'triaged', 'dismissed', 'no_reply_needed', 'triage_failed', 'restored',   // F2 triage; 'restored' is written by F4
   'done', 'snoozed', 'not_needed', 'reassigned', 'task_made',   // F4: a person's action on the page (services/followupActionService.js)
-  'flagged']);   // F4b: a person flagged the item for review (services/followupFlagService.js) — the item itself unchanged
+  'flagged',   // F4b: a person flagged the item for review (services/followupFlagService.js) — the item itself unchanged
+  'expired']);   // T5: the system closed an unknown caller folded for N days (services/followupExpiryService.js)
 
 /** Knobs, read at call time (tests shrink them). */
 const limits = {
@@ -887,6 +889,40 @@ async function runSweep(db, opts = {}) {
           message: `${out.triage.error}\n\nThe sweep's own work for this tick is saved; triage runs again next tick.`,
           context: { error: out.triage.error },
           dedup_key: `followup_triage_error:${grade.severity}:${grade.day}`,
+        });
+      }
+    }
+    // T5: expiry, stage three — same lock, same caught-up rule; it reads triage's verdicts, never
+    // calls the model, and closes only what it can prove nobody is waiting on (followupExpiryService).
+    if (!opts.force && !out.caught_up) out.expiry = { stop: 'sweep_behind' };
+    else if (!opts.force) {
+      try {
+        out.expiry = await require('./followupExpiryService').runExpiry(db); // lazy require (convention)
+        if (out.expiry.stop === 'config') {
+          // Review L7: a bad value (the SU console skips the registry check) would otherwise switch expiry off silently.
+          await common.alert(db, {
+            kind: 'followup_expiry_config', group_key: 'followup_expiry_config', severity: 'warning',
+            title: 'Follow-ups expiry: a setting is wrong',
+            message: `${out.expiry.problem}\n\nNothing is closed by expiry until followup_unknown_expire_days is fixed (Config → Firm → Follow-ups).`,
+            context: { problem: out.expiry.problem },
+            dedup_key: `followup_expiry_config:${new Date().toISOString().slice(0, 10)}`,
+          });
+        }
+      } catch (err) {
+        const before = err && Number.isInteger(err.expiredBefore) ? err.expiredBefore : 0;
+        out.expiry = { stop: 'error', error: String(err && err.message || err).slice(0, 300), expired: before };
+        // Graded like triage's: transient and first of the firm-local day → warning; else error.
+        let grade = { severity: 'error', day: new Date().toISOString().slice(0, 10) };
+        try { grade = await require('./followupExpiryService').crashGrade(db, err, new Date()); } catch (_) { /* ungraded → error */ } // lazy require (convention)
+        const severity = grade.severity;
+        await common.alert(db, {
+          kind: 'followup_expiry_error', group_key: 'followup_expiry_error', severity,
+          title: 'Follow-ups expiry failed',
+          message: `${out.expiry.error}\n\n${before
+            ? `${before} follow-up${before === 1 ? ' was' : 's were'} closed before the failure (ids ${err.expiredIds.join(', ')}); the rest stay open`
+            : 'Nothing was closed by this failure'}; expiry runs again next tick.`,
+          context: { error: out.expiry.error, expired_before: before },
+          dedup_key: `followup_expiry_error:${severity}:${grade.day}`,
         });
       }
     }

@@ -1039,6 +1039,120 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
     });
   });
 
+  describe('what expiry closed since the last digest (T5 part 2)', () => {
+    let seq = 0;
+    /** An item expiry closed (or one that was, and is now something else), with its 'expired' event at `at`. */
+    async function expired({ owner = 1, at = '2026-12-10 20:00:00', days = 7, state = 'dismissed', reason = 'expired' } = {}) {
+      const id = await item({ party: `phone:20255502${String(++seq).padStart(2, '0')}`, category: 'unknown', want: null, owner, state,
+        closeReason: state === 'open' ? null : reason, opened: '2026-11-25 15:00:00' });
+      await q("INSERT INTO followup_events (item_id, actor, action, detail, at) VALUES (?, 'system', 'expired', ?, ?)",
+        [id, JSON.stringify({ days, kept: 'no_message', last_inbound_at: '2026-11-25T15:00:00.000Z', folded_at: '2026-11-25T16:00:00.000Z' }), at]);
+      return id;
+    }
+    const shownNow = async () => { const [r] = await q("SELECT id, state, shown FROM followup_digests WHERE user_id = 1 AND digest_date = '2026-12-10'"); return r; };
+    const LINE2 = '2 unknown callers who left no message were closed after 7 days without calling again';
+
+    test('counted: theirs and unowned, closed since the last sent digest and still closed by expiry — not another person\'s, not earlier, not restored, not another close; ONE line in HTML and text, no buttons, under shown.expired', async () => {
+      await q("INSERT INTO followup_digests (user_id, digest_date, state, claimed_at, sent_at, as_of) VALUES (1, '2026-12-09', 'sent', '2026-12-09 23:00:00', '2026-12-09 23:00:00', '2026-12-10 05:00:00')");
+      const client = await item({ party: 'phone:2025550140', category: 'client', opened: '2026-12-10 15:00:00' });
+      const mine = await expired({ at: '2026-12-10 06:00:00' });
+      const unowned = await expired({ owner: null, at: '2026-12-10 22:00:00' });
+      await expired({ owner: 6 });                                     // another person's
+      await expired({ at: '2026-12-10 04:00:00' });                    // before the last digest read its list (inside a first digest's 24 h)
+      await expired({ state: 'open' });                                // restored: back on the list
+      await expired({ reason: 'dismissed' });                          // closed again by something else
+      expect((await svc.runTick(pool, { now: NOW })).sent).toBe(1);
+      const m = mailOf();
+      expect(m.html).toContain(`<p data-expired style="margin-top:20px">${LINE2} — <a href="https://app.example.com/?open=tabFollowups" style="color:#1a5fb4">they are in the Dropped view of the Follow-ups page</a>.</p>`);
+      expect(m.text).toContain(`${LINE2} — they are in the Dropped view of the Follow-ups page: https://app.example.com/?open=tabFollowups`);
+      expect(m.html.match(/data-expired/g)).toHaveLength(1);
+      expect(m.html.indexOf('data-expired')).toBeGreaterThan(m.html.lastIndexOf('data-item='));
+      for (const id of [mine, unowned]) expect([id, m.html.includes(`data-item="${id}"`)]).toEqual([id, false]);
+      expect(m.text).toMatch(/^Hi Avery, 2 people are waiting on the office\./);   // the client, and the restored item (folded: old, unknown)
+      const dg = await shownNow();
+      expect(dg.shown.expired).toEqual({ count: 2, ids: [mine, unowned].sort((a, b) => a - b) });
+      expect(Object.keys(dg.shown.buttons).map(Number)).toEqual([client]);
+      expect(await nCta()).toBe(1);
+    });
+
+    test('a digest whose only line it is still goes out: "nobody is waiting", no intro, the singular line; with nothing at all, no mail', async () => {
+      const id = await expired({});
+      const r = await svc.runTick(pool, { now: NOW });
+      expect([r.sent, r.empty]).toEqual([1, 0]);
+      const m = mailOf();
+      expect(m.text).toMatch(/^Hi Avery, nobody is waiting on the office\.\n/);
+      expect(m.html).not.toContain('data-intro');
+      expect(m.text).not.toContain('These are the people waiting');
+      expect(m.html).toContain('1 unknown caller who left no message was closed after 7 days without calling again — ');
+      expect(m.html).not.toContain('<h3');
+      const dg = await shownNow();
+      expect([dg.state, dg.shown.expired]).toEqual(['sent', { count: 1, ids: [id] }]);
+      expect(await nCta()).toBe(0);
+
+      await reset();
+      await expired({ at: '2026-12-09 20:00:00' });                    // before a first digest's 24 h
+      const r2 = await svc.runTick(pool, { now: NOW });
+      expect([r2.sent, r2.empty]).toEqual([0, 1]);
+      expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    test('the days named only when every close used the same number', async () => {
+      await expired({ days: 7 });
+      await expired({ days: 10 });
+      await svc.runTick(pool, { now: NOW });
+      const m = mailOf();
+      expect(m.html).toContain('2 unknown callers who left no message were closed without calling again — ');
+      expect(m.text).toContain('2 unknown callers who left no message were closed without calling again — ');
+      await reset();
+      await expired({ days: 1 });
+      await svc.runTick(pool, { now: NOW });
+      expect(mailOf().text).toContain('1 unknown caller who left no message was closed after 1 day without calling again');
+    });
+
+    test('expiredSince: a since or until that is not a Date is refused', async () => {
+      await expect(list.expiredSince(pool, { owner: 1, includeUnowned: true, since: '2026-12-10', until: NOW })).rejects.toThrow(/since must be a Date/);
+      await expect(list.expiredSince(pool, { owner: 1, includeUnowned: true, since: NOW })).rejects.toThrow(/until must be a Date/);
+    });
+
+    test('L2: each close is counted in exactly one digest — up to this digest\'s stored as_of (rounded to the second), the next one from there', async () => {
+      const at = new Date('2026-12-10T23:00:00.600Z');                 // stored as as_of 23:00:01 (DATETIME(0) rounds)
+      const onIt = await expired({ at: '2026-12-10 23:00:01' });
+      const after = await expired({ at: '2026-12-10 23:00:02' });
+      expect((await svc.runTick(pool, { now: at })).sent).toBe(1);
+      const dg = await shownNow();
+      expect(dg.shown.expired).toEqual({ count: 1, ids: [onIt] });
+      const [{ as_of: asOf }] = await q("SELECT as_of FROM followup_digests WHERE id = ?", [dg.id]);
+      expect(asOf.toISOString()).toBe('2026-12-10T23:00:01.000Z');
+      // the next digest's window starts at that stored as_of: the second close, never the first again
+      const next = await list.expiredSince(pool, { owner: 1, includeUnowned: true, since: asOf, until: new Date('2026-12-11T23:00:00Z') });
+      expect(next).toMatchObject({ count: 1, ids: [after] });
+    });
+
+    test('L8: a Restore folded into the party\'s open item leaves the row dismissed / expired, and it is not counted', async () => {
+      const id = await expired({});
+      const [{ party_key: party }] = await q('SELECT party_key FROM followup_items WHERE id = ?', [id]);
+      const open = await item({ party, category: 'unknown', want: null, opened: '2026-12-10 21:00:00' });
+      const r = await require('../services/followupActionService').act(pool, id, 'restore', {}, { userId: 6 });
+      expect(r).toMatchObject({ changed: true });
+      expect(await row(id)).toMatchObject({ state: 'dismissed', close_reason: 'expired' });   // the merged path: this row stays closed
+      expect((await row(open)).state).toBe('open');
+      expect(await list.expiredSince(pool, { owner: 1, includeUnowned: true, since: new Date('2026-12-09T00:00:00Z'), until: NOW })).toMatchObject({ count: 0, ids: [] });
+      await svc.runTick(pool, { now: NOW });
+      expect((await shownNow()).shown.expired).toEqual({ count: 0, ids: [] });
+      expect(mailOf().html).not.toContain('data-expired');
+    });
+
+    test('the dry render carries the line', async () => {
+      await expired({});
+      await expired({});
+      const files = {};
+      const { dryRender } = require('../scripts/followupsF3DryRender');
+      await dryRender(pool, { user: '1', at: NOW.toISOString(), out: '/x/out' }, { log: () => {}, writeFile: (f, c) => { files[f] = c; } });
+      expect(files['/x/out.html']).toContain(LINE2);
+      expect(await nCta()).toBe(0);
+    });
+  });
+
   test('the dry render mints nothing: its buttons carry the placeholder token on the real host', async () => {
     const a = await item({});
     const files = {};

@@ -10,7 +10,7 @@
  * nothing; a rerun has nothing to do; a comment still at F3's text (F3b not applied), a
  * hand-edited one and a column of another shape are refused before any write; the CLI ends
  * on GO / NO-GO. Ungated: the record matches the script; the 1024-character limit; the old
- * text is F3b's new one; ref/database.sql carries F3b's or F3c's text.
+ * text is F3b's new one; ref/database.sql carries F3b's or F3c's text (or T5's, after scripts/followupsT5ExpiryComments.js).
  *
  * Run: YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_followups_f3c_comment_test npx jest tests/followupsF3cShownComment.mysql.test.js
  */
@@ -47,10 +47,11 @@ describe('the record and the texts (ungated)', () => {
     expect(T[5]).toMatch(/buttons \{"<item id>": cta_links\.id\}/);
     expect(T[5].length).toBeLessThanOrEqual(1024);
   });
-  test('ref/database.sql carries F3b\'s text today (or F3c\'s, once applied)', () => {
+  test('ref/database.sql carries F3b\'s text today (or F3c\'s, once applied; or T5\'s after it)', () => {
     const dump = fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8');
     const m = dump.match(/CREATE TABLE `followup_digests`[\s\S]*?\n {2}`shown` [^\n]*COMMENT '((?:[^']|'')*)'/);
-    expect([T[4], T[5]]).toContain(m[1].replace(/''/g, "'"));
+    const t5 = require('../scripts/followupsT5ExpiryComments').TARGETS.find((t) => t[0] === 'followup_digests' && t[1] === 'shown');
+    expect([T[4], T[5], t5[5]]).toContain(m[1].replace(/''/g, "'"));
   });
   test('the test-database override refuses anything that could be production', () => {
     for (const u of ['mysql://root@127.0.0.1:3306/x_test', 'mysql://root@db.example.com:3379/x_test', 'mysql://root@127.0.0.1:3379/prod', 'nope']) {

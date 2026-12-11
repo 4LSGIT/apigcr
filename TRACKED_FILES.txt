@@ -770,6 +770,7 @@ ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
 ref/migrations/2026-12-10_hosts_s5b_custom_hostname.sql
 ref/migrations/2026-12-11_cta_tier_comments.sql
 ref/migrations/2026-12-11_followups_f3c_shown_comment.sql
+ref/migrations/2026-12-11_followups_t5_expiry_comments.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1055,6 +1056,7 @@ scripts/followupsF3cShownComment.js
 scripts/followupsF3dButtonContext.js
 scripts/followupsF4EventComments.js
 scripts/followupsF4bEventComments.js
+scripts/followupsT5ExpiryComments.js
 scripts/formDraftUpdatedAtMs.js
 scripts/front-door/lib.js
 scripts/front-door/stubCloudflareApi.js
@@ -1352,6 +1354,7 @@ services/filePlacementService.js
 services/firmBlocksService.js
 services/followupActionService.js
 services/followupDigestService.js
+services/followupExpiryService.js
 services/followupFlagService.js
 services/followupListService.js
 services/followupSweepService.js
@@ -1874,6 +1877,7 @@ tests/followupsF3dButtonContext.mysql.test.js
 tests/followupsF4EventComments.mysql.test.js
 tests/followupsF4bEventComments.mysql.test.js
 tests/followupsRoutes.test.js
+tests/followupsT5ExpiryComments.mysql.test.js
 tests/followupsUi.test.js
 tests/formBuilder.redirectWhen.test.js
 tests/formBuilderSimpleHandoff.test.js
