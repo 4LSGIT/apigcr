@@ -232,6 +232,11 @@ Execution step 1: the execution row is inserted with the claim, before the
 plan. Every expected no-op
 returns `success: true` with a "Nothing changed: …" sentence, so a stale
 button never reaches the failure page or pages IT (Execution 2 below).
+Its confirm and result pages show the item's line from the digest email,
+frozen at mint (`context_html` built and escaped by the digest service; the
+options' `result_template` text) — the holder of a button got it from that
+email; the prompt (the digest's date) names no item, so a spent link's page
+and the JSON descriptor carry none.
 ref/FOLLOWUPS_DESIGN.md §13 F3b.
 
 ### Execution
@@ -467,7 +472,9 @@ tier needs a shell pane. Password + attribution covers the near-term cases.
   links, the follow-ups digest buttons).
 - `prompt` is escaped text; `context_html` is the only raw-HTML slot (same
   trust contract as decisions) — and staff-authored HTML on the landing host
-  is why /c/ lives there, in all three pageLanding sets.
+  is why /c/ lives there, in all three pageLanding sets. A system mint that
+  puts outsider text there escapes every part itself: the follow-ups digest
+  buttons' item line (`followupDigestService.buttonContext`).
 - At-rest exposure (R3): tokens are plaintext. Both CTA tables are in the
   `lib/sqlGuard` SENSITIVE tier (2026-12-11), so an ordinary session key —
   a worker's child key included — gets a 403 naming `sql.ro.sensitive`; the

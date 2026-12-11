@@ -769,6 +769,7 @@ ref/migrations/2026-12-10_followups_f4b_event_comments.sql
 ref/migrations/2026-12-10_hosts_s4d_portal_role_comment.sql
 ref/migrations/2026-12-10_hosts_s5b_custom_hostname.sql
 ref/migrations/2026-12-11_cta_tier_comments.sql
+ref/migrations/2026-12-11_followups_f3c_shown_comment.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1050,6 +1051,7 @@ scripts/followupsF2Migrate.js
 scripts/followupsF3DryRender.js
 scripts/followupsF3Migrate.js
 scripts/followupsF3bComments.js
+scripts/followupsF3cShownComment.js
 scripts/followupsF4EventComments.js
 scripts/followupsF4bEventComments.js
 scripts/formDraftUpdatedAtMs.js
@@ -1865,6 +1867,7 @@ tests/followupsF0SurveyFixture.test.js
 tests/followupsF1bSentBy.mysql.test.js
 tests/followupsF1bSentByCallers.test.js
 tests/followupsF3bComments.mysql.test.js
+tests/followupsF3cShownComment.mysql.test.js
 tests/followupsF4EventComments.mysql.test.js
 tests/followupsF4bEventComments.mysql.test.js
 tests/followupsRoutes.test.js

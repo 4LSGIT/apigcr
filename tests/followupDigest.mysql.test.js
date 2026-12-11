@@ -666,7 +666,7 @@ d('followup digest — real engine', () => {
       expect(sendSpy.mock.calls[0][1].text).toMatch(/^Hi User2, 1 unknown caller left no message\./);
       const rows = await ledger();
       expect(rows.find((x) => x.user_id === 1)).toMatchObject({ state: 'empty' });
-      expect(rows.find((x) => x.user_id === 1).shown).toEqual({ due_soon: [], new: [], open: [], unknown_no_message: { count: 0, ids: [] } });
+      expect(rows.find((x) => x.user_id === 1).shown).toEqual({ due_soon: [], new: [], open: [], open_folded: { count: 0, ids: [] }, unknown_no_message: { count: 0, ids: [] } });
     });
 
     test('hostile content is inert: want, name and docket are escaped in the HTML; links carry ids only', async () => {

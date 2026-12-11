@@ -123,7 +123,8 @@ System → Switches.
 The last three are for the **digest** (next section): *Digest: subject* (the
 office date is added; one line), *Digest: default days* and *Digest: default
 time* (for a person who left their own blank; Sunday–Thursday, 6 PM as
-seeded).
+seeded), and *Digest: Still open in full (days)* (blank = 3; 0 = list every
+one — see the next section).
 
 ### The follow-ups digest
 
@@ -133,7 +134,13 @@ your own follow-ups and the ones nobody owns, in three groups — **Due soon**
 (marked urgent — by hand, or because the matter has an event within three days),
 **New since your last digest** (on your first one, the last 24 hours), and
 **Still open** with how many days each has waited. Courts and trustees come
-first, then counsel, clients and leads. Calls from unknown numbers that left
+first, then counsel, clients and leads. Still open lists a follow-up in full
+only when it has waited three days or less (*Digest: Still open in full
+(days)*), or it is from a client, a lead, a court or trustee, or counsel,
+whatever its age, or the AI has not sorted it yet; the older ones (staff,
+vendors, sales pitches, automated notices, spam, unknown) are one line at the
+end of the section, "N older follow-ups are still open", with
+a link to the Follow-ups page, and have no buttons. Calls from unknown numbers that left
 no message are one line with a count. A known contact's name opens their
 contact file and the case number opens the case; every item also has an
 **Open in Follow-ups** link to it on the Follow-ups page (for a number or an

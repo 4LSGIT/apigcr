@@ -94,8 +94,10 @@ new one.
 Each item in the daily digest email
 ([the follow-ups digest](../05-Subsystems/15-firm-and-system-settings.md#the-follow-ups-digest))
 has three buttons: **Done**, **Snooze 2 days** and **Not needed**. A button
-opens a page that asks you to confirm ("Mark this follow-up done?"); nothing
-happens until you press the button on that page. Then the page says what
+opens a page that shows the follow-up as the email line shows it — who, how
+they reached the office, how long it has waited, what they want, the case —
+and asks you to confirm ("Mark this follow-up done?"); nothing happens until
+you press the button on that page. Then the page says what
 happened: *Marked done.*, *Closed: no reply needed.*, or *Snoozed until* a day
 two calendar days from now (the follow-up is back on the list that morning).
 They do what the same buttons on the page do, recorded in the history as you,
@@ -110,8 +112,9 @@ They do what the same buttons on the page do, recorded in the history as you,
   that moment, or it no longer exists. Nothing was changed.
 - **A forwarded email carries working buttons.** Whoever has it can press
   them, for four days, and it is recorded as you. The pages they reach show
-  nothing about the follow-up — no name, number or message — only the date of
-  the digest. Forward the digest only to someone you would let press them.
+  that follow-up's line from the email — nothing the email does not already
+  show them. Once a button has been used, its page shows only the date of the
+  digest. Forward the digest only to someone you would let press them.
 - **More than about ten in a minute**: the office shares one internet
   address, and the button pages accept about ten presses a minute from it;
   past that they say *Too many requests*. Wait a minute, or use the page.

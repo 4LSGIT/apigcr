@@ -115,6 +115,7 @@ describe('classification snapshot', () => {
     "followup_digest_buttons": "system system switches ui bool",
     "followup_digest_default_days": "firm firm followups ui csv",
     "followup_digest_default_time": "firm firm followups ui string",
+    "followup_digest_open_days": "firm firm followups ui number",
     "followup_digest_enabled": "system system switches ui bool",
     "followup_digest_subject": "firm firm followups ui string",
     "followup_drop_labels": "firm firm followups ui json_array",

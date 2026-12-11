@@ -3635,7 +3635,10 @@ with the other two tabs".
   (`ref/FOLLOWUPS_DESIGN.md` §13 F3b). With it: the click-binding query of
   `followup_digest_action` reads `cta_links` by id (primary key) and joins
   `cta_executions` on `cta_id`; check its plan once the tables grow, and
-  index `cta_executions (cta_id, status)` if it scans.
+  index `cta_executions (cta_id, status)` if it scans. Since F3c each row also
+  carries the item's line, frozen at mint (who, want, matter — ~0.7 KB, at most
+  ~7.6 KB): a line outlives a later re-triage to `personal` — on the button's
+  pages for up to the link's 4 days, and in the row until pruning exists.
 - **The CTA result frame says "✓ Done" over a no-op.** A plan that reports
   `changed: false` ("Nothing changed: this follow-up is already closed.")
   still renders under the fixed "✓ Done / You chose: X" heading of

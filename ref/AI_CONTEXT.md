@@ -4830,12 +4830,24 @@ the send — a DB error there is pre-send, `failed` and retried — so a row
 without it accepts nothing); `for_user` active staff with
 `followups.manage`. The digest's audience is staff with `followups.view`. (3) Every expected no-op is `success: true`
 with "Nothing changed: …" — a `success:false` fails the CTA execution and
-pages IT. (4) The mail links the GET confirm page (never acts); the pages show
-the digest date and the button labels only. (5) A failed mint costs that line
+pages IT. (4) The mail links the GET confirm page (never acts); the landing and
+confirm pages show the item's email line (F3c: `context_html`, escaped by
+`buttonContext` — the /c/ pages render it raw) and the result page the same
+line above the sentence (`result_template` text; an item's `[[` broken up);
+the prompt (digest date) names no item — a spent link's page and the JSON
+descriptor carry none. (5) A failed mint costs that line
 its buttons, never the digest or the ledger; one `followup_digest_buttons`
 alert per person per day. (6) The dry render mints nothing
 (`ctaLinks.PLACEHOLDER_TOKEN`). Twin: `tests/followupDigestButtons.mysql.test.js`.
 Comments: `scripts/followupsF3bComments.js --apply` (after F4b's). Design §13 F3b.
+**Still open is short (F3c):** an item of Still open is listed in full only
+when `days_open` ≤ `followup_digest_open_days` (blank = 3, 0 = all), its
+category is client / lead / court_trustee / counsel (`ALWAYS_LISTED`), or it
+is not triaged yet (NULL); the rest — staff, vendor, vendor_pitch,
+automated_notice, spam, unknown — are one counted line to the page, no
+buttons, ids in `shown.open_folded` — never a list `followup_digest_action`
+accepts. Comment: `scripts/followupsF3cShownComment.js --apply` (after F3b's).
+Design §13 F3c.
 
 **Page (F4):** `public/followups.html` (`#tabFollowups`; registry item
 `followups`, gate `followups.view`) → `routes/api.followups.js` →

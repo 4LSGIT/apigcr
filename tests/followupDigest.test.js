@@ -171,11 +171,26 @@ describe('render (pure)', () => {
   test('a closed, snoozed, personal or dropped row is never shown', () => {
     const g = svc.group([row({ id: 1, state: 'snoozed' }), row({ id: 2, category: 'personal' }), row({ id: 3, group: 'dropped' }),
       row({ id: 4, state: 'done', group: 'closed' }), row({ id: 5 })], { since: now });
-    expect(svc.shownOf(g)).toEqual({ due_soon: [], new: [], open: [5], unknown_no_message: { count: 0, ids: [] } });
+    expect(svc.shownOf(g)).toEqual({ due_soon: [], new: [], open: [5], open_folded: { count: 0, ids: [] }, unknown_no_message: { count: 0, ids: [] } });
   });
   test('due soon is effective priority high and nothing else: a near event alone does not move an item', () => {
     const g = svc.group([row({ id: 1, next_event: { date: '2026-12-11' }, opened_at: '2026-11-30T15:00:00.000Z' }), row({ id: 2 }),
       row({ id: 3, effective_priority: 'high' }), row({ id: 4, effective_priority: 'high', next_event: { date: '2026-12-11' } })], { since: now });
     expect(svc.shownOf(g)).toMatchObject({ due_soon: [4, 3], open: [1, 2] });   // high: by event date; open: oldest first
+  });
+});
+
+describe('text caps (F3c review D1)', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  const row = (over) => ({ id: 1, category: 'client', who: { kind: 'phone', display: '(202) 555-0100' }, channels: ['sms'], days_open: 1, ...over });
+  test('a cap counts characters: an emoji at the cap is kept whole, one past it is dropped whole', () => {
+    const E = '\u{1F600}';
+    expect(svc.buttonItemLines(row({ want: 'a'.repeat(254) + E }))[1]).toBe('a'.repeat(254) + E);
+    expect(svc.buttonItemLines(row({ want: 'a'.repeat(255) + E }))[1]).toBe('a'.repeat(255));
+  });
+  test('a lone surrogate in the input never reaches the CTA text (it becomes U+FFFD)', () => {
+    const lines = svc.buttonItemLines(row({ want: 'x\uD83Dy', who: { kind: 'phone', display: '\uDE00z' } }));
+    expect(lines.some((l) => lone.test(l))).toBe(false);
+    expect(lines[1]).toBe('x\uFFFDy');
   });
 });

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-10T22:56:16.143Z
+-- Generated: 2026-12-11T01:32:23.785Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:1eb0a42a8f0872f4b8c1b45690d5cc94
+-- Fingerprint: sha256:fab20620ac5fe504b9c2cc59df9c9546
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1871,12 +1871,12 @@ CREATE TABLE `cta_executions` (
   `cta_id` bigint unsigned NOT NULL,
   `option_value` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `status` enum('running','success','failed') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'running' COMMENT 'inserted running (same transaction as the claim) BEFORE step 1; running older than 15 min = crashed plan (sweep warns)',
-  `plan_result` json DEFAULT NULL COMMENT 'per-step [{fn, ok, output|error, ms}], outputs truncated ~2k/step; readable via RO keys - redact accordingly',
+  `plan_result` json DEFAULT NULL COMMENT 'per-step [{fn, ok, output|error, ms}], outputs truncated ~2k/step; can hold client data (e.g. lookup_contact). lib/sqlGuard SENSITIVE tier: a session key reads it only with sql.ro.sensitive',
   `responded_via` enum('link','app','api','timeout') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `responder_user_id` int DEFAULT NULL,
   `responder_ip` varchar(45) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `executed_at` datetime DEFAULT CURRENT_TIMESTAMP,
-  `inputs` json DEFAULT NULL COMMENT 'clicker inputs (CTA_DESIGN §12) as the plan ran with them: {name: normalized value}, defaults applied, omitted optionals absent; NULL = option declares no inputs. SU-only like plan_result - readable via RO keys, redact accordingly'
+  `inputs` json DEFAULT NULL COMMENT 'clicker inputs (CTA_DESIGN §12) as the plan ran with them: {name: normalized value}, defaults applied, omitted optionals absent; NULL = option declares no inputs. A public clicker''s own text; lib/sqlGuard SENSITIVE tier like plan_result: a session key reads it only with sql.ro.sensitive'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='One row per CTA plan run. Never add to QUERY_DB_ALLOWED_TABLES / WRITE_POLICY (R3)';
 
 -- --------------------------------------------------------
@@ -2718,9 +2718,10 @@ CREATE TABLE `hosts` (
   `is_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the primary of its group: the firm''s hosts (brand_id NULL) or one brand''s. Links are minted on it (lib/firmConfig publicUrl / publicUrlFor) and its group''s redirects go to it. One active public row per group should carry it (app-validated); if several or none do, the first by is_primary DESC, id leads and the reader logs it',
   `redirect_to_primary` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = GET and HEAD on this host answer 302 to the same URL on the primary host of its group (routes/pageLanding.js); POST is answered in place. 0 = the host serves in place. Ignored on a primary itself',
   `brand_id` int unsigned DEFAULT NULL COMMENT 'brands.id this host belongs to; NULL = the firm. Groups the hosts (lib/publicHosts.js): a brand''s links are minted on its own primary. Read by the host row''s status only: a retired brand''s host keeps resolving. No FK: brands are deactivated, never deleted',
-  `status` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active' COMMENT 'active | off (app-validated). off = kept but not a host of the firm: requests on it are treated as on any unknown host',
+  `status` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active' COMMENT 'active | pending | off (app-validated). pending = inserted for a client hostname that Cloudflare has not finished validating (scripts/frontDoor.js hostname add); read by nothing but that script, and not a host of the app: lib/publicHosts.js loads active rows only. off = kept but not a host of the firm: requests on it are treated as on any unknown host',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
+  `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  `cf_custom_hostname_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Cloudflare''s id of this host''s custom hostname on the platform zone (Cloudflare for SaaS: a client''s own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are changed in the SU db console; the app picks a change up within 60 s.';
 
 -- --------------------------------------------------------

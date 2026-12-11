@@ -65,7 +65,8 @@
  *                      convention: warning the first time for that person in
  *                      7 days, error when it repeats.
  *   `shown` holds item ids per group, ids only — "what did the digest show" —
- *   and, when buttons were minted, `buttons`: { "<item id>": <cta_links.id> }.
+ *   the folded Still-open items under `open_folded` {count, ids} (F3c), and,
+ *   when buttons were minted, `buttons`: { "<item id>": <cta_links.id> }.
  *   Every terminal failure ('failed' at 3 attempts, 'unsure', a failed row closed
  *   by the office) raises ONE alert per row (alerted_at by a conditional UPDATE;
  *   dedup followup_digest_failed:<id>): error when the cause is not transient
@@ -83,6 +84,16 @@
  * search form. A party that is not a contact keeps its link to the item.
  * The plain-text part carries the item link only.
  *
+ * STILL OPEN IS SHORT (F3c, Fred 2026-12-11): an item of the Still-open section is
+ * listed in full only when it has been open followup_digest_open_days days or
+ * less (the read model's days_open, firm-local; blank = OPEN_DAYS_DEFAULT, 0 =
+ * list everything), or its category is client, lead, court_trustee or counsel
+ * (ALWAYS_LISTED, any age), or it is not triaged yet. The rest fold
+ * into ONE line at the section's end — "N older follow-ups are still open" —
+ * linking to the page; they get no buttons and are recorded in shown under
+ * `open_folded` (ids only), which followup_digest_action does not accept. Due
+ * soon, New and the unknown-callers line are never folded. The text part mirrors it.
+ *
  * BUTTONS (F3b): under each listed item, Done / Snooze 2 days / Not needed, in
  * the same action row. ONE CTA per item (lib/ctaLinks + services/ctaService
  * mintCta, the way lib/alerting mints: mint_source 'su' as the active SU,
@@ -94,7 +105,14 @@
  * name is buttonName(item, digest) — the action finds its click by it, see
  * lib/internal_functions/followupDigest.js). The email links GET the CTA's confirm page, which
  * never acts (a mail scanner's prefetch changes nothing); its POST acts. The
- * pages show only BUTTON_PROMPT and the labels — no name, number or want.
+ * landing and confirm pages show that item's email line (who, channels, age,
+ * want, matter — lineParts, frozen at mint in context_html, every part escaped)
+ * and the result page the same line above the action's sentence (the option's
+ * result_template, TEXT the CTA escapes; an item's own "[[" is broken up so it
+ * never reads as a token) — F3c, Fred 2026-12-11: the clicker must see which
+ * item. Whoever holds a link got it from the mail, which carries the same line.
+ * BUTTON_PROMPT (the digest's date) names no item: a spent or expired link's
+ * page shows only it, and so does the JSON descriptor.
  * Minting runs after the claim and the read, before render → send → finish,
  * and `shown` — with `buttons`, each item's minted cta_links id, the one link
  * row followup_digest_action accepts for it — is written on the still-claimed
@@ -142,7 +160,16 @@ function rowCan(row, cap) {
 /** The last slot a 5-minute tick can still reach on its own date. */
 const GRID_LAST_MIN = 23 * 60 + 50;
 const CONFIG_KEYS = Object.freeze(['followup_digest_enabled', 'followup_digest_subject',
-  'followup_digest_default_days', 'followup_digest_default_time']);
+  'followup_digest_default_days', 'followup_digest_default_time', 'followup_digest_open_days']);
+/** F3c: Still open lists an item in full up to this many days open (blank setting); 0 = list everything. */
+const OPEN_DAYS_DEFAULT = 3;
+/**
+ * Categories always listed in full in Still open, whatever their age — the four that rank first
+ * (CATEGORY_RANK). The rest of followupTriageService.CATEGORIES fold after the window: staff, vendor,
+ * vendor_pitch, automated_notice, spam, unknown (personal is never shown). An item not yet triaged
+ * (category NULL) is listed: nothing is folded away before it has been read.
+ */
+const ALWAYS_LISTED = Object.freeze(['client', 'lead', 'court_trustee', 'counsel']);
 /** F3b: the digest buttons' switch — on unless '0', no seed (read beside CONFIG_KEYS, never a stop). */
 const BUTTONS_KEY = 'followup_digest_buttons';
 /** How long a digest button lives: Thursday's 6 PM mail is still clickable Monday evening. */
@@ -239,6 +266,7 @@ async function readConfig(db) {
     subject: blank('followup_digest_subject') ? 'Follow-ups' : raw.followup_digest_subject.trim(),
     defaultDays: blank('followup_digest_default_days') ? '' : parseDays(raw.followup_digest_default_days).value || '',
     defaultTime: blank('followup_digest_default_time') ? '18:00:00' : (parseTime(raw.followup_digest_default_time).value || '18:00:00'),
+    openDays: blank('followup_digest_open_days') ? OPEN_DAYS_DEFAULT : Number(raw.followup_digest_open_days.trim()),
     from,
     problems,
   };
@@ -485,8 +513,13 @@ async function alertStuck(db, now) {
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-/** Plain text: one line, no control characters, bounded. */
-const flat = (s, max = 300) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+/**
+ * Plain text: one line, no control characters, bounded — at most `max` CHARACTERS (code points): a cut by
+ * UTF-16 unit could split an emoji into a lone surrogate, which MySQL's JSON column refuses (the CTA's
+ * options) — that line would lose its buttons and raise a daily alert. toWellFormed covers a lone one in the input.
+ */
+const flat = (s, max = 300) => Array.from(String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim())
+  .slice(0, max).join('').toWellFormed();
 
 /** Within a section: courts and trustees, counsel, clients, leads first; unknown last (manager ruling 2026-12-10). */
 const CATEGORY_RANK = Object.freeze({ court_trustee: 0, counsel: 1, client: 2, lead: 3, unknown: 5 });
@@ -496,23 +529,27 @@ const ms = (s) => (s ? new Date(s).getTime() : 0);
 
 /**
  * rows: listFollowups rows (F4's shape; `state` is the effective state).
- * → { due_soon, new, open, unknown: {count, ids} } — each row in exactly one place.
+ * → { due_soon, new, open, folded: {count, ids}, unknown: {count, ids} } — each row in exactly one place.
  *   unknown   = the rows F4 groups 'unknown_calls' (never re-derived here)
  *   due_soon  = effective_priority 'high' — nothing else: triage's effectivePriority
  *               already raises an item whose matter has an event within 3 days
  *   new       = opened after `since` (the person's last sent digest)
- *   open      = the rest
+ *   open      = the rest, listed in full when days_open <= openDays, its category is in
+ *               ALWAYS_LISTED, or it has none yet (openDays 0: all of them)
+ *   folded    = the rest of the rest (F3c): one counted line, no buttons
  * Never shown: category 'personal', a row that is not open, groups 'closed' / 'dropped'.
  */
-function group(rows, { since }) {
-  const g = { due_soon: [], new: [], open: [], unknown: { count: 0, ids: [] } };
+function group(rows, { since, openDays = 0 }) {
+  const g = { due_soon: [], new: [], open: [], folded: { count: 0, ids: [] }, unknown: { count: 0, ids: [] } };
   for (const r of rows) {
     if (r.category === 'personal' || r.state !== 'open') continue;
     if (r.group === 'unknown_calls') { g.unknown.count++; g.unknown.ids.push(r.id); continue; }
     if (r.group !== 'main') continue;
     if (r.effective_priority === 'high') g.due_soon.push(r);
     else if (ms(r.opened_at) > since.getTime()) g.new.push(r);
-    else g.open.push(r);
+    else if (openDays > 0 && (Number(r.days_open) || 0) > openDays && r.category != null && !ALWAYS_LISTED.includes(r.category)) {
+      g.folded.count++; g.folded.ids.push(r.id);
+    } else g.open.push(r);
   }
   const base = (a, b) => catRank(a) - catRank(b) || (PRIORITY_RANK[a.effective_priority] ?? 3) - (PRIORITY_RANK[b.effective_priority] ?? 3);
   const evKey = (r) => (r.next_event && r.next_event.date) || '9999-12-31';
@@ -523,8 +560,9 @@ function group(rows, { since }) {
 }
 
 const shownOf = (g) => ({ due_soon: g.due_soon.map((r) => r.id), new: g.new.map((r) => r.id), open: g.open.map((r) => r.id),
+  open_folded: { count: g.folded.count, ids: g.folded.ids },
   unknown_no_message: { count: g.unknown.count, ids: g.unknown.ids } });
-const isEmpty = (g) => !g.due_soon.length && !g.new.length && !g.open.length && !g.unknown.count;
+const isEmpty = (g) => !g.due_soon.length && !g.new.length && !g.open.length && !g.folded.count && !g.unknown.count;
 
 const CHANNEL_LABEL = Object.freeze({ email: 'email', sms: 'text', call: 'call', voicemail: 'voicemail', web: 'website' });
 
@@ -580,8 +618,9 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
   const date = DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('cccc, LLLL d');
   const subj = `${flat(subject, 120)} — ${date}`;
-  const sections = [['Due soon', g.due_soon], ['New since your last digest', g.new], ['Still open', g.open]].filter(([, ls]) => ls.length);
-  const listed = g.due_soon.length + g.new.length + g.open.length;
+  const fc = g.folded ? g.folded.count : 0;
+  const sections = [['Due soon', g.due_soon, 0], ['New since your last digest', g.new, 0], ['Still open', g.open, fc]].filter(([, ls, f]) => ls.length || f);
+  const listed = g.due_soon.length + g.new.length + g.open.length + fc;
   const u = g.unknown.count;
   const unk = `${u} unknown caller${u === 1 ? '' : 's'} left no message`;
   const hello = `Hi ${flat(user.user_fname, 40) || 'there'}, ` + (listed
@@ -590,9 +629,9 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
 
   const h = ['<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;max-width:680px">', `<p>${esc(hello)}</p>`];
   const t = [hello, ''];
-  for (const [title, ls] of sections) {
-    h.push(`<h3 style="font-size:15px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid #ddd">${esc(title)} (${ls.length})</h3>`);
-    t.push(`${title.toUpperCase()} (${ls.length})`);
+  for (const [title, ls, folded] of sections) {
+    h.push(`<h3 style="font-size:15px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid #ddd">${esc(title)} (${ls.length + folded})</h3>`);
+    t.push(`${title.toUpperCase()} (${ls.length + folded})`);
     for (const r of ls) {
       const p = lineParts(r);
       const fl = fileLinks(base, r);
@@ -612,6 +651,11 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
       if (p.matter) t.push(`  ${p.matter}`);
       t.push(`  ${itemLink(base, r.id)}`);
     }
+    if (folded) {   // F3c: the older Still-open items, one counted line to the page — no buttons
+      const s = `${folded} older follow-up${folded === 1 ? ' is' : 's are'} still open`;
+      h.push(`<p data-folded style="margin:0 0 12px">${esc(s)} — <a href="${esc(pageLink(base))}" style="color:#1a5fb4">see them on the Follow-ups page</a>.</p>`);
+      t.push(`${s} — see them on the Follow-ups page: ${pageLink(base)}`);
+    }
     t.push('');
   }
   if (g.unknown.count) {
@@ -630,18 +674,42 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
 /** The rows that get buttons: the listed items (never the collapsed unknown callers). */
 const listedRows = (g) => [...g.due_soon, ...g.new, ...g.open];
 
-/** The confirm and result pages' prompt — the digest's date only: nothing about the item. */
+/** The CTA prompt — the digest's date. It is also what a used or expired link still shows, so it names no item. */
 function buttonPrompt(now) {
   return `A follow-up from a Follow-ups digest of ${DateTime.fromJSDate(now, { zone: firmTz() }).setLocale('en-US').toFormat('cccc, LLLL d')}.`;
 }
 
-/** One item's three CTA options, every param frozen; the result page shows the function's sentence. */
+/**
+ * The item as the email line shows it (F3c, Fred 2026-12-11: the confirm page must say which item it closes):
+ * who · channels · age (· urgent), the want line, the matter — lineParts, the mail's own parts, frozen at
+ * mint. Whoever holds the link got it from the mail, which carries the same line. Nothing else: no link,
+ * no other item. A personal item is never listed (group()), so never minted; it would carry nothing.
+ */
+function buttonItemLines(r) {
+  if (!r || r.category === 'personal') return [];
+  const p = lineParts(r);
+  return [`${p.who}${p.channels ? ` (${p.channels})` : ''} · ${p.age}${p.urgent ? ' · urgent' : ''}`, p.want, p.matter].filter(Boolean);
+}
+
+/** The confirm (and landing) page's block: cta_links.context_html is RAW HTML on the /c/ pages, so every part is escaped here. */
+function buttonContext(r) {
+  const [head, ...rest] = buttonItemLines(r);
+  if (!head) return null;
+  return `<div style="font-weight:bold">${esc(head)}</div>` + rest.map((l) => `<div>${esc(l)}</div>`).join('');
+}
+
+/** result_template is TEXT the CTA escapes whole, but its [[…]] are tokens: an item's own "[[" must not read as one. */
+const untoken = (s) => String(s).replace(/\[(?=\[)/g, '[ ');
+
+/** One item's three CTA options, every param frozen; the result page shows the item, then the function's sentence. */
 function buttonOptions(r, { digestId, userId }) {
+  const item = buttonItemLines(r).map(untoken).join('\n');
+  const resultTemplate = `${item ? `${item}\n\n` : ''}[[1.output.message]]`;
   return BUTTON_OPTIONS.map(([value, label, confirm]) => {
     const params = { item_id: Number(r.id), action: value, for_user: Number(userId), digest_id: Number(digestId),
       expect_last_inbound_at: String(r.last_inbound_at) };
     if (value === 'snooze') params.snooze_days = SNOOZE_DAYS;
-    return { value, label, confirm_text: confirm, plan: [{ fn: 'followup_digest_action', params }], result_template: '[[1.output.message]]' };
+    return { value, label, confirm_text: confirm, plan: [{ fn: 'followup_digest_action', params }], result_template: resultTemplate };
   });
 }
 
@@ -696,6 +764,7 @@ async function mintButtons(db, { digestId, user, g, now }) {
         const receipt = await cta.mintCta(db, {
           name: buttonName(r.id, digestId),
           prompt,
+          context_html: buttonContext(r),
           options: buttonOptions(r, { digestId, userId: user.user }),
           mode: 'once',
           timeout: BUTTON_TIMEOUT,
@@ -759,7 +828,7 @@ async function buildFor(db, user, now, cfg, deps = {}) {
   const since = deps.since !== undefined ? (deps.since || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000))
     : (await lastSentAsOf(db, user.user, date)) || new Date(now.getTime() - FIRST_DIGEST_NEW_H * 3_600_000);
   const lines = await load(db, user, now);
-  const g = group(lines, { since });
+  const g = group(lines, { since, openDays: cfg.openDays });
   // F3b: the buttons — minted by the tick (after its claim), placeholders in the dry render, none when off.
   const buttons = !isEmpty(g) && typeof deps.buttons === 'function' ? await deps.buttons(g) : null;
   const mail = isEmpty(g) ? null : render(g, { now, user, subject: cfg.subject, baseUrl: deps.baseUrl || appBase(), buttons });
@@ -859,5 +928,5 @@ module.exports = {
   parseDays, parseTime, prefsFromBody,
   DAYS, PAGE_PATH, ITEM_SUFFIX, CATEGORY_RANK, MAX_ATTEMPTS, STUCK_MIN, STATES, CONFIG_KEYS, STAFF_WHERE, PRE_SEND, PRE_SEND_CODES,
   TRANSIENT_CODES, GRID_LAST_MIN, BUTTONS_KEY, BUTTON_TIMEOUT, BUTTON_OPTIONS, SNOOZE_DAYS,
-  BUTTON_LIVE_DAYS, BUTTON_DIGEST_MAX_AGE_DAYS, BUTTON_CLICK_WINDOW_MIN, buttonName, rowCan,
+  BUTTON_LIVE_DAYS, BUTTON_DIGEST_MAX_AGE_DAYS, BUTTON_CLICK_WINDOW_MIN, buttonName, rowCan, buttonContext, buttonItemLines,
 };

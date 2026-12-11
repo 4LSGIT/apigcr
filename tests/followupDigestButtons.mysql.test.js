@@ -227,7 +227,7 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
   afterEach(() => { for (const s of [sendSpy]) s.mockClear(); });
 
   // ── The tick mints, the mail carries the links ─────────────────────────────
-  test('the tick: one once-link per listed item (three options), on the public host; none on the unknown-caller line; the pages say nothing about the item', async () => {
+  test('the tick: one once-link per listed item (three options), on the public host; none on the unknown-caller line; the pages show that item\'s email line and nothing else', async () => {
     const a = await item({ party: 'contact:101', contact: 101, want: 'Pat wants the <b>plan</b> & a call.' });
     await q("INSERT INTO contacts (contact_id, contact_name, contact_type) VALUES (101, 'Pat <i>Doe</i>', 'Client')");
     const b = await item({ party: 'email:x@example.com', want: 'Sam needs the 341 date.' });
@@ -237,17 +237,17 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
     expect(r.sent).toBe(1);
     const m = mailOf();
     const [dg] = await q('SELECT id FROM followup_digests');
-    const ctas = await q('SELECT name, prompt, options, mode, protection, mint_source, minted_by, attributed_user_id, status, expires_at FROM cta_links ORDER BY id');
+    const ctas = await q('SELECT name, prompt, context_html, options, mode, protection, mint_source, minted_by, attributed_user_id, status, expires_at FROM cta_links ORDER BY id');
     expect(ctas).toHaveLength(2);                       // the two listed items, not the collapsed caller
     for (const c of ctas) {
       expect(c).toMatchObject({ mode: 'once', protection: 'none', mint_source: 'su', minted_by: 6, attributed_user_id: 1, status: 'active',
         prompt: 'A follow-up from a Follow-ups digest of Thursday, December 10.' });
       expect(new Date(c.expires_at).toISOString()).toBe(new Date(NOW.getTime() + 4 * 86_400_000).toISOString());
       const opts = typeof c.options === 'string' ? JSON.parse(c.options) : c.options;
-      expect(opts.map((o) => [o.value, o.label, o.confirm_text, o.result_template])).toEqual([
-        ['done', 'Done', 'Mark this follow-up done?', '[[1.output.message]]'],
-        ['snooze', 'Snooze 2 days', 'Snooze this follow-up for 2 days?', '[[1.output.message]]'],
-        ['not_needed', 'Not needed', 'Close this follow-up as not needing a reply?', '[[1.output.message]]'],
+      expect(opts.map((o) => [o.value, o.label, o.confirm_text])).toEqual([
+        ['done', 'Done', 'Mark this follow-up done?'],
+        ['snooze', 'Snooze 2 days', 'Snooze this follow-up for 2 days?'],
+        ['not_needed', 'Not needed', 'Close this follow-up as not needing a reply?'],
       ]);
       for (const o of opts) {
         expect(o.plan).toHaveLength(1);
@@ -256,6 +256,16 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
       }
     }
     expect(ctas.map((c) => c.name)).toEqual([`followup ${a} digest ${dg.id}`, `followup ${b} digest ${dg.id}`]);
+    // F3c: frozen at mint — the email line's who (channels) · age, want, matter; context_html escaped, the result template TEXT.
+    expect(ctas.map((c) => c.context_html)).toEqual([
+      '<div style="font-weight:bold">Pat &lt;i&gt;Doe&lt;/i&gt; (text) · 9 days open</div><div>Pat wants the &lt;b&gt;plan&lt;/b&gt; &amp; a call.</div>',
+      '<div style="font-weight:bold">x@example.com (text) · 9 days open</div><div>Sam needs the 341 date.</div>',
+    ]);
+    const tpls = ctas.map((c) => (typeof c.options === 'string' ? JSON.parse(c.options) : c.options).map((o) => o.result_template));
+    expect(tpls).toEqual([
+      Array(3).fill('Pat <i>Doe</i> (text) · 9 days open\nPat wants the <b>plan</b> & a call.\n\n[[1.output.message]]'),
+      Array(3).fill('x@example.com (text) · 9 days open\nSam needs the 341 date.\n\n[[1.output.message]]'),
+    ]);
     const opts0 = typeof ctas[0].options === 'string' ? JSON.parse(ctas[0].options) : ctas[0].options;
     const pa = opts0[1].plan[0].params;
     expect(pa).toEqual({ item_id: a, action: 'snooze', for_user: 1, digest_id: Number(dg.id), expect_last_inbound_at: '2026-12-01T15:00:00.000Z', snooze_days: 2 });
@@ -265,15 +275,139 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
     expect(buttonsIn(m.html, b).all).toHaveLength(3);
     expect(m.html).not.toMatch(new RegExp(`data-item="${bare}"`));     // the collapsed line has no item block
     expect(m.text).not.toContain('/c/');                                 // the text part: item links only
-    // Every CTA page — landing, the three confirm pages, the result — shows nothing of the item.
+    // Every CTA page of item a — landing, the three confirm pages, the result — shows a's line, escaped, and nothing of b or the caller.
     await nudge();
     const pages = [await (await req(pathOf(ba.done).replace(/\/done$/, ''))).text()];
     for (const u of ba.all) pages.push(await (await req(pathOf(u))).text());
-    pages.push((await click(ba.done)).html);
-    for (const p of pages) {
+    const result = (await click(ba.done)).html;
+    for (const p of [...pages, result]) {
       expect(p).toContain('A follow-up from a Follow-ups digest of Thursday, December 10.');
-      for (const secret of ['Pat', 'plan', 'Sam', '341', '2025550170', 'x@example.com', 'Doe']) expect([secret, p.includes(secret)]).toEqual([secret, false]);
+      expect(p).toContain('Pat &lt;i&gt;Doe&lt;/i&gt; (text) · 9 days open');
+      expect(p).toContain('Pat wants the &lt;b&gt;plan&lt;/b&gt; &amp; a call.');
+      for (const raw of ['<i>Doe', '<b>plan']) expect([raw, p.includes(raw)]).toEqual([raw, false]);
+      for (const other of ['Sam', '341', '2025550170', 'x@example.com']) expect([other, p.includes(other)]).toEqual([other, false]);
     }
+    for (const p of pages) expect(p).toContain(ctas[0].context_html);           // the context block, verbatim
+    expect(result).toContain('Pat &lt;i&gt;Doe&lt;/i&gt; (text) · 9 days open<br>Pat wants the &lt;b&gt;plan&lt;/b&gt; &amp; a call.<br><br>Marked done.');
+    // A spent link's page is back to the date: it names no item.
+    const spent = await (await req(pathOf(ba.done))).text();
+    expect(spent).toContain('This link has already been used.');
+    for (const x of ['Pat', 'plan', '9 days']) expect([x, spent.includes(x)]).toEqual([x, false]);
+    // The JSON descriptor (Accept: application/json): the date prompt, the labels, the link's state — no item text.
+    const bb = buttonsIn(m.html, b);
+    const dj = await (await req(pathOf(bb.done), { headers: { accept: 'application/json' } })).json();
+    expect(Object.keys(dj).sort()).toEqual(['expires_at', 'mode', 'options', 'prompt', 'protection', 'selected', 'status', 'uses_remaining']);
+    expect(dj.selected).toEqual({ value: 'done', label: 'Done' });
+    expect(JSON.stringify(dj)).not.toMatch(/Sam|341|x@example\.com|9 days|context/);
+    expect(dj.prompt).toBe('A follow-up from a Follow-ups digest of Thursday, December 10.');
+    // The JSON click answers the result text: that item's line, then the sentence — the same fields as the mail line.
+    const pj = await (await req(`/c/${tokenOf(bb.done)}/respond`, { method: 'POST', json: { value: 'done' }, headers: { accept: 'application/json' } })).json();
+    expect(pj).toMatchObject({ ok: true, status: 'success', result: 'x@example.com (text) · 9 days open\nSam needs the 341 date.\n\nMarked done.' });
+    expect(JSON.stringify(pj)).not.toMatch(/Pat|plan/);
+  });
+
+  test('the line carries the matter and the urgent mark, as the mail does', async () => {
+    await q(`INSERT INTO cases (case_id, case_number, case_number_full, case_caption, case_type, case_stage, case_status, case_rec)
+             VALUES ('CASEAAAA', '26-1234', '26-1234', 'x', 'Chapter 7', 'Filed', '', '')`);
+    const a = await item({ party: 'contact:103', contact: 103, want: 'Needs the plan.' });
+    await q("INSERT INTO contacts (contact_id, contact_name, contact_type) VALUES (103, 'Kim Lee', 'Client')");
+    await q("UPDATE followup_items SET case_id = 'CASEAAAA', priority = 'high' WHERE id = ?", [a]);
+    await svc.runTick(pool, { now: NOW });
+    expect(mailOf().text).toContain('- Kim Lee (text) · 9 days open · urgent\n  Needs the plan.\n  26-1234');
+    const [c] = await q('SELECT context_html, options FROM cta_links');
+    expect(c.context_html).toBe('<div style="font-weight:bold">Kim Lee (text) · 9 days open · urgent</div><div>Needs the plan.</div><div>26-1234</div>');
+    const opts = typeof c.options === 'string' ? JSON.parse(c.options) : c.options;
+    expect(opts[0].result_template).toBe('Kim Lee (text) · 9 days open · urgent\nNeeds the plan.\n26-1234\n\n[[1.output.message]]');
+  });
+
+  test('hostile name and want reach the confirm and result pages inert: escaped in the context block, no [[token]] read from item text', async () => {
+    const hostileName = 'Eve</div><script>alert(1)</script><a href="javascript:alert(2)">x</a>';
+    const hostileWant = '"><img src=x onerror=alert(3)> [[1.output]] [[[1.output.message]]] {{contacts.contact_ssn}}';
+    const a = await item({ party: 'contact:102', contact: 102, want: hostileWant });
+    await q('INSERT INTO contacts (contact_id, contact_name, contact_type) VALUES (102, ?, \'Client\')', [hostileName]);
+    await svc.runTick(pool, { now: NOW });
+    await nudge();
+    const ba = buttonsIn(mailOf().html, a);
+    expect(ba.all).toHaveLength(3);                                   // the mint did not refuse the template
+    const pages = [];
+    for (const u of ba.all) pages.push(await (await req(pathOf(u))).text());
+    const result = (await click(ba.not_needed)).html;
+    for (const p of [...pages, result]) {
+      for (const live of ['<script>alert', '<img src=x', 'href="javascript:', '</div><script']) expect([live, p.includes(live)]).toEqual([live, false]);
+      expect(p).toContain('Eve&lt;/div&gt;&lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(p).toContain('&quot;&gt;&lt;img src=x onerror=alert(3)&gt;');
+    }
+    // The item's own [[…]] stay text: none rendered the step's output.
+    expect(result).toContain('[ [1.output]] [ [ [1.output.message]]] {{contacts.contact_ssn}}');
+    expect(result).toContain('Closed: no reply needed.');
+    expect(result).not.toMatch(/&quot;success&quot;|&quot;changed&quot;/);
+    expect(await row(a)).toMatchObject({ state: 'done', close_reason: 'no_reply_needed' });
+  });
+
+  test('text cut at its cap never splits a character: an emoji at the want / name / caption / event-title cap still mints (a lone surrogate is refused by the JSON column)', async () => {
+    const E = '\u{1F600}';
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const a = await item({ party: 'contact:104', contact: 104, want: 'a'.repeat(254) + E });
+    await q('INSERT INTO contacts (contact_id, contact_name, contact_type) VALUES (104, ?, \'Client\')', ['b'.repeat(119) + E]);
+    await q(`INSERT INTO cases (case_id, case_number, case_number_full, case_caption, case_type, case_stage, case_status, case_rec)
+             VALUES ('CASEEMO1', '26-7', '26-7', ?, 'Chapter 7', 'Filed', '', ''), ('CASEEMO2', NULL, NULL, ?, 'Chapter 7', 'Filed', '', '')`,
+    ['c'.repeat(79) + E, 'd'.repeat(59) + E]);
+    await q("INSERT INTO events (event_link_type, event_link_id, event_title, event_date, event_status) VALUES ('case', 'CASEEMO1', ?, '2026-12-20', 'Scheduled')", ['e'.repeat(79) + E]);
+    const b = await item({ party: 'phone:2025550141' });
+    const c = await item({ party: 'phone:2025550142' });
+    await q("UPDATE followup_items SET case_id = 'CASEEMO1' WHERE id = ?", [b]);
+    await q("UPDATE followup_items SET case_id = 'CASEEMO2' WHERE id = ?", [c]);
+    await svc.runTick(pool, { now: NOW });
+    const m = mailOf();
+    for (const id of [a, b, c]) expect([id, (buttonsIn(m.html, id) || { all: [] }).all.length]).toEqual([id, 3]);
+    expect(alerting.alert.mock.calls.filter((x) => x[1].kind === 'followup_digest_buttons')).toHaveLength(0);
+    const rows = await q('SELECT context_html, options FROM cta_links ORDER BY id');
+    expect(rows).toHaveLength(3);
+    for (const r of rows) {
+      const o = typeof r.options === 'string' ? r.options : JSON.stringify(r.options);
+      expect([lone.test(r.context_html), lone.test(o)]).toEqual([false, false]);
+    }
+    // At the cap the whole emoji is kept (the caps count characters, not UTF-16 units).
+    expect(rows[0].context_html).toContain(`${'b'.repeat(119)}${E} (text)`);
+    expect(rows[0].context_html).toContain(`<div>${'a'.repeat(254)}${E}</div>`);
+    expect(rows[1].context_html).toContain(`${'c'.repeat(79)}${E} · (202) 555-0141`);
+    expect(rows[1].context_html).toContain(`next: ${'e'.repeat(79)}${E} Sun Dec 20`);
+    expect(rows[2].context_html).toContain(`<div>${'d'.repeat(59)}${E}</div>`);
+    expect(lone.test(m.html) || lone.test(m.text)).toBe(false);
+  });
+
+  test('hostile case caption and event title reach the confirm page inert (the same escape as the name and want)', async () => {
+    const cap = '</div><script>alert(4)</script>';
+    const title = '"><svg onload=alert(5)> [[1.output]]';
+    await q(`INSERT INTO cases (case_id, case_number, case_number_full, case_caption, case_type, case_stage, case_status, case_rec)
+             VALUES ('CASEHOST', NULL, NULL, ?, 'Chapter 7', 'Filed', '', '')`, [cap]);
+    await q("INSERT INTO events (event_link_type, event_link_id, event_title, event_date, event_status) VALUES ('case', 'CASEHOST', ?, '2026-12-20', 'Scheduled')", [title]);
+    const a = await item({ party: 'phone:2025550143' });
+    await q("UPDATE followup_items SET case_id = 'CASEHOST' WHERE id = ?", [a]);
+    await svc.runTick(pool, { now: NOW });
+    await nudge();
+    const ba = buttonsIn(mailOf().html, a);
+    const page = await (await req(pathOf(ba.done))).text();
+    for (const live of ['<script>alert(4)', '<svg', '</div><script']) expect([live, page.includes(live)]).toEqual([live, false]);
+    expect(page).toContain('&lt;/div&gt;&lt;script&gt;alert(4)&lt;/script&gt; · (202) 555-0143');
+    expect(page).toContain('next: &quot;&gt;&lt;svg onload=alert(5)&gt; [[1.output]] Sun Dec 20');
+    const result = (await click(ba.done)).html;
+    expect(result).toContain('next: &quot;&gt;&lt;svg onload=alert(5)&gt; [ [1.output]] Sun Dec 20');
+    expect(result).not.toContain('<svg');
+    expect(result).toContain('Marked done.');
+  });
+
+  test('a personal item carries nothing: buttonItemLines / buttonContext are empty for it (and group() never lists it)', async () => {
+    const r = { id: 1, category: 'personal', who: { kind: 'phone', display: '(202) 555-0100' }, want: 'private', channels: ['sms'], days_open: 1 };
+    expect(svc.buttonItemLines(r)).toEqual([]);
+    expect(svc.buttonContext(r)).toBeNull();
+    const opts = svc.buttonOptions({ ...r, last_inbound_at: '2026-12-10 12:00:00' }, { digestId: 1, userId: 1 });
+    for (const o of opts) expect(o.result_template).toBe('[[1.output.message]]');
+    const p = await item({ category: 'personal', want: 'private' });
+    await item({ party: 'phone:2025550111' });
+    await svc.runTick(pool, { now: NOW });
+    expect(await q('SELECT name FROM cta_links')).toHaveLength(1);
+    expect(mailOf().html).not.toMatch(new RegExp(`data-item="${p}"`));
   });
 
   test('a link scanner GETting every link in the mail, twice, changes nothing and spends no link', async () => {
@@ -772,6 +906,137 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
     expect(buttonsIn(mailOf().html, b)).toBeNull();
     expect(await nCta()).toBe(1);
     expect(alerting.alert.mock.calls.filter((c) => c[1].kind === 'followup_digest_buttons')).toHaveLength(0);
+  });
+
+  // ── F3c: Still open is short ───────────────────────────────────────────────
+  describe('Still open folds the older items (followup_digest_open_days)', () => {
+    async function world() {
+      return {
+        d3: await item({ party: 'phone:2025550131', category: 'vendor', opened: '2026-12-07 15:00:00', want: 'Three days.' }),
+        d4: await item({ party: 'phone:2025550132', category: 'vendor', opened: '2026-12-06 15:00:00', want: 'Four days.' }),
+        old: await item({ party: 'phone:2025550133', category: 'unknown', opened: '2026-11-20 15:00:00', want: 'Weeks.' }),
+        client: await item({ party: 'phone:2025550134', category: 'client', opened: '2026-11-20 15:00:00', want: 'Old client.' }),
+        lead: await item({ party: 'phone:2025550135', category: 'lead', opened: '2026-11-20 15:00:00', want: 'Old lead.' }),
+        court: await item({ party: 'phone:2025550138', category: 'court_trustee', opened: '2026-11-20 15:00:00', want: 'Old court.' }),
+        counsel: await item({ party: 'phone:2025550139', category: 'counsel', opened: '2026-11-20 15:00:00', want: 'Old counsel.' }),
+      };
+    }
+    const shownNow = async () => { const [r] = await q('SELECT id, shown FROM followup_digests WHERE user_id = 1'); return r; };
+
+    test('default 3: day 3 listed, day 4 folded; a client, lead, court / trustee or counsel of any age listed; ONE counted line to the page, in HTML and text; folded items get no buttons and sit under open_folded', async () => {
+      const w = await world();
+      await svc.runTick(pool, { now: NOW });
+      const m = mailOf();
+      for (const id of [w.d3, w.client, w.lead, w.court, w.counsel]) expect([id, buttonsIn(m.html, id).all.length]).toEqual([id, 3]);
+      for (const id of [w.d4, w.old]) expect([id, m.html.includes(`data-item="${id}"`)]).toEqual([id, false]);
+      expect(m.html).toContain('<h3 style="font-size:15px;margin:20px 0 8px;padding-bottom:4px;border-bottom:1px solid #ddd">Still open (7)</h3>');
+      expect(m.html).toContain('<p data-folded style="margin:0 0 12px">2 older follow-ups are still open — <a href="https://app.example.com/?open=tabFollowups" style="color:#1a5fb4">see them on the Follow-ups page</a>.</p>');
+      expect(m.html.indexOf('data-folded')).toBeGreaterThan(m.html.lastIndexOf('data-item='));
+      expect(m.text).toContain('STILL OPEN (7)');
+      expect(m.text).toContain('2 older follow-ups are still open — see them on the Follow-ups page: https://app.example.com/?open=tabFollowups');
+      for (const x of ['Four days.', 'Weeks.']) expect([x, m.html.includes(x) || m.text.includes(x)]).toEqual([x, false]);
+      expect(m.text).toMatch(/^Hi Avery, 7 people are waiting on the office\./);
+      const dg = await shownNow();
+      expect([dg.shown.open_folded.count, [...dg.shown.open_folded.ids].sort((a, b) => a - b)]).toEqual([2, [w.d4, w.old].sort((a, b) => a - b)]);
+      const listed = [w.d3, w.client, w.lead, w.court, w.counsel].sort((a, b) => a - b);
+      expect([...dg.shown.open].sort((a, b) => a - b)).toEqual(listed);
+      expect(Object.keys(dg.shown.buttons).map(Number).sort((a, b) => a - b)).toEqual(listed);
+      expect((await q('SELECT name FROM cta_links ORDER BY id')).map((r) => r.name).sort())
+        .toEqual(listed.map((id) => svc.buttonName(id, dg.id)).sort());
+    });
+
+    test('one folded: "1 older follow-up is still open"; nothing but folded items still sends', async () => {
+      const id = await item({ party: 'phone:2025550136', category: 'staff', opened: '2026-11-20 15:00:00' });
+      const r = await svc.runTick(pool, { now: NOW });
+      expect(r.sent).toBe(1);
+      const m = mailOf();
+      expect(m.html).toContain('1 older follow-up is still open — ');
+      expect(m.text).toMatch(/^Hi Avery, one person is waiting on the office\./);
+      expect(await nCta()).toBe(0);
+      expect((await shownNow()).shown.open_folded).toEqual({ count: 1, ids: [id] });
+    });
+
+    test('the setting: 0 lists every one (no line); 4 lists day 4; blank is 3; a bad value stops the digest', async () => {
+      await reset({ followup_digest_open_days: '0' });
+      let w = await world();
+      await svc.runTick(pool, { now: NOW });
+      expect(mailOf().html).not.toContain('data-folded');
+      for (const id of Object.values(w)) expect([id, mailOf().html.includes(`data-item="${id}"`)]).toEqual([id, true]);
+      expect((await shownNow()).shown.open_folded).toEqual({ count: 0, ids: [] });
+      await reset({ followup_digest_open_days: '4' });
+      w = await world();
+      await svc.runTick(pool, { now: NOW });
+      expect(mailOf().html).toContain(`data-item="${w.d4}"`);
+      expect((await shownNow()).shown.open_folded).toEqual({ count: 1, ids: [w.old] });
+      await reset({ followup_digest_open_days: '  ' });
+      w = await world();
+      await svc.runTick(pool, { now: NOW });
+      const of = (await shownNow()).shown.open_folded;
+      expect([of.count, [...of.ids].sort((a, b) => a - b)]).toEqual([2, [w.d4, w.old].sort((a, b) => a - b)]);
+      await reset({ followup_digest_open_days: '-1' });
+      await world();
+      const r = await svc.runTick(pool, { now: NOW });
+      expect(sendSpy).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ sent: 0 });
+      expect(alerting.alert.mock.calls.some((c) => c[1].kind === 'followup_digest_config' && /followup_digest_open_days/.test(c[1].message))).toBe(true);
+    });
+
+    test('Due soon and New never fold: an old non-client that is due soon, and one opened since the last digest, are listed', async () => {
+      const newer = await item({ party: 'phone:2025550137', category: 'vendor', opened: '2026-12-10 20:00:00' });
+      await svc.runTick(pool, { now: NOW });
+      expect(mailOf().html).toContain(`data-item="${newer}"`);
+      expect(mailOf().html).not.toContain('data-folded');
+      const g = svc.group([{ id: 9, category: 'vendor', state: 'open', group: 'main', effective_priority: 'high', days_open: 40, opened_at: '2026-10-01T00:00:00Z' }],
+        { since: NOW, openDays: 3 });
+      expect([g.due_soon.length, g.folded.count]).toEqual([1, 0]);
+    });
+
+    test('a forged click for a folded item changes nothing: open_folded is not a list the action accepts, even with a link id recorded for it', async () => {
+      const w = await world();
+      await svc.runTick(pool, { now: NOW });
+      const dg = await shownNow();
+      await nudge();
+      // An SU mints the button the tick never made, and the DB records its id as if the tick had.
+      const foldedRow = await list.rowById(pool, w.d4);
+      const receipt = await ctaService.mintCta(pool, { name: svc.buttonName(w.d4, dg.id), prompt: 'x', options: svc.buttonOptions(foldedRow, { digestId: dg.id, userId: 1 }),
+        mode: 'once', timeout: '1d', protection: 'none', mint_source: 'su', minted_by: 6, attributed_user_id: 1 }, { now: new Date() });
+      const forged = { ...dg.shown, buttons: { ...dg.shown.buttons, [String(w.d4)]: Number(receipt.id) } };
+      await q('UPDATE followup_digests SET shown = ? WHERE id = ?', [JSON.stringify(forged), dg.id]);
+      const before = await nEvents();
+      const res = await click(`${firmConfig.publicUrl()}/c/${receipt.token}/done`);
+      expect(res.html).toContain('Nothing changed: this link is no longer valid.');
+      expect((await row(w.d4)).state).toBe('open');
+      expect(await nEvents()).toBe(before);
+      // Control: the same forgery with the item moved into `open` acts — the list is what refused it.
+      const again = await ctaService.mintCta(pool, { name: svc.buttonName(w.d4, dg.id), prompt: 'x', options: svc.buttonOptions(foldedRow, { digestId: dg.id, userId: 1 }),
+        mode: 'once', timeout: '1d', protection: 'none', mint_source: 'su', minted_by: 6, attributed_user_id: 1 }, { now: new Date() });
+      await q('UPDATE followup_digests SET shown = ? WHERE id = ?',
+        [JSON.stringify({ ...forged, open: [...forged.open, w.d4], buttons: { ...forged.buttons, [String(w.d4)]: Number(again.id) } }), dg.id]);
+      expect((await click(`${firmConfig.publicUrl()}/c/${again.token}/done`)).html).toContain('Marked done.');
+      expect((await row(w.d4)).state).toBe('done');
+    });
+
+    test('which categories fold: every triage category but the four always listed; personal is never shown; an untriaged item (NULL) is listed', () => {
+      const CATS = require('../services/followupTriageService').CATEGORIES;
+      const row = (id, category) => ({ id, category, state: 'open', group: 'main', effective_priority: 'normal', days_open: 30, opened_at: '2026-10-01T00:00:00Z' });
+      const rows = [...CATS.map((c, i) => row(i + 1, c)), row(99, null)];
+      const g = svc.group(rows, { since: NOW, openDays: 3 });
+      const cat = (ids) => ids.map((id) => (id === 99 ? null : CATS[id - 1])).sort((a, b) => String(a).localeCompare(String(b)));
+      expect(cat(g.open.map((r) => r.id))).toEqual(['client', 'counsel', 'court_trustee', 'lead', null].sort((a, b) => String(a).localeCompare(String(b))));
+      expect(cat(g.folded.ids)).toEqual(CATS.filter((c) => !['client', 'counsel', 'court_trustee', 'lead', 'personal'].includes(c)).sort());
+      expect(cat(g.folded.ids)).toEqual(['automated_notice', 'spam', 'staff', 'unknown', 'vendor', 'vendor_pitch']);
+    });
+
+    test('the dry render folds the same way and mints nothing', async () => {
+      const w = await world();
+      const files = {};
+      const { dryRender } = require('../scripts/followupsF3DryRender');
+      const r = await dryRender(pool, { user: '1', at: NOW.toISOString(), out: '/x/out' }, { log: () => {}, writeFile: (f, c) => { files[f] = c; } });
+      expect(r.built.buttons).toBe(5);
+      expect(files['/x/out.html']).toContain('2 older follow-ups are still open');
+      expect(files['/x/out.html']).not.toContain(`data-item="${w.d4}"`);
+      expect(await nCta()).toBe(0);
+    });
   });
 
   test('the dry render mints nothing: its buttons carry the placeholder token on the real host', async () => {
