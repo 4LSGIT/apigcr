@@ -94,20 +94,28 @@ function portalHostAnswer(method, rawUrl, { fromFrontDoor = true, publicHost = n
 // [src routes/pageLanding.js: deadPage — `Cache-Control: no-store`, then a 302 (303 for a POST) to the site when it is
 //  an http(s) URL, else 404 text "Not found"; landingAllowed — `/api/manage-config` for a read, the diagnostic path only
 //  for a request the front door sent; the host middleware's last step — 405 for any other method]. A copy of the DEAD
-//  END only: of the allowlist, the two lines `prove` asks are here and no other, so any other path is answered as dead
+//  END only: of the allowlist, the three lines `prove` asks are here and no other, so any other path is answered as dead
 //  whether or not the app would serve it. tests/frontDoorScript.test.js reads that file and fails when a copied line
 //  no longer stands there.
-function landingHostAnswer(method, rawUrl, { fromFrontDoor = true, deadUrl = null } = {}) {
+//  `canonical` = the primary of a host whose row has redirect_to_primary = 1 (a FIRM's `www`): the host middleware's
+//  step 1 answers a GET / HEAD there with a 302 to the same URL on that primary, `no-store`, AFTER it has taken the
+//  allowlist's decision and BEFORE it acts on it — so the allowlisted reads are redirected too, and a POST is not.
+function landingHostAnswer(method, rawUrl, { fromFrontDoor = true, deadUrl = null, canonical = null } = {}) {
   const q = rawUrl.indexOf('?');
   const p = q >= 0 ? rawUrl.slice(0, q) : rawUrl;
   const isRead = method === 'GET' || method === 'HEAD';
+  if (canonical && isRead) return { status: 302, text: '', headers: { 'cache-control': 'no-store', location: 'https://' + canonical + rawUrl } };
   if (p === '/api/manage-config') { if (isRead) return null; }
+  else if (p === '/theme.css') { if (isRead) return null; }
   else if (p === FRONT_DOOR_DIAG) { if ((isRead || method === 'POST') && fromFrontDoor) return null; }
   if (!isRead && method !== 'POST') return { status: 405, text: 'Method Not Allowed', headers: { allow: 'GET, HEAD, POST', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
   const url = String(deadUrl || '').trim();
   if (/^https?:\/\//i.test(url)) return { status: method === 'POST' ? 303 : 302, text: '', headers: { 'cache-control': 'no-store', location: url } };
   return { status: 404, text: 'Not found', headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' } };
 }
+
+// [src public/theme.css: a static file, the same bytes on every host that serves it]
+const THEME_CSS = ':root{--stand-in:1}';
 
 function createStub({ accountId, otherAccountId, zoneName = 'example-platform.test', appCommit = 'stubstubstubstubstubstubstubstubstubstub' } = {}) {
   const requests = [];                 // every request, in order
@@ -267,6 +275,26 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       if (app.on.open && url === app.on.open) return { status: 200, text: '<!doctype html><title>the staff app</title>', headers: { 'content-type': 'text/html; charset=utf-8' } };
       const dead = landingHostAnswer(method, url, { fromFrontDoor: true, deadUrl: app.on.deadUrl || null });
       if (dead) return app.on.deadCache ? { ...dead, headers: { ...dead.headers, 'cache-control': app.on.deadCache } } : dead;
+    }
+    // ── a FIRM's whole public host (a landing host on every path), and the app host its cross-host cache proof asks:
+    //    app.on.firm = true; canonical = the primary a redirecting row (`www`) sends every GET to; deadUrl / open /
+    //    deadCache as for a client hostname; cache = a cf-cache-status on what the host serves; poison = other bytes
+    //    for /theme.css through the host; appThroughHost = the Host of a routed APP host (the stand-in's second
+    //    address), crossPoison = that app host answers /scripts.js with the public host's dead end, appNoCf = with no cf-ray ──
+    const cfRay = { 'cf-ray': '8f0000000000stub-DTW' };
+    if (!!app.on && app.on.firm === true && !url.startsWith('/client/v4')) {
+      const viaFirm = headers.host === app.on.throughHost;
+      const viaApp = !!app.on.appThroughHost && headers.host === app.on.appThroughHost;
+      if (viaFirm) {
+        if (app.on.open && url === app.on.open) return { status: 200, text: '<!doctype html><title>the staff app</title>', headers: { 'content-type': 'text/html; charset=utf-8', ...cfRay } };
+        const dead = landingHostAnswer(method, url, { fromFrontDoor: true, deadUrl: app.on.deadUrl || null, canonical: app.on.canonical || null });
+        if (dead) return { ...dead, headers: { ...dead.headers, ...(app.on.deadCache ? { 'cache-control': app.on.deadCache } : {}), ...(app.on.cache ? { 'cf-cache-status': app.on.cache } : {}), ...cfRay } };
+      }
+      if (method === 'GET' && url === '/theme.css') return { status: 200, text: viaFirm && app.on.poison ? ':root{--other:1}' : THEME_CSS, headers: { 'content-type': 'text/css; charset=utf-8', ...(viaFirm && app.on.cache ? { 'cf-cache-status': app.on.cache } : {}), ...(viaFirm ? cfRay : {}) } };
+      if (method === 'GET' && url === '/scripts.js') {
+        if (viaApp && app.on.crossPoison) return { ...landingHostAnswer('GET', url, { deadUrl: app.on.deadUrl || null }), headers: { 'cache-control': 'no-store', ...cfRay } };
+        return { status: 200, text: 'console.log("the staff shell")', headers: { 'content-type': 'application/javascript; charset=utf-8', ...(viaApp && !app.on.appNoCf ? cfRay : {}) } };
+      }
     }
     // ── a portal host: the allowlist comes first, as the gate does in the app (API calls share this server's address) ──
     const viaPortal = !!app.on && app.on.portal === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4');
@@ -445,7 +473,7 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     return null;
   }
 
-  const server = http.createServer((req, res) => {
+  const listener = (req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -469,12 +497,16 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       if (out.delayMs) setTimeout(send, out.delayMs).unref();
       else send();
     });
-  });
+  };
+  const server = http.createServer(listener);
+  // a second address of the same stand-in: a second HOSTNAME as far as the app can tell (its Host header differs)
+  const server2 = http.createServer(listener);
 
   return {
     requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, addSaasZone, seedHostname, walk, app,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
-    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+    listenAlso: () => new Promise((resolve) => server2.listen(0, '127.0.0.1', () => resolve(server2.address().port))),
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server2.closeAllConnections(); const done = () => server.close(() => resolve()); if (server2.listening) server2.close(done); else done(); }),
   };
 }
 

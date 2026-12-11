@@ -190,7 +190,7 @@ body. Governing migrations in `ref/migrations/`.*
   rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
   **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
   `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
-  `secret` | `rotate` | `host` | `prove` | `platform` | `hostname`, each read-only without `--apply`, no prompt, a time
+  `secret` | `rotate` | `host` | `prove` | `platform` | `hostname` | `zone`, each read-only without `--apply`, no prompt, a time
   limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
   through one masker; the Cloud Run env var, the Worker route (or Custom Domain) and the zone
   Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
@@ -221,8 +221,35 @@ body. Governing migrations in `ref/migrations/`.*
   there on every run. A row's role is read by ONE reader (`lib.js` `roleOf`, `lib/publicHosts.js`
   `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
   already read so); a role outside app / public / portal is a NO-GO naming the row, never a
-  fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host behind the Worker (the
-  crossover) is covered by neither stage yet. A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
+  fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host (a public row with no brand and no custom
+  hostname id — `brand_id` decides; hosts-routes S5d, built and rehearsed against the stand-in only, never run for real; runbook,
+  "The firm's own hosts (4lsg.com, www)") is the app on every path, so it is judged as a WHOLE hostname: by a route `<host>/*`
+  only — a Custom Domain is a ✗ in `check` and a refusal in `prove`, because it replaces the DNS record whose "DNS only" switch is
+  the undo — and `check` reads the Cloud Run domain mapping that undo rests on (`gcloud beta run domain-mappings describe`; READ and
+  missing / not ready / another service's is a ✗ — a NO-GO while the host is neither routed nor answered through Cloudflare, a ✗
+  that is printed and does not decide once it is; unread is a `!`; never a ✓). `prove`, before any request carries the key: the whole-host judgement, the keyless
+  question per family, then the landing boundary without a key (`FIRM_DEAD_ENDS` each a 302 to a site or a 404, `no-store`, never
+  a 200; `/api/manage-config` and `/theme.css` twice, not from Cloudflare's cache, the css byte-for-byte the app's own); then the
+  key, to the diagnostic path only; last a cross-host cache proof (`/scripts.js` on the public host, then on a routed app host,
+  which must get the app's own 200) — not made without such a host, and then the GO line says EXCEPT. A public row that REDIRECTS
+  to its primary (`redirect_to_primary` = 1 and not its group's leader — `groupPrimary` / `redirectsToPrimary`, compared with the
+  real `lib/publicHosts.js` on a real engine) answers every GET with that 302 before the allowlist is acted on, so `check`'s host
+  line, the keyless question and every keyed request are a POST there, and its boundary is "every GET is the 302 to the same path
+  on the primary"; the stand-in's copy of that step is pinned to `routes/pageLanding.js` — change the canonicalize step or
+  `landingAllowed`'s `/theme.css` / `/api/manage-config` lines and the copy in one slice. `zone --export <file> [--zone]
+  [--proxied a,b]` is READ-ONLY and writes nothing (no database, GET only, the API token of the `hostname` stages; no child but
+  the `git rev-parse` that finds the config when `--config` is not given): the export is a hand-made copy of the old DNS host
+  (`scripts/front-door/zoneExport.js`: the strict JSON format, a strict Markdown-table converter that refuses whatever it would
+  skip or guess, how records compare; the export stays out of the repo), so THREE things are held to each other — the OLD HOST's
+  own nameservers (while the world's NS records do not name Cloudflare: every export set, every set Cloudflare lists, and always
+  the apex MX / TXT / A / AAAA and `_dmarc`, both directions; a dead name proven at its doubled name and not as typed; a wildcard
+  found by asking a name nobody made), Cloudflare's record list (every page, both directions; an extra there is reported with
+  what the old host answered for it, never a flat "delete it") and each ASSIGNED nameserver. Every nameserver question goes to
+  each address by itself (a disagreement or a silent server is a ✗). Apex `NS` is compared nowhere; `SRV` / `CAA` are counted,
+  never compared as text (a `!`). Not found by anything: a record at a name nobody listed. `--proxied` is the exact set of proxied names; an entry marked
+  `"drop": true` with a `"reason"` is deliberately not copied and a ✗ if found; a name ending `<zone>.<zone>` (a registrar that
+  appends the zone to a host typed in full) is dead and must be entered under that real name or marked dropped — never as typed,
+  which at Cloudflare lands on the apex; no `TXT` value is ever printed. A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
   only, never run against the real account; the platform zone is not in the account yet; runbook, "A client's own hostname
   (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
   Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`

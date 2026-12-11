@@ -1060,6 +1060,7 @@ scripts/front-door/lib.js
 scripts/front-door/stubCloudflareApi.js
 scripts/front-door/stubRun.js
 scripts/front-door/testDb.js
+scripts/front-door/zoneExport.js
 scripts/frontDoor.js
 scripts/genTypeKeyBackfill.js
 scripts/gen_signatures.js

@@ -889,6 +889,54 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
   });
 
   // ───────────────────────────────────────────────────────────────────────────
+  // S5d: a FIRM's public hosts — which row the app redirects to which
+  // ───────────────────────────────────────────────────────────────────────────
+  describe('a public row\'s primary and whether it redirects: the script\'s reading is the real lib/publicHosts\', row for row', () => {
+    const FDS = require('../scripts/frontDoor');
+    const judge = async () => {
+      jest.resetModules();
+      const publicHosts = require('../lib/publicHosts');
+      publicHosts._test({ db: conn, resetCache: true });
+      // a group with no row marked primary makes the lib say so on the console: expected in two fixtures
+      const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await publicHosts.prime();
+        const hosts = await L.readHosts(conn);
+        const pub = hosts.filter((h) => h.status === 'active' && L.roleOf(h) === 'public');
+        const ours = pub.map((h) => [h.hostname, FDS.groupPrimary(hosts, h), FDS.redirectsToPrimary(hosts, h)]);
+        const apps = pub.map((h) => [h.hostname, publicHosts.primaryOfGroup(h.hostname), publicHosts.redirectsToPrimary(h.hostname)]);
+        return { ours, apps, n: pub.length };
+      } finally { quiet.mockRestore(); publicHosts._test({ db: null, resetCache: true }); }
+    };
+
+    test.each([
+      ['the firm\'s apex primary and www flagged; a brand with its own pair; rows that are off, app and portal', [
+        "('office.firm-site.test', 'app', 1, 1, NULL, 'active')", "('www.firm-site.test', 'public', 0, 1, NULL, 'active')", "('firm-site.test', 'public', 1, 0, NULL, 'active')",
+        "('www.brand-site.test', 'public', 0, 1, 7, 'active')", "('brand-site.test', 'public', 1, 0, 7, 'active')", "('old.firm-site.test', 'public', 1, 1, NULL, 'off')", "('portal.firm-site.test', 'portal', 1, 1, NULL, 'active')",
+      ], [['www.firm-site.test', 'firm-site.test', true], ['firm-site.test', 'firm-site.test', false], ['www.brand-site.test', 'brand-site.test', true], ['brand-site.test', 'brand-site.test', false]]],
+      ['no row is marked primary: the lowest id leads its group, and the flag on that row redirects nothing', [
+        "('www.firm-site.test', 'public', 0, 1, NULL, 'active')", "('firm-site.test', 'public', 0, 1, NULL, 'active')", "('b.brand-site.test', 'public', 0, 1, 7, 'active')", "('a.brand-site.test', 'public', 0, 1, 7, 'active')",
+      ], [['www.firm-site.test', 'www.firm-site.test', false], ['firm-site.test', 'www.firm-site.test', true], ['b.brand-site.test', 'b.brand-site.test', false], ['a.brand-site.test', 'b.brand-site.test', true]]],
+      ['the flagged row is alone in its group: the firm\'s primary is off, a brand has one host', [
+        "('firm-site.test', 'public', 1, 0, NULL, 'off')", "('www.firm-site.test', 'public', 0, 1, NULL, 'active')", "('brand-site.test', 'public', 0, 1, 7, 'active')",
+      ], [['www.firm-site.test', 'www.firm-site.test', false], ['brand-site.test', 'brand-site.test', false]]],
+      ['the flag off everywhere: nothing redirects; a firm with only a brand\'s primary beside it leads itself', [
+        "('brand-site.test', 'public', 1, 0, 7, 'active')", "('firm-site.test', 'public', 0, 0, NULL, 'active')", "('www.firm-site.test', 'public', 0, 0, NULL, 'active')",
+      ], [['brand-site.test', 'brand-site.test', false], ['firm-site.test', 'firm-site.test', false], ['www.firm-site.test', 'firm-site.test', false]]],
+      ['a later row marked primary outranks an earlier one', [
+        "('www.firm-site.test', 'public', 0, 1, NULL, 'active')", "('go.firm-site.test', 'public', 0, 1, NULL, 'active')", "('firm-site.test', 'public', 1, 1, NULL, 'active')",
+      ], [['www.firm-site.test', 'firm-site.test', true], ['go.firm-site.test', 'firm-site.test', true], ['firm-site.test', 'firm-site.test', false]]],
+    ])('%s', async (_n, values, want) => {
+      await conn.query(`INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES ${values.join(', ')}`);
+      const { ours, apps, n } = await judge();
+      expect(n).toBe(want.length);
+      const byName = (a, b) => (a[0] < b[0] ? -1 : 1);
+      expect([...apps].sort(byName)).toEqual([...want].sort(byName));          // the fixture says what the APP does…
+      expect([...ours].sort(byName)).toEqual([...apps].sort(byName));          // …and the script reads the same rows the same way
+    });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
   // The stages, through main(), on the real connection
   // ───────────────────────────────────────────────────────────────────────────
   describe('the secret and rotate stages (main)', () => {

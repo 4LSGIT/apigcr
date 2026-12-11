@@ -47,6 +47,16 @@
  *     certificate, or routes a client's hostname to the Worker. On a client
  *     hostname the stand-in answers as the app's landing-host dead end does
  *     (landingHostAnswer, a copy) — not the app itself.
+ *   - the crossover itself (step 14): the firm's whole public host and its
+ *     redirecting `www` are answered by the same copy (landingHostAnswer,
+ *     with its `canonical`), and the routed app host of the cross-host cache
+ *     proof is the stand-in's second address. It shows what `check` and
+ *     `prove` ask, in which order and by which method, and what they conclude
+ *     — not DNS, not the proxy, not a Worker, and not the Cloud Run domain
+ *     mapping (gcloud is never asked in a rehearsal: `check` says so with a !).
+ *     The `zone` stage is not rehearsed at all (it refuses under
+ *     FRONT_DOOR_STUB=1): tests/frontDoorScript.test.js replaces its API and
+ *     its resolver.
  */
 'use strict';
 
@@ -76,6 +86,10 @@ const PZ = 'client-hosts.test';
 const CLIENT = 'book.client-firm.test';
 const API_TOKEN = 'stub-api-token-' + 'Q'.repeat(30);
 const MIGRATION = path.join(ROOT, 'scripts', 'hostsS5bCustomHostname.js');
+// the firm's own public hosts — the crossover: a zone of the account whose apex is the app on every path, and its
+// `www`, whose row redirects every GET to that apex
+const FIRM_PUB = 'firm-site.test';
+const FIRM_WWW = 'www.' + FIRM_PUB;
 const DB_URL = process.env.FRONT_DOOR_TEST_DB_URL || 'mysql://root@127.0.0.1:3379/yc_frontdoor_test';
 
 let failed = 0;
@@ -831,6 +845,96 @@ function runStage(args, env, script = SCRIPT) {
     check('step 13: the API token went only to custom-hostname paths, in the Authorization header', all13.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN) || q.url.includes(API_TOKEN) || q.body.includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN && !q.url.includes(API_TOKEN) && !q.body.includes(API_TOKEN)));
     check('step 13: wrangler\'s login token never went to a custom-hostname path', chReqs(all13).every((q) => !JSON.stringify(q.headers).includes(TOKEN)));
     check('step 13: the changing requests were only POST …/custom_hostnames and DELETE …/custom_hostnames/<id>, on the platform zone', mutating(all13).every((q) => (q.method === 'POST' && q.url === `/client/v4/zones/${pz.id}/custom_hostnames`) || (q.method === 'DELETE' && q.url === `/client/v4/zones/${pz.id}/custom_hostnames/${rec.id}`)), [...new Set(mutating(all13).map((q) => q.method + ' ' + q.url))].join(' ; '));
+
+    // ── 14. the firm's own public hosts (the crossover): the whole hostname, the landing boundary, a redirecting www ──
+    say('\n── 14. a FIRM\'s whole public host: check, then prove — the whole hostname, the keyless question, the landing boundary, and only then the key');
+    const mark14 = stub.requests.length;
+    const port2 = await stub.listenAlso();
+    const THROUGH = `127.0.0.1:${port}`;
+    const APP_THROUGH = `127.0.0.1:${port2}`;
+    await conn.query("INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'public', 1, 0, NULL, 'active'), (?, 'public', 0, 1, NULL, 'active')", [FIRM_PUB, FIRM_WWW]);
+    const fz = stub.addZone(FIRM_PUB);
+    const fRoute = (host, p, script) => ({ id: (++rid).toString(16).padStart(32, '0'), pattern: host + p, script });
+    const env14 = { ...env, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin, FRONT_DOOR_STUB_APP_HOST_URL: `http://${APP_THROUGH}` };
+    const st14 = (title, args, expectOk) => stage(title, args, expectOk, cfg, env14);
+    const asked14 = (x, hostHeader) => x.reqs.filter((q) => !q.url.startsWith('/client/v4') && q.headers.host === hostHeader);
+    const DIAG_PATH = '/api/readonly/front-door';
+
+    r = await st14('check --host <firm public host>: nothing routed', ['check', '--host', FIRM_PUB], true);
+    check('next is the runbook section "The firm\'s own hosts", not prove, and not the brand section\'s eight routes', /is a public host of the firm; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "The firm's own hosts \(4lsg\.com, www\)"/.test(r.last) && !/prove --host|someone else's site|expected routes/.test(r.last), r.last);
+    check('the undo is a line of its own: in a rehearsal gcloud is not asked, and the line says so with a !', /! Cloud Run domain mapping of firm-site\.test \(the undo\)\s+not read: a rehearsal asks gcloud nothing/.test(r.out));
+    fz.routes.push(...['/b/*', '/api/book/*', '/api/readonly/front-door*'].map((p) => fRoute(FIRM_PUB, p, 'yc-front-door')));
+    r = await st14('check --host <firm public host>: only path routes go to the Worker', ['check', '--host', FIRM_PUB], true);
+    check('not "routed": a ! naming them, and never prove', /! routes sending only part of firm-site\.test to the Worker\s+firm-site\.test\/b\/\*; /.test(r.out) && /the whole hostname does not go to the Worker yet/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    fz.routes.splice(0);
+    fz.routes.push(fRoute(FIRM_PUB, '/*', 'yc-front-door'), fRoute(FIRM_WWW, '/*', 'yc-front-door'));
+    r = await st14('check --host <firm public host>: <host>/* names the Worker', ['check', '--host', FIRM_PUB], true);
+    check('GO to prove — and no ✗ calling <host>/* "more of the host than expected" (what a brand\'s host would get)', r.last.endsWith(`is a public host of the firm and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${FIRM_PUB}`) && !/route sending more of|expected routes of/.test(r.out), r.last);
+    stub.domains.push({ id: 'd14', hostname: FIRM_PUB, service: 'yc-front-door', zone_id: fz.id, zone_name: FIRM_PUB });
+    r = await st14('check --host <firm public host>: the host is a Custom Domain of the Worker', ['check', '--host', FIRM_PUB], false);
+    check('a ✗: a Custom Domain replaces the DNS record that is the undo', /✗ Custom Domain firm-site\.test\s+firm-site\.test → yc-front-door — a Custom Domain replaces the hostname's DNS record/.test(r.out) && /marked ✗/.test(r.last), r.last);
+    r = await st14('prove --host <firm public host>: the host is a Custom Domain of the Worker', ['prove', '--host', FIRM_PUB], false);
+    check('refused before anything was asked of the host; no key sent', /is a Custom Domain of yc-front-door — a Custom Domain replaces/.test(r.last) && keyed(r.reqs).length === 0 && asked14(r, THROUGH).length === 0, r.last.slice(0, 200));
+    stub.domains.pop();
+
+    const firmOn = (over = {}) => ({ key: SESSION_KEY, host: FIRM_PUB, kind: 'public', mode: 'accept', throughHost: THROUGH, appThroughHost: APP_THROUGH, firm: true, deadUrl: 'https://firm-main.test/', cache: null, ...over });
+    stub.app.on = firmOn({ keyless: 'bare401' });
+    r = await st14('prove --host <firm public host>: without a key the host answers a bare 401', ['prove', '--host', FIRM_PUB], false);
+    check('refused; NO request carried the session key, and nothing but the keyless question was asked of the host', /answered 401 without a key but with no cf-ray header/.test(r.last) && keyed(r.reqs).length === 0 && asked14(r, THROUGH).every((q) => q.url === DIAG_PATH && q.method === 'GET'), r.last.slice(0, 200));
+    for (const [over, what, re] of [
+      [{ open: '/index.html' }, 'the staff shell answers /index.html', /does not answer as a public host of the firm: \/index\.html answered 200 .*a file or a route of the staff app/],
+      [{ deadCache: 'public, max-age=60' }, 'a dead end without no-store', /\/ answered 302 to https:\/\/firm-main\.test\/ with Cache-Control "public, max-age=60", not a landing host's dead end/],
+      [{ cache: 'HIT' }, 'Cloudflare\'s cache serves the allowlisted files', /\/api\/manage-config twice: cf-cache-status HIT, HIT — Cloudflare's cache is in the path/],
+      [{ poison: true }, '/theme.css is not the app\'s own bytes', /\/theme\.css through the host is not byte-for-byte the app's own/],
+    ]) {
+      stub.app.on = firmOn(over);
+      r = await st14(`prove --host <firm public host>: ${what}`, ['prove', '--host', FIRM_PUB], false);
+      check('the landing boundary fails BEFORE any request carries the session key', re.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed; ${r.last.slice(0, 220)}`);
+    }
+    stub.app.on = firmOn();
+    r = await st14('prove --host <firm public host>', ['prove', '--host', FIRM_PUB], true);
+    check('GO naming what is left by hand', r.last === `GO — every proof passed through the firm's public host ${FIRM_PUB}. Next: Fred: open a booking link, a form and a manage link on ${FIRM_PUB} by hand (runbook, "The firm's own hosts (4lsg.com, www)")`, r.last);
+    check('the order: Cloudflare\'s lists, the keyless question, every path of the landing boundary without a key — and only then the first request with the key', (() => {
+      const mine = asked14(r, THROUGH);
+      const first = mine.findIndex((q) => keyed([q]).length);
+      const pre = mine.slice(0, first);
+      const firstHost = r.reqs.findIndex((q) => !q.url.startsWith('/client/v4'));
+      return first > 0 && keyed(pre).length === 0 && pre[0].url === DIAG_PATH
+        && ['/', '/login', '/index.html', '/scripts.js', '/api/version', '/api/manage-config', '/theme.css'].every((p) => pre.some((q) => q.url === p && q.method === 'GET'))
+        && pre.filter((q) => q.url === '/theme.css').length === 2 && pre.filter((q) => q.url === '/api/manage-config').length === 2
+        && r.reqs.slice(0, firstHost).some((q) => /\/workers\/routes$/.test(q.url)) && r.reqs.slice(0, firstHost).some((q) => /\/workers\/domains\?/.test(q.url));
+    })());
+    check('the session key went to the diagnostic path only — through the host and on the app\'s own — and never to the routed app host', keyed(r.reqs).length > 3 && keyed(r.reqs).every((q) => q.url.replace(/\?.*/, '') === DIAG_PATH) && keyed(asked14(r, APP_THROUGH)).length === 0);
+    check('the cross-host cache proof was made: /scripts.js on the public host, then on the routed app host, then on the app\'s own', /✓ cross-host: firm-site\.test\/scripts\.js answered 302 \(its own answer\), and the app host firm\.example-platform\.test asked next got the 200/.test(r.out) && asked14(r, APP_THROUGH).length === 1 && asked14(r, APP_THROUGH)[0].url === '/scripts.js');
+    check('the proofs say whose host it is, and the output holds no key', /✓ the host is a public host, and its row carries no brand: the firm's own/.test(r.out) && !r.out.includes(SESSION_KEY) && !/refused to send the session key/.test(r.out));
+    stub.app.on = firmOn({ crossPoison: true });
+    r = await st14('prove --host <firm public host>: the app host is handed the public host\'s dead end for /scripts.js', ['prove', '--host', FIRM_PUB], false);
+    check('NO-GO: the cross-host cache proof failed, by name', /1 proof\(s\) failed through firm-site\.test: cross-host cache\./.test(r.last) && /✗ cross-host cache: after firm-site\.test\/scripts\.js answered 302, the app host firm\.example-platform\.test answered 302 /.test(r.out), r.last);
+    stub.app.on = firmOn();
+    r = await stage('prove --host <firm public host>: no routed app host is named to the rehearsal', ['prove', '--host', FIRM_PUB], true, cfg, { ...env14, FRONT_DOOR_STUB_APP_HOST_URL: '' });
+    check('GO, and the verdict says the cross-host cache proof was NOT made', /EXCEPT the cross-host cache proof, which was not made/.test(r.last) && /! NOT proven: that the public host's answer for \/scripts\.js never reaches an app host/.test(r.out), r.last);
+
+    // www: its row redirects every GET to the primary — the keyless question and every keyed request are a POST
+    stub.app.on = firmOn({ host: FIRM_WWW, canonical: FIRM_PUB });
+    r = await st14('check --host <the firm\'s www>', ['check', '--host', FIRM_WWW], true);
+    check('GO to prove: www is judged as a whole hostname too', r.last.endsWith(`Next: node scripts/frontDoor.js prove --host ${FIRM_WWW}`), r.last);
+    r = await st14('prove --host <the firm\'s www> (redirect_to_primary = 1)', ['prove', '--host', FIRM_WWW], true);
+    check('GO', r.last.startsWith(`GO — every proof passed through the firm's public host ${FIRM_WWW}.`), r.last);
+    check('through the host the diagnostic path was only ever asked by POST — the keyless question first — and every other path by GET', (() => {
+      const mine = asked14(r, THROUGH);
+      const diag = mine.filter((q) => q.url.replace(/\?.*/, '') === DIAG_PATH);
+      return diag.length > 3 && diag.every((q) => q.method === 'POST') && keyed([diag[0]]).length === 0 && mine.filter((q) => q.url.replace(/\?.*/, '') !== DIAG_PATH).every((q) => q.method === 'GET') && keyed(mine).every((q) => q.method === 'POST');
+    })());
+    check('every GET was shown to be the redirect to the same path on the primary', /✓ every GET is a 302 to the same path on the primary firm-site\.test, no-store, passed on unfollowed/.test(r.out) && /Its row REDIRECTS to the primary firm-site\.test/.test(r.out));
+    stub.app.on = firmOn({ host: FIRM_WWW });          // the app does NOT redirect: it serves www in place
+    r = await st14('prove --host <the firm\'s www>: the app serves www in place instead of redirecting', ['prove', '--host', FIRM_WWW], false);
+    check('refused before the key: not the redirect to the primary', /does not answer as a public host that redirects to its primary firm-site\.test: \/ answered 302 to https:\/\/firm-main\.test\/ .*not a 302 to https:\/\/firm-site\.test\//.test(r.last) && keyed(r.reqs).length === 0, r.last.slice(0, 240));
+    r = await st14('zone: not rehearsed', ['zone', '--export', path.join(tmp, 'no-such-export.json')], false);
+    check('refused under FRONT_DOOR_STUB=1, nothing asked', /zone is not rehearsed against the stand-in API/.test(r.last) && r.reqs.length === 0, r.last);
+    stub.app.on = null;
+    const all14 = stub.requests.slice(mark14);
+    check('step 14: nothing was changed anywhere — every API request was a GET', mutating(all14).length === 0);
+    check('step 14: the session key went only to the diagnostic path', keyed(all14).every((q) => q.url.replace(/\?.*/, '') === DIAG_PATH));
 
     // ── across the whole run ──────────────────────────────────────────────────
     say('\n── across the whole run');

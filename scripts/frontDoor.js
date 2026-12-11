@@ -27,6 +27,10 @@
  *                                                         once Cloudflare reports it ready
  *   node scripts/frontDoor.js hostname remove --host H [--apply]
  *                                                         the row off, then the custom hostname deleted
+ *   node scripts/frontDoor.js zone --export F [--zone Z] [--proxied H,…]
+ *                                                         read-only: a zone's DNS records at Cloudflare (the API and
+ *                                                         its assigned nameservers) against a saved export of the
+ *                                                         old DNS host; writes nothing anywhere
  *   (status = check)
  *
  * EVERY STAGE: no prompt; a time limit on every external call; read-only
@@ -50,8 +54,18 @@
  * `check --host` counts it as routed when a route of that hostname names the
  * Worker, and `prove --host` picks its proofs by the ROLE of the host's active
  * row — for a public row it asks only paths that are routed (runbook, "A
- * brand's public host on someone else's site"). A FIRM's public host is the
- * crossover and is not here. A PORTAL host (role portal) is a hostname of ours
+ * brand's public host on someone else's site"). A FIRM's public host (a public
+ * row with no brand and no custom hostname id) is the app on every path: the
+ * WHOLE hostname goes to the Worker by a route `<host>/*` — never a Custom
+ * Domain, which would replace the DNS record that is the undo — `check --host`
+ * judges it as it judges a portal host and reads the Cloud Run domain mapping
+ * the undo rests on (read and gone before the host is routed or proxied: a ✗
+ * and a NO-GO — no undo, do not start; afterwards a ✗ that is printed and does
+ * not decide; unread: a `!`), and `prove --host` shows the whole hostname, asks the
+ * keyless question per address family and the landing boundary without a key,
+ * and only then sends the key, to the diagnostic path alone; a row that
+ * redirects to its primary (`www`) is asked by POST (runbook, "The firm's own
+ * hosts (4lsg.com, www)"). Its row is not written here. A PORTAL host (role portal) is a hostname of ours
  * that serves the client portal and nothing else (routes/pageLanding.js): the
  * WHOLE hostname goes to the Worker, as an app host's does; `host --portal`
  * writes its row, `check --host` counts it as routed only when a Custom Domain
@@ -147,7 +161,9 @@ const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const dns = require('dns');
 const L = require('./front-door/lib');
+const Z = require('./front-door/zoneExport');
 
 const { go, noGo, Stop } = L;
 const ROOT = path.join(__dirname, '..');
@@ -167,6 +183,17 @@ const PORTAL_ASSET = '/portal/portal.js';
 const PORTAL_BRANDING = '/api/portal/branding';
 const PORTAL_404 = Object.freeze(['/login', '/index.html', '/scripts.js', '/api/version', '/api/portal-access-admin/x', '/api/portal/..%2f..%2findex.html']);
 const CLIENT_RUNBOOK = 'runbook, "A client\'s own hostname (Cloudflare for SaaS)"';
+const FIRM_RUNBOOK = 'runbook, "The firm\'s own hosts (4lsg.com, www)"';
+// What `prove` asks of a FIRM's whole public host without a key, before any request carries one. The host is a
+// landing host of the app (routes/pageLanding.js): each of FIRM_DEAD_ENDS is a DEAD END there — a 302 to the firm's
+// site or a 404, `no-store` — where the staff app would answer 200 (`/` and `/login` are dead ends only while the
+// firm has bound no address or page to them: a failure there says so); FIRM_OPEN is served to anybody; FIRM_ASSET is a
+// file of the landing allowlist that Cloudflare caches by its extension unless the zone's Cache Rule stops it.
+const FIRM_DEAD_ENDS = Object.freeze(['/', '/login', '/index.html', '/scripts.js', '/api/version']);
+const FIRM_OPEN = '/api/manage-config';
+const FIRM_ASSET = '/theme.css';
+// the file whose answer differs by host kind: a dead end on a public host, the staff shell's script on an app host
+const CROSS_HOST_PATH = '/scripts.js';
 // What `prove` asks of a CLIENT hostname besides the diagnostic route, all without a key. The host is a landing
 // host of the app (a public row): every path that is not on the landing allowlist, and no live page's slug, is a
 // DEAD END there — a 302 to the brand's or the firm's site, or a 404, each `Cache-Control: no-store`
@@ -180,20 +207,20 @@ const CLIENT_OPEN = '/api/manage-config';
 // The API token of the custom-hostname calls: the first of these the environment holds.
 const API_TOKEN_VARS = Object.freeze(['FRONT_DOOR_CF_API_TOKEN', 'CF_FULL_ACCESS_TOKEN']);
 const HOSTNAME_ACTIONS = ['add', 'status', 'remove'];
-const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'prove', 'platform', 'hostname'];
+const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'prove', 'platform', 'hostname', 'zone'];
 const UPLOAD_BYTES = 20 * 1024 * 1024;
 const LOG_LIMIT = 1000;
 // Not application/octet-stream: a pathless express.raw for that type, mounted by
 // another route file, may buffer the body (12 MB cap) before the route sees it.
 const PROOF_TYPE = 'application/vnd.yisracase.proof';
-const T = { wrangler: 120000, deploy: 180000, gcloud: 60000, git: 30000, http: 20000, upload: 120000 };
+const T = { wrangler: 120000, deploy: 180000, gcloud: 60000, git: 30000, http: 20000, upload: 120000, dns: 10000 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Arguments
 // ─────────────────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const a = { stage: null, action: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false, public: false, portal: false, brand: null };
+  const a = { stage: null, action: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false, public: false, portal: false, brand: null, export: null, zone: null, proxied: null };
   const rest = [...argv];
   while (rest.length) {
     const x = rest.shift();
@@ -215,6 +242,9 @@ function parseArgs(argv) {
     } else if (x === '--host') a.host = val('--host');
     else if (x === '--config') a.config = val('--config');
     else if (x === '--app-url') a.appUrl = val('--app-url');
+    else if (x === '--export') a.export = val('--export');
+    else if (x === '--zone') a.zone = val('--zone');
+    else if (x === '--proxied') a.proxied = val('--proxied').split(',').map((h) => h.trim()).filter(Boolean);
     else if (x.startsWith('--')) throw new Stop(`unknown argument ${x.slice(0, 40)}`);
     else if (a.stage == null) a.stage = x;
     else if (a.stage === 'hostname' && a.action == null) a.action = x;
@@ -223,7 +253,15 @@ function parseArgs(argv) {
   if (!a.stage) throw new Stop(`name a stage: ${STAGES.join(' | ')}`);
   if (!STAGES.includes(a.stage)) throw new Stop(`unknown stage "${a.stage.slice(0, 40)}" — the stages are ${STAGES.join(' | ')}`);
   if (a.stage === 'status') a.stage = 'check';
-  if (a.apply && (a.stage === 'check' || a.stage === 'prove' || a.stage === 'platform')) throw new Stop(`${a.stage} is read-only and takes no --apply`);
+  if (a.apply && (a.stage === 'check' || a.stage === 'prove' || a.stage === 'platform' || a.stage === 'zone')) throw new Stop(`${a.stage} is read-only and takes no --apply`);
+  // `zone`: a zone's records against a saved export — its own three arguments, and none of the others
+  if (a.stage !== 'zone' && (a.export != null || a.zone != null || a.proxied != null)) throw new Stop('--export, --zone and --proxied belong to zone');
+  if (a.stage === 'zone') {
+    if (!a.export) throw new Stop(`zone needs --export <file> — the saved export of the old DNS host's records, as JSON (scripts/front-door/zoneExport.js says how it is written): ${CMD} zone --export <file>`);
+    if (a.host != null || a.public || a.portal || a.brand != null || a.allowOtherZone || a.direct || a.appUrl != null) throw new Stop('zone takes --export, --zone and --proxied: it reads a whole zone, not a host');
+    if (a.zone != null && (!L.isHostname(a.zone) || !a.zone.includes('.'))) throw new Stop('--zone is not a lower-case DNS zone name');
+    for (const h of a.proxied || []) if (!L.isHostname(h)) throw new Stop('--proxied is a comma-separated list of lower-case DNS host names (the records that are meant to be proxied; leave it out when none is)');
+  }
   if (a.direct && a.stage !== 'prove') throw new Stop('--direct belongs to prove');
   // `hostname <add | status | remove>`: a client's own hostname. --brand names the owner at `add` and nowhere else.
   const adds = a.stage === 'hostname' && a.action === 'add';
@@ -280,6 +318,24 @@ function request(url, { method = 'GET', headers = {}, body, family, timeoutMs = 
 }
 
 const json = (r) => { try { return JSON.parse(r.body.toString('utf8')); } catch (_) { return null; } };
+
+/**
+ * One DNS question with a time limit: `servers` null = this machine's
+ * resolver, else the addresses to ask directly (a zone's own nameservers).
+ * → what node:dns `resolve` gives for the type; rejects with the resolver's
+ * error (its `code` says which: ENODATA, ENOTFOUND, ETIMEOUT …).
+ */
+async function dnsAsk(servers, name, type) {
+  const r = new dns.promises.Resolver({ timeout: 3000, tries: 2 });
+  if (servers) r.setServers(servers);
+  let timer;
+  try {
+    return await Promise.race([
+      r.resolve(name, type),
+      new Promise((_, reject) => { timer = setTimeout(() => { r.cancel(); reject(Object.assign(new Error(`no answer within ${Math.round(T.dns / 1000)} s`), { code: 'ETIMEOUT' })); }, T.dns); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 const isLoopbackUrl = (u) => u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -324,7 +380,7 @@ function makeContext(args, deps = {}) {
   }
 
   const ctx = {
-    args, env, out, masker, run, req, sleep, stub, cfg: null, configPath: null, conn: null,
+    args, env, out, masker, run, req, sleep, stub, cfg: null, configPath: null, conn: null, dns: deps.dns || dnsAsk,
     uploadBytes: deps.uploadBytes || UPLOAD_BYTES, tmpDirs: new Set(), inFlight: null, workerDir,
   };
 
@@ -420,6 +476,29 @@ function makeContext(args, deps = {}) {
     return ctx._service;
   };
 
+  /**
+   * The Cloud Run domain mapping of `host` (read-only): what a firm's public
+   * host goes back to when its DNS record is set to DNS only — the undo.
+   * → { exists: true, ready, cert, route } | { missing: true } | { error } | { skipped }
+   *   [gcloud beta run domain-mappings describe: a Knative DomainMapping — spec.routeName, status.conditions[]
+   *    { type: Ready | CertificateProvisioned | DomainRoutable, status: 'True' | … }. UNVERIFIED against the live
+   *    CLI: the shape is read defensively, and anything else is "unread", never a pass]
+   */
+  ctx.domainMapping = async (host) => {
+    if (stub) return { skipped: 'a rehearsal asks gcloud nothing' };
+    const r = await ctx.gcloud(['beta', 'run', 'domain-mappings', 'describe', '--domain', host, '--region', SERVICE.region, '--project', SERVICE.project, '--format=json']);
+    if (!r.ok) {
+      if (!r.timedOut && !r.error && /NOT_FOUND|not found|does not exist|could not be found/i.test(`${r.stdout}\n${r.stderr}`)) return { missing: true };
+      return { error: `gcloud: ${ctx.why(r)}` };
+    }
+    let j = null;
+    try { j = JSON.parse(r.stdout); } catch (_) { /* below */ }
+    const conds = j && j.status && Array.isArray(j.status.conditions) ? j.status.conditions : null;
+    if (!conds) return { error: 'gcloud did not answer a domain mapping with status.conditions' };
+    const is = (t) => conds.some((c) => c && c.type === t && String(c.status) === 'True');
+    return { exists: true, ready: is('Ready'), cert: is('CertificateProvisioned'), route: (j.spec && j.spec.routeName) || null };
+  };
+
   /** Cloudflare's API, GET only, with wrangler's own token. → { status, body } | { error } */
   ctx.cfGet = async (apiPath) => {
     if (!ctx._token) {
@@ -445,11 +524,11 @@ function makeContext(args, deps = {}) {
    * database (never in a rehearsal, never under a test's own env). Masked on
    * sight; a stage that needs it and finds none stops, naming both variables.
    */
-  ctx.apiToken = () => {
+  ctx.apiToken = (what = 'Cloudflare\'s custom-hostname API', perm = 'a token with "SSL and Certificates: Edit" on the platform zone') => {
     if (ctx._apiToken) return ctx._apiToken;
     if (!stub && !deps.env) { require('dotenv').config({ path: path.join(ROOT, '.env') }); maskApiTokens(env); }
     const name = API_TOKEN_VARS.find((k) => typeof env[k] === 'string' && env[k].trim());
-    if (!name) throw new Stop(`this stage calls Cloudflare's custom-hostname API and found no API token: set ${API_TOKEN_VARS[0]} in the environment, or ${API_TOKEN_VARS[1]} (the .env next to scripts/ is read for it) — a token with "SSL and Certificates: Edit" on the platform zone. Nothing was sent`);
+    if (!name) throw new Stop(`this stage calls ${what} and found no API token: set ${API_TOKEN_VARS[0]} in the environment, or ${API_TOKEN_VARS[1]} (the .env next to scripts/ is read for it) — ${perm}. Nothing was sent`);
     // a rehearsal sends everything over plain HTTP to this machine: it takes only a token of the tests' fake shape,
     // so a REAL token exported in the shell is never put on that wire
     if (stub && !/^stub-[A-Za-z0-9-]{8,80}$/.test(env[name].trim())) throw new Stop(`a rehearsal (FRONT_DOOR_STUB=1) uses a fake API token (stub-…): ${name} holds something else, and a real token is never sent to a stand-in. Nothing was sent`);
@@ -667,6 +746,25 @@ async function cloudflareTriggers(ctx, host) {
   return res;
 }
 
+/**
+ * The primary of a public row's own group, as the app picks it [src lib/publicHosts.js: SELECT … ORDER BY
+ * (brand_id IS NULL) DESC, is_primary DESC, id; leader(brand) = the first row of that brand]. `hosts` = L.readHosts.
+ * → the hostname, or null when the group has no active public row. Pure.
+ */
+function groupPrimary(hosts, row) {
+  const same = (a, b) => (a == null ? b == null : b != null && Number(a) === Number(b));
+  const group = (hosts || []).filter((h) => h.status === 'active' && L.roleOf(h) === 'public' && same(h.brand_id, row.brand_id))
+    .sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || Number(a.id) - Number(b.id));
+  return group.length ? group[0].hostname : null;
+}
+
+/** Does the app answer a GET on this public row's host with a redirect to its primary? [src lib/publicHosts.js redirectsToPrimary] Pure. */
+function redirectsToPrimary(hosts, row) {
+  if (!row || Number(row.redirect_to_primary) !== 1) return false;
+  const p = groupPrimary(hosts, row);
+  return p != null && p !== row.hostname;
+}
+
 /** The routes whose pattern covers `host` — an exact host or a leading wildcard (lib routeCoversHost). */
 const routesFor = (routes, host) => (routes || []).filter((r) => L.routeCoversHost(r.pattern, host));
 
@@ -755,6 +853,14 @@ function nextStep(st) {
     if (st.client.keyless === false) return go(`mode ${st.mode}, ${hostArg} is a client hostname and Cloudflare reports its custom hostname active, but asked without a key the host does not answer as the app's key gate (the line above): the client's DNS record, something of the client's in front of us, or a host list an instance has not read yet.`, `look at the client's DNS record, wait a minute, then ${CMD} check --host ${hostArg}`);
     return go(`mode ${st.mode}, ${hostArg} is a client hostname: the platform zone is in order and Cloudflare reports its custom hostname active${st.client.keyless === true ? ', and without a key it answers as the app\'s key gate' : ' (this machine got no answer from the host itself — the ! line above)'}.`, `${CMD} prove --host ${hostArg}`);
   }
+  if (role === 'public' && row.brand_id == null) {
+    // a FIRM's public host: the app answers every path of it, so the whole hostname goes to the Worker — by a route
+    // `<host>/*`, never a Custom Domain (it would replace the DNS record that is the undo). st.unread: false only when
+    // both the routes and the Custom Domains were read; an unread list is never a GO here
+    if (st.unread !== false) return noGo(`${hostArg} is a public host of the firm and its routes or its Custom Domains were not read (the lines above) — whether the whole hostname goes to the Worker, and to nothing else, is not shown. Put the read right, then ${CMD} check --host ${hostArg}.`);
+    if (st.routed !== true) return go(`mode ${st.mode}, ${hostArg} is a public host of the firm; the whole hostname does not go to the Worker yet (no route ${hostArg}/* names it).`, `Fred: ${FIRM_RUNBOOK} (the zone at Cloudflare and ${CMD} zone first, then the Cache Rule, the route ${hostArg}/* and the record proxied), then ${CMD} check --host ${hostArg}`);
+    return go(`mode ${st.mode}, ${hostArg} is a public host of the firm and the whole hostname goes to the Worker.`, `${CMD} prove --host ${hostArg}`);
+  }
   if (role === 'public') {
     // only some paths of a public host are routed, each by a route of its own; a Custom Domain would take the brand's whole site
     // st.missing: the expected path routes (lib PUBLIC_ROUTE_PATHS) that do not name the Worker; not a list = the routes were not read
@@ -778,7 +884,8 @@ function nextStep(st) {
 async function stageCheck(ctx) {
   const { out, args } = ctx;
   const rows = [];
-  const row = (what, value, mark = ' ') => { rows.push([mark, what, value]); };
+  // `said`: a ✗ that is printed and does NOT decide the verdict (the line says why) — one use, the undo of a host already routed
+  const row = (what, value, mark = ' ', said = false) => { rows.push([mark, what, value, said]); };
   const st = {};
   let cfg;
 
@@ -867,7 +974,13 @@ async function stageCheck(ctx) {
   st.clientPending = isClientRow('pending');
   const clientAny = hostIsClient || st.clientPending;
   if (clientIds.size) row('client hostnames (rows with a custom hostname id)', [...clientIds].map(([h, c]) => `${h} [${c.status}]`).join('; '));
-  const hostIsPublic = !hostIsClient && !!host && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'public');
+  const pubRow = !hostIsClient && !!host ? hosts.find((h) => h.hostname === host && h.status === 'active' && h.role === 'public') || null : null;
+  // a FIRM's public host (no brand): the app on every path — judged as a whole hostname, like an app or a portal host.
+  // A BRAND's keeps the path-route judgement: its website is somebody else's. Until a row can say "handed whole to
+  // the app", brand_id decides.
+  const hostIsFirm = !!pubRow && pubRow.brand_id == null;
+  const hostIsPublic = !!pubRow && !hostIsFirm;
+  const firmRedirects = hostIsFirm && redirectsToPrimary(hosts, pubRow);
   // a portal host: the whole hostname is ours, as an app host's — and nothing but the Worker may answer any of it
   const hostIsPortal = !!host && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'portal');
   const trig = await cloudflareTriggers(ctx, clientAny ? null : host);
@@ -916,12 +1029,21 @@ async function stageCheck(ctx) {
     if (hostIsPublic) {
       // a Custom Domain makes its Worker the origin of the WHOLE hostname; another Worker's is the brand's own site
       if (dmine.some((d) => d.service === WORKER)) row(`Custom Domain ${host}`, `${show(dmine.filter((d) => d.service === WORKER))} — the Worker is the origin of the WHOLE hostname: the brand's entire site goes to the app. Remove the Custom Domain; a public host takes path routes only (${PUBLIC_RUNBOOK})`, '✗');
+    } else if (hostIsFirm) {
+      // a Custom Domain REPLACES the hostname's DNS record with Cloudflare's own: the record that names Cloud Run — the undo — is gone
+      if (dmine.length) row(`Custom Domain ${host}`, `${show(dmine)} — a Custom Domain replaces the hostname's DNS record, and that record (the Cloud Run domain mapping behind it) is the way back. Remove the Custom Domain; a firm's public host takes the route ${host}/* and a proxied record (${FIRM_RUNBOOK})`, '✗');
     } else if (dmine.some((d) => d.service === WORKER)) st.routed = true;
-    const other = hostIsPublic ? [] : dmine.filter((d) => d.service !== WORKER);
+    const other = hostIsPublic || hostIsFirm ? [] : dmine.filter((d) => d.service !== WORKER);
     if (other.length) row(`Custom Domain ${host}`, `${show(other)} — not ${WORKER}: the host's origin is another Worker; look at it in the dashboard`, '✗');
   }
   // only a host that HAS an app or a portal row: a hostname with no row yet has no kind to judge its routes by
   const hostIsApp = !!host && hosts.some((h) => h.hostname === host && h.status === 'active' && h.role === 'app');
+  if (hostIsFirm && trig.routes) {
+    // path routes naming the Worker: with <host>/* in place they change nothing; without it they are not "routed"
+    const part = wholeHostState(trig.routes, [], host).part;
+    st.part = part.length;
+    if (part.length) row(`routes sending only part of ${host} to the Worker`, `${part.map((r) => r.pattern).join('; ')} — ${st.routed ? `${host}/* already takes every path: these are not needed` : `every other path is answered by whatever the hostname's DNS record names. A firm's public host takes the route ${host}/* (${FIRM_RUNBOOK})`}`, '!');
+  }
   if ((hostIsApp || hostIsPortal) && trig.routes && !st.routed) {
     const part = wholeHostState(trig.routes, [], host).part;
     st.part = part.length;
@@ -932,6 +1054,10 @@ async function stageCheck(ctx) {
   // a public host: an answer that was not read could hide the whole hostname going to the Worker
   if (hostIsPublic && !trig.routes) row(`Worker routes for ${host}`, 'NOT READ (the ! line above) — on a public host nothing is shown about what goes to the Worker; put the read right and run check again', '✗');
   if (hostIsPublic && !trig.domains) row(`Custom Domains for ${host}`, 'NOT READ (the ! line above) — a Custom Domain would hand the whole hostname, the brand\'s own site, to its Worker, and that is not ruled out; put the read right and run check again', '✗');
+
+  // a firm's public host: an unread list could hide another Worker, or none, holding part of the hostname
+  if (hostIsFirm && !trig.routes) row(`Worker routes for ${host}`, 'NOT READ (the ! line above) — that the whole hostname goes to the Worker, and no path of it to another, is not shown; put the read right and run check again', '✗');
+  if (hostIsFirm && !trig.domains) row(`Custom Domains for ${host}`, 'NOT READ (the ! line above) — a Custom Domain would have replaced the DNS record that is the undo, and that is not ruled out; put the read right and run check again', '✗');
 
   // 6. what the host answers now
   // on a public host /api/version is not a routed path; the diagnostic path is
@@ -955,6 +1081,18 @@ async function stageCheck(ctx) {
     } catch (e) {
       row(`https://${host}`, `no answer (${e.message})`, '!');
     }
+  } else if (hostIsFirm) {
+    // a landing host: /api/version is a dead end there; the diagnostic path answers the app's key gate, to the front door
+    // only. A row that redirects to its primary answers a GET with that redirect before anything else: asked by POST
+    try {
+      const r = await ctx.req(`https://${host}${DIAG}`, firmRedirects ? postAsk() : {});
+      st.hostStatus = r.status;
+      st.hostViaCf = !!r.headers['cf-ray'];
+      const why = notOurKeyGate(r);
+      row(`https://${host}${DIAG}${firmRedirects ? ' (POST: the row redirects a GET to its primary)' : ''}`, why ? `${why} — the hostname does not reach the app through the Worker as a public host: its record is not proxied, it is not routed, the Worker lacks a secret, the mode is off, or the app has not read the row yet` : '401 without a key, through Cloudflare — the app\'s key gate: the hostname reaches the app through the Worker', why ? ' ' : '✓');
+    } catch (e) {
+      row(`https://${host}`, `no answer (${e.message})`, '!');
+    }
   } else if (hostIsPortal) {
     // /api/version is a 404 on a portal host; the diagnostic path answers the app's key gate there, and only to the front door
     try {
@@ -975,6 +1113,25 @@ async function stageCheck(ctx) {
       row(`https://${host}`, `no answer (${e.message})`, '!');
     }
   } else row('host', 'no app host row yet and no --host given: nothing to probe');
+
+  // …and a firm host's undo: its DNS record set back to DNS only returns the host to its Cloud Run domain mapping, for
+  // as long as that mapping exists and Google holds a certificate for the name. READ and found gone or not ready:
+  // before the host is routed or proxied that is a reason not to start (✗, NO-GO); once it is, stopping changes
+  // nothing — the ✗ stays as loud and the verdict is the routing's. Not read at all: a `!` with the reason.
+  if (hostIsFirm) {
+    const what = `Cloud Run domain mapping of ${host} (the undo)`;
+    const m = await ctx.domainMapping(host);
+    const started = !!st.routed || !!st.hostViaCf;
+    const tail = started
+      ? ` The host is ALREADY ${st.routed ? 'routed to the Worker' : 'answered through Cloudflare'}, so this does not decide the verdict below — but there is NO way back by DNS until the mapping is put right (${FIRM_RUNBOOK})`
+      : ` The host is not routed or proxied yet: do NOT start without an undo — put the mapping right first (${FIRM_RUNBOOK})`;
+    if (m.skipped) row(what, `not read: ${m.skipped}`, '!');
+    else if (m.error) row(what, `UNREAD — ${m.error}. Whether the undo still exists is not known`, '!');
+    else if (m.missing) row(what, `NONE — gcloud finds no domain mapping of ${host}: setting the DNS record back to DNS only would lead nowhere. The undo is gone.${tail}`, '✗', started);
+    else if (m.route && m.route !== SERVICE.name) row(what, `exists, but maps the name to "${String(m.route).slice(0, 60)}", not ${SERVICE.name}.${tail}`, '✗', started);
+    else if (!m.ready || !m.cert) row(what, `exists, but is not ready (Ready ${m.ready ? 'True' : 'not True'}, CertificateProvisioned ${m.cert ? 'True' : 'not True'}) — DNS only would return the host to a mapping without a valid certificate.${tail}`, '✗', started);
+    else row(what, 'exists, Ready, its certificate provisioned — the DNS record set back to DNS only returns the host to it', '✓');
+  }
 
   // 7. the evidence for `accept`: what mode off has logged
   st.log = { unread: null, incomplete: null };
@@ -1021,7 +1178,7 @@ async function stageCheck(ctx) {
   out('');
   // a client hostname Cloudflare no longer has as ours: its ✗ has ONE way out, and the last line names it
   if (st.client && st.client.record === 'gone') return noGo(`${host} is an active client hostname and Cloudflare no longer has its custom hostname as ours (the ✗ line above) — ${CMD} hostname remove --host ${host} --apply.`);
-  if (rows.some((r) => r[0] === '✗')) return noGo('a line above is marked ✗ — put that right before any stage.');
+  if (rows.some((r) => r[0] === '✗' && !r[3])) return noGo('a line above is marked ✗ — put that right before any stage.');
 
   st.host = host;
   return nextStep(st);
@@ -2042,7 +2199,9 @@ async function proveTarget(ctx, host) {
   const activeRow = async () => {
     const conn = await ctx.db();
     await L.assertHostsShape(conn);
-    const row = (await L.readHosts(conn)).find((r) => r.hostname === host && r.status === 'active') || null;
+    const hosts = await L.readHosts(conn);
+    const found = hosts.find((r) => r.hostname === host && r.status === 'active') || null;
+    const row = found ? { ...found, hosts } : null;
     // a public row that carries a custom hostname id is a CLIENT's own hostname: a zone that is not ours
     const client = (await L.clientHostIds(conn)).get(host);
     if (row && L.roleOf(row) === 'public' && client) return { ...row, client: true };
@@ -2053,13 +2212,19 @@ async function proveTarget(ctx, host) {
   // the row's role, read as the app reads it (lib hostRole); a role that is none of the three is a Stop, never a guess
   const kindOf = (row) => (row ? (row.client === true ? 'client' : L.hostRole(row)) : 'app');
   const brandOf = (row) => (row && row.brand_id != null ? Number(row.brand_id) : null);
+  // a FIRM's public host (a public row with no brand, not a client's): the whole hostname is the app's. `redirect`: the
+  // app answers a GET there with a 302 to `primary`; `appHosts`: the active app rows, for the cross-host cache proof
+  const firmOf = (row) => {
+    if (!row || kindOf(row) !== 'public' || row.brand_id != null) return { firm: false };
+    return { firm: true, redirect: redirectsToPrimary(row.hosts, row), primary: groupPrimary(row.hosts, row), appHosts: row.hosts.filter((h) => h.status === 'active' && L.roleOf(h) === 'app').map((h) => h.hostname) };
+  };
   if (ctx.stub) {
     let u = null;
     try { u = new URL(ctx.env.FRONT_DOOR_STUB_HOST_URL || ''); } catch (_) { /* below */ }
     if (!u || !isLoopbackUrl(u)) throw new Stop('a rehearsal talks to this machine only: FRONT_DOOR_STUB_HOST_URL must be http on 127.0.0.1 or localhost');
     // the scratch database's row decides the proofs; the target stays this machine
     const stubRow = await activeRow();
-    return { app, via: u.origin, kind: kindOf(stubRow), brand: brandOf(stubRow) };
+    return { app, via: u.origin, kind: kindOf(stubRow), brand: brandOf(stubRow), ...firmOf(stubRow) };
   }
   // the app's OWN host: the same origin as the app_url row, port and all — not merely the same name
   if (new URL(app).origin === new URL(`https://${host}`).origin) return { app, via: `https://${host}`, kind: 'app', own: true };
@@ -2067,7 +2232,7 @@ async function proveTarget(ctx, host) {
   if (!row) {
     throw new Stop(`${host} is not an active row of the hosts table, nor the app's own host — a session key is sent only to a host this database names (a typo?). Nothing was sent`);
   }
-  return { app, via: `https://${host}`, kind: kindOf(row), brand: brandOf(row) };
+  return { app, via: `https://${host}`, kind: kindOf(row), brand: brandOf(row), ...firmOf(row) };
 }
 
 // What OUR app answers on the diagnostic path to a request with no key — the
@@ -2129,6 +2294,16 @@ async function assertKeyMayGoToPublicHost(ctx, host, via) {
   return { patterns: cover.map((x) => x.pattern), families };
 }
 
+/**
+ * The diagnostic path asked by POST with an empty body — for a public host
+ * whose row redirects to its primary (`www`): the app canonicalizes a GET /
+ * HEAD there BEFORE its allowlist and serves a POST in place
+ * [src routes/pageLanding.js, the host middleware's step 1], and the route
+ * takes GET and POST alike. Typed as the proof type, so no parser ahead of
+ * the route takes the (empty) body for its own.
+ */
+const postAsk = () => ({ method: 'POST', body: Buffer.alloc(0), headers: { 'content-type': PROOF_TYPE } });
+
 /** The errors that mean "this machine has no road to the host over that address family" — nothing else is untested. */
 const NO_ROAD = new Set(['ENETUNREACH', 'EHOSTUNREACH', 'EADDRNOTAVAIL', 'ENETDOWN', 'ENOTFOUND']);
 
@@ -2139,12 +2314,13 @@ const NO_ROAD = new Set(['ENETUNREACH', 'EHOSTUNREACH', 'EADDRNOTAVAIL', 'ENETDO
  * record). → the families that passed; throws Stop when one ANSWERS as
  * anything else, or when none could be asked.
  */
-async function keylessFamilies(ctx, host, via, unsent, hint = null) {
+async function keylessFamilies(ctx, host, via, unsent, hint = null, post = false) {
   const families = [];
   const unreached = [];
   for (const fam of [4, 6]) {
     let r;
-    try { r = await ctx.req(via + DIAG, { family: fam }); } catch (e) {
+    // `post`: a host whose row redirects to its primary answers a GET with that redirect before anything else
+    try { r = await ctx.req(via + DIAG, post ? { family: fam, ...postAsk() } : { family: fam }); } catch (e) {
       // "untested" is for a family this machine has no road over (no address of that family, no network).
       // Anything else — a reset, a TLS failure, a timeout — is an answer of a kind, from we do not know whom.
       if (!NO_ROAD.has(e.code)) throw new Stop(`over IPv${fam}, ${host}${DIAG} asked without a key ended in ${String(e.code || e.message).slice(0, 60)} — not a missing network, so whatever is there is not shown to be the app. ${unsent}`);
@@ -2172,7 +2348,7 @@ async function keylessFamilies(ctx, host, via, unsent, hint = null) {
  * over each address family (keylessFamilies). Throws Stop otherwise.
  * → { patterns, domain, families }.
  */
-async function assertKeyMayGoToWholeHost(ctx, host, via, runbook, hint = null) {
+async function assertKeyMayGoToWholeHost(ctx, host, via, runbook, hint = null, { post = false, routeOnly = false } = {}) {
   const unsent = 'No request carrying the session key was sent.';
   const trig = await cloudflareTriggers(ctx, host);
   const show = (list, f) => list.map((x) => `${x[f[0]]} → ${x[f[1]] || '(no Worker)'}`).join('; ');
@@ -2181,12 +2357,15 @@ async function assertKeyMayGoToWholeHost(ctx, host, via, runbook, hint = null) {
   const ws = wholeHostState(trig.routes, trig.domains, host);
   if (ws.wins.length) throw new Stop(`a route of the zone that does not name ${WORKER} might take requests for ${host}: ${show(ws.wins, ['pattern', 'script'])} — whatever is behind it would answer them, and it is not known to lose to a route of ours. Repoint or delete it (${runbook}). ${unsent}`);
   if (ws.otherDomains.length) throw new Stop(`${host} is a Custom Domain of another Worker: ${show(ws.otherDomains, ['hostname', 'service'])} — the key would go to it. Remove that Custom Domain (${runbook}). ${unsent}`);
+  // a FIRM's public host goes to the Worker by its route only: a Custom Domain replaces the DNS record that is the undo
+  if (routeOnly && ws.domain) throw new Stop(`${host} is a Custom Domain of ${WORKER} — a Custom Domain replaces the hostname's DNS record, and that record is the way back to Cloud Run. Remove it; the host takes the route ${host}/* and a proxied record (${runbook}). ${unsent}`);
+  if (routeOnly && !ws.whole.length) throw new Stop(`the whole hostname ${host} is not shown to go to ${WORKER}: no route ${host}/* names it${ws.part.length ? ` (only ${ws.part.map((r) => r.pattern).join(', ')})` : ''} — whatever the hostname's DNS record names would answer. Add the route (${runbook}). ${unsent}`);
   if (!ws.domain && !ws.whole.length) throw new Stop(`the whole hostname ${host} is not shown to go to ${WORKER}: it has no Custom Domain naming the Worker and no route ${host}/* does${ws.part.length ? ` (only ${ws.part.map((r) => r.pattern).join(', ')})` : ''} — whatever the hostname's DNS record names would answer. Add one (${runbook}). ${unsent}`);
   if (ws.loses.length) ctx.out(`  ! less specific route covering ${host}: ${show(ws.loses, ['pattern', 'script'])} — not ${WORKER}; ${host}/* → ${WORKER} is the more specific pattern and wins for this host`);
-  const families = await keylessFamilies(ctx, host, via, unsent, hint);
+  const families = await keylessFamilies(ctx, host, via, unsent, hint, post);
   const over = families.map((f) => 'IPv' + f).join(' and ');
   const by = [...(ws.domain ? [`the Custom Domain ${host}`] : []), ...ws.whole.map((x) => x.pattern)].join(', ');
-  ctx.out(`  ✓ ${by} → ${WORKER} (the whole hostname), and without a key ${DIAG} answers 401 (the app's key gate, through Cloudflare) over ${over}: the session key may go there, over ${over} only`);
+  ctx.out(`  ✓ ${by} → ${WORKER} (the whole hostname), and without a key ${DIAG} answers 401${post ? ' to a POST' : ''} (the app's key gate, through Cloudflare) over ${over}: the session key may go there, over ${over} only`);
   return { patterns: ws.whole.map((x) => x.pattern), domain: ws.domain, families };
 }
 
@@ -2215,6 +2394,125 @@ async function assertPortalGateHolds(ctx, host, via, family) {
   if (bad.length) throw new Stop(`${host} does not answer as a portal host: ${bad.join('; ')}. A portal host serves the client portal and nothing else (routes/pageLanding.js); either the app does not know the host as one (the row is under a minute old, or an instance has not loaded the host list), or something else answers these paths. No request carrying the session key was sent.`);
   ctx.out(`  ✓ GET / is a 302 to /portal/, passed on unfollowed; ${PORTAL_PAGE} is 200 html`);
   ctx.out(`  ✓ 404, as on a portal host they must be: ${PORTAL_404.join('  ')}`);
+}
+
+/**
+ * The landing boundary of a FIRM's whole public host, asked through the host
+ * WITHOUT a key and before any request carries one — as the portal variant
+ * asks its allowlist. The app serves such a host as a landing host
+ * (routes/pageLanding.js): the staff app is not there.
+ *   - each of FIRM_DEAD_ENDS is a dead end: a 302 to a site (an absolute
+ *     http(s) Location) or a 404, `Cache-Control: no-store`, never a 200 —
+ *     and a 302 that arrives as one was passed on unfollowed;
+ *   - FIRM_OPEN answers 200 twice, not from Cloudflare's cache;
+ *   - FIRM_ASSET — a file Cloudflare caches by extension — twice: 200, not
+ *     from its cache, and byte-for-byte what the app's own host answers.
+ * A row that REDIRECTS to its primary answers every GET with a 302 to the
+ * same path on that primary, `no-store`, before its allowlist: then each of
+ * those paths must be exactly that redirect (and `/` must have come through
+ * Cloudflare), FIRM_ASSET twice and not from the cache; what is served is
+ * proven on the primary itself.
+ * Throws Stop naming every path that was wrong. → { redirected: n }
+ */
+async function assertLandingBoundary(ctx, host, via, family, { redirect, primary, app }) {
+  const bad = [];
+  const squeeze = (v) => String(v == null ? '' : v).toLowerCase().replace(/\s+/g, '');
+  const ask = async (p) => { try { return await ctx.req(via + '/', { rawPath: p, family }); } catch (e) { return { error: String(e.code || e.message).slice(0, 60), headers: {} }; } };
+  const said = (r) => `${r.status}${r.headers.location ? ` to ${String(r.headers.location).slice(0, 80)}` : ''} with Cache-Control "${String(r.headers['cache-control'] == null ? '' : r.headers['cache-control']).slice(0, 60)}"`;
+  const cached = (r) => !['ABSENT', 'BYPASS', 'DYNAMIC'].includes(String(r.headers['cf-cache-status'] || 'absent').toUpperCase());
+  const unsent = 'No request carrying the session key was sent.';
+  if (redirect) {
+    // every GET is the redirect to the primary, the allowlisted paths included
+    const paths = [...FIRM_DEAD_ENDS, FIRM_OPEN, FIRM_ASSET, FIRM_ASSET];
+    for (const [i, p] of paths.entries()) {
+      const r = await ask(p);
+      const want = `https://${primary}${p}`;
+      if (r.error) bad.push(`${p}: no answer (${r.error})`);
+      else if (r.status !== 302 || r.headers.location !== want || squeeze(r.headers['cache-control']) !== 'no-store') bad.push(`${p} answered ${said(r)}, not a 302 to ${want} with no-store`);
+      else if (p === '/' && !r.headers['cf-ray']) bad.push('/ answered the redirect with no cf-ray header — it did not come through Cloudflare');
+      else if (i >= paths.length - 2 && cached(r)) bad.push(`${p} was served from Cloudflare's cache (cf-cache-status ${String(r.headers['cf-cache-status']).slice(0, 20)}) — the Cache Rule for ${host}`);
+    }
+    if (bad.length) throw new Stop(`${host} does not answer as a public host that redirects to its primary ${primary}: ${bad.join('; ')}. Either the app does not know the row yet (it is under a minute old), the firm bound an address of its own to one of these paths on ${host}, or something else answers them (${FIRM_RUNBOOK}). ${unsent}`);
+    ctx.out(`  ✓ every GET is a 302 to the same path on the primary ${primary}, no-store, passed on unfollowed (${[...new Set(paths)].join('  ')}); / came through Cloudflare, and ${FIRM_ASSET} twice was not served from its cache`);
+    ctx.out(`  · NOT asked here: what the landing allowlist serves (${FIRM_OPEN}, ${FIRM_ASSET}) — on this host a GET never reaches it. ${CMD} prove --host ${primary} proves it`);
+    return { redirected: paths.length };
+  }
+  let redirected = 0;
+  for (const p of FIRM_DEAD_ENDS) {
+    const r = await ask(p);
+    if (r.error) { bad.push(`${p}: no answer (${r.error})`); continue; }
+    const loc = String(r.headers.location || '');
+    const dead = r.status === 404 || (r.status === 302 && /^https?:\/\//i.test(loc));
+    if (dead && squeeze(r.headers['cache-control']) === 'no-store') { if (r.status === 302) redirected += 1; continue; }
+    const hint = r.status !== 200 ? '' : p === '/' || p === '/login' ? ' (a 200: the firm has bound an address or a page to it on this host, or the staff app answers)' : ' (a 200: a file or a route of the staff app — the app does not take the host for a landing host)';
+    bad.push(`${p} answered ${said(r)}, not a landing host's dead end (a 302 to a site or a 404, no-store)${hint}`);
+  }
+  let open = null;
+  try { open = await cacheTwice(ctx, via, FIRM_OPEN, { family }); } catch (e) { bad.push(`${FIRM_OPEN}: no answer (${String(e.code || e.message).slice(0, 60)})`); }
+  if (open && !open.statuses.every((x) => x === 200)) bad.push(`${FIRM_OPEN} answered ${open.statuses.join(', ')}, not 200 twice`);
+  if (open && !open.ok) bad.push(`${FIRM_OPEN} twice: cf-cache-status ${open.seen.join(', ')} — Cloudflare's cache is in the path (the Cache Rule for ${host})`);
+  let asset = null;
+  try { asset = await cacheTwice(ctx, via, FIRM_ASSET, { family }); } catch (e) { bad.push(`${FIRM_ASSET}: no answer (${String(e.code || e.message).slice(0, 60)})`); }
+  if (asset && !asset.statuses.every((x) => x === 200)) bad.push(`${FIRM_ASSET} answered ${asset.statuses.join(', ')}, not 200 twice`);
+  if (asset && !asset.ok) bad.push(`${FIRM_ASSET} twice: cf-cache-status ${asset.seen.join(', ')} — Cloudflare's cache is in the path (the Cache Rule for ${host})`);
+  if (asset && asset.statuses.every((x) => x === 200)) {
+    try {
+      const d = await ctx.req(app + FIRM_ASSET);
+      const h = (r) => crypto.createHash('sha256').update(r.body).digest('hex');
+      if (d.status !== 200 || h(d) !== h(asset.first)) bad.push(`${FIRM_ASSET} through the host is not byte-for-byte the app's own (${asset.first.status} | ${d.status})`);
+    } catch (e) { bad.push(`${FIRM_ASSET} on the app's own host: no answer (${String(e.code || e.message).slice(0, 60)})`); }
+  }
+  if (bad.length) throw new Stop(`${host} does not answer as a public host of the firm: ${bad.join('; ')}. A public host serves the landing allowlist and the firm's own addresses, and is a dead end for everything else (routes/pageLanding.js); either the app does not know the host as one (the row is under a minute old, or an instance has not loaded the host list), or something else answers these paths (${FIRM_RUNBOOK}). ${unsent}`);
+  ctx.out(`  ✓ dead ends, as on a landing host (a 302 to a site or a 404, each no-store, never a 200): ${FIRM_DEAD_ENDS.join('  ')}${redirected ? ` — ${redirected} arrived as a 302, passed on unfollowed` : ''}`);
+  ctx.out(`  ✓ ${FIRM_OPEN} twice: 200, cf-cache-status ${open.seen.join(', ')} — the landing allowlist serves it, not Cloudflare's cache`);
+  ctx.out(`  ✓ ${FIRM_ASSET} twice: 200, cf-cache-status ${asset.seen.join(', ')} — not served from Cloudflare's cache, and byte-for-byte the app's own`);
+  return { redirected };
+}
+
+/**
+ * The cross-host cache proof one routed host cannot make: a cache keyed on
+ * the ORIGIN's URL (a Worker's fetch could be) would hand a public host's
+ * dead end for CROSS_HOST_PATH to an app host asking for the same path. So:
+ * ask it on the public host (its dead end, or its redirect), then on an app
+ * host that Cloudflare's lists show wholly routed to the Worker, and require
+ * the app host's answer — which came through Cloudflare — to be the 200 the
+ * app's own host gives directly, byte for byte. No request here carries a key.
+ * → true when the proof was made and passed; false when it failed (reported
+ * through `fail`) or could not be made (a `!` line says why).
+ */
+async function crossHostCacheProof(ctx, { host, via, pin, app, appHosts, pass, fail }) {
+  const own = new URL(app).host;
+  const why = [];
+  let target = null;
+  for (const h of appHosts || []) {
+    if (h === own) { why.push(`${h} is the app's own host: its answer IS the direct one`); continue; }
+    const trig = await cloudflareTriggers(ctx, h);
+    if (!trig.routes || !trig.domains) { why.push(`${h}: its routes or Custom Domains were not read`); continue; }
+    const ws = wholeHostState(trig.routes, trig.domains, h);
+    if ((ws.whole.length || ws.domain) && !ws.wins.length && !ws.otherDomains.length) { target = h; break; }
+    why.push(`${h}: not wholly routed to the Worker`);
+  }
+  let appVia = target ? `https://${target}` : null;
+  if (target && ctx.stub) {
+    let u = null;
+    try { u = new URL(ctx.env.FRONT_DOOR_STUB_APP_HOST_URL || ''); } catch (_) { /* below */ }
+    if (!u || !isLoopbackUrl(u)) { why.push('a rehearsal names the routed app host by FRONT_DOOR_STUB_APP_HOST_URL (loopback), and it is not set'); target = null; } else appVia = u.origin;
+  }
+  if (!target) {
+    ctx.out(`  ! NOT proven: that the public host's answer for ${CROSS_HOST_PATH} never reaches an app host asking for the same path — no app host is routed to the Worker to ask (${why.join('; ') || 'no active app row'}). Run prove again when one is.`);
+    return false;
+  }
+  try {
+    const p = await ctx.req(via + CROSS_HOST_PATH, pin);
+    const a = await ctx.req(appVia + CROSS_HOST_PATH);
+    const d = await ctx.req(app + CROSS_HOST_PATH);
+    const h = (r) => crypto.createHash('sha256').update(r.body).digest('hex');
+    if (p.status === 200) { fail('cross-host cache', `${CROSS_HOST_PATH} answered 200 on the public host ${host} — it is a dead end there`); return false; }
+    if (!a.headers['cf-ray']) { fail('cross-host cache', `${target}${CROSS_HOST_PATH} did not come through Cloudflare (no cf-ray) — nothing was shown about its cache`); return false; }
+    if (a.status !== 200 || d.status !== 200 || h(a) !== h(d)) { fail('cross-host cache', `after ${host}${CROSS_HOST_PATH} answered ${p.status}, the app host ${target} answered ${a.status} for the same path and the app's own host ${d.status}${a.status === d.status ? ' with other bytes' : ''} — the public host's answer reached the app host: something between Cloudflare and the origin caches by the origin's URL`); return false; }
+    pass(`cross-host: ${host}${CROSS_HOST_PATH} answered ${p.status} (its own answer), and the app host ${target} asked next got the 200 the app's own host gives, byte for byte — the public host's answer did not reach it`);
+    return true;
+  } catch (e) { fail('cross-host cache', e.message); return false; }
 }
 
 /** `path` through the host twice: is Cloudflare's cache out of the way? → { seen: [status…], ok, first } */
@@ -2316,11 +2614,16 @@ async function stageProve(ctx) {
   if (args.direct) return stageProveDirect(ctx);
   const host = args.host;
   // the kind of the host comes first: a client hostname's variant needs no session key and never reads one
-  const { app, via, kind, brand, own } = await proveTarget(ctx, host);
+  const { app, via, kind, brand, own, firm: firmRow, redirect, primary, appHosts } = await proveTarget(ctx, host);
   if (kind === 'client') return stageProveClient(ctx, host, via);
   const key = sessionKey(ctx);
+  // a FIRM's public host: the whole hostname is the app's (a landing host on every path) — its own proofs
+  const firm = kind === 'public' && firmRow === true;
+  if (firm) out(`  · ${host} is a PUBLIC host of the firm (no brand): the app answers every path of it as a landing host — the whole hostname is shown to go to the Worker, then the landing boundary is asked without a key, and the session key goes to ${DIAG} only${redirect ? `. Its row REDIRECTS to the primary ${primary}: a GET is answered with that redirect, so the keyless question and every request with the key are a POST` : ''}`);
+  // how the diagnostic path is asked through the host: a row that redirects answers a GET with the redirect
+  const viaAsk = firm && redirect ? postAsk() : {};
   // a public host: only the routed paths reach the Worker; every other path is the brand's own site
-  const pub = kind === 'public';
+  const pub = kind === 'public' && !firm;
   if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG} and /api/manage-config, nothing else`);
   // a portal host: the whole hostname is ours and serves the client portal only — the proofs ask paths that exist there
   const portal = kind === 'portal';
@@ -2328,8 +2631,11 @@ async function stageProve(ctx) {
   // every target but the app's own host (app_url: the key goes there by design, on the direct path of every run) is
   // judged from Cloudflare's lists and asked WITHOUT the key first — a hosts row does not show where the name's DNS
   // points, nor that every path of the name reaches the Worker
-  const gate = pub ? await assertKeyMayGoToPublicHost(ctx, host, via) : portal ? await assertKeyMayGoToWholeHost(ctx, host, via, PORTAL_RUNBOOK) : own ? null : await assertKeyMayGoToWholeHost(ctx, host, via, 'runbook step 7', APP_KEYLESS_HINT);
+  const gate = pub ? await assertKeyMayGoToPublicHost(ctx, host, via) : portal ? await assertKeyMayGoToWholeHost(ctx, host, via, PORTAL_RUNBOOK)
+    : firm ? await assertKeyMayGoToWholeHost(ctx, host, via, FIRM_RUNBOOK, null, { post: !!redirect, routeOnly: true })
+      : own ? null : await assertKeyMayGoToWholeHost(ctx, host, via, 'runbook step 7', APP_KEYLESS_HINT);
   if (portal) await assertPortalGateHolds(ctx, host, via, gate.families[0]);
+  if (firm) await assertLandingBoundary(ctx, host, via, gate.families[0], { redirect, primary, app });
   const keyRoutes = gate && gate.patterns;
   // every request of this stage that carries the key goes through this one sender; to the target host each one
   // names a family that passed the gate — `pin` is the first of them, for the requests that are not about a family
@@ -2344,7 +2650,7 @@ async function stageProve(ctx) {
 
   // 1. the headline facts
   let w;
-  try { w = await diag(send, via, pin); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
+  try { w = await diag(send, via, { ...pin, ...viaAsk }); } catch (e) { return noGo(`${host} did not answer (${e.message}).`); }
   if (!w.j) {
     const hint = w.status === 522 ? 'no Worker route yet' : w.status === 503 ? 'the Worker is routed but lacks a secret' : w.status === 404 ? 'the diagnostic route is not live' : w.status === 401 || w.status === 403 ? keyHint(w.status) : 'unexpected';
     if (pub && ![401, 403, 503].includes(w.status)) return noGo(`${host}${DIAG} answered ${w.status} without the expected body — on a public host that is the brand's own site answering unless the route ${host}${DIAG}* names the Worker (${PUBLIC_RUNBOOK}); or the app does not know the host as public yet (the row is under a minute old).`);
@@ -2356,7 +2662,7 @@ async function stageProve(ctx) {
   if (j.mode === 'accept' || j.mode === 'enforce') pass(`the mode is ${j.mode}`); else fail('mode', `the origin runs mode "${j.mode}" — it believes nothing the Worker sends (runbook step 4)`);
   if (j.from_front_door === true) pass('the origin recognises the Worker (the secrets match)'); else fail('from_front_door', 'the origin does not recognise the Worker — the two secrets differ, or the mode is off');
   if (j.host === host) pass(`the origin's host is ${host}`); else fail('host', `the origin's host is "${String(j.host).slice(0, 80)}"`);
-  if (pub) { if (j.host_kind === 'public') pass('the host is a public host'); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "public" (the hosts row is not yet read — wait a minute)`); }
+  if (pub || firm) { if (j.host_kind === 'public') pass(`the host is a public host${firm ? ', and its row carries no brand: the firm\'s own' : ''}`); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "public" (the hosts row is not yet read — wait a minute)`); }
   else if (portal) { if (j.host_kind === 'portal') pass('the host is a portal host'); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "portal" (the hosts row is not yet read — wait a minute)`); }
   else if (j.host_kind === 'app') pass('the host is an app host'); else fail('host_kind', `the origin calls the host "${j.host_kind}" (the hosts row is missing or not yet read — wait a minute)`);
   if (j.seen.secret_header_present === false) pass('the secret header is gone before any route sees it'); else fail('secret_header_present', 'the secret header reached the route');
@@ -2372,7 +2678,7 @@ async function stageProve(ctx) {
   for (const fam of [4, 6]) {
     let dw; let dd;
     if (gate && !gate.families.includes(fam)) continue;          // untested: the gate said so above, and the sender would refuse it
-    try { dw = await diag(send, via, { family: fam }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
+    try { dw = await diag(send, via, { family: fam, ...viaAsk }); } catch (e) { out(`  · IPv${fam}: ${host} not reachable over it from this machine (${e.code || e.message}) — untested`); continue; }
     try { dd = await diag(send, app, { family: fam }); } catch (e) { dd = null; }
     if (!dw.j) { fail(`client_ip IPv${fam}`, `through the Worker the route answered ${dw.status}`); continue; }
     families += 1;
@@ -2424,7 +2730,7 @@ async function stageProve(ctx) {
   for (const [i, p] of forms.entries()) {
     const cell = async (base) => {
       try {
-        const r = await send(base, { rawPath: p, ...(base === via ? pin : {}) });
+        const r = await send(base, { rawPath: p, ...(base === via ? { ...pin, ...viaAsk } : {}) });
         const b = json(r);
         return b && b.seen ? `${r.status} ${b.seen.path}` : `${r.status} (not the route)`;
       } catch (e) { if (e instanceof Stop) throw e; return `error ${e.code || e.message}`; }
@@ -2433,6 +2739,10 @@ async function stageProve(ctx) {
     // and only when one of OUR routes covers the form: any other form may be the brand's own site's
     if (pub && !PUBLIC_KEY_PATH.test(p)) {
       out(`      ${p}  →  not sent: on a public host the session key goes only to ${DIAG} as written; this form could be answered by the brand's own site`);
+      continue;
+    }
+    if (firm && !PUBLIC_KEY_PATH.test(p)) {
+      out(`      ${p}  →  not sent: on a public host the session key goes only to ${DIAG} as written; the app answers every other path there as a landing host`);
       continue;
     }
     if (portal && !PUBLIC_KEY_PATH.test(p)) {
@@ -2452,6 +2762,7 @@ async function stageProve(ctx) {
 
   // 5. a redirect passes unfollowed — /p is not a routed path of a public host
   if (pub) out('  · NOT tested on a public host: that a redirect passes unfollowed (GET /p) — /p is not routed here; the brand\'s own site would answer it.');
+  else if (firm) out('  · NOT asked again: that a redirect passes unfollowed — the 302s of the landing boundary above arrived as 302s.');
   else if (portal) {
     // on a portal host /p is not the app host's page list: the app sends it to the public host (or answers 404 when
     // there is none) — its own answer for this host, so there is nothing on the direct path to compare it with
@@ -2475,7 +2786,11 @@ async function stageProve(ctx) {
   } catch (e) { fail('redirect', e.message); }
 
   // 6. the cache
-  if (pub) {
+  let crossHost = null;
+  if (firm) {
+    // the two files asked twice are above (the landing boundary); what one routed host could never show is here
+    crossHost = await crossHostCacheProof(ctx, { host, via, pin, app, appHosts, pass, fail });
+  } else if (pub) {
     // /scripts.js is the staff app's and not routed here; /api/manage-config is a routed GET the app answers without a key
     out('  · NOT tested on a public host: /scripts.js (twice, and against the direct answer) — that path is not routed here; the brand\'s own site would answer it.');
     try {
@@ -2535,7 +2850,8 @@ async function stageProve(ctx) {
     const d = await diag(send, app);
     if (d.j) socketLines(ctx, 'direct (no Worker)', d.j);
   } catch (_) { /* reported by prove --direct */ }
-  if (pub) out(`  · Only the paths the zone's routes name reach the app on ${host}; every other path is answered by the brand's own site and was not asked. NOT tested here: a booking and a manage page in a browser — open one of each on the host by hand.`);
+  if (firm) out(`  · NOT tested here: a booking page, a form and a manage page in a browser, and an address or a short link of the firm's own on ${host} — open one of each by hand (${FIRM_RUNBOOK}).`);
+  else if (pub) out(`  · Only the paths the zone's routes name reach the app on ${host}; every other path is answered by the brand's own site and was not asked. NOT tested here: a booking and a manage page in a browser — open one of each on the host by hand.`);
   else if (portal) out(`  · NOT tested here: the portal in a browser (the brand's logo, a login code), a short link or a migrated public path (302 to the public host), and a request that reaches an instance before its first load of the host list — ${PORTAL_RUNBOOK}, "What prove cannot see".`);
   else out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
 
@@ -2544,8 +2860,428 @@ async function stageProve(ctx) {
       : ` ${localNet} of the failures were this machine's network (a name not resolved, or no network); the others are answers from the host and stand.`;
   if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.${local}`);
   if (portal) return go(`every proof passed through the portal host ${host}.`, `Fred: open https://${host}${PORTAL_PAGE} by hand — the ${brand == null ? "firm's" : "brand's"} logo, then request a code (${PORTAL_RUNBOOK})`);
+  if (firm) return go(`every proof passed through the firm's public host ${host}${crossHost ? '' : ' — EXCEPT the cross-host cache proof, which was not made (the ! line above)'}.`, `Fred: open a booking link, a form and a manage link on ${host} by hand (${FIRM_RUNBOOK})`);
   if (pub) return go(`every proof passed through the public host ${host}.`, `Fred: open a booking link and a manage link on ${host} by hand (${PUBLIC_RUNBOOK})`);
   return go(`every proof passed through ${host}.`, 'Fred: sign in at the host by hand (runbook step 8)');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// zone: a zone's DNS records at Cloudflare against a saved export of the old DNS host
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Why a zone / DNS-record read is not a success, safe to print (the token is in no message). */
+function zoneWhy(r) {
+  if (r && !r.error && (r.status === 401 || r.status === 403)) return `HTTP ${r.status}: Cloudflare refused the API token — it is not a live token, or it lacks "Zone: Read" and "DNS: Read" on the zone (the token comes from ${API_TOKEN_VARS.join(', else ')})`;
+  return cfWhy(r);
+}
+
+/**
+ * Every DNS record of the zone, every page [docs: GET /zones/:id/dns_records,
+ * query `page`, `per_page`; result[] { type, name, content, proxied, ttl
+ * (1 = automatic), priority (MX) }; result_info { total_pages, total_count }.
+ * UNVERIFIED against the live API — read defensively: a page without paging
+ * information that is full, or a total that is not the number read, is an
+ * error, never "that was all"].
+ * → { records: [raw] } | { error }
+ */
+async function zoneRecords(ctx, zoneId) {
+  const PER = 100;
+  const all = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const r = await ctx.cfApi('GET', `/zones/${zoneId}/dns_records?per_page=${PER}&page=${page}`);
+    if (!cfOk(r) || !Array.isArray(r.body.result)) return { error: zoneWhy(r) };
+    all.push(...r.body.result);
+    const info = r.body.result_info || {};
+    const pages = Number(info.total_pages);
+    if (!Number.isFinite(pages)) {
+      if (r.body.result.length >= PER) return { error: 'a full page with no result_info — whether there are more records was not said' };
+      return { records: all };
+    }
+    if (pages <= page) {
+      const total = Number(info.total_count);
+      if (Number.isFinite(total) && total !== all.length) return { error: `Cloudflare counts ${total} record(s) and ${all.length} were read` };
+      return { records: all };
+    }
+  }
+  return { error: 'more than 50 pages of DNS records' };
+}
+
+/** DNS answers that mean "no such record" — an answer, not a failure. */
+const DNS_NONE = new Set(['ENODATA', 'ENOTFOUND']);
+/** Types whose value two DNS hosts write differently (a priority inside the content, or beside it): never compared as text. */
+const HAND_TYPES = new Set(['SRV', 'CAA']);
+/** What a name answers when a wildcard or a registrar's own redirect server stands in for it. */
+const STAND_IN_TYPES = Object.freeze(['A', 'AAAA', 'CNAME']);
+
+/** Each nameserver's IPv4 addresses, asked of this machine's resolver. → { servers: [{ ns, addr }], none: [ns] } */
+async function nsAddresses(ctx, names) {
+  const servers = [];
+  const none = [];
+  for (const ns of names) {
+    let got = [];
+    try { got = (await ctx.dns(null, ns, 'A')).map(String); } catch (_) { /* counted as none */ }
+    if (!got.length) none.push(ns);
+    for (const addr of got) servers.push({ ns, addr });
+  }
+  return { servers, none };
+}
+
+/**
+ * Every name-and-type set asked of EACH server by itself: one resolver per
+ * address. (One resolver holding every address asks the second only when the
+ * first fails, so a server that answers differently from its sibling is never seen.)
+ * → [{ type, name, answers: [{ server, got: [normalized] } | { server, error }] }], in `todo`'s order
+ */
+async function askEach(ctx, servers, todo) {
+  const res = [];
+  for (let i = 0; i < todo.length; i += 4) {
+    res.push(...await Promise.all(todo.slice(i, i + 4).map(async ({ type, name }) => ({
+      type,
+      name,
+      answers: await Promise.all(servers.map(async (server) => {
+        try { return { server, got: Z.fromResolver(type, name, await ctx.dns([server.addr], name, type)) }; } catch (e) {
+          return DNS_NONE.has(e.code) ? { server, got: [] } : { server, error: String(e.code || e.message).slice(0, 40) };
+        }
+      })),
+    }))));
+  }
+  return res;
+}
+
+/**
+ * `zone --export <file> [--zone <name>] [--proxied <host,…>]` — READ-ONLY, and
+ * it writes nothing anywhere: no database is opened, the API is only ever
+ * asked with GET, and the export file is only read.
+ *
+ * The export (scripts/front-door/zoneExport.js: the format, and how records
+ * are compared) is a HAND-MADE copy of what the old DNS host answers. Three
+ * things are held to each other:
+ *   (o) the OLD DNS HOST itself, for as long as the world's NS records for
+ *       the zone do not name Cloudflare: its nameservers (the public NS
+ *       answer, less Cloudflare's) are each asked directly for every record
+ *       set of the export — live, dropped and dead alike — for every set
+ *       Cloudflare lists, and ALWAYS for the apex MX, TXT, A and AAAA and the
+ *       `_dmarc` TXT, whatever the export holds. Any difference is a ✗ in
+ *       both directions: a record the export has and the old host does not
+ *       answer, and a record the old host answers that the export lacks (a
+ *       registrar keeps mail records on a screen of their own). A name of the
+ *       export that ends in `<zone>.<zone>` ("dead": the old host appended
+ *       the zone to a full name) must be answered at that doubled name and
+ *       NOT at the name as typed — either failing is a ✗ that says the
+ *       reading is wrong. A name nobody made is asked too: an old host that
+ *       answers it has a wildcard, which the export must list. What the old
+ *       host answers for the name of one of the export's redirects is its own
+ *       redirect server — listed, not a ✗. Once the world asks Cloudflare the
+ *       old host is not asked, and a line says so;
+ *   (a) what Cloudflare's API lists for the zone — every page, both
+ *       directions: a record of the export that is missing or different at
+ *       Cloudflare is a ✗, and so is a record at Cloudflare that the export
+ *       does not have — with what the old host answered for it, because the
+ *       export may be what is wrong (never a flat "delete it");
+ *   (b) what each of the zone's ASSIGNED nameservers answers when asked
+ *       directly, each address by itself — the same before the registrar's
+ *       nameserver change and after it, nobody else's cache in the way.
+ * NS records at the zone's apex are compared nowhere: each DNS host manages
+ * its own. An SRV or CAA record is never compared as text (the hosts write
+ * the value differently): present on both sides in the same number it is a
+ * `!` to compare by hand, otherwise a ✗.
+ * A record that is PROXIED is a ✗ unless its name was given with --proxied,
+ * and a name given with --proxied that is not proxied is a ✗ too: the caller
+ * states the whole set (before the crossover: none). A TTL that differs is a
+ * `!`. An entry of the export marked `drop` (with its reason) is deliberately
+ * not copied: listed as dropped on purpose, and a ✗ if Cloudflare has it. A
+ * dead name entered at Cloudflare under its real name is a `!`; neither there
+ * nor marked dropped, a ✗ — somebody has to decide; found at Cloudflare under
+ * the name as it was typed, a ✗ that says so.
+ * WHAT NO QUESTION SHOWS: DNS has no "list everything" — a record of the old
+ * host at a name that neither the export, nor Cloudflare's list, nor the
+ * always-asked sets name is not found here. The runbook's by-hand look is
+ * for that.
+ * No TXT value is ever printed: names, types and counts.
+ */
+async function stageZone(ctx) {
+  const { out, args } = ctx;
+  if (ctx.stub) throw new Stop('zone is not rehearsed against the stand-in API (it would ask real nameservers): its tests replace the API and the resolver. Nothing was asked');
+  const cfg = await ctx.loadConfig();
+  const file = path.resolve(args.export);
+  let ex;
+  try { ex = Z.readExport(JSON.parse(fs.readFileSync(file, 'utf8')), args.zone); } catch (e) {
+    // a JSON parse error quotes the text it choked on — a record's value; only our own messages are printed
+    throw new Stop(`the export ${file} cannot be used: ${e.code === 'ENOENT' ? 'no such file' : e instanceof SyntaxError ? 'it is not JSON' : e.code ? `it could not be read (${e.code})` : e.message}. Nothing was asked of Cloudflare`);
+  }
+  const zone = ex.zone;
+  const wantProxied = [...new Set(args.proxied || [])];
+  for (const h of wantProxied) if (!Z.inZone(h, zone)) throw new Stop(`--proxied names ${h}, which is not in the zone ${zone}. Nothing was asked of Cloudflare`);
+  ctx.apiToken('Cloudflare\'s zone and DNS-record API (read-only)', 'a token with "Zone: Read" and "DNS: Read" on the zone');
+
+  // the lines are written in the order they are read, not the order they are found out: what Cloudflare has
+  // that the export lacks is judged with what the old host answered for it
+  const sections = { head: [], api: [], old: [], ns: [] };
+  let cur = sections.head;
+  const row = (what, value, mark = ' ') => { cur.push([mark, what, value]); };
+  const wrongIn = (list) => list.filter((r) => r[0] === '✗').length;
+  // NS at the zone's apex: each DNS host manages its own — compared nowhere
+  const apexNs = (n) => n.type === 'NS' && n.name === zone;
+  const exRecs = ex.records.filter((n) => !apexNs(n));
+  const dead = Z.deadNames(exRecs, zone);
+  // marked `drop` in the export: the old host has it and Cloudflare must not
+  const dropped = exRecs.filter((n) => n.drop);
+  const live = exRecs.filter((n) => !dead.includes(n) && !n.drop);
+  row('export', `${file}: zone ${zone}, ${ex.records.length} record(s)${dead.length ? `, ${dead.length} of them dead at the old host` : ''}${dropped.length ? `, ${dropped.length} marked dropped` : ''}, ${ex.redirects.length} redirect(s) that are not DNS`);
+
+  // 1. the zone, and whose it is — the wrong-account guard, asked with the API token
+  const z = await ctx.cfApi('GET', `/zones?name=${encodeURIComponent(zone)}&account.id=${cfg.account}`);
+  if (!cfOk(z) || !Array.isArray(z.body.result)) throw new Stop(`Cloudflare did not list the zone ${zone} (${zoneWhy(z)}). Nothing was compared`);
+  const zr = z.body.result.find((x) => x && x.name === zone);
+  if (!zr) throw new Stop(`${zone} is not a zone of the configured account (${cfg.account}) — add it at Cloudflare first, every record DNS only (${FIRM_RUNBOOK}); or CLOUDFLARE_ACCOUNT_ID in ${ctx.configPath} names the wrong account. Nothing was compared`);
+  if (String((zr.account || {}).id || '').toLowerCase() !== cfg.account) throw new Stop(`Cloudflare lists the zone ${zone} under another account than the configured one (${cfg.account}). Nothing was compared`);
+  // [docs 2026-12-11, Domain status: a PENDING zone's records are answered by its assigned nameservers; it cannot proxy]
+  const status = String(zr.status).slice(0, 20);
+  row(`zone ${zone} at Cloudflare`, `in the configured account, status "${status}"${status === 'pending' ? ' — the registrar still names the old nameservers; Cloudflare answers only who asks its own' : ''}`, status === 'active' || status === 'pending' ? '✓' : '✗');
+  const assigned = Array.isArray(zr.name_servers) ? zr.name_servers.map(Z.fqdn).filter((n) => L.isHostname(n)) : [];
+  if (assigned.length < 2) row('assigned nameservers', 'Cloudflare\'s answer names fewer than two (name_servers) — what they answer cannot be asked', '✗');
+  else row('assigned nameservers', assigned.join(', '));
+
+  // 2. Cloudflare's list, read whole before anything is compared
+  const listed = await zoneRecords(ctx, zr.id);
+  if (listed.error) throw new Stop(`the DNS records of ${zone} could not be read (${listed.error}). Nothing was compared`);
+  const odd = listed.records.filter((r) => !r || typeof r.type !== 'string' || typeof r.name !== 'string' || typeof r.content !== 'string');
+  if (odd.length) throw new Stop(`${odd.length} of the ${listed.records.length} DNS record(s) Cloudflare listed carry no type, name or content as text — the list cannot be compared. Nothing was compared`);
+  // ttl 1 is Cloudflare's "automatic", which a DNS-only record answers as 300 s [docs: ttl "1 for automatic"]
+  const haveAll = listed.records.map((r) => ({ ...Z.normalize({ type: r.type, name: r.name, content: r.content, priority: r.priority, ttl: r.ttl === 1 ? 300 : r.ttl }), proxied: r.proxied === true }));
+  const have = haveAll.filter((n) => !apexNs(n));
+  row(`NS ${zone}`, `not compared anywhere: the zone's own NS records are each DNS host's to manage (${ex.records.length - exRecs.length} in the export, ${haveAll.length - have.length} in Cloudflare's list)`);
+  const show = (list) => (list.length && list[0].type === 'TXT' ? `${list.length} value(s), not shown` : list.map((n) => (n.priority == null ? n.content : `${n.priority} ${n.content}`)).join(', '));
+  const who = (list) => list.map((s) => `${s.ns} (${s.addr})`).join(', ');
+  /** One set's answers from every server → the one answer all of them gave, or null after the ✗ that says why there is none. */
+  const settle = (k, answers, whose) => {
+    const failed = answers.filter((a) => a.error);
+    if (failed.length) {
+      row(k, `${whose} gave no answer: ${failed.length} of the ${answers.length} server(s) asked — ${failed.map((a) => `${a.server.ns} (${a.server.addr}): ${a.error}`).join('; ')} — not shown to be the export's`, '✗');
+      return null;
+    }
+    const groups = new Map();
+    for (const a of answers) {
+      const sig = a.got.map(Z.keyOf).sort().join('\n');
+      if (!groups.has(sig)) groups.set(sig, { got: a.got, servers: [] });
+      groups.get(sig).servers.push(a.server);
+    }
+    if (groups.size > 1) {
+      row(k, `${whose} DISAGREE with each other: ${[...groups.values()].map((g) => `${who(g.servers)} → ${g.got.length ? show(g.got) : 'no record'}`).join('; ')}`, '✗');
+      return null;
+    }
+    return answers[0].got;
+  };
+  const bySet = (a, b) => Z.setOf(a).localeCompare(Z.setOf(b));
+
+  // 3. where the world's NS records for the zone point today — and, while that is not Cloudflare, the OLD DNS HOST
+  //    asked directly: the export is a hand-made copy, and nothing else here would notice a record it left out
+  cur = sections.old;
+  let nsIsCf = null;
+  let publicNs = null;
+  try {
+    publicNs = (await ctx.dns(null, zone, 'NS')).map(Z.fqdn).sort();
+    nsIsCf = assigned.length >= 2 && publicNs.length === assigned.length && [...assigned].sort().every((n, i) => n === publicNs[i]);
+    row(`public NS of ${zone} today`, `${publicNs.join(', ') || 'none'} — ${nsIsCf ? 'Cloudflare\'s assigned nameservers: the world asks Cloudflare' : 'NOT Cloudflare\'s assigned nameservers: the world still asks the old DNS host'}`);
+  } catch (e) { row(`public NS of ${zone} today`, `unread (${String(e.code || e.message).slice(0, 60)})`, '!'); }
+  /** what the old host answered, per set it gave ONE answer for: `TYPE name` → [normalized] */
+  const oldGot = new Map();
+  const oldStandIn = new Map();                 // `TYPE name` → 'wildcard' | 'redirect': answered, and not by a record
+  let oldShown = false;                         // the old host was asked, and every answer is the export's
+  if (nsIsCf === true) row('the old DNS host', 'not asked: the world\'s NS records name Cloudflare, so nothing names the old host any more — the export is no longer held to it, only Cloudflare to the export');
+  else if (!publicNs) row('the old DNS host', 'NOT ASKED: the zone\'s public NS records were not read (the line above), so its nameservers are not known — the export is not shown to be what the old host answers', '✗');
+  else {
+    const oldNames = publicNs.filter((n) => !assigned.includes(n) && L.isHostname(n));
+    const { servers, none } = await nsAddresses(ctx, oldNames);
+    for (const n of none) row(`old nameserver ${n}`, 'no address was found for it — it was not asked, and what it answers is not known', '✗');
+    if (!oldNames.length) row('the old DNS host', 'NOT ASKED: the public NS records name no nameserver but Cloudflare\'s, and not all of Cloudflare\'s — nothing names the old host. The export is not shown to be what it answers', '✗');
+    else if (!servers.length) row('the old DNS host', 'NOT ASKED: no address was found for any of its nameservers — the export is not shown to be what it answers', '✗');
+    else {
+      const before = wrongIn(cur);
+      const probe = `yc-zone-probe-${crypto.randomBytes(5).toString('hex')}.${zone}`;
+      const sets = new Map();
+      const add = (type, name) => { if (!(type === 'NS' && name === zone)) sets.set(`${type} ${name}`, { type, name }); };
+      for (const n of exRecs) add(n.type, n.name);                                  // live, dropped and dead (under the doubled name) alike
+      for (const [t, n] of [['MX', zone], ['TXT', zone], ['A', zone], ['AAAA', zone], ['TXT', `_dmarc.${zone}`]]) add(t, n);   // whatever the export holds
+      for (const n of have) add(n.type, n.name);                                    // what Cloudflare has: is it the old host's?
+      for (const d of dead) add(d.type, Z.asWritten(d, zone));                      // a dead record must NOT answer as typed
+      const redirNames = ex.redirects.map((r) => Z.fqdn(r.name));
+      for (const n of redirNames.filter((x) => !x.startsWith('*.'))) for (const t of STAND_IN_TYPES) add(t, n);
+      for (const t of STAND_IN_TYPES) add(t, probe);                                // a name nobody made
+      const notAsked = [];
+      const todo = [...sets.values()].sort(bySet).filter(({ type, name }) => {
+        if (!Z.RESOLVER_TYPES.includes(type)) { notAsked.push(`${type} ${name}`); return false; }
+        return true;
+      });
+      const settled = new Map();
+      for (const a of await askEach(ctx, servers, todo)) settled.set(`${a.type} ${a.name}`, settle(`${a.type} ${a.name}`, a.answers, 'the old DNS host\'s nameservers'));
+      // a name nobody made, answered: the old host has a wildcard
+      const wild = new Map();
+      for (const t of STAND_IN_TYPES) { const g = settled.get(`${t} ${probe}`); if (g && g.length) wild.set(t, new Set(g.map((n) => n.content))); }
+      if (wild.size) {
+        const known = redirNames.includes(`*.${zone}`) || exRecs.some((n) => n.name === `*.${zone}`);
+        row('the old DNS host\'s wildcard', `it answers a name nobody made (${[...wild.keys()].join(', ')} ${probe})${known ? ' — the wildcard the export lists; a name below that only this wildcard answers is not taken for a record' : ` and the export lists NO wildcard: add it to the export — a record or a redirect at *.${zone}, with "drop" and a reason if it is not to be copied`}`, known ? ' ' : '✗');
+      }
+      const viaWild = [];
+      const asRedirect = [];
+      const referral = [];
+      let asked = 0;
+      for (const { type, name } of todo) {
+        const k = `${type} ${name}`;
+        if (name === probe) continue;
+        const got = settled.get(k);
+        if (!got) continue;                                                           // its ✗ is written
+        asked += 1;
+        oldGot.set(k, got);
+        const want = exRecs.filter((n) => n.type === type && n.name === name);
+        // a delegation (NS of a child name) is answered as a referral, which this lookup shows as "no record"
+        if (type === 'NS' && want.length && !got.length) { referral.push(name); continue; }
+        const c = Z.compare(want, got);
+        const deadGone = c.missing.filter((n) => dead.includes(n));
+        const missing = c.missing.filter((n) => !dead.includes(n));
+        // a record the export calls dead, answered under the name as it was typed: it is live
+        const typedLive = dead.filter((d) => d.type === type && Z.asWritten(d, zone) === name && c.extra.some((e) => Z.keyOf(e) === Z.keyOf({ ...d, name })));
+        let extra = c.extra.filter((e) => !typedLive.some((d) => Z.keyOf(e) === Z.keyOf({ ...d, name })));
+        if (deadGone.length) row(k, `the export calls this record DEAD at the old host — living under this doubled name — and the old DNS host does NOT answer it here: the reading "the old host appended the zone to a full name" is WRONG for it, or the record is gone. Read the registrar's page again and correct the export`, '✗');
+        for (const d of typedLive) row(k, `the old DNS host ANSWERS here a record the export calls dead (${d.type} ${d.name}): it is LIVE under the name as it was typed — the reading "the old host appended the zone to a full name" is WRONG for it. Enter it in the export under this name`, '✗');
+        if (!want.length && extra.length && extra.every((e) => wild.has(e.type) && wild.get(e.type).has(e.content))) { viaWild.push(k); oldStandIn.set(k, 'wildcard'); extra = []; }
+        else if (!want.length && extra.length && STAND_IN_TYPES.includes(type) && redirNames.includes(name)) { asRedirect.push(k); oldStandIn.set(k, 'redirect'); extra = []; }
+        if (missing.length && extra.length) row(k, `DIFFERS at the old DNS host: the export has ${show(missing)}; the old DNS host answers ${show(extra)} — the export is not what the old host answers. Correct the export, and Cloudflare with it`, '✗');
+        else if (missing.length) row(k, `in the export, NOT at the old DNS host: ${show(missing)} — the old host does not answer it: the export is wrong, or the record was removed since it was made`, '✗');
+        else if (extra.length) row(k, `at the old DNS host, NOT in the export: ${show(extra)} — the export is MISSING a record the old host answers (a registrar keeps mail records on a screen of their own). Add it to the export, then at Cloudflare`, '✗');
+      }
+      if (asRedirect.length) row('redirect names at the old host', `${asRedirect.join(', ')}: answers at the old host as a redirect (not DNS) — its own redirect server, not a record to copy`);
+      if (viaWild.length) row('answered only by the old host\'s wildcard', `${viaWild.join(', ')} — not records of the old host`);
+      if (referral.length) row('delegations at the old host', `${referral.join(', ')}: a nameserver answers a delegation with a referral, which this lookup cannot read — not compared. Check by hand: dig NS ${referral[0]} @${oldNames[0]}`, '!');
+      if (notAsked.length) row('types not asked of the old host', `${notAsked.join(', ')} — this lookup has no reading for them: compare them by hand with the registrar's page`, '!');
+      if (wrongIn(cur) === before) {
+        oldShown = true;
+        row('records at the old DNS host (asked directly)', `${asked} name-and-type set(s), each asked of each of ${servers.length} address(es) of ${oldNames.length} nameserver(s) by itself: every answer is the export's — its live and its dropped records${dead.length ? `, its ${dead.length} dead one(s) under the doubled name and not under the name as typed` : ''}, and nothing else at the apex MX, TXT, A, AAAA or at _dmarc`, '✓');
+      }
+      row('what no question shows', `DNS has no "list everything": a record of the old host at a name that neither the export nor Cloudflare's list names is not found here — read every screen of the registrar's DNS page once more (${FIRM_RUNBOOK})`);
+    }
+  }
+
+  // 4. (a) the API's list against the export, both directions
+  cur = sections.api;
+  /** What the old host said of records Cloudflare has and the export lacks — the export may be what is wrong. */
+  const oldSays = (k, extra) => {
+    if (nsIsCf === true) return 'The old host is no longer asked (the world asks Cloudflare): decide from the registrar\'s page';
+    if (oldStandIn.get(k) === 'wildcard') return 'Answered at the old host: only by its wildcard — Cloudflare\'s scan read the wildcard; the old host has no such record. Remove it at Cloudflare unless somebody added it on purpose';
+    if (oldStandIn.get(k) === 'redirect') return 'Answered at the old host: by its redirect server (not DNS) — Cloudflare\'s scan copied that server\'s address; it is not a record to keep (the line "redirect …" is the redirect itself)';
+    if (!oldGot.has(k)) return 'Answered at the old host: NOT KNOWN — it was not asked for this, or gave no single answer (the lines below). Do not delete it on this line\'s word';
+    const yes = extra.filter((e) => oldGot.get(k).some((g) => Z.keyOf(g) === Z.keyOf(e))).length;
+    if (yes === extra.length) return 'Answered at the old host: YES — the export is missing it. Add it to the export; do NOT delete it';
+    if (!yes) return 'Answered at the old host: NO — Cloudflare\'s scan invented it, or somebody added it here. Remove it at Cloudflare unless it was added on purpose';
+    return `Answered at the old host: ${yes} of these ${extra.length} — the export is missing those (the line below names the set); the rest Cloudflare's scan invented`;
+  };
+  const diffRows = (c, where, advice) => {
+    const sets = [...new Set([...c.missing, ...c.extra].map(Z.setOf))].sort();
+    for (const k of sets) {
+      const miss = c.missing.filter((n) => Z.setOf(n) === k);
+      const extra = c.extra.filter((n) => Z.setOf(n) === k);
+      // a dead record typed as written lands one zone name short: on the apex, or on a live name
+      const typed = dead.find((d) => extra.some((e) => d.type === e.type && Z.asWritten(d, zone) === e.name && d.content === e.content));
+      const hint = typed ? ` — this is a DEAD record of the export entered as written: at the old host it lived at ${typed.name}, where nothing asks for it. Delete it here, or enter it under that real name` : '';
+      if (miss.length && extra.length) row(k, `DIFFERS ${where}: the export has ${show(miss)}; ${where} ${show(extra)}${hint}`, '✗');
+      else if (miss.length) row(k, `in the export, NOT ${where}: ${show(miss)}`, '✗');
+      else row(k, `${where}, NOT in the export: ${show(extra)}${hint || advice(k, extra)}`, '✗');
+    }
+    return sets.length;
+  };
+  const sameRec = (a, b) => (HAND_TYPES.has(a.type) ? Z.setOf(a) === Z.setOf(b) : Z.keyOf(a) === Z.keyOf(b));
+  const atCf = (d) => have.some((h) => sameRec(h, d));
+  // a dead or a dropped record found at Cloudflare under its own name gets its own line below, not "extra"
+  const c = Z.compare(live.filter((n) => !HAND_TYPES.has(n.type)), have.filter((h) => !HAND_TYPES.has(h.type) && !dead.some((d) => Z.keyOf(d) === Z.keyOf(h)) && !dropped.some((d) => Z.keyOf(d) === Z.keyOf(h))));
+  let apiDiffs = diffRows(c, 'at Cloudflare', (k, extra) => ` — either the export is missing it or Cloudflare's scan invented it. ${oldSays(k, extra)}`);
+  // SRV / CAA: the two sides write the value differently — counted, never compared as text
+  let byHand = 0;
+  for (const k of [...new Set([...live, ...have].filter((n) => HAND_TYPES.has(n.type)).map(Z.setOf))].sort()) {
+    const w = live.filter((n) => Z.setOf(n) === k).length;
+    const h = have.filter((n) => Z.setOf(n) === k).length;
+    if (!w && exRecs.some((n) => Z.setOf(n) === k)) continue;                       // only dead or dropped entries: their own lines
+    if (w && h === w) { byHand += w; row(k, `${w} record(s) in the export and ${h} at Cloudflare — a record of this type is never compared as text here (the two DNS hosts write its value differently): compare the values by hand in Cloudflare's dashboard`, '!'); continue; }
+    apiDiffs += 1;
+    if (!h) row(k, `in the export, NOT at Cloudflare: ${w} record(s) of this type and name`, '✗');
+    else if (!w) row(k, `at Cloudflare, NOT in the export: ${h} record(s) of this type and name — either the export is missing it or Cloudflare's scan invented it. This type is not asked of the old host: look at the registrar's page before deleting anything`, '✗');
+    else row(k, `${w} record(s) in the export and ${h} at Cloudflare — the numbers differ (the values are not compared as text for this type)`, '✗');
+  }
+  if (!apiDiffs) row('records at Cloudflare (the API)', `all ${live.length - byHand} live record(s) of the export are listed as written, and nothing else is${byHand ? ` — ${byHand} SRV / CAA record(s) apart, counted only (the ! above)` : ''}`, '✓');
+  for (const t of c.ttl) row(`${t.rec.type} ${t.rec.name}`, `the TTL differs: ${t.want} s in the export, ${t.have} s at Cloudflare`, '!');
+  for (const d of dropped) {
+    const why = String(d.reason).slice(0, 120);
+    if (HAND_TYPES.has(d.type) && live.some((n) => Z.setOf(n) === Z.setOf(d))) row(`${d.type} ${d.name}`, `marked "drop" in the export (${why}) beside a live record of the same type and name — a record of this type is not compared as text: check by hand that Cloudflare has the live one only`, '!');
+    else if (atCf(d)) row(`${d.type} ${d.name}`, `marked "drop" in the export (${why}) and it IS at Cloudflare — delete it there, or take the mark off`, '✗');
+    else row(`${d.type} ${d.name}`, `dropped on purpose (${why}): in the export, not at Cloudflare${dead.includes(d) ? ' — it was dead at the old host' : ''}`);
+  }
+  for (const d of dead.filter((x) => !x.drop)) {
+    const said = 'dead at the old host — the zone was appended to a full name there';
+    if (atCf(d)) row(`${d.type} ${d.name}`, `${said}. It is at Cloudflare under this real name: as dead as it was`, '!');
+    else row(`${d.type} ${d.name}`, `${said}. It is not at Cloudflare and the export does not mark it dropped: enter it under this real name, or give it "drop": true and a "reason" in the export — never as written (${Z.asWritten(d, zone)})`, '✗');
+  }
+  for (const r of ex.redirects) {
+    if (r.drop) row(`redirect ${r.name}`, `not DNS: the old host redirected this name itself — dropped on purpose (${String(r.reason).slice(0, 120)})`);
+    else row(`redirect ${r.name}`, `not DNS: the old host redirected this name itself${r.mode ? ` (${String(r.mode).slice(0, 30)})` : ''} — it needs a Cloudflare equivalent or a decision; nothing here compares it`, '!');
+  }
+
+  // 5. proxied: exactly the names the caller gave
+  const proxiedNames = [...new Set(have.filter((h) => h.proxied).map((h) => h.name))];
+  for (const n of proxiedNames.filter((x) => !wantProxied.includes(x))) row(`proxied ${n}`, `a record of this name is PROXIED at Cloudflare and the name was not given with --proxied — third-party targets (mail senders, link shorteners, storage, Google's hosting) break behind the proxy. Set it to DNS only, or name it`, '✗');
+  for (const n of wantProxied.filter((x) => !proxiedNames.includes(x))) row(`proxied ${n}`, 'given with --proxied, and no record of this name is proxied at Cloudflare', '✗');
+  if (!cur.some((r) => r[0] === '✗' && r[1].startsWith('proxied '))) row('proxied records', wantProxied.length ? `exactly the names given: ${wantProxied.join(', ')}` : `none — all ${have.length} record(s) are DNS only`, '✓');
+
+  // 6. (b) each assigned nameserver, asked directly and by itself, against the export
+  cur = sections.ns;
+  if (assigned.length >= 2) {
+    const { servers, none } = await nsAddresses(ctx, assigned);
+    if (!servers.length) row('assigned nameservers (asked directly)', 'no address was found for any of them — nothing was asked', '✗');
+    else {
+      const before = wrongIn(cur);
+      for (const n of none) row(`assigned nameserver ${n}`, 'no address was found for it — it was not asked, and what it answers is not known', '✗');
+      // a dead record entered under its real name is answered like any other; what Cloudflare lists beyond the export is asked too
+      const expected = [...live, ...dead.filter((d) => !d.drop && atCf(d))];
+      const sets = new Map();
+      for (const n of [...expected, ...have]) if (!sets.has(Z.setOf(n))) sets.set(Z.setOf(n), { type: n.type, name: n.name });
+      const skipped = [];
+      const referral = [];
+      const proxiedSkip = [];
+      const todo = [...sets.values()].sort(bySet).filter(({ type, name }) => {
+        if (!Z.RESOLVER_TYPES.includes(type)) { skipped.push(`${type} ${name}`); return false; }
+        // a proxied name answers Cloudflare's own addresses: that is what proxied means
+        if (wantProxied.includes(name) && STAND_IN_TYPES.includes(type)) { proxiedSkip.push(`${type} ${name}`); return false; }
+        return true;
+      });
+      let asked = 0;
+      for (const { type, name, answers } of await askEach(ctx, servers, todo)) {
+        const got = settle(`${type} ${name}`, answers, 'the assigned nameservers');
+        if (!got) continue;
+        asked += 1;
+        const want = expected.filter((n) => n.type === type && n.name === name);
+        // a delegation (NS of a child name) is answered as a referral, which this lookup shows as "no record"
+        if (type === 'NS' && want.length && !got.length) { referral.push(name); continue; }
+        diffRows(Z.compare(want, got), 'at the assigned nameservers', () => '');
+      }
+      if (wrongIn(cur) === before) row('records at the assigned nameservers (asked directly)', `${asked} name-and-type set(s), each asked of each of ${servers.length} address(es) of ${assigned.length} nameserver(s) by itself: every answer is the export's`, '✓');
+      if (referral.length) row('delegations', `${referral.join(', ')}: the nameservers answer a delegation with a referral, which this lookup cannot read — compared at the API only. Check by hand: dig NS ${referral[0]} @${assigned[0]}`, '!');
+      if (proxiedSkip.length) row('proxied names', `${proxiedSkip.join(', ')}: not compared at the nameservers — a proxied name answers Cloudflare's own addresses`);
+      if (skipped.length) row('types not asked of the nameservers', `${skipped.join(', ')} — this lookup has no reading for them`, '!');
+    }
+  }
+
+  const rows = [...sections.head, ...sections.api, ...sections.old, ...sections.ns];
+  out('');
+  const wide = Math.max(...rows.map((r) => r[1].length));
+  for (const [mark, what, value] of rows) out(`  ${mark} ${what.padEnd(wide)}  ${value}`);
+  out('');
+  out('  ✓ as it should be   ! read this   ✗ wrong   (blank) a fact');
+  out('');
+  const again = `${CMD} zone --export ${args.export}${args.zone ? ` --zone ${args.zone}` : ''}${wantProxied.length ? ` --proxied ${wantProxied.join(',')}` : ''}`;
+  const wrong = wrongIn(rows);
+  if (wrong) return noGo(`${wrong} line(s) above are marked ✗ — the old DNS host, the export and the zone ${zone} at Cloudflare are not one and the same. Each line says which of them it found wrong: put that right — a line about the old host means the EXPORT is wrong, and nothing is deleted at Cloudflare on its account — then ${again}. Nothing was written anywhere.`);
+  if (nsIsCf === true) return go(`the zone ${zone} at Cloudflare is the export, record for record, at the API and at each of its assigned nameservers; the world's NS records name Cloudflare, so the old DNS host was not asked. Nothing was written anywhere.`, `run it again after every DNS change — ${again}`);
+  // the property itself, not the absence of a ✗: before the change, GO means the old host was asked and agreed
+  if (!oldShown) return noGo(`the old DNS host was not shown to answer the export (the lines above) — the export is a hand-made copy and nothing else here checks it. ${again}. Nothing was written anywhere.`);
+  return go(`the old DNS host, asked at each of its nameservers, answers the export; and the zone ${zone} at Cloudflare is the export, record for record, at the API and at each of its assigned nameservers. The world's NS records do not name Cloudflare yet. Not shown by any question: a record of the old host at a name nobody listed. Nothing was written anywhere.`, `Fred: ${FIRM_RUNBOOK} — the by-hand look at the old host, then the registrar's nameserver change (its undo is slow: read the section first), then ${again}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2592,7 +3328,7 @@ async function main(argv, deps = {}) {
     ctx.out(`front door — ${args.stage}${args.action ? ' ' + args.action : ''}${args.apply ? ' --apply' : ' (read-only)'}${args.host ? ` — ${args.host}` : ''}${ctx.stub ? '   [REHEARSAL: stand-in Cloudflare API, scratch database]' : ''}`);
     const cfg = await ctx.loadConfig();
     ctx.out(`  · config: ${ctx.configPath}; account ${ctx.masker.mask(cfg.account)}`);
-    const fn = { check: stageCheck, deploy: stageDeploy, secret: (c) => stageSecret(c, { rotate: false }), rotate: (c) => stageSecret(c, { rotate: true }), host: stageHost, prove: stageProve, platform: stagePlatform, hostname: stageHostname }[args.stage];
+    const fn = { check: stageCheck, deploy: stageDeploy, secret: (c) => stageSecret(c, { rotate: false }), rotate: (c) => stageSecret(c, { rotate: true }), host: stageHost, prove: stageProve, platform: stagePlatform, hostname: stageHostname, zone: stageZone }[args.stage];
     result = await fn(ctx);
   } catch (err) {
     const safe = ctx ? ctx.masker.mask(err && err.message) : L.makeMasker().mask(err && err.message);
@@ -2610,7 +3346,7 @@ async function main(argv, deps = {}) {
   return { ok: result.ok, line };
 }
 
-module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, groupPrimary, redirectsToPrimary, dnsAsk, zoneRecords, FIRM_DEAD_ENDS, FIRM_OPEN, FIRM_ASSET, CROSS_HOST_PATH, FIRM_RUNBOOK, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
 
 if (require.main === module) {
   for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));

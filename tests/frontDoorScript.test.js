@@ -43,6 +43,7 @@ afterAll(() => { global.fetch = realFetch; });
 afterEach(() => { const seen = unstubbed.splice(0); expect(seen).toEqual([]); });
 const noRequest = async (url) => { unstubbed.push('request ' + String(url)); throw new Error('UNSTUBBED request ' + url); };
 const noRun = async (cmd, args) => { unstubbed.push('child ' + [cmd, ...(args || [])].join(' ').slice(0, 120)); throw new Error('UNSTUBBED child ' + cmd); };
+const noDns = async (servers, name, type) => { unstubbed.push(`dns ${type} ${name}`); throw new Error('UNSTUBBED dns ' + name); };
 const noConnect = async () => { unstubbed.push('connect (the default database of .env is production)'); throw new Error('UNSTUBBED connect'); };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -404,7 +405,7 @@ const baseRules = (over = []) => [
 
 async function runMain(argv, { zones, ...deps } = {}) {
   const lines = [];
-  const r = await FD.main(argv, { write: (s) => lines.push(s), sleep: async () => {}, env: {}, runChild: noRun, connect: noConnect, ...deps, request: withZones(deps.request || noRequest, zones) });
+  const r = await FD.main(argv, { write: (s) => lines.push(s), sleep: async () => {}, env: {}, runChild: noRun, connect: noConnect, dns: noDns, ...deps, request: withZones(deps.request || noRequest, zones) });
   const text = lines.join('\n');
   return { ...r, lines, text, verdicts: lines.filter((l) => /^(GO|NO-GO) — /.test(l)) };
 }
@@ -799,7 +800,7 @@ describe('prove', () => {
     return { request, seenBodies };
   }
   const UP = 200000;                                           // the proof body in these tests; the default is pinned below, unsent
-  const DB = { appUrl: APP, hosts: [{ hostname: HOST }, { hostname: 'public.example.test', role: 'public' }, { hostname: 'off.example-platform.test', status: 'off' }] };
+  const DB = { appUrl: APP, hosts: [{ hostname: HOST }, { hostname: 'public.example.test', role: 'public', brand_id: 7 }, { hostname: 'off.example-platform.test', status: 'off' }] };
   const prove = (over, env = { YC_SESSION_KEY: KEY }, argv = ['prove', '--host', HOST], deps = {}) => {
     const w = world(over);
     const calls = [];
@@ -1560,7 +1561,7 @@ describe('prove', () => {
         expect(fn).toContain("'x-readonly-api-key': key");
         expect(src).toMatch(/const send = keyedSender\(ctx, key, gate \? \{ origin: new URL\(via\)\.origin, families: gate\.families, what: kind \} : false\);/);
         // no gate = no restriction, and that is ONE case: the app's own host
-        expect(src).toMatch(/portal \? await assertKeyMayGoToWholeHost\(ctx, host, via, PORTAL_RUNBOOK\) : own \? null : await assertKeyMayGoToWholeHost\(ctx, host, via, 'runbook step 7', APP_KEYLESS_HINT\);/);
+        expect(src).toMatch(/portal \? await assertKeyMayGoToWholeHost\(ctx, host, via, PORTAL_RUNBOOK\)\n\s+: firm \? await assertKeyMayGoToWholeHost\(ctx, host, via, FIRM_RUNBOOK, null, \{ post: !!redirect, routeOnly: true \}\)\n\s+: own \? null : await assertKeyMayGoToWholeHost\(ctx, host, via, 'runbook step 7', APP_KEYLESS_HINT\);/);
         expect(src.match(/\bown: true\b/g)).toHaveLength(1);
         expect(src).toContain("if (new URL(app).origin === new URL(`https://${host}`).origin) return { app, via: `https://${host}`, kind: 'app', own: true };");
         expect(src.match(/keyedSender\(/g)).toHaveLength(3);          // the definition, prove --direct's (an app host), and the stage's one
@@ -1658,7 +1659,7 @@ describe('prove', () => {
     });
 
     test.each([['Public'], ['public '], ['PUBLIC  ']])('a public row whose role is written %j is a PUBLIC host to the script, as it is to the app: only the diagnostic path as written carries the key', async (role) => {
-      const r = await provePub({ db: { appUrl: APP, hosts: [{ hostname: PUB, role }] } });
+      const r = await provePub({ db: { appUrl: APP, hosts: [{ hostname: PUB, role, brand_id: 7 }] } });
       expectOneVerdict(r, true);
       expect([...new Set(r.calls.filter((c) => c.key && new URL(c.url).host === PUB).map((c) => c.path))].sort()).toEqual([...SENT].sort());
       for (const p of UNSENT) {
@@ -1689,7 +1690,7 @@ describe('prove', () => {
     });
 
     test('the app\'s own host is never looked up and gets the app proofs, whatever rows exist', async () => {
-      const db = { appUrl: 'https://public.example.test', hosts: [{ hostname: PUB, role: 'public' }] };
+      const db = { appUrl: 'https://public.example.test', hosts: [{ hostname: PUB, role: 'public', brand_id: 7 }] };
       const r = await prove({ host: PUB, db }, { YC_SESSION_KEY: KEY }, ['prove', '--host', PUB]);
       expect(r.conn.calls.some((q) => /FROM hosts/.test(q))).toBe(false);
       expect(r.text).toMatch(/✓ the host is an app host/);
@@ -2070,6 +2071,416 @@ describe('prove', () => {
     });
   });
 
+  // ── a FIRM's whole public host (the crossover) ──
+  describe('a public host of the FIRM (a public row with no brand): the whole hostname, the landing boundary without a key, then the key', () => {
+    const S = require('../scripts/front-door/stubCloudflareApi');
+    const APEX = 'firm-site.test';
+    const WWW = 'www.firm-site.test';
+    const OFFICE = 'office.firm-site.test';                     // a routed APP host of the same zone
+    const APP_HOST = new URL(APP).host;
+    const rows = (more = []) => [{ hostname: OFFICE }, { hostname: APEX, role: 'public', is_primary: 1 }, { hostname: WWW, role: 'public', redirect_to_primary: 1 }, { hostname: 'brand.other-site.test', role: 'public', brand_id: 7, is_primary: 1 }, ...more];
+    const ALL_ROUTES = [APEX, WWW, OFFICE].map((h) => ({ pattern: `${h}/*`, script: 'yc-front-door' }));
+    const firmZones = (url) => {
+      const q = new URL(url).searchParams;
+      const hit = q.get('name') === 'firm-site.test' && q.get('account.id') === ACCOUNT;
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result: hit ? [{ id: '0d'.repeat(16), name: 'firm-site.test', status: 'active', plan: { name: 'Free Website' }, account: { id: ACCOUNT } }] : [] })) };
+    };
+    const BOUNDARY = [...FD.FIRM_DEAD_ENDS, FD.FIRM_OPEN, FD.FIRM_ASSET];
+    const CSS = 'body{color:#123}';
+    const SHELL = 'console.log("shell")';
+
+    /** The firm's hosts as the app answers them (the stand-in's copy of routes/pageLanding.js decides what is dead, redirected or served). */
+    function firmWorld(target, over = {}) {
+      const seenBodies = [];
+      const count = {};
+      const reply = (status, obj, headers = {}) => ({ status, headers, body: Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)) });
+      const request = async (url, opts = {}) => {
+        const u = new URL(url);
+        const p = opts.rawPath != null ? opts.rawPath : u.pathname + u.search;
+        const method = opts.method || 'GET';
+        const key = (opts.headers || {})['x-readonly-api-key'] || null;
+        if (u.host === 'api.cloudflare.com') {
+          if (/\/subdomain$/.test(u.pathname)) return reply(200, { success: true, result: { enabled: false, previews_enabled: false } });
+          if (/\/workers\/domains$/.test(u.pathname)) return over.cfDomainsReply ? reply(...over.cfDomainsReply) : reply(200, { success: true, result: over.cfDomains || [] });
+          if (/\/workers\/routes$/.test(u.pathname)) return over.cfRoutesReply ? reply(...over.cfRoutesReply) : reply(200, { success: true, result: over.cfRoutes || ALL_ROUTES });
+          return reply(404, { success: false });
+        }
+        if (u.host === 'www.cloudflare.com') return reply(200, u.pathname === '/ips-v4' ? Array.from({ length: 12 }, (_, i) => `173.245.${48 + i}.0/24`).join('\n') : '2400:cb00::/32\n2606:4700::/32');
+        const through = u.host === target;
+        if (through && opts.family === 6 && !over.v6) throw Object.assign(new Error('no route'), { code: 'ENETUNREACH' });
+        if (u.host === OFFICE) {
+          // the routed app host: asked one path, never with the key
+          if (p !== '/scripts.js') return reply(404, 'not found', { 'cf-ray': 'x' });
+          if (over.crossPoison) return reply(404, 'Not found', { 'cache-control': 'no-store', 'cf-ray': 'x' });
+          return reply(over.crossStatus || 200, over.crossBytes || SHELL, over.appNoCf ? {} : { 'cf-ray': 'x' });
+        }
+        if (!through && u.host !== APP_HOST) return noRequest(url);
+        if (!through && p === '/scripts.js') return reply(200, SHELL);
+        if (!through && p === FD.FIRM_ASSET) return reply(over.directAsset || 200, CSS);
+        if (through) {
+          const n = (count[`${method} ${p}`] = (count[`${method} ${p}`] || 0) + 1);
+          if (over.bend) { const b = await over.bend(p, { method, key, n, family: opts.family }, reply); if (b) return b; }
+          const a = S.landingHostAnswer(method, p, { deadUrl: over.deadUrl || null, canonical: over.canonical || null });
+          if (a) return { status: a.status, headers: { ...a.headers, 'cf-ray': 'x' }, body: Buffer.from(a.text) };
+          if (p === FD.FIRM_OPEN) return reply(200, { firm: 'x' }, { 'cf-ray': 'x', ...(over.openCache ? { 'cf-cache-status': over.openCache[n - 1] } : {}) });
+          if (p === FD.FIRM_ASSET) return reply(200, over.poison ? 'other{}' : CSS, { 'cf-ray': 'x', ...(over.assetCache ? { 'cf-cache-status': over.assetCache[n - 1] } : {}) });
+        }
+        if (!p.startsWith(FD.DIAG)) return reply(404, 'not found');
+        if (!key) {
+          const a = { status: 401, headers: { 'cache-control': 'no-store, no-transform', ...(through ? { 'cf-ray': 'x' } : {}) }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) };
+          return through && over.keyless ? (over.keyless(a, opts) || a) : a;
+        }
+        if (key !== KEY) return reply(401, { error: 'Invalid readonly API key' });
+        let body = null;
+        if (method === 'POST') {
+          let buf = opts.body;
+          if (buf && buf.stream) { const cs = []; for await (const c of buf.stream) cs.push(c); buf = Buffer.concat(cs); }
+          seenBodies.push({ through, type: (opts.headers || {})['content-type'], bytes: buf.length });
+          body = { bytes: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') };
+        }
+        const j = {
+          ok: true, commit: 'c'.repeat(40), mode: 'accept', from_front_door: through, host: through ? target : u.host, host_kind: through ? 'public' : 'app',
+          client_ip: MY_V4, req_ip: through ? CF_V4 : MY_V4, socket: { address: '169.254.1.1', loopback: false },
+          seen: {
+            method, path: p, host_header: 'svc-abc123-ue.a.run.app', x_original_host: through ? target : null, x_forwarded_host: null,
+            x_yc_client_ip: through ? MY_V4 : null, cf_connecting_ip: null, x_forwarded_for: through ? [MY_V4, CF_V4] : [MY_V4], x_forwarded_proto: 'https',
+            cf_worker: through ? 'firm-site.test' : null, cf_ray_present: through, content_length: Buffer.isBuffer(opts.body) ? String(opts.body.length) : null,
+            transfer_encoding: opts.body && opts.body.stream ? 'chunked' : null, content_type: (opts.headers || {})['content-type'] || null, secret_header_present: false,
+          },
+          body,
+        };
+        if (through && over.j) over.j(j);
+        return reply(200, j, through ? { 'cf-ray': 'x' } : {});
+      };
+      return { request, seenBodies };
+    }
+
+    const run = async (target, over = {}, env = { YC_SESSION_KEY: KEY }) => {
+      const w = firmWorld(target, target === WWW && !('canonical' in over) ? { ...over, canonical: APEX } : over);
+      const calls = [];
+      const request = async (url, opts = {}) => {
+        const c = { url, host: new URL(url).host, family: opts.family || null, key: (opts.headers || {})['x-readonly-api-key'] || null, method: opts.method || 'GET', path: opts.rawPath != null ? opts.rawPath : new URL(url).pathname + new URL(url).search, gate: false };
+        calls.push(c);
+        const res = await w.request(url, opts);
+        c.gate = !c.key && FD.notOurKeyGate(res) === null;
+        c.status = res.status;
+        return res;
+      };
+      const conn = fakeConn({ appUrl: APP, hosts: over.rows || rows() });
+      const r = await runMain(['prove', '--host', target, '--config', configFile()], { runChild: fakeRunner(baseRules()).run, request, env, uploadBytes: UP, connect: async () => conn, zones: firmZones });
+      const out = { ...r, w, calls, target };
+      // THE NET under every run: a request with the key went to the target or to the app's own host, to the diagnostic
+      // path exactly as written; to the target only over a named family whose KEYLESS question the app's key gate had
+      // answered, and only after Cloudflare's routes and Custom Domains were read and EVERY path of the landing
+      // boundary had been asked without it. On a row that redirects, every keyed request to the target is a POST.
+      expect(r.text).not.toMatch(/refused to send the session key/);
+      expect(r.text).not.toContain(KEY);
+      calls.forEach((c, i) => {
+        if (!c.key) return;
+        expect([target, APP_HOST]).toContain(c.host);
+        expect(c.path).toMatch(FD.PUBLIC_KEY_PATH);
+        expect(c.key).toBe(KEY);
+        if (c.host !== target) return;
+        const before = calls.slice(0, i);
+        expect(before.some((k) => /\/workers\/routes$/.test(k.url))).toBe(true);
+        expect(before.some((k) => /\/workers\/domains$/.test(new URL(k.url).pathname))).toBe(true);
+        expect([4, 6]).toContain(c.family);
+        expect(before.some((k) => k.host === target && !k.key && k.family === c.family && k.path === FD.DIAG && k.gate === true)).toBe(true);
+        if (over.brandRow) return;
+        for (const p of BOUNDARY) expect([p, before.some((k) => k.host === target && !k.key && k.method === 'GET' && k.path === p)]).toEqual([p, true]);
+        if (target === WWW && over.canonical !== null) expect(c.method).toBe('POST');
+      });
+      return out;
+    };
+    const noKeySent = (r) => {
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/No request carrying the session key was sent\.$/);
+      expect(r.calls.filter((c) => c.key)).toEqual([]);
+      expect(r.w.seenBodies).toEqual([]);
+    };
+    const through = (r) => r.calls.filter((c) => c.host === r.target);
+
+    test('the paths the boundary asks: five dead ends, one allowlisted read, one file Cloudflare caches by extension — as the stand-in\'s copy of the allowlist answers them, and as the source has them', () => {
+      expect([...FD.FIRM_DEAD_ENDS]).toEqual(['/', '/login', '/index.html', '/scripts.js', '/api/version']);
+      expect(Object.isFrozen(FD.FIRM_DEAD_ENDS)).toBe(true);
+      expect([FD.FIRM_OPEN, FD.FIRM_ASSET, FD.CROSS_HOST_PATH, FD.FIRM_RUNBOOK]).toEqual(['/api/manage-config', '/theme.css', '/scripts.js', 'runbook, "The firm\'s own hosts (4lsg.com, www)"']);
+      for (const p of FD.FIRM_DEAD_ENDS) expect(S.landingHostAnswer('GET', p)).toMatchObject({ status: 404, headers: { 'cache-control': 'no-store' } });
+      for (const p of [FD.FIRM_OPEN, FD.FIRM_ASSET]) expect(S.landingHostAnswer('GET', p)).toBe(null);
+      expect(FD.FIRM_DEAD_ENDS).toContain(FD.CROSS_HOST_PATH);
+      expect(fs.existsSync(path.join(__dirname, '..', 'public', 'theme.css'))).toBe(true);
+      const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'pageLanding.js'), 'utf8');
+      const allow = src.slice(src.indexOf('function landingAllowed(req) {'), src.indexOf('\n}\n', src.indexOf('function landingAllowed(req) {')));
+      expect(allow).toContain("if (p === '/theme.css')              return isRead;");
+      expect(allow).toContain("if (p === '/api/manage-config')      return isRead;");
+      // none of the dead ends is on the allowlist by name
+      for (const p of ['/login', '/index.html', '/scripts.js', '/api/version']) expect(allow).not.toContain(`'${p}'`);
+    });
+
+    test('the stand-in\'s redirecting host is the app\'s canonicalize step: a GET / HEAD is a 302 to the same URL on the primary, no-store, the allowlisted reads included — a POST is not', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'pageLanding.js'), 'utf8');
+      const step = "      if (canonicalize && (req.method === 'GET' || req.method === 'HEAD')) {\n        res.set('Cache-Control', 'no-store');\n        return res.redirect(302, 'https://' + groupPrimary + req.originalUrl);\n      }";
+      expect(src).toContain(step);
+      expect(src).toContain('const canonicalize = publicHosts.redirectsToPrimary(host);');
+      expect(src).toContain('const groupPrimary = publicHosts.primaryOfGroup(host) || lHosts[0];');
+      // …and it stands BEFORE the allowlist is acted on, so an allowlisted GET is redirected too
+      expect(src.indexOf(step)).toBeLessThan(src.indexOf('      if (allowed) {\n        if (isCredentialedPath(req.path)) {'));
+      expect(src.indexOf(step)).toBeGreaterThan(0);
+      const a = (m, u) => S.landingHostAnswer(m, u, { canonical: 'firm-site.test', deadUrl: 'https://site.test/' });
+      for (const u of ['/', '/scripts.js', '/api/manage-config?x=1', '/theme.css', FD.DIAG]) {
+        expect(a('GET', u)).toEqual({ status: 302, text: '', headers: { 'cache-control': 'no-store', location: 'https://firm-site.test' + u } });
+        expect(a('HEAD', u)).toMatchObject({ status: 302, headers: { location: 'https://firm-site.test' + u } });
+      }
+      expect(a('POST', FD.DIAG)).toBe(null);
+      expect(a('POST', '/login')).toMatchObject({ status: 303, headers: { location: 'https://site.test/' } });
+      expect(S.landingHostAnswer('POST', FD.DIAG, { canonical: 'firm-site.test', fromFrontDoor: false })).toMatchObject({ status: 404 });
+      expect(S.landingHostAnswer('GET', '/theme.css?v=2')).toBe(null);
+      expect(S.landingHostAnswer('POST', '/theme.css')).toMatchObject({ status: 404 });
+      expect(S.landingHostAnswer('GET', '/theme.css/x')).toMatchObject({ status: 404 });
+    });
+
+    test('the primary: everything as it should be → GO naming what is left by hand; only landing paths and the diagnostic path were asked', async () => {
+      const r = await run(APEX);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the firm\'s public host firm-site.test. Next: Fred: open a booking link, a form and a manage link on firm-site.test by hand (runbook, "The firm\'s own hosts (4lsg.com, www)")');
+      expect(r.text).toMatch(/· firm-site\.test is a PUBLIC host of the firm \(no brand\): the app answers every path of it as a landing host — the whole hostname is shown to go to the Worker, then the landing boundary is asked without a key, and the session key goes to \/api\/readonly\/front-door only$/m);
+      expect(r.text).toMatch(/✓ firm-site\.test\/\* → yc-front-door \(the whole hostname\), and without a key \/api\/readonly\/front-door answers 401 \(the app's key gate, through Cloudflare\) over IPv4: the session key may go there, over IPv4 only$/m);
+      expect(r.text).toContain('✓ dead ends, as on a landing host (a 302 to a site or a 404, each no-store, never a 200): /  /login  /index.html  /scripts.js  /api/version');
+      expect(r.text).not.toMatch(/arrived as a 302/);
+      expect(r.text).toMatch(/✓ \/api\/manage-config twice: 200, cf-cache-status ABSENT, ABSENT — the landing allowlist serves it, not Cloudflare's cache$/m);
+      expect(r.text).toMatch(/✓ \/theme\.css twice: 200, cf-cache-status ABSENT, ABSENT — not served from Cloudflare's cache, and byte-for-byte the app's own$/m);
+      expect(r.text).toMatch(/✓ the host is a public host, and its row carries no brand: the firm's own$/m);
+      expect(r.text).toMatch(/✓ cross-host: firm-site\.test\/scripts\.js answered 404 \(its own answer\), and the app host office\.firm-site\.test asked next got the 200 the app's own host gives, byte for byte — the public host's answer did not reach it$/m);
+      expect(r.text).toMatch(/· NOT asked again: that a redirect passes unfollowed — the 302s of the landing boundary above arrived as 302s\./);
+      expect(r.text).toMatch(/· NOT tested here: a booking page, a form and a manage page in a browser, and an address or a short link of the firm's own on firm-site\.test/);
+      expect(r.text).not.toMatch(/someone else's site|the brand's own site|PORTAL|sign in at the host|EXCEPT|REDIRECTS/);
+      // through the host: the diagnostic path (as written and two query forms) and the boundary's paths — nothing else
+      expect([...new Set(through(r).map((c) => c.path))].sort()).toEqual([FD.DIAG, `${FD.DIAG}?x=%2F`, `${FD.DIAG}?a=1&a=2&b=%20x`, ...BOUNDARY].sort());
+      expect(through(r).filter((c) => c.path === FD.FIRM_OPEN)).toHaveLength(2);
+      expect(through(r).filter((c) => c.path === FD.FIRM_ASSET)).toHaveLength(2);
+      // the four forms that are not the path as written were not sent with the key
+      expect(r.text.match(/→ {2}not sent: on a public host the session key goes only to \/api\/readonly\/front-door as written; the app answers every other path there as a landing host/g)).toHaveLength(4);
+      expect(r.text).toMatch(/\?x=%2F {2}→ {2}200 \/api\/readonly\/front-door\?x=%2F/);
+      // the routed app host: asked once, one path, no key; the app's own host: the diagnostic path, the css and the script
+      expect(r.calls.filter((c) => c.host === OFFICE).map((c) => [c.path, c.key, c.method])).toEqual([['/scripts.js', null, 'GET']]);
+      expect([...new Set(r.calls.filter((c) => c.host === APP_HOST).map((c) => c.path))].sort()).toEqual([FD.DIAG, `${FD.DIAG}?x=%2F`, `${FD.DIAG}?a=1&a=2&b=%20x`, FD.FIRM_ASSET, '/scripts.js'].sort());
+      expect(r.w.seenBodies.filter((b) => b.through && b.type === FD.PROOF_TYPE).map((b) => b.bytes)).toEqual([UP, UP]);
+      expect(r.text).not.toContain(MY_V4);
+    }, 30000);
+
+    test('the order: Cloudflare\'s lists, the keyless question per family by GET, every boundary path without a key over the family that passed — and only then the first request with the key', async () => {
+      const r = await run(APEX);
+      const firstKey = r.calls.findIndex((c) => c.key);
+      const pre = r.calls.slice(0, firstKey).filter((c) => c.host === APEX);
+      expect(pre.map((c) => [c.family, c.method, c.path])).toEqual([[4, 'GET', FD.DIAG], [6, 'GET', FD.DIAG], ...FD.FIRM_DEAD_ENDS.map((p) => [4, 'GET', p]), [4, 'GET', FD.FIRM_OPEN], [4, 'GET', FD.FIRM_OPEN], [4, 'GET', FD.FIRM_ASSET], [4, 'GET', FD.FIRM_ASSET]]);
+      expect(pre.every((c) => c.key === null)).toBe(true);
+      expect(r.calls[firstKey]).toMatchObject({ host: APEX, family: 4, path: FD.DIAG, method: 'GET' });
+      expect(r.calls.findIndex((c) => /\/workers\/routes$/.test(c.url))).toBeLessThan(r.calls.findIndex((c) => c.host === APEX));
+      expect(r.calls.filter((c) => c.host === 'api.cloudflare.com' || c.host === OFFICE).every((c) => c.key === null)).toBe(true);
+    }, 30000);
+
+    test('dead ends that send the visitor to the firm\'s site (a 302 to an absolute URL, no-store) pass, counted as passed on unfollowed', async () => {
+      const r = await run(APEX, { deadUrl: 'https://site.example.test/' });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/\/api\/version — 5 arrived as a 302, passed on unfollowed$/m);
+      expect(r.text).toMatch(/✓ cross-host: firm-site\.test\/scripts\.js answered 302 \(its own answer\)/);
+    }, 30000);
+
+    test('IPv4 unreachable: the boundary and every keyed request go over IPv6', async () => {
+      const r = await run(APEX, { v6: true, keyless: (a, opts) => { if (opts.family === 4) throw Object.assign(new Error('x'), { code: 'EHOSTUNREACH' }); } });
+      expectOneVerdict(r, true);
+      expect(through(r).filter((c) => BOUNDARY.includes(c.path)).every((c) => c.family === 6)).toBe(true);
+      expect([...new Set(through(r).filter((c) => c.key).map((c) => c.family))]).toEqual([6]);
+    }, 30000);
+
+    // ── before ANY request carries the key ──
+    const others = [{ pattern: `${WWW}/*`, script: 'yc-front-door' }, { pattern: `${OFFICE}/*`, script: 'yc-front-door' }];
+    const ans = (status, text, headers = {}) => ({ status, headers: { 'cf-ray': 'x', ...headers }, body: Buffer.from(text) });
+    test.each([
+      ['no route of the host', { cfRoutes: others }, /^NO-GO — the whole hostname firm-site\.test is not shown to go to yc-front-door: no route firm-site\.test\/\* names it — whatever the hostname's DNS record names would answer\. Add the route \(runbook, "The firm's own hosts \(4lsg\.com, www\)"\)\. No request/],
+      ['only a brand\'s eight path routes', { cfRoutes: L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: APEX + p, script: 'yc-front-door' })) }, /is not shown to go to yc-front-door: no route firm-site\.test\/\* names it \(only firm-site\.test\/b\/\*, /],
+      ['only www\'s route (another host\'s)', { cfRoutes: [{ pattern: `${WWW}/*`, script: 'yc-front-door' }] }, /no route firm-site\.test\/\* names it —/],
+      ['a Custom Domain of our own Worker and no route: the undo would be gone', { cfRoutes: others, cfDomains: [{ hostname: APEX, service: 'yc-front-door' }] }, /^NO-GO — firm-site\.test is a Custom Domain of yc-front-door — a Custom Domain replaces the hostname's DNS record, and that record is the way back to Cloud Run\. Remove it; the host takes the route firm-site\.test\/\* and a proxied record \(runbook, "The firm's own hosts \(4lsg\.com, www\)"\)\. No request/],
+      ['a Custom Domain of our own Worker beside the route', { cfDomains: [{ hostname: APEX, service: 'yc-front-door' }] }, /is a Custom Domain of yc-front-door — a Custom Domain replaces the hostname's DNS record/],
+      ['a Custom Domain of another Worker', { cfDomains: [{ hostname: APEX, service: 'old-site' }] }, /^NO-GO — firm-site\.test is a Custom Domain of another Worker: firm-site\.test → old-site — the key would go to it\./],
+      ['<host>/* names another Worker', { cfRoutes: [{ pattern: `${APEX}/*`, script: 'old-site' }, ...others] }, /^NO-GO — a route of the zone that does not name yc-front-door might take requests for firm-site\.test: firm-site\.test\/\* → old-site —/],
+      ['ours is there, and a path of the host names another Worker', { cfRoutes: [...ALL_ROUTES, { pattern: `${APEX}/blog/*`, script: 'old-site' }] }, /might take requests for firm-site\.test: firm-site\.test\/blog\/\* → old-site —/],
+      ['ours is there, and a path of the host names no Worker', { cfRoutes: [...ALL_ROUTES, { pattern: `${APEX}/static/*`, script: null }] }, /might take requests for \S+: firm-site\.test\/static\/\* → \(no Worker\) —/],
+      ['the routes cannot be read', { cfRoutesReply: [403, { success: false }] }, /^NO-GO — the Worker routes of firm-site\.test could not be read /],
+      ['the Custom Domains cannot be read', { cfDomainsReply: [403, { success: false }] }, /^NO-GO — the Custom Domains of firm-site\.test could not be read /],
+      ['without a key the diagnostic path answers 404', { keyless: () => ans(404, 'Not found') }, /^NO-GO — over IPv4, firm-site\.test\/api\/readonly\/front-door answered 404 without a key, not the app's 401 — whatever answered is not shown to be the app/],
+      ['without a key it answers 401 with no cf-ray (the record is not proxied)', { keyless: (a) => ({ ...a, headers: { 'cache-control': 'no-store, no-transform' } }) }, /answered 401 without a key but with no cf-ray header/],
+      ['without a key it answers a 302 (the row redirects, and the script did not know)', { keyless: () => ans(302, '', { location: 'https://elsewhere.test/', 'cache-control': 'no-store' }) }, /answered 302 without a key, not the app's 401/],
+    ])('%s → NO-GO, and no request carried the key — nor was any boundary path asked', async (_n, over, re) => {
+      const r = await run(APEX, over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+      expect(through(r).filter((c) => BOUNDARY.includes(c.path))).toEqual([]);
+    });
+
+    test.each(FD.FIRM_DEAD_ENDS.map((p) => [p]))('the staff app answers %s with a 200 through the host: not a landing host → NO-GO before the key', async (p) => {
+      const r = await run(APEX, { bend: (q, o) => (q === p && !o.key ? ans(200, '<html>') : null) });
+      noKeySent(r);
+      const hint = p === '/' || p === '/login' ? ' \\(a 200: the firm has bound an address or a page to it on this host, or the staff app answers\\)' : ' \\(a 200: a file or a route of the staff app — the app does not take the host for a landing host\\)';
+      expect(r.verdicts[0]).toMatch(new RegExp(`^NO-GO — firm-site\\.test does not answer as a public host of the firm: ${p.replace(/[.\/]/g, '\\$&')} answered 200 with Cache-Control "", not a landing host's dead end \\(a 302 to a site or a 404, no-store\\)${hint}\\. A public host serves the landing allowlist`));
+      // every path of the boundary was still asked: the line names all that were wrong, not the first
+      for (const b of BOUNDARY) expect([b, through(r).some((c) => c.path === b)]).toEqual([b, true]);
+    });
+
+    test.each([
+      ['a dead end without no-store', (q) => (q === '/index.html' ? ans(404, 'Not found', { 'cache-control': 'public, max-age=60' }) : null), /\/index\.html answered 404 with Cache-Control "public, max-age=60", not a landing host's dead end/],
+      ['a dead end that is a 302 to a path, not to a site', (q) => (q === '/' ? ans(302, '', { location: '/login', 'cache-control': 'no-store' }) : null), /\/ answered 302 to \/login with Cache-Control "no-store", not a landing host's dead end/],
+      ['a dead end that is a 301', (q) => (q === '/login' ? ans(301, '', { location: 'https://site.test/', 'cache-control': 'no-store' }) : null), /\/login answered 301 to https:\/\/site\.test\/ with Cache-Control "no-store", not a landing host's dead end/],
+      ['a dead end that does not answer', (q) => { if (q === '/api/version') throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); return null; }, /\/api\/version: no answer \(ECONNRESET\)/],
+      ['the allowlisted read is a 404', (q) => (q === FD.FIRM_OPEN ? ans(404, 'Not found', { 'cache-control': 'no-store' }) : null), /\/api\/manage-config answered 404, 404, not 200 twice/],
+      ['the allowlisted read fails the second time', (q, o) => (q === FD.FIRM_OPEN && o.n === 2 ? ans(502, 'bad') : null), /\/api\/manage-config answered 200, 502, not 200 twice/],
+      ['the allowlisted read does not answer', (q) => { if (q === FD.FIRM_OPEN) throw Object.assign(new Error('x'), { code: 'ETIMEDOUT' }); return null; }, /\/api\/manage-config: no answer \(ETIMEDOUT\)/],
+      ['the css is a 404 (the allowlist does not serve it)', (q) => (q === FD.FIRM_ASSET ? ans(404, 'Not found', { 'cache-control': 'no-store' }) : null), /\/theme\.css answered 404, 404, not 200 twice/],
+      ['the css does not answer', (q) => { if (q === FD.FIRM_ASSET) throw Object.assign(new Error('x'), { code: 'ETIMEDOUT' }); return null; }, /\/theme\.css: no answer \(ETIMEDOUT\)/],
+    ])('the landing boundary does not hold (%s) → NO-GO before the key, naming the path', async (_n, bend, re) => {
+      const r = await run(APEX, { bend });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — firm-site\.test does not answer as a public host of the firm: /);
+      expect(r.verdicts[0]).toMatch(re);
+    });
+
+    test.each([
+      ['the allowlisted read comes from Cloudflare\'s cache the second time', { openCache: ['MISS', 'HIT'] }, /\/api\/manage-config twice: cf-cache-status MISS, HIT — Cloudflare's cache is in the path \(the Cache Rule for firm-site\.test\)/],
+      ['the css was stored by Cloudflare', { assetCache: ['MISS', 'HIT'] }, /\/theme\.css twice: cf-cache-status MISS, HIT — Cloudflare's cache is in the path/],
+      ['the css is REVALIDATED', { assetCache: ['DYNAMIC', 'REVALIDATED'] }, /\/theme\.css twice: cf-cache-status DYNAMIC, REVALIDATED/],
+      ['the css through the host is other bytes than the app\'s own', { poison: true }, /\/theme\.css through the host is not byte-for-byte the app's own \(200 \| 200\)/],
+      ['the app\'s own host does not serve the css', { directAsset: 404 }, /\/theme\.css through the host is not byte-for-byte the app's own \(200 \| 404\)/],
+    ])('Cloudflare\'s cache, or other bytes, at the boundary (%s) → NO-GO before the key', async (_n, over, re) => {
+      const r = await run(APEX, over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+    });
+
+    test('BYPASS and DYNAMIC are Cloudflare\'s cache standing aside: they pass', async () => {
+      const r = await run(APEX, { openCache: ['DYNAMIC', 'DYNAMIC'], assetCache: ['BYPASS', 'BYPASS'] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/\/theme\.css twice: 200, cf-cache-status BYPASS, BYPASS/);
+    }, 30000);
+
+    // ── with the key ──
+    test.each([
+      ['the app does not call the host public', (j) => { j.host_kind = 'app'; }, 'host_kind', /✗ host_kind: the origin calls the host "app", not "public"/],
+      ['the app derived another host', (j) => { j.host = 'www.firm-site.test'; }, 'host', /✗ host: the origin's host is "www\.firm-site\.test"/],
+      ['the app does not recognise the Worker', (j) => { j.from_front_door = false; }, 'from_front_door', /✗ from_front_door/],
+    ])('a keyed proof fails (%s) → NO-GO naming it', async (_n, bend, name, re) => {
+      const r = await run(APEX, { j: bend });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toBe(`NO-GO — 1 proof(s) failed through firm-site.test: ${name}.`);
+    }, 30000);
+
+    // ── the cross-host cache proof ──
+    test.each([
+      ['the app host got the public host\'s dead end', { crossPoison: true }, /✗ cross-host cache: after firm-site\.test\/scripts\.js answered 404, the app host office\.firm-site\.test answered 404 for the same path and the app's own host 200 — the public host's answer reached the app host: something between Cloudflare and the origin caches by the origin's URL/],
+      ['the app host got a 200 with other bytes', { crossBytes: 'Not found' }, /the app host office\.firm-site\.test answered 200 for the same path and the app's own host 200 with other bytes — the public host's answer reached the app host/],
+      ['the app host answered the right bytes under another status', { crossStatus: 502 }, /the app host office\.firm-site\.test answered 502 for the same path and the app's own host 200 — the public host's answer reached the app host/],
+      ['the app host\'s answer did not come through Cloudflare', { appNoCf: true }, /✗ cross-host cache: office\.firm-site\.test\/scripts\.js did not come through Cloudflare \(no cf-ray\) — nothing was shown about its cache/],
+      ['the public host itself answers the script with a 200 by then', { bend: (q, o) => (q === '/scripts.js' && o.n === 2 ? ans(200, 'x') : null) }, /✗ cross-host cache: \/scripts\.js answered 200 on the public host firm-site\.test — it is a dead end there/],
+    ])('cross-host: %s → NO-GO naming the proof', async (_n, over, re) => {
+      const r = await run(APEX, over);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toBe('NO-GO — 1 proof(s) failed through firm-site.test: cross-host cache.');
+    }, 30000);
+
+    test.each([
+      ['no app host is routed to the Worker', { cfRoutes: ALL_ROUTES.filter((x) => !x.pattern.startsWith(OFFICE)) }, 'office.firm-site.test: not wholly routed to the Worker'],
+      ['the app host\'s route names another Worker', { cfRoutes: [...ALL_ROUTES.filter((x) => !x.pattern.startsWith(OFFICE)), { pattern: `${OFFICE}/*`, script: 'old-site' }] }, 'office.firm-site.test: not wholly routed to the Worker'],
+      ['the app host is ours by its route, and a path of it names another Worker', { cfRoutes: [...ALL_ROUTES, { pattern: `${OFFICE}/api/*`, script: 'old-site' }] }, 'office.firm-site.test: not wholly routed to the Worker'],
+      ['the app host is a Custom Domain of another Worker beside our route', { cfDomains: [{ hostname: OFFICE, service: 'old-site' }] }, 'office.firm-site.test: not wholly routed to the Worker'],
+      ['the only app row is the app\'s own host', { rows: [{ hostname: APP_HOST }, ...rows().slice(1)] }, 'app.example.test is the app\'s own host: its answer IS the direct one'],
+      ['there is no active app row', { rows: [{ hostname: OFFICE, status: 'off' }, ...rows().slice(1)] }, 'no active app row'],
+    ])('cross-host: %s → the proof is NOT made, a ! says why, and the GO says EXCEPT — never a silent pass', async (_n, over, why) => {
+      const r = await run(APEX, over);
+      expectOneVerdict(r, true);
+      expect(r.text).toContain(`  ! NOT proven: that the public host's answer for /scripts.js never reaches an app host asking for the same path — no app host is routed to the Worker to ask (${why}). Run prove again when one is.`);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the firm\'s public host firm-site.test — EXCEPT the cross-host cache proof, which was not made (the ! line above). Next: Fred: open a booking link, a form and a manage link on firm-site.test by hand (runbook, "The firm\'s own hosts (4lsg.com, www)")');
+      expect(r.text).not.toMatch(/✓ cross-host/);
+      expect(r.calls.filter((c) => c.host === OFFICE)).toEqual([]);
+    }, 30000);
+
+    // ── a row that redirects to its primary (www) ──
+    test('www: the keyless question and every request with the key are a POST; every GET of the boundary is the 302 to the same path on the primary → GO', async () => {
+      const r = await run(WWW);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe('GO — every proof passed through the firm\'s public host www.firm-site.test. Next: Fred: open a booking link, a form and a manage link on www.firm-site.test by hand (runbook, "The firm\'s own hosts (4lsg.com, www)")');
+      expect(r.text).toMatch(/Its row REDIRECTS to the primary firm-site\.test: a GET is answered with that redirect, so the keyless question and every request with the key are a POST$/m);
+      expect(r.text).toMatch(/✓ www\.firm-site\.test\/\* → yc-front-door \(the whole hostname\), and without a key \/api\/readonly\/front-door answers 401 to a POST \(the app's key gate, through Cloudflare\) over IPv4/);
+      expect(r.text).toContain('✓ every GET is a 302 to the same path on the primary firm-site.test, no-store, passed on unfollowed (/  /login  /index.html  /scripts.js  /api/version  /api/manage-config  /theme.css); / came through Cloudflare, and /theme.css twice was not served from its cache');
+      expect(r.text).toContain('· NOT asked here: what the landing allowlist serves (/api/manage-config, /theme.css) — on this host a GET never reaches it. node scripts/frontDoor.js prove --host firm-site.test proves it');
+      expect(r.text).toMatch(/✓ cross-host: www\.firm-site\.test\/scripts\.js answered 302 \(its own answer\)/);
+      // not ONE GET of the diagnostic path went to www, with a key or without: it would have been answered by the redirect
+      expect(through(r).filter((c) => c.path.startsWith(FD.DIAG) && c.method !== 'POST')).toEqual([]);
+      const firstKey = r.calls.findIndex((c) => c.key);
+      const pre = r.calls.slice(0, firstKey).filter((c) => c.host === WWW);
+      expect(pre.map((c) => [c.family, c.method, c.path])).toEqual([[4, 'POST', FD.DIAG], [6, 'POST', FD.DIAG], ...[...FD.FIRM_DEAD_ENDS, FD.FIRM_OPEN, FD.FIRM_ASSET, FD.FIRM_ASSET].map((p) => [4, 'GET', p])]);
+      expect(r.calls[firstKey]).toMatchObject({ host: WWW, method: 'POST', path: FD.DIAG, family: 4 });
+      // every boundary GET was the redirect, and nothing of the app's own css was needed
+      expect(through(r).filter((c) => c.method === 'GET').every((c) => c.status === 302)).toBe(true);
+      expect(r.calls.filter((c) => c.host === APP_HOST && c.path === FD.FIRM_ASSET)).toEqual([]);
+      // the keyless POST carried an empty body typed as the proof type (no parser takes it)
+      expect(r.w.seenBodies.filter((b) => b.through).map((b) => [b.type, b.bytes])).toEqual(expect.arrayContaining([[FD.PROOF_TYPE, 0], [FD.PROOF_TYPE, UP]]));
+    }, 30000);
+
+    test.each([
+      ['www serves in place (the app does not redirect it)', { canonical: null }, /^NO-GO — www\.firm-site\.test does not answer as a public host that redirects to its primary firm-site\.test: \/ answered 404 with Cache-Control "no-store", not a 302 to https:\/\/firm-site\.test\/ with no-store; .*\/api\/manage-config answered 200 with Cache-Control "", not a 302 to https:\/\/firm-site\.test\/api\/manage-config with no-store/],
+      ['www redirects to another host', { canonical: 'elsewhere.test' }, /\/ answered 302 to https:\/\/elsewhere\.test\/ with Cache-Control "no-store", not a 302 to https:\/\/firm-site\.test\/ with no-store/],
+      ['the redirect drops the path', { bend: (q, o) => (o.method === 'GET' && q === '/login' ? ans(302, '', { location: 'https://firm-site.test/', 'cache-control': 'no-store' }) : null) }, /: \/login answered 302 to https:\/\/firm-site\.test\/ with Cache-Control "no-store", not a 302 to https:\/\/firm-site\.test\/login with no-store\. Either/],
+      ['the redirect may be stored', { bend: (q, o) => (o.method === 'GET' && q === '/index.html' ? ans(302, '', { location: 'https://firm-site.test/index.html', 'cache-control': 'public, max-age=3600' }) : null) }, /\/index\.html answered 302 to https:\/\/firm-site\.test\/index\.html with Cache-Control "public, max-age=3600", not a 302/],
+      ['the redirect is a 301', { bend: (q, o) => (o.method === 'GET' && q === '/' ? ans(301, '', { location: 'https://firm-site.test/', 'cache-control': 'no-store' }) : null) }, /: \/ answered 301 to /],
+      ['the redirect of / did not come through Cloudflare', { bend: (q, o) => (o.method === 'GET' && q === '/' ? { status: 302, headers: { location: 'https://firm-site.test/', 'cache-control': 'no-store' }, body: Buffer.alloc(0) } : null) }, /: \/ answered the redirect with no cf-ray header — it did not come through Cloudflare\. Either/],
+      ['the css redirect came from Cloudflare\'s cache the second time', { bend: (q, o) => (o.method === 'GET' && q === FD.FIRM_ASSET && o.n === 2 ? ans(302, '', { location: 'https://firm-site.test/theme.css', 'cache-control': 'no-store', 'cf-cache-status': 'HIT' }) : null) }, /\/theme\.css was served from Cloudflare's cache \(cf-cache-status HIT\) — the Cache Rule for www\.firm-site\.test/],
+      ['a path does not answer', { bend: (q, o) => { if (o.method === 'GET' && q === '/scripts.js') throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); return null; } }, /\/scripts\.js: no answer \(ECONNRESET\)/],
+    ])('www: %s → NO-GO before the key', async (_n, over, re) => {
+      const r = await run(WWW, over);
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(re);
+    });
+
+    test('www: asked by GET the keyless question would be the redirect — the POST is what the gate judged, and a POST that is not the key gate ends the stage', async () => {
+      const r = await run(WWW, { keyless: (a, opts) => (opts.method === 'POST' ? ans(303, '', { location: 'https://site.test/', 'cache-control': 'no-store' }) : a) });
+      noKeySent(r);
+      expect(r.verdicts[0]).toMatch(/^NO-GO — over IPv4, www\.firm-site\.test\/api\/readonly\/front-door answered 303 without a key, not the app's 401/);
+      expect(through(r).map((c) => [c.method, c.path])).toEqual([['POST', FD.DIAG]]);
+    });
+
+    test('a row whose flag is on but which IS its group\'s primary redirects nothing: asked by GET, held to the serving boundary', async () => {
+      // www flagged, and no other active public row of the firm: the app's leader() is www itself
+      const r = await run(WWW, { canonical: null, rows: [{ hostname: OFFICE }, { hostname: APEX, role: 'public', is_primary: 1, status: 'off' }, { hostname: WWW, role: 'public', redirect_to_primary: 1 }, { hostname: 'brand.other-site.test', role: 'public', brand_id: 7, is_primary: 1 }] });
+      expectOneVerdict(r, true);
+      expect(r.text).not.toMatch(/REDIRECTS/);
+      expect(through(r).filter((c) => c.path === FD.DIAG && !c.key).slice(0, 2).map((c) => c.method)).toEqual(['GET', 'GET']);
+      expect(r.text).toContain('✓ dead ends, as on a landing host');
+    }, 30000);
+
+    test('the same hostname as a BRAND\'s row is proved the old way: path routes, and no landing boundary', async () => {
+      const brandRows = [{ hostname: OFFICE }, { hostname: APEX, role: 'public', brand_id: 7, is_primary: 1 }];
+      const r = await run(APEX, { brandRow: true, rows: brandRows, cfRoutes: L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: APEX + p, script: 'yc-front-door' })) });
+      expect(r.text).toMatch(/is a PUBLIC host: only its routed paths reach the Worker and the app/);
+      expect(r.text).not.toMatch(/PUBLIC host of the firm|dead ends, as on a landing host|cross-host/);
+      expect(through(r).some((c) => FD.FIRM_DEAD_ENDS.includes(c.path))).toBe(false);
+    }, 30000);
+
+    test('the primary of a row\'s group and whether the row redirects, as the app decides them (pure)', () => {
+      const H = (id, hostname, o = {}) => ({ id, hostname, role: 'public', status: 'active', is_primary: 0, redirect_to_primary: 0, brand_id: null, ...o });
+      const hosts = [H(1, 'app.x.test', { role: 'app' }), H(2, 'www.x.test', { redirect_to_primary: 1 }), H(3, 'x.test', { is_primary: 1 }), H(4, 'b.test', { brand_id: 7 }), H(5, 'www.b.test', { brand_id: 7, redirect_to_primary: 1 }), H(6, 'c.test', { brand_id: 8, redirect_to_primary: 1 }), H(7, 'off.x.test', { is_primary: 1, status: 'off' }), H(8, 'portal.x.test', { role: 'portal', is_primary: 1 })];
+      const row = (n) => hosts.find((h) => h.hostname === n);
+      expect(['www.x.test', 'x.test', 'b.test', 'www.b.test', 'c.test'].map((n) => [FD.groupPrimary(hosts, row(n)), FD.redirectsToPrimary(hosts, row(n))])).toEqual([['x.test', true], ['x.test', false], ['b.test', false], ['b.test', true], ['c.test', false]]);
+      // no is_primary in the group: the lowest id leads; '7' and 7 are one brand; a group with no active public row has no primary
+      expect(FD.groupPrimary([H(9, 'z.test'), H(4, 'a.test')], H(9, 'z.test'))).toBe('a.test');
+      expect(FD.groupPrimary([H(4, 'b.test', { brand_id: '7' })], H(5, 'www.b.test', { brand_id: 7 }))).toBe('b.test');
+      expect(FD.groupPrimary([H(1, 'app.x.test', { role: 'app' })], H(2, 'x.test'))).toBe(null);
+      expect(FD.groupPrimary(null, H(2, 'x.test'))).toBe(null);
+      expect([FD.redirectsToPrimary(hosts, null), FD.redirectsToPrimary(hosts, H(2, 'www.x.test')), FD.redirectsToPrimary([], H(2, 'www.x.test', { redirect_to_primary: 1 }))]).toEqual([false, false, false]);
+      // the flag as the driver returns it and as a test might: 1, '1', true
+      expect(['1', 1].map((v) => FD.redirectsToPrimary(hosts, { ...row('www.x.test'), redirect_to_primary: v }))).toEqual([true, true]);
+    });
+  });
+
   describe('--direct: the socket measurement', () => {
     test('not loopback → GO, with the kind of socket and no address', async () => {
       const r = await prove({}, { YC_SESSION_KEY: KEY }, ['prove', '--direct']);
@@ -2099,7 +2510,7 @@ describe('prove', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null, client = null } = {}) {
   const calls = [];
-  const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: 0, redirect_to_primary: 0, brand_id: h.brand_id == null ? null : h.brand_id, status: h.status || 'active' });
+  const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: h.is_primary || 0, redirect_to_primary: h.redirect_to_primary || 0, brand_id: h.brand_id == null ? null : h.brand_id, status: h.status || 'active' });
   // `client` (hostname → Cloudflare's custom hostname id): the table AFTER scripts/hostsS5bCustomHostname.js — the
   // column exists, and the two reads of it are answered (the statements are lib.js's, text for text)
   const clientRows = () => hosts.map(host).filter((h) => client[h.hostname] != null).map((h) => ({ ...h, cf_custom_hostname_id: client[h.hostname] }));
@@ -2337,7 +2748,7 @@ describe('routes that cover a host (Cloudflare\'s matching rules)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe('check: what comes next', () => {
   const H = 'firm.example-platform.test';
-  const PUBROW = [{ hostname: H, role: 'public', status: 'active' }];
+  const PUBROW = [{ hostname: H, role: 'public', status: 'active', brand_id: 7 }];
   const full = { accountProven: true, host: H, worker: { deployed: true }, secretSet: true, workerReady: true, mode: 'accept', hosts: [{ hostname: H, role: 'app', status: 'active' }], routed: true, log: { unread: null } };
 
   test.each([
@@ -2406,7 +2817,7 @@ describe('check: what comes next', () => {
     expect(FD.nextStep({ ...full, hosts: PORROW, routed: true, unread: false, secretSet: false }).line).toMatch(/secret --apply$/);
     // a row handed over as the table holds it is read as the app reads it
     expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'Portal ', status: 'active' }], routed: true, unread: false }).line).toMatch(/is a portal host and the whole hostname goes to the Worker/);
-    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'PUBLIC', status: 'active' }], missing: [] }).line).toMatch(/is a public host and all 8/);
+    expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'PUBLIC', status: 'active', brand_id: 7 }], missing: [] }).line).toMatch(/is a public host and all 8/);
     expect(FD.nextStep({ ...full, hosts: [{ hostname: H, role: 'App', status: 'active' }] }).line).toMatch(/is routed to the Worker/);
     // an app row is the whole hostname's too: lists that were not read never lead to prove
     expect(FD.nextStep({ ...full, unread: true }).line).not.toMatch(/prove --host/);
@@ -2456,8 +2867,9 @@ describe('check: what comes next', () => {
   // ── the stage itself, every outside thing replaced ──────────────────────────
   const APP = 'https://app.example.test';
   const describeJson = (envList = []) => JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: envList }] } } } });
-  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() }, hostDiag = null, hostDiagAnswer = null } = {}) {
+  function checkWorld({ log = { stdout: '[]' }, routes = [], domains = [], domainsReply = null, secrets = ['FRONT_DOOR_SECRET', 'ORIGIN_URL'], conn = {}, describe: desc = { stdout: describeJson() }, hostDiag = null, hostDiagAnswer = null, mapping = { stdout: JSON.stringify({ spec: { routeName: 'svpcac' }, status: { conditions: [{ type: 'Ready', status: 'True' }, { type: 'CertificateProvisioned', status: 'True' }, { type: 'DomainRoutable', status: 'True' }] } }) } } = {}) {
     const f = fakeRunner(baseRules([
+      [/^gcloud beta run domain-mappings describe /, mapping],
       [/^git .* merge-base --is-ancestor e38b21e /, {}],
       [/ secret list --format json$/, { stdout: JSON.stringify(secrets.map((name) => ({ name, type: 'secret_text' }))) }],
       [/^gcloud run services describe svpcac /, desc],
@@ -2610,7 +3022,7 @@ describe('check: what comes next', () => {
     const gateAnswer = () => ({ status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) });
 
     test.each([['Public'], ['public  ']])('a row written %j is a PUBLIC host: <host>/* to our Worker is the ✗ it is on a public host, never "routed"', async (role) => {
-      const r = await check(checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role }] }, hostDiag: 401, routes: [WHOLE] }));
+      const r = await check(checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role, brand_id: 7 }] }, hostDiag: 401, routes: [WHOLE] }));
       expectOneVerdict(r, false);
       expect(r.text).toMatch(/✗ route sending more of \S+ to the Worker/);
       expect(r.text).toMatch(/hosts rows\s+firm\.example-platform\.test \[public\]/);
@@ -2639,7 +3051,7 @@ describe('check: what comes next', () => {
     test.each([
       ['an app host', { mode: 'accept' }, {}, true, /is an app host; its routes or its Custom Domains were not read \(the ! line above\)/],
       ['a portal host', { mode: 'accept', hosts: [{ hostname: H, role: 'portal' }] }, { hostDiagAnswer: 'gate' }, true, /is a portal host; its routes or its Custom Domains were not read/],
-      ['a public host', { mode: 'accept', hosts: [{ hostname: H, role: 'public' }] }, { hostDiag: 401 }, false, /./],
+      ['a public host', { mode: 'accept', hosts: [{ hostname: H, role: 'public', brand_id: 7 }] }, { hostDiag: 401 }, false, /./],
     ])('a zone that is pending is a zone that was not read — %s never goes to prove on it', async (_n, conn, o, ok, re) => {
       for (const zone of [{ status: 'pending' }, { name: 'example-platform.test.evil.test' }]) {
         const w = checkWorld({ conn, routes: [WHOLE], ...o, ...(o.hostDiagAnswer ? { hostDiagAnswer: gateAnswer() } : {}) });
@@ -2791,7 +3203,7 @@ describe('check: what comes next', () => {
   describe('a public host and its path routes', () => {
     const PATHS = L.PUBLIC_ROUTE_PATHS;
     const ours = (paths = PATHS) => paths.map((p) => ({ pattern: H + p, script: 'yc-front-door' }));
-    const pubConn = { mode: 'accept', hosts: [{ hostname: H, role: 'public' }] };
+    const pubConn = { mode: 'accept', hosts: [{ hostname: H, role: 'public', brand_id: 7 }] };
     const pubCheck = (o) => check(checkWorld({ conn: pubConn, hostDiag: 401, ...o }));
     const lineOf = (r, re) => r.lines.find((l) => re.test(l));
 
@@ -3008,6 +3420,204 @@ describe('check: what comes next', () => {
     expectOneVerdict(r, false);
     expect(r.text).toMatch(/--app-url is not the app this database names/);
     expect(w.requests.filter((q) => /elsewhere/.test(q.url))).toHaveLength(0);
+  });
+
+  // ── a FIRM's whole public host (the crossover): a public row with no brand ──
+  describe('a public host of the FIRM is the whole hostname: judged like an app or a portal host, with the undo read', () => {
+    const firmConn = (more = []) => ({ mode: 'accept', hosts: [{ hostname: H, role: 'public', is_primary: 1 }, ...more] });
+    const gate = () => ({ status: 401, headers: { 'cf-ray': 'x', 'cache-control': 'no-store, no-transform' }, body: Buffer.from(JSON.stringify({ error: FD.APP_NO_KEY_ERROR })) });
+    const WHOLE = { pattern: `${H}/*`, script: 'yc-front-door' };
+    const firmCheck = (o = {}) => { const w = checkWorld({ conn: firmConn(), hostDiagAnswer: gate(), ...o }); return check(w).then((r) => ({ ...r, w })); };
+    const mappingCalls = (r) => r.w.f.calls.filter((c) => /^gcloud beta run domain-mappings/.test(c.line));
+
+    test('nothing routed: GO naming the runbook section of the firm\'s hosts — not prove, not a brand\'s eight routes', async () => {
+      const r = await firmCheck({ hostDiag: 200, hostDiagAnswer: null });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept, ${H} is a public host of the firm; the whole hostname does not go to the Worker yet (no route ${H}/* names it). Next: Fred: runbook, "The firm's own hosts (4lsg.com, www)" (the zone at Cloudflare and node scripts/frontDoor.js zone first, then the Cache Rule, the route ${H}/* and the record proxied), then node scripts/frontDoor.js check --host ${H}`);
+      expect(r.text).not.toMatch(/expected routes|someone else's site|route sending more of/);
+    });
+
+    test('<host>/* names the Worker: routed, next is prove — the ✗ a brand\'s host gets for that route is gone, and the host is asked the diagnostic path without a key', async () => {
+      const r = await firmCheck({ routes: [WHOLE] });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept, ${H} is a public host of the firm and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${H}`);
+      expect(r.text).not.toMatch(/route sending more of|Delete it|expected routes/);
+      expect(r.text).toMatch(/✓ https:\/\/firm\.example-platform\.test\/api\/readonly\/front-door\s+401 without a key, through Cloudflare — the app's key gate: the hostname reaches the app through the Worker/);
+      expect(r.w.requests.some((q) => q.url === `https://${H}/api/version`)).toBe(false);
+    });
+
+    test('the SAME routes on a BRAND\'s row keep the path-route judgement: <host>/* is its ✗', async () => {
+      const w = checkWorld({ conn: { mode: 'accept', hosts: [{ hostname: H, role: 'public', brand_id: 7 }] }, hostDiag: 401, routes: [WHOLE] });
+      const r = await check(w);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ route sending more of \S+ to the Worker/);
+      expect(w.f.calls.some((c) => /domain-mappings/.test(c.line))).toBe(false);          // the undo is a firm host's: not read for a brand's
+    });
+
+    test('only path routes — a brand\'s eight — are not the whole hostname: a ! naming them, never prove', async () => {
+      const r = await firmCheck({ routes: L.PUBLIC_ROUTE_PATHS.map((p) => ({ pattern: H + p, script: 'yc-front-door' })) });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! routes sending only part of firm\.example-platform\.test to the Worker\s+firm\.example-platform\.test\/b\/\*; .* — every other path is answered by whatever the hostname's DNS record names\. A firm's public host takes the route firm\.example-platform\.test\/\*/);
+      expect(r.verdicts[0]).toMatch(/the whole hostname does not go to the Worker yet/);
+      expect(r.verdicts[0]).not.toMatch(/prove --host/);
+    });
+
+    test('<host>/* and a path route of ours beside it: the path route is a ! (not needed), and the host is routed', async () => {
+      const r = await firmCheck({ routes: [WHOLE, { pattern: `${H}/api/*`, script: 'yc-front-door' }] });
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/! routes sending only part of \S+ to the Worker\s+firm\.example-platform\.test\/api\/\* — firm\.example-platform\.test\/\* already takes every path: these are not needed/);
+      expect(r.verdicts[0]).toMatch(/prove --host/);
+    });
+
+    test.each([
+      ['another Worker holds a path of the host', [WHOLE, { pattern: `${H}/assets/*`, script: 'older-worker' }], /✗ route covering firm\.example-platform\.test\s+firm\.example-platform\.test\/assets\/\* → older-worker/],
+      ['a route of the host names no Worker', [WHOLE, { pattern: `${H}/static/*`, script: null }], /✗ route covering \S+\s+\S+\/static\/\* → \(no Worker\)/],
+      ['<host>/* names another Worker and ours is missing', [{ pattern: `${H}/*`, script: 'older-worker' }], /✗ route covering \S+\s+\S+\/\* → older-worker — not yc-front-door, and there is no \S+\/\* → yc-front-door route to outrank it/],
+    ])('%s: a ✗ and NO-GO', async (_n, routes, re) => {
+      const r = await firmCheck({ routes });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toMatch(/marked ✗/);
+    });
+
+    test.each([
+      ['of our own Worker', 'yc-front-door'], ['of another Worker', 'older-worker'],
+    ])('a Custom Domain of the host %s is a ✗ — it replaces the DNS record that is the undo — and never "routed"', async (_n, service) => {
+      for (const routes of [[], [WHOLE]]) {
+        const r = await firmCheck({ routes, domains: [{ hostname: H, service }] });
+        expectOneVerdict(r, false);
+        expect(r.text).toMatch(new RegExp(`✗ Custom Domain firm\\.example-platform\\.test\\s+firm\\.example-platform\\.test → ${service} — a Custom Domain replaces the hostname's DNS record, and that record \\(the Cloud Run domain mapping behind it\\) is the way back\\. Remove the Custom Domain`));
+      }
+      // a Custom Domain of ANOTHER hostname is nothing to this host
+      const ok = await firmCheck({ routes: [WHOLE], domains: [{ hostname: 'x' + H, service }] });
+      expectOneVerdict(ok, true);
+    });
+
+    test('the routes unread: a ✗ and NO-GO; the Custom Domains unread: a ✗ and NO-GO, with <host>/* in place too', async () => {
+      let r = await firmCheck({ routes: null });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ Worker routes for firm\.example-platform\.test\s+NOT READ/);
+      r = await firmCheck({ routes: [WHOLE], domainsReply: { status: 403, headers: {}, body: Buffer.from('{"success":false}') } });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ Custom Domains for firm\.example-platform\.test\s+NOT READ .*a Custom Domain would have replaced the DNS record that is the undo/);
+    });
+
+    test('nextStep (pure): a firm\'s row with a list unread is a NO-GO, never a GO to "put that right"; a brand\'s row is untouched', () => {
+      const firm = { ...full, hosts: [{ hostname: H, role: 'public', status: 'active', brand_id: null }] };
+      for (const unread of [true, undefined]) {
+        const n = FD.nextStep({ ...firm, routed: true, unread });
+        expect([n.ok, /^NO-GO — \S+ is a public host of the firm and its routes or its Custom Domains were not read/.test(n.line)]).toEqual([false, true]);
+      }
+      expect(FD.nextStep({ ...firm, routed: false, unread: false }).line).toMatch(/whole hostname does not go to the Worker yet/);
+      expect(FD.nextStep({ ...firm, routed: true, unread: false }).line).toMatch(/whole hostname goes to the Worker\. Next: node scripts\/frontDoor\.js prove --host/);
+      // missing = [] would send a BRAND's row to prove; on a firm's row it is not looked at
+      expect(FD.nextStep({ ...firm, routed: false, unread: false, missing: [] }).line).not.toMatch(/prove --host/);
+      expect(FD.nextStep({ ...firm, hosts: [{ ...firm.hosts[0], brand_id: 7 }], missing: [] }).line).toMatch(/is a public host and all 8/);
+    });
+
+    // ── the undo: the Cloud Run domain mapping the DNS record goes back to ──
+    test('the mapping is asked of gcloud read-only, by the host\'s name, and a ready one is a ✓', async () => {
+      const r = await firmCheck({ routes: [WHOLE] });
+      expect(mappingCalls(r).map((c) => c.args)).toEqual([['beta', 'run', 'domain-mappings', 'describe', '--domain', H, '--region', 'us-east1', '--project', 'lsg-api-425223', '--format=json']]);
+      expect(mappingCalls(r)[0].timeoutMs).toBe(60000);
+      expect(r.text).toMatch(/✓ Cloud Run domain mapping of firm\.example-platform\.test \(the undo\)\s+exists, Ready, its certificate provisioned — the DNS record set back to DNS only returns the host to it/);
+    });
+
+    const mappingJson = (conds, routeName = 'svpcac') => ({ stdout: JSON.stringify({ spec: { routeName }, status: { conditions: conds } }) });
+    // not proxied: the host answers, and not through Cloudflare (no cf-ray)
+    const NOT_CF = { hostDiagAnswer: { status: 200, headers: {}, body: Buffer.from('ok') } };
+    const UNREAD = [
+      ['gcloud fails otherwise', { code: 1, stderr: 'ERROR: (gcloud) PERMISSION_DENIED: no access\n' }, /! Cloud Run domain mapping of \S+ \(the undo\)\s+UNREAD — gcloud: exit 1.*Whether the undo still exists is not known/],
+      ['gcloud hangs', { code: null, timedOut: true, ms: 60000 }, /\(the undo\)\s+UNREAD — gcloud: no answer within 60 s/],
+      ['gcloud answers something that is not a mapping', { stdout: '{"status":{}}' }, /\(the undo\)\s+UNREAD — gcloud did not answer a domain mapping with status\.conditions/],
+      ['gcloud answers text', { stdout: 'Listed 0 items.' }, /\(the undo\)\s+UNREAD — gcloud did not answer a domain mapping/],
+    ];
+    test.each(UNREAD)('the undo NOT READ (%s): a ! with the reason — never a ✓, never a ✗ — routed or not', async (_n, mapping, re) => {
+      for (const o of [{ routes: [WHOLE] }, NOT_CF]) {
+        const r = await firmCheck({ ...o, mapping });
+        expectOneVerdict(r, true);
+        expect(r.text).toMatch(re);
+        expect(r.lines.filter((l) => /\(the undo\)/.test(l))).toHaveLength(1);
+        expect(r.lines.find((l) => /\(the undo\)/.test(l))).toMatch(/^ {2}! /);
+      }
+    });
+
+    const GONE = [
+      ['there is none', { code: 1, stderr: 'ERROR: (gcloud.beta.run.domain-mappings.describe) NOT_FOUND: Resource not found\n' }, /\(the undo\)\s+NONE — gcloud finds no domain mapping of firm\.example-platform\.test: setting the DNS record back to DNS only would lead nowhere\. The undo is gone\./],
+      ['its certificate is not provisioned', mappingJson([{ type: 'Ready', status: 'False' }, { type: 'CertificateProvisioned', status: 'Unknown' }]), /\(the undo\)\s+exists, but is not ready \(Ready not True, CertificateProvisioned not True\)/],
+      ['it is Ready and the certificate condition is missing', mappingJson([{ type: 'Ready', status: 'True' }]), /\(the undo\)\s+exists, but is not ready \(Ready True, CertificateProvisioned not True\)/],
+      ['it maps the name to another service', mappingJson([{ type: 'Ready', status: 'True' }, { type: 'CertificateProvisioned', status: 'True' }], 'other-svc'), /\(the undo\)\s+exists, but maps the name to "other-svc", not svpcac\./],
+    ];
+    test.each(GONE)('the undo READ and not there to go back to (%s), the host NOT routed and NOT proxied: a ✗ and NO-GO — no undo, do not start', async (_n, mapping, re) => {
+      const r = await firmCheck({ ...NOT_CF, mapping });
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toBe('NO-GO — a line above is marked ✗ — put that right before any stage.');
+      const line = r.lines.filter((l) => /\(the undo\)/.test(l));
+      expect(line).toHaveLength(1);
+      expect(line[0]).toMatch(/^ {2}✗ /);
+      expect(line[0]).toMatch(re);
+      expect(line[0]).toMatch(/ The host is not routed or proxied yet: do NOT start without an undo — put the mapping right first \(runbook, "The firm's own hosts \(4lsg\.com, www\)"\)$/);
+      expect(r.lines.filter((l) => l.startsWith('  ✗ '))).toHaveLength(1);
+    });
+
+    test.each(GONE)('…(%s) once the host IS routed: the same loud ✗, and the verdict is the routing\'s — stopping would change nothing; the line says so', async (_n, mapping, re) => {
+      const r = await firmCheck({ routes: [WHOLE], mapping });
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe(`GO — mode accept, ${H} is a public host of the firm and the whole hostname goes to the Worker. Next: node scripts/frontDoor.js prove --host ${H}`);
+      const line = r.lines.filter((l) => /\(the undo\)/.test(l));
+      expect(line).toHaveLength(1);
+      expect(line[0]).toMatch(/^ {2}✗ /);
+      expect(line[0]).toMatch(re);
+      expect(line[0]).toMatch(/ The host is ALREADY routed to the Worker, so this does not decide the verdict below — but there is NO way back by DNS until the mapping is put right \(runbook, /);
+    });
+
+    test('…and proxied without a route yet (answered through Cloudflare): already started too — the ✗ stays, the verdict is not its', async () => {
+      const r = await firmCheck({ mapping: GONE[0][1] });
+      expectOneVerdict(r, true);
+      expect(r.lines.find((l) => /\(the undo\)/.test(l))).toMatch(/^ {2}✗ .* The host is ALREADY answered through Cloudflare, so this does not decide the verdict below/);
+    });
+
+    test('…routed, its record not proxied yet (the host answers without cf-ray): routed alone counts as started', async () => {
+      const r = await firmCheck({ routes: [WHOLE], ...NOT_CF, mapping: GONE[0][1] });
+      expectOneVerdict(r, true);
+      expect(r.lines.find((l) => /\(the undo\)/.test(l))).toMatch(/^ {2}✗ .* The host is ALREADY routed to the Worker, so this does not decide the verdict below/);
+    });
+
+    test('a ✗ that does not decide is the undo\'s alone: any other ✗ beside it is still a NO-GO', async () => {
+      const r = await firmCheck({ routes: [WHOLE], mapping: GONE[0][1], domains: [{ hostname: H, service: 'yc-front-door' }] });
+      expectOneVerdict(r, false);
+      expect(r.lines.filter((l) => l.startsWith('  ✗ '))).toHaveLength(2);
+    });
+
+    test('the undo is a firm host\'s line: an app host and a portal host are not asked about', async () => {
+      for (const hosts of [[{ hostname: H }], [{ hostname: H, role: 'portal' }]]) {
+        const w = checkWorld({ conn: { mode: 'accept', hosts }, hostDiagAnswer: gate(), routes: [WHOLE] });
+        const r = await check(w);
+        expect(r.text).not.toMatch(/the undo/);
+        expect(w.f.calls.some((c) => /domain-mappings/.test(c.line))).toBe(false);
+      }
+    });
+
+    // ── a row that redirects to its primary (www) ──
+    test('a row with redirect_to_primary = 1 and a primary beside it is asked the diagnostic path by POST; the primary itself, and a row whose flag is off, by GET', async () => {
+      const asked = async (hosts) => {
+        const w = checkWorld({ conn: { mode: 'accept', hosts }, routes: [WHOLE] });
+        const methods = [];
+        const inner = w.request;
+        w.request = async (url, opts = {}) => { if (url === `https://${H}${FD.DIAG}`) { methods.push([opts.method || 'GET', Buffer.isBuffer(opts.body) ? opts.body.length : null, (opts.headers || {})['content-type'] || null]); return gate(); } return inner(url, opts); };
+        const r = await check(w);
+        expectOneVerdict(r, true);
+        return { methods, r };
+      };
+      const www = await asked([{ hostname: 'apex.example-platform.test', role: 'public', is_primary: 1 }, { hostname: H, role: 'public', redirect_to_primary: 1 }]);
+      expect(www.methods).toEqual([['POST', 0, FD.PROOF_TYPE]]);
+      expect(www.r.text).toMatch(/✓ https:\/\/firm\.example-platform\.test\/api\/readonly\/front-door \(POST: the row redirects a GET to its primary\)\s+401 without a key, through Cloudflare/);
+      // the flag on the group's own primary redirects nothing [src lib/publicHosts.js redirectsToPrimary]
+      expect((await asked([{ hostname: H, role: 'public', is_primary: 1, redirect_to_primary: 1 }, { hostname: 'apex.example-platform.test', role: 'public' }])).methods).toEqual([['GET', null, null]]);
+      expect((await asked([{ hostname: 'apex.example-platform.test', role: 'public', is_primary: 1 }, { hostname: H, role: 'public' }])).methods).toEqual([['GET', null, null]]);
+      // …and a primary of ANOTHER group (a brand's) is not this row's primary
+      expect((await asked([{ hostname: 'apex.example-platform.test', role: 'public', is_primary: 1, brand_id: 7 }, { hostname: H, role: 'public', redirect_to_primary: 1 }])).methods).toEqual([['GET', null, null]]);
+    });
   });
 });
 
@@ -4681,5 +5291,1259 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
         expect([(await get(p, TOKEN)).status, (await get(p, 'x')).status, (await get(p)).status]).toEqual([403, 403, 200]);
       }
     });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hosts-routes S5d — a zone's records against a saved export. Every record
+// here is made up (firm.test, 192.0.2.x, *.mail.test): the repo is public and
+// a real zone names every service a firm uses.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('a saved export of a DNS zone (scripts/front-door/zoneExport.js)', () => {
+  const Z = require('../scripts/front-door/zoneExport');
+  const rec = (type, name, content, more = {}) => ({ type, name, content, ...more });
+  const n = (type, name, content, more) => Z.normalize(rec(type, name, content, more));
+
+  test('what is compared: names without case or a trailing dot, a TXT as its text, an IPv6 address canonical, targets as names — and never the TTL', () => {
+    expect(n('a', 'WWW.Firm.Test.', ' 192.0.2.10 ')).toEqual({ type: 'A', name: 'www.firm.test', content: '192.0.2.10', priority: null, ttl: null });
+    expect(n('CNAME', 'link.firm.test', 'Short.Links.Test.').content).toBe('short.links.test');
+    expect(n('NS', 'sub.firm.test', 'NS1.Elsewhere.Test.').content).toBe('ns1.elsewhere.test');
+    expect(n('MX', 'firm.test', 'MX1.Mail.Test.', { priority: '10' })).toMatchObject({ content: 'mx1.mail.test', priority: 10 });
+    expect(n('AAAA', 'v6.firm.test', '2001:0DB8:0000:0000:0000:0000:0000:0001').content).toBe('2001:db8::1');
+    expect(n('AAAA', 'v6.firm.test', 'not-an-address').content).toBe('not-an-address');
+    expect(n('SRV', '_sip._tcp.firm.test', '10  5 5060   SIP.Voice.Test.').content).toBe('10 5 5060 sip.voice.test');
+    expect(n('CAA', 'firm.test', '0 issue "ca.test"').content).toBe('0 issue "ca.test"');
+    // a priority is an MX record's; a TTL is carried and is no part of the key
+    expect(n('A', 'firm.test', '192.0.2.10', { priority: 5 }).priority).toBe(null);
+    expect(Z.keyOf(n('A', 'firm.test', '192.0.2.10', { ttl: 60 }))).toBe(Z.keyOf(n('A', 'firm.test', '192.0.2.10', { ttl: 3600 })));
+    expect(Z.keyOf(n('MX', 'firm.test', 'mx.mail.test', { priority: 1 }))).not.toBe(Z.keyOf(n('MX', 'firm.test', 'mx.mail.test', { priority: 5 })));
+    expect(Z.keyOf(n('A', 'firm.test', '192.0.2.10'))).not.toBe(Z.keyOf(n('A', 'firm.test', '192.0.2.11')));
+    expect(Z.keyOf(n('A', 'a.firm.test', '192.0.2.10'))).not.toBe(Z.keyOf(n('A', 'b.firm.test', '192.0.2.10')));
+    expect(Z.keyOf(n('A', 'firm.test', 'x'))).not.toBe(Z.keyOf(n('TXT', 'firm.test', 'x')));
+  });
+
+  test('a TXT: one value however its strings are cut and quoted; a text that only starts with a quote stands as it is', () => {
+    const long = 'k=rsa; p=' + 'A'.repeat(300);
+    const cut = `"${long.slice(0, 255)}" "${long.slice(255)}"`;
+    expect(Z.txtValue(cut)).toBe(long);
+    expect(Z.txtValue(`"${long.slice(0, 255)}"\t"${long.slice(255)}"`)).toBe(long);
+    expect(Z.txtValue('"v=spf1 include:_spf.mail.test ~all"')).toBe('v=spf1 include:_spf.mail.test ~all');
+    expect(Z.txtValue('v=spf1 include:_spf.mail.test ~all')).toBe('v=spf1 include:_spf.mail.test ~all');
+    expect(Z.txtValue('"a \\"quoted\\" word and a \\\\"')).toBe('a "quoted" word and a \\');
+    expect(Z.txtValue('"unclosed')).toBe('"unclosed');
+    expect(Z.txtValue('"a" b')).toBe('"a" b');
+    expect(Z.txtValue('  "a"  ')).toBe('a');
+    expect(Z.keyOf(n('TXT', 'k._domainkey.firm.test', cut))).toBe(Z.keyOf(n('TXT', 'k._domainkey.firm.test', long)));
+    // a TXT keeps its case and its inner spaces
+    expect(n('TXT', 'firm.test', 'V=SPF1  A').content).toBe('V=SPF1  A');
+  });
+
+  test('what a resolver answers, as records: A / AAAA / CNAME / NS lists, MX objects, TXT chunk lists; SRV and CAA are not read', () => {
+    expect(Z.fromResolver('A', 'Firm.Test', ['192.0.2.10', '192.0.2.11']).map((x) => [x.name, x.content])).toEqual([['firm.test', '192.0.2.10'], ['firm.test', '192.0.2.11']]);
+    expect(Z.fromResolver('AAAA', 'v6.firm.test', ['2001:db8:0:0:0:0:0:1'])[0].content).toBe('2001:db8::1');
+    expect(Z.fromResolver('CNAME', 'link.firm.test', ['Short.Links.Test'])[0].content).toBe('short.links.test');
+    expect(Z.fromResolver('MX', 'firm.test', [{ exchange: 'MX1.mail.test', priority: 10 }])[0]).toMatchObject({ content: 'mx1.mail.test', priority: 10 });
+    expect(Z.fromResolver('TXT', 'firm.test', [['ab', 'cd'], ['"e"']]).map((x) => x.content)).toEqual(['abcd', '"e"']);
+    expect(Z.fromResolver('NS', 'sub.firm.test', ['ns1.elsewhere.test.'])[0].content).toBe('ns1.elsewhere.test');
+    expect(Z.fromResolver('A', 'firm.test', undefined)).toEqual([]);
+    expect([Z.fromResolver('SRV', 'x.firm.test', []), Z.fromResolver('CAA', 'firm.test', [])]).toEqual([null, null]);
+    expect([...Z.RESOLVER_TYPES]).toEqual(['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT']);
+    expect([...Z.TYPES]).toEqual(['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SRV', 'CAA', 'PTR']);
+  });
+
+  const GOOD = () => ({ zone: 'firm.test', records: [rec('A', 'firm.test', '192.0.2.10'), rec('MX', 'firm.test', 'mx.mail.test', { priority: 10, ttl: 300 }), rec('TXT', '_dmarc.firm.test', 'v=DMARC1; p=none'), rec('CNAME', '*.firm.test', 'firm.test')], redirects: [{ name: 'old.firm.test', to: 'http://elsewhere.test', mode: 'Unmasked' }] });
+
+  test('the export, read: normalized records, the redirects apart, redirects optional', () => {
+    const ex = Z.readExport(GOOD());
+    expect(ex.zone).toBe('firm.test');
+    expect(ex.records.map((r) => `${r.type} ${r.name} ${r.priority} ${r.ttl}`)).toEqual(['A firm.test null null', 'MX firm.test 10 300', 'TXT _dmarc.firm.test null null', 'CNAME *.firm.test null null']);
+    expect(ex.redirects).toEqual([{ name: 'old.firm.test', to: 'http://elsewhere.test', mode: 'Unmasked', drop: false, reason: null }]);
+    const g = GOOD(); delete g.redirects;
+    expect(Z.readExport(g).redirects).toEqual([]);
+    // an entry that is deliberately not copied carries its mark and its reason; every other entry carries drop: false
+    const d = GOOD();
+    d.records[2] = { ...d.records[2], drop: true, reason: '  unused\n since 2020 ' };
+    d.redirects[0] = { ...d.redirects[0], drop: true, reason: 'r'.repeat(200) };
+    const dx = Z.readExport(d);
+    expect(dx.records.map((r) => [r.drop, r.reason])).toEqual([[false, null], [false, null], [true, 'unused since 2020'], [false, null]]);
+    expect([dx.redirects[0].drop, dx.redirects[0].reason.length]).toEqual([true, 200]);
+    expect(Z.readExport(GOOD(), 'Firm.Test.').zone).toBe('firm.test');
+  });
+
+  const SECRET_VALUE = 'v=secret-looking-value-9f3a';
+  test.each([
+    ['not an object', () => [], /^the export is not a JSON object/],
+    ['null', () => null, /^the export is not a JSON object/],
+    ['a key the format does not know', (g) => ({ ...g, notes: 'x' }), /^the export has a key this format does not know: "notes"$/],
+    ['no zone', (g) => ({ ...g, zone: '' }), /^the export names no zone/],
+    ['a zone that is one label', (g) => ({ ...g, zone: 'test' }), /^the export names no zone/],
+    ['a wildcard for a zone', (g) => ({ ...g, zone: '*.firm.test' }), /^the export names no zone/],
+    ['no records', (g) => ({ ...g, records: [] }), /^the export has no "records" list, or an empty one$/],
+    ['records that are not a list', (g) => ({ ...g, records: {} }), /^the export has no "records" list/],
+    ['a record that is not an object', (g) => ({ ...g, records: ['A firm.test'] }), /^records\[0\] is not an object$/],
+    ['a record with an unknown key', (g) => ({ ...g, records: [{ ...g.records[0], proxied: true }] }), /^records\[0\] has a key this format does not know: "proxied"$/],
+    ['a type in lower case', (g) => ({ ...g, records: [rec('a', 'firm.test', '192.0.2.10')] }), /^records\[0\]: type is not one of A \| AAAA \| CNAME \| MX \| NS \| TXT \| SRV \| CAA \| PTR \(upper case\)$/],
+    ['a type the format does not know', (g) => ({ ...g, records: [rec('SOA', 'firm.test', 'x')] }), /^records\[0\]: type is not one of/],
+    ['a name with a trailing dot', (g) => ({ ...g, records: [rec('A', 'firm.test.', '192.0.2.10')] }), /^records\[0\] \(A\): name is not a full lower-case DNS name without a trailing dot$/],
+    ['a name in upper case', (g) => ({ ...g, records: [rec('A', 'WWW.firm.test', '192.0.2.10')] }), /^records\[0\] \(A\): name is not a full lower-case DNS name/],
+    ['a relative name', (g) => ({ ...g, records: [rec('A', 'www', '192.0.2.10')] }), /^records\[0\] \(A\): name is not a full lower-case DNS name/],
+    ['@ for a name', (g) => ({ ...g, records: [rec('A', '@', '192.0.2.10')] }), /^records\[0\] \(A\): name is not a full lower-case DNS name/],
+    ['a name of another zone', (g) => ({ ...g, records: [rec('A', 'www.other.test', '192.0.2.10')] }), /^records\[0\] \(A www\.other\.test\): the name is not in the zone firm\.test$/],
+    ['a name that only ends like the zone', (g) => ({ ...g, records: [rec('A', 'notfirm.test', '192.0.2.10')] }), /the name is not in the zone firm\.test$/],
+    ['no content', (g) => ({ ...g, records: [rec('A', 'firm.test', '  ')] }), /^records\[0\] \(A firm\.test\): content is missing or empty$/],
+    ['content that is not text', (g) => ({ ...g, records: [rec('A', 'firm.test', 7)] }), /content is missing or empty$/],
+    ['an MX without a priority', (g) => ({ ...g, records: [rec('MX', 'firm.test', 'mx.mail.test')] }), /^records\[0\] \(MX firm\.test\): priority is required for an MX record, a whole number 0–65535$/],
+    ['an MX with a priority as text', (g) => ({ ...g, records: [rec('MX', 'firm.test', 'mx.mail.test', { priority: '10' })] }), /priority is required for an MX record/],
+    ['an MX with a priority out of range', (g) => ({ ...g, records: [rec('MX', 'firm.test', 'mx.mail.test', { priority: 65536 })] }), /priority is required for an MX record/],
+    ['a priority on an A record', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { priority: 1 })] }), /^records\[0\] \(A firm\.test\): priority belongs to MX records only$/],
+    ['a TTL of zero', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { ttl: 0 })] }), /^records\[0\] \(A firm\.test\): ttl is seconds, a whole number/],
+    ['a TTL as text', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { ttl: '5 min' })] }), /ttl is seconds, a whole number/],
+    ['the same record twice (its TTL aside, its case aside)', (g) => ({ ...g, records: [rec('TXT', 'firm.test', SECRET_VALUE), rec('TXT', 'firm.test', `"${SECRET_VALUE}"`, { ttl: 60 })] }), /^the export lists the same record twice: TXT firm\.test$/],
+    ['redirects that are not a list', (g) => ({ ...g, redirects: {} }), /^"redirects" is not a list$/],
+    ['a redirect with an unknown key', (g) => ({ ...g, redirects: [{ name: 'old.firm.test', to: 'http://x.test', code: 301 }] }), /^redirects\[0\] has a key this format does not know: "code"$/],
+    ['a redirect of another zone', (g) => ({ ...g, redirects: [{ name: 'old.other.test', to: 'http://x.test' }] }), /^redirects\[0\]: name is not a full lower-case DNS name in the zone firm\.test$/],
+    ['a redirect to nowhere', (g) => ({ ...g, redirects: [{ name: 'old.firm.test', to: ' ' }] }), /^redirects\[0\] \(old\.firm\.test\): "to" is missing$/],
+    ['drop: false', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: false })] }), /^records\[0\] \(A firm\.test\): "drop" is true or left out$/],
+    ['drop as text', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: 'true', reason: 'x' })] }), /^records\[0\] \(A firm\.test\): "drop" is true or left out — a "reason" belongs to a dropped entry only$/],
+    ['a reason on a record that is not dropped', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { reason: 'x' })] }), /a "reason" belongs to a dropped entry only$/],
+    ['dropped without a reason', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: true })] }), /^records\[0\] \(A firm\.test\): a dropped entry says why — "reason": a few words \(at most 200 characters\)$/],
+    ['dropped with an empty reason', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: true, reason: '  ' })] }), /a dropped entry says why/],
+    ['dropped with a reason that is not text', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: true, reason: 7 })] }), /a dropped entry says why/],
+    ['dropped with a reason of 201 characters', (g) => ({ ...g, records: [rec('A', 'firm.test', '192.0.2.10', { drop: true, reason: 'r'.repeat(201) })] }), /a dropped entry says why/],
+    ['a dropped redirect without a reason', (g) => ({ ...g, redirects: [{ name: 'old.firm.test', to: 'http://x.test', drop: true }] }), /^redirects\[0\] \(old\.firm\.test\): a dropped entry says why/],
+  ])('the export is refused, naming the place and never a value: %s', (_n, bend, re) => {
+    let e = null;
+    try { Z.readExport(bend(GOOD())); } catch (x) { e = x; }
+    expect(e).not.toBeNull();
+    expect(e.message).toMatch(re);
+    expect(e.message).not.toContain(SECRET_VALUE);
+    expect(e.message).not.toContain('192.0.2.10');
+  });
+
+  test('--zone must be the file\'s own zone', () => {
+    expect(() => Z.readExport(GOOD(), 'other.test')).toThrow(/^--zone names other\.test and the export is of firm\.test — one of them is the wrong file$/);
+  });
+
+  test('compare: missing, extra, and a TTL that differs only where both sides state one — a record that differs is one of each', () => {
+    const want = [n('A', 'firm.test', '192.0.2.10', { ttl: 300 }), n('A', 'www.firm.test', '192.0.2.10'), n('MX', 'firm.test', 'mx.mail.test', { priority: 10, ttl: 300 }), n('TXT', 'firm.test', 'one')];
+    const have = [n('A', 'firm.test', '192.0.2.10', { ttl: 3600 }), n('A', 'www.firm.test', '192.0.2.99', { ttl: 300 }), n('MX', 'firm.test', 'mx.mail.test', { priority: 10 }), n('CNAME', 'new.firm.test', 'x.test')];
+    const c = Z.compare(want, have);
+    expect(c.missing.map(Z.setOf)).toEqual(['A www.firm.test', 'TXT firm.test']);
+    expect(c.extra.map(Z.setOf)).toEqual(['A www.firm.test', 'CNAME new.firm.test']);
+    expect(c.ttl.map((t) => [Z.setOf(t.rec), t.want, t.have])).toEqual([['A firm.test', 300, 3600]]);
+    expect(Z.compare(want, want)).toEqual({ missing: [], extra: [], ttl: [] });
+    expect(Z.compare([], [])).toEqual({ missing: [], extra: [], ttl: [] });
+  });
+
+  test('a name that ends in <zone>.<zone> is dead at the old host; as written it would land one zone name short', () => {
+    const recs = [n('A', 'firm.test', '192.0.2.10'), n('CNAME', 'firm.test.firm.test', 'x.test'), n('TXT', 'k._domainkey.firm.test.firm.test', 'v'), n('A', 'xfirm.test.firm.test', '192.0.2.1'), n('A', 'firm.test.other.firm.test', '192.0.2.2')];
+    const dead = Z.deadNames(recs, 'firm.test');
+    expect(dead.map((d) => d.name)).toEqual(['firm.test.firm.test', 'k._domainkey.firm.test.firm.test']);
+    expect(dead.map((d) => Z.asWritten(d, 'firm.test'))).toEqual(['firm.test', 'k._domainkey.firm.test']);
+    expect([Z.inZone('firm.test', 'firm.test'), Z.inZone('a.firm.test', 'firm.test'), Z.inZone('afirm.test', 'firm.test'), Z.inZone('test', 'firm.test')]).toEqual([true, true, false, false]);
+  });
+
+  // ── the Markdown form ──
+  const MD = [
+    '# DNS records — firm.test',
+    '',
+    'Copied by hand from the registrar\'s page.',
+    '',
+    '## Host records',
+    '',
+    '| Type | Host | Value | TTL |',
+    '|---|---|---|---|',
+    '| A | @ | `192.0.2.10` | Automatic |',
+    '| A | www | 192.0.2.10 | 5 min |',
+    '| CNAME | LINK | `short.links.test.` | 30 min |',
+    '| CNAME | firm.test | `pages.host.test` | 1800 |',
+    '| TXT | @ | `v=spf1 include:_spf.mail.test ~all` | 1 hour |',
+    '| TXT | sel._domainkey | see below | Automatic |',
+    '| TXT | sel._domainkey.firm.test | `v=DKIM1; k=rsa; p=DEAD` | 1 day |',
+    '| NS | sub | `ns1.elsewhere.test` | 60 sec |',
+    '',
+    '`sel._domainkey` TXT value:',
+    '',
+    '```',
+    'v=DKIM1; k=rsa; p=AAAABBBBCCCC',
+    '```',
+    '',
+    '## Mail',
+    '',
+    '| Type | Host | Value | Priority | TTL |',
+    '|:--|:--|:--|--:|:--|',
+    '| MX | @ | `mx1.mail.test` | 1 | Automatic |',
+    '| MX | @ | `mx2.mail.test` | 5 |  |',
+    '',
+    '## Redirects',
+    '',
+    '| Host | Destination | Mode |',
+    '|---|---|---|',
+    '| * | `http://www.firm.test` | Unmasked |',
+    '',
+  ].join('\n');
+
+  test('the tables, converted: the zone from the heading, @ the apex, backticks off, "see below" from its block, TTL words as seconds, MX priorities, redirects apart', () => {
+    const obj = Z.fromMarkdown(MD);
+    expect(obj.zone).toBe('firm.test');
+    expect(obj.records).toEqual([
+      { type: 'A', name: 'firm.test', content: '192.0.2.10' },
+      { type: 'A', name: 'www.firm.test', content: '192.0.2.10', ttl: 300 },
+      { type: 'CNAME', name: 'link.firm.test', content: 'short.links.test.', ttl: 1800 },
+      { type: 'CNAME', name: 'firm.test.firm.test', content: 'pages.host.test', ttl: 1800 },
+      { type: 'TXT', name: 'firm.test', content: 'v=spf1 include:_spf.mail.test ~all', ttl: 3600 },
+      { type: 'TXT', name: 'sel._domainkey.firm.test', content: 'v=DKIM1; k=rsa; p=AAAABBBBCCCC' },
+      { type: 'TXT', name: 'sel._domainkey.firm.test.firm.test', content: 'v=DKIM1; k=rsa; p=DEAD', ttl: 86400 },
+      { type: 'NS', name: 'sub.firm.test', content: 'ns1.elsewhere.test', ttl: 60 },
+      { type: 'MX', name: 'firm.test', content: 'mx1.mail.test', priority: 1 },
+      { type: 'MX', name: 'firm.test', content: 'mx2.mail.test', priority: 5 },
+    ]);
+    expect(obj.redirects).toEqual([{ name: '*.firm.test', to: 'http://www.firm.test', mode: 'Unmasked' }]);
+    // what it makes is an export the stage reads
+    const ex = Z.readExport(obj);
+    expect(ex.records).toHaveLength(10);
+    // THE LANDMINE: a host typed as a full name had the zone appended at the registrar — dead there, and named so
+    expect(Z.deadNames(ex.records, ex.zone).map((d) => `${d.type} ${d.name} → as written ${Z.asWritten(d, ex.zone)}`)).toEqual(['CNAME firm.test.firm.test → as written firm.test', 'TXT sel._domainkey.firm.test.firm.test → as written sel._domainkey.firm.test']);
+  });
+
+  test('the zone is ALWAYS appended to a host — a name is never guessed to be full; --zone overrides the heading', () => {
+    const one = (host, zone) => Z.fromMarkdown(`| Type | Host | Value | TTL |\n|---|---|---|---|\n| A | ${host} | 192.0.2.1 | |\n`, { zone }).records[0].name;
+    expect([one('@', 'firm.test'), one('www', 'firm.test'), one('firm.test', 'firm.test'), one('a.firm.test', 'firm.test'), one('`WWW`', 'Firm.Test.')]).toEqual(['firm.test', 'www.firm.test', 'firm.test.firm.test', 'a.firm.test.firm.test', 'www.firm.test']);
+    expect(Z.fromMarkdown(MD, { zone: 'other.test' }).records[1].name).toBe('www.other.test');
+  });
+
+  test.each([
+    ['no heading and no --zone', '| Type | Host | Value | TTL |\n|---|---|---|---|\n| A | @ | 192.0.2.1 | |\n', /^no zone: pass --zone <name>, or start the file with a heading that ends in the zone's name$/],
+    ['no record table', '# x — firm.test\n\nnothing here\n', /^no record table found \(a header with Type, Host and Value\)$/],
+    ['a table it does not know', '# firm.test\n\n| Name | Thing |\n|---|---|\n| a | b |\n', /^line 3: a table starts here with a row that is not a header this converter knows — Type \| Host \| Value \[\| Priority\] \[\| TTL\], or Host \| Destination \[\| Mode\]\. A row after a blank or a note line has lost its header: close the gap$/],
+    ['a value with a bar in it', '# firm.test\n\n| Type | Host | Value | TTL |\n|---|---|---|---|\n| TXT | @ | a|b | |\n', /^line 5: 5 cells under a header of 4 — a "\|" inside a value cannot be read; put the value in a block below$/],
+    ['"see below" and no block', '# firm.test\n\n| Type | Host | Value | TTL |\n|---|---|---|---|\n| TXT | k | see below | |\n', /^line 5: "see below", and no block "`k` TXT value:" follows$/],
+    ['a TTL it cannot read', '# firm.test\n\n| Type | Host | Value | TTL |\n|---|---|---|---|\n| A | @ | 192.0.2.1 | soon |\n', /^line 5: a TTL this converter cannot read \("soon"\)$/],
+    ['a priority that is not a number', '# firm.test\n\n| Type | Host | Value | Priority | TTL |\n|---|---|---|---|---|\n| MX | @ | mx.mail.test | high | |\n', /^line 5: the priority is not a number$/],
+  ])('the converter refuses, naming the line: %s', (_n, md, re) => {
+    expect(() => Z.fromMarkdown(md)).toThrow(re);
+  });
+
+  // ── a row it would skip is a record nobody copies: strict, and loud ──
+  const T = '# firm.test\n\n| Type | Host | Value | TTL |\n|---|---|---|---|\n';
+  const BLOCK = (host, type, ...body) => `\n\`${host}\` ${type} value:\n\n\`\`\`\n${body.join('\n')}\n\`\`\`\n`;
+  test.each([
+    ['a lone row after a blank line inside a table (it was taken for a header and vanished)', T + '| A | @ | 192.0.2.1 | |\n\n| MX | @ | mx.mail.test | |\n', /^line 7: a table starts here with a row that is not a header/],
+    ['a row after a note line inside a table', T + '| A | @ | 192.0.2.1 | |\n(mail)\n| TXT | @ | x | |\n', /^line 7: a table starts here with a row that is not a header/],
+    ['a table whose rows do not start with "|"', '# firm.test\n\nType | Host | Value | TTL\n---|---|---|---\nA | @ | 192.0.2.1 |\n', /^line 3: a line that looks like a table row and does not start with "\|" — it would be skipped\. Start every row of a table with "\|"$/],
+    ['a row without spaces round its bars, outside a table', T + '| A | @ | 192.0.2.1 | |\n\nA|www|192.0.2.1|\n', /^line 7: a line that looks like a table row/],
+    ['a header with a column it does not know', '# firm.test\n\n| Type | Host | Value | Notes |\n|---|---|---|---|\n| A | @ | 192.0.2.1 | x |\n', /^line 3: a table starts here with a row that is not a header/],
+    ['a header that names a column twice', '# firm.test\n\n| Type | Host | Value | Value |\n|---|---|---|---|\n| A | @ | 192.0.2.1 | x |\n', /^line 3: a table starts here with a row that is not a header/],
+    ['a table that starts with its rule', '# firm.test\n\n|---|---|---|---|\n| A | @ | 192.0.2.1 | |\n', /^line 3: a table starts here with a row that is not a header/],
+    ['a header with no row under it', T + '\ntext\n', /^line 3: a table header with no row under it$/],
+    ['a header with no row, at the end of the file', T, /^line 3: a table header with no row under it$/],
+    ['a row straight under a header', '# firm.test\n\n| Type | Host | Value | TTL |\n| A | @ | 192.0.2.1 | |\n', /^line 4: a row straight under a header — the rule line \(\|---\|---\|\) is missing$/],
+    ['a second rule line', T + '| A | @ | 192.0.2.1 | |\n|---|---|---|---|\n', /^line 6: a second rule line in one table$/],
+    ['a redirect table with a row that has no destination', '# firm.test\n\n| Host | Destination | Mode |\n|---|---|---|\n| * |  | Masked |\n' + T.slice(13) + '| A | @ | 192.0.2.1 | |\n', /^line 5: no destination$/],
+    ['a value block no row uses', T + '| TXT | k | `v=1` | |\n' + BLOCK('k', 'TXT', 'v=2'), /^line 7: the value block for TXT k is used by no row — no row of that type and host says "see below"$/],
+    ['a value block for another type than its row', T + '| TXT | k | see below | |\n' + BLOCK('k', 'CNAME', 'x.test'), /^line 5: "see below", and no block "`k` TXT value:" follows$/],
+    ['a second value block for one row', T + '| TXT | k | see below | |\n' + BLOCK('k', 'TXT', 'v=1') + BLOCK('K', 'txt', 'v=2'), /^line 13: a second value block for TXT k$/],
+    ['two rows that say "see below" for one block', T + '| TXT | k | see below | |\n| TXT | k | see below | |\n' + BLOCK('k', 'TXT', 'v=1'), /^line 6: "see below" names a value block another row already used \(TXT k\)$/],
+    ['a fenced block nothing introduces', T + '| A | @ | 192.0.2.1 | |\n\n```\nv=stray\n```\n', /^line 7: a fenced block that no line "`<host>` <TYPE> value:" introduces — its value would be read by nothing$/],
+    ['"value:" and no block under it', T + '| TXT | k | see below | |\n\n`k` TXT value:\n\nv=1\n', /^line 7: "value:" and no fenced block \(```\) under it$/],
+    ['a block that is never closed', T + '| TXT | k | see below | |\n\n`k` TXT value:\n```\nv=1\n', /^line 8: a fenced block that is never closed$/],
+    ['an empty block', T + '| TXT | k | see below | |\n' + BLOCK('k', 'TXT', '  '), /^line 9: an empty value block$/],
+    ['a value on several lines that is no single run (a space at a line end is a guess)', T + '| TXT | k | see below | |\n' + BLOCK('k', 'TXT', 'v=DKIM1; k=rsa;', 'p=AAAA'), /^line 9: a value on 2 lines that is neither one unbroken base64 run nor a run of quoted strings — how its lines join cannot be known\. Put the value on ONE line$/],
+    ['quoted strings mixed with a bare line', T + '| TXT | k | see below | |\n' + BLOCK('k', 'TXT', '"v=1"', 'AAAA'), /^line 9: a value on 2 lines that is neither/],
+    ['a host that ends in a dot — absolute or relative?', T + '| A | www.firm.test. | 192.0.2.1 | |\n', /^line 5: the host www\.firm\.test\. ends in a dot — absolute or relative\? .* Rewrite it without the dot, as the old host's page shows it$/],
+    ['a block\'s host that ends in a dot', T + '| TXT | k | see below | |\n\n`k.` TXT value:\n\n```\nv=1\n```\n', /^line 7: the host k\. ends in a dot/],
+    ['a redirect\'s host that ends in a dot', T + '| A | @ | 192.0.2.1 | |\n\n| Host | Destination |\n|---|---|\n| lnk. | http://x.test |\n', /^line 9: the host lnk\. ends in a dot/],
+    ['no host', T + '| A |  | 192.0.2.1 | |\n', /^line 5: no host — write @ for the zone itself$/],
+    ['no value', T + '| A | @ |  | |\n', /^line 5: no value$/],
+    ['a type it does not know', T + '| ALIAS | @ | x.test | |\n', /^line 5: the type ALIAS is not one of A \| AAAA \| CNAME \| MX \| NS \| TXT \| SRV \| CAA \| PTR$/],
+  ])('strict: %s → refused, naming the line', (_n, md, re) => {
+    expect(() => Z.fromMarkdown(md)).toThrow(re);
+  });
+
+  test('a value block of several lines is joined only where the join cannot be wrong: one base64 run (nothing between), a run of quoted strings (one value)', () => {
+    const one = (...body) => Z.readExport(Z.fromMarkdown(T + '| TXT | k | see below | |\n' + BLOCK('k', 'TXT', ...body))).records[0].content;
+    expect(one('AAAA', '  BBBB+/', 'CC==')).toBe('AAAABBBB+/CC==');
+    expect(one('"v=DKIM1; k=rsa; "', '"p=AAAA"')).toBe('v=DKIM1; k=rsa; p=AAAA');
+    expect(one('v=DKIM1; k=rsa; p=AAAA')).toBe('v=DKIM1; k=rsa; p=AAAA');
+  });
+
+  test('the two headers, in any column order and any case; everything else is no header', () => {
+    expect(['type|host|value', 'value|host|type|ttl|priority', 'host|destination', 'mode|destination|host'].map((h) => Z.headKind(h.split('|')))).toEqual(['records', 'records', 'redirects', 'redirects']);
+    expect(['type|host', 'host|value', 'type|host|value|mode', 'host|destination|ttl', 'a|@|192.0.2.1', 'host|destination|destination', 'host'].map((h) => Z.headKind(h.split('|')))).toEqual([null, null, null, null, null, null, null]);
+    const md = '# firm.test\n\n| VALUE | Host | TYPE |\n|:--|--:|:-:|\n| 192.0.2.1 | @ | a |\n';
+    expect(Z.fromMarkdown(md).records).toEqual([{ type: 'A', name: 'firm.test', content: '192.0.2.1' }]);
+  });
+
+  test('TTL words', () => {
+    expect(['', 'Automatic', 'auto', '300', '300 s', '5 min', '30 mins', '1 minute', '1 hour', '2 hrs', '1 day', '2 d'].map((t) => Z.ttlOf(t, 'x'))).toEqual([null, null, null, 300, 300, 300, 1800, 60, 3600, 7200, 86400, 172800]);
+    expect(() => Z.ttlOf('1 week', 'line 9')).toThrow(/^line 9: a TTL this converter cannot read/);
+  });
+
+  describe('as a command', () => {
+    const { spawnSync } = require('child_process');
+    const CLI = path.join(__dirname, '..', 'scripts', 'front-door', 'zoneExport.js');
+    const run = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH } });
+    const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yc-zone-cli-'));
+
+    test('writes the JSON the stage reads, prints counts and names — never a value — and names the dead records; an existing file is not overwritten', () => {
+      const d = dir();
+      const src = path.join(d, 'export.md');
+      const dst = path.join(d, 'export.json');
+      fs.writeFileSync(src, MD);
+      let r = run([src, dst]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/· zone firm\.test: 10 record\(s\) — A 2, CNAME 2, TXT 3, NS 1, MX 2; 1 redirect\(s\) that are not DNS/);
+      expect(r.stdout).toContain('· count each type on the old host\'s own page — every screen of it; mail records often have one of their own — and compare: a row this converter did not get is a record nobody copies');
+      expect(r.stdout).toContain(`! CNAME firm.test.firm.test — dead at the old host (the zone was appended to a full name): enter it under this real name, or mark it "drop": true with a "reason" in ${dst} — never as written (firm.test)`);
+      expect(r.stdout).toContain('! TXT sel._domainkey.firm.test.firm.test — dead at the old host');
+      expect(r.stdout.trimEnd().split('\n').pop()).toBe(`GO — wrote ${dst} (no value was printed). Next: node scripts/frontDoor.js zone --export ${dst}`);
+      for (const v of ['192.0.2.10', 'spf1', 'DKIM1', 'mx1.mail.test', 'short.links.test', 'www.firm.test', 'elsewhere']) expect(r.stdout).not.toContain(v);
+      expect(Z.readExport(JSON.parse(fs.readFileSync(dst, 'utf8'))).records).toHaveLength(10);
+      expect(fs.statSync(dst).mode & 0o077).toBe(0);
+      const before = fs.readFileSync(dst, 'utf8');
+      r = run([src, dst]);
+      expect(r.status).toBe(1);
+      expect(r.stdout.trimEnd().split('\n').pop()).toBe(`NO-GO — ${dst} exists — it was not overwritten`);
+      expect(fs.readFileSync(dst, 'utf8')).toBe(before);
+    });
+
+    test('a file it cannot convert, or wrong arguments: one NO-GO line, exit 1, nothing written', () => {
+      const d = dir();
+      const src = path.join(d, 'export.md');
+      const dst = path.join(d, 'export.json');
+      fs.writeFileSync(src, '# firm.test\n\n| Type | Host | Value | TTL |\n|---|---|---|---|\n| MX | @ | mx.mail.test | |\n');
+      let r = run([src, dst]);
+      expect([r.status, r.stdout.trim()]).toEqual([1, 'NO-GO — records[0] (MX firm.test): priority is required for an MX record, a whole number 0–65535']);
+      expect(fs.existsSync(dst)).toBe(false);
+      r = run([src]);
+      expect([r.status, r.stdout.trim()]).toEqual([1, 'NO-GO — usage: node scripts/front-door/zoneExport.js <export.md> <out.json> [--zone <name>]']);
+      r = run([src, dst, '--zone', 'other.test']);
+      expect(r.stdout.trim()).toBe('NO-GO — records[0] (MX other.test): priority is required for an MX record, a whole number 0–65535');
+    });
+  });
+});
+
+describe('zone: a zone\'s DNS records at Cloudflare against a saved export — read-only, and nothing is written anywhere', () => {
+  const Z = require('../scripts/front-door/zoneExport');
+  const ZONE = 'firm.test';
+  const ZID = '0a'.repeat(16);
+  const API_TOKEN = 'stub-api-token-' + 'Z'.repeat(30);
+  const NS = ['ada.ns.cloudflare.test', 'bob.ns.cloudflare.test'];
+  const NS_ADDR = { 'ada.ns.cloudflare.test': '198.51.100.1', 'bob.ns.cloudflare.test': '198.51.100.2' };
+  const OLD_NS = ['dns1.registrar.test', 'dns2.registrar.test'];
+  const OLD_ADDR = { 'dns1.registrar.test': '203.0.113.1', 'dns2.registrar.test': '203.0.113.2' };
+  const CF_ADDRS = Object.values(NS_ADDR);
+  const OLD_ADDRS = Object.values(OLD_ADDR);
+  /** A question put to one of Cloudflare's assigned nameservers / to one of the old host's. */
+  const toCf = (servers) => !!servers && CF_ADDRS.includes(servers[0]);
+  const toOld = (servers) => !!servers && OLD_ADDRS.includes(servers[0]);
+  const none = (name) => { throw Object.assign(new Error('queryX ENODATA ' + name), { code: 'ENODATA' }); };
+  const DKIM = 'v=DKIM1; k=rsa; p=' + 'M'.repeat(300);
+  const SPF = 'v=spf1 include:_spf.mail.test ~all';
+  const rec = (type, name, content, more = {}) => ({ type, name, content, ...more });
+  const EXPORT = () => ({
+    zone: ZONE,
+    records: [
+      rec('A', 'firm.test', '192.0.2.10'), rec('A', 'www.firm.test', '192.0.2.10', { ttl: 300 }), rec('AAAA', 'v6.firm.test', '2001:db8::1'),
+      rec('CNAME', 'link.firm.test', 'short.links.test'), rec('MX', 'firm.test', 'mx1.mail.test', { priority: 1 }), rec('MX', 'firm.test', 'mx2.mail.test', { priority: 5 }),
+      rec('TXT', 'firm.test', SPF), rec('TXT', 'sel._domainkey.firm.test', DKIM), rec('TXT', '_dmarc.firm.test', 'v=DMARC1; p=none'),
+    ],
+  });
+  /** A record as Cloudflare's API lists it: TXT quoted and cut at 255, ttl 1 = automatic, proxied false. */
+  const cfOf = (r, more = {}) => {
+    let content = r.content;
+    if (r.type === 'TXT') { const parts = []; for (let i = 0; i < content.length; i += 255) parts.push(`"${content.slice(i, i + 255)}"`); content = parts.join(' '); }
+    return { id: crypto.randomBytes(16).toString('hex'), type: r.type, name: r.name, content, proxied: false, proxiable: ['A', 'AAAA', 'CNAME'].includes(r.type), ttl: 1, ...(r.type === 'MX' ? { priority: r.priority } : {}), ...more };
+  };
+  /** What a nameserver answers for a set of the records, as node:dns gives it. */
+  const answerOf = (records, name, type) => {
+    const mine = records.filter((r) => r.type === type && r.name === name);
+    if (!mine.length) throw Object.assign(new Error('queryX ENODATA ' + name), { code: 'ENODATA' });
+    if (type === 'MX') return mine.map((r) => ({ exchange: r.content, priority: r.priority }));
+    if (type === 'TXT') return mine.map((r) => { const parts = []; for (let i = 0; i < r.content.length; i += 255) parts.push(r.content.slice(i, i + 255)); return parts; });
+    return mine.map((r) => r.content);
+  };
+
+  /**
+   * `served`: what Cloudflare's nameservers answer (default: the export). `old`: what the OLD host's answer
+   * (default: the export — every record of it, the dead under their doubled names and the dropped alike).
+   */
+  function zoneWorld({ ex = EXPORT(), cf = null, served = null, old = null, publicNs = OLD_NS, zoneOver = {}, zoneList = null, pages = null, env = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, dnsBend = null, raw = null, nsAddr = NS_ADDR, oldAddr = OLD_ADDR } = {}) {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-zone-'));
+    const file = path.join(d, 'export.json');
+    fs.writeFileSync(file, raw != null ? raw : JSON.stringify(ex));
+    const cfRecords = cf || ex.records.map((r) => cfOf(r));
+    const nsRecords = served || ex.records;
+    const oldRecords = old || ex.records;
+    const requests = [];
+    const asked = [];
+    const reply = (status, obj) => ({ status, headers: {}, body: Buffer.from(JSON.stringify(obj)) });
+    const zones = (url) => {
+      const q = new URL(url).searchParams;
+      requests.push({ url, method: 'GET', auth: null, zones: true });
+      if (zoneList) return zoneList(q);
+      const hit = q.get('name') === ZONE && q.get('account.id') === ACCOUNT;
+      return reply(200, { success: true, result: hit ? [{ id: ZID, name: ZONE, status: 'pending', name_servers: NS, account: { id: ACCOUNT }, ...zoneOver }] : [] });
+    };
+    const request = async (url, opts = {}) => {
+      requests.push({ url, method: opts.method || 'GET', auth: (opts.headers || {}).authorization || null, body: opts.body });
+      const u = new URL(url);
+      if (u.origin + u.pathname !== `https://api.cloudflare.com/client/v4/zones/${ZID}/dns_records`) return noRequest(url);
+      const page = Number(u.searchParams.get('page'));
+      const per = Number(u.searchParams.get('per_page'));
+      if (pages) return pages(page, per, cfRecords, reply);
+      const slice = cfRecords.slice((page - 1) * per, page * per);
+      return reply(200, { success: true, result: slice, result_info: { page, per_page: per, count: slice.length, total_count: cfRecords.length, total_pages: Math.max(1, Math.ceil(cfRecords.length / per)) } });
+    };
+    const dns = async (servers, name, type) => {
+      asked.push({ servers, name, type });
+      if (dnsBend) { const b = await dnsBend(servers, name, type); if (b !== undefined) return b; }
+      if (servers === null) {
+        if (type === 'NS' && name === ZONE) return publicNs;
+        if (type === 'A' && nsAddr[name]) return [nsAddr[name]];
+        if (type === 'A' && oldAddr[name]) return [oldAddr[name]];
+        throw Object.assign(new Error('queryA ENOTFOUND ' + name), { code: 'ENOTFOUND' });
+      }
+      // ONE address a question, always: a resolver holding two asks the second only when the first fails
+      expect(servers).toHaveLength(1);
+      if (toCf(servers)) return answerOf(nsRecords, name, type);
+      if (toOld(servers)) return answerOf(oldRecords, name, type);
+      throw new Error('a nameserver nobody named was asked: ' + servers[0]);
+    };
+    return { file, requests, asked, request, dns, zones, env, dir: d };
+  }
+  const zone = async (o = {}, more = []) => {
+    const w = zoneWorld(o);
+    const r = await runMain(['zone', '--export', w.file, ...more, '--config', configFile()], { request: w.request, dns: w.dns, zones: w.zones, env: w.env });
+    // the net under every run: read-only — GETs to Cloudflare's API only, the token on each record read, and no
+    // value of a TXT record or the token in what was printed (no child and no database: runMain's defaults fail the test)
+    for (const q of w.requests) {
+      expect(q.method).toBe('GET');
+      expect(q.url.startsWith('https://api.cloudflare.com/client/v4/zones')).toBe(true);
+      expect(q.body).toBeUndefined();
+      if (!q.zones) expect(q.auth).toBe('Bearer ' + API_TOKEN);
+    }
+    expect(r.text).not.toContain(API_TOKEN);
+    for (const v of [SPF, 'DMARC1', 'MMMMMMMM', 'spf1']) expect(r.text).not.toContain(v);
+    expect(fs.readdirSync(w.dir)).toEqual(['export.json']);
+    return { ...r, w };
+  };
+  const marks = (r, m) => r.lines.filter((l) => l.startsWith(`  ${m} `));
+  const AGAIN = (w, more = '') => `node scripts/frontDoor.js zone --export ${w.file}${more}`;
+  const sets = (list) => [...new Set(list.map((a) => `${a.type} ${a.name}`))].sort();
+  const PROBE = /^yc-zone-probe-[0-9a-f]{10}\.firm\.test$/;
+  const NOGO = (n, w, more = '') => `NO-GO — ${n} line(s) above are marked ✗ — the old DNS host, the export and the zone firm.test at Cloudflare are not one and the same. Each line says which of them it found wrong: put that right — a line about the old host means the EXPORT is wrong, and nothing is deleted at Cloudflare on its account — then ${AGAIN(w, more)}. Nothing was written anywhere.`;
+
+  test('the old host answers the export, the zone is the export at the API and at each assigned nameserver, the world still asks the old host → GO naming the by-hand look, the registrar\'s change and its slow undo', async () => {
+    const r = await zone();
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toBe(`GO — the old DNS host, asked at each of its nameservers, answers the export; and the zone firm.test at Cloudflare is the export, record for record, at the API and at each of its assigned nameservers. The world's NS records do not name Cloudflare yet. Not shown by any question: a record of the old host at a name nobody listed. Nothing was written anywhere. Next: Fred: runbook, "The firm's own hosts (4lsg.com, www)" — the by-hand look at the old host, then the registrar's nameserver change (its undo is slow: read the section first), then ${AGAIN(r.w)}`);
+    expect(marks(r, '✗')).toEqual([]);
+    expect(marks(r, '!')).toEqual([]);
+    expect(r.text).toMatch(/✓ zone firm\.test at Cloudflare\s+in the configured account, status "pending" — the registrar still names the old nameservers; Cloudflare answers only who asks its own/);
+    expect(r.text).toMatch(/ {4}assigned nameservers\s+ada\.ns\.cloudflare\.test, bob\.ns\.cloudflare\.test/);
+    expect(r.text).toMatch(/✓ records at Cloudflare \(the API\)\s+all 9 live record\(s\) of the export are listed as written, and nothing else is$/m);
+    expect(r.text).toMatch(/✓ proxied records\s+none — all 9 record\(s\) are DNS only/);
+    expect(r.text).toMatch(/ {4}public NS of firm\.test today\s+dns1\.registrar\.test, dns2\.registrar\.test — NOT Cloudflare's assigned nameservers: the world still asks the old DNS host/);
+    expect(r.text).toMatch(/✓ records at the old DNS host \(asked directly\)\s+9 name-and-type set\(s\), each asked of each of 2 address\(es\) of 2 nameserver\(s\) by itself: every answer is the export's — its live and its dropped records, and nothing else at the apex MX, TXT, A, AAAA or at _dmarc$/m);
+    expect(r.text).toMatch(/ {4}what no question shows\s+DNS has no "list everything": a record of the old host at a name that neither the export nor Cloudflare's list names is not found here — read every screen of the registrar's DNS page once more/);
+    expect(r.text).toMatch(/✓ records at the assigned nameservers \(asked directly\)\s+8 name-and-type set\(s\), each asked of each of 2 address\(es\) of 2 nameserver\(s\) by itself: every answer is the export's$/m);
+    expect(r.text).toMatch(/export\s+\S+export\.json: zone firm\.test, 9 record\(s\), 0 redirect\(s\) that are not DNS/);
+    expect(r.lines[0]).toBe('front door — zone (read-only)');
+    // the lines come in the order they are read: Cloudflare's list, then the old host, then Cloudflare's nameservers
+    const at = (re) => r.lines.findIndex((l) => re.test(l));
+    expect([at(/records at Cloudflare \(the API\)/), at(/public NS of/), at(/records at the old DNS host/), at(/records at the assigned nameservers/)].every((x, i, a) => x > 0 && (i === 0 || a[i - 1] < x))).toBe(true);
+    // the zone was asked for by name and account; the records with the zone's id, one page
+    expect(r.w.requests.map((q) => q.url.replace('https://api.cloudflare.com/client/v4', ''))).toEqual([`/zones?name=firm.test&account.id=${ACCOUNT}`, `/zones/${ZID}/dns_records?per_page=100&page=1`]);
+    // every record set was asked of EACH assigned nameserver's address by itself — never of this machine's resolver
+    const EIGHT = ['A firm.test', 'A www.firm.test', 'AAAA v6.firm.test', 'CNAME link.firm.test', 'MX firm.test', 'TXT _dmarc.firm.test', 'TXT firm.test', 'TXT sel._domainkey.firm.test'];
+    for (const addr of CF_ADDRS) expect(sets(r.w.asked.filter((a) => a.servers && a.servers[0] === addr))).toEqual(EIGHT);
+    // …and of EACH of the old host's: the export's sets, the apex AAAA it always asks, and a name nobody made
+    for (const addr of OLD_ADDRS) {
+      const mine = r.w.asked.filter((a) => a.servers && a.servers[0] === addr);
+      expect(sets(mine.filter((a) => !PROBE.test(a.name)))).toEqual([...EIGHT, 'AAAA firm.test'].sort());
+      expect(mine.filter((a) => PROBE.test(a.name)).map((a) => a.type).sort()).toEqual(['A', 'AAAA', 'CNAME']);
+    }
+    expect(new Set(r.w.asked.filter((a) => a.servers).map((a) => a.servers[0])).size).toBe(4);
+    expect(r.w.asked.filter((a) => a.servers === null).map((a) => `${a.type} ${a.name}`)).toEqual(['NS firm.test', 'A dns1.registrar.test', 'A dns2.registrar.test', 'A ada.ns.cloudflare.test', 'A bob.ns.cloudflare.test']);
+  });
+
+  test('the world\'s NS records are Cloudflare\'s assigned ones (in any order, any case) and the zone active → GO saying so', async () => {
+    const r = await zone({ publicNs: ['BOB.ns.cloudflare.test.', 'ada.ns.cloudflare.test'], zoneOver: { status: 'active' } });
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toBe(`GO — the zone firm.test at Cloudflare is the export, record for record, at the API and at each of its assigned nameservers; the world's NS records name Cloudflare, so the old DNS host was not asked. Nothing was written anywhere. Next: run it again after every DNS change — ${AGAIN(r.w)}`);
+    // nothing names the old host any more: it is not asked, and a line says so — a fact, not a fault
+    expect(r.text).toMatch(/^ {4}the old DNS host\s+not asked: the world's NS records name Cloudflare, so nothing names the old host any more — the export is no longer held to it, only Cloudflare to the export$/m);
+    expect(r.w.asked.filter((a) => toOld(a.servers))).toEqual([]);
+    expect(r.w.asked.some((a) => a.servers === null && /registrar/.test(a.name))).toBe(false);
+    expect(r.text).not.toMatch(/what no question shows|records at the old DNS host/);
+    expect(r.text).toMatch(/✓ zone firm\.test at Cloudflare\s+in the configured account, status "active"$/m);
+    expect(r.text).toMatch(/public NS of firm\.test today\s+ada\.ns\.cloudflare\.test, bob\.ns\.cloudflare\.test — Cloudflare's assigned nameservers: the world asks Cloudflare/);
+  });
+
+  test.each([
+    ['one of the two is another nameserver', ['ada.ns.cloudflare.test', 'dns2.registrar.test'], ['203.0.113.2']],
+    ['a third stands beside them', [...NS, 'dns1.registrar.test'], ['203.0.113.1']],
+  ])('the world\'s NS records are not exactly the assigned ones (%s): the nameserver that is not Cloudflare\'s is the old host, and it is asked — GO "do not name Cloudflare yet"', async (_n, publicNs, oldAsked) => {
+    const r = await zone({ publicNs });
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toMatch(/The world's NS records do not name Cloudflare yet/);
+    expect(r.text).toMatch(/NOT Cloudflare's assigned nameservers/);
+    expect([...new Set(r.w.asked.filter((a) => toOld(a.servers)).map((a) => a.servers[0]))]).toEqual(oldAsked);
+    expect(r.text).toMatch(/each asked of each of 1 address\(es\) of 1 nameserver\(s\) by itself: every answer is the export's — its live/);
+  });
+
+  test.each([
+    ['only one of Cloudflare\'s', ['ada.ns.cloudflare.test']],
+    ['none', []],
+  ])('the world\'s NS records name no nameserver but Cloudflare\'s, and not all of those (%s): nothing names the old host → a ✗ and NO-GO, never a GO on the export\'s word', async (_n, publicNs) => {
+    const r = await zone({ publicNs });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ the old DNS host\s+NOT ASKED: the public NS records name no nameserver but Cloudflare's, and not all of Cloudflare's — nothing names the old host\. The export is not shown to be what it answers$/m);
+    expect(r.verdicts[0]).toBe(NOGO(1, r.w));
+  });
+
+  test('the public NS lookup fails: the old host cannot be found → a ✗ and NO-GO — never "the world asks Cloudflare", never a GO', async () => {
+    const r = await zone({ dnsBend: (servers, name, type) => { if (servers === null && type === 'NS') throw Object.assign(new Error('x'), { code: 'ESERVFAIL' }); } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/! public NS of firm\.test today\s+unread \(ESERVFAIL\)/);
+    expect(r.text).toMatch(/✗ the old DNS host\s+NOT ASKED: the zone's public NS records were not read \(the line above\), so its nameservers are not known — the export is not shown to be what the old host answers$/m);
+    expect(r.text).not.toMatch(/the world asks Cloudflare/);
+  });
+
+  // ── (o) the old DNS host: the export is a hand-made copy, and only the old host can say it is right ──
+  test('a record the export LEFT OUT and Cloudflare\'s scan missed too — the registrar\'s separate mail screen: the old host answers it → ✗ at the old host, NO-GO, though Cloudflare is the export record for record', async () => {
+    const full = EXPORT();
+    const ex = { ...full, records: full.records.filter((x) => x.type !== 'MX') };          // nobody copied the mail screen
+    const r = await zone({ ex, old: full.records });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✓ records at Cloudflare \(the API\)\s+all 7 live record\(s\)/);
+    expect(r.text).toMatch(/✓ records at the assigned nameservers/);
+    expect(r.text).toMatch(/✗ MX firm\.test\s+at the old DNS host, NOT in the export: 1 mx1\.mail\.test, 5 mx2\.mail\.test — the export is MISSING a record the old host answers \(a registrar keeps mail records on a screen of their own\)\. Add it to the export, then at Cloudflare$/m);
+    expect(r.verdicts[0]).toBe(NOGO(1, r.w));
+    expect(r.text).not.toMatch(/records at the old DNS host \(asked directly\)/);
+  });
+
+  test.each([
+    ['the apex TXT (SPF)', (x) => !(x.type === 'TXT' && x.name === 'firm.test'), /✗ TXT firm\.test\s+at the old DNS host, NOT in the export: 1 value\(s\), not shown/],
+    ['the _dmarc TXT', (x) => x.name !== '_dmarc.firm.test', /✗ TXT _dmarc\.firm\.test\s+at the old DNS host, NOT in the export: 1 value\(s\), not shown/],
+    ['the apex A', (x) => !(x.type === 'A' && x.name === 'firm.test'), /✗ A firm\.test\s+at the old DNS host, NOT in the export: 192\.0\.2\.10/],
+  ])('asked whatever the export holds: %s left out of the export and of Cloudflare → ✗ at the old host', async (_n, keep, re) => {
+    const full = EXPORT();
+    const r = await zone({ ex: { ...full, records: full.records.filter(keep) }, old: full.records });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(re);
+    expect(marks(r, '✗')).toHaveLength(1);
+  });
+
+  test('the apex AAAA is asked though the export has none: an old host that answers one is a ✗', async () => {
+    const ex = EXPORT();
+    const r = await zone({ ex, old: [...ex.records, rec('AAAA', 'firm.test', '2001:db8::9')] });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ AAAA firm\.test\s+at the old DNS host, NOT in the export: 2001:db8::9/);
+  });
+
+  test('a record MISTYPED in the export (and entered at Cloudflare as mistyped): the old host answers another value → ✗ DIFFERS at the old host; one the old host no longer answers → ✗', async () => {
+    const full = EXPORT();
+    const ex = EXPORT();
+    ex.records[3].content = 'shrot.links.test';                      // CNAME go: a typo, copied faithfully to Cloudflare
+    let r = await zone({ ex, old: full.records });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME link\.firm\.test\s+DIFFERS at the old DNS host: the export has shrot\.links\.test; the old DNS host answers short\.links\.test — the export is not what the old host answers\. Correct the export, and Cloudflare with it$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    r = await zone({ ex: full, old: full.records.filter((x) => x.name !== 'v6.firm.test') });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ AAAA v6\.firm\.test\s+in the export, NOT at the old DNS host: 2001:db8::1 — the old host does not answer it: the export is wrong, or the record was removed since it was made$/m);
+  });
+
+  test('a record at a name NOBODY listed — not in the export, not at Cloudflare, not an always-asked set — is not found: the stage says so in its GO and in a line (DNS has no list-everything)', async () => {
+    const ex = EXPORT();
+    const r = await zone({ ex, old: [...ex.records, rec('A', 'forgotten.firm.test', '192.0.2.200')] });
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toContain('Not shown by any question: a record of the old host at a name nobody listed.');
+    expect(r.text).toMatch(/what no question shows/);
+    expect(r.w.asked.some((a) => a.name === 'forgotten.firm.test')).toBe(false);
+  });
+
+  test('each of the old host\'s nameservers is asked by itself: one that answers differently from its sibling is a ✗ naming both; one that does not answer is a ✗ naming it', async () => {
+    let r = await zone({ dnsBend: (servers, name, type) => (servers && servers[0] === '203.0.113.2' && type === 'A' && name === 'www.firm.test' ? ['192.0.2.55'] : undefined) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A www\.firm\.test\s+the old DNS host's nameservers DISAGREE with each other: dns1\.registrar\.test \(203\.0\.113\.1\) → 192\.0\.2\.10; dns2\.registrar\.test \(203\.0\.113\.2\) → 192\.0\.2\.55$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    r = await zone({ dnsBend: (servers, name, type) => { if (servers && servers[0] === '203.0.113.1' && type === 'MX') throw Object.assign(new Error('x'), { code: 'ETIMEOUT' }); } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ MX firm\.test\s+the old DNS host's nameservers gave no answer: 1 of the 2 server\(s\) asked — dns1\.registrar\.test \(203\.0\.113\.1\): ETIMEOUT — not shown to be the export's$/m);
+    // one says "no record", the other answers: a disagreement too
+    r = await zone({ dnsBend: (servers, name, type) => (servers && servers[0] === '203.0.113.1' && type === 'TXT' && name === '_dmarc.firm.test' ? none(name) : undefined) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ TXT _dmarc\.firm\.test\s+the old DNS host's nameservers DISAGREE with each other: dns1\.registrar\.test \(203\.0\.113\.1\) → no record; dns2\.registrar\.test \(203\.0\.113\.2\) → 1 value\(s\), not shown$/m);
+  });
+
+  test('an old nameserver with no address is a ✗ (it was not asked); none with an address: a ✗ and nothing asked of the old host', async () => {
+    let r = await zone({ oldAddr: { 'dns1.registrar.test': '203.0.113.1' } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ old nameserver dns2\.registrar\.test\s+no address was found for it — it was not asked, and what it answers is not known$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    r = await zone({ oldAddr: {} });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ the old DNS host\s+NOT ASKED: no address was found for any of its nameservers — the export is not shown to be what it answers$/m);
+    expect(r.w.asked.filter((a) => toOld(a.servers))).toEqual([]);
+  });
+
+  test('a delegation and a type the lookup cannot read are a ! at the old host too — by hand, never a ✗ and never a silent pass', async () => {
+    const ex = EXPORT();
+    ex.records.push(rec('NS', 'sub.firm.test', 'ns1.elsewhere.test'), rec('SRV', '_sip._tcp.firm.test', '10 5 5060 sip.voice.test'));
+    const r = await zone({ ex, old: ex.records.filter((x) => x.type !== 'NS') });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! delegations at the old host\s+sub\.firm\.test: a nameserver answers a delegation with a referral, which this lookup cannot read — not compared\. Check by hand: dig NS sub\.firm\.test @dns1\.registrar\.test/);
+    expect(r.text).toMatch(/! types not asked of the old host\s+SRV _sip\._tcp\.firm\.test — this lookup has no reading for them: compare them by hand with the registrar's page/);
+  });
+
+  // ── the old host's stand-ins: a wildcard, and its own redirect server ──
+  const wildBend = (addr = '198.18.0.9') => (servers, name, type) => (toOld(servers) && type === 'A' && (PROBE.test(name) || name === 'mail.firm.test') ? [addr] : undefined);
+  test('an old host that answers a name nobody made has a wildcard: listed in the export (a redirect at *) it is a fact; NOT listed, a ✗ that says to add it', async () => {
+    const withWild = { ...EXPORT(), redirects: [{ name: '*.firm.test', to: 'http://www.target-site.test/', mode: 'Unmasked', drop: true, reason: 'nothing depends on it' }] };
+    let r = await zone({ ex: withWild, dnsBend: wildBend() });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/^ {4}the old DNS host's wildcard\s+it answers a name nobody made \(A yc-zone-probe-[0-9a-f]{10}\.firm\.test\) — the wildcard the export lists; a name below that only this wildcard answers is not taken for a record$/m);
+    r = await zone({ dnsBend: wildBend() });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ the old DNS host's wildcard\s+it answers a name nobody made \(A yc-zone-probe-[0-9a-f]{10}\.firm\.test\) and the export lists NO wildcard: add it to the export — a record or a redirect at \*\.firm\.test, with "drop" and a reason if it is not to be copied$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    // a wildcard RECORD of the export counts as listed too
+    const ex = EXPORT(); ex.records.push(rec('A', '*.firm.test', '198.18.0.9'));
+    r = await zone({ ex, dnsBend: wildBend() });
+    expectOneVerdict(r, true);
+  });
+
+  test('a record Cloudflare\'s scan read off the old host\'s wildcard: the ✗ at Cloudflare says so — and never "the export is missing it"', async () => {
+    const ex = { ...EXPORT(), redirects: [{ name: '*.firm.test', to: 'http://www.target-site.test/', drop: true, reason: 'nothing depends on it' }] };
+    const r = await zone({ ex, cf: [...ex.records, rec('A', 'mail.firm.test', '198.18.0.9')].map((x) => cfOf(x)), served: [...ex.records, rec('A', 'mail.firm.test', '198.18.0.9')], dnsBend: wildBend() });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export: 198\.18\.0\.9 — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: only by its wildcard — Cloudflare's scan read the wildcard; the old host has no such record\. Remove it at Cloudflare unless somebody added it on purpose$/m);
+    expect(r.text).toMatch(/^ {4}answered only by the old host's wildcard\s+A mail\.firm\.test — not records of the old host$/m);
+    expect(r.text).not.toMatch(/A mail\.firm\.test\s+at the old DNS host, NOT in the export/);
+    // the same name answered with ANOTHER address than the wildcard's is a record of the old host: the export is missing it
+    const r2 = await zone({ ex, dnsBend: (servers, name, type) => (toOld(servers) && type === 'A' && PROBE.test(name) ? ['198.18.0.9'] : undefined), old: [...ex.records, rec('A', 'mail.firm.test', '192.0.2.77')], cf: [...ex.records, rec('A', 'mail.firm.test', '192.0.2.77')].map((x) => cfOf(x)), served: [...ex.records, rec('A', 'mail.firm.test', '192.0.2.77')] });
+    expectOneVerdict(r2, false);
+    expect(r2.text).toMatch(/✗ A mail\.firm\.test\s+at the old DNS host, NOT in the export: 192\.0\.2\.77/);
+  });
+
+  test('the name of one of the export\'s redirects answers at the old host with its redirect server: listed as a redirect (not DNS), not a ✗ — and a copy of it at Cloudflare is named for what it is', async () => {
+    const ex = { ...EXPORT(), redirects: [{ name: 'mailer.firm.test', to: 'https://firm.test/', mode: 'Permanent (301)', drop: true, reason: 'a rule replaces it later' }] };
+    const old = [...ex.records, rec('A', 'mailer.firm.test', '198.18.0.7')];
+    let r = await zone({ ex, old });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗').concat(marks(r, '!'))).toEqual([]);
+    expect(r.text).toMatch(/^ {4}redirect names at the old host\s+A mailer\.firm\.test: answers at the old host as a redirect \(not DNS\) — its own redirect server, not a record to copy$/m);
+    expect(sets(r.w.asked.filter((a) => toOld(a.servers) && a.name === 'mailer.firm.test'))).toEqual(['A mailer.firm.test', 'AAAA mailer.firm.test', 'CNAME mailer.firm.test']);
+    r = await zone({ ex, old, cf: old.map((x) => cfOf(x)), served: old });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mailer\.firm\.test\s+at Cloudflare, NOT in the export: 198\.18\.0\.7 — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: by its redirect server \(not DNS\) — Cloudflare's scan copied that server's address; it is not a record to keep \(the line "redirect …" is the redirect itself\)$/m);
+    // a name that is NOT one of the export's redirects gets no such reading
+    r = await zone({ ex: EXPORT(), old });
+    expectOneVerdict(r, true);                                       // …and is not asked at all: a name nobody listed
+    r = await zone({ ex: EXPORT(), old, cf: old.map((x) => cfOf(x)), served: old });
+    expect(r.text).toMatch(/✗ A mailer\.firm\.test\s+at the old DNS host, NOT in the export: 198\.18\.0\.7/);
+  });
+
+  // ── NS at the zone's apex: each DNS host's own ──
+  test('NS records at the zone\'s apex are compared nowhere — in the export (the old host\'s) and at Cloudflare (its own) they differ by design: GO, one line says so, and no nameserver is asked for them', async () => {
+    const ex = EXPORT();
+    ex.records.push(rec('NS', 'firm.test', 'dns1.registrar.test'), rec('NS', 'firm.test', 'dns2.registrar.test'));
+    const cf = [...EXPORT().records, rec('NS', 'firm.test', 'ada.ns.cloudflare.test'), rec('NS', 'firm.test', 'bob.ns.cloudflare.test')].map((x) => cfOf(x));
+    const r = await zone({ ex, cf });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗').concat(marks(r, '!'))).toEqual([]);
+    expect(r.text).toMatch(/^ {4}NS firm\.test\s+not compared anywhere: the zone's own NS records are each DNS host's to manage \(2 in the export, 2 in Cloudflare's list\)$/m);
+    expect(r.text).toMatch(/all 9 live record\(s\) of the export are listed as written/);
+    expect(r.w.asked.filter((a) => a.servers && a.type === 'NS')).toEqual([]);
+    // the line is there when neither side has one
+    expect((await zone()).text).toMatch(/NS firm\.test\s+not compared anywhere: .* \(0 in the export, 0 in Cloudflare's list\)/);
+  });
+
+  // ── (a) the API's list ──
+  test('what Cloudflare lists is compared as records, not as text: case, a trailing dot, a TXT cut and quoted, an expanded IPv6 address and "automatic" TTL are all the export\'s', async () => {
+    const ex = EXPORT();
+    const cf = ex.records.map((r) => cfOf(r));
+    cf[1].name = 'WWW.Firm.Test';
+    cf[2].content = '2001:0db8:0000:0000:0000:0000:0000:0001';
+    cf[3].content = 'Short.Links.Test.';
+    cf[4].content = 'MX1.mail.test.';
+    cf[6].content = SPF;                                          // unquoted
+    const r = await zone({ ex, cf });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗').concat(marks(r, '!'))).toEqual([]);
+  });
+
+  test('a record of the export missing at Cloudflare, one that differs, and one Cloudflare has that the export does not: each a ✗ naming type and name, and NO-GO', async () => {
+    const ex = EXPORT();
+    const cf = ex.records.filter((r) => r.name !== 'link.firm.test').map((r) => cfOf(r));
+    cf[0].content = '192.0.2.99';                                  // A firm.test differs
+    cf.push(cfOf(rec('A', 'mail.firm.test', '192.0.2.77')));       // the import scan's invention
+    cf.push(cfOf(rec('TXT', 'firm.test', 'google-site-verification=zzz')));
+    const r = await zone({ ex, cf, served: ex.records });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A firm\.test\s+DIFFERS at Cloudflare: the export has 192\.0\.2\.10; at Cloudflare 192\.0\.2\.99$/m);
+    expect(r.text).toMatch(/✗ CNAME link\.firm\.test\s+in the export, NOT at Cloudflare: short\.links\.test$/m);
+    // what Cloudflare has beyond the export: the old host was asked, and does not answer it — never a flat "delete it"
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export: 192\.0\.2\.77 — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: NO — Cloudflare's scan invented it, or somebody added it here\. Remove it at Cloudflare unless it was added on purpose$/m);
+    // a TXT is counted, never shown
+    expect(r.text).toMatch(/✗ TXT firm\.test\s+at Cloudflare, NOT in the export: 1 value\(s\), not shown — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: NO — /);
+    expect(r.text).not.toContain('google-site-verification');
+    expect(r.text).not.toMatch(/records at Cloudflare \(the API\)\s+all/);
+    expect(r.text).not.toMatch(/delete it, or add it/);
+    expect(r.verdicts[0]).toBe(NOGO(4, r.w));
+    // the old host was asked for what Cloudflare alone lists
+    expect(r.w.asked.some((a) => toOld(a.servers) && a.type === 'A' && a.name === 'mail.firm.test')).toBe(true);
+  });
+
+  test('a record at Cloudflare that the export lacks and the OLD HOST ANSWERS: the export is what is wrong — "YES … do NOT delete it", and the ✗ at the old host that names the export', async () => {
+    const ex = EXPORT();
+    const more = [rec('A', 'mail.firm.test', '192.0.2.77'), rec('TXT', 'firm.test', 'site-verification=q1'), rec('TXT', 'firm.test', 'other-verification=q2')];
+    const all = [...ex.records, ...more];
+    // the scan found all three; the old host answers the A and ONE of the two TXT
+    const r = await zone({ ex, cf: all.map((x) => cfOf(x)), served: all, old: all.filter((x) => x.content !== 'other-verification=q2') });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export: 192\.0\.2\.77 — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: YES — the export is missing it\. Add it to the export; do NOT delete it$/m);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at the old DNS host, NOT in the export: 192\.0\.2\.77 — the export is MISSING a record the old host answers/);
+    expect(r.text).toMatch(/✗ TXT firm\.test\s+at Cloudflare, NOT in the export: 2 value\(s\), not shown — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: 1 of these 2 — the export is missing those \(the line below names the set\); the rest Cloudflare's scan invented$/m);
+    expect(r.text).not.toContain('verification=');
+  });
+
+  test('…and when the old host gave no single answer for it, the line says NOT KNOWN — never yes, never no', async () => {
+    const ex = EXPORT();
+    const all = [...ex.records, rec('A', 'mail.firm.test', '192.0.2.77')];
+    const r = await zone({ ex, cf: all.map((x) => cfOf(x)), served: all, dnsBend: (servers, name) => { if (toOld(servers) && name === 'mail.firm.test') throw Object.assign(new Error('x'), { code: 'ESERVFAIL' }); } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export: 192\.0\.2\.77 — either the export is missing it or Cloudflare's scan invented it\. Answered at the old host: NOT KNOWN — it was not asked for this, or gave no single answer \(the lines below\)\. Do not delete it on this line's word$/m);
+  });
+
+  test('…and once the world asks Cloudflare the old host is not asked for it: the line says to decide from the registrar\'s page', async () => {
+    const ex = EXPORT();
+    const all = [...ex.records, rec('A', 'mail.firm.test', '192.0.2.77')];
+    const r = await zone({ ex, cf: all.map((x) => cfOf(x)), served: all, publicNs: NS, zoneOver: { status: 'active' } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export: 192\.0\.2\.77 — either the export is missing it or Cloudflare's scan invented it\. The old host is no longer asked \(the world asks Cloudflare\): decide from the registrar's page$/m);
+  });
+
+  test('an MX with another priority is another record: DIFFERS, both shown with their priority', async () => {
+    const ex = EXPORT();
+    const cf = ex.records.map((r) => cfOf(r));
+    cf[5].priority = 10;
+    const r = await zone({ ex, cf });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ MX firm\.test\s+DIFFERS at Cloudflare: the export has 5 mx2\.mail\.test; at Cloudflare 10 mx2\.mail\.test$/m);
+  });
+
+  test('a TTL that differs is a ! and not a ✗; "automatic" at Cloudflare is 300 s; no TTL in the export is never compared', async () => {
+    const ex = EXPORT();
+    ex.records[0].ttl = 1800;                                      // A firm.test: export 1800, Cloudflare automatic (300)
+    const cf = ex.records.map((r) => cfOf(r));
+    cf[1].ttl = 3600;                                              // A www: export 300, Cloudflare 3600
+    cf[3].ttl = 60;                                                // CNAME go: the export states none
+    const r = await zone({ ex, cf });
+    expectOneVerdict(r, true);
+    expect(marks(r, '!').map((l) => l.replace(/\s+/g, ' ').trim())).toEqual(['! A firm.test the TTL differs: 1800 s in the export, 300 s at Cloudflare', '! A www.firm.test the TTL differs: 300 s in the export, 3600 s at Cloudflare']);
+    expect(marks(r, '✗')).toEqual([]);
+  });
+
+  // ── proxied ──
+  test('a proxied record nobody named is a ✗; named with --proxied it is the ✓, and its A / AAAA / CNAME are not compared at the nameservers', async () => {
+    const ex = EXPORT();
+    const cf = ex.records.map((r) => cfOf(r, r.name === 'www.firm.test' ? { proxied: true } : {}));
+    let r = await zone({ ex, cf });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ proxied www\.firm\.test\s+a record of this name is PROXIED at Cloudflare and the name was not given with --proxied — third-party targets .* break behind the proxy\. Set it to DNS only, or name it/);
+    expect(r.text).not.toMatch(/✓ proxied records/);
+    // named: the nameservers answer Cloudflare's own addresses for it, which is what proxied means
+    r = await zone({ ex, cf, served: ex.records.map((x) => (x.name === 'www.firm.test' ? { ...x, content: '203.0.113.5' } : x)) }, ['--proxied', 'www.firm.test']);
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/✓ proxied records\s+exactly the names given: www\.firm\.test/);
+    expect(r.text).toMatch(/ {4}proxied names\s+A www\.firm\.test: not compared at the nameservers — a proxied name answers Cloudflare's own addresses/);
+    expect(r.w.asked.some((a) => toCf(a.servers) && a.name === 'www.firm.test')).toBe(false);
+    expect(r.verdicts[0]).toContain(`${AGAIN(r.w)} --proxied www.firm.test`);
+  });
+
+  test('a proxied name\'s OTHER record types are still asked of the nameservers: the apex proxied, and its MX answered wrong, is a ✗', async () => {
+    const ex = EXPORT();
+    const cf = ex.records.map((x) => cfOf(x, x.type === 'A' && x.name === 'firm.test' ? { proxied: true } : {}));
+    const served = ex.records.map((x) => (x.content === 'mx2.mail.test' ? { ...x, content: 'mx9.mail.test' } : x));
+    let r = await zone({ ex, cf, served }, ['--proxied', 'firm.test']);
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ MX firm\.test\s+DIFFERS at the assigned nameservers: the export has 5 mx2\.mail\.test; at the assigned nameservers 5 mx9\.mail\.test$/m);
+    expect(sets(r.w.asked.filter((a) => toCf(a.servers) && a.name === 'firm.test'))).toEqual(['MX firm.test', 'TXT firm.test']);
+    r = await zone({ ex, cf }, ['--proxied', 'firm.test']);
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/proxied names\s+A firm\.test: not compared at the nameservers/);
+  });
+
+  test('--proxied is the WHOLE set: a name given that is not proxied is a ✗, and a second proxied name not given is a ✗', async () => {
+    const ex = EXPORT();
+    let r = await zone({ ex }, ['--proxied', 'www.firm.test']);
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ proxied www\.firm\.test\s+given with --proxied, and no record of this name is proxied at Cloudflare/);
+    const cf = ex.records.map((x) => cfOf(x, ['www.firm.test', 'link.firm.test'].includes(x.name) ? { proxied: true } : {}));
+    r = await zone({ ex, cf }, ['--proxied', 'www.firm.test']);
+    expectOneVerdict(r, false);
+    expect(marks(r, '✗').map((l) => l.trim().split(/\s{2,}/)[0])).toEqual(['✗ proxied link.firm.test']);
+    // only `proxied: true` is proxied — a truthy something else is not
+    r = await zone({ ex, cf: ex.records.map((x) => cfOf(x, { proxied: 'false' })) });
+    expectOneVerdict(r, true);
+  });
+
+  test('--proxied naming a host outside the zone: NO-GO before Cloudflare is asked anything', async () => {
+    const r = await zone({}, ['--proxied', 'www.other.test']);
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toBe('NO-GO — --proxied names www.other.test, which is not in the zone firm.test. Nothing was asked of Cloudflare');
+    expect(r.w.requests).toEqual([]);
+    expect(r.w.asked).toEqual([]);
+  });
+
+  // ── the registrar's appended zone ──
+  const DEAD = rec('CNAME', 'firm.test.firm.test', 'pages.host.test');
+  test('a dead name is PROVEN dead at the old host, not assumed: it must answer under the doubled name and NOT under the name as typed — either failing is a ✗ that says the reading is wrong', async () => {
+    const ex = EXPORT(); ex.records.push(DEAD);
+    // as the export says: answered at firm.test.firm.test, nothing at firm.test
+    let r = await zone({ ex });
+    expect(marks(r, '✗')).toEqual([]);
+    expect(r.text).toMatch(/✓ records at the old DNS host \(asked directly\)\s+11 name-and-type set\(s\), .* every answer is the export's — its live and its dropped records, its 1 dead one\(s\) under the doubled name and not under the name as typed, and nothing else/);
+    for (const name of ['firm.test.firm.test', 'firm.test']) expect(r.w.asked.some((a) => toOld(a.servers) && a.type === 'CNAME' && a.name === name)).toBe(true);
+    // the old host does not answer it under the doubled name
+    r = await zone({ ex, old: ex.records.filter((x) => x !== DEAD) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\.firm\.test\s+the export calls this record DEAD at the old host — living under this doubled name — and the old DNS host does NOT answer it here: the reading "the old host appended the zone to a full name" is WRONG for it, or the record is gone\. Read the registrar's page again and correct the export$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    // the old host answers it under the name as typed: it is LIVE
+    r = await zone({ ex, old: [...ex.records.filter((x) => x !== DEAD), rec('CNAME', 'firm.test', 'pages.host.test')] });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\s+the old DNS host ANSWERS here a record the export calls dead \(CNAME firm\.test\.firm\.test\): it is LIVE under the name as it was typed — the reading "the old host appended the zone to a full name" is WRONG for it\. Enter it in the export under this name$/m);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\.firm\.test\s+the export calls this record DEAD/);
+    expect(r.text).not.toMatch(/CNAME firm\.test\s+at the old DNS host, NOT in the export/);
+    // answered under BOTH names: still live as typed
+    r = await zone({ ex, old: [...ex.records, rec('CNAME', 'firm.test', 'pages.host.test')] });
+    expectOneVerdict(r, false);
+    expect(marks(r, '✗').map((l) => l.trim().split(/\s{2,}/)[0])).toEqual(['✗ CNAME firm.test']);
+    // another value under the name as typed is not the dead record: an ordinary "export is missing it"
+    r = await zone({ ex, old: [...ex.records, rec('CNAME', 'firm.test', 'other.host.test')] });
+    expect(r.text).toMatch(/✗ CNAME firm\.test\s+at the old DNS host, NOT in the export: other\.host\.test/);
+  });
+
+  test('a dead name of the export (<zone>.<zone>) that is neither at Cloudflare nor marked dropped is a ✗: somebody has to decide', async () => {
+    const ex = EXPORT(); ex.records.push(DEAD);
+    const r = await zone({ ex, cf: ex.records.filter((x) => x !== DEAD).map((x) => cfOf(x)), served: ex.records.filter((x) => x !== DEAD) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\.firm\.test\s+dead at the old host — the zone was appended to a full name there\. It is not at Cloudflare and the export does not mark it dropped: enter it under this real name, or give it "drop": true and a "reason" in the export — never as written \(firm\.test\)$/m);
+    expect(r.text).toMatch(/export\s+\S+: zone firm\.test, 10 record\(s\), 1 of them dead at the old host, 0 redirect/);
+    expect(r.text).toMatch(/all 9 live record\(s\) of the export are listed as written/);
+    expect(r.verdicts[0]).toMatch(/^NO-GO — 1 line\(s\) above are marked ✗/);
+  });
+
+  // ── deliberately not copied ──
+  const drop = (r, reason = 'dead at the old host, never answered') => ({ ...r, drop: true, reason });
+  test('marked "drop" with a reason — a dead record, or a live one: not required at Cloudflare, listed as dropped on purpose (a fact, no ! and no ✗), and GO', async () => {
+    const ex = EXPORT();
+    ex.records.push(drop(DEAD), drop(rec('TXT', 'old.firm.test', 'v=old-verification-9c1'), 'the service was\n cancelled'));
+    const kept = ex.records.filter((x) => !x.drop);
+    const r = await zone({ ex, cf: kept.map((x) => cfOf(x)), served: kept });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗').concat(marks(r, '!'))).toEqual([]);
+    expect(r.text).toMatch(/^ {4}CNAME firm\.test\.firm\.test\s+dropped on purpose \(dead at the old host, never answered\): in the export, not at Cloudflare — it was dead at the old host$/m);
+    expect(r.text).toMatch(/^ {4}TXT old\.firm\.test\s+dropped on purpose \(the service was cancelled\): in the export, not at Cloudflare$/m);
+    expect(r.text).toMatch(/export\s+\S+: zone firm\.test, 11 record\(s\), 1 of them dead at the old host, 2 marked dropped, 0 redirect/);
+    expect(r.text).toMatch(/all 9 live record\(s\) of the export are listed as written/);
+    expect(r.text).not.toContain('old-verification');
+    // the OLD host was asked for the dropped records — they are its records, and must be there —
+    for (const [type, name] of [['TXT', 'old.firm.test'], ['CNAME', 'firm.test.firm.test']]) expect(r.w.asked.some((a) => toOld(a.servers) && a.name === name && a.type === type)).toBe(true);
+    // …and Cloudflare's nameservers were not: what is asked there is what is wanted there and what Cloudflare lists
+    expect(r.w.asked.some((a) => toCf(a.servers) && ['old.firm.test', 'firm.test.firm.test'].includes(a.name))).toBe(false);
+  });
+
+  test('a record marked "drop" is still the OLD host\'s record: one the old host does not answer is a ✗ there', async () => {
+    const ex = EXPORT();
+    ex.records.push(drop(rec('TXT', 'old.firm.test', 'v=old-verification-9c1'), 'cancelled'));
+    const kept = ex.records.filter((x) => !x.drop);
+    const r = await zone({ ex, cf: kept.map((x) => cfOf(x)), served: kept, old: kept });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ TXT old\.firm\.test\s+in the export, NOT at the old DNS host: 1 value\(s\), not shown/);
+  });
+
+  test('a record marked "drop" that IS at Cloudflare is a ✗ — at the API, and at the nameservers that answer it', async () => {
+    const ex = EXPORT();
+    ex.records.push(drop(rec('TXT', 'old.firm.test', 'v=old-verification-9c1'), 'cancelled'));
+    const r = await zone({ ex });                                                    // copied by mistake: listed and served
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ TXT old\.firm\.test\s+marked "drop" in the export \(cancelled\) and it IS at Cloudflare — delete it there, or take the mark off$/m);
+    expect(r.text).toMatch(/✗ TXT old\.firm\.test\s+at the assigned nameservers, NOT in the export: 1 value\(s\), not shown/);
+    expect(r.text).not.toMatch(/dropped on purpose/);
+    expect(r.text).not.toMatch(/TXT old\.firm\.test\s+at Cloudflare, NOT in the export/);          // one line for it at the API, the one that says why
+    expect(marks(r, '✗')).toHaveLength(2);
+  });
+
+  test('a dropped dead record entered AS WRITTEN is still the ✗ that names it', async () => {
+    const ex = EXPORT(); ex.records.push(drop(DEAD));
+    const kept = ex.records.filter((x) => !x.drop);
+    const r = await zone({ ex, cf: [...kept.map((x) => cfOf(x)), cfOf(rec('CNAME', 'firm.test', 'pages.host.test'))], served: kept });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\s+at Cloudflare, NOT in the export: pages\.host\.test — this is a DEAD record of the export entered as written/);
+  });
+
+  test('a redirect marked "drop" is a fact with its reason; one that is not is the ! that wants a decision', async () => {
+    const ex = { ...EXPORT(), redirects: [{ name: '*.firm.test', to: 'http://www.target-site.test/', mode: 'Unmasked', drop: true, reason: 'nothing depends on it' }, { name: 'mailer.firm.test', to: 'https://firm.test/', mode: 'Permanent (301)' }] };
+    const r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/^ {4}redirect \*\.firm\.test\s+not DNS: the old host redirected this name itself — dropped on purpose \(nothing depends on it\)$/m);
+    expect(marks(r, '!').map((l) => l.trim().split(/\s{2,}/)[0])).toEqual(['! redirect mailer.firm.test']);
+    expect(r.text).not.toContain('target-site');
+  });
+
+  test('…entered at Cloudflare under its real name: a ! saying it is as dead as it was, compared at the nameservers like any record, and GO', async () => {
+    const ex = EXPORT(); ex.records.push(DEAD);
+    const r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! CNAME firm\.test\.firm\.test\s+dead at the old host — .* It is at Cloudflare under this real name: as dead as it was$/m);
+    expect(r.w.asked.some((a) => a.servers && a.name === 'firm.test.firm.test' && a.type === 'CNAME')).toBe(true);
+    expect(marks(r, '✗')).toEqual([]);
+  });
+
+  test('…entered AS WRITTEN lands on the apex: a ✗ that says which dead record it is and where it lived', async () => {
+    const ex = EXPORT(); ex.records.push(DEAD);
+    const cf = [...ex.records.filter((x) => x !== DEAD).map((x) => cfOf(x)), cfOf(rec('CNAME', 'firm.test', 'pages.host.test'))];
+    const r = await zone({ ex, cf, served: ex.records.filter((x) => x !== DEAD) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME firm\.test\s+at Cloudflare, NOT in the export: pages\.host\.test — this is a DEAD record of the export entered as written: at the old host it lived at firm\.test\.firm\.test, where nothing asks for it\. Delete it here, or enter it under that real name$/m);
+    expect(r.text).not.toMatch(/CNAME firm\.test\s+at Cloudflare, NOT in the export: .*either the export is missing it/);
+  });
+
+  test('a redirect of the old host is listed as what DNS does not carry — a !, its target never printed', async () => {
+    const ex = { ...EXPORT(), redirects: [{ name: '*.firm.test', to: 'http://www.target-site.test/path', mode: 'Unmasked' }] };
+    const r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! redirect \*\.firm\.test\s+not DNS: the old host redirected this name itself \(Unmasked\) — it needs a Cloudflare equivalent or a decision; nothing here compares it/);
+    expect(r.text).not.toContain('target-site');
+  });
+
+  // ── reading the list ──
+  test('more records than one page: every page is read, in order, and compared', async () => {
+    const ex = EXPORT();
+    for (let i = 0; i < 230; i += 1) ex.records.push(rec('A', `h${i}.firm.test`, `192.0.2.${i % 250}`));
+    let r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(r.w.requests.filter((q) => !q.zones).map((q) => new URL(q.url).search)).toEqual(['?per_page=100&page=1', '?per_page=100&page=2', '?per_page=100&page=3']);
+    expect(r.text).toMatch(/all 239 live record\(s\) of the export are listed as written/);
+    // the last page dropped: the missing records are found, not "that was all"
+    r = await zone({ ex, pages: (page, per, all, reply) => reply(200, { success: true, result: all.slice((page - 1) * per, page * per), result_info: { total_pages: 2 } }) });
+    expectOneVerdict(r, false);
+    expect(marks(r, '✗').length).toBeGreaterThanOrEqual(39);
+  });
+
+  test.each([
+    ['a full page with no paging information', (page, per, all, reply) => reply(200, { success: true, result: all.slice(0, per) }), /^NO-GO — the DNS records of firm\.test could not be read \(a full page with no result_info — whether there are more records was not said\)\. Nothing was compared$/],
+    ['a total that is not the number read', (page, per, all, reply) => reply(200, { success: true, result: all.slice(0, 5), result_info: { total_pages: 1, total_count: 6 } }), /could not be read \(Cloudflare counts 6 record\(s\) and 5 were read\)\. Nothing was compared$/],
+    ['pages without end', (page, per, all, reply) => reply(200, { success: true, result: [], result_info: { total_pages: 99 } }), /could not be read \(more than 50 pages of DNS records\)/],
+    ['the token refused on the records', (page, per, all, reply) => reply(403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] }), /could not be read \(HTTP 403: Cloudflare refused the API token — it is not a live token, or it lacks "Zone: Read" and "DNS: Read" on the zone \(the token comes from FRONT_DOOR_CF_API_TOKEN, else CF_FULL_ACCESS_TOKEN\)\)\. Nothing was compared$/],
+    ['success false', (page, per, all, reply) => reply(200, { success: false, errors: [{ code: 7003, message: 'no route' }] }), /could not be read \(HTTP 200: 7003 no route\)/],
+    ['a result that is not a list', (page, per, all, reply) => reply(200, { success: true, result: {} }), /could not be read \(HTTP 200\)/],
+    ['a record with no content', (page, per, all, reply) => reply(200, { success: true, result: [...all.slice(0, 3), { type: 'A', name: 'x.firm.test' }], result_info: { total_pages: 1 } }), /^NO-GO — 1 of the 4 DNS record\(s\) Cloudflare listed carry no type, name or content as text — the list cannot be compared\. Nothing was compared$/],
+  ])('the record list is not taken for complete: %s → NO-GO, and no nameserver was asked', async (_n, pages, re) => {
+    const ex = EXPORT();
+    for (let i = 0; i < 100; i += 1) ex.records.push(rec('A', `h${i}.firm.test`, '192.0.2.1'));
+    const r = await zone({ ex, pages });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+    expect(r.w.asked.filter((a) => a.servers !== null)).toEqual([]);
+  });
+
+  test('a short page with no paging information is the whole list', async () => {
+    const r = await zone({ pages: (page, per, all, reply) => reply(200, { success: true, result: all }) });
+    expectOneVerdict(r, true);
+    expect(r.w.requests.filter((q) => !q.zones)).toHaveLength(1);
+  });
+
+  // ── the zone ──
+  const list = (result) => () => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify({ success: true, result })) });
+  test.each([
+    ['the zone is not in the account', { zoneList: list([]) }, /^NO-GO — firm\.test is not a zone of the configured account \(a1a1…a1a1|^NO-GO — firm\.test is not a zone of the configured account/],
+    ['Cloudflare lists only a look-alike', { zoneList: list([{ id: ZID, name: 'xfirm.test', status: 'active', name_servers: NS, account: { id: ACCOUNT } }]) }, /^NO-GO — firm\.test is not a zone of the configured account/],
+    ['the zone is listed under another account', { zoneList: list([{ id: ZID, name: ZONE, status: 'active', name_servers: NS, account: { id: OTHER } }]) }, /^NO-GO — Cloudflare lists the zone firm\.test under another account than the configured one .*Nothing was compared$/],
+    ['the zone names no account', { zoneList: list([{ id: ZID, name: ZONE, status: 'active', name_servers: NS }]) }, /under another account than the configured one/],
+    ['the token is refused', { zoneList: () => ({ status: 403, headers: {}, body: Buffer.from('{"success":false}') }) }, /^NO-GO — Cloudflare did not list the zone firm\.test \(HTTP 403: Cloudflare refused the API token — it is not a live token, or it lacks "Zone: Read" and "DNS: Read" on the zone/],
+    ['the list is not a list', { zoneList: list(null) }, /^NO-GO — Cloudflare did not list the zone firm\.test \(HTTP 200\)\. Nothing was compared$/],
+  ])('%s: NO-GO, no record read, no nameserver asked', async (_n, o, re) => {
+    const r = await zone(o);
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+    expect(r.w.requests.filter((q) => !q.zones)).toEqual([]);
+    expect(r.w.asked).toEqual([]);
+  });
+
+  test('a zone that is neither active nor pending is a ✗; fewer than two assigned nameservers is a ✗ and nothing is asked of them', async () => {
+    let r = await zone({ zoneOver: { status: 'moved' } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ zone firm\.test at Cloudflare\s+in the configured account, status "moved"$/m);
+    for (const name_servers of [undefined, [], ['ada.ns.cloudflare.test'], ['ada.ns.cloudflare.test', 'not a name']]) {
+      r = await zone({ zoneOver: { name_servers } });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ assigned nameservers\s+Cloudflare's answer names fewer than two \(name_servers\) — what they answer cannot be asked/);
+      expect(r.w.asked.filter((a) => toCf(a.servers))).toEqual([]);
+      expect(r.w.asked.some((a) => a.servers === null && /cloudflare/.test(a.name))).toBe(false);
+      expect(r.text).not.toMatch(/records at the assigned nameservers/);
+    }
+  });
+
+  // ── (b) the assigned nameservers ──
+  test('the nameservers answer something else than the export: a ✗ per set — differs, missing, extra — and NO-GO, though the API list is right', async () => {
+    const ex = EXPORT();
+    const served = ex.records.filter((x) => x.name !== 'link.firm.test').map((x) => (x.type === 'A' && x.name === 'firm.test' ? { ...x, content: '192.0.2.99' } : x));
+    served.push(rec('MX', 'firm.test', 'mx3.mail.test', { priority: 9 }));
+    const r = await zone({ ex, served });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✓ records at Cloudflare \(the API\)/);
+    expect(r.text).toMatch(/✗ A firm\.test\s+DIFFERS at the assigned nameservers: the export has 192\.0\.2\.10; at the assigned nameservers 192\.0\.2\.99$/m);
+    expect(r.text).toMatch(/✗ CNAME link\.firm\.test\s+in the export, NOT at the assigned nameservers: short\.links\.test$/m);
+    expect(r.text).toMatch(/✗ MX firm\.test\s+at the assigned nameservers, NOT in the export: 9 mx3\.mail\.test/);
+    expect(r.text).not.toMatch(/records at the assigned nameservers \(asked directly\)/);
+    expect(r.verdicts[0]).toBe(NOGO(3, r.w));
+  });
+
+  test('each assigned nameserver is asked by itself: one that answers differently from its sibling is a ✗ naming both — one resolver holding both would never have asked the second', async () => {
+    let r = await zone({ dnsBend: (servers, name, type) => (servers && servers[0] === '198.51.100.2' && type === 'A' && name === 'firm.test' ? ['192.0.2.99'] : undefined) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A firm\.test\s+the assigned nameservers DISAGREE with each other: ada\.ns\.cloudflare\.test \(198\.51\.100\.1\) → 192\.0\.2\.10; bob\.ns\.cloudflare\.test \(198\.51\.100\.2\) → 192\.0\.2\.99$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    expect(r.text).not.toMatch(/records at the assigned nameservers \(asked directly\)/);
+    // the second alone fails to answer: named, a ✗ — the first one's good answer does not cover for it
+    r = await zone({ dnsBend: (servers, name, type) => { if (servers && servers[0] === '198.51.100.2' && type === 'CNAME') throw Object.assign(new Error('x'), { code: 'EREFUSED' }); } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ CNAME link\.firm\.test\s+the assigned nameservers gave no answer: 1 of the 2 server\(s\) asked — bob\.ns\.cloudflare\.test \(198\.51\.100\.2\): EREFUSED — not shown to be the export's$/m);
+    // several addresses of one nameserver are each asked
+    r = await zone({ dnsBend: (servers, name, type) => (servers === null && type === 'A' && name === 'ada.ns.cloudflare.test' ? ['198.51.100.1', '198.51.100.2'] : undefined), nsAddr: { 'bob.ns.cloudflare.test': '198.51.100.2' } });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/8 name-and-type set\(s\), each asked of each of 3 address\(es\) of 2 nameserver\(s\) by itself/);
+  });
+
+  test('a TXT the nameservers answer in other pieces is the same text; another text is a ✗ that shows no value', async () => {
+    let r = await zone({ dnsBend: (servers, name, type) => (servers && type === 'TXT' && name === 'sel._domainkey.firm.test' ? [[DKIM.slice(0, 100), DKIM.slice(100, 200), DKIM.slice(200)]] : undefined) });
+    expectOneVerdict(r, true);
+    r = await zone({ dnsBend: (servers, name, type) => (toCf(servers) && type === 'TXT' && name === 'sel._domainkey.firm.test' ? [[DKIM.slice(0, 255)]] : undefined) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ TXT sel\._domainkey\.firm\.test\s+DIFFERS at the assigned nameservers: the export has 1 value\(s\), not shown; at the assigned nameservers 1 value\(s\), not shown$/m);
+  });
+
+  test.each([
+    ['a timeout', 'ETIMEOUT'], ['a refusal', 'EREFUSED'], ['a server failure', 'ESERVFAIL'],
+  ])('a question the nameservers do not answer (%s) is a ✗ — not "no record", and not skipped', async (_n, code) => {
+    const r = await zone({ dnsBend: (servers, name, type) => { if (toCf(servers) && type === 'MX') throw Object.assign(new Error('x'), { code }); } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(new RegExp(`✗ MX firm\\.test\\s+the assigned nameservers gave no answer: 2 of the 2 server\\(s\\) asked — ada\\.ns\\.cloudflare\\.test \\(198\\.51\\.100\\.1\\): ${code}; bob\\.ns\\.cloudflare\\.test \\(198\\.51\\.100\\.2\\): ${code} — not shown to be the export's$`, 'm'));
+    expect(marks(r, '✗')).toHaveLength(1);
+    expect(r.text).not.toMatch(/records at the assigned nameservers \(asked directly\)/);
+  });
+
+  test('"no such record" from the nameservers (ENODATA, ENOTFOUND) is an answer: the export\'s record is missing there', async () => {
+    for (const code of ['ENODATA', 'ENOTFOUND']) {
+      const r = await zone({ dnsBend: (servers, name, type) => { if (toCf(servers) && type === 'AAAA') throw Object.assign(new Error('x'), { code }); } });
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(/✗ AAAA v6\.firm\.test\s+in the export, NOT at the assigned nameservers: 2001:db8::1/);
+    }
+  });
+
+  test('a delegated subdomain: its NS records are compared at the API; the nameservers\' referral reads as "no record" and is a ! with the dig to run — answered in full, it is compared', async () => {
+    const ex = EXPORT();
+    ex.records.push(rec('NS', 'sub.firm.test', 'ns1.elsewhere.test'), rec('NS', 'sub.firm.test', 'ns2.elsewhere.test'));
+    let r = await zone({ ex, served: ex.records.filter((x) => x.type !== 'NS') });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! delegations\s+sub\.firm\.test: the nameservers answer a delegation with a referral, which this lookup cannot read — compared at the API only\. Check by hand: dig NS sub\.firm\.test @ada\.ns\.cloudflare\.test/);
+    expect(r.text).toMatch(/all 11 live record\(s\) of the export are listed as written/);
+    r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(r.text).not.toMatch(/delegations/);
+    // answered, and wrong: a ✗ like any other
+    r = await zone({ ex, served: ex.records.map((x) => (x.content === 'ns2.elsewhere.test' ? { ...x, content: 'ns9.elsewhere.test' } : x)) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ NS sub\.firm\.test\s+DIFFERS at the assigned nameservers/);
+    // …and the delegation missing at the API is a ✗ there, referral or not
+    r = await zone({ ex, cf: ex.records.filter((x) => x.type !== 'NS').map((x) => cfOf(x)), served: ex.records.filter((x) => x.type !== 'NS') });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ NS sub\.firm\.test\s+in the export, NOT at Cloudflare: ns1\.elsewhere\.test, ns2\.elsewhere\.test/);
+  });
+
+  test('SRV and CAA are never compared as text — the two DNS hosts write the value differently: the same number on both sides is a ! to compare by hand, never a silent ✓ and never a ✗ nobody could clear', async () => {
+    const ex = EXPORT();
+    ex.records.push(rec('SRV', '_sip._tcp.firm.test', '10 5 5060 sip.voice.test'), rec('CAA', 'firm.test', '0 issue "ca.test"'));
+    let r = await zone({ ex });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗')).toEqual([]);
+    expect(r.text).toMatch(/! SRV _sip\._tcp\.firm\.test\s+1 record\(s\) in the export and 1 at Cloudflare — a record of this type is never compared as text here \(the two DNS hosts write its value differently\): compare the values by hand in Cloudflare's dashboard$/m);
+    expect(r.text).toMatch(/! CAA firm\.test\s+1 record\(s\) in the export and 1 at Cloudflare — a record of this type is never compared as text here/);
+    // not counted among the records found "as written"
+    expect(r.text).toMatch(/✓ records at Cloudflare \(the API\)\s+all 9 live record\(s\) of the export are listed as written, and nothing else is — 2 SRV \/ CAA record\(s\) apart, counted only \(the ! above\)$/m);
+    expect(r.text).toMatch(/! types not asked of the nameservers\s+CAA firm\.test, SRV _sip\._tcp\.firm\.test — this lookup has no reading for them/);
+    expect(r.text).toMatch(/! types not asked of the old host\s+CAA firm\.test, SRV _sip\._tcp\.firm\.test — /);
+    expect(r.w.asked.some((a) => a.type === 'SRV' || a.type === 'CAA')).toBe(false);
+    // Cloudflare writes the SRV's priority BESIDE the value and the CAA unquoted: as text they differ — and it is the same !, no ✗
+    const cf = ex.records.map((x) => (x.type === 'SRV' ? cfOf({ ...x, content: '5 5060 sip.voice.test' }, { priority: 10 }) : x.type === 'CAA' ? cfOf({ ...x, content: '0 issue ca.test' }) : cfOf(x)));
+    r = await zone({ ex, cf });
+    expectOneVerdict(r, true);
+    expect(marks(r, '✗')).toEqual([]);
+    expect(marks(r, '!').map((l) => l.trim().split(/\s{2,}/)[0])).toEqual(['! CAA firm.test', '! SRV _sip._tcp.firm.test', '! types not asked of the old host', '! types not asked of the nameservers']);
+    // …and the very same text on both sides is still the !, not a ✓
+    expect(marks(await zone({ ex }), '!')).toHaveLength(4);
+  });
+
+  test('an SRV or CAA that is on one side only, or in another number, is a ✗ — counted, its value never shown', async () => {
+    const ex = EXPORT();
+    const srv = rec('SRV', '_sip._tcp.firm.test', '10 5 5060 sip.voice.test');
+    ex.records.push(srv);
+    const base = EXPORT().records;
+    let r = await zone({ ex, cf: base.map((x) => cfOf(x)) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ SRV _sip\._tcp\.firm\.test\s+in the export, NOT at Cloudflare: 1 record\(s\) of this type and name$/m);
+    r = await zone({ ex: EXPORT(), cf: [...base, srv].map((x) => cfOf(x)) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ SRV _sip\._tcp\.firm\.test\s+at Cloudflare, NOT in the export: 1 record\(s\) of this type and name — either the export is missing it or Cloudflare's scan invented it\. This type is not asked of the old host: look at the registrar's page before deleting anything$/m);
+    r = await zone({ ex, cf: [...base, srv, rec('SRV', '_sip._tcp.firm.test', '20 5 5060 sip2.voice.test')].map((x) => cfOf(x)) });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ SRV _sip\._tcp\.firm\.test\s+1 record\(s\) in the export and 2 at Cloudflare — the numbers differ \(the values are not compared as text for this type\)$/m);
+    expect(r.text).not.toMatch(/records at Cloudflare \(the API\)\s+all/);
+    expect(r.text).not.toContain('sip.voice.test');
+  });
+
+  test('a dropped or a dead SRV is judged by its type and name: at Cloudflare it is the ✗ / the ! of any dropped or dead record, written however Cloudflare writes it', async () => {
+    const ex = EXPORT();
+    ex.records.push(drop(rec('SRV', '_old._tcp.firm.test', '10 5 5060 old.voice.test'), 'the phone system went'));
+    const kept = ex.records.filter((x) => !x.drop);
+    let r = await zone({ ex, cf: kept.map((x) => cfOf(x)) });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/^ {4}SRV _old\._tcp\.firm\.test\s+dropped on purpose \(the phone system went\): in the export, not at Cloudflare$/m);
+    r = await zone({ ex, cf: [...kept.map((x) => cfOf(x)), cfOf(rec('SRV', '_old._tcp.firm.test', '5 5060 old.voice.test'), { priority: 10 })] });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ SRV _old\._tcp\.firm\.test\s+marked "drop" in the export \(the phone system went\) and it IS at Cloudflare/);
+    expect(marks(r, '✗')).toHaveLength(1);
+    // a dropped one BESIDE a live one of the same type and name cannot be told apart as text: a !, by hand
+    const ex2 = EXPORT();
+    ex2.records.push(rec('SRV', '_sip._tcp.firm.test', '10 5 5060 sip.voice.test'), drop(rec('SRV', '_sip._tcp.firm.test', '20 5 5060 gone.voice.test'), 'the second line went'));
+    r = await zone({ ex: ex2, cf: ex2.records.filter((x) => !x.drop).map((x) => cfOf(x)) });
+    expectOneVerdict(r, true);
+    expect(r.text).toMatch(/! SRV _sip\._tcp\.firm\.test\s+marked "drop" in the export \(the second line went\) beside a live record of the same type and name — a record of this type is not compared as text: check by hand that Cloudflare has the live one only$/m);
+  });
+
+  test('no address found for any assigned nameserver: a ✗, nothing asked of them; for ONE of the two: a ✗ naming it — the other is asked, and its answers do not stand for both', async () => {
+    let r = await zone({ nsAddr: {} });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ assigned nameservers \(asked directly\)\s+no address was found for any of them — nothing was asked/);
+    expect(r.w.asked.filter((a) => toCf(a.servers))).toEqual([]);
+    r = await zone({ nsAddr: { 'bob.ns.cloudflare.test': '198.51.100.2' } });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ assigned nameserver ada\.ns\.cloudflare\.test\s+no address was found for it — it was not asked, and what it answers is not known$/m);
+    expect(marks(r, '✗')).toHaveLength(1);
+    expect(r.w.asked.filter((a) => toCf(a.servers)).every((a) => a.servers.join() === '198.51.100.2')).toBe(true);
+    expect(r.text).not.toMatch(/records at the assigned nameservers \(asked directly\)/);
+  });
+
+  test('a record Cloudflare lists that the export lacks is asked of the nameservers too, and is a ✗ in both places', async () => {
+    const ex = EXPORT();
+    const extra = rec('A', 'mail.firm.test', '192.0.2.77');
+    const r = await zone({ ex, cf: [...ex.records, extra].map((x) => cfOf(x)), served: [...ex.records, extra] });
+    expectOneVerdict(r, false);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at Cloudflare, NOT in the export/);
+    expect(r.text).toMatch(/✗ A mail\.firm\.test\s+at the assigned nameservers, NOT in the export/);
+  });
+
+  // ── the token ──
+  test('no API token in the environment: NO-GO naming the two variables and the permission, nothing sent', async () => {
+    const r = await zone({ env: {} });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toBe('NO-GO — this stage calls Cloudflare\'s zone and DNS-record API (read-only) and found no API token: set FRONT_DOOR_CF_API_TOKEN in the environment, or CF_FULL_ACCESS_TOKEN (the .env next to scripts/ is read for it) — a token with "Zone: Read" and "DNS: Read" on the zone. Nothing was sent');
+    expect(r.w.requests).toEqual([]);
+    expect(r.w.asked).toEqual([]);
+  });
+
+  test('the second variable is used when the first is not set; wrangler is never asked for a token', async () => {
+    const w = zoneWorld({ env: { CF_FULL_ACCESS_TOKEN: API_TOKEN } });
+    const r = await runMain(['zone', '--export', w.file, '--config', configFile()], { request: w.request, dns: w.dns, zones: w.zones, env: w.env });
+    expectOneVerdict(r, true);
+    expect(w.requests.filter((q) => !q.zones).every((q) => q.auth === 'Bearer ' + API_TOKEN)).toBe(true);
+    expect(r.text).not.toContain(API_TOKEN);
+  });
+
+  // ── the export file ──
+  test.each([
+    ['no such file', (w) => { fs.rmSync(w.file); }, /^NO-GO — the export \S+export\.json cannot be used: no such file\. Nothing was asked of Cloudflare$/],
+    ['not JSON — and the text it choked on is not printed', (w) => { fs.writeFileSync(w.file, '{"zone":"firm.test","records":[{"type":"TXT","name":"firm.test","content":"v=spf1 include:_spf.mail.test ~all",}]}'); }, /cannot be used: it is not JSON\. Nothing was asked of Cloudflare$/],
+    ['a directory', (w) => { fs.rmSync(w.file); fs.mkdirSync(w.file); }, /cannot be used: it could not be read \(EISDIR\)\. Nothing was asked of Cloudflare$/],
+    ['a record the format refuses', (w) => { fs.writeFileSync(w.file, JSON.stringify({ zone: ZONE, records: [rec('MX', 'firm.test', 'mx.mail.test')] })); }, /cannot be used: records\[0\] \(MX firm\.test\): priority is required for an MX record, a whole number 0–65535\. Nothing was asked of Cloudflare$/],
+    ['the Markdown form itself', (w) => { fs.writeFileSync(w.file, '# firm.test\n\n| Type | Host | Value | TTL |\n'); }, /cannot be used: it is not JSON\./],
+  ])('the export cannot be used (%s): NO-GO before Cloudflare or any nameserver is asked', async (_n, bend, re) => {
+    const w = zoneWorld();
+    bend(w);
+    const r = await runMain(['zone', '--export', w.file, '--config', configFile()], { request: w.request, dns: w.dns, zones: w.zones, env: w.env });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+    expect(r.text).not.toContain('spf1');
+    expect(w.requests).toEqual([]);
+    expect(w.asked).toEqual([]);
+  });
+
+  test('--zone that is not the export\'s zone: NO-GO; the export\'s own zone given: the same run', async () => {
+    let r = await zone({}, ['--zone', 'other.test']);
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(/cannot be used: --zone names other\.test and the export is of firm\.test — one of them is the wrong file\. Nothing was asked of Cloudflare$/);
+    expect(r.w.requests).toEqual([]);
+    r = await zone({}, ['--zone', 'firm.test']);
+    expectOneVerdict(r, true);
+    expect(r.verdicts[0]).toContain(`${AGAIN(r.w)} --zone firm.test`);
+  });
+
+  test('a rehearsal does not run it: the stand-in API would be asked, and real nameservers', async () => {
+    const w = zoneWorld({ env: { FRONT_DOOR_STUB: '1', CLOUDFLARE_API_BASE_URL: 'http://127.0.0.1:9/', FRONT_DOOR_TEST_DB_URL: 'mysql://root@127.0.0.1:3379/yc_frontdoor_test', FRONT_DOOR_CF_API_TOKEN: API_TOKEN } });
+    const r = await runMain(['zone', '--export', w.file, '--config', configFile()], { request: w.request, dns: w.dns, zones: w.zones, env: w.env });
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(/^NO-GO — zone is not rehearsed against the stand-in API \(it would ask real nameservers\)/);
+    expect(w.requests).toEqual([]);
+    expect(w.asked).toEqual([]);
+  });
+
+  // ── the arguments ──
+  test.each([
+    [['zone'], /^NO-GO — zone needs --export <file> — the saved export of the old DNS host's records, as JSON/],
+    [['zone', '--export', 'x.json', '--apply'], /^NO-GO — zone is read-only and takes no --apply$/],
+    [['zone', '--export', 'x.json', '--host', 'www.firm.test'], /^NO-GO — zone takes --export, --zone and --proxied: it reads a whole zone, not a host$/],
+    [['zone', '--export', 'x.json', '--public'], /it reads a whole zone, not a host$/],
+    [['zone', '--export', 'x.json', '--direct'], /it reads a whole zone, not a host$/],
+    [['zone', '--export', 'x.json', '--zone', 'Firm.Test'], /^NO-GO — --zone is not a lower-case DNS zone name$/],
+    [['zone', '--export', 'x.json', '--zone', 'test'], /^NO-GO — --zone is not a lower-case DNS zone name$/],
+    [['zone', '--export', 'x.json', '--proxied', 'www.firm.test,WWW'], /^NO-GO — --proxied is a comma-separated list of lower-case DNS host names/],
+    [['check', '--export', 'x.json'], /^NO-GO — --export, --zone and --proxied belong to zone$/],
+    [['prove', '--host', 'www.firm.test', '--zone', 'firm.test'], /belong to zone$/],
+    [['host', '--host', 'www.firm.test', '--proxied', 'www.firm.test'], /belong to zone$/],
+  ])('%j → one NO-GO line and nothing ran', async (argv, re) => {
+    const r = await runMain(argv);
+    expectOneVerdict(r, false);
+    expect(r.verdicts[0]).toMatch(re);
+  });
+
+  test('--proxied a,b is a list, spaces and repeats aside', () => {
+    expect(FD.parseArgs(['zone', '--export', 'x.json', '--proxied', 'www.firm.test, firm.test,,www.firm.test']).proxied).toEqual(['www.firm.test', 'firm.test', 'www.firm.test']);
+    expect(FD.parseArgs(['zone', '--export', 'x.json'])).toMatchObject({ stage: 'zone', export: 'x.json', apply: false });
+    expect(FD.STAGES).toContain('zone');
+  });
+
+  test('zoneRecords asks with GET only and stops at the first page that is not a success', async () => {
+    const seen = [];
+    const ctx = { cfApi: async (method, p) => { seen.push([method, p]); return seen.length === 1 ? { status: 200, body: { success: true, result: Array.from({ length: 100 }, () => ({})), result_info: { total_pages: 3 } } } : { error: 'socket hang up' }; } };
+    expect(await FD.zoneRecords(ctx, 'zid')).toEqual({ error: 'no answer (socket hang up)' });
+    expect(seen).toEqual([['GET', '/zones/zid/dns_records?per_page=100&page=1'], ['GET', '/zones/zid/dns_records?per_page=100&page=2']]);
+  });
+
+  test('the stage\'s source: one API verb, no database, no child, no write', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+    const body = src.slice(src.indexOf('async function stageZone(ctx) {'), src.indexOf('// main\n', src.indexOf('async function stageZone(ctx) {')));
+    expect(body.match(/ctx\.cfApi\('(\w+)'/g)).toEqual(["ctx.cfApi('GET'"]);
+    expect(src.slice(src.indexOf('async function zoneRecords('), src.indexOf('const DNS_NONE')).match(/ctx\.cfApi\('(\w+)'/g)).toEqual(["ctx.cfApi('GET'"]);
+    expect(body).not.toMatch(/ctx\.db\(|ctx\.wrangler\(|ctx\.gcloud\(|ctx\.git\(|writeFile|appendFile|ctx\.cfGet\(|ctx\.req\(/);
+    // the one DNS seam, with a time limit of its own
+    expect(src).toContain("const r = new dns.promises.Resolver({ timeout: 3000, tries: 2 });");
+    expect(src).toContain('conn: null, dns: deps.dns || dnsAsk,');
   });
 });
