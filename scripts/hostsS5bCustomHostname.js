@@ -44,6 +44,8 @@ const COLUMN = {
   collation: 'utf8mb4_general_ci',
   comment: "Cloudflare's id of this host's custom hostname on the platform zone (Cloudflare for SaaS: a client's own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it",
 };
+// the one column that may stand after COLUMN: the adoption mark of scripts/hostsS5eAdoptedAt.js, added AFTER this script ran
+const LATER = ['cf_adopted_at'];
 const STATUS = {
   name: 'status',
   // The MODIFY restates the whole definition: type, character set and collation (the table's own), NOT NULL, the default.
@@ -98,7 +100,9 @@ function pending(st) {
   if (!c) todo.push('column');
   else {
     if (c.short !== COLUMN.short || c.collation !== COLUMN.collation) throw new Error(`${TABLE}.${COLUMN.name} exists as ${c.short} (${c.collation}), expected ${COLUMN.short} (${COLUMN.collation}) — a column of that name this script did not add; not touching it`);
-    if (c.pos !== st.cols.length) throw new Error(`${TABLE}.${COLUMN.name} exists but is not the last column — a column of that name this script did not add; not touching it`);
+    // last when this script added it; scripts/hostsS5eAdoptedAt.js then adds cf_adopted_at after it — nothing else may follow
+    const later = st.cols.filter((x) => Number(x.pos) > c.pos).map((x) => x.name);
+    if (later.some((n) => !LATER.includes(n))) throw new Error(`${TABLE}.${COLUMN.name} exists but is not the last column — a column of that name this script did not add; not touching it`);
     if (c.comment !== COLUMN.comment) throw new Error(`${TABLE}.${COLUMN.name} exists with another comment than this script writes — read it before changing it:\n  ${c.comment}`);
   }
   const s = st.col.get(STATUS.name);

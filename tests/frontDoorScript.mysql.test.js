@@ -1870,6 +1870,10 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
     const rowOf = async (h = H) => (await rows()).find((r) => r.hostname === h) || null;
     const brand = (id, name = `Brand ${id}`, active = 1) => conn.query('INSERT INTO brands (id, slug, name, active) VALUES (?, ?, ?, ?)', [id, `b${id}`, name, active]);
     const host = (hostname, role, status, brandId, isPrimary = 0, cf = null, redirect = 0) => conn.query('INSERT INTO hosts (hostname, role, status, brand_id, is_primary, redirect_to_primary, cf_custom_hostname_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [hostname, role, status, brandId, isPrimary, redirect, cf]);
+    // the adoption mark, as `hostname add --adopt` leaves it on a row (S5e) — set by hand where a test starts from an adopted row
+    const ADOPTED_AT = '2026-12-01 09:30:00';
+    const mark = async (hostname = H) => { const [r] = await conn.query('UPDATE hosts SET cf_adopted_at = ? WHERE hostname = ?', [ADOPTED_AT, hostname]); expect(r.affectedRows).toBe(1); };
+    const markOf = async (hostname = H) => (await conn.query("SELECT DATE_FORMAT(cf_adopted_at, '%Y-%m-%d %H:%i:%s') AS m FROM hosts WHERE hostname = ?", [hostname]))[0][0].m;
     const nothingHeld = async () => {
       await other.query('UPDATE brands SET updated_by = 1');
       await other.query('UPDATE hosts SET redirect_to_primary = redirect_to_primary');
@@ -1922,7 +1926,11 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         await host(H, 'public', 'pending', 7, 0, ID);
         await host('www.client-two.test', 'public', 'active', null, 1, ID2);
         await host('gone.client.test', 'public', 'off', 7, 0, '0a1b2c3d-0000-4000-8000-00000000abcf');
-        expect([...(await L.clientHostIds(conn))]).toEqual([[H, { cf: ID, status: 'pending' }], ['www.client-two.test', { cf: ID2, status: 'active' }], ['gone.client.test', { cf: '0a1b2c3d-0000-4000-8000-00000000abcf', status: 'off' }]]);
+        await mark('www.client-two.test');
+        expect([...(await L.clientHostIds(conn))]).toEqual([[H, { cf: ID, status: 'pending', adopted: false }], ['www.client-two.test', { cf: ID2, status: 'active', adopted: true }], ['gone.client.test', { cf: '0a1b2c3d-0000-4000-8000-00000000abcf', status: 'off', adopted: false }]]);
+        // a table that has the id column and not the mark yet: the rows are still listed, the mark NOT KNOWN (null) — never false
+        await testDb.withoutAdoptedColumn(conn);
+        expect([...(await L.clientHostIds(conn))].map(([h, v]) => [h, v.adopted])).toEqual([[H, null], ['www.client-two.test', null], ['gone.client.test', null]]);
       });
     });
 
@@ -2182,8 +2190,96 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         await refused(() => L.switchOffClientHost(conn, H), re);
       });
 
+      // S5e M1: the mark decides. An adopted row is never switched off — whatever its status reads, and whatever
+      // any earlier read of this run said: the decision is on the locked row and restated in the UPDATE's WHERE
+      test('an ADOPTED row (active) is refused, nothing written — the refusal names hostname release, and where the runbook says what is left when release refuses too', async () => {
+        await host(H, 'public', 'active', 7, 1, ID);
+        await mark();
+        await refused(() => L.switchOffClientHost(conn, H), /^book\.client-firm\.test is an ADOPTED host \(id \d+: cf_adopted_at is set\) — a host the app served before it was attached as a custom hostname\. Its row is NEVER switched off by this script: .* It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active — and which refuses too when the name's Cloud Run domain mapping is gone: ref\/FRONT_DOOR_RUNBOOK\.md, under "A client's own hostname \(Cloudflare for SaaS\)" — "An adopted host whose domain mapping is gone has no scripted way off" says what is left then — nothing was written$/);
+        expect(await markOf()).toBe(ADOPTED_AT);
+        // the pointer is true: the runbook has that heading, and that sentence under it and before the next heading
+        const book = require('fs').readFileSync(require('path').join(__dirname, '..', 'ref', 'FRONT_DOOR_RUNBOOK.md'), 'utf8');
+        const [, heading, sentence] = /under "(.+?)" — "(.+?)"$/.exec(L.ADOPTED_NO_WAY_OFF);
+        const from = book.indexOf(`\n### ${heading}\n`);
+        expect(from).toBeGreaterThan(0);
+        const section = book.slice(from + 5, book.indexOf('\n### ', from + 5)).replace(/\s+/g, ' ');
+        expect(section).toContain(sentence);
+      });
+      test.each(['pending', 'off'])('a row that carries the mark and is %s — a hand state — is refused as that, nothing written: neither release nor remove is named as its way', async (status) => {
+        await host(H, 'public', status, 7, 0, ID);
+        await mark();
+        await refused(() => L.switchOffClientHost(conn, H), new RegExp(`^book\\.client-firm\\.test carries the adoption mark \\(cf_adopted_at\\) and its row has status '${status}' \\(id \\d+\\), not active — a state no stage of this script writes, and none undoes: release acts on an ACTIVE row only, and a marked row is never switched off or turned on here\\. Look at the row in the SU db console and put it right there \\(an adopted host is an active row\\) — nothing was written$`));
+        expect(await markOf()).toBe(ADOPTED_AT);
+        const [[r]] = await conn.query('SELECT * FROM hosts WHERE hostname = ?', [H]);
+        for (const why of [L.removalRefusal(r), L.releaseRefusal(r)]) {
+          expect(why).toMatch(/^book\.client-firm\.test carries the adoption mark/);
+          expect(why).not.toMatch(/hostname remove|hostname release|taken out/);
+        }
+      });
+
+      // round 3, item 2: the two statements that write a PENDING row restate "no adoption mark", and their plans refuse one
+      test.each(['pending', 'active', 'off'])('planClientHost refuses a row that carries the mark (%s) FIRST — before its role, its owner or its status are read — and names status and release, never remove', async (status) => {
+        await host(H, 'public', status, 7, 0, status === 'pending' ? null : ID);
+        await mark();
+        const re = new RegExp(`^book\\.client-firm\\.test is an ADOPTED host \\(id \\d+, status '${status}': cf_adopted_at is set\\) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row\\. hostname status says where it stands; its way off the platform is hostname release; nothing was written$`);
+        for (const brand of [7, null]) await refused(() => L.planClientHost(conn, H, brand), re);   // another owner's, too: the mark is read first
+        await refused(() => L.ensureClientHost(conn, H, 7, ID), re);
+        await conn.query("UPDATE hosts SET role = 'portal' WHERE hostname = ?", [H]);
+        await refused(() => L.planClientHost(conn, H, 7), re);
+        expect(await markOf()).toBe(ADOPTED_AT);
+      });
+      test('planActivation and activateClientHost refuse a PENDING row that carries the mark: an adopted host is never turned on by this stage', async () => {
+        await host(H, 'public', 'pending', 7, 0, ID);
+        await mark();
+        const re = /^book\.client-firm\.test \(id \d+, status 'pending'\) carries the adoption mark \(cf_adopted_at\) — an adopted host is attached as it stands and is never turned on by this stage; nothing was written$/;
+        await refused(() => L.planActivation(conn, H, ID), re);
+        await refused(() => L.activateClientHost(conn, H, ID), re);
+        expect((await rows())[0].status).toBe('pending');
+      });
+      test('a pending row MARKED between the locked read and the write gets neither the id nor the status: both UPDATEs restate "cf_adopted_at IS NULL", their counts asserted', async () => {
+        const racing = (re) => ({ ...conn, query: async (sql, params) => { if (re.test(sql)) { expect(sql).toMatch(/ AND cf_adopted_at IS NULL$/); racing.hit += 1; await conn.query('UPDATE hosts SET cf_adopted_at = ? WHERE hostname = ?', [ADOPTED_AT, H]); } return conn.query(sql, params); } });
+        racing.hit = 0;
+        await host(H, 'public', 'pending', 7, 0, null);
+        let before = await rows();
+        await expect(L.ensureClientHost(racing(/^UPDATE hosts SET cf_custom_hostname_id = \? WHERE /), H, 7, ID)).rejects.toThrow(/^the update touched 0 rows, expected 1 — nothing was committed$/);
+        await conn.query('ROLLBACK').catch(() => {});
+        expect(await rows()).toEqual(before);
+        expect(racing.hit).toBe(1);
+        await conn.query('UPDATE hosts SET cf_custom_hostname_id = ? WHERE hostname = ?', [ID, H]);
+        before = await rows();
+        await expect(L.activateClientHost(racing(/^UPDATE hosts SET status = 'active'/), H, ID)).rejects.toThrow(/^the update touched 0 rows, expected 1 — nothing was committed$/);
+        await conn.query('ROLLBACK').catch(() => {});
+        expect(await rows()).toEqual(before);
+        expect(racing.hit).toBe(2);
+        await nothingHeld();
+      });
+
+      test('a row ADOPTED between the locked read and the write is not switched off: the UPDATE restates "cf_adopted_at IS NULL" and its count is asserted', async () => {
+        await host(H, 'public', 'active', 7, 1, ID);
+        const before = await rows();
+        // the mark lands after the stage's locked read saw none (a hand edit, another tool: nothing this script does can — the read holds the row's lock)
+        const racing = { ...conn, query: async (sql, params) => { if (/^UPDATE hosts SET status = 'off'/.test(sql)) { expect(sql).toMatch(/ AND cf_adopted_at IS NULL$/); await conn.query('UPDATE hosts SET cf_adopted_at = ? WHERE hostname = ?', [ADOPTED_AT, H]); } return conn.query(sql, params); } };
+        await expect(L.switchOffClientHost(racing, H)).rejects.toThrow(/^the update touched 0 rows, expected 1 — nothing was committed$/);
+        await conn.query('ROLLBACK').catch(() => {});
+        expect(await rows()).toEqual(before);                                // still active; the mark itself was rolled back with the transaction
+        await nothingHeld();
+      });
+
       test('removalRefusal, row by row', () => {
-        const row = (o) => ({ id: 3, hostname: H, role: 'public', status: 'active', cf_custom_hostname_id: ID, ...o });
+        const row = (o) => ({ id: 3, hostname: H, role: 'public', status: 'active', cf_custom_hostname_id: ID, cf_adopted_at: null, ...o });
+        const at = new Date('2026-12-01T09:30:00Z');
+        // the mark alone decides, before anything else about the row is read
+        for (const o of [{}, { cf_custom_hostname_id: null }, { role: 'app' }]) expect(L.removalRefusal(row({ ...o, cf_adopted_at: at }))).toMatch(/is an ADOPTED host \(id 3: cf_adopted_at is set\).* hostname release.* refuses too when the name's Cloud Run domain mapping is gone/);
+        // marked and NOT active: a hand state, said as one — and no command is named for it
+        for (const o of [{ status: 'pending' }, { status: 'off' }, { status: 'off', role: 'app' }, { status: 'paused', cf_custom_hostname_id: null }]) {
+          const why = L.removalRefusal(row({ ...o, cf_adopted_at: at }));
+          expect(why).toMatch(new RegExp(`carries the adoption mark \\(cf_adopted_at\\) and its row has status '${o.status}' \\(id 3\\), not active`));
+          expect(why).not.toMatch(/hostname release|hostname remove|ADOPTED host/);
+        }
+        expect(L.removalRefusal(row({ cf_adopted_at: at }))).not.toMatch(/hostname remove/);
+        expect([null, undefined, {}, row({})].map((r) => L.isAdopted(r))).toEqual([false, false, false, false]);
+        expect([at, '2026-12-01 09:30:00', 0, ''].map((v) => L.isAdopted(row({ cf_adopted_at: v })))).toEqual([true, true, true, true]);   // anything but NULL is the mark
+        expect(L.clientRowRefusal(row({ cf_adopted_at: at }))).toBe(null);   // what the row IS (hostname status reads it) is not the removal's refusal
         expect(L.removalRefusal(null)).toBe(null);
         expect(L.removalRefusal(row({}))).toBe(null);
         expect(L.removalRefusal(row({ status: 'pending', cf_custom_hostname_id: null }))).toBe(null);
@@ -2231,6 +2327,174 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       });
     });
 
+    // ── S5e: an ACTIVE row attached as it stands, and released again ──────────
+    describe('adoption: an active row attached as it stands (adoptClientHost), and released again (releaseClientHost)', () => {
+      // the WHOLE row — every column the table has. Only the id may differ, and updated_at, which the server moves on any write
+      const whole = async (h = H) => { const [[r]] = await conn.query('SELECT * FROM hosts WHERE hostname = ?', [h]); return r || null; };
+      const butId = (r) => { const { cf_custom_hostname_id: _cf, cf_adopted_at: _a, updated_at: _u, ...rest } = r; return rest; };
+      const KINDS = [
+        ['the firm\'s primary public host', null, 1, 0],
+        ['a brand\'s second name, redirecting to its primary', 7, 0, 1],
+      ];
+
+      test.each(KINDS)('adoptClientHost on %s: ONE statement writes the id AND the adoption mark — the whole row before and after differs in those two columns alone; every other row is as it was; a second run writes nothing', async (_n, brandId, primary, redirect) => {
+        await host('other.brand-site.test', 'public', 'active', 7, 1);
+        await host(H, 'public', 'active', brandId, primary, null, redirect);
+        const before = await whole();
+        const otherBefore = await whole('other.brand-site.test');
+        // the comparison below is of every column there is, not of a chosen few
+        expect(Object.keys(butId(before)).sort()).toEqual(['brand_id', 'created_at', 'hostname', 'id', 'is_primary', 'redirect_to_primary', 'role', 'status']);
+        expect(await L.planAdoption(conn, H)).toMatchObject({ already: false, row: { hostname: H, status: 'active' } });
+        expect(before.cf_adopted_at).toBe(null);
+        // the mark is UTC whatever the session's zone: the session is moved for the write, and the age is taken against UTC_TIMESTAMP()
+        const sent = [];
+        const seen = { ...conn, query: async (sql, params) => { if (/^(UPDATE|INSERT|DELETE)/.test(sql)) sent.push(sql); return conn.query(sql, params); } };
+        await conn.query("SET SESSION time_zone = '+05:00'");
+        let r;
+        try { r = await L.adoptClientHost(seen, H, ID); } finally { await conn.query("SET SESSION time_zone = '+00:00'"); }
+        expect(r.wrote).toBe('id');
+        expect(sent).toEqual(["UPDATE hosts SET cf_custom_hostname_id = ?, cf_adopted_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'active' AND cf_custom_hostname_id IS NULL AND cf_adopted_at IS NULL"]);
+        const after = await whole();
+        expect(after.cf_custom_hostname_id).toBe(ID);
+        const [[{ age }]] = await conn.query('SELECT TIMESTAMPDIFF(SECOND, cf_adopted_at, UTC_TIMESTAMP()) AS age FROM hosts WHERE hostname = ?', [H]);
+        expect(Number(age)).toBeGreaterThanOrEqual(0);
+        expect(Number(age)).toBeLessThan(120);
+        expect(L.isAdopted(r.row)).toBe(true);
+        expect(butId(after)).toEqual(butId(before));
+        expect(after).toMatchObject({ status: 'active', is_primary: primary, redirect_to_primary: redirect, brand_id: brandId, role: 'public' });
+        expect(await whole('other.brand-site.test')).toEqual(otherBefore);
+        expect(await L.planAdoption(conn, H)).toMatchObject({ already: true });
+        const again = await L.adoptClientHost(conn, H, ID);
+        expect(again.wrote).toBe(false);
+        expect(await whole()).toEqual(after);                                // updated_at too: no statement touched the row
+        await nothingHeld();
+      });
+
+      test.each([
+        ['there is no row', () => {}, /has no hosts row — --adopt attaches a host the app ALREADY serves \(an existing active public row\)\. A new hostname is added without --adopt and is born pending; nothing was written/],
+        ['an app row', () => host(H, 'app', 'active', null), /a hosts row with role 'app' \(id \d+\) — only a public host is attached as a custom hostname; nothing was written/],
+        ['a portal row', () => host(H, 'portal', 'active', 7), /role 'portal'/],
+        ['a PENDING row (a client hostname on its way)', () => host(H, 'public', 'pending', 7, 0, ID), /a public row with status 'pending' \(id \d+\), not active — --adopt takes a row the app serves today/],
+        ['a pending row with no id', () => host(H, 'public', 'pending', 7, 0, null), /status 'pending'/],
+        ['an OFF row', () => host(H, 'public', 'off', 7, 0, null), /status 'off' \(id \d+\), not active/],
+        ['an ADOPTED row that holds ANOTHER id', async () => { await host(H, 'public', 'active', 7, 1, ID2); await mark(); }, /holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name\. hostname release clears it; nothing was written/],
+        ['an active client hostname that was NOT adopted (an id, no mark) — the same id', () => host(H, 'public', 'active', 7, 1, ID), /^book\.client-firm\.test is an active client hostname already \(id \d+\): it holds a custom hostname id and was NOT adopted — it was added without --adopt and turned on\. There is nothing to adopt, and this stage does not mark such a row; nothing was written$/],
+        ['an active client hostname that was NOT adopted — another id', () => host(H, 'public', 'active', 7, 1, ID2), /was NOT adopted .* this stage does not mark such a row; nothing was written$/],
+        ['a row that carries the mark and NO id', async () => { await host(H, 'public', 'active', 7, 1, null); await mark(); }, /carries the adoption mark \(cf_adopted_at\) and no custom hostname id — not a state this script writes\. Look at the row before anything is added to it; nothing was written$/],
+      ])('adoptClientHost refused, nothing written: %s', async (_n, setup, re) => {
+        await setup();
+        await refused(() => L.adoptClientHost(conn, H, ID), re);
+      });
+
+      test('adoptClientHost refuses an id that is not the 36-character id Cloudflare documents, before any statement', async () => {
+        await host(H, 'public', 'active', 7, 1);
+        await refused(() => L.adoptClientHost(conn, H, 'not-an-id'), /not the 36-character id its API documents — nothing was written/);
+        await refused(() => L.adoptClientHost(conn, H, null), /36-character id/);
+      });
+
+      test.each(KINDS)('releaseClientHost on %s: ONE statement clears the id AND the mark, and NOTHING else — the row STAYS ACTIVE with its primary flag, its redirect and its owner; a second run writes nothing', async (_n, brandId, primary, redirect) => {
+        await host('other.brand-site.test', 'public', 'active', 7, 1, ID2);
+        await mark('other.brand-site.test');
+        await host(H, 'public', 'active', brandId, primary, ID, redirect);
+        await mark();
+        const before = await whole();
+        const otherBefore = await whole('other.brand-site.test');
+        const sent = [];
+        const seen = { ...conn, query: async (sql, params) => { if (/^(UPDATE|INSERT|DELETE)/.test(sql)) sent.push(sql); return conn.query(sql, params); } };
+        const r = await L.releaseClientHost(seen, H, ID);
+        expect(r.wrote).toBe(true);
+        expect(sent).toEqual(["UPDATE hosts SET cf_custom_hostname_id = NULL, cf_adopted_at = NULL WHERE id = ? AND status = 'active' AND cf_custom_hostname_id = ? AND cf_adopted_at IS NOT NULL"]);
+        const after = await whole();
+        expect(after.cf_custom_hostname_id).toBe(null);
+        expect(after.cf_adopted_at).toBe(null);
+        expect(await markOf('other.brand-site.test')).toBe(ADOPTED_AT);
+        expect(after.status).toBe('active');
+        expect(butId(after)).toEqual(butId(before));
+        expect(await whole('other.brand-site.test')).toEqual(otherBefore);     // its own id still there: one row was written
+        const again = await L.releaseClientHost(conn, H, ID);
+        expect(again).toMatchObject({ wrote: false, row: { status: 'active' } });
+        expect(await whole()).toEqual(after);
+        await nothingHeld();
+      });
+
+      test.each([
+        ['there is no row', () => {}, /there is no hosts row of that name — nothing was written/],
+        ['an app row', () => host(H, 'app', 'active', null), /role 'app' \(id \d+\), not a client hostname/],
+        ['a PENDING client hostname', () => host(H, 'public', 'pending', 7, 0, ID), /status 'pending' \(id \d+\), not active — release is the undo of an adoption and leaves an ACTIVE row behind; a pending or an off client hostname is taken out by hostname remove/],
+        ['an OFF row', () => host(H, 'public', 'off', 7, 0, ID), /status 'off' \(id \d+\), not active/],
+        ['the row holds another id than the run read', async () => { await host(H, 'public', 'active', 7, 1, ID2); await mark(); }, /holds another custom hostname id than this run read — it changed under the run; run the stage again; nothing was written/],
+        ['an active client hostname that was NOT adopted (an id, no mark): remove is its way out', () => host(H, 'public', 'active', 7, 1, ID), /^book\.client-firm\.test is an active client hostname that was NOT adopted \(id \d+: no cf_adopted_at\) — it was born pending and turned on, and the platform is its only road: release would leave an active host nothing can reach\. Such a hostname is taken out by hostname remove — nothing was written$/],
+      ])('releaseClientHost refused, nothing written: %s', async (_n, setup, re) => {
+        await setup();
+        await refused(() => L.releaseClientHost(conn, H, ID), re);
+      });
+
+      // the read-back inside the transaction is the last line between "one column" and whatever the server does to the row
+      // on that write. A trigger stands in for it: it moves ANOTHER column on the very UPDATE each function sends.
+      test('a write that moves another column of the row is read back, refused and rolled back — adopt and release alike', async () => {
+        await host(H, 'public', 'active', 7, 0, null, 0);
+        const before = await whole();
+        await conn.query('DROP TRIGGER IF EXISTS yc_test_hosts_moves');
+        await conn.query('CREATE TRIGGER yc_test_hosts_moves BEFORE UPDATE ON hosts FOR EACH ROW SET NEW.redirect_to_primary = 1 - OLD.redirect_to_primary');
+        try {
+          await expect(L.adoptClientHost(conn, H, ID)).rejects.toThrow(/the row read back is not the row as it stood with the id and the adoption mark added — nothing was committed/);
+          expect(await whole()).toEqual(before);
+          await conn.query('DROP TRIGGER yc_test_hosts_moves');
+          await L.adoptClientHost(conn, H, ID);
+          const attached = await whole();
+          await conn.query('CREATE TRIGGER yc_test_hosts_moves BEFORE UPDATE ON hosts FOR EACH ROW SET NEW.redirect_to_primary = 1 - OLD.redirect_to_primary');
+          await expect(L.releaseClientHost(conn, H, ID)).rejects.toThrow(/the row read back is not the row as it stood with the id and the adoption mark cleared — nothing was committed/);
+          expect(await whole()).toEqual(attached);
+        } finally { await conn.query('DROP TRIGGER IF EXISTS yc_test_hosts_moves'); }
+      });
+
+      test('a write that leaves the mark unset, or uncleared, is read back and refused: the mark is part of what each read-back holds', async () => {
+        await host(H, 'public', 'active', 7, 0, null, 0);
+        const before = await whole();
+        // the server undoes the mark on the very UPDATE each function sends (a trigger stands in for whatever could)
+        await conn.query('DROP TRIGGER IF EXISTS yc_test_hosts_moves');
+        await conn.query('CREATE TRIGGER yc_test_hosts_moves BEFORE UPDATE ON hosts FOR EACH ROW SET NEW.cf_adopted_at = OLD.cf_adopted_at');
+        try {
+          await expect(L.adoptClientHost(conn, H, ID)).rejects.toThrow(/the row read back is not the row as it stood with the id and the adoption mark added — nothing was committed/);
+          expect(await whole()).toEqual(before);
+          await conn.query('DROP TRIGGER yc_test_hosts_moves');
+          await L.adoptClientHost(conn, H, ID);
+          const attached = await whole();
+          await conn.query('CREATE TRIGGER yc_test_hosts_moves BEFORE UPDATE ON hosts FOR EACH ROW SET NEW.cf_adopted_at = OLD.cf_adopted_at');
+          await expect(L.releaseClientHost(conn, H, ID)).rejects.toThrow(/the row read back is not the row as it stood with the id and the adoption mark cleared — nothing was committed/);
+          expect(await whole()).toEqual(attached);
+        } finally { await conn.query('DROP TRIGGER IF EXISTS yc_test_hosts_moves'); }
+      });
+
+      test('releaseRefusal, row by row', () => {
+        const row = (o) => ({ id: 3, hostname: H, role: 'public', status: 'active', cf_custom_hostname_id: ID, cf_adopted_at: new Date('2026-12-01T09:30:00Z'), ...o });
+        expect(L.releaseRefusal(row({ cf_adopted_at: null }))).toMatch(/was NOT adopted \(id 3: no cf_adopted_at\).* taken out by hostname remove$/);
+        expect(L.releaseRefusal(row({ cf_custom_hostname_id: null, cf_adopted_at: null }))).toMatch(/nothing to release/);
+        expect(L.releaseRefusal(row({}))).toBe(null);
+        expect(L.releaseRefusal(row({ role: 'PUBLIC ' }))).toBe(null);
+        expect(L.releaseRefusal(null)).toMatch(/no hosts row/);
+        expect(L.releaseRefusal(row({ status: 'pending' }))).toMatch(/not active/);
+        expect(L.releaseRefusal(row({ status: 'off' }))).toMatch(/not active/);
+        expect(L.releaseRefusal(row({ cf_custom_hostname_id: null }))).toMatch(/nothing to release/);
+        expect(L.releaseRefusal(row({ role: 'app' }))).toMatch(/role 'app'/);
+        expect(L.releaseRefusal(row({ role: 'portal' }))).toMatch(/role 'portal'/);
+      });
+
+      test('the real lib/publicHosts: an adopted host is the owner\'s public host before, while attached and after the release — it never leaves the list', async () => {
+        const publicHosts = require('../lib/publicHosts');
+        const read = async () => { publicHosts._test({ db: conn, resetCache: true }); await publicHosts.prime(); return { list: publicHosts.list(), primary: publicHosts.primaryFor(7), brand: publicHosts.brandOfHost(H) }; };
+        try {
+          await host(H, 'public', 'active', 7, 1);
+          const before = await read();
+          expect(before).toMatchObject({ list: [H], primary: H, brand: 7 });
+          await L.adoptClientHost(conn, H, ID);
+          expect(await read()).toEqual(before);
+          await L.releaseClientHost(conn, H, ID);
+          expect(await read()).toEqual(before);
+        } finally { publicHosts._test({ db: null, resetCache: true }); }
+      });
+    });
+
     // ── the stages, through main() ────────────────────────────────────────────
     describe('hostname add | status | remove (main), Cloudflare the stand-in', () => {
       const PZ = 'client-hosts.test';
@@ -2262,6 +2526,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
           expect(typeof c.env).toBe('object');
           expect(Object.keys(c.env)).not.toContain('FRONT_DOOR_CF_API_TOKEN');
           expect(Object.keys(c.env)).not.toContain('CF_FULL_ACCESS_TOKEN');
+          expect(Object.keys(c.env)).not.toContain('FRONT_DOOR_CF_ZONE_TOKEN');
           expect(JSON.stringify(c.env)).not.toContain(API_TOKEN);
         }
         // whatever the stages printed, the API token was in none of it
@@ -2277,7 +2542,24 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
        * script's seam; every request bridged to the stand-in. `git` bends the
        * tree check, `wrap` one request, `wrapConn` the connection.
        */
-      async function run(argv, { git = {}, wrap = null, wrapConn = null, env = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, gcloud = 'ok', serviceEnv = [] } = {}) {
+      // `mapping`: what gcloud says of the name's Cloud Run domain mapping — its own road to the app (S5e): 'none' (the
+      // default: a client hostname has none) | 'own' | 'unread' | 'notready' | 'other'. `dns`: the script's DNS seam;
+      // a question nobody answered fails the test that asked it.
+      // 'none' is gcloud's answer for a mapping that does not exist, word for word as read on 2026-12-16; the three
+      // 'vague-…' answers also say "not found" and are NOT that answer — another host, another kind, no resource named
+      // `beta`: is gcloud's beta component installed ('ok' | 'missing' | 'unread') — asked before any `gcloud beta`
+      const notFound = (resource, kind) => ({ code: 1, stderr: `ERROR: (gcloud.beta.run.domain-mappings.describe) NOT_FOUND: Resource '${resource}' of kind '${kind}' in region 'us-east1' with project ID 'example-project' does not exist.\n` });
+      const mappingAnswer = (mapping, name) => {
+        if (mapping === 'none') return notFound(name, 'DOMAIN_MAPPING');
+        if (mapping === 'vague-host') return notFound('x.' + name, 'DOMAIN_MAPPING');
+        if (mapping === 'vague-kind') return notFound(name, 'SERVICE');
+        if (mapping === 'vague-bare') return { code: 1, stderr: 'ERROR: (gcloud.beta.run.domain-mappings.describe) NOT_FOUND: Resource not found\n' };
+        if (mapping === 'unread') return { code: 1, stderr: 'ERROR: (gcloud.beta.run.domain-mappings.describe) You do not currently have an active account selected.\n' };
+        const cond = (type, ok) => ({ type, status: ok ? 'True' : 'Unknown' });
+        return { stdout: JSON.stringify({ spec: { routeName: mapping === 'other' ? 'another-service' : 'svpcac' }, status: { conditions: [cond('Ready', mapping !== 'notready'), cond('CertificateProvisioned', mapping !== 'notready')] } }) };
+      };
+      const noDns = async (servers, name, type) => { unstubbed.push(`dns ${type} ${name}`); throw new Error('UNSTUBBED dns ' + name); };
+      async function run(argv, { git = {}, wrap = null, wrapConn = null, env = { FRONT_DOOR_CF_API_TOKEN: API_TOKEN }, gcloud = 'ok', serviceEnv = [], mapping = 'none', dns = noDns, beta = 'ok' } = {}) {
         const calls = [];
         const runChild = async (cmd, args, opts = {}) => {
           const line = [cmd, ...args].join(' ');
@@ -2295,6 +2577,14 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
             if (gcloud !== 'ok') return done({ code: 1, stderr: 'ERROR: (gcloud.run.services.describe) You do not currently have an active account selected.\n' });
             return done({ stdout: JSON.stringify({ status: { url: ORIGIN }, metadata: { annotations: { 'run.googleapis.com/urls': JSON.stringify([ORIGIN]) } }, spec: { template: { spec: { containers: [{ env: serviceEnv }] } } } }) });
           }
+          if (line === 'gcloud info --format=json(installation.components)') {
+            if (beta === 'unread') return done({ code: 1, stderr: 'ERROR: gcloud crashed (OSError)\n' });
+            return done({ stdout: JSON.stringify({ installation: { components: Object.fromEntries(['bq', 'core', 'gsutil', ...(beta === 'ok' ? ['beta'] : [])].map((c) => [c, '2026.12.01'])) } }) });
+          }
+          if (cmd === 'gcloud' && /^gcloud beta run domain-mappings describe --domain \S+ /.test(line)) {
+            if (beta !== 'ok') { unstubbed.push('gcloud beta was run without the component'); throw new Error('gcloud beta without the component'); }
+            return done(mappingAnswer(mapping, args[args.indexOf('--domain') + 1]));
+          }
           unstubbed.push('child ' + line.slice(0, 120));
           throw new Error('no rule for ' + line);
         };
@@ -2303,7 +2593,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         const request = wrap ? wrap(bridge) : bridge;
         const mark = stub.requests.length;
         const lines = [];
-        const r = await FD.main([...argv, '--config', configFile()], { write: (s) => lines.push(s), env, runChild, request, sleep: async () => {}, connect: async () => (wrapConn ? wrapConn(conn) : conn) });
+        const r = await FD.main([...argv, '--config', configFile()], { write: (s) => lines.push(s), env, runChild, request, sleep: async () => {}, connect: async () => (wrapConn ? wrapConn(conn) : conn), dns });
         const text = lines.join('\n');
         texts.push(text);
         const verdicts = lines.filter((l) => /^(GO|NO-GO) — /.test(l));
@@ -3050,6 +3340,853 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
         expect(spawned()).toEqual(['gcloud', 'git', 'npx']);               // every kind of child ran; afterEach holds each to an environment without the token
         // no session key exists in these runs, and no request carried the header that would hold one
         expect(stub.requests.some((q) => 'x-readonly-api-key' in q.headers)).toBe(false);
+      });
+
+      // ── S5e: adoption — an ACTIVE row attached as it stands, and the way back ──
+      describe('add --adopt | status | release: a host the app already serves on a road of its own', () => {
+        const whole = async (h = H) => { const [[r]] = await conn.query('SELECT * FROM hosts WHERE hostname = ?', [h]); return r || null; };
+        const butId = (r) => { const { cf_custom_hostname_id: _cf, cf_adopted_at: _a, updated_at: _u, ...rest } = r; return rest; };
+        const OWN = { mapping: 'own' };
+        const adopt = (extra = [], o = OWN) => run(['hostname', 'add', '--host', H, '--adopt', ...extra], o);
+        const release = (extra = [], o = OWN) => run(['hostname', 'release', '--host', H, ...extra], o);
+        // the name BEFORE its DNS change: answered by the app on its own road — no cf-ray, the diagnostic path a dead end
+        const direct = () => ({ key: 'never-sent', host: H, kind: 'public', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, direct: true });
+        // …and AFTER it: through Cloudflare and the Worker, a landing host
+        const pointed = (over = {}) => ({ key: 'never-sent', host: H, kind: 'public', mode: 'accept', throughHost: `127.0.0.1:${port}`, cache: null, landing: true, ...over });
+        const RH = H.replace(/\./g, '\\.');
+        beforeEach(() => { stub.app.on = direct(); });
+        /** the firm's primary public host, served today, never a client hostname */
+        const served = ({ brandId = null, primary = 1, redirect = 0 } = {}) => host(H, 'public', 'active', brandId, primary, null, redirect);
+
+        test('read-only: says the TWO columns --apply writes (the id and the adoption mark) and that the tenant\'s DNS is not changed yet; no POST, no git, the row untouched', async () => {
+          await served();
+          const before = await whole();
+          const r = await adopt();
+          expect(r.verdict).toMatch(new RegExp(`^GO — CHECK passed, nothing written\\. --apply will: create the custom hostname at Cloudflare \\(a certificate by HTTP validation\\); write Cloudflare's id and the adoption mark into the ACTIVE row \\(id \\d+\\) and nothing else of it — status, is_primary, redirect_to_primary and brand_id stay as they are, and the app goes on serving ${RH} on its own road\\. The tenant's DNS is NOT changed yet: the record ${RECORD.replace(/\./g, '\\.')} replaces the name's present one only once hostname status reads the certificate ready\\. Next: ${CMD} hostname add --host ${RH} --adopt --apply$`));
+          expect(r.text).toMatch(/✓ book\.client-firm\.test has a Cloud Run domain mapping of svpcac, Ready, its certificate provisioned: the app goes on serving the name there/);
+          expect(r.changing).toEqual([]);
+          expect(pz.saas.posts).toEqual([]);
+          expect(r.calls.some((c) => /^git /.test(c))).toBe(false);
+          expect(await whole()).toEqual(before);
+        });
+
+        test.each([
+          ['the firm\'s primary', {}, 'http', []],
+          ['a brand\'s redirecting second name, by TXT', { brandId: 7, primary: 0, redirect: 1 }, 'txt', ['--dcv', 'txt']],
+        ])('--apply on %s: ONE POST { hostname, ssl: { method, type: dv } }, then the id and the adoption mark of the row — the whole row differs in those two alone and stays active', async (_n, kind, method, extra) => {
+          await host('other.brand-site.test', 'public', 'active', 7, 1);
+          await served(kind);
+          const before = await whole();
+          const otherBefore = await whole('other.brand-site.test');
+          const r = await adopt([...extra, '--apply']);
+          expect(r.ok).toBe(true);
+          expect(r.changing).toEqual(['POST /custom_hostnames']);
+          const post = r.reqs.find((q) => q.method === 'POST');
+          expect(JSON.parse(post.body.toString())).toEqual({ hostname: H, ssl: { method, type: 'dv' } });
+          expect(post.headers.authorization).toBe('Bearer ' + API_TOKEN);
+          const after = await whole();
+          expect(after.cf_custom_hostname_id).toBe(cf().id);
+          expect(before.cf_adopted_at).toBe(null);
+          expect(after.cf_adopted_at).toBeInstanceOf(Date);
+          expect(butId(after)).toEqual(butId(before));
+          expect(after.status).toBe('active');
+          expect(await whole('other.brand-site.test')).toEqual(otherBefore);
+          expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is ATTACHED at Cloudflare \\(custom hostname ${cf().id}\\) and its row is what it was but for that id and the adoption mark \\(row id \\d+, active\\)\\. The app serves it on its own road until the tenant's DNS changes\\. Next: ${CMD} hostname status --host ${RH} — until the certificate reads READY; only then the tenant's record: ${RECORD.replace(/\./g, '\\.')}$`));
+          expect(r.text).toMatch(/the tenant's DNS is NOT touched yet/);
+          expect(r.text).toMatch(/leave that record DNS only \(grey cloud\)\. For a zone hosted at Cloudflare there is no pre-validation of the hostname: the moment the record changes, traffic for the name goes to the platform — that change IS the cutover/);
+          expect(r.text.indexOf('a clean checkout of')).toBeLessThan(r.text.indexOf('→ POST the custom hostname'));
+          // the name itself was asked nothing by add
+          expect(viaHost(r)).toEqual([]);
+          await nothingHeld();
+          // again: no second POST, the row not written
+          const again = await adopt([...extra, '--apply']);
+          expect(again.changing).toEqual([]);
+          expect(again.text).toMatch(/the row holds that id and the adoption mark already \(id \d+, active\); nothing was written to it/);
+          expect(await whole()).toEqual(after);
+          const ro = await adopt(extra);
+          expect(ro.verdict).toMatch(/^GO — CHECK passed: book\.client-firm\.test is attached as a custom hostname already \(row id \d+, active; Cloudflare: status "pending", ssl\.status "initializing"\); nothing left to write\. Next: .*hostname status --host/);
+        });
+
+        test.each([
+          ['uncommitted changes', { dirty: true }, /has uncommitted changes — hostname add only from a clean checkout of a landed commit; nothing was changed/],
+          ['a commit that is not on origin/main', { unlanded: true }, /is not on origin\/main — hostname add only what has landed; nothing was changed/],
+        ])('--adopt --apply from a tree with %s: NO-GO before the POST and before the row', async (_n, git, re) => {
+          await served();
+          const before = await whole();
+          const r = await adopt(['--apply'], { ...OWN, git });
+          expect(r.verdict).toMatch(re);
+          expect(r.changing).toEqual([]);
+          expect(await whole()).toEqual(before);
+        });
+
+        test.each([
+          ['gcloud finds no domain mapping (a host attached by path routes)', 'none', /^NO-GO — --adopt attaches a host the app serves on a road of its own and keeps that road as the undo, and gcloud finds no Cloud Run domain mapping of book\.client-firm\.test: the platform is the name's only road to the app\. An active public row without one is a host attached by path routes or a Worker route: adopting it is not built\. Nothing was written$/],
+          ['the mapping was not read', 'unread', /^NO-GO — --adopt attaches .* and whether book\.client-firm\.test has a Cloud Run domain mapping was not read \(.*\)\. Put that right and run the stage again\. Nothing was written$/],
+          ['the mapping is not ready', 'notready', /the Cloud Run domain mapping of book\.client-firm\.test exists but is not ready \(Ready not True, CertificateProvisioned not True\)\. Put that right and run the stage again\. Nothing was written$/],
+          ['the mapping names another service', 'other', /the Cloud Run domain mapping of book\.client-firm\.test names "another-service", not svpcac\. Put that right/],
+        ])('--adopt when %s: NO-GO — read-only and --apply — no POST, the row as it was', async (_n, mapping, re) => {
+          await served();
+          const before = await whole();
+          for (const extra of [[], ['--apply']]) {
+            const r = await adopt(extra, { mapping });
+            expect(r.ok).toBe(false);
+            expect(r.verdict).toMatch(re);
+            expect(r.changing).toEqual([]);
+            expect(pz.saas.posts).toEqual([]);
+            expect(await whole()).toEqual(before);
+          }
+        });
+
+        // S1: "missing" is ONE answer — NOT_FOUND naming this host and the kind DOMAIN_MAPPING. Anything else that says
+        // "not found" (another resource, another kind, no resource at all) is unread: the stage stops, it does not conclude
+        test.each(['vague-host', 'vague-kind', 'vague-bare'])('--adopt when gcloud answers a "not found" that is not this host\'s mapping (%s): the mapping was NOT READ — never "gcloud finds no domain mapping"', async (mapping) => {
+          await served();
+          const before = await whole();
+          for (const extra of [[], ['--apply']]) {
+            const r = await adopt(extra, { mapping });
+            expect(r.ok).toBe(false);
+            expect(r.verdict).toMatch(/^NO-GO — --adopt attaches .* and whether book\.client-firm\.test has a Cloud Run domain mapping was not read \(gcloud: .*\)\. Put that right and run the stage again\. Nothing was written$/);
+            expect(r.verdict).not.toMatch(/finds no Cloud Run domain mapping/);
+            expect(pz.saas.posts).toEqual([]);
+            expect(await whole()).toEqual(before);
+          }
+        });
+
+        // S4: `gcloud beta` is never run on a guess — a gcloud asked for a command group it lacks installs it by itself when prompts are off
+        test.each([
+          ['is not installed', 'missing', /^NO-GO — --adopt attaches .* was not read \(gcloud's beta component is not installed — install it once, by hand: gcloud components install beta \(this script never installs it, and never runs `gcloud beta` without it\)\)\. Put that right and run the stage again\. Nothing was written$/],
+          ['could not be looked up', 'unread', /was not read \(whether gcloud's beta component is installed was not read, so the mapping was not asked \(gcloud: .*\)\)\. Put that right/],
+        ])('gcloud\'s beta component %s: the mapping is unread, the line says how to install it, and `gcloud beta` is NOT run — read-only and --apply', async (_n, beta, re) => {
+          await served();
+          const before = await whole();
+          for (const extra of [[], ['--apply']]) {
+            const r = await adopt(extra, { ...OWN, beta });
+            expect(r.ok).toBe(false);
+            expect(r.verdict).toMatch(re);
+            expect(r.calls.filter((c) => /^gcloud /.test(c) && !/run services describe/.test(c))).toEqual(['gcloud info --format=json(installation.components)']);
+            expect(pz.saas.posts).toEqual([]);
+            expect(await whole()).toEqual(before);
+          }
+        });
+
+        test('the component is looked up ONCE a run, with a command that is local and installs nothing, before the first `gcloud beta` — and every gcloud child runs with prompts off', async () => {
+          await served();
+          const r = await adopt(['--apply']);
+          expect(r.ok).toBe(true);
+          const g = r.calls.filter((c) => /^gcloud (info|beta)/.test(c));
+          expect(g[0]).toBe('gcloud info --format=json(installation.components)');
+          expect(g.filter((c) => /^gcloud info/.test(c))).toHaveLength(1);
+          expect(g.filter((c) => /^gcloud beta/.test(c)).length).toBeGreaterThanOrEqual(1);
+          expect(childEnvs.filter((c) => c.cmd === 'gcloud').every((c) => c.env.CLOUDSDK_CORE_DISABLE_PROMPTS === '1')).toBe(true);
+        });
+
+        test.each([
+          ['there is no row', () => {}, /has no hosts row — --adopt attaches a host the app ALREADY serves/],
+          ['the row is pending', () => host(H, 'public', 'pending', 7, 0, null), /status 'pending' \(id \d+\), not active/],
+          ['the row is off', () => host(H, 'public', 'off', 7, 0, null), /status 'off'/],
+          ['the row is an app row', () => host(H, 'app', 'active', null), /role 'app'/],
+        ])('--adopt when %s: NO-GO before Cloudflare is asked to create anything — read-only and --apply', async (_n, setup, re) => {
+          await setup();
+          const before = await rows();
+          for (const extra of [[], ['--apply']]) {
+            const r = await adopt(extra);
+            expect(r.verdict).toMatch(re);
+            expect(r.changing).toEqual([]);
+            expect(pz.saas.posts).toEqual([]);
+            expect(await rows()).toEqual(before);
+          }
+        });
+
+        test('a plain add (no --adopt) of a served host is refused and NAMES --adopt; nothing is created', async () => {
+          await served({ brandId: 7 });
+          const r = await add(['--apply'], OWN);
+          expect(r.verdict).toMatch(/an active public row with no custom hostname id .* A host the app already serves on a road of its own is attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else; nothing was written/);
+          expect(pz.saas.posts).toEqual([]);
+        });
+
+        test('the hostname is created and the id cannot be written: NO-GO that says the row is as it was and names both ways on; the next run writes only the id', async () => {
+          await served();
+          const before = await whole();
+          const wrapConn = (c) => ({ ...c, query: async (sql, params) => { if (/^UPDATE hosts SET cf_custom_hostname_id/.test(sql)) throw new Error('Lost connection to MySQL server during query'); return c.query(sql, params); }, end: async () => {} });
+          let r = await adopt(['--apply'], { ...OWN, wrapConn });
+          expect(r.verdict).toMatch(new RegExp(`^NO-GO — the database write failed \\(Lost connection to MySQL server during query\\)\\. The custom hostname ${RH} EXISTS at Cloudflare \\(id ${cf().id}\\) and the row does not hold its id; the row is as it was, and the app serves ${RH} as before\\. Run ${CMD} hostname add --host ${RH} --adopt --apply again \\(it finds the hostname and writes only the id and the adoption mark\\), or ${CMD} hostname release --host ${RH} --apply to delete the custom hostname again$`));
+          expect(await whole()).toEqual(before);
+          // S2: the half-way state is SAID by the read-only stages — an active public row with no id, and a custom hostname of its name at Cloudflare
+          const half = new RegExp(`^NO-GO — ${RH} is an active public row with NO custom hostname id, and Cloudflare HAS a custom hostname of that name \\(id ${cf().id}, status "pending"\\) — an adoption that stopped half-way: the hostname was created and the row was not written\\. The app serves the name as before\\. ${CMD} hostname add --host ${RH} --adopt --apply goes on from there \\(it finds the hostname and writes only the row\\); ${CMD} hostname release --host ${RH} --apply deletes the custom hostname and leaves the row as it is\\. Nothing was written$`);
+          for (const extra of [[], ['--apply']]) {
+            const s = await status(extra, OWN);
+            expect(s.verdict).toMatch(half);
+            expect(s.changing).toEqual([]);
+            expect(s.verdict).not.toMatch(/hostname remove/);
+          }
+          expect(await whole()).toEqual(before);
+          r = await adopt(['--apply']);
+          expect(r.changing).toEqual([]);
+          expect((await whole()).cf_custom_hostname_id).toBe(cf().id);
+          expect(pz.saas.hostnames).toHaveLength(1);
+        });
+
+        describe('status of an adopted row: two statuses reported, never a write', () => {
+          test('attached by HTTP, the DNS not pointed: GO that says ATTACHED and NOT READY, and why — the row untouched, read-only and --apply', async () => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            for (const extra of [[], ['--apply']]) {
+              const r = await status(extra, OWN);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is ATTACHED at Cloudflare and the tenant's DNS is not pointed at the platform \\(Cloudflare: status "pending"\\): the app serves it on its own road, and its row is untouched \\(id \\d+, active, primary\\)\\. the certificate is NOT READY \\(ssl\\.status "initializing"\\)\\. The name's own record is NOT changed yet\\. With HTTP validation the certificate is issued only AFTER the name points at the platform — a gap at the cutover; to have it first, release the hostname and adopt it again with --dcv txt\\. Next: ${CMD} hostname status --host ${RH} again$`));
+              expect(r.text).toMatch(/Cloudflare: status "pending" \(the hostname\), ssl\.status "initializing" \(the certificate, validated by http\)/);
+              expect(r.changing).toEqual([]);
+              expect(r.calls.some((c) => /^git /.test(c))).toBe(false);
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test('attached by TXT: the TXT record is printed WHOLE (its value is public DNS data, never masked) and the verdict reads NOT READY until ssl.status is active; then READY and the record the tenant may now change', async () => {
+            await served();
+            await adopt(['--dcv', 'txt', '--apply']);
+            const before = await whole();
+            let r = await status([], OWN);
+            expect(r.verdict).toMatch(/NOT READY \(ssl\.status "initializing"\)\. The name's own record is NOT changed yet\. Cloudflare has not answered the TXT validation record yet/);
+            expect(stub.walk(cf())).toEqual(['pending', 'pending_validation']);
+            const txt = cf().ssl.validation_records[0];
+            expect(txt.txt_value).toMatch(/^[0-9a-f]{32}$/);                  // the shape the masker's hex rule would shred
+            r = await status([], OWN);
+            expect(r.text).toContain(`      _acme-challenge.${H}  TXT  ${txt.txt_value}   [pending]`);
+            expect(r.text).toMatch(/→ the certificate's TXT validation record, to create in the tenant's DNS as written/);
+            expect(r.verdict).toMatch(new RegExp(`the certificate is NOT READY \\(ssl\\.status "pending_validation"\\)\\. The name's own record is NOT changed yet\\. Next: the tenant creates the TXT record printed above; then ${CMD} hostname status --host ${RH} until the certificate reads READY$`));
+            expect(r.verdict).not.toMatch(/may now REPLACE/);
+            expect(await whole()).toEqual(before);
+            // the tenant created the TXT record: the certificate is issued while the hostname itself is still pending
+            expect(stub.txtIssue(cf())).toEqual(['pending', 'active']);
+            for (const extra of [[], ['--apply']]) {
+              r = await status(extra, OWN);
+              expect(r.verdict).toMatch(new RegExp(`the certificate is READY \\(ssl\\.status "active"\\)\\. The tenant may now REPLACE the name's present record with ${RECORD.replace(/\./g, '\\.')} — DNS only; that change is the cutover, and putting the old record back is its undo\\. Next: after the DNS change: ${CMD} hostname status --host ${RH}, then ${CMD} check --host ${RH}$`));
+              expect(r.text).not.toMatch(/TXT validation record/);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test.each(['own', 'none', 'unread', 'other'])('the same Cloudflare state on a row WITHOUT the mark is a fault, not "attached": NO-GO naming remove — whatever gcloud would say of a mapping ("%s"), which is not asked', async (mapping) => {
+            stub.seedHostname(pz, H, { id: ID, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+            await host(H, 'public', 'active', 7, 1, ID);
+            const r = await status([], { mapping });
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${RH} is an ACTIVE client hostname .* not a hostname in service: .* if it does not come back: ${CMD} hostname remove --host ${RH} --apply$`));
+            expect(r.verdict).not.toMatch(/release/);
+            expect(r.calls.some((c) => /^gcloud (info|beta)/.test(c))).toBe(false);
+          });
+
+          test.each([
+            ['none', /and gcloud finds no Cloud Run domain mapping of book\.client-firm\.test: the platform is the name's only road to the app — until the tenant's DNS points at the platform, nothing is shown to serve the name\. Its row is untouched \(id \d+, active\) and this script never switches it off\. Put the domain mapping right \(.*\), or — if the name is to be served by the platform alone — go on to the tenant's DNS change once the certificate reads READY\.$/],
+            ['notready', /and the Cloud Run domain mapping of book\.client-firm\.test exists but is not ready .* Put the domain mapping right /],
+            ['other', /names "another-service", not svpcac — until the tenant's DNS points at the platform, nothing is shown to serve the name/],
+            ['unread', /and whether book\.client-firm\.test has a Cloud Run domain mapping was not read \(.*\) — .* this script never switches it off\. Put the read right and run node scripts\/frontDoor\.js hostname status --host book\.client-firm\.test again\.$/],
+          ])('an ADOPTED row, attached, whose own road is "%s": the mark still says what the row is — a NO-GO about the road that never names remove, and nothing is written (read-only and --apply)', async (mapping, re) => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            for (const extra of [[], ['--apply']]) {
+              const r = await status(extra, { mapping });
+              expect(r.ok).toBe(false);
+              expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${RH} is an ADOPTED host, ATTACHED at Cloudflare \\(status "pending"; the certificate is NOT READY \\(ssl\\.status "initializing"\\)\\), and `));
+              expect(r.verdict).toMatch(re);
+              expect(r.text).not.toMatch(/hostname remove/);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          // the three ways Cloudflare stops holding an adopted host's hostname as ours: the way out is release, by the mark
+          test.each([
+            ['Cloudflare has none of that name', () => { pz.saas.hostnames.splice(0); }, /^NO-GO — Cloudflare has NO custom hostname book\.client-firm\.test any more, and its row is active \(id \d+\) — the app still counts it as a host\. /],
+            ['Cloudflare reports it moved', () => { cf().status = 'moved'; }, /^NO-GO — Cloudflare reports book\.client-firm\.test "moved" — /],
+            ['Cloudflare holds ANOTHER id under the name', () => { cf().id = ID2; }, /^NO-GO — the row of book\.client-firm\.test \(id \d+\) holds the id of another custom hostname than the one Cloudflare has under that name — an earlier one\. /],
+          ])('an ADOPTED row and %s: status is a NO-GO naming release — never remove — with the own road standing, gone or unread alike', async (_n, arrange, re) => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            arrange();
+            for (const mapping of ['own', 'none', 'unread']) {
+              const r = await status([], { mapping });
+              expect(r.verdict).toMatch(re);
+              expect(r.verdict).toMatch(new RegExp(`it is an ADOPTED host, so its row stays active: ${CMD} hostname release --host ${RH} --apply deletes the custom hostname and clears the id and the adoption mark \\(the undo of the adoption\\)$`));
+              expect(r.text).not.toContain('remove');
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test.each([
+            ['a primary', 'GET', {}],
+            ['a row that redirects to its primary', 'POST', { brandId: 7, primary: 0, redirect: 1 }],
+          ])('after the DNS change, both statuses active, on %s: status and primary are NOT changed (read-only and --apply), and the name is reported arriving through the Worker — asked without a key, by %s', async (_n, verb, kind) => {
+            if (kind.redirect) await host('main.brand-site.test', 'public', 'active', 7, 1);
+            await served(kind);
+            await adopt(['--apply']);
+            const before = await whole();
+            ready();
+            stub.app.on = pointed(kind.redirect ? { canonical: 'main.brand-site.test' } : {});
+            for (const extra of [[], ['--apply']]) {
+              const r = await status(extra, OWN);
+              expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is an active client hostname \\(row id \\d+${kind.redirect ? '' : ', primary'}\\) and Cloudflare reports both statuses active; nothing to write\\. Next: ${CMD} check --host ${RH}$`));
+              expect(r.text).toMatch(new RegExp(`✓ IPv4: without a key ${RH}/api/readonly/front-door answers 401${verb === 'POST' ? ' to a POST' : ''} — the app's key gate, through Cloudflare: the name ARRIVES through the Worker`));
+              // (the bridge has no IPv6 road: that family is "untested", and one question reaches the name)
+              expect(viaHost(r).map((q) => `${q.method} ${q.url}`)).toEqual([`${verb} /api/readonly/front-door`]);
+              expect(viaHost(r).some((q) => 'x-readonly-api-key' in q.headers || 'authorization' in q.headers)).toBe(false);
+              expect(r.reqs.filter((q) => q.method !== 'GET' && q.url.startsWith('/client/v4'))).toEqual([]);   // nothing at Cloudflare was changed (the keyless POST went to the name)
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test('both statuses active and the name NOT arriving from this machine: said as a ! — the verdict and the row do not change', async () => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            ready();
+            const r = await status([], OWN);                                 // stub.app.on is still the name's own road
+            expect(r.ok).toBe(true);
+            expect(r.text).toMatch(/! IPv4: book\.client-firm\.test\/api\/readonly\/front-door .* — from this machine the name does NOT arrive through the Worker \(no cf-ray: the tenant's DNS is not pointed at the platform, or a resolver still holds the old record for its TTL\)/);
+            expect(await whole()).toEqual(before);
+          });
+        });
+
+        describe('remove never switches an adopted row off: the MARK on the row decides, and nothing outside the database is asked', () => {
+          const REFUSED = new RegExp(`^NO-GO — ${RH} is an ADOPTED host \\(id \\d+: cf_adopted_at is set\\) — a host the app served before it was attached as a custom hostname\\. Its row is NEVER switched off by this script: the name would go on arriving with no active row, and every link sent on it would be dead\\. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active — and which refuses too when the name's Cloud Run domain mapping is gone: ref/FRONT_DOOR_RUNBOOK\\.md, under "A client's own hostname \\(Cloudflare for SaaS\\)" — "An adopted host whose domain mapping is gone has no scripted way off" says what is left then: ${CMD} hostname release --host ${RH} --apply\\. Nothing was written$`);
+          /** every statement the stage sent that could change a row */
+          const writes = () => { const seen = []; return { seen, wrapConn: (c) => ({ ...c, query: async (sql, params) => { if (/^\s*(UPDATE|INSERT|DELETE|REPLACE|ALTER)/i.test(sql)) seen.push(sql); return c.query(sql, params); }, end: async () => {} }) }; };
+          const neverSwitchedOff = async (o, before) => {
+            for (const extra of [[], ['--apply']]) {
+              const w = writes();
+              const r = await remove(extra, { ...o, wrapConn: w.wrapConn });
+              expect(r.ok).toBe(false);
+              expect(r.verdict).toMatch(REFUSED);
+              expect(r.verdict).not.toMatch(/remove/);                       // (the banner names the stage; no line names remove as a way on)
+              expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/remove --apply|hostname remove/);
+              expect(w.seen).toEqual([]);                                  // no UPDATE
+              expect(r.changing).toEqual([]);
+              expect(pz.saas.deletes).toEqual([]);                           // no DELETE at Cloudflare
+              expect(r.sent).toEqual([]);                                    // Cloudflare was asked nothing at all
+              expect(r.calls.filter((c) => /^gcloud |^git /.test(c))).toEqual([]);   // nor gcloud, nor the tree
+              expect(await whole()).toEqual(before);
+              expect((await whole()).status).toBe('active');
+            }
+          };
+
+          // M1, the state the review found: an adopted host whose Cloud Run domain mapping was later DELETED
+          test.each(['none', 'own', 'unread', 'notready', 'other', 'vague-bare'])('an adopted row whose mapping now reads "%s": NO-GO naming release — read-only and --apply — the row stays active, no DELETE, no UPDATE, gcloud not asked', async (mapping) => {
+            await served();
+            await adopt(['--apply']);
+            await neverSwitchedOff({ mapping }, await whole());
+          });
+
+          test('…and with gcloud\'s beta component missing, or gcloud down altogether: the same refusal — it never depended on gcloud', async () => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            await neverSwitchedOff({ mapping: 'none', beta: 'missing' }, before);
+            await neverSwitchedOff({ mapping: 'none', gcloud: 'no', beta: 'unread' }, before);
+          });
+
+          test.each([
+            ['pending (attached, the DNS not pointed)', () => {}],
+            ['moved', () => { cf().status = 'moved'; }],
+            ['active', () => { ready(); }],
+            ['held under ANOTHER id', () => { cf().id = ID2; }],
+            ['gone', () => { pz.saas.hostnames.splice(0); }],
+          ])('the mapping deleted AND Cloudflare reporting the hostname %s: remove is refused the same way — and neither status nor remove prints "remove --apply" for the row', async (_n, arrange) => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            arrange();
+            await neverSwitchedOff({ mapping: 'none' }, before);
+            const s = await status([], { mapping: 'none' });
+            expect(s.text).not.toMatch(/remove --apply|hostname remove/);
+            expect(await whole()).toEqual(before);
+          });
+
+          test('a PENDING row and an OFF row ask gcloud nothing about a mapping: their removal does not depend on it', async () => {
+            await add(['--apply']);
+            let r = await remove(['--apply'], { mapping: 'unread' });
+            expect(r.ok).toBe(true);
+            expect(r.calls.some((c) => /domain-mappings|gcloud info/.test(c))).toBe(false);
+            r = await remove(['--apply'], { mapping: 'unread' });
+            expect(r.ok).toBe(true);
+            expect(r.calls.some((c) => /domain-mappings|gcloud info/.test(c))).toBe(false);
+          });
+
+          // a row WITHOUT the mark is a client hostname born pending: removed as before — and what gcloud would say of a
+          // mapping of that name (its own, another service's, unread) has no part in it: it is not asked
+          test.each(['none', 'own', 'other', 'unread', 'notready'])('an ACTIVE client hostname WITHOUT the mark is removed — the row off, ONE DELETE — whatever a mapping of its name would read ("%s"): gcloud is not asked', async (mapping) => {
+            await live();
+            const ro = await remove([], { mapping });
+            expect(ro.verdict).toMatch(/^GO — CHECK passed, nothing written\. --apply will: switch the row off \(id \d+; the app stops serving book\.client-firm\.test within 60 s\); then delete the custom hostname at Cloudflare /);
+            const r = await remove(['--apply'], { mapping, beta: 'missing' });
+            expect(r.ok).toBe(true);
+            expect(r.changing).toEqual([`DELETE /custom_hostnames/${ID}`]);
+            expect([...ro.calls, ...r.calls].filter((c) => /domain-mappings|gcloud info/.test(c))).toEqual([]);
+            expect((await rowOf()).status).toBe('off');
+          });
+        });
+
+        // round 3, MUST 1: a PLAIN add (no --adopt) on a row that carries the mark never names its removal
+        describe('plain hostname add on an ADOPTED row: refused from the row, before Cloudflare is asked what it holds — and no line names remove', () => {
+          const plainAdd = (extra, o) => run(['hostname', 'add', '--host', H, ...extra], o);
+          const NOT_ADDED = new RegExp(`^NO-GO — ${RH} is an ADOPTED host \\(id \\d+, status 'active': cf_adopted_at is set\\) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row\\. hostname status says where it stands; its way off the platform is hostname release; nothing was written$`);
+          const sqlWrites = () => { const seen = []; return { seen, wrapConn: (c) => ({ ...c, query: async (sql, params) => { if (/^\s*(UPDATE|INSERT|DELETE|REPLACE|ALTER)/i.test(sql)) seen.push(sql); return c.query(sql, params); }, end: async () => {} }) }; };
+          test.each([
+            ['as the adoption left it (pending at Cloudflare)', () => {}],
+            ['moved', () => { cf().status = 'moved'; }],
+            ['held under ANOTHER id', () => { cf().id = ID2; }],
+            ['gone', () => { pz.saas.hostnames.splice(0); }],
+            ['in service', () => { ready(); }],
+          ])('Cloudflare reporting the hostname %s: NO-GO naming status and release — read-only and --apply, with and without --brand — the row whole, nothing sent to Cloudflare that changes anything', async (_n, arrange) => {
+            await served();
+            await adopt(['--apply']);
+            const before = await whole();
+            arrange();
+            const posts = pz.saas.posts.length;
+            for (const mapping of ['own', 'none']) {
+              for (const extra of [[], ['--apply'], ['--brand', '7'], ['--brand', '7', '--apply'], ['--dcv', 'txt', '--apply']]) {
+                const w = sqlWrites();
+                const r = await plainAdd(extra, { mapping, wrapConn: w.wrapConn });
+                expect(r.ok).toBe(false);
+                expect(r.verdict).toMatch(NOT_ADDED);
+                expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/remove/);
+                expect(w.seen).toEqual([]);
+                expect(r.changing).toEqual([]);
+                expect(r.sent.filter((q) => /custom_hostnames/.test(q.url))).toEqual([]);   // refused before Cloudflare is asked what it holds
+                expect(await whole()).toEqual(before);
+              }
+            }
+            expect(pz.saas.posts.length).toBe(posts);
+            expect(pz.saas.deletes).toEqual([]);
+          });
+
+          test('add --adopt again with another validation method than the hostname has: the ! line says release and adopt again — for an adopted row it never says remove', async () => {
+            await served();
+            await adopt(['--apply']);
+            for (const extra of [[], ['--apply']]) {
+              const r = await adopt(['--dcv', 'txt', ...extra]);
+              expect(r.text).toMatch(/! Cloudflare's custom hostname validates its certificate by "http", not by txt as asked here — this stage does not change it \(release it and adopt it again for another method\)/);
+              expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/remove/);
+            }
+            // a client hostname born pending is told the other way
+            pz.saas.hostnames.splice(0);
+            await conn.query('DELETE FROM hosts WHERE hostname = ?', [H]);
+            await add(['--apply']);
+            expect((await add(['--dcv', 'txt'])).text).toMatch(/this stage does not change it \(remove it and add it again for another method\)/);
+          });
+
+          test('a row adopted BETWEEN this run\'s plan and its write: the NO-GO after the custom hostname was found says the row is an adopted host and names hostname status — not "remove --apply to take it back out"', async () => {
+            await host(H, 'public', 'pending', 7, 0, null);
+            stub.seedHostname(pz, H, { id: ID, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+            // the mark lands as the write's transaction opens (a hand edit: no stage of this script marks a pending row)
+            const wrapConn = (c) => ({ ...c, query: async (sql, params) => { if (/^START TRANSACTION/.test(sql)) await c.query('UPDATE hosts SET cf_adopted_at = ? WHERE hostname = ?', [ADOPTED_AT, H]); return c.query(sql, params); }, end: async () => {} });
+            const r = await add(['--apply'], { wrapConn });
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${RH} is an ADOPTED host \\(id \\d+, status 'pending': cf_adopted_at is set\\) .*; nothing was written\\. The custom hostname ${RH} EXISTS at Cloudflare \\(id ${ID}\\), and the row of ${RH} is an ADOPTED host this stage did not write: ${CMD} hostname status --host ${RH} says where it stands$`));
+            expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/remove/);
+            expect(r.changing).toEqual([]);
+            expect((await whole()).cf_custom_hostname_id).toBe(null);
+          });
+
+          test('the write fails and the row cannot be read again: the NO-GO names hostname status and NO way out — the row may be anything', async () => {
+            stub.seedHostname(pz, H, { id: ID, status: 'pending', ssl: { status: 'initializing', method: 'http', type: 'dv' } });
+            let dead = false;
+            const wrapConn = (c) => ({ ...c, query: async (sql, params) => { if (/^INSERT INTO hosts/.test(sql)) dead = true; if (dead && !/^ROLLBACK/.test(sql)) throw new Error('Lost connection to MySQL server during query'); return c.query(sql, params); }, end: async () => {} });
+            const r = await add(['--apply'], { wrapConn });
+            expect(r.verdict).toBe(`NO-GO — the database write failed (Lost connection to MySQL server during query). The custom hostname ${H} EXISTS at Cloudflare (id ${ID}), and the row of ${H} could not be read again: ${CMD} hostname status --host ${H} says where it stands and names the way on`);
+            expect(r.verdict).not.toMatch(/remove|release/);
+            expect(await rows()).toEqual([]);
+          });
+        });
+
+        // round 3, item 2: a hand-made row — the mark, status pending — is written by neither stage that writes a pending row
+        describe('a PENDING row that carries the mark (a hand state): hostname add and hostname status refuse it and write nothing', () => {
+          const HAND = new RegExp(`^NO-GO — ${RH} carries the adoption mark \\(cf_adopted_at\\) and its row has status 'pending' \\(id \\d+\\), not active — a state no stage of this script writes, and none undoes: release acts on an ACTIVE row only, and a marked row is never switched off or turned on here\\. Look at the row in the SU db console and put it right there \\(an adopted host is an active row\\)\\. Nothing was written$`);
+          test.each([['no id', null, () => {}], ['its id, Cloudflare reporting both statuses active', ID, () => { stub.seedHostname(pz, H, { id: ID, status: 'active', ssl: { status: 'active', method: 'http', type: 'dv' } }); }]])('%s: add --apply and status --apply are NO-GOs, the row whole, nothing changed at Cloudflare', async (_n, id, arrange) => {
+            await host(H, 'public', 'pending', 7, 0, id);
+            await mark();
+            arrange();
+            const before = await whole();
+            for (const extra of [[], ['--apply']]) {
+              let r = await add(extra);
+              expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${RH} is an ADOPTED host \\(id \\d+, status 'pending': cf_adopted_at is set\\) .* nothing to add`));
+              expect(r.changing).toEqual([]);
+              r = await status(extra);
+              expect(r.verdict).toMatch(HAND);
+              expect(r.changing).toEqual([]);
+              expect(r.sent).toEqual([]);                                   // said from the row, before anything is asked
+              for (const stage of [remove, release]) {
+                r = await stage(extra);
+                expect(r.verdict).toMatch(HAND);
+                expect(r.changing).toEqual([]);
+              }
+              expect(await whole()).toEqual(before);
+            }
+            expect(pz.saas.posts).toEqual([]);
+          });
+        });
+
+        // round 3, nit 5: the mark on a row that was switched OFF by hand
+        test('an adopted row switched OFF by hand: status, release and remove say that state as it is — never "its row stays active", never a release or a remove command', async () => {
+          await served();
+          await adopt(['--apply']);
+          await conn.query("UPDATE hosts SET status = 'off' WHERE hostname = ?", [H]);
+          const before = await whole();
+          const HAND = new RegExp(`^NO-GO — ${RH} carries the adoption mark \\(cf_adopted_at\\) and its row has status 'off' \\(id \\d+\\), not active — a state no stage of this script writes, and none undoes: .* \\(an adopted host is an active row\\)\\. Nothing was written$`);
+          for (const arrange of [() => {}, () => { cf().status = 'moved'; }, () => { pz.saas.hostnames.splice(0); }]) {
+            arrange();
+            for (const stage of [status, release, remove]) {
+              for (const extra of [[], ['--apply']]) {
+                const r = await stage(extra, OWN);
+                expect(r.verdict).toMatch(HAND);
+                expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/stays active|remove|release --host|was removed/);
+                expect(r.changing).toEqual([]);
+                expect(await whole()).toEqual(before);
+              }
+            }
+          }
+        });
+
+        // round 3, nit 4: Cloudflare asked about a half-way adoption and not answering is SAID
+        test.each([
+          ['the API does not answer', (inner) => async (url, opts) => { if (/custom_hostnames/.test(url)) throw new Error('no answer within 20 s'); return inner(url, opts); }],
+          ['the API answers 500', (inner) => async (url, opts) => { if (/custom_hostnames/.test(url)) return { status: 500, headers: {}, body: Buffer.from(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'Internal error' }], result: null })) }; return inner(url, opts); }],
+          ['the zone list does not answer', (inner) => async (url, opts) => { if (/\/zones\?name=/.test(url)) throw new Error('no answer within 20 s'); return inner(url, opts); }],
+        ])('status of an ACTIVE public row with no id when %s: NO-GO "Cloudflare was not read" — never "a host attached by path routes", which nobody has shown', async (_n, wrap) => {
+          await served();
+          const before = await whole();
+          for (const extra of [[], ['--apply']]) {
+            const r = await status(extra, { ...OWN, wrap });
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — ${RH} is an active public row with no custom hostname id \\(id \\d+\\), and Cloudflare was not read \\(.+\\) — whether it is a host attached by path routes or an adoption that stopped half-way, with a custom hostname of that name left at Cloudflare, is not shown\\. Nothing was written$`));
+            expect(r.verdict).not.toMatch(/not a client hostname|remove/);
+            expect(r.changing).toEqual([]);
+          }
+          expect(await whole()).toEqual(before);
+          // answered, with none of that name: the row is what it looks like
+          expect((await status([], OWN)).verdict).toMatch(/a host attached by path routes, not a client hostname\. Nothing was written$/);
+        });
+
+        describe('release: the undo of an adoption — the custom hostname deleted, the id cleared, the row left ACTIVE', () => {
+          const adopted = async (kind = {}) => { await served(kind); await adopt(['--apply']); return whole(); };
+
+          test('read-only: both steps in order and what stays; nothing is changed', async () => {
+            const before = await adopted();
+            const r = await release();
+            expect(r.verdict).toMatch(new RegExp(`^GO — CHECK passed, nothing written\\. --apply will: delete the custom hostname at Cloudflare \\(id ${cf().id}; its certificate is revoked\\); then clear the custom hostname id and the adoption mark of the row \\(id \\d+\\)\\. The row stays ACTIVE — status, is_primary, redirect_to_primary and brand_id are not written — and the app goes on serving ${RH} on its own road\\. Next: ${CMD} hostname release --host ${RH} --apply$`));
+            expect(r.text).toMatch(/✓ asked without a key over IPv4, book\.client-firm\.test does not answer through Cloudflare \(no cf-ray\): from here the name is on its own road/);
+            expect(viaHost(r).map((q) => `${q.method} ${q.url}`)).toEqual(['GET /api/readonly/front-door']);
+            expect(viaHost(r).some((q) => 'x-readonly-api-key' in q.headers)).toBe(false);
+            expect(r.changing).toEqual([]);
+            expect(await whole()).toEqual(before);
+            expect(r.calls.some((c) => /^git /.test(c))).toBe(false);
+          });
+
+          test.each([
+            ['the firm\'s primary', {}],
+            ['a brand\'s redirecting second name', { brandId: 7, primary: 0, redirect: 1 }],
+          ])('--apply on %s: ONE DELETE by the id, sent BEFORE the row is written; then the id and the adoption mark are NULL and the whole row is otherwise what it was — still active', async (_n, kind) => {
+            const before = await adopted(kind);
+            const id = cf().id;
+            let idAtDelete = 'unseen';
+            const wrap = (inner) => async (url, opts = {}) => {
+              if (opts.method === 'DELETE') idAtDelete = (await other.query('SELECT cf_custom_hostname_id AS cf FROM hosts WHERE hostname = ?', [H]))[0][0].cf;
+              return inner(url, opts);
+            };
+            const r = await release(['--apply'], { ...OWN, wrap });
+            expect(r.ok).toBe(true);
+            expect(idAtDelete).toBe(id);
+            expect(r.changing).toEqual([`DELETE /custom_hostnames/${id}`]);
+            expect(r.reqs.find((q) => q.method === 'DELETE').headers.authorization).toBe('Bearer ' + API_TOKEN);
+            const after = await whole();
+            expect(before.cf_adopted_at).toBeInstanceOf(Date);
+            expect(after.cf_custom_hostname_id).toBe(null);
+            expect(after.cf_adopted_at).toBe(null);
+            expect(after.status).toBe('active');
+            expect(butId(after)).toEqual(butId(before));
+            expect(cf()).toBe(null);
+            expect(r.verdict).toMatch(new RegExp(`^GO — ${RH} is released: Cloudflare has no custom hostname of that name and the row holds no id\\. The row stays ACTIVE — .* Next: ${CMD} check --host ${RH}$`));
+            expect(r.text.indexOf('a clean checkout of')).toBeLessThan(r.text.indexOf('→ DELETE the custom hostname'));
+            await nothingHeld();
+            // again: nothing to do, nothing sent that changes anything
+            const again = await release(['--apply']);
+            expect(again.verdict).toMatch(/^GO — nothing to release: book\.client-firm\.test is an active public row with no custom hostname id, and Cloudflare has no custom hostname of that name\./);
+            expect(again.changing).toEqual([]);
+            expect(await whole()).toEqual(after);
+          });
+
+          test('the name STILL arrives through Cloudflare (the tenant\'s DNS points at the platform): NO-GO — read-only and --apply — no DELETE, the row keeps its id', async () => {
+            const before = await adopted();
+            ready();
+            stub.app.on = pointed();
+            for (const extra of [[], ['--apply']]) {
+              const r = await release(extra);
+              expect(r.verdict).toMatch(/^NO-GO — over IPv4, book\.client-firm\.test still answers THROUGH Cloudflare \(a cf-ray header, status 401\): the tenant's DNS points at the platform, and deleting the custom hostname now would leave the name with nobody to serve it\. First the tenant puts the name's old record back \(the undo of the cutover\) and its TTL passes; then run this again\. Nothing was written\.$/);
+              expect(r.changing).toEqual([]);
+              expect(pz.saas.deletes).toEqual([]);
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test('the name gives this machine no answer at all: that it no longer arrives through Cloudflare is NOT shown — NO-GO, no DELETE', async () => {
+            const before = await adopted();
+            const dead = (code) => (inner) => async (url, opts) => { if (!String(url).includes('/client/v4') && new URL(url).host === H) throw Object.assign(new Error('x ' + code), { code }); return inner(url, opts); };
+            let r = await release(['--apply'], { ...OWN, wrap: dead('ENOTFOUND') });
+            expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test was not reachable over either address family from this machine — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/);
+            r = await release(['--apply'], { ...OWN, wrap: dead('ECONNRESET') });
+            expect(r.verdict).toMatch(/^NO-GO — over IPv4, book\.client-firm\.test asked without a key ended in ECONNRESET — that the name no longer arrives through Cloudflare is not shown\. Nothing was written\.$/);
+            expect(pz.saas.deletes).toEqual([]);
+            expect(await whole()).toEqual(before);
+          });
+
+          test.each([
+            ['the adopted host\'s own road is gone (its mapping was deleted): put it back, or leave the hostname attached — never remove', 'none', /^NO-GO — release leaves book\.client-firm\.test an ACTIVE host of the app without its custom hostname — right only for a name that reaches the app on a road of its own, and gcloud finds no Cloud Run domain mapping of book\.client-firm\.test: the platform is the name's only road to the app\. The row is not switched off by this script either: put the domain mapping back first \(.*\), or leave the hostname attached — the platform is then the name's only road\. Nothing was written$/],
+            ['gcloud says "not found" of something that is not this mapping: unread, never "there is none"', 'vague-kind', /^NO-GO — release leaves .* was not read \(.*\)\. Put that right and run the stage again\. Nothing was written$/],
+            ['the mapping was not read', 'unread', /^NO-GO — release leaves .* was not read \(.*\)\. Put that right and run the stage again\. Nothing was written$/],
+            ['the mapping is not ready', 'notready', /exists but is not ready .*\. Put that right and run the stage again\. Nothing was written$/],
+          ])('%s: NO-GO — read-only and --apply — no DELETE, the row keeps its id', async (_n, mapping, re) => {
+            const before = await adopted();
+            for (const extra of [[], ['--apply']]) {
+              const r = await release(extra, { mapping });
+              expect(r.ok).toBe(false);
+              expect(r.verdict).toMatch(re);
+              expect(r.text).not.toMatch(/hostname remove/);
+              expect(r.changing).toEqual([]);
+              expect(await whole()).toEqual(before);
+            }
+          });
+
+          test.each([
+            ['there is no row', () => {}, /^NO-GO — there is no hosts row of that name\. Nothing was written$/],
+            ['a PENDING client hostname', () => host(H, 'public', 'pending', 7, 0, ID), /^NO-GO — book\.client-firm\.test is a row with status 'pending' \(id \d+\), not active — release is the undo of an adoption and leaves an ACTIVE row behind; a pending or an off client hostname is taken out by hostname remove\. Nothing was written$/],
+            ['an OFF row', () => host(H, 'public', 'off', 7, 0, ID), /status 'off' \(id \d+\), not active/],
+            ['an app row', () => host(H, 'app', 'active', null), /role 'app' \(id \d+\), not a client hostname\. Nothing was written$/],
+            ['an ACTIVE client hostname that was NOT adopted (an id, no mark)', () => host(H, 'public', 'active', 7, 1, ID), /^NO-GO — book\.client-firm\.test is an active client hostname that was NOT adopted \(id \d+: no cf_adopted_at\) — it was born pending and turned on, and the platform is its only road: release would leave an active host nothing can reach\. Such a hostname is taken out by hostname remove\. Nothing was written$/],
+          ])('%s: NO-GO before gcloud or Cloudflare is asked anything — read-only and --apply', async (_n, setup, re) => {
+            await setup();
+            stub.seedHostname(pz, H, { id: ID });
+            const before = await rows();
+            for (const extra of [[], ['--apply']]) {
+              const r = await release(extra);
+              expect(r.verdict).toMatch(re);
+              expect(r.reqs).toEqual([]);
+              expect(r.calls.some((c) => /domain-mappings|gcloud info/.test(c))).toBe(false);
+              expect(await rows()).toEqual(before);
+            }
+          });
+
+          test.each([
+            ['uncommitted changes', { dirty: true }, /has uncommitted changes — hostname release only from a clean checkout of a landed commit; nothing was changed/],
+            ['a commit that is not on origin/main', { unlanded: true }, /is not on origin\/main — hostname release only what has landed; nothing was changed/],
+          ])('--apply from a tree with %s: NO-GO before the DELETE and before the row', async (_n, git, re) => {
+            const before = await adopted();
+            const r = await release(['--apply'], { ...OWN, git });
+            expect(r.verdict).toMatch(re);
+            expect(r.changing).toEqual([]);
+            expect(await whole()).toEqual(before);
+          });
+
+          test('Cloudflare keeps the hostname after the DELETE: NO-GO, and the row was NOT written — it still holds its id; the next run finishes', async () => {
+            const before = await adopted();
+            pz.saas.deleteKeeps = 1;
+            let r = await release(['--apply']);
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — the custom hostname ${RH} is still at Cloudflare \\(the DELETE: answered 200; it reads "pending"\\)\\. The row was not written: it is active and holds its id, as before\\. Run ${CMD} hostname release --host ${RH} --apply again\\.$`));
+            expect(await whole()).toEqual(before);
+            r = await release(['--apply']);
+            expect(r.ok).toBe(true);
+            expect((await whole()).cf_custom_hostname_id).toBe(null);
+            expect((await whole()).status).toBe('active');
+          });
+
+          test('the hostname is deleted and the id cannot be cleared: NO-GO that says so; status then names the way out, and the next release clears the id without a second DELETE', async () => {
+            const before = await adopted();
+            const wrapConn = (c) => ({ ...c, query: async (sql, params) => { if (/^UPDATE hosts SET cf_custom_hostname_id = NULL/.test(sql)) throw new Error('Lost connection to MySQL server during query'); return c.query(sql, params); }, end: async () => {} });
+            let r = await release(['--apply'], { ...OWN, wrapConn });
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — the database write failed \\(Lost connection to MySQL server during query\\)\\. The custom hostname is gone at Cloudflare and the row of ${RH} still holds its id; the row is active and the app serves the name as before\\. Run ${CMD} hostname release --host ${RH} --apply again: it clears the id$`));
+            expect(await whole()).toEqual(before);
+            expect(cf()).toBe(null);
+            r = await status([], OWN);
+            expect(r.verdict).toMatch(new RegExp(`^NO-GO — Cloudflare has NO custom hostname ${RH} any more, and its row is active \\(id \\d+\\) — the app still counts it as a host\\. it is an ADOPTED host, so its row stays active: ${CMD} hostname release --host ${RH} --apply deletes the custom hostname and clears the id and the adoption mark \\(the undo of the adoption\\)$`));
+            r = await release(['--apply']);
+            expect(r.ok).toBe(true);
+            expect(r.changing).toEqual([]);
+            expect((await whole()).cf_custom_hostname_id).toBe(null);
+            expect((await whole()).cf_adopted_at).toBe(null);
+            expect(butId(await whole())).toEqual(butId(before));
+          });
+
+          test('an adoption that stopped half-way (a custom hostname, and an active row without its id): release deletes the hostname and writes no row', async () => {
+            await served();
+            const before = await whole();
+            stub.seedHostname(pz, H, { id: ID });
+            const r = await release(['--apply']);
+            expect(r.ok).toBe(true);
+            expect(r.changing).toEqual([`DELETE /custom_hostnames/${ID}`]);
+            expect(await whole()).toEqual(before);
+          });
+        });
+
+        describe('--apex: an apex is attached only when its public NS records are all Cloudflare\'s', () => {
+          const APEX = 'client-firm.test';
+          const APEX_RECORD = `${APEX}  CNAME  hosts.${PZ}   (at the zone's apex, "@": DNS only — Cloudflare flattens it)`;
+          const CF_NS = ['ada.ns.cloudflare.com', 'Bob.NS.Cloudflare.com.'];
+          const dnsOf = (answer, asked = []) => async (servers, name, type) => { asked.push([servers, name, type]); if (answer instanceof Error) throw answer; return answer; };
+          const apexAdd = (extra, o) => run(['hostname', 'add', '--host', APEX, ...extra], o);
+
+          test('without --apex an apex is refused before the token, the database or Cloudflare — and the refusal names the flag and its condition', async () => {
+            const asked = [];
+            const r = await apexAdd(['--adopt', '--apply'], { ...OWN, dns: dnsOf(CF_NS, asked) });
+            expect(r.verdict).toMatch(/fewer than three labels.* The one exception is an apex whose zone is hosted AT Cloudflare \(a CNAME at the apex is flattened there\): add --apex, and the stage goes on only when the name's public NS records all end in \.ns\.cloudflare\.com\. Nothing was written$/);
+            expect(r.reqs).toEqual([]);
+            expect(asked).toEqual([]);
+          });
+
+          test('--apex with Cloudflare\'s name servers: the stage goes on — the NS question is asked once, of the name itself, and the record is the apex CNAME', async () => {
+            await host(APEX, 'public', 'active', null, 1);
+            const asked = [];
+            let r = await apexAdd(['--adopt', '--apex'], { ...OWN, dns: dnsOf(CF_NS, asked) });
+            expect(r.ok).toBe(true);
+            expect(asked).toEqual([[null, APEX, 'NS']]);
+            expect(r.text).toMatch(/✓ client-firm\.test is the apex of a zone hosted at Cloudflare \(public NS: ada\.ns\.cloudflare\.com, bob\.ns\.cloudflare\.com\): a CNAME at the apex is flattened there/);
+            expect(r.verdict).toContain(`the record ${APEX_RECORD} replaces the name's present one`);
+            expect(r.verdict).toMatch(/Next: node scripts\/frontDoor\.js hostname add --host client-firm\.test --adopt --apex --apply$/);
+            r = await apexAdd(['--adopt', '--apex', '--dcv', 'txt', '--apply'], { ...OWN, dns: dnsOf(CF_NS) });
+            expect(r.ok).toBe(true);
+            expect(r.changing).toEqual(['POST /custom_hostnames']);
+            expect(JSON.parse(r.reqs.find((q) => q.method === 'POST').body.toString())).toEqual({ hostname: APEX, ssl: { method: 'txt', type: 'dv' } });
+            // status names the apex record too
+            stub.txtIssue(pz.saas.hostnames.find((x) => x.hostname === APEX));
+            r = await run(['hostname', 'status', '--host', APEX], OWN);
+            expect(r.verdict).toContain(`The tenant may now REPLACE the name's present record with ${APEX_RECORD} — DNS only`);
+            expect(r.text).not.toMatch(/No row stores which it is/);       // two labels ARE an apex: nothing left to say
+          });
+
+          // nit 1: only `add` is told --apex, and no row stores it. A THREE-label apex (their-firm.co.test) cannot be told from a
+          // subdomain by counting labels — so later stages name the record by its full name and add, on its own line, what
+          // it is called at a zone's apex. Nothing is guessed either way.
+          test('a three-label apex added with --apex: add says the apex record (it was told); status names the record by its full name and adds the note — never an apex claim from a label count', async () => {
+            const A3 = 'their-firm.co.test';
+            const NOTE = `if ${A3} is its zone's apex (a name added with --apex), that record is the "@" of the zone: DNS only, and Cloudflare flattens it. No row stores which it is, and the number of labels does not say`;
+            await host(A3, 'public', 'active', null, 1);
+            let r = await run(['hostname', 'add', '--host', A3, '--adopt', '--apex', '--dcv', 'txt', '--apply'], { ...OWN, dns: dnsOf(CF_NS) });
+            expect(r.ok).toBe(true);
+            expect(r.verdict).toContain(`${A3}  CNAME  hosts.${PZ}   (at the zone's apex, "@": DNS only — Cloudflare flattens it)`);
+            stub.txtIssue(pz.saas.hostnames.find((x) => x.hostname === A3));
+            stub.app.on = { ...direct(), host: A3 };
+            r = await run(['hostname', 'status', '--host', A3], OWN);
+            expect(r.verdict).toContain(`The tenant may now REPLACE the name's present record with ${A3}  CNAME  hosts.${PZ} — DNS only`);
+            expect(r.verdict).not.toMatch(/at the zone's apex/);
+            expect(r.text).toContain(`  · the tenant's record is ${A3}  CNAME  hosts.${PZ} — ${NOTE}`);
+            // …and an ordinary client hostname of three labels gets the same note, once, beside its record
+            await add(['--apply']);
+            r = await status();
+            expect(r.text).toContain(`  → the ONE DNS record the client adds, at whoever runs their DNS:   ${RECORD}\n  · if ${H} is its zone's apex (a name added with --apex), that record is the "@" of the zone`);
+            expect(r.verdict).not.toMatch(/zone's apex/);
+          });
+
+          test.each([
+            ['one name server is not Cloudflare\'s', ['ada.ns.cloudflare.com', 'ns1.registrar.test'], /^NO-GO — --apex: the zone of client-firm\.test is not hosted at Cloudflare — its public NS records name ada\.ns\.cloudflare\.com, ns1\.registrar\.test\. An apex can point a CNAME at us only where its DNS host flattens it; .* Nothing was written\.$/],
+            ['a name that only LOOKS like Cloudflare\'s', ['ada.ns.cloudflare.com.evil.test'], /is not hosted at Cloudflare/],
+            ['a deeper name under ns.cloudflare.com', ['a.b.ns.cloudflare.com'], /is not hosted at Cloudflare/],
+            ['the answer is empty', [], /^NO-GO — --apex: the public NS answer for client-firm\.test is empty — that its zone is hosted at Cloudflare is not shown\. Nothing was written\.$/],
+            ['the name has no NS records (ENODATA)', Object.assign(new Error('queryNs ENODATA'), { code: 'ENODATA' }), /^NO-GO — --apex: client-firm\.test has no NS records of its own \(ENODATA\) — it is not the apex of a zone, or the zone does not resolve\..* Nothing was written\.$/],
+            ['the question failed (a timeout)', Object.assign(new Error('queryNs ETIMEOUT'), { code: 'ETIMEOUT' }), /^NO-GO — --apex: the public NS records of client-firm\.test were not read \(ETIMEOUT\) — that its zone is hosted at Cloudflare is not shown, and an apex is attached only when it is\. Nothing was written\.$/],
+          ])('--apex when %s: NO-GO — read-only and --apply — nothing is created and no row is written', async (_n, answer, re) => {
+            await host(APEX, 'public', 'active', null, 1);
+            const before = await rows();
+            for (const adoptFlag of [['--adopt'], []]) {
+              for (const extra of [[], ['--apply']]) {
+                const r = await apexAdd([...adoptFlag, '--apex', ...extra], { ...OWN, dns: dnsOf(answer) });
+                expect(r.ok).toBe(false);
+                if (adoptFlag.length) expect(r.verdict).toMatch(re);
+                expect(r.changing).toEqual([]);
+                expect(pz.saas.posts).toEqual([]);
+                expect(await rows()).toEqual(before);
+              }
+            }
+          });
+
+          test('a NEW apex (no row) with --apex is born pending like any client hostname, its record the apex CNAME', async () => {
+            const r = await apexAdd(['--apex', '--brand', '7', '--apply'], { dns: dnsOf(CF_NS) });
+            expect(r.ok).toBe(true);
+            expect(r.verdict).toContain(`The client adds ONE DNS record: ${APEX_RECORD}.`);
+            expect(await rowOf(APEX)).toMatchObject({ status: 'pending', brand_id: 7, is_primary: 0 });
+          });
+        });
+
+        test('the whole pass: adopt → status → the tenant\'s DNS changes → status → the DNS goes back → release. The only changing requests are ONE POST and ONE DELETE, the row differs from its start in NOTHING, and no request carried a session key', async () => {
+          await served();
+          const start = await whole();
+          const all = [];
+          const steps = [
+            () => adopt(), () => adopt(['--dcv', 'txt', '--apply']), () => status([], OWN),
+            () => { stub.walk(cf()); stub.txtIssue(cf()); return status([], OWN); },
+            () => { ready(); stub.app.on = pointed(); return status(['--apply'], OWN); },
+            () => { stub.app.on = direct(); return release(); }, () => release(['--apply']), () => release(),
+          ];
+          for (const step of steps) {
+            const r = await step();
+            expect(r.ok).toBe(true);
+            all.push(...r.changing);
+            expect((await whole()).status).toBe('active');
+            expect(butId(await whole())).toEqual(butId(start));
+          }
+          expect(all).toEqual(['POST /custom_hostnames', expect.stringMatching(/^DELETE \/custom_hostnames\/[0-9a-f-]{36}$/)]);
+          expect((await whole()).cf_custom_hostname_id).toBe(null);
+          expect(pz.saas.hostnames).toEqual([]);
+          expect(stub.unmodelled).toEqual([]);
+          expect([...new Set(childEnvs.map((c) => c.cmd))].sort()).toEqual(['gcloud', 'git', 'npx']);
+          expect(stub.requests.length).toBeGreaterThan(20);
+          expect(stub.requests.some((q) => 'x-readonly-api-key' in q.headers)).toBe(false);
+          // the API token went to custom-hostname paths and nowhere else — never to the name itself
+          expect(stub.requests.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url))).toBe(true);
+        });
+      });
+
+      test('on a hosts table that has the id column and NOT the adoption mark every hostname stage is a NO-GO naming scripts/hostsS5eAdoptedAt.js — never the engine\'s error, never a judgement from the road; nothing is asked of Cloudflare or of gcloud, nothing written', async () => {
+        await live();
+        await testDb.withoutAdoptedColumn(conn);
+        const before = await rows();
+        const release = (extra = [], o) => run(['hostname', 'release', '--host', H, ...extra], o);
+        const adopt = (extra = [], o) => run(['hostname', 'add', '--host', H, '--adopt', ...extra], o);
+        for (const stage of [add, adopt, status, remove, release]) {
+          for (const extra of [[], ['--apply']]) {
+            const r = await stage(extra, { mapping: 'own' });
+            expect(r.verdict).toMatch(/^NO-GO — hosts has no column `cf_adopted_at` — the migration that marks an adopted host has not run on this database: node scripts\/hostsS5eAdoptedAt\.js \(a read-only CHECK\), then node scripts\/hostsS5eAdoptedAt\.js --apply\. Until it has, no stage reads or writes a client hostname's row: whether a row is an adopted host is not something to guess\. Nothing was written$/);
+            expect(r.text.split('\n').slice(1).join('\n')).not.toMatch(/Unknown column|ER_BAD_FIELD_ERROR|remove --apply|release --apply/);
+            expect(r.sent).toEqual([]);
+            expect(r.calls.filter((c) => /^gcloud (info|beta)|^git /.test(c))).toEqual([]);
+            expect(await rows()).toEqual(before);
+          }
+        }
+        // the library's own entry points refuse the same way, whoever calls them
+        for (const fn of [() => L.switchOffClientHost(conn, H), () => L.adoptClientHost(conn, H, ID), () => L.releaseClientHost(conn, H, ID), () => L.readClientHost(conn, H), () => L.planAdoption(conn, H),
+          () => L.planClientHost(conn, H, 7), () => L.ensureClientHost(conn, H, 7, ID), () => L.planActivation(conn, H, ID), () => L.activateClientHost(conn, H, ID)]) {
+          await expect(fn()).rejects.toBeInstanceOf(L.Stop);
+          await expect(fn()).rejects.toThrow(/hosts has no column `cf_adopted_at` — .* node scripts\/hostsS5eAdoptedAt\.js --apply/);
+        }
+        expect(await rows()).toEqual(before);
+      });
+
+      // round 3, item 2: the statements that fill a pending row's id and turn it active now NAME cf_adopted_at — on a
+      // table without it they are never sent: the rows that would reach them stop at the migration's NO-GO
+      test.each([
+        ['a pending row with no id, its hostname at Cloudflare (add --apply would fill the id)', null, ['hostname', 'add', '--host', H, '--brand', '7', '--apply'], () => L.ensureClientHost(conn, H, 7, ID)],
+        ['a pending row with its id, both statuses active (status --apply would turn it on)', ID, ['hostname', 'status', '--host', H, '--apply'], () => L.activateClientHost(conn, H, ID)],
+      ])('on a hosts table WITHOUT the adoption mark, %s: the migration\'s NO-GO — the UPDATE that names the column is never sent, the engine\'s error never seen', async (_n, id, argv, direct) => {
+        stub.seedHostname(pz, H, { id: ID, status: 'active', ssl: { status: 'active', method: 'http', type: 'dv' } });
+        await host(H, 'public', 'pending', 7, 0, id);
+        await testDb.withoutAdoptedColumn(conn);
+        const before = await rows();
+        const seen = [];
+        const wrapConn = (c) => ({ ...c, query: async (sql, params) => { seen.push(sql); return c.query(sql, params); }, end: async () => {} });
+        const out = await run(argv, { wrapConn });
+        expect(out.verdict).toMatch(/^NO-GO — hosts has no column `cf_adopted_at` — .* node scripts\/hostsS5eAdoptedAt\.js --apply/);
+        expect(out.text).not.toMatch(/Unknown column|ER_BAD_FIELD_ERROR/);
+        expect(seen.filter((s) => /^\s*(UPDATE|INSERT)/i.test(s))).toEqual([]);
+        expect(out.changing).toEqual([]);
+        await expect(direct()).rejects.toBeInstanceOf(L.Stop);
+        await expect(direct()).rejects.toThrow(/hosts has no column `cf_adopted_at` — .* node scripts\/hostsS5eAdoptedAt\.js --apply/);
+        expect(await rows()).toEqual(before);
       });
 
       test('on a hosts table without the column every stage is a NO-GO naming the migration, and Cloudflare is asked nothing', async () => {

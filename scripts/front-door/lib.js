@@ -58,16 +58,37 @@ function makeMasker() {
     values.push({ value: v, shown: n > 0 ? `<${label} …${v.slice(-n)}>` : `<${label}>` });
     values.sort((a, b) => b.value.length - a.value.length);
   }
+  // PUBLIC values the four shapes must not shred: a DNS validation record's value is to be copied out whole, and one
+  // may be 32 hex characters. A registered value always wins — it is replaced first, so an allowed text that IS a
+  // secret, or holds one, is still masked — and nothing shorter than 16 characters is taken.
+  const allowed = [];
+  function allow(value) {
+    if (typeof value !== 'string') return;
+    const v = value.trim();
+    if (v.length < 16 || v.length > 512 || !/^[A-Za-z0-9._~+/=-]+$/.test(v) || allowed.includes(v)) return;
+    allowed.push(v);
+    allowed.sort((a, b) => b.length - a.length);
+  }
   function mask(text) {
     let s = String(text == null ? '' : text);
     for (const { value, shown } of values) {
       if (s.includes(value)) s = s.split(value).join(shown);
     }
-    return s
+    // an allowed value is held aside while the shapes run, and put back as it was
+    const held = [];
+    for (const v of allowed) {
+      if (!s.includes(v)) continue;
+      const key = `\u0000${held.length}\u0000`;
+      held.push([key, v]);
+      s = s.split(v).join(key);
+    }
+    s = s
       .replace(RE_RUN_APP, '<origin>')
       .replace(RE_EMAIL, '<email>')
       .replace(RE_BEARER, '$1 ' + HIDDEN)
       .replace(RE_HEX32, (m) => `<id …${m.slice(-4)}>`);
+    for (const [key, v] of held) s = s.split(key).join(v);
+    return s;
   }
   function lines(write) {
     let buf = '';
@@ -86,7 +107,7 @@ function makeMasker() {
       },
     };
   }
-  return { add, mask, lines, size: () => values.length };
+  return { add, allow, mask, lines, size: () => values.length };
 }
 
 // ANSI colour and cursor codes: wrangler writes them even to a pipe.
@@ -345,9 +366,11 @@ function judgePlatform(kv, zone, file) {
  *   - FRONT_DOOR_APP_ZONE or a name under it: a host of ours is attached by a
  *     Custom Domain or a route (the `host` stage), never as a custom hostname.
  */
-function clientHostnameRefusal(host, { platformZone, zone } = {}) {
+function clientHostnameRefusal(host, { platformZone, zone, apex = false } = {}) {
   if (!isHostname(host)) return `"${String(host).slice(0, 80)}" is not a lower-case DNS host name`;
-  if (host.split('.').length < 3) return `${host} has fewer than three labels — the apex of a zone, or it may be. A client's hostname is a SUBDOMAIN (www.…, book.…): the client points ONE CNAME at us, an apex cannot carry a CNAME, and apex proxying is an Enterprise add-on at Cloudflare`;
+  // `apex`: the caller has been told the name is a zone's apex (--apex) and shows, itself, that the zone is hosted at
+  // Cloudflare — the one place an apex can carry a CNAME (flattened) [docs 2026-12-16, CNAME flattening]
+  if (!apex && host.split('.').length < 3) return `${host} has fewer than three labels — the apex of a zone, or it may be. A client's hostname is a SUBDOMAIN (www.…, book.…): the client points ONE CNAME at us, an apex cannot carry a CNAME, and apex proxying is an Enterprise add-on at Cloudflare. The one exception is an apex whose zone is hosted AT Cloudflare (a CNAME at the apex is flattened there): add --apex, and the stage goes on only when the name's public NS records all end in .ns.cloudflare.com`;
   if (platformZone && (host === platformZone || isUnderZone(host, platformZone))) return `${host} is the platform zone or a name under it — those names are ours (the fallback origin, the CNAME target), and a custom hostname is never the zone's own name`;
   if (zone && (host === zone || isUnderZone(host, zone))) return `${host} is under FRONT_DOOR_APP_ZONE — a host of ours is attached by the host stage (a Custom Domain or a route), not as a client's custom hostname`;
   return null;
@@ -371,7 +394,7 @@ const CUSTOM_HOSTNAME_SERVING = Object.freeze(['active', 'active_redeploying']);
  * need. Pure. "Treat a custom hostname as ready for production traffic when:
  * result.status is active. result.ssl.status is active." [docs 2026-12-10,
  * Cloudflare for SaaS getting started, "Check when a custom hostname is ready"]
- * → { id, hostname, status, ssl, ready, gone, errors: [text…] }
+ * → { id, hostname, status, ssl, ready, gone, errors: [text…], method, txt: [{ name, value, status }] }
  *   errors = verification_errors (strings) and ssl.validation_errors[].message
  *   [docs, same day, List Custom Hostnames: both fields as shown in the response example].
  */
@@ -383,9 +406,21 @@ function customHostnameState(rec) {
   const errors = [];
   for (const e of Array.isArray(r.verification_errors) ? r.verification_errors : []) errors.push(`hostname: ${String(e).replace(/\s+/g, ' ').slice(0, 200)}`);
   for (const e of Array.isArray(sslObj.validation_errors) ? sslObj.validation_errors : []) errors.push(`certificate: ${String(e && e.message != null ? e.message : e).replace(/\s+/g, ' ').slice(0, 200)}`);
+  // the certificate's TXT validation records [docs 2026-12-16, Cloudflare for SaaS "TXT" validation: ssl.method "txt",
+  // ssl.validation_records[] { status, txt_name, txt_value }; "These records can change between certificate orders"].
+  // Public DNS data the tenant creates; only records that carry both a name and a value as plain DNS text are kept.
+  const txt = [];
+  for (const v of Array.isArray(sslObj.validation_records) ? sslObj.validation_records : []) {
+    if (!v || typeof v.txt_name !== 'string' || typeof v.txt_value !== 'string') continue;
+    const name = v.txt_name.trim().toLowerCase().replace(/\.$/, '');
+    const value = v.txt_value.trim();
+    if (!/^[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9])?$/.test(name) || !/^[A-Za-z0-9._~+/=-]{8,512}$/.test(value)) continue;
+    if (!txt.some((t) => t.name === name && t.value === value)) txt.push({ name, value, status: typeof v.status === 'string' ? v.status.slice(0, 20) : null });
+  }
   return {
     id: typeof r.id === 'string' ? r.id : null, hostname: typeof r.hostname === 'string' ? r.hostname.toLowerCase() : null,
     status: status.slice(0, 40), ssl: ssl.slice(0, 40), ready: status === 'active' && ssl === 'active', gone: CUSTOM_HOSTNAME_GONE.includes(status), errors,
+    method: typeof sslObj.method === 'string' ? sslObj.method.slice(0, 20) : null, txt,
   };
 }
 
@@ -1081,20 +1116,45 @@ async function ensurePortalHost(conn, hostname, brandId) {
 
 const CF_ID_COLUMN = 'cf_custom_hostname_id';
 const CF_MIGRATION = 'node scripts/hostsS5bCustomHostname.js';
-const CLIENT_COLS = `id, hostname, role, is_primary, redirect_to_primary, brand_id, status, ${CF_ID_COLUMN}`;
+/**
+ * The mark of an ADOPTED host (S5e): set, UTC, in the statement that writes the id of a host the app ALREADY served
+ * (`hostname add --adopt`), cleared with the id by `hostname release`. While it is set no stage switches the row off.
+ * It is what tells an adopted host from a client hostname that was born pending and turned on — two active public
+ * rows that both hold an id — and it is read from the row, never worked out from anything outside the database.
+ */
+const CF_ADOPTED_COLUMN = 'cf_adopted_at';
+const CF_ADOPTED_MIGRATION = 'node scripts/hostsS5eAdoptedAt.js';
+const CLIENT_COLS = `id, hostname, role, is_primary, redirect_to_primary, brand_id, status, ${CF_ID_COLUMN}, ${CF_ADOPTED_COLUMN}`;
+const isAdopted = (row) => !!row && row[CF_ADOPTED_COLUMN] != null;
+
+async function hostsColumnNames(conn) {
+  const [cols] = await conn.query(
+    "SELECT COLUMN_NAME AS c, COLUMN_DEFAULT AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts'");
+  return cols.map((r) => r.c);
+}
 
 /** Has scripts/hostsS5bCustomHostname.js run here? (the same question assertHostsShape asks of information_schema) */
 async function hasCustomHostnameColumn(conn) {
-  const [cols] = await conn.query(
-    "SELECT COLUMN_NAME AS c, COLUMN_DEFAULT AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts'");
-  return cols.some((r) => r.c === CF_ID_COLUMN);
+  return (await hostsColumnNames(conn)).includes(CF_ID_COLUMN);
 }
 
-/** Throws Stop naming the migration when hosts has no cf_custom_hostname_id. */
+/** Has scripts/hostsS5eAdoptedAt.js run here? */
+async function hasAdoptedColumn(conn) {
+  return (await hostsColumnNames(conn)).includes(CF_ADOPTED_COLUMN);
+}
+
+/** Why a client hostname's row cannot be read or written here: the migration that has not run, as a command. → text | null */
+async function clientColumnsMissing(conn) {
+  const names = await hostsColumnNames(conn);
+  if (!names.includes(CF_ID_COLUMN)) return `hosts has no column \`${CF_ID_COLUMN}\` — this slice's migration has not run on this database: ${CF_MIGRATION} (a read-only CHECK), then ${CF_MIGRATION} --apply`;
+  if (!names.includes(CF_ADOPTED_COLUMN)) return `hosts has no column \`${CF_ADOPTED_COLUMN}\` — the migration that marks an adopted host has not run on this database: ${CF_ADOPTED_MIGRATION} (a read-only CHECK), then ${CF_ADOPTED_MIGRATION} --apply. Until it has, no stage reads or writes a client hostname's row: whether a row is an adopted host is not something to guess`;
+  return null;
+}
+
+/** Throws Stop naming the migration when hosts lacks cf_custom_hostname_id or cf_adopted_at. */
 async function assertCustomHostnameColumn(conn) {
-  if (!(await hasCustomHostnameColumn(conn))) {
-    throw new Stop(`hosts has no column \`${CF_ID_COLUMN}\` — this slice's migration has not run on this database: ${CF_MIGRATION} (a read-only CHECK), then ${CF_MIGRATION} --apply. Nothing was written`);
-  }
+  const why = await clientColumnsMissing(conn);
+  if (why) throw new Stop(`${why}. Nothing was written`);
 }
 
 /**
@@ -1104,14 +1164,30 @@ async function assertCustomHostnameColumn(conn) {
  */
 async function clientHostIds(conn) {
   const out = new Map();
-  if (!(await hasCustomHostnameColumn(conn))) return out;
-  const [rows] = await conn.query(`SELECT hostname, ${CF_ID_COLUMN} AS cf, status FROM hosts WHERE ${CF_ID_COLUMN} IS NOT NULL`);
-  for (const r of rows) out.set(r.hostname, { cf: String(r.cf), status: r.status });
+  const names = await hostsColumnNames(conn);
+  if (!names.includes(CF_ID_COLUMN)) return out;
+  // `adopted`: true | false, or null where the table has no cf_adopted_at yet — not known, and never taken for false
+  const marked = names.includes(CF_ADOPTED_COLUMN);
+  const [rows] = await conn.query(`SELECT hostname, ${CF_ID_COLUMN} AS cf, status${marked ? `, ${CF_ADOPTED_COLUMN} AS adopted` : ''} FROM hosts WHERE ${CF_ID_COLUMN} IS NOT NULL`);
+  for (const r of rows) out.set(r.hostname, { cf: String(r.cf), status: r.status, adopted: marked ? r.adopted != null : null });
   return out;
 }
 
+/**
+ * The row of `hostname` with both client columns. A table that lacks one is a Stop naming its migration — never the
+ * engine's "Unknown column", and never a row read without the mark.
+ */
 async function readClientHost(conn, hostname, { lock = false } = {}) {
-  const [rows] = await conn.query(`SELECT ${CLIENT_COLS} FROM hosts WHERE hostname = ?` + (lock ? ' FOR UPDATE' : ''), [hostname]);
+  let rows;
+  try {
+    [rows] = await conn.query(`SELECT ${CLIENT_COLS} FROM hosts WHERE hostname = ?` + (lock ? ' FOR UPDATE' : ''), [hostname]);
+  } catch (err) {
+    if (err && err.code === 'ER_BAD_FIELD_ERROR') {
+      const why = await clientColumnsMissing(conn);
+      if (why) throw new Stop(`${why}. Nothing was written`);
+    }
+    throw err;
+  }
   return rows[0] || null;
 }
 
@@ -1124,12 +1200,14 @@ const brandIdOf = (row) => (row.brand_id == null ? null : Number(row.brand_id));
  * here, so the read-only run refuses exactly what --apply does.
  * → { brand: { id, name } | null, row }   row = the host's row when one exists
  *   that this stage may go on from (pending, or active with its id), else null.
- * Refused: a row of another role or another owner; a row switched off (a
+ * Refused: a row that carries the adoption mark, whatever else it is (an
+ * adopted host: nothing to add); a row of another role or another owner; a row switched off (a
  * client that left is not re-added over its old row); an ACTIVE public row
  * with no custom hostname id (a host attached by path routes — `host
  * --public` — is not a client hostname); a pending row that is primary (a
  * pending row must never mint links); a missing or retired brand.
  */
+const adoptedNotAdded = (row) => `${row.hostname} is an ADOPTED host (id ${row.id}, status '${String(row.status).slice(0, 20)}': ${CF_ADOPTED_COLUMN} is set) — a host the app served before it was attached as a custom hostname: there is nothing to add, and this stage writes nothing to such a row. hostname status says where it stands; its way off the platform is hostname release; nothing was written`;
 async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   if (brandId !== null && (!Number.isSafeInteger(brandId) || brandId < 1)) throw new Stop('the brand is named by its id, a positive whole number (or left out: a host of the firm)');
@@ -1144,11 +1222,14 @@ async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
   }
   const row = await readClientHost(conn, hostname, { lock });
   if (row) {
+    // FIRST, whatever else the row is: a row that carries the adoption mark is not this stage's — nothing below, and
+    // nothing the caller says after it, may name the removal of such a row
+    if (isAdopted(row)) throw new Stop(adoptedNotAdded(row));
     if (roleOf(row) !== 'public') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
     if (brandIdOf(row) !== brandId) throw new Stop(`${hostname} is a public row of ${whoseHost(brandIdOf(row))} (id ${row.id}), not of ${whoseHost(brandId)} — moving a host between owners is not this stage; nothing was written`);
     if (row.status === 'off') throw new Stop(`${hostname} is a row that was switched off (status 'off', id ${row.id}) — a client hostname that was removed is not added again over its old row: delete the row in the SU db console if the client is back, then run the stage again; nothing was written`);
     if (row.status !== 'active' && row.status !== 'pending') throw new Stop(`${hostname} is a public row with status '${String(row.status).slice(0, 20)}' (id ${row.id}) — not active, pending or off; look at it in the SU db console; nothing was written`);
-    if (row.status === 'active' && row[CF_ID_COLUMN] == null) throw new Stop(`${hostname} is an active public row with no custom hostname id (id ${row.id}) — a public host attached by path routes (the host --public stage), not a client hostname; nothing was written`);
+    if (row.status === 'active' && row[CF_ID_COLUMN] == null) throw new Stop(`${hostname} is an active public row with no custom hostname id (id ${row.id}) — a public host attached by path routes (the host --public stage), not a client hostname. A host the app already serves on a road of its own is attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else; nothing was written`);
     if (row.status === 'pending' && (Number(row.is_primary) !== 0 || Number(row.redirect_to_primary) !== 0)) throw new Stop(`${hostname} is a pending row with is_primary = ${Number(row.is_primary)} and redirect_to_primary = ${Number(row.redirect_to_primary)} (id ${row.id}) — not the row this stage writes (a pending row has both at 0: it must never mint links); set them to 0 in the SU db console; nothing was written`);
   }
   return { brand, row: row || null };
@@ -1175,9 +1256,9 @@ async function ensureClientHost(conn, hostname, brandId, cfId) {
     let wrote = false;
     if (plan.row) {
       const have = plan.row[CF_ID_COLUMN];
-      if (have != null && String(have) !== cfId) throw new Stop(`${hostname} (id ${plan.row.id}) holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name. Run the hostname remove stage for it, delete the row, then add it again; nothing was written`);
+      if (have != null && String(have) !== cfId) throw new Stop(`${hostname} (id ${plan.row.id}) holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name. ${isAdopted(plan.row) ? 'It is an ADOPTED host: hostname status says where it stands, and hostname release is its way off the platform' : 'Run the hostname remove stage for it, delete the row, then add it again'}; nothing was written`);
       if (have == null) {
-        const [r] = await conn.query(`UPDATE hosts SET ${CF_ID_COLUMN} = ? WHERE id = ? AND status = 'pending' AND ${CF_ID_COLUMN} IS NULL`, [cfId, plan.row.id]);
+        const [r] = await conn.query(`UPDATE hosts SET ${CF_ID_COLUMN} = ? WHERE id = ? AND status = 'pending' AND ${CF_ID_COLUMN} IS NULL AND ${CF_ADOPTED_COLUMN} IS NULL`, [cfId, plan.row.id]);
         if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
         wrote = 'id';
       }
@@ -1211,7 +1292,7 @@ async function ensureClientHost(conn, hostname, brandId, cfId) {
  * → { row, already, isPrimary }   already = the row is active (nothing to
  *   write); isPrimary = what the row gets: 1 when its owner — the brand, or
  *   the firm — has no other ACTIVE public row (planPublicHost's rule).
- * Refused: no row, a row that is not this custom hostname's, a row that is
+ * Refused: no row, a row that carries the adoption mark, a row that is not this custom hostname's, a row that is
  * neither pending nor active, a brand that is gone or retired.
  */
 async function planActivation(conn, hostname, cfId, { lock = false } = {}) {
@@ -1226,6 +1307,8 @@ async function planActivation(conn, hostname, cfId, { lock = false } = {}) {
   }
   const row = lock ? await readClientHost(conn, hostname, { lock: true }) : seen;
   if (!row || brandIdOf(row) !== brandIdOf(seen)) throw new Stop(`${hostname} changed under this run — run the stage again; nothing was written`);
+  // a row that carries the adoption mark is never turned on by this stage: an adoption leaves its row active as it stood
+  if (isAdopted(row)) throw new Stop(`${hostname} (id ${row.id}, status '${String(row.status).slice(0, 20)}') carries the adoption mark (${CF_ADOPTED_COLUMN}) — an adopted host is attached as it stands and is never turned on by this stage; nothing was written`);
   if (roleOf(row) !== 'public') throw new Stop(`${hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname — nothing was written`);
   if (row[CF_ID_COLUMN] == null || String(row[CF_ID_COLUMN]) !== cfId) throw new Stop(`${hostname} (id ${row.id}) does not hold the id of the custom hostname Cloudflare has for this name — nothing was written`);
   if (row.status !== 'pending' && row.status !== 'active') throw new Stop(`${hostname} has status '${String(row.status).slice(0, 20)}' (id ${row.id}) — only a pending row is turned active; nothing was written`);
@@ -1261,7 +1344,7 @@ async function activateLocked(conn, hostname, cfId) {
       await conn.query('COMMIT');
       return { wrote: false, row: plan.row, isPrimary: Number(plan.row.is_primary) };
     }
-    const [r] = await conn.query("UPDATE hosts SET status = 'active', is_primary = ? WHERE id = ? AND status = 'pending'", [plan.isPrimary, plan.row.id]);
+    const [r] = await conn.query(`UPDATE hosts SET status = 'active', is_primary = ? WHERE id = ? AND status = 'pending' AND ${CF_ADOPTED_COLUMN} IS NULL`, [plan.isPrimary, plan.row.id]);
     if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
     const made = await readClientHost(conn, hostname);
     if (!made || made.status !== 'active' || Number(made.is_primary) !== plan.isPrimary || String(made[CF_ID_COLUMN]) !== cfId || roleOf(made) !== 'public') {
@@ -1277,16 +1360,143 @@ async function activateLocked(conn, hostname, cfId) {
 }
 
 /**
- * May `hostname remove` touch this row? → null, or why not. Pure. Only a row
- * that IS a client hostname (it holds an id) or a pending one (an add that
- * stopped half-way): an active public row with no id is a host attached by
- * path routes, and switching it off would take a brand's links down.
+ * ADOPTION (S5e): an existing ACTIVE public row — a host the app serves
+ * already, on a road of its own — attached to the platform as a custom
+ * hostname. What `hostname add --adopt` would do with `hostname`, from the
+ * rows as they are; every refusal of adoptClientHost is made here.
+ * → { row, already }   already = the row holds an id (nothing to write)
+ * Refused: no row (a new hostname is born pending: plain `hostname add`), a
+ * row of another role, a row that is not active (pending is a born-pending
+ * client hostname; off is not a host).
  */
-function removalRefusal(row) {
+async function planAdoption(conn, hostname, { lock = false } = {}) {
+  if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
+  const row = await readClientHost(conn, hostname, { lock });
+  if (!row) throw new Stop(`${hostname} has no hosts row — --adopt attaches a host the app ALREADY serves (an existing active public row). A new hostname is added without --adopt and is born pending; nothing was written`);
+  if (roleOf(row) !== 'public') throw new Stop(`${hostname} is a hosts row with role '${row.role}' (id ${row.id}) — only a public host is attached as a custom hostname; nothing was written`);
+  if (row.status !== 'active') throw new Stop(`${hostname} is a public row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — --adopt takes a row the app serves today and leaves it as it is. A pending row is a client hostname on its way (hostname status); an off row is no host; nothing was written`);
+  const hasId = row[CF_ID_COLUMN] != null;
+  // an id without the mark: a client hostname that was born pending and turned on. Marking it now would change what
+  // `hostname remove` does with it, on this stage's word alone
+  if (hasId && !isAdopted(row)) throw new Stop(`${hostname} is an active client hostname already (id ${row.id}): it holds a custom hostname id and was NOT adopted — it was added without --adopt and turned on. There is nothing to adopt, and this stage does not mark such a row; nothing was written`);
+  if (!hasId && isAdopted(row)) throw new Stop(`${hostname} (id ${row.id}) carries the adoption mark (${CF_ADOPTED_COLUMN}) and no custom hostname id — not a state this script writes. Look at the row before anything is added to it; nothing was written`);
+  return { row, already: hasId };
+}
+
+const SAME_BUT_ID = ['id', 'hostname', 'role', 'is_primary', 'redirect_to_primary', 'brand_id', 'status'];
+const sameButId = (a, b) => !!a && !!b && SAME_BUT_ID.every((k) => String(a[k]) === String(b[k]));
+
+/**
+ * The database half of `hostname add --adopt --apply`, after the custom
+ * hostname exists at Cloudflare (id `cfId`): TWO columns of ONE row, in one
+ * statement — the NULL id of the active public row is filled and the
+ * adoption mark set (UTC). status, is_primary, redirect_to_primary and
+ * brand_id are not in the statement, and the row is read back inside the
+ * transaction and compared column by column. A row that holds this id and
+ * the mark already: nothing. A row that holds ANOTHER id: refused.
+ * → { wrote: 'id' | false, row }
+ */
+async function adoptClientHost(conn, hostname, cfId) {
+  if (!RE_CUSTOM_HOSTNAME_ID.test(String(cfId))) throw new Stop('Cloudflare\'s id of the custom hostname is not the 36-character id its API documents — nothing was written');
+  await assertHostsShape(conn);
+  await assertCustomHostnameColumn(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const plan = await planAdoption(conn, hostname, { lock: true });
+    const have = plan.row[CF_ID_COLUMN];
+    if (have != null && String(have) !== cfId) throw new Stop(`${hostname} (id ${plan.row.id}) holds the id of another custom hostname than the one Cloudflare has for this name — an earlier one of the same name. hostname release clears it; nothing was written`);
+    let wrote = false;
+    if (have == null) {
+      const [r] = await conn.query(`UPDATE hosts SET ${CF_ID_COLUMN} = ?, ${CF_ADOPTED_COLUMN} = UTC_TIMESTAMP() WHERE id = ? AND status = 'active' AND ${CF_ID_COLUMN} IS NULL AND ${CF_ADOPTED_COLUMN} IS NULL`, [cfId, plan.row.id]);
+      if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+      wrote = 'id';
+    }
+    const made = await readClientHost(conn, hostname);
+    if (!sameButId(made, plan.row) || String(made[CF_ID_COLUMN]) !== cfId || !isAdopted(made)) throw new Stop('the row read back is not the row as it stood with the id and the adoption mark added — nothing was committed');
+    await conn.query('COMMIT');
+    return { wrote, row: made };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    throw err;
+  }
+}
+
+/**
+ * May `hostname release` touch this row? → null, or why not. Pure. Only an
+ * ACTIVE public row that holds an id: release takes the id away and leaves
+ * the row a host of the app.
+ */
+const adoptedNotActive = (row) => `${row.hostname} carries the adoption mark (${CF_ADOPTED_COLUMN}) and its row has status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — a state no stage of this script writes, and none undoes: release acts on an ACTIVE row only, and a marked row is never switched off or turned on here. Look at the row in the SU db console and put it right there (an adopted host is an active row)`;
+function releaseRefusal(row) {
+  if (!row) return 'there is no hosts row of that name';
+  if (roleOf(row) !== 'public') return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
+  if (isAdopted(row) && row.status !== 'active') return adoptedNotActive(row);
+  if (row.status !== 'active') return `${row.hostname} is a row with status '${String(row.status).slice(0, 20)}' (id ${row.id}), not active — release is the undo of an adoption and leaves an ACTIVE row behind; a pending or an off client hostname is taken out by hostname remove`;
+  if (row[CF_ID_COLUMN] == null) return `${row.hostname} is an active public row with no custom hostname id (id ${row.id}) — it is not attached as a custom hostname: nothing to release`;
+  if (!isAdopted(row)) return `${row.hostname} is an active client hostname that was NOT adopted (id ${row.id}: no ${CF_ADOPTED_COLUMN}) — it was born pending and turned on, and the platform is its only road: release would leave an active host nothing can reach. Such a hostname is taken out by hostname remove`;
+  return null;
+}
+
+/**
+ * The database half of `hostname release --apply`, after the custom hostname
+ * is gone at Cloudflare: the id of the ACTIVE row → NULL, and nothing else —
+ * the row stays active, with its primary flag, its redirect and its owner.
+ * `cfId` = the id this run saw on the row (compare-and-swap).
+ * → { wrote, row }
+ */
+async function releaseClientHost(conn, hostname, cfId) {
+  await assertHostsShape(conn);
+  await assertCustomHostnameColumn(conn);
+  await conn.query('START TRANSACTION');
+  try {
+    const was = await readClientHost(conn, hostname, { lock: true });
+    if (was && roleOf(was) === 'public' && was.status === 'active' && was[CF_ID_COLUMN] == null && !isAdopted(was)) {
+      await conn.query('COMMIT');
+      return { wrote: false, row: was };
+    }
+    const why = releaseRefusal(was);
+    if (why) throw new Stop(`${why} — nothing was written`);
+    if (String(was[CF_ID_COLUMN]) !== String(cfId)) throw new Stop(`${hostname} (id ${was.id}) holds another custom hostname id than this run read — it changed under the run; run the stage again; nothing was written`);
+    const [r] = await conn.query(`UPDATE hosts SET ${CF_ID_COLUMN} = NULL, ${CF_ADOPTED_COLUMN} = NULL WHERE id = ? AND status = 'active' AND ${CF_ID_COLUMN} = ? AND ${CF_ADOPTED_COLUMN} IS NOT NULL`, [was.id, String(cfId)]);
+    if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    const row = await readClientHost(conn, hostname);
+    if (!sameButId(row, was) || row[CF_ID_COLUMN] != null || isAdopted(row)) throw new Stop('the row read back is not the row as it stood with the id and the adoption mark cleared — nothing was committed');
+    await conn.query('COMMIT');
+    return { wrote: true, row };
+  } catch (err) {
+    await conn.query('ROLLBACK').catch(() => {});
+    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    throw err;
+  }
+}
+
+/**
+ * Is this row a client hostname's at all? → null, or why not. Pure. Only a
+ * row that IS a client hostname (it holds an id) or a pending one (an add
+ * that stopped half-way): an active public row with no id is a host attached
+ * by path routes, and switching it off would take a brand's links down.
+ */
+function clientRowRefusal(row) {
   if (!row) return null;
   if (roleOf(row) !== 'public') return `${row.hostname} is a hosts row with role '${row.role}' (id ${row.id}), not a client hostname`;
   if (row[CF_ID_COLUMN] == null && row.status !== 'pending') return `${row.hostname} is a public row with no custom hostname id (id ${row.id}, status '${String(row.status).slice(0, 20)}') — a host attached by path routes, not a client hostname`;
   return null;
+}
+
+/**
+ * May `hostname remove` switch this row off? → null, or why not. Pure, and
+ * from the ROW alone: a row that carries the adoption mark is a host the app
+ * served before it was attached and serves on a road of its own — switched
+ * off, the name would go on arriving with no active row. It is refused
+ * whatever its status, whatever Cloudflare reports and whatever can or
+ * cannot be read elsewhere; `hostname release` is its way back.
+ */
+const ADOPTED_NO_WAY_OFF = 'ref/FRONT_DOOR_RUNBOOK.md, under "A client\'s own hostname (Cloudflare for SaaS)" — "An adopted host whose domain mapping is gone has no scripted way off"';
+function removalRefusal(row) {
+  if (isAdopted(row) && row.status !== 'active') return adoptedNotActive(row);
+  if (isAdopted(row)) return `${row.hostname} is an ADOPTED host (id ${row.id}: ${CF_ADOPTED_COLUMN} is set) — a host the app served before it was attached as a custom hostname. Its row is NEVER switched off by this script: the name would go on arriving with no active row, and every link sent on it would be dead. It is taken off the platform by hostname release, which deletes the custom hostname and leaves the row active — and which refuses too when the name's Cloud Run domain mapping is gone: ${ADOPTED_NO_WAY_OFF} says what is left then`;
+  return clientRowRefusal(row);
 }
 
 /** The row of `hostname` → off (so the app stops serving it within the host list's 60 s). One transaction. → { wrote, row, was } */
@@ -1302,7 +1512,8 @@ async function switchOffClientHost(conn, hostname) {
       await conn.query('COMMIT');
       return { wrote: false, row: was, was };
     }
-    const [r] = await conn.query("UPDATE hosts SET status = 'off' WHERE id = ? AND status IN ('active', 'pending')", [was.id]);
+    // the decision is made HERE, on the locked row, and restated in the statement: a row adopted since any earlier read is not written
+    const [r] = await conn.query(`UPDATE hosts SET status = 'off' WHERE id = ? AND status IN ('active', 'pending') AND ${CF_ADOPTED_COLUMN} IS NULL`, [was.id]);
     if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
     const row = await readClientHost(conn, hostname);
     if (!row || row.status !== 'off') throw new Stop('the row read back is not off — nothing was committed');
@@ -1343,6 +1554,6 @@ module.exports = {
   KEY_CUR, KEY_PREV, LOCK_NAME, SETTINGS_WAIT_S, WORKER_SPREAD_WAIT_S, ROTATE_MIN_AGE_S, TEST_DB,
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
   assertHostsShape, readHosts, HOST_ROLES, roleOf, hostRole, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, portalOwner, planPortalHost, ensurePortalHost, assertTestUrl,
-  CF_ID_COLUMN, CF_MIGRATION, hasCustomHostnameColumn, assertCustomHostnameColumn, clientHostIds, readClientHost, planClientHost, ensureClientHost, planActivation, activateClientHost,
-  removalRefusal, switchOffClientHost, nextMintingHost,
+  CF_ID_COLUMN, CF_MIGRATION, CF_ADOPTED_COLUMN, CF_ADOPTED_MIGRATION, isAdopted, hasAdoptedColumn, clientColumnsMissing, clientRowRefusal, hasCustomHostnameColumn, assertCustomHostnameColumn, clientHostIds, readClientHost, planClientHost, ensureClientHost, planActivation, activateClientHost,
+  removalRefusal, ADOPTED_NO_WAY_OFF, switchOffClientHost, nextMintingHost, planAdoption, adoptClientHost, releaseRefusal, releaseClientHost,
 };

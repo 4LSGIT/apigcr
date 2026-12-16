@@ -95,7 +95,7 @@ let ctl = {};
 try { ctl = JSON.parse(fs.readFileSync(path.join(__dirname, "control.json"), "utf8")); } catch (_) {}
 if (ctl.argsFile) fs.writeFileSync(ctl.argsFile, JSON.stringify(args));
 if (ctl.selfPid) fs.writeFileSync(ctl.selfPid, String(process.pid));
-if (ctl.envFile) fs.writeFileSync(ctl.envFile, JSON.stringify({ sa: process.env.GOOGLE_APPLICATION_CREDENTIALS, marker: process.env.YC_PROXY_TEST_MARKER, cf: ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN"].filter((k) => k in process.env), holdsFake: JSON.stringify(process.env).includes("stub-api-token-") }));
+if (ctl.envFile) fs.writeFileSync(ctl.envFile, JSON.stringify({ sa: process.env.GOOGLE_APPLICATION_CREDENTIALS, marker: process.env.YC_PROXY_TEST_MARKER, cf: ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN", "FRONT_DOOR_CF_ZONE_TOKEN"].filter((k) => k in process.env), holdsFake: JSON.stringify(process.env).includes("stub-api-token-") }));
 const mode = ctl.mode || "listen";
 if (ctl.slowExit) process.on("SIGTERM", () => setTimeout(() => process.exit(0), ctl.slowExit));
 if (mode === "exit") { console.error(${JSON.stringify(REAL.NO_ADC)}); process.exit(1); }
@@ -232,15 +232,16 @@ describe("ensureSqlProxy — against a real child process", () => {
     }
   });
 
-  test("the Cloudflare API token scripts/frontDoor.js reads from .env never reaches the proxy: the child's ACTUAL environment holds neither variable nor the value", async () => {
+  test("the Cloudflare API tokens scripts/frontDoor.js reads from .env never reach the proxy: the child's ACTUAL environment holds none of the three variables nor a value", async () => {
     const f = files(); const port = await freePort();
     control({ envFile: f.envFile });
-    const names = ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN"];
+    const names = ["FRONT_DOOR_CF_API_TOKEN", "CF_FULL_ACCESS_TOKEN", "FRONT_DOOR_CF_ZONE_TOKEN"];
     const saved = names.map((k) => process.env[k]);
     const savedMarker = process.env.YC_PROXY_TEST_MARKER;
     // deliberate fakes, as the front-door tests use  // secret-scan: allow
     process.env.FRONT_DOOR_CF_API_TOKEN = "stub-api-token-" + "T".repeat(30);
     process.env.CF_FULL_ACCESS_TOKEN = "stub-api-token-" + "U".repeat(30);
+    process.env.FRONT_DOOR_CF_ZONE_TOKEN = "stub-api-token-" + "V".repeat(30);   // zone --account other reads this one first (S5e)
     process.env.YC_PROXY_TEST_MARKER = "kept";
     try {
       const r = await ensureSqlProxy({ env: LOCAL_ENV, port, bin: fakeBin, logFile: f.logFile, pidFile: f.pidFile });
@@ -248,7 +249,7 @@ describe("ensureSqlProxy — against a real child process", () => {
       expect(r.status).toBe("started");
       const got = JSON.parse(fs.readFileSync(f.envFile, "utf8"));
       expect(got.marker).toBe("kept");                                    // the child did get this process's environment
-      expect(got.cf).toEqual([]);                                         // …without either variable
+      expect(got.cf).toEqual([]);                                         // …without any of the three variables
       expect(got.holdsFake).toBe(false);                                  // …or the value under any name
       expect(process.env.FRONT_DOOR_CF_API_TOKEN).toBe("stub-api-token-" + "T".repeat(30));   // the caller's own env untouched
     } finally {

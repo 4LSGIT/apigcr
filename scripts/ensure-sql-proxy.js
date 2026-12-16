@@ -278,7 +278,7 @@ async function ensureSqlProxy(opts = {}) {
     // The developer's login, not .env's service-account key: see the header.
     // Nor the Cloudflare API token scripts/frontDoor.js reads from .env: the proxy is
     // detached and long-lived, and has no use for it.
-    const { GOOGLE_APPLICATION_CREDENTIALS: _sa, FRONT_DOOR_CF_API_TOKEN: _cf1, CF_FULL_ACCESS_TOKEN: _cf2, ...childEnv } = process.env;
+    const { GOOGLE_APPLICATION_CREDENTIALS: _sa, FRONT_DOOR_CF_API_TOKEN: _cf1, CF_FULL_ACCESS_TOKEN: _cf2, FRONT_DOOR_CF_ZONE_TOKEN: _cf3, ...childEnv } = process.env;
     child = cp.spawn(bin, [d.instance, "--port", String(port)], { detached: true, stdio: ["ignore", fd, fd], env: childEnv });
     child.on("error", (err) => { spawnError = err; });
     child.on("exit", (code, signal) => { exited = { code, signal }; });

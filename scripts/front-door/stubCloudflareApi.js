@@ -161,8 +161,25 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
    * record is not there yet: both carry an error) → `active` / `pending_validation` (the record is seen; the
    * certificate is not issued) → `active` / `active`. → the record's new [status, ssl.status]
    */
+  // TXT validation [docs 2026-12-16, Cloudflare for SaaS "TXT" validation: ssl.method "txt"; a GET after creation
+  // carries ssl.validation_records[] { status, txt_name: "_acme-challenge.<hostname>", txt_value }]. INVENTED here, and
+  // nothing leans on it: the value itself (32 hex characters, as one of the documentation's own examples — the shape
+  // the script's masker would shred), that there is exactly one record, and that the list is emptied once the
+  // certificate is active. UNVERIFIED and deliberately modelled as the ruling hopes: the certificate of a `txt`
+  // hostname turns active (txtIssue) while the hostname itself is still `pending` — i.e. before the tenant's DNS points
+  // at the zone. Whether Cloudflare does that for a hostname whose zone is already on Cloudflare is what the first
+  // real run settles.
+  const txtRecords = (rec) => [{ status: 'pending', txt_name: `_acme-challenge.${rec.hostname}`, txt_value: crypto.createHash('md5').update('stand-in dcv ' + rec.id).digest('hex') }];
+  /** the tenant has created the TXT record: the certificate is issued; the hostname's own status does not move */
+  const txtIssue = (rec) => { rec.ssl.status = 'active'; delete rec.ssl.validation_records; delete rec.ssl.validation_errors; return [rec.status, rec.ssl.status]; };
   const walk = (rec) => {
     const at = `${rec.status}/${rec.ssl.status}`;
+    if (rec.ssl.method === 'txt' && at === 'pending/initializing') {
+      rec.ssl.status = 'pending_validation';
+      rec.ssl.validation_records = txtRecords(rec);
+      rec.verification_errors = ['stand-in: custom hostname does not CNAME to this zone.'];
+      return [rec.status, rec.ssl.status];
+    }
     if (at === 'pending/initializing') {
       rec.ssl.status = 'pending_validation';
       rec.verification_errors = ['stand-in: the hostname does not point at the zone yet'];
@@ -271,10 +288,19 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     // ── a client's own hostname (a landing host): the dead end comes first, as the host middleware does in the app.
     //    app.on.landing = true; deadUrl = the site a dead end goes to (none: 404); open = one path that is NOT a dead
     //    end and answers 200, as the staff app would (the app does not take the host for a landing host) ──
+    // ── an ADOPTED host before its DNS change: the name is NOT at the platform — the app answers it on its own road
+    //    (a Cloud Run domain mapping), as a landing host and not for the front door: no cf-ray on any answer, and the
+    //    diagnostic path is a dead end like any other. app.on.direct = true; deadUrl / canonical as below ──
+    if (!!app.on && app.on.direct === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4')) {
+      const own = landingHostAnswer(method, url, { fromFrontDoor: false, deadUrl: app.on.deadUrl || null, canonical: app.on.canonical || null });
+      if (own) return own;
+      return { status: 200, body: {}, raw: true };
+    }
     if (!!app.on && app.on.landing === true && headers.host === app.on.throughHost && !url.startsWith('/client/v4')) {
       if (app.on.open && url === app.on.open) return { status: 200, text: '<!doctype html><title>the staff app</title>', headers: { 'content-type': 'text/html; charset=utf-8' } };
-      const dead = landingHostAnswer(method, url, { fromFrontDoor: true, deadUrl: app.on.deadUrl || null });
-      if (dead) return app.on.deadCache ? { ...dead, headers: { ...dead.headers, 'cache-control': app.on.deadCache } } : dead;
+      const dead = landingHostAnswer(method, url, { fromFrontDoor: true, deadUrl: app.on.deadUrl || null, canonical: app.on.canonical || null });
+      // through Cloudflare, so with a cf-ray — on a dead end and a redirect as on any answer (`hostname release` reads it)
+      if (dead) return { ...dead, headers: { ...dead.headers, 'cf-ray': '8f0000000000stub-DTW', ...(app.on.deadCache ? { 'cache-control': app.on.deadCache } : {}) } };
     }
     // ── a FIRM's whole public host (a landing host on every path), and the app host its cross-host cache proof asks:
     //    app.on.firm = true; canonical = the primary a redirecting row (`www`) sends every GET to; deadUrl / open /
@@ -503,7 +529,7 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
   const server2 = http.createServer(listener);
 
   return {
-    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, addSaasZone, seedHostname, walk, app,
+    requests, unmodelled, scripts, fail, routes, domains, zoneId, zoneName, zones, zoneState, addZone, addSaasZone, seedHostname, walk, txtIssue, app,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     listenAlso: () => new Promise((resolve) => server2.listen(0, '127.0.0.1', () => resolve(server2.address().port))),
     close: () => new Promise((resolve) => { server.closeAllConnections(); server2.closeAllConnections(); const done = () => server.close(() => resolve()); if (server2.listening) server2.close(done); else done(); }),

@@ -293,6 +293,28 @@ suite('hosts on the real engine', () => {
     expect((await col(COLUMN.name)).comment).toBe(COLUMN.comment);
   });
 
+  test('the table AFTER scripts/hostsS5eAdoptedAt.js — cf_adopted_at standing after the column — is still a run with nothing to do; any OTHER column after it is refused as before', async () => {
+    expect((await crun({ apply: true })).err).toBeNull();
+    await conn.query('ALTER TABLE hosts ADD COLUMN `cf_adopted_at` datetime DEFAULT NULL');
+    const before = await cols();
+    for (const apply of [false, true]) {
+      const again = await crun({ apply });
+      expect(again.err).toBeNull();
+      expect(again.log).toMatch(/GO — hosts has cf_custom_hostname_id and the comment of status names pending; nothing to do\.$/);
+    }
+    expect(await cols()).toEqual(before);
+    await conn.query('ALTER TABLE hosts ADD COLUMN `somebody_elses` int DEFAULT NULL');
+    for (const apply of [false, true]) {
+      const r = await crun({ apply });
+      expect(r.err && r.err.message).toMatch(/exists but is not the last column/);
+      expect(r.log).not.toMatch(/GO —/);
+    }
+    // …and a column standing between the two is not "the mark after it" either
+    await conn.query('ALTER TABLE hosts DROP COLUMN `somebody_elses`, DROP COLUMN `cf_adopted_at`');
+    await conn.query('ALTER TABLE hosts ADD COLUMN `between` int DEFAULT NULL, ADD COLUMN `cf_adopted_at` datetime DEFAULT NULL');
+    expect(((await crun()).err || {}).message).toMatch(/exists but is not the last column/);
+  });
+
   test.each([
     ['another length', 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL', COLUMN.comment, '', /exists as varchar\(36\)\|YES\|NULL/],
     ['NOT NULL', "varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT ''", COLUMN.comment, '', /exists as varchar\(64\)\|NO\|/],

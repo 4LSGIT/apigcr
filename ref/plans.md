@@ -486,13 +486,13 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
 - **Built and rehearsed, never run (hosts-routes S5b; AI_CONTEXT §0 "Front
   door", rollout tooling):** a client's own hostname by API — Cloudflare for
   SaaS custom hostnames. `scripts/frontDoor.js` `platform` and `hostname add |
-  status | remove`, `check` / `prove` for such a row, the migration
+  status | remove | release`, `check` / `prove` for such a row, the migration
   `scripts/hostsS5bCustomHostname.js` (`hosts.cf_custom_hostname_id`, the
   `pending` status in the `hosts.status` comment — not yet run on
   production), and `ref/FRONT_DOOR_RUNBOOK.md` "A client's own hostname
   (Cloudflare for SaaS)". Proven against the stand-in API and a scratch MySQL
   only: NO stage has run against the real account, and the platform zone is
-  not in the account yet. Still to do:
+  not in the platform's account yet. Still to do:
   - **The platform zone and the first client hostname.** By the runbook
     section: the zone, Cloudflare for SaaS enabled, the fallback origin, the
     CNAME target, the Cache Rule, the route `*/*`, the migration, `platform`,
@@ -519,8 +519,12 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     per hostname, it needs a proof that carries no credential.
   - **A removed hostname is not added again over its old row** (`off` with
     the old id): the stage refuses; the row is deleted by hand first.
-  - **An apex** cannot carry the CNAME; Cloudflare's apex proxying is an
-    Enterprise add-on.
+  - **An apex** is attached only where its zone is hosted at Cloudflare
+    (`hostname add --apex`: the public `NS` records all end in
+    `.ns.cloudflare.com`, so a `CNAME` at the apex is flattened). Anywhere
+    else it cannot carry the CNAME, and Cloudflare's own apex proxying is an
+    Enterprise add-on. UNPROVEN that a flattened apex `CNAME` activates a
+    custom hostname.
 - **The rollout script (hosts-routes S4b2):** `scripts/frontDoor.js` — the
   stages `check`, `deploy`, `secret`, `rotate`, `host`, `prove` — and
   `ref/FRONT_DOOR_RUNBOOK.md`, the order they run in with the three steps that
@@ -572,8 +576,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     service svpcac; busiest hour 1,150). The limit is account-wide, so the
     brand site Worker `vmc-static-site` counts against it (unmeasured). By
     count Paid is insurance at the crossover, not a prerequisite; Fred's
-    ruling (2026-12-11) is Paid before the first record is proxied, either
-    way — with routes that fail
+    ruling (2026-12-11) is Paid before the firm's first name is pointed at
+    the platform, either way — with routes that fail
     closed, a day past the limit is an outage until midnight UTC:
     the Free plan allows 100,000 requests a day and 10 ms of CPU per request
     (Cloudflare's pricing page, read 2026-12-08). Past the daily limit Cloudflare answers error 1027;
@@ -718,15 +722,69 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     `routes/badge-ask-route.js` mounts pathless `express.raw` / `express.json`
     parsers that therefore apply to every route loaded after it — scoping
     those is a server-wide cleanup, not this arc's.
-- **The crossover's script pieces are built (hosts-routes S5d), dark, and
-  have never met the real account** (the firm's own public hosts, `4lsg.com`
-  and `www.4lsg.com`, whole behind the Worker — the procedure is
-  `ref/FRONT_DOOR_RUNBOOK.md`, "The firm's own hosts (4lsg.com, www)", with
-  its UNVERIFIED list). `check` and `prove` judge a FIRM's public row
-  (`brand_id` NULL, no custom-hostname id) as a whole hostname, a row that
-  redirects to its primary is asked by `POST`, `check` reads the Cloud Run
-  domain mapping that is the undo, and the read-only `zone` stage holds the
-  zone at Cloudflare to a saved export of the old DNS host. What that leaves:
+- **The crossover — the firm as the platform's first tenant — is built
+  (hosts-routes S5e), dark, and has never met the real accounts.** Fred,
+  2026-12-16: the platform's Cloudflare account holds only the platform; the
+  zone `4lsg.com` moves to Cloudflare in the firm's OWN account, and
+  `4lsg.com` / `www.4lsg.com` are attached to the platform as client
+  hostnames (Cloudflare for SaaS), their active rows ADOPTED as they stand.
+  The procedure is `ref/FRONT_DOOR_RUNBOOK.md`, "The firm's own hosts
+  (4lsg.com, www)". The script's side: `hostname add --adopt [--apex]
+  [--dcv txt]` (one POST, then the id and the adoption mark in one
+  statement), `hostname status` for an attached name, `hostname release`
+  (the undo: the row stays active), `check` / `prove` reading "attached,
+  the tenant's DNS not yet pointed" as a NO-GO that says nothing is wrong
+  and nothing is proven, and `zone --account other`. VMC's zone may later move
+  out of the platform account the same way. What that leaves:
+  - **Unproven until the first real run:** that a flattened, DNS-only apex
+    `CNAME` activates a custom hostname; that a certificate can be issued
+    BEFORE the cutover by TXT validation for a name whose zone is already
+    on Cloudflare (if not, the cutover has a gap of certificate errors —
+    `www` goes first to find out); what a hostname Cloudflare holds but the
+    app has no active row for answers through this path; the shape of
+    `ssl.validation_records`; whether a zone list asked by name shows every
+    account the token sees; whether Google renews a domain mapping's
+    certificate while the name's DNS points elsewhere.
+  - **The migration `scripts/hostsS5eAdoptedAt.js` has not run on
+    production.** It adds `hosts.cf_adopted_at`, the mark that tells an
+    adopted host from a client hostname born pending (both are active
+    public rows holding an id). Until Fred runs `--apply`, every `hostname`
+    stage and `check` / `prove` of a client hostname is a NO-GO naming the
+    command; nothing else is affected (the app does not read the column).
+  - **An adopted host whose Cloud Run domain mapping is gone has no
+    scripted way off the platform.** A row with the mark is never switched
+    off by the script (`hostname remove` refuses it, whatever gcloud says),
+    and `hostname release` refuses to leave an active row nothing serves.
+    The ways on are to put the mapping back or to leave the hostname
+    attached; a `--force` for switching such a row off was not built — it
+    is the one write that makes every link on the name dead.
+  - **gcloud is still asked where the question is about today** — whether
+    the name's own road stands (`directRoad` in `scripts/frontDoor.js`):
+    `hostname add --adopt`, `hostname release`, and `hostname status` /
+    `check` of an adopted host. Those need gcloud logged in with its `beta`
+    component; a host whose own road is not a domain mapping cannot be
+    adopted.
+  - **A path-routed or Worker-routed host cannot be adopted** (an active
+    public row with no domain mapping: refused, "not built"). Moving VMC's
+    host onto the tenant route needs that built, or its row re-created.
+  - **The firm's hostnames now depend on the platform zone** — its `*/*`
+    route, fallback origin and Cache Rule — like every tenant's. The way
+    back is the firm's own DNS record; the Cloud Run domain mappings stay
+    for that, and nothing pages when one of them or its certificate goes (a
+    monthly `check --host` read by eye).
+  - **No keyed proof is ever made on these names** (the host the app
+    derived, the visitor's address, the uploads, the cross-host cache
+    proof): they are client hostnames to the script. Proven with the key on
+    an app host only.
+  - **The fallback** — a Worker route on the firm's zone, which needs that
+    zone in the account that holds the Worker, against the ruling — is the
+    S5d work: `check` and `prove` judge a FIRM's public row (`brand_id`
+    NULL, no custom-hostname id) as a whole hostname, and `check` reads the
+    domain mapping that is the undo. Kept, rehearsed, a labelled subsection
+    of the runbook; taking it is Fred's decision.
+  Still open from the S5d work — the read-only `zone` stage (the zone at
+  Cloudflare held to a saved export of the old DNS host), which serves both
+  routes, and the fallback's `check` / `prove`:
   - **`brand_id` decides whole-host or path-routed.** If a brand's host is
     ever handed whole to the app, the row needs a marker saying so.
   - **`zone` is told which names are proxied (`--proxied`), it does not work

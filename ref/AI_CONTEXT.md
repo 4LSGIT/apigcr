@@ -222,8 +222,9 @@ body. Governing migrations in `ref/migrations/`.*
   `roleOf` mirrored: case and trailing spaces aside, no role = public; `readHosts` returns rows
   already read so); a role outside app / public / portal is a NO-GO naming the row, never a
   fallback kind. The keyless answer shows our app answered, not that nothing sits in front of it. A FIRM's own public host (a public row with no brand and no custom
-  hostname id — `brand_id` decides; hosts-routes S5d, built and rehearsed against the stand-in only, never run for real; runbook,
-  "The firm's own hosts (4lsg.com, www)") is the app on every path, so it is judged as a WHOLE hostname: by a route `<host>/*`
+  hostname id — `brand_id` decides; hosts-routes S5d, built and rehearsed against the stand-in only, never run for real; in the
+  runbook's "The firm's own hosts (4lsg.com, www)" this is the FALLBACK — the procedure there attaches the firm's hosts as client
+  hostnames, ADOPTION below) is the app on every path, so it is judged as a WHOLE hostname: by a route `<host>/*`
   only — a Custom Domain is a ✗ in `check` and a refusal in `prove`, because it replaces the DNS record whose "DNS only" switch is
   the undo — and `check` reads the Cloud Run domain mapping that undo rests on (`gcloud beta run domain-mappings describe`; READ and
   missing / not ready / another service's is a ✗ — a NO-GO while the host is neither routed nor answered through Cloudflare, a ✗
@@ -237,7 +238,7 @@ body. Governing migrations in `ref/migrations/`.*
   line, the keyless question and every keyed request are a POST there, and its boundary is "every GET is the 302 to the same path
   on the primary"; the stand-in's copy of that step is pinned to `routes/pageLanding.js` — change the canonicalize step or
   `landingAllowed`'s `/theme.css` / `/api/manage-config` lines and the copy in one slice. `zone --export <file> [--zone]
-  [--proxied a,b]` is READ-ONLY and writes nothing (no database, GET only, the API token of the `hostname` stages; no child but
+  [--proxied a,b] [--account other]` is READ-ONLY and writes nothing (no database, GET only, the API token of the `hostname` stages; no child but
   the `git rev-parse` that finds the config when `--config` is not given): the export is a hand-made copy of the old DNS host
   (`scripts/front-door/zoneExport.js`: the strict JSON format, a strict Markdown-table converter that refuses whatever it would
   skip or guess, how records compare; the export stays out of the repo), so THREE things are held to each other — the OLD HOST's
@@ -249,16 +250,25 @@ body. Governing migrations in `ref/migrations/`.*
   never compared as text (a `!`). Not found by anything: a record at a name nobody listed. `--proxied` is the exact set of proxied names; an entry marked
   `"drop": true` with a `"reason"` is deliberately not copied and a ✗ if found; a name ending `<zone>.<zone>` (a registrar that
   appends the zone to a host typed in full) is dead and must be entered under that real name or marked dropped — never as typed,
-  which at Cloudflare lands on the apex; no `TXT` value is ever printed. A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
-  only, never run against the real account; the platform zone is not in the account yet; runbook, "A client's own hostname
+  which at Cloudflare lands on the apex; no `TXT` value is ever printed. `--account other` (the firm's zone as a tenant's, Fred
+  2026-12-16: the platform's account holds only the platform) wants the zone in `FRONT_DOOR_OTHER_ACCOUNT_ID` and NOT in
+  `CLOUDFLARE_ACCOUNT_ID` (a ✗ if the token sees it there), and reads `FRONT_DOOR_CF_ZONE_TOKEN` before the other two token
+  variables — masked, kept from every child (`ALL_TOKEN_VARS`; `scripts/ensure-sql-proxy.js` strips it too) and fake-only in a
+  rehearsal, like them; a DNS-only `CNAME` at the zone's apex in both the export and the list is flattened, so it is compared at
+  the API only (a `!`). A CLIENT's own hostname (hosts-routes S5b; built and rehearsed against the stand-in
+  only, never run against the real account; the platform zone is not in the platform's account yet; runbook, "A client's own hostname
   (Cloudflare for SaaS)") is a custom hostname on the platform zone (`FRONT_DOOR_PLATFORM_ZONE`, whose route `*/*` names the
   Worker) and a `public` row that also carries Cloudflare's id, `hosts.cf_custom_hostname_id`
-  (`scripts/hostsS5bCustomHostname.js`, CHECK / `--apply`; every stage that needs the column is a NO-GO naming it until then) —
-  the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove
-  --host <h> [--brand <id>]`; these are the one place the script writes to Cloudflare's API itself, with an API token from the
+  (`scripts/hostsS5bCustomHostname.js`, then `scripts/hostsS5eAdoptedAt.js` for `hosts.cf_adopted_at` — each CHECK / `--apply`; every stage
+  that reads or writes a client hostname's row is a NO-GO naming the missing one until then) —
+  the id is what makes a row a client hostname to the script. Stages `platform` (read-only) and `hostname add | status | remove | release
+  --host <h> [--brand <id>]` (`add` also `--dcv http|txt`, `--apex`, `--adopt`); these are the one place the script writes to Cloudflare's API itself, with an API token from the
   environment (`FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN`; masked like every secret), never wrangler's login. Rules:
   the app must run mode `accept` or `enforce` (`platform`, `hostname add` and `hostname status --apply` are a NO-GO in `off` or
   when the mode cannot be read: `off` refuses no host, so a pending name would get the staff app);
+  an apex is refused unless `--apex` AND its public NS records, read, all end `.ns.cloudflare.com` (a zone hosted at Cloudflare
+  flattens an apex CNAME); `--dcv txt` makes `hostname status` print the certificate's TXT record whole (`masker.allow` — public
+  DNS data, never the token) and read NOT READY until `ssl.status` is active;
   the row is inserted `pending` — a status `lib/publicHosts.js` does not load — never primary, and turned `active` only by
   `hostname status --apply` when Cloudflare reports the hostname AND its certificate active AND, before the write, the whole
   platform judgement holds and the name itself, asked without a key per address family, answers the app's refusal of an unknown
@@ -268,7 +278,25 @@ body. Governing migrations in `ref/migrations/`.*
   its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
   activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then
   asks Cloudflare — with Cloudflare down or the token missing it is a NO-GO saying the row IS off and the DELETE is still to do;
-  a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming `remove`,
+  ADOPTION (hosts-routes S5e, the firm as the first tenant; rehearsed against the stand-in only): `hostname add --adopt` attaches
+  an existing ACTIVE public row as it stands — ONE POST, then ONE statement writing `cf_custom_hostname_id` and the MARK
+  `cf_adopted_at` = `UTC_TIMESTAMP()` (the row read back and compared in the transaction) — and `hostname release` is its undo:
+  Cloudflare's DELETE first, then the id and the mark cleared in one statement, the row left ACTIVE, refused while the name still
+  answers with a `cf-ray`. INVARIANT: what a row IS comes from the mark, never from anything read outside the database — a row
+  with `cf_adopted_at` set is never switched off by the script (`remove` refuses it before gcloud or Cloudflare is asked, the
+  switch-off `UPDATE` restates `cf_adopted_at IS NULL` on the locked row, and no line names `remove --apply` for it; `wayOut`
+  picks release or remove from the mark; a plain `hostname add` refuses a marked row up front in lib `planClientHost`, and the
+  two statements that write a pending row — the id filled, the row turned active — restate `cf_adopted_at IS NULL`). A marked
+  row that is not active is a hand state: status, release and remove say so and name no command. `directRoad` — the name's Cloud Run domain mapping read by gcloud (`own` | `none` |
+  `other` | `notready` | `unread`; "none" only on gcloud's NOT_FOUND naming that host and kind DOMAIN_MAPPING; `gcloud beta` run
+  only after `gcloud info` lists the component) — answers one run-time question, whether the name's own road stands today: only
+  `own` permits adopt and release, and `status` / `check` of an attached adopted host say a road that does not stand as a NO-GO.
+  `remove` asks gcloud nothing. `hostname status` never changes an adopted row's status or primary; attached-and-not-yet-pointed
+  is a GO in `status` (the stage that says what to do next) and a NO-GO "nothing proven yet, and nothing wrong" in `check` and
+  "nothing to prove yet" in `prove` (exit 1 both); after the tenant's DNS change the row is proven as any client row; an
+  adoption that stopped half-way (a custom hostname, an active row without its id) is looked up and named by `status` and
+  `check`; a hostname Cloudflare reports gone, replaced, moved, blocked or being deleted under a live row is a NO-GO naming
+  `remove` (or `release`, by the row's mark),
   never an automatic write, and an active row is left alone only while the hostname reads `active` or `active_redeploying`; ANY
   route of the platform zone that does not name the Worker is a fault. A rehearsal (`FRONT_DOOR_STUB=1`) refuses any API token
   that is not a fake (`stub-…`): a real token is never sent to a stand-in. And NO request to a client hostname carries the session key, on any path:

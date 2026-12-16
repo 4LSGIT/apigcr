@@ -57,6 +57,18 @@
  *     The `zone` stage is not rehearsed at all (it refuses under
  *     FRONT_DOOR_STUB=1): tests/frontDoorScript.test.js replaces its API and
  *     its resolver.
+ *   - ADOPTION (step 15): the firm's `www` and apex, active rows already,
+ *     attached with `hostname add --adopt`, read with `hostname status`,
+ *     pointed, proven without a key, and released. The name's own road is a
+ *     list in FRONT_DOOR_STUB_DOMAIN_MAPPINGS (gcloud is not asked) and the
+ *     apex's NS records a table in FRONT_DOOR_STUB_DNS (no resolver is). The
+ *     stand-in's TXT validation is modelled as the ruling HOPES Cloudflare
+ *     behaves — a certificate issued while the hostname is still pending
+ *     (stubCloudflareApi.js txtRecords / txtIssue say what is invented). It
+ *     shows what the script sends, writes and concludes — not that a
+ *     flattened apex CNAME activates a custom hostname, nor that a
+ *     certificate can be had before the cutover for a zone already at
+ *     Cloudflare: the first real run settles both.
  */
 'use strict';
 
@@ -86,6 +98,8 @@ const PZ = 'client-hosts.test';
 const CLIENT = 'book.client-firm.test';
 const API_TOKEN = 'stub-api-token-' + 'Q'.repeat(30);
 const MIGRATION = path.join(ROOT, 'scripts', 'hostsS5bCustomHostname.js');
+// …and the one after it: the mark of an adopted host (S5e). Both run in step 13, each a CHECK and then --apply
+const MIGRATION_ADOPTED = path.join(ROOT, 'scripts', 'hostsS5eAdoptedAt.js');
 // the firm's own public hosts — the crossover: a zone of the account whose apex is the app on every path, and its
 // `www`, whose row redirects every GET to that apex
 const FIRM_PUB = 'firm-site.test';
@@ -681,6 +695,26 @@ function runStage(args, env, script = SCRIPT) {
       say(m.out.trim().split('\n').map((l) => '   | ' + l).join('\n'));
       check('GO, exit 0', m.code === 0 && m.last.startsWith('GO — '), m.last);
     }
+    // the id column is there; the mark of an adopted host is not: still no hostname stage runs, and each names THAT migration
+    r = await st13('platform: in order — and the hosts table has the id column but not the adoption mark', ['platform'], true);
+    check('GO; a ! for the missing column; next is the second migration', /! hosts\.cf_adopted_at\s+the column does not exist/.test(r.out) && r.last.endsWith('The hosts table is not: the migration that marks an adopted host has not run. Next: node scripts/hostsS5eAdoptedAt.js (a read-only CHECK), then with --apply'), r.last);
+    for (const [what, args] of [['add', ['hostname', 'add', '--host', CLIENT, '--brand', '7', '--apply', '--allow-unlanded']], ['add --adopt', ['hostname', 'add', '--host', CLIENT, '--adopt', '--apply', '--allow-unlanded']], ['status', ['hostname', 'status', '--host', CLIENT]], ['remove', ['hostname', 'remove', '--host', CLIENT, '--apply', '--allow-unlanded']], ['release', ['hostname', 'release', '--host', CLIENT, '--apply', '--allow-unlanded']]]) {
+      r = await st13(`hostname ${what}: the adoption-mark migration has not run`, args, false);
+      check('NO-GO naming that migration as a command — not the engine\'s "Unknown column"; nothing was asked of Cloudflare', /hosts has no column `cf_adopted_at`/.test(r.last) && /node scripts\/hostsS5eAdoptedAt\.js \(a read-only CHECK\), then node scripts\/hostsS5eAdoptedAt\.js --apply/.test(r.last) && !/Unknown column/.test(r.out) && r.reqs.length === 0, r.last.slice(0, 240));
+    }
+    for (const args of [[], ['--apply'], []]) {
+      say(`\n── the adoption-mark migration ${args[0] || '(CHECK)'}\n   $ node scripts/hostsS5eAdoptedAt.js ${args.join(' ')}`);
+      const m = await runStage(args, { PATH: process.env.PATH, HOME: process.env.HOME, HOSTS_S5E_TEST_DB_URL: DB_URL }, MIGRATION_ADOPTED);
+      say(m.out.trim().split('\n').map((l) => '   | ' + l).join('\n'));
+      check('GO, exit 0', m.code === 0 && m.last.startsWith('GO — '), m.last);
+    }
+    {
+      const [[c]] = await conn.query("SELECT COLUMN_TYPE AS t, IS_NULLABLE AS n, ORDINAL_POSITION AS pos, (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts') AS total, (SELECT COUNT(*) FROM hosts WHERE cf_adopted_at IS NOT NULL) AS marked FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' AND COLUMN_NAME = 'cf_adopted_at'");
+      check('hosts.cf_adopted_at exists: datetime, nullable, the last column, NULL on every row', !!c && c.t === 'datetime' && c.n === 'YES' && Number(c.pos) === Number(c.total) && Number(c.marked) === 0, JSON.stringify(c));
+      // the first migration, run again on the table as it now stands, still has nothing to do
+      const m = await runStage([], { PATH: process.env.PATH, HOME: process.env.HOME, HOSTS_S5B_TEST_DB_URL: DB_URL }, MIGRATION);
+      check('the first migration, run again after the second: nothing to do, exit 0', m.code === 0 && /nothing to do\.$/.test(m.last), m.last);
+    }
     r = await st13('platform: everything in order, with CF_FULL_ACCESS_TOKEN as the only token variable', ['platform'], true, { ...env, CF_FULL_ACCESS_TOKEN: API_TOKEN });
     check('GO; next is hostname add; the token came from the second variable', /the API token comes from CF_FULL_ACCESS_TOKEN/.test(r.out) && r.last === `GO — the platform zone ${PZ} is ready for client hostnames. 0 of 100 included hostnames are used. Next: node scripts/frontDoor.js hostname add --host <the client's hostname> [--brand <id>]`, r.last);
 
@@ -758,7 +792,7 @@ function runStage(args, env, script = SCRIPT) {
     cr = await clientRow();
     check('the row is active; brand 7 has a primary public host already, so this one is not primary; the 60 s wait is named', cr[0].status === 'active' && Number(cr[0].is_primary) === 0 && cr[0].cf === rec.id && /within 60 s/.test(r.last) && r.last.endsWith(`Next: node scripts/frontDoor.js check --host ${CLIENT}`), r.last);
     check('the brand\'s other public host is still its primary', Number((await pubRows())[0].is_primary) === 1);
-    r = await st13('hostname status --apply again', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], true);
+    r = await st13('hostname status --apply again', ['hostname', 'status', '--host', CLIENT, '--apply', '--allow-unlanded'], true, envHost);
     check('nothing to write', /nothing to write/.test(r.last));
 
     // check: judged from the platform zone and the custom hostname record
@@ -936,6 +970,123 @@ function runStage(args, env, script = SCRIPT) {
     check('step 14: nothing was changed anywhere — every API request was a GET', mutating(all14).length === 0);
     check('step 14: the session key went only to the diagnostic path', keyed(all14).every((q) => q.url.replace(/\?.*/, '') === DIAG_PATH));
 
+    // ── 15. the firm as the first tenant: adopt → status → the DNS change → status → the DNS back → release ──
+    say('\n── 15. ADOPTION: the firm\'s own www and apex, served already, attached as they stand — then released');
+    const mark15 = stub.requests.length;
+    const CF_NS = ['ada.ns.cloudflare.com', 'bob.ns.cloudflare.com'];
+    const env15 = {
+      ...envApi, YC_SESSION_KEY: SESSION_KEY, FRONT_DOOR_STUB_HOST_URL: origin,
+      // the stand-ins for gcloud's domain mappings and for the public resolver: a rehearsal asks neither
+      FRONT_DOOR_STUB_DOMAIN_MAPPINGS: `${FIRM_PUB},${FIRM_WWW}`, FRONT_DOOR_STUB_DNS: JSON.stringify({ [`NS ${FIRM_PUB}`]: CF_NS }),
+    };
+    const st15 = (title, args, expectOk, runEnv = env15) => stage(title, args, expectOk, saas, runEnv);
+    const whole = async (h) => (await conn.query('SELECT * FROM hosts WHERE hostname = ?', [h]))[0][0] || null;
+    const butId = (row) => { const { cf_custom_hostname_id: _cf, cf_adopted_at: _a, updated_at: _u, ...rest } = row; return JSON.stringify(rest); };
+    const viaName = (reqs) => reqs.filter((q) => q.headers.host === THROUGH && !q.url.startsWith('/client/v4'));
+    const cfRec = (h) => pz.saas.hostnames.find((x) => x.hostname === h) || null;
+    // the name before its DNS change: the app answers it on its own road (no cf-ray); after it: through Cloudflare
+    const ownRoad = (h) => ({ key: SESSION_KEY, host: h, kind: 'public', mode: 'accept', throughHost: THROUGH, cache: null, direct: true, canonical: h === FIRM_WWW ? FIRM_PUB : null });
+    const pointed = (h) => ({ key: SESSION_KEY, host: h, kind: 'public', landing: true, mode: 'accept', throughHost: THROUGH, cache: null, canonical: h === FIRM_WWW ? FIRM_PUB : null });
+    const wwwStart = await whole(FIRM_WWW);
+    const apexStart = await whole(FIRM_PUB);
+    const posts15 = pz.saas.posts.length;
+    const deletes15 = pz.saas.deletes.length;
+    check('the two rows as step 14 left them: active public rows of the firm with no custom hostname id — the apex primary, www redirecting', wwwStart.status === 'active' && Number(wwwStart.redirect_to_primary) === 1 && wwwStart.cf_custom_hostname_id == null && wwwStart.cf_adopted_at === null && apexStart.status === 'active' && Number(apexStart.is_primary) === 1 && apexStart.cf_custom_hostname_id == null && apexStart.cf_adopted_at === null);
+
+    stub.app.on = ownRoad(FIRM_WWW);
+    r = await st15('hostname add (no --adopt) for a host the app already serves', ['hostname', 'add', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], false);
+    check('NO-GO naming --adopt; no POST', /attached AS IT STANDS by hostname add --adopt, which writes the id and the adoption mark and nothing else/.test(r.last) && pz.saas.posts.length === posts15, r.last.slice(0, 260));
+    r = await st15('hostname add --adopt for a name with NO road of its own', ['hostname', 'add', '--host', FIRM_WWW, '--adopt', '--apply', '--allow-unlanded'], false, { ...env15, FRONT_DOOR_STUB_DOMAIN_MAPPINGS: '' });
+    check('NO-GO: adoption keeps the name\'s own road as the undo, and there is none; no POST, the row as it was', /--adopt attaches a host the app serves on a road of its own/.test(r.last) && pz.saas.posts.length === posts15 && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(wwwStart), r.last.slice(0, 260));
+    r = await st15('hostname add --adopt --dcv txt (read-only)', ['hostname', 'add', '--host', FIRM_WWW, '--adopt', '--dcv', 'txt'], true);
+    check('says the TWO columns --apply writes — the id and the adoption mark — and that the tenant\'s DNS is not changed yet; no POST', /write Cloudflare's id and the adoption mark into the ACTIVE row \(id \d+\) and nothing else of it/.test(r.last) && /a certificate by TXT validation/.test(r.last) && /The tenant's DNS is NOT changed yet/.test(r.last) && r.last.endsWith(`hostname add --host ${FIRM_WWW} --adopt --dcv txt --apply`) && mutating(r.reqs).length === 0, r.last);
+    r = await st15('hostname add --adopt --dcv txt --apply', ['hostname', 'add', '--host', FIRM_WWW, '--adopt', '--dcv', 'txt', '--apply', '--allow-unlanded'], true);
+    const wwwRec = cfRec(FIRM_WWW);
+    let w = await whole(FIRM_WWW);
+    check('ONE POST { hostname, ssl: { method: txt, type: dv } }', pz.saas.posts.length === posts15 + 1 && JSON.stringify(pz.saas.posts[posts15]) === JSON.stringify({ hostname: FIRM_WWW, ssl: { method: 'txt', type: 'dv' } }), JSON.stringify(pz.saas.posts.slice(posts15)));
+    check('the id AND the adoption mark were written, and nothing else: the whole row is what it was but for those two — still active, still redirecting, still the firm\'s', !!wwwRec && w.cf_custom_hostname_id === wwwRec.id && w.cf_adopted_at instanceof Date && butId(w) === butId(wwwStart) && w.status === 'active', JSON.stringify(w));
+    check('GO: ATTACHED, the app serves it on its own road; the name itself was asked nothing', /is ATTACHED at Cloudflare \(custom hostname [0-9a-f-]{36}\) and its row is what it was but for that id and the adoption mark/.test(r.last) && viaName(r.reqs).length === 0, r.last);
+    r = await st15('hostname add --adopt --dcv txt --apply again', ['hostname', 'add', '--host', FIRM_WWW, '--adopt', '--dcv', 'txt', '--apply', '--allow-unlanded'], true);
+    check('no second POST; nothing written to the row', pz.saas.posts.length === posts15 + 1 && /the row holds that id and the adoption mark already/.test(r.out) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w));
+
+    r = await st15('hostname status: just attached', ['hostname', 'status', '--host', FIRM_WWW], true);
+    check('GO: ATTACHED, the certificate NOT READY, the record not to be changed yet; the row untouched', /is ATTACHED at Cloudflare and the tenant's DNS is not pointed at the platform/.test(r.last) && /the certificate is NOT READY \(ssl\.status "initializing"\)/.test(r.last) && /The name's own record is NOT changed yet/.test(r.last) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w), r.last);
+    stub.walk(wwwRec);
+    const txtRec = wwwRec.ssl.validation_records[0];
+    r = await st15('hostname status: Cloudflare answers the TXT validation record', ['hostname', 'status', '--host', FIRM_WWW], true);
+    check('the TXT record is printed WHOLE — name and value, the value 32 hex characters and not masked — and the verdict still reads NOT READY', r.out.includes(`${txtRec.txt_name}  TXT  ${txtRec.txt_value}`) && /^[0-9a-f]{32}$/.test(txtRec.txt_value) && txtRec.txt_name === `_acme-challenge.${FIRM_WWW}` && /the certificate is NOT READY \(ssl\.status "pending_validation"\)/.test(r.last) && /the tenant creates the TXT record printed above/.test(r.last) && !/may now REPLACE/.test(r.last), r.last);
+    check('…and the API token is nowhere in it', !r.out.includes(API_TOKEN) && !r.out.includes('QQQQ'));
+    r = await st15('check --host <the adopted www> before its DNS change', ['check', '--host', FIRM_WWW], false);
+    check('NO-GO that says "nothing proven yet, and nothing wrong" — exit 1, never the word GO first: attached, the tenant\'s DNS not yet pointed — not a fault (no ✗ for the hostname), and never prove', /^NO-GO — nothing proven yet, and nothing wrong: mode accept, \S+ is an ADOPTED host, ATTACHED at Cloudflare as a custom hostname, and the tenant's DNS is not pointed at the platform yet/.test(r.last) && r.code === 1 && !/prove --host/.test(r.last) && /! custom hostname www\.firm-site\.test\s+ATTACHED/.test(r.out) && !/✗ custom hostname/.test(r.out) && keyed(r.reqs).length === 0, r.last);
+    r = await st15('prove --host <the adopted www> before its DNS change', ['prove', '--host', FIRM_WWW], false);
+    check('NO-GO that says nothing is wrong and nothing can be proven yet; the name was asked nothing; no keyed request', /^NO-GO — nothing to prove yet, and nothing wrong: /.test(r.last) && viaName(r.reqs).length === 0 && keyed(r.reqs).length === 0, r.last.slice(0, 260));
+    stub.txtIssue(wwwRec);
+    r = await st15('hostname status --apply: the tenant created the TXT record and the certificate was issued', ['hostname', 'status', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], true);
+    check('GO: the certificate READY, the tenant may now replace the record — DNS only; --apply wrote nothing to the row', /the certificate is READY \(ssl\.status "active"\)\. The tenant may now REPLACE the name's present record with www\.firm-site\.test {2}CNAME {2}hosts\.client-hosts\.test — DNS only/.test(r.last) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w) && mutating(r.reqs).length === 0, r.last);
+    // a PLAIN add (no --adopt) of the adopted row is refused from its mark — and no line of it names a removal
+    for (const args of [['hostname', 'add', '--host', FIRM_WWW], ['hostname', 'add', '--host', FIRM_WWW, '--apply', '--allow-unlanded']]) {
+      r = await st15(`${args.slice(0, 2).join(' ')}${args.includes('--apply') ? ' --apply' : ''} (no --adopt) of the adopted row`, args, false);
+      check('NO-GO: an adopted host, nothing to add — names hostname status and release, never remove; the row untouched, nothing changed at Cloudflare', /is an ADOPTED host \(id \d+, status 'active': cf_adopted_at is set\)/.test(r.last) && /its way off the platform is hostname release; nothing was written$/.test(r.last) && !/remove/.test(r.out.split('\n').slice(1).join('\n')) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w) && mutating(r.reqs).length === 0, r.last.slice(0, 300));
+    }
+    r = await st15('hostname remove --apply of the adopted row', ['hostname', 'remove', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], false);
+    check('NO-GO naming hostname release: an adopted row is NEVER switched off — by its mark; no DELETE, nothing asked of Cloudflare', /is an ADOPTED host \(id \d+: cf_adopted_at is set\)/.test(r.last) && /Its row is NEVER switched off by this script/.test(r.last) && r.last.includes(`hostname release --host ${FIRM_WWW} --apply`) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w) && pz.saas.deletes.length === deletes15 && r.reqs.length === 0, r.last.slice(0, 300));
+    // the state the review found: the adopted host's Cloud Run domain mapping is DELETED afterwards. Nothing about the row changes: it is still never switched off
+    const noMapping = { ...env15, FRONT_DOOR_STUB_DOMAIN_MAPPINGS: '' };
+    for (const args of [['hostname', 'remove', '--host', FIRM_WWW], ['hostname', 'remove', '--host', FIRM_WWW, '--apply', '--allow-unlanded']]) {
+      r = await st15(`${args.slice(0, 2).join(' ')}${args.includes('--apply') ? ' --apply' : ''} of the adopted row once its domain mapping is GONE`, args, false, noMapping);
+      check('the same NO-GO naming release — the row active and untouched, no DELETE, and no line names remove as the way on', /is an ADOPTED host \(id \d+: cf_adopted_at is set\)/.test(r.last) && r.last.includes(`hostname release --host ${FIRM_WWW} --apply`) && !/remove/.test(r.last) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w) && (await whole(FIRM_WWW)).status === 'active' && pz.saas.deletes.length === deletes15 && r.reqs.length === 0, r.last.slice(0, 300));
+    }
+    r = await st15('hostname status of the adopted row once its domain mapping is GONE', ['hostname', 'status', '--host', FIRM_WWW], false, noMapping);
+    check('NO-GO about the road — it never names remove; the row untouched', /is an ADOPTED host, ATTACHED at Cloudflare .* nothing is shown to serve the name\. Its row is untouched \(id \d+, active\) and this script never switches it off/.test(r.last) && !/hostname remove/.test(r.out) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w), r.last.slice(0, 300));
+    r = await st15('hostname release of the adopted row once its domain mapping is GONE', ['hostname', 'release', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], false, noMapping);
+    check('NO-GO: release would leave an active host nothing serves — put the mapping back, or leave the hostname attached; no DELETE, never remove', /release leaves \S+ an ACTIVE host of the app without its custom hostname/.test(r.last) && /put the domain mapping back first/.test(r.last) && !/hostname remove/.test(r.out) && pz.saas.deletes.length === deletes15 && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w), r.last.slice(0, 300));
+
+    // the tenant's DNS change: the name now arrives through Cloudflare and the Worker
+    wwwRec.status = 'active';
+    stub.app.on = pointed(FIRM_WWW);
+    r = await st15('hostname status --apply after the DNS change', ['hostname', 'status', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], true);
+    check('GO: both statuses active; status and primary NOT changed; the name is reported arriving through the Worker, asked by POST without a key', /is an active client hostname \(row id \d+\) and Cloudflare reports both statuses active; nothing to write/.test(r.last) && /answers 401 to a POST — the app's key gate, through Cloudflare: the name ARRIVES through the Worker/.test(r.out) && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w) && viaName(r.reqs).length >= 1 && viaName(r.reqs).every((q) => q.method === 'POST') && keyed(r.reqs).length === 0, r.last);
+    r = await st15('check --host <the adopted www> after its DNS change', ['check', '--host', FIRM_WWW], true);
+    // check asks the name itself, which a rehearsal cannot reach (as in step 13): judged from the platform zone, the record and the name's own road
+    check('GO naming prove; the row reads as an ADOPTED host with its own road; no keyed request', r.last.endsWith(`prove --host ${FIRM_WWW}`) && /the road of its own of \S+ \(an ADOPTED host\)\s+\S+ has a Cloud Run domain mapping of \S+, Ready, its certificate provisioned/.test(r.out) && keyed(r.reqs).length === 0, r.last);
+    r = await st15('prove --host <the adopted www> after its DNS change', ['prove', '--host', FIRM_WWW], true);
+    check('GO: client-row proofs — a POST without a key, every GET the 302 to the primary — and NOT ONE keyed request', r.last === `GO — every keyless proof passed through the client hostname ${FIRM_WWW}, a host that redirects to its primary ${FIRM_PUB}; no request carried the session key. Next: node scripts/frontDoor.js prove --host ${FIRM_PUB}` && keyed(r.reqs).length === 0 && viaName(r.reqs).filter((q) => q.method === 'POST').length >= 1 && viaName(r.reqs).filter((q) => q.method === 'GET').length === 4 && !r.out.includes(SESSION_KEY), `${keyed(r.reqs).length} keyed; ${r.last}`);
+    r = await st15('hostname release --apply while the name still arrives through Cloudflare', ['hostname', 'release', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], false);
+    check('NO-GO: the tenant\'s DNS still points at the platform; no DELETE, the row keeps its id', /still answers THROUGH Cloudflare \(a cf-ray header/.test(r.last) && pz.saas.deletes.length === deletes15 && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w), r.last.slice(0, 260));
+
+    // the undo: the tenant puts the old record back, then the release
+    stub.app.on = ownRoad(FIRM_WWW);
+    r = await st15('hostname release (read-only), the DNS put back', ['hostname', 'release', '--host', FIRM_WWW], true);
+    check('says both steps in order and that the row stays ACTIVE; nothing changed', /--apply will: delete the custom hostname at Cloudflare \(id [0-9a-f-]{36}; its certificate is revoked\); then clear the custom hostname id and the adoption mark of the row/.test(r.last) && /The row stays ACTIVE/.test(r.last) && mutating(r.reqs).length === 0 && JSON.stringify(await whole(FIRM_WWW)) === JSON.stringify(w), r.last);
+    r = await st15('hostname release --apply', ['hostname', 'release', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], true);
+    w = await whole(FIRM_WWW);
+    check('ONE DELETE by the id; the row is ACTIVE, holds no id and no adoption mark, and is otherwise the row step 14 left', pz.saas.deletes.length === deletes15 + 1 && pz.saas.deletes[deletes15] === wwwRec.id && cfRec(FIRM_WWW) === null && w.status === 'active' && w.cf_custom_hostname_id == null && w.cf_adopted_at === null && butId(w) === butId(wwwStart), JSON.stringify(w));
+    r = await st15('hostname release --apply again', ['hostname', 'release', '--host', FIRM_WWW, '--apply', '--allow-unlanded'], true);
+    check('nothing to release; no second DELETE', /nothing to release/.test(r.last) && pz.saas.deletes.length === deletes15 + 1);
+
+    // the apex: only with --apex, and only when its public NS records are all Cloudflare's
+    stub.app.on = ownRoad(FIRM_PUB);
+    r = await st15('hostname add --adopt for the APEX without --apex', ['hostname', 'add', '--host', FIRM_PUB, '--adopt'], false);
+    check('NO-GO naming --apex and its condition; nothing sent to Cloudflare', /fewer than three labels/.test(r.last) && /add --apex, and the stage goes on only when the name's public NS records all end in \.ns\.cloudflare\.com/.test(r.last) && r.reqs.length === 0, r.last.slice(0, 300));
+    r = await st15('hostname add --adopt --apex, the zone\'s NS elsewhere', ['hostname', 'add', '--host', FIRM_PUB, '--adopt', '--apex', '--apply', '--allow-unlanded'], false, { ...env15, FRONT_DOOR_STUB_DNS: JSON.stringify({ [`NS ${FIRM_PUB}`]: ['ada.ns.cloudflare.com', 'ns1.registrar.test'] }) });
+    check('NO-GO: not hosted at Cloudflare; no POST', /--apex: the zone of firm-site\.test is not hosted at Cloudflare/.test(r.last) && pz.saas.posts.length === posts15 + 1, r.last.slice(0, 260));
+    r = await st15('hostname add --adopt --apex, the NS not read', ['hostname', 'add', '--host', FIRM_PUB, '--adopt', '--apex', '--apply', '--allow-unlanded'], false, { ...env15, FRONT_DOOR_STUB_DNS: '{}' });
+    check('NO-GO: no NS records shown; no POST', /--apex: firm-site\.test has no NS records of its own/.test(r.last) && pz.saas.posts.length === posts15 + 1, r.last.slice(0, 260));
+    r = await st15('hostname add --adopt --apex --dcv txt --apply', ['hostname', 'add', '--host', FIRM_PUB, '--adopt', '--apex', '--dcv', 'txt', '--apply', '--allow-unlanded'], true);
+    let a = await whole(FIRM_PUB);
+    const apexRec = cfRec(FIRM_PUB);
+    check('the NS records were shown to be Cloudflare\'s; ONE POST; the row differs in the id alone — still the firm\'s primary; the record is the apex CNAME, DNS only', /is the apex of a zone hosted at Cloudflare \(public NS: ada\.ns\.cloudflare\.com, bob\.ns\.cloudflare\.com\)/.test(r.out) && pz.saas.posts.length === posts15 + 2 && !!apexRec && a.cf_custom_hostname_id === apexRec.id && a.cf_adopted_at instanceof Date && butId(a) === butId(apexStart) && /firm-site\.test {2}CNAME {2}hosts\.client-hosts\.test {3}\(at the zone's apex, "@": DNS only — Cloudflare flattens it\)/.test(r.last), r.last);
+    r = await st15('hostname release --apply of the apex', ['hostname', 'release', '--host', FIRM_PUB, '--apply', '--allow-unlanded'], true);
+    a = await whole(FIRM_PUB);
+    check('released: ONE more DELETE; the apex row is active, primary, without an id', pz.saas.deletes.length === deletes15 + 2 && a.status === 'active' && Number(a.is_primary) === 1 && a.cf_custom_hostname_id == null && a.cf_adopted_at === null && butId(a) === butId(apexStart), JSON.stringify(a));
+    stub.app.on = null;
+
+    const all15 = stub.requests.slice(mark15);
+    check('step 15: NO request carried the session key', keyed(all15).length === 0, `${keyed(all15).length}`);
+    check('step 15: the API token went only to custom-hostname paths, in the Authorization header — never to a name', all15.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN) || q.url.includes(API_TOKEN) || q.body.includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN));
+    check('step 15: the changing requests were exactly two POSTs and two DELETEs of custom hostnames on the platform zone', mutating(all15).map((q) => q.method).sort().join(' ') === 'DELETE DELETE POST POST' && mutating(all15).every((q) => new RegExp(`^/client/v4/zones/${pz.id}/custom_hostnames(/[0-9a-f-]{36})?$`).test(q.url)), mutating(all15).map((q) => q.method + ' ' + q.url).join(' ; '));
+    check('step 15: both rows ended as they began in every column but updated_at', butId(await whole(FIRM_WWW)) === butId(wwwStart) && (await whole(FIRM_WWW)).cf_custom_hostname_id == null && butId(await whole(FIRM_PUB)) === butId(apexStart) && (await whole(FIRM_PUB)).cf_custom_hostname_id == null);
+
     // ── across the whole run ──────────────────────────────────────────────────
     say('\n── across the whole run');
     const all = stub.requests;
@@ -949,7 +1100,7 @@ function runStage(args, env, script = SCRIPT) {
     check('the script printed no session key', !out.includes(SESSION_KEY));
     check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
     check('the script printed no API token, nor a part of one', !out.includes(API_TOKEN) && !out.includes('QQQQ') && !out.includes('WWWW'));
-    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — and, in step 13, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
+    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — and, in steps 13 and 15, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
     check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));
     check('the stand-in knew every request wrangler made', stub.unmodelled.length === 0, [...new Set(stub.unmodelled)].join(' ; '));
     say('    requests by kind: ' + Object.entries(all.reduce((a, q) => { const k = q.method + ' ' + q.url.replace('/client/v4', '').replace(ACCOUNT, ':account').replace(stub.zoneId, ':zone').replace(/\?.*/, '').replace(/versions\/[0-9a-f-]{36}/, 'versions/:id'); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join('; '));

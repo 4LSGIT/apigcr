@@ -74,15 +74,28 @@ async function rebuild(conn) {
  */
 async function withoutCustomHostnameColumn(conn) {
   const [[{ n }]] = await conn.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' AND COLUMN_NAME = 'cf_custom_hostname_id'");
+  await withoutAdoptedColumn(conn);
   if (Number(n)) await conn.query('ALTER TABLE `hosts` DROP COLUMN `cf_custom_hostname_id`');
 }
 
-/** `hosts` AFTER that migration — by running the migration itself (a no-op once the dump carries the column). */
-async function withCustomHostnameColumn(conn) {
+/** `hosts` as it stands BEFORE scripts/hostsS5eAdoptedAt.js: no cf_adopted_at column (S5b's column is left as it is). */
+async function withoutAdoptedColumn(conn) {
+  const [[{ n }]] = await conn.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' AND COLUMN_NAME = 'cf_adopted_at'");
+  if (Number(n)) await conn.query('ALTER TABLE `hosts` DROP COLUMN `cf_adopted_at`');
+}
+
+/**
+ * `hosts` AFTER both client-hostname migrations (S5b's id column, S5e's adoption mark) — by running the migrations
+ * themselves, each a no-op once the dump carries its column. `adopted: false` stops after S5b's.
+ */
+async function withCustomHostnameColumn(conn, { adopted = true } = {}) {
   const [[{ db }]] = await conn.query('SELECT DATABASE() AS db');
   if (db !== TEST_DB) throw new Error('refusing to migrate tables outside ' + TEST_DB);
   const r = await require('../hostsS5bCustomHostname').run(conn, { apply: true, log: () => {} });
   if (!r.ok) throw new Error('the S5b migration did not finish on the scratch database');
+  if (!adopted) return;
+  const e = await require('../hostsS5eAdoptedAt').run(conn, { apply: true, log: () => {} });
+  if (!e.ok) throw new Error('the S5e migration did not finish on the scratch database');
 }
 
-module.exports = { connect, rebuild, withCustomHostnameColumn, withoutCustomHostnameColumn, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };
+module.exports = { connect, rebuild, withCustomHostnameColumn, withoutCustomHostnameColumn, withoutAdoptedColumn, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };
