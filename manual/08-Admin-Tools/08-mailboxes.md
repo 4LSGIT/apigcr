@@ -219,6 +219,18 @@ folder:
 A short blip — a few failed polls that then recover — alerts no one. Pressing
 **Refresh** in Comms during an outage doesn't make the alert come sooner.
 
+A **full connection cap** waits longer: **30 minutes** for either kind of
+folder. Mail servers limit how many IMAP connections one account may hold at
+once (Gmail about 15, shared by every phone, desktop mail app and service on
+that account). When the limit is full the server refuses the login — the
+error reads `IMAP CONNECTION_LIMIT: … Too many simultaneous connections`. The
+password is fine and YisraCase is not the one holding the connections (it uses
+one at a time); it clears by itself as other apps let go, and the next good
+poll picks up everything it missed. If it does alert, look at what is signed
+in to that account (an Outlook or Apple Mail set up for IMAP opens several).
+If the error changes to something else partway through, the normal 10/20
+minutes apply again.
+
 Usual causes: a changed password (re-enter the secret), a misspelt folder, or
 the mail server down. An `INCOMPLETE_FETCH` error is usually harmless: the
 server answered a message with flag updates instead of its contents (someone

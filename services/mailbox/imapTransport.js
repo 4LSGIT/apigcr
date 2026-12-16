@@ -47,6 +47,17 @@
  *     EventEmitter; an unlistened 'error' after connect becomes an
  *     uncaughtException, which server.js turns into process.exit(1).
  *
+ * ── A FULL CONNECTION CAP IS NOT A BAD PASSWORD ──────────────────────────────
+ * Servers cap simultaneous IMAP connections per account (Gmail ~15, shared by
+ * every client on the account). When the cap is full the server refuses LOGIN
+ * with a tagged NO, so imapflow flags it authenticationFailed — but the
+ * credential is fine and the slots are held by other clients, not by us.
+ * sanitizeError() recognises the refusal by its text (CONNECTION_LIMIT_RE —
+ * a classification table like TRANSIENT_CODES, not a host branch) and gives
+ * it its own code, CONNECTION_LIMIT: transient, never authFailed. The ingest
+ * worker gives that code a longer alert window (mailboxIngestService
+ * limits.alertAfterConnectionLimitMs).
+ *
  * ── READ-ONLY, ALWAYS ────────────────────────────────────────────────────────
  * Folders are opened with EXAMINE (`readOnly:true`), so the server can never
  * set \Seen or clear \Recent on our account — staff still read this mail in
@@ -174,7 +185,20 @@ const TRANSIENT_CODES = new Set([
   'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH',
   'EAI_AGAIN', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT', 'ETIMEOUT',
   'NoConnection', 'EConnectionClosed', 'ETHROTTLE',
+  'CONNECTION_LIMIT', // ours: the account's connection cap was full (header)
 ]);
+
+// The server's own words when the account's simultaneous-connection cap is
+// full (header, A FULL CONNECTION CAP). Gmail: "[ALERT] Too many simultaneous
+// connections. (Failure)". Dovecot: "Maximum number of connections from
+// user+IP exceeded (mail_max_userip_connections=N)".
+const CONNECTION_LIMIT_RE = /too many simultaneous connections|maximum number of connections from user\+ip exceeded/i;
+
+function isConnectionLimit(e) {
+  if (!e) return false;
+  const texts = [e.message, e.responseText, typeof e.response === 'string' ? e.response : null];
+  return texts.some((t) => typeof t === 'string' && CONNECTION_LIMIT_RE.test(t));
+}
 
 const FLAG_MAP = { '\\seen': 'seen', '\\answered': 'answered', '\\flagged': 'flagged', '\\draft': 'draft' };
 
@@ -221,7 +245,9 @@ function scrub(text, secret, user) {
 function sanitizeError(err, { secret, user } = {}) {
   if (err && err.imap === true && err.sanitized === true) return err;
   const e = err || {};
-  const code = e.code
+  const connLimit = isConnectionLimit(e);
+  const code = (connLimit ? 'CONNECTION_LIMIT' : null)
+    || e.code
     || (e.authenticationFailed ? 'AUTHENTICATIONFAILED' : null)
     || (e.serverResponseCode ? String(e.serverResponseCode) : null)
     || 'IMAP_ERROR';
@@ -231,7 +257,7 @@ function sanitizeError(err, { secret, user } = {}) {
   msg = scrub(msg, secret, user).replace(/\s+/g, ' ').trim().slice(0, 280);
   return typedError(String(code).slice(0, 64), `IMAP ${code}: ${msg}`, {
     sanitized: true,
-    authFailed: !!e.authenticationFailed,
+    authFailed: !!e.authenticationFailed && !connLimit,
     transient: TRANSIENT_CODES.has(code),
   });
 }
@@ -873,4 +899,6 @@ module.exports = {
   limits,
   factory,
   TRANSIENT_CODES,
+  CONNECTION_LIMIT_RE,
+  isConnectionLimit,
 };

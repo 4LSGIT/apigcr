@@ -165,6 +165,40 @@ describe('secrets never leave the module', () => {
     expect(T.sanitizeError(Object.assign(new Error('x'), { code: 'ECONNRESET' })).transient).toBe(true);
     expect(T.sanitizeError(Object.assign(new Error('x'), { authenticationFailed: true })).transient).toBe(false);
   });
+
+  test('a full connection cap is CONNECTION_LIMIT — transient, never authFailed — on the connect path, scrubbed like the rest', async () => {
+    // Gmail's refusal in imapflow's shape: a tagged NO to LOGIN → authenticationFailed.
+    script.connectError = Object.assign(new Error('Command failed'), {
+      authenticationFailed: true,
+      serverResponseCode: 'ALERT',
+      responseText: `Too many simultaneous connections. (Failure) ${SECRET}`,
+      response: { raw: SECRET },
+    });
+    let caught;
+    try { await T.withMailbox(row(), async () => {}); } catch (e) { caught = e; }
+    expect(caught).toMatchObject({ code: 'CONNECTION_LIMIT', transient: true, authFailed: false, sanitized: true });
+    expect(caught.message).toMatch(/^IMAP CONNECTION_LIMIT: Command failed \[ALERT\] Too many simultaneous connections\. \(Failure\)/);
+    expect(caught.message).not.toContain(SECRET);
+    expect(caught.response).toBeUndefined();
+  });
+
+  test('CONNECTION_LIMIT: Dovecot\'s wording too; a real bad password and an unrelated ALERT stay AUTHENTICATIONFAILED', () => {
+    const dovecot = T.sanitizeError(Object.assign(new Error('Command failed'), {
+      authenticationFailed: true,
+      responseText: 'Maximum number of connections from user+IP exceeded (mail_max_userip_connections=10)',
+    }));
+    expect(dovecot).toMatchObject({ code: 'CONNECTION_LIMIT', transient: true, authFailed: false });
+
+    const badPass = T.sanitizeError(Object.assign(new Error('Command failed'), {
+      authenticationFailed: true, serverResponseCode: 'AUTHENTICATIONFAILED', responseText: 'Authentication failed.',
+    }));
+    expect(badPass).toMatchObject({ code: 'AUTHENTICATIONFAILED', transient: false, authFailed: true });
+
+    const otherAlert = T.sanitizeError(Object.assign(new Error('Command failed'), {
+      authenticationFailed: true, serverResponseCode: 'ALERT', responseText: 'Please log in via your web browser',
+    }));
+    expect(otherAlert).toMatchObject({ code: 'AUTHENTICATIONFAILED', transient: false, authFailed: true });
+  });
 });
 
 describe('session facade', () => {

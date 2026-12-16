@@ -3428,7 +3428,11 @@ fails every message alike and would otherwise skip one per 10 min. Streaks
 (`mailbox_ingest_failing`, error) after 3 failed runs spanning 10 min,
 store-only folders and backfill warn after 5 runs spanning 20 min. Every
 threshold is runs AND time (`limits.*Ms`, 2026-11-08), so the scheduler
-cadence and staff Refresh runs page and quarantine no sooner.
+cadence and staff Refresh runs page and quarantine no sooner. A failure in
+hand of code `CONNECTION_LIMIT` (imapTransport: the server's "too many
+simultaneous connections" refusal — Gmail's ~15/account cap — recast from
+`AUTHENTICATIONFAILED`; transient, `authFailed:false`) stretches either
+window to at least `limits.alertAfterConnectionLimitMs` (30 min, 2026-12-16).
 Pilot, gate and retirement runbook: `ref/MAILBOX_GMAIL_PARITY.md`.
 Operators: manual/08-Admin-Tools/08-mailboxes.md.
 

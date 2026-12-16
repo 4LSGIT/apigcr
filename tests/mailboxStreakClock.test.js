@@ -31,6 +31,9 @@
  *   - legacy since = now (not last_error_at)            → "a streak from before the clock: its last failure stands in for its start"
  *   - legacy streak past its count pages again          → "… one already past its run count was paged then, and is not paged again"
  *   - backfill streak reads errors_since                → "the backfill streak keeps its own clock …"
+ *   - CONNECTION_LIMIT uses the normal window           → "a full connection cap (Gmail's ~15) on an emitting folder pages at 30 minutes …"
+ *   - a cap-started streak keeps the cap window (sticky) → "a streak that starts as the cap and turns into a real failure …"
+ *   - Math.max dropped (cap window shortens store-only) → "… a store-only folder still waits its own 20 when that is longer …" (with the knob set to 15)
  */
 
 'use strict';
@@ -75,6 +78,14 @@ async function ticks(from, to, every = 2) { for (let m = from; m <= to; m += eve
 const alertsOf = (kind) => alert.mock.calls.map(c => c[1]).filter(a => a.kind === kind);
 const authFailed = () => Object.assign(new Error('IMAP AUTHENTICATIONFAILED'), { code: 'AUTHENTICATIONFAILED', imap: true, sanitized: true });
 const iso = (m) => new Date(T0 + m * MIN).toISOString();
+// Gmail's real refusal when the account's IMAP connection cap is full, in
+// imapflow's shape (a tagged NO to LOGIN → authenticationFailed), put through
+// the REAL sanitizeError — so this suite pins the transport half too.
+const connLimit = () => transport.sanitizeError(Object.assign(new Error('Command failed'), {
+  authenticationFailed: true,
+  serverResponseCode: 'ALERT',
+  responseText: 'Too many simultaneous connections. (Failure)',
+}));
 
 function emittingInbox(state = {}) {
   S.addFolder('INBOX', 9, []);
@@ -88,6 +99,81 @@ test('the shipped knobs: run counts unchanged, a time span on each, a budget und
     quarantineAfter: 3, quarantineAfterMs: 10 * MIN,
   });
   expect(svc.limits.defaultBudgetMs).toBeLessThan(2 * MIN);
+  expect(svc.limits.alertAfterConnectionLimitMs).toBe(30 * MIN);
+});
+
+describe('a full connection cap (CONNECTION_LIMIT) waits longer', () => {
+  test('a full connection cap (Gmail\'s ~15) on an emitting folder pages at 30 minutes, not 10 — once — as an error naming the cap', async () => {
+    const e = connLimit();
+    expect(e).toMatchObject({ code: 'CONNECTION_LIMIT', transient: true, authFailed: false });
+    const id = emittingInbox();
+    S.failConnect = e;
+    await ticks(0, 28); // fifteen failed runs, 28 minutes: past the normal 10
+    expect(alertsOf('mailbox_ingest_failing')).toHaveLength(0);
+    expect(W.state(id).INBOX).toMatchObject({ errors: 15, errors_since: iso(0) });
+
+    await runAt(30);
+    const f = alertsOf('mailbox_ingest_failing');
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('error');
+    expect(f[0].message).toBe('INBOX (new): 16 consecutive failed runs over 30 min — ' +
+      'IMAP CONNECTION_LIMIT: Command failed [ALERT] Too many simultaneous connections. (Failure)');
+    await ticks(32, 60);
+    expect(alertsOf('mailbox_ingest_failing')).toHaveLength(1);
+  });
+
+  test('a 12-minute cap (the 2026-12-15 stuart@ case) pages no one, and the next good run clears it', async () => {
+    const id = emittingInbox();
+    S.failConnect = connLimit();
+    await ticks(0, 12);
+    S.failConnect = null;
+    await runAt(14);
+    expect(alertsOf('mailbox_ingest_failing')).toHaveLength(0);
+    for (const k of ['errors', 'errors_since', 'last_error']) expect(W.state(id).INBOX[k]).toBeUndefined();
+  });
+
+  test('a streak that starts as the cap and turns into a real failure pages on the real failure\'s window', async () => {
+    emittingInbox();
+    S.failConnect = connLimit();
+    await ticks(0, 12); // past 10 minutes, on the cap: quiet
+    expect(alertsOf('mailbox_ingest_failing')).toHaveLength(0);
+    S.failConnect = authFailed(); // now the password really is wrong
+    await runAt(14);
+    const f = alertsOf('mailbox_ingest_failing');
+    expect(f).toHaveLength(1);
+    expect(f[0].message).toBe('INBOX (new): 8 consecutive failed runs over 14 min — IMAP AUTHENTICATIONFAILED');
+  });
+
+  test('a store-only folder on the cap warns at 30 too; and still waits its own 20 when that is longer than the cap knob', async () => {
+    S.addFolder('Archive', 4, []);
+    const store = W.addMailbox({
+      ingest_folders: { Archive: { emit_to_rules: false } },
+      ingest_state: { Archive: { uidvalidity: 4, last_uid: 0 } },
+    });
+    S.failConnect = connLimit();
+    await ticks(0, 28);
+    expect(alertsOf('mailbox_ingest_failing')).toHaveLength(0);
+    await runAt(30);
+    let f = alertsOf('mailbox_ingest_failing');
+    expect(f.map(a => [a.ref_id, a.severity])).toEqual([[store, 'warning']]);
+
+    // The cap window only ever LENGTHENS: with the knob under 20, store-only keeps 20.
+    const keep = svc.limits.alertAfterConnectionLimitMs;
+    svc.limits.alertAfterConnectionLimitMs = 15 * MIN;
+    try {
+      S.failConnect = null;
+      await runAt(32); // clears the streak
+      S.failConnect = connLimit();
+      await ticks(34, 52); // 18 minutes on the cap
+      expect(alertsOf('mailbox_ingest_failing')).toHaveLength(1);
+      await runAt(54); // 20 minutes
+      f = alertsOf('mailbox_ingest_failing');
+      expect(f).toHaveLength(2);
+      expect(f[1].message).toMatch(/^Archive \(new\): 11 consecutive failed runs over 20 min — IMAP CONNECTION_LIMIT/);
+    } finally {
+      svc.limits.alertAfterConnectionLimitMs = keep;
+    }
+  });
 });
 
 describe('failure streaks on the clock', () => {

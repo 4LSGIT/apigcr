@@ -185,7 +185,13 @@
  * once its streak has `limits.alertAfterEmitting` runs AND has lasted
  * `limits.alertAfterEmittingMs`: its mail is reaching no rule from this
  * worker. A store-only folder — and any backfill — warns at `limits.alertAfter`
- * runs AND `limits.alertAfterMs`. Runs and time both, so the scheduler's
+ * runs AND `limits.alertAfterMs`. When the failure in hand is CONNECTION_LIMIT
+ * (the account's simultaneous-connection cap was full — other clients hold
+ * the slots; imapTransport header) the time span is at least
+ * `limits.alertAfterConnectionLimitMs`: those clear by themselves within
+ * minutes, and the cursor catches up, so a short one pages no one. The
+ * failure in hand decides, not the streak's first: a streak that starts as
+ * the cap and turns into a real failure pages on the real failure's window. Runs and time both, so the scheduler's
  * cadence (every 2 min since 2026-11; it was 5) changes neither how soon nor how
  * often anyone is paged. One alert per streak; a run that quarantines alerts
  * as the quarantine instead.
@@ -242,6 +248,7 @@ const limits = {
   alertAfterMs: 20 * 60_000,  // … for at least this long → one warning
   alertAfterEmitting: 3,      // … of a folder feeding the rules …
   alertAfterEmittingMs: 10 * 60_000, // … for at least this long → one ERROR
+  alertAfterConnectionLimitMs: 30 * 60_000, // either kind, when the failure is CONNECTION_LIMIT: at least this long
   quarantineAfter: 3,         // new-pass failures on the SAME uid in a row …
   quarantineAfterMs: 10 * 60_000,    // … since its first → quarantined
   quarantineKeep: 20,         // quarantine records kept per folder in ingest_state
@@ -1531,7 +1538,9 @@ async function runMailbox(ctx, mb, phase) {
       return;
     }
     const lasted = elapsedSince(ctx, st[`${key}_since`]);
-    const due = n >= floor && lasted >= (emits ? limits.alertAfterEmittingMs : limits.alertAfterMs);
+    let window = emits ? limits.alertAfterEmittingMs : limits.alertAfterMs;
+    if (err && err.code === 'CONNECTION_LIMIT') window = Math.max(window, limits.alertAfterConnectionLimitMs);
+    const due = n >= floor && lasted >= window;
     if (due && !st[`${key}_alerted_at`]) {
       st[`${key}_alerted_at`] = nowIso;   // one alert per streak
       const held = phase === 'new' && st.poison && st.poison.held;
