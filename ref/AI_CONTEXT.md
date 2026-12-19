@@ -278,7 +278,7 @@ body. Governing migrations in `ref/migrations/`.*
   its owner has no other active public host, decided under the server's named lock `yc_front_door_client_host_activation` (one
   activation at a time, whatever the isolation level); `remove --apply` switches the row off FIRST from the database alone, then
   asks Cloudflare — with Cloudflare down or the token missing it is a NO-GO saying the row IS off and the DELETE is still to do;
-  ADOPTION (hosts-routes S5e, the firm as the first tenant; rehearsed against the stand-in only): `hostname add --adopt` attaches
+  ADOPTION (hosts-routes S5e, the firm as the first tenant; live for `4lsg.com` and `www.4lsg.com` since 2026-12-19): `hostname add --adopt` attaches
   an existing ACTIVE public row as it stands — ONE POST, then ONE statement writing `cf_custom_hostname_id` and the MARK
   `cf_adopted_at` = `UTC_TIMESTAMP()` (the row read back and compared in the transaction) — and `hostname release` is its undo:
   Cloudflare's DELETE first, then the id and the mark cleared in one statement, the row left ACTIVE, refused while the name still

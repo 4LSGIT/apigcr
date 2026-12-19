@@ -488,7 +488,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   SaaS custom hostnames. `scripts/frontDoor.js` `platform` and `hostname add |
   status | remove | release`, `check` / `prove` for such a row, the migration
   `scripts/hostsS5bCustomHostname.js` (`hosts.cf_custom_hostname_id`, the
-  `pending` status in the `hosts.status` comment — not yet run on
+  `pending` status in the `hosts.status` comment — applied on
   production), and `ref/FRONT_DOOR_RUNBOOK.md` "A client's own hostname
   (Cloudflare for SaaS)". Proven against the stand-in API and a scratch MySQL
   only: NO stage has run against the real account, and the platform zone is
@@ -523,8 +523,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     (`hostname add --apex`: the public `NS` records all end in
     `.ns.cloudflare.com`, so a `CNAME` at the apex is flattened). Anywhere
     else it cannot carry the CNAME, and Cloudflare's own apex proxying is an
-    Enterprise add-on. UNPROVEN that a flattened apex `CNAME` activates a
-    custom hostname.
+    Enterprise add-on. A flattened apex `CNAME` does activate a custom
+    hostname (the firm's apex, 2026-12-19).
 - **The rollout script (hosts-routes S4b2):** `scripts/frontDoor.js` — the
   stages `check`, `deploy`, `secret`, `rotate`, `host`, `prove` — and
   `ref/FRONT_DOOR_RUNBOOK.md`, the order they run in with the three steps that
@@ -640,7 +640,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     answer from `lib/publicHosts.js` would say it exactly. Every hostname
     routed to the Worker must be a public row, an app row, a portal row or the
     `app_url` host, or its visitors get the 421.
-- **Still to do:** the crossover: every host behind Cloudflare, an app row (or
+- **Still to do:** the rest of the crossover — the firm's public hosts are
+  behind Cloudflare since 2026-12-19, the app host is not: every host behind Cloudflare, an app row (or
   `app_url`) for every app host, then `enforce` — set by the ENV VAR, never
   only by the row: a cold instance, or one whose first settings load fails,
   reads the row as unset and runs `off`. `scripts/frontDoor.js prove`
@@ -722,8 +723,11 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     `routes/badge-ask-route.js` mounts pathless `express.raw` / `express.json`
     parsers that therefore apply to every route loaded after it — scoping
     those is a server-wide cleanup, not this arc's.
-- **The crossover — the firm as the platform's first tenant — is built
-  (hosts-routes S5e), dark, and has never met the real accounts.** Fred,
+- **The crossover — the firm as the platform's first tenant — is DONE for
+  the public side (hosts-routes S5e; live 2026-12-19).** The zone is at
+  Cloudflare, `www.4lsg.com` and `4lsg.com` are adopted client hostnames,
+  `check` / `prove` read GO for both, and a booking was made, managed and
+  cancelled on `4lsg.com` by hand; `app.4lsg.com` is unchanged. Fred,
   2026-12-16: the platform's Cloudflare account holds only the platform; the
   zone `4lsg.com` moves to Cloudflare in the firm's OWN account, and
   `4lsg.com` / `www.4lsg.com` are attached to the platform as client
@@ -736,21 +740,17 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   the tenant's DNS not yet pointed" as a NO-GO that says nothing is wrong
   and nothing is proven, and `zone --account other`. VMC's zone may later move
   out of the platform account the same way. What that leaves:
-  - **Unproven until the first real run:** that a flattened, DNS-only apex
-    `CNAME` activates a custom hostname; that a certificate can be issued
-    BEFORE the cutover by TXT validation for a name whose zone is already
-    on Cloudflare (if not, the cutover has a gap of certificate errors —
-    `www` goes first to find out); what a hostname Cloudflare holds but the
-    app has no active row for answers through this path; the shape of
-    `ssl.validation_records`; whether a zone list asked by name shows every
-    account the token sees; whether Google renews a domain mapping's
-    certificate while the name's DNS points elsewhere.
-  - **The migration `scripts/hostsS5eAdoptedAt.js` has not run on
-    production.** It adds `hosts.cf_adopted_at`, the mark that tells an
-    adopted host from a client hostname born pending (both are active
-    public rows holding an id). Until Fred runs `--apply`, every `hostname`
-    stage and `check` / `prove` of a client hostname is a NO-GO naming the
-    command; nothing else is affected (the app does not read the column).
+  - **Still unproven after the first real runs:** `hostname release`
+    against the real accounts; whether a zone list asked by name shows
+    every account the token sees; whether Google renews a domain mapping's
+    certificate while the name's DNS points elsewhere — it decides whether
+    the undo by DNS keeps working. What held, and the two findings (a
+    `403` gap of up to two minutes at an apex cutover; a proxied tenant
+    record does not take a name back), are in the runbook, "What the first
+    real runs showed".
+  - **A removed client hostname has no scripted way back.** `hostname add`
+    did not attach a name again over its `off` row (the test domain,
+    2026-12-17). Decide what it should do before a tenant asks for one back.
   - **An adopted host whose Cloud Run domain mapping is gone has no
     scripted way off the platform.** A row with the mark is never switched
     off by the script (`hostname remove` refuses it, whatever gcloud says),

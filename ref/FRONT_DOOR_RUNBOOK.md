@@ -1035,11 +1035,16 @@ What differs from every other kind of host:
    `FRONT_DOOR_FALLBACK_ORIGIN` / `FRONT_DOOR_CNAME_TARGET` in the config.
 4. (by hand) **Custom Hostnames** → **Fallback Origin**: `fallback.<pz>` →
    **Add Fallback Origin**; wait for **Active**.
-5. (by hand) The Cache Rule of step 6 on `<pz>` (the zone the request
-   enters by is the one whose rules apply — UNVERIFIED for a custom
-   hostname; `prove` asks one JSON answer twice and fails on a cache hit).
+5. (by hand) The Cache Rule of step 6 on `<pz>`, with one difference: no
+   hostname filter. The names it must cover are the clients', not the
+   zone's, so "When incoming requests match" is **All incoming requests**:
+   Caching → **Cache Rules** → **Create rule**, "Then" → Cache eligibility
+   → **Bypass cache**, **Deploy**. `prove` asks one JSON answer twice
+   through a client hostname and fails on a cache hit; both read `DYNAMIC`
+   on the firm's names (2026-12-19).
 6. (by hand) Workers Routes of `<pz>`: `*/*` → `yc-front-door`, and NO
-   other route. Cloudflare: "a more specific route can override it", and
+   other route ON THIS ZONE (routes the Worker has on other zones are not
+   this zone's and are left alone). Cloudflare: "a more specific route can override it", and
    when a client proxies their own record the routes are matched against
    our target hostname — so the script counts ANY route of the zone that
    names another Worker or none as a fault.
@@ -1124,8 +1129,9 @@ What differs from every other kind of host:
    records that could not be read, an empty answer, or one nameserver
    elsewhere is a NO-GO before anything is asked of Cloudflare. The client
    then creates `@  CNAME  hosts.<pz>`, DNS only, in place of the apex `A` /
-   `AAAA` records. UNPROVEN that a flattened apex `CNAME` activates a custom
-   hostname — the firm's apex is the first real case. A three-label apex
+   `AAAA` records. A flattened apex `CNAME` does activate a custom
+   hostname: seen on a test domain and on the firm's apex (2026-12-17,
+   2026-12-19). A three-label apex
    (`their-firm.co.uk`) passes the label check without the flag and fails
    at the client's DNS unless that DNS flattens — use a subdomain, or
    `--apex`.
@@ -1136,8 +1142,10 @@ What differs from every other kind of host:
    NOT READY` until `ssl.status` is `active`. The value "can change between
    certificate orders": read it on the day. Cloudflare does not support
    pre-validating the HOSTNAME for a name whose zone is already on
-   Cloudflare, and whether the CERTIFICATE can be issued by TXT before such
-   a name points at us is UNPROVEN.
+   Cloudflare, but the CERTIFICATE is issued by TXT before such a name
+   points at us — one to three minutes after the records exist, on three
+   names (2026-12-17, 2026-12-19). Cloudflare asks for TWO `TXT` records
+   of the one name; create both.
 2. `node scripts/frontDoor.js hostname status --host <host>` — read-only,
    as often as wanted. Two statuses: `status` (the hostname: `pending`
    until Cloudflare sees the record, then `active`) and `ssl.status` (the
@@ -1348,9 +1356,6 @@ answers there are invented and marked so in
   values and explains few of them, so the script reads only `active` and
   `active_redeploying` as "in service" and treats `active_redeploying` as
   such on its name alone;
-- that the app's `421` reaches the caller unchanged through Cloudflare for
-  a custom hostname (the keyless question before activation expects the
-  app's status, `Cache-Control`, content type and body as sent);
 - whether the list endpoint's `hostname` filter is exact (the script reads
   every page it returns and compares by equality itself);
 - the body of a `401` / `403` (only the HTTP status is read);
@@ -1381,11 +1386,18 @@ adoption mark (`cf_adopted_at`). The earlier
 design, a Worker route on the firm's zone, is the FALLBACK at the end of
 this section.
 
-**Where this stands.** No step of this section has run. The script's side is
-built and rehearsed against the stand-in only (`node
-scripts/front-door/stubRun.js`, step 15: adopt, status, the DNS change,
-check, prove, release; step 14 is the fallback's `check` and `prove`). None
-of it has met the real accounts, the real zone or a real nameserver.
+**Where this stands.** Done for both names (2026-12-17 to 2026-12-19): the
+zone is at Cloudflare in the firm's account and the registrar names
+Cloudflare's nameservers; `www.4lsg.com` and `4lsg.com` are adopted client
+hostnames of the platform, their records point at the platform's target,
+DNS only; `hostname status`, `check --host` and `prove --host` read GO for
+both, and a booking was made, opened by its manage link and cancelled on
+`4lsg.com` by hand. Both Cloud Run domain mappings stand: they are the undo.
+NOT run against the real accounts: `hostname release`, and the fallback.
+The steps below stay as the record of the order and as the way to do it
+again; the rehearsal is `node scripts/front-door/stubRun.js` (step 15:
+adopt, status, the DNS change, check, prove, release; step 14 is the
+fallback's `check` and `prove`).
 
 Read in Cloudflare's documentation on 2026-12-16:
 
@@ -1411,20 +1423,29 @@ Read in Cloudflare's documentation on 2026-12-16:
   `ssl.validation_records[]` with `txt_name` (`_acme-challenge.<host>`) and
   `txt_value`, which "can change between certificate orders".
 
-**UNPROVEN until the first real run** — the stand-in models each as hoped,
-and says so where it does (`scripts/front-door/stubCloudflareApi.js`):
+**What the first real runs showed** (a test domain of the firm's,
+2026-12-17; `www.4lsg.com` and `4lsg.com`, 2026-12-19):
 
-1. that a flattened, DNS-only apex `CNAME` to the platform's target
-   ACTIVATES the custom hostname (the hostname's `status` turning `active`);
-2. that the certificate can be issued BEFORE the cutover by TXT validation
-   (`--dcv txt`) for a name whose zone is already on Cloudflare. If it
-   cannot, the certificate is issued only after the name points at the
-   platform, and the cutover has a gap of certificate errors — minutes, by
-   Cloudflare's own figures; `www` goes first to find out;
-3. what a hostname Cloudflare holds but the app has no ACTIVE row for looks
-   like through this path (the app's `421`). It does not arise in the
+1. a flattened, DNS-only apex `CNAME` to the platform's target ACTIVATES
+   the custom hostname (the hostname's `status` turning `active`);
+2. the certificate IS issued before the cutover by TXT validation
+   (`--dcv txt`) for a name whose zone is already on Cloudflare: one to
+   three minutes after the two `TXT` records exist. No name had a gap of
+   certificate errors;
+3. a hostname Cloudflare holds but the app has no ACTIVE row for answers
+   the app's `421` with `x-yc-refused: unknown-host`, over IPv4 and IPv6
+   (the test domain, while its row was pending). It does not arise in the
    procedure — an adopted row is active throughout — but it is what a
-   released name would answer if its DNS still pointed at the platform.
+   released name answers if its DNS still points at the platform;
+4. the cutover has a gap of Cloudflare's own `403`, and it differs by name:
+   `www` showed none in five minutes of samples; the test domain's apex and
+   the firm's apex each answered `403` for one and a half to two minutes
+   after the record changed, then the app. Plan for two minutes on a name;
+5. a PROXIED record in the tenant's zone does not take a name back. With
+   the custom hostname in place, the test domain's restored proxied `A`
+   record went on reaching the platform until `hostname remove` deleted
+   the custom hostname. An undo by DNS works at once only when the
+   restored record is DNS only — as the firm's Google targets are.
 
 **The trade-off.** As client hostnames, the firm's two names depend on the
 platform zone like every tenant's: its `*/*` route to the Worker, its
@@ -1696,7 +1717,7 @@ A `CNAME` at the zone's APEX, DNS only, in both the export and Cloudflare's
 list — the apex after (vii) — is flattened: the nameservers answer its
 target's addresses, not the `CNAME`. It is compared at the API only and
 marked `!`; the apex `MX` and `TXT` are still asked of every nameserver.
-(UNVERIFIED against a real zone that this is what the nameservers answer.)
+(Seen on the firm's zone, 2026-12-19.)
 
 The stage prints where the world's `NS` records for the zone point today,
 and its GO line says which it is: before the change, "the old DNS host,
@@ -1897,7 +1918,7 @@ redirect to the apex.
    `the certificate is READY (ssl.status "active"). The tenant may now
    REPLACE the name's present record with www.4lsg.com  CNAME  hosts.<pz> —
    DNS only`. A new certificate order may bring a new record: read it on the
-   day, never from a note. **If it never reads READY** (UNPROVEN 2, above):
+   day, never from a note. **If it never reads READY** (it did within three minutes on each real run):
    stop and decide — go on with a gap at the cutover, or release
    (`hostname release`, below) and take the fallback.
 3. (by hand) The cutover: in the firm's zone, REPLACE the `www` record with
@@ -1981,7 +2002,7 @@ node scripts/frontDoor.js hostname status --host 4lsg.com
   @  CNAME  hosts.<pz>        DNS only (grey cloud)
   ```
 
-  in one sitting; Cloudflare flattens it (UNPROVEN 1, above). The `MX` and
+  in one sitting; Cloudflare flattens it. The `MX` and
   `TXT` records of the apex are not touched — mail does not pass through
   any of this. Edit the export the same way.
 - Verify at once:
@@ -2156,10 +2177,12 @@ at the commit this section was written on:
 | A health path | NOTHING TO DO while the startup probe is TCP; a configured HTTP probe needs a `DIRECT_PATHS` entry first |
 | The global body parsers ahead of the key gate on the diagnostic route | LEFT — a server-wide cleanup, not this arc's |
 | Whether limiter keys group an IPv6 /64, and whether log rows record the visitor's address ("decide before the crossover") | UNDECIDED. Both matter more from (vii) on: every public request then carries the visitor's address in `x-yc-client-ip` while `req.ip` names Cloudflare |
-| The firm's public hosts proven by `prove` | BUILT, rehearsed against the stand-in only. On the tenant route they are client hostnames: the keyless proofs only (S5e) — (vi) and (vii) above are the first real runs; what needs the key (the host the app derived, the visitor's address, the uploads, the cross-host cache proof) is proven on an app host. The whole-host proofs with the key (S5d) are the fallback's |
+| The firm's public hosts proven by `prove` | RUN 2026-12-19: `prove --host` GO for `www.4lsg.com` and `4lsg.com`, keyless — on the tenant route they are client hostnames (S5e) — and a booking made, opened by its manage link and cancelled on `4lsg.com` by hand; what needs the key (the host the app derived, the visitor's address, the uploads, the cross-host cache proof) is proven on an app host. The whole-host proofs with the key (S5d) are the fallback's |
 
-UNVERIFIED in this section, beyond what is marked where it stands — none of
-it has met the real account:
+UNVERIFIED in this section, beyond what is marked where it stands. `zone`
+read GO against the real accounts before and after the nameserver change
+(2026-12-17, 2026-12-19): that shows the common path of the first three
+items and none of their edge cases:
 
 - Cloudflare's DNS-record API as `zone` reads it: the list's paging
   (`page`, `per_page`, `result_info.total_pages` / `total_count`), the
@@ -2185,13 +2208,9 @@ it has met the real account:
   machine only (Google Cloud SDK 573.0.0: an object keyed by component id).
   An answer of another shape reads "was not read", and `gcloud beta` is not
   run;
-- the three items "UNPROVEN until the first real run" at the top of this
-  section, and what a custom hostname's `ssl.validation_records` really
-  hold (the stand-in gives one record with `txt_name`, `txt_value` and a
-  `status`);
-- that a `CNAME` may sit at the apex beside the apex `MX` and `TXT` records
-  in Cloudflare's DNS editor, and that Cloudflare's flattening answers `A`
-  and `AAAA` for it at every assigned nameserver;
+- what a custom hostname's `ssl.validation_records` hold beyond what was
+  seen — two records of one `txt_name`, each with a `txt_value` and a
+  `status` (the stand-in gives one);
 - whether Google keeps a domain mapping's certificate renewed while the
   name's DNS points elsewhere ((viii));
 - that `www`'s live row redirects to the primary;
@@ -2206,8 +2225,8 @@ it has met the real account:
 #### FALLBACK — a Worker route on the firm's zone
 
 Not the procedure. It is kept for one case: the tenant route cannot be made
-to work for these names (UNPROVEN 1 or 2 above fails and no way round is
-found). **It contradicts the 2026-12-16 ruling** — a route can only name a
+to work for these names. It worked (2026-12-19), so this was not needed.
+**It contradicts the 2026-12-16 ruling** — a route can only name a
 Worker of the zone's OWN account, so the zone `4lsg.com` would have to be a
 zone of the account that holds `yc-front-door` — and taking it is Fred's
 decision, not a step anybody falls into. Built and rehearsed against the
