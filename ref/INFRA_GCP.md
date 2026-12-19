@@ -171,13 +171,16 @@ export command). Non-secret values inline.
   `MAINTENANCE_MODE=1` turns the gate on (`lib/maintenance.js`); optional
   `MAINTENANCE_MESSAGE` (text on the 503 page/JSON), `MAINTENANCE_RETRY_AFTER`
   (seconds, default 900), `CLOUD_TASKS_SPOOL_QUEUE` (default `yc-hook-spool`).
-- **App secrets:** `API_KEY`, `INTERNAL_API_KEY`, `JWT_SECRET`,
+- **App secrets:** `API_KEY` (no mounted route reads it since 2026-12-19: its last
+  reader was the legacy `routes/dropbox.js`; `routes/renaReminder.jsx` names it
+  but `server.js` mounts only `.js` files), `INTERNAL_API_KEY`, `JWT_SECRET`,
   `CREDENTIALS_ENCRYPTION_KEY`, `STREAK_ADMIN_PASSWORD`, `AITEST_KEY` (+`AITEST_ENABLED=1`)
 - **RingCentral:** `RINGCENTRAL_CLIENT_ID`, `RINGCENTRAL_CLIENT_SECRET`,
   `RINGCENTRAL_API_KEY`, `RINGCENTRAL_REDIRECT_URI=https://app.4lsg.com/ringcentral/callback`
 - **Dropbox:** `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN`, plus
-  legacy `DROPBOX_ACCESS_TOKEN` and `DROPBOX_TOKEN` (duplicates; refresh-token trio is
-  the live path — candidates for removal after verifying no code reads them).
+  legacy `DROPBOX_ACCESS_TOKEN` and `DROPBOX_TOKEN`. No code reads any of the five
+  since `services/dropboxServiceLegacy.js` was deleted (2026-12-19; Dropbox auth is
+  a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
 
 ## 6. Rebuild runbook (dependency order)

@@ -85,7 +85,6 @@ SU_STEPUP=0) → per-tool rate limit → `admin_audit_log` on every rejection.
 | mailboxService.isSuperuserDb (DB read, not JWT) | === SU string | capability read from DB (pattern stays) |
 | ADMIN_AUTH ×2 (issueReports, featureRequests) | phantom admin | replace with `can('firm.settings')` or kin |
 | admin.users.js | writes user_auth | gains roles write + new enum |
-| dropbox / unplacehold | plaintext `users.password` + startsWith | legacy; never gain role semantics; retirement tracked in plans.md (blocked on Phase 6) |
 | internal_functions/users.js, reportSchema/manifest | expose/describe values | follow-on rename only |
 
 ### 1g. Gates currently missing (the demand side)
@@ -297,11 +296,9 @@ The settings-arc "My access / Manage access" rider stays UI-exposure-only
 role") — this model keeps that true.
 
 ### 2.8 Target state for legacy authn
-Design states the target (retirement itself tracked in plans.md, blocked
-on Phase 6): dropbox-legacy/unplacehold
-retire → `users.password` (9 plaintext) and `tempusers` (2 plaintext) are
-DROPPED. Until then those routes stay frozen: never gain role semantics,
-never accept the new enum beyond `startsWith('authorized')`.
+The legacy plaintext-auth routes are deleted (dbQuery, db64, dropbox-legacy,
+unplacehold — 2026-12-19). What is left of the target, tracked in plans.md:
+`users.password` (9 plaintext) and `tempusers` (2 plaintext) are DROPPED.
 
 ### 2.9 View-as (`users.impersonate`) — Live is SU-only (Fred's ruling, 2026-10-21)
 `users.impersonate` (firm-grade, so `it` + `su`) opens a 30-minute
@@ -363,8 +360,8 @@ and the View-as caller is the target) — revisit if Live use grows.
   password if current; SU-console scrub the ~21 rows + audit the 344
   `LIKE '%pass%'` rows. "Find the page" is answered: stale auto-login
   bookmarks (`/?user=&pass=`) — rotation kills the exposure.
-- H4 `tempusers` (2 plaintext rows): drop or fold into the legacy-route
-  freeze (§2.8) — needs a 2-minute usage check first.
+- H4 `tempusers` (2 plaintext rows): drop (§2.8) — needs a 2-minute usage
+  check first.
 
 **Phase A deliverables:** phantom admin tier removal (§2.4.5); plaintext
 `users.password` target state (§2.8).

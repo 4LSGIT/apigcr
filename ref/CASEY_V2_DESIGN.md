@@ -235,7 +235,7 @@ The 29 chains reduce to six classes by the FIRST authenticating middleware in th
 | `su` | `superuserCheck` (93, with `elevationCheck`), `/admin/elevate` (1, pre-elevation), `jwtOrApiKey,requireAdmin` (5 — `isAdmin` IS `isSuperuser`, no elevation) | 99 | T3 |
 | `key` | `readonlyApiKeyAuth` (+`keyScopeCheck`) | 25 | unreachable by a staff JWT — outside both tools |
 | `portal` | `contactMiddleware` | 12 | unreachable — outside |
-| `public` | none, or a non-auth first entry: rate limiters (anonymous `makeLimiter` closures), `legacyTrap` traps (`/dropbox/*`, `/logEmail`, `/unplacehold`, `/isWorkday`), streak `memberAuth`/`adminAuth` (own password headers), ringcentral `checkApiKey` (env key), `textParser`, `_aitest`/`_errtest` `gate` | ~91 | outside — token/webhook/landing routes |
+| `public` | none, or a non-auth first entry: rate limiters (anonymous `makeLimiter` closures), `legacyTrap` traps (`/logEmail`, `/isWorkday`), streak `memberAuth`/`adminAuth` (own password headers), ringcentral `checkApiKey` (env key), `textParser`, `_aitest`/`_errtest` `gate` | ~91 | outside — token/webhook/landing routes |
 
 `router.all` routes report method `_all` (`/ringcentral/send-sms`); the catalog keeps them as one `_ALL` row, as `ref/routes.md` does, and never proposes them (a card names one method). The planning table's counts (staff 642, public 95) were regex approximations; S0's generated catalog is the number.
 

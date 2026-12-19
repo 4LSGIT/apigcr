@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-19T18:56:21.379Z_  
-_905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_Generated 2026-12-19T19:16:29.632Z_  
+_900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -861,15 +861,6 @@ _905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL:
 |--------|------|-------------|---------|
 | GET | `/docs` | — | — |
 
-## /dropbox
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| POST | `/dropbox/create-folder` | `<anonymous>` | — |
-| POST | `/dropbox/delete` | `<anonymous>` | — |
-| POST | `/dropbox/move` | `<anonymous>` | — |
-| POST | `/dropbox/rename` | `<anonymous>` | — |
-
 ## /executions
 
 | Method | Path | Middlewares | Handler |
@@ -1127,12 +1118,6 @@ _905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL:
 | POST | `/u/:token([A-Za-z0-9_\-]{10,40})` | — | — |
 | POST | `/u/:token([A-Za-z0-9_\-]{10,40})/prefs` | — | — |
 
-## /unplacehold
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| POST | `/unplacehold` | `<anonymous>` | — |
-
 ## /v
 
 | Method | Path | Middlewares | Handler |
@@ -1175,4 +1160,4 @@ _905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL:
 
 ---
 
-_905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL: 3_

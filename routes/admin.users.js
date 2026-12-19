@@ -21,11 +21,12 @@
  *
  * DUAL-WRITE NOTE:
  *   Both `password` (plaintext) and `password_hash` (bcrypt) are written on
- *   create-with-password and set-password. Legacy routes (dropbox.js,
- *   unplacehold.js) still authenticate against plaintext `password`.
+ *   create-with-password and set-password. Nothing authenticates against
+ *   plaintext `password` any more (the legacy routes are deleted).
  *   Lines marked with:
  *       // TODO: REMOVE when dropping plaintext password column
- *   should be deleted once all legacy routes use password_hash exclusively.
+ *   go when the plaintext writers are stopped (ref/plans.md, "Plaintext
+ *   `users.password`").
  *
  * ACCESS (ref/ACCESS_CONTROL_DESIGN.md §2.2, §2.4–2.5):
  *   user_auth is login status only:
@@ -457,8 +458,7 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
   }
 
   try {
-    // Wipe both password columns: kills future JWT logins AND the legacy
-    // plaintext-auth routes (dropbox/unplacehold) for this user.
+    // Wipe both password columns: kills future JWT logins for this user.
     // NOTE: a JWT the user already holds remains valid up to 24h.
     const [r] = await req.db.query(
       `UPDATE users

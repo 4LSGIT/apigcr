@@ -1,7 +1,6 @@
 // routes/resolver.js
 //
 // Route wrapper for the universal placeholder resolver.
-// Does NOT touch or replace the existing /unplacehold route.
 //
 // POST /resolve
 //

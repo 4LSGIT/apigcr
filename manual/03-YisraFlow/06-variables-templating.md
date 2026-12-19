@@ -128,7 +128,8 @@ Pipe one or more modifiers after the field reference:
 
 **One syntax, multiple engines (private copies).** These formatters exist as
 independent copies: `services/resolverService.js` (this layer) and
-`lib/unplacehold.js` (the legacy `/unplacehold` document endpoint) each carry
+`lib/unplacehold.js` (the engine of the deleted `/unplacehold` endpoint; no
+caller left) each carry
 their own `phone`, `email_mask`, `ssn_mask`/`ssn_last4`, `upper`, …, and a
 third copy of SSN masking lives in `esignPrefillService.ssnMasked`. The two
 chains **disagree on an empty source value**: the resolver treats it as

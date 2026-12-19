@@ -910,7 +910,6 @@ routes/courtPreview.js
 routes/courtReview.js
 routes/ctaActions.js
 routes/decisionActions.js
-routes/dropbox.js
 routes/f.js
 routes/freelook.js
 routes/functions.js
@@ -944,7 +943,6 @@ routes/sequenceTypes.js
 routes/sequences.js
 routes/taskActions.js
 routes/test_wf_advance.js
-routes/unplacehold.js
 routes/unsubActions.js
 routes/videoLanding.js
 routes/workflows.js
@@ -1316,7 +1314,6 @@ services/documentService.js
 services/documentSourceService.js
 services/documentSyncService.js
 services/dropboxService.js
-services/dropboxServiceLegacy.js
 services/emailAttachmentCommsService.js
 services/emailAttachmentDigestService.js
 services/emailAttachmentFilingService.js

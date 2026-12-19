@@ -2553,7 +2553,7 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
-- **Plaintext `users.password`: order of the retirement** (View-as fix, 2026-10-21; RULED go — Fred, 2026-10-22: proceed with the slices below; the column-drop gate in CLAUDE.md applies at the end). Writers today: `auth.password.js` reset + change, `admin.users.js` set-password. Code readers: `/unplacehold`, the legacy `/dropbox/*` routes. (`/auth/P_validate` was deleted in the same fix: 0 calls since 2026-07-31. `/db` and `/db64` were deleted 2026-12-19, tenancy P0-0: Pabbly Connect was still calling `/db` as `automations` — case-close and final-installment UPDATEs, a contact lookup, last call 2026-12-15 — and Fred ruled those flows may fail until he rebuilds them.) Stopping the writes first does NOT retire anything — the stale plaintext keeps authenticating the remaining routes with the OLD password. So: (1) delete the remaining reader routes; (2) stop all three writers in one slice; (3) Fred-run migration NULLs the column, then DROPs it after the drop-a-column sweep (code, schema objects, stored report/workflow/tool definitions, `lib/reportSchema/manifest.js` `users_password`).
+- **Plaintext `users.password`: order of the retirement** (View-as fix, 2026-10-21; RULED go — Fred, 2026-10-22: proceed with the slices below; the column-drop gate in CLAUDE.md applies at the end). Writers today: `auth.password.js` reset + change, `admin.users.js` create + set-password. Code readers: none since 2026-12-19 (`/unplacehold` and the legacy `/dropbox/*` routes were deleted then, no logged call since `legacy_route_log` began 2026-07-31). (`/auth/P_validate` was deleted in the same fix: 0 calls since 2026-07-31. `/db` and `/db64` were deleted 2026-12-19, tenancy P0-0: Pabbly Connect was still calling `/db` as `automations` — case-close and final-installment UPDATEs, a contact lookup, last call 2026-12-15 — and Fred ruled those flows may fail until he rebuilds them.) Step (1), deleting the reader routes, is done. So: (2) stop all four writers in one slice; (3) Fred-run migration NULLs the column, then DROPs it after the drop-a-column sweep (code, schema objects, stored report/workflow/tool definitions, `lib/reportSchema/manifest.js` `users_password`).
 
 - **`// TODO: REMOVE` markers** scattered across the codebase — clean sweep at the same time.
 
@@ -2777,9 +2777,7 @@ Active surfaces with known next steps.
   `services/caseService.js` case-merge (~:2187) is the one transaction span on a raw
   `getConnection()` with manual begin/commit/rollback — the sole exception to the
   CLAUDE.md doctrine. Fred's ruling: leave it working for now, migrate "at some point
-  or another" — bundle with the next caseService slice, never standalone. While in
-  there: `routes/unplacehold.js:20` calls `db.getConnection((err, c) => …)` callback-
-  style on the promise pool — the callback never fires, dead logger, delete it.
+  or another" — bundle with the next caseService slice, never standalone.
 
 - **AI_CONTEXT coverage arc (filed 2026-09-14, ruled 2026-10-13).** AI_CONTEXT has
   zero sections for: e-sign, portal, YisraForms/form templates, reports (+ the rest of
@@ -2840,8 +2838,8 @@ role-convention item were confirmed done and dropped).
 
 - **Login rate limit 100 → 10** (`routes/auth.login.js` — comment says "change
   to 10 in production"; still 100).
-- **Audit-log hygiene:** 30-day retention cron for `jwt_api_audit_log` and
-  `query_log`. (No stored row carries a Bearer token — 0 match `%Bearer %`,
+- **Audit-log hygiene:** 30-day retention cron for `jwt_api_audit_log`
+  (`query_log` has no writer since 2026-12-19 and is to be dropped). (No stored row carries a Bearer token — 0 match `%Bearer %`,
   2026-10-25.)
 - **Sequence templates:** audit `sequence_templates`/`sequence_steps` for
   duplicate `:placeholders` (resolver now throws on DB errors — behavior change).
@@ -3320,9 +3318,11 @@ with the other two tabs".
   30 quiet days). It ran arbitrary SQL, writes included, on the MAIN pool behind
   any staff JWT or machine key. Callers checked in both logs: last call
   2026-07-08 (two staff browsers; no machine key in 120 days), so the window had
-  passed and the route was deleted outright. `query_log` stays — the trapped
-  `/unplacehold` still writes it (`/db` and `/db64`, its other writers, were
-  deleted 2026-12-19); drop it with that route. The `/db-jwt` rule in `lib/caseySensitivity.js` stays so
+  passed and the route was deleted outright. `query_log` has no writer left
+  (`/db`, `/db64` and `/unplacehold` were deleted 2026-12-19): the table can be
+  dropped after the drop sweep. `lib/unplacehold.js` has no production caller
+  either since then (only `tests/ssnModifiers.test.js` loads it) — delete it
+  with the modifier-chain unification above, or on its own. The `/db-jwt` rule in `lib/caseySensitivity.js` stays so
   a resurrection is born closed.
 - **Mounted sub-routers are not modelled by `routeCatalog.findRoute`** (S1,
   2026-11-22): a row under a mounted router never matches a concrete path

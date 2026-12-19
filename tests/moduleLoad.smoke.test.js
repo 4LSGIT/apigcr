@@ -33,9 +33,6 @@ if (!process.env.CREDENTIALS_ENCRYPTION_KEY) {
   process.env.CREDENTIALS_ENCRYPTION_KEY =
     require("crypto").randomBytes(32).toString("base64");
 }
-for (const k of ["DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN"]) {
-  if (!process.env[k]) process.env[k] = "smoke-test-dummy";
-}
 
 const ROOT = path.join(__dirname, "..");
 

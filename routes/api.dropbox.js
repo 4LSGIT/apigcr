@@ -36,10 +36,8 @@
  * the app_settings binding ('dropbox_credential_id') — no service default since D2
  * (credential 8).
  *
- * NOTE: this is the side-by-side native replacement for the legacy
- * routes/dropbox.js (env-var auth) and the Pabbly bridge in
- * routes/internal/dropbox.js. Those stay in place until consumers are
- * migrated and the legacy stack is retired.
+ * NOTE: this replaced the legacy routes/dropbox.js (env-var auth, deleted
+ * 2026-12-19).
  */
 
 const express     = require('express');

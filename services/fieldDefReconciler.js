@@ -97,7 +97,7 @@ const timing = { lockRetryMs: 10_000, mdlBackoffMs: 2_000, connectRetryMs: 2_000
  * sync deliberately. That wrapper only wraps pool.query / pool.execute;
  * db.getConnection() has no retry of its own, here or anywhere. The other
  * direct getConnection callers (withTransaction — which retries its whole
- * callback — plus caseService merge, booking, manage, unplacehold, and the
+ * callback — plus caseService merge, booking, manage, and the
  * RO-pool readers) all run inside a request, where a failure surfaces as a
  * 500 to a human who can retry. This one is fire-and-forget at boot with
  * nobody behind it, so it retries itself.
