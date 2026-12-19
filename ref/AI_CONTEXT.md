@@ -5027,3 +5027,53 @@ read model: `flagged = {task_id, reviewer}` while a flag's task is in
 (yc-sync `normalize` reads it as a `{from, to}` diff). A flag is the item's
 latest event, so `--retriage` leaves a flagged dropped item closed. Comments:
 `scripts/followupsF4bEventComments.js --apply`. Design §13 F4b.
+
+## ═══════════════════════════════════════════════════════════════
+## 40. TENANT SPINE (tenancy P0, Dec 2026)
+## ═══════════════════════════════════════════════════════════════
+
+Plan and the ten invariants: `ref/plans.md` "YC 3.0 — Tenancy plan". T1
+(12-19) ships the three primitives DARK: nothing reads them, `req.db` is the
+one pool as before, 4LSG is the only tenant.
+
+**`lib/tenant.js`** (its header is the contract). A tenant is a frozen
+`{id, slug}` the registry made; `isTenant(x)` is identity (a WeakSet), never
+shape — a look-alike built from a request is not a tenant. Registry in
+IMPLICIT mode until `yc_master` (T8): one tenant, id 1, slug env `TENANT_SLUG`
+(default `4lsg`; not a slug → the load throws). `all()`, `byId(id)`,
+`implicit()`, `resolveHost(host)` — the implicit tenant for every host today;
+T8 replaces its body (unknown host = throw, invariant 5), callers unchanged,
+synchronous. The ambient is an AsyncLocalStorage: `run(tenant, fn)` (refuses a
+non-registry object), `current()` (or null), `must()` (or throws `NO_TENANT`);
+a run inside a run is allowed, inner wins.
+
+**`lib/tenantDb.js`**: `getDb` / `getRoDb` / `getReportDb(tenant)` — refuse
+whatever `isTenant` rejects (invariant 4); for the implicit tenant the SAME
+object as `startup/db`, `startup/dbReadonly`, `startup/dbReport`, required
+lazily; any other registry tenant throws `TENANT_DB_UNAVAILABLE` (no pool
+factory yet, and never the implicit pool as a fallback).
+
+**`server.js`**: directly after the front door, `req.tenant =
+tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is
+entered AGAIN after the last body parser. Invariants: (1) the ambient MAY not
+survive a body reader that calls `next()` from the request stream's own event
+— `lib/multipartBody.js`, `lib/rawBodyFallback.js` and a route piping the
+request into busboy lose it when they attach as the request arrives, and keep
+it when they attach only after the whole body is there; `express.json` /
+`urlencoded` and multer keep it regardless (`tests/tenantChain.test.js`, "who
+keeps it"). Hence the second entry is unconditional. A body reader mounted in
+`server.js` goes ABOVE it; a route that reads the stream itself
+(`routes/api.videos.js`, `routes/api.assets.js` today) re-enters with
+`tenant.run(req.tenant, …)` in its callback before anything there reads the
+ambient. `req.tenant` survives regardless. (2) The ambient can be WRONG, not
+only null: a long-lived resource created inside one request (a timer, a pooled
+socket, a limiter queue) fires its callbacks in that request's tenant, and a
+single-flight loader runs as its first caller — caches are keyed and loaded by
+an explicit tenant, never `current()` inside the loader (`lib/tenant.js`
+header). (3) The spine is dark by a guard: `tests/tenantSpine.sweep.test.js`
+holds the exact list of files that require `lib/tenant` / `lib/tenantDb` and
+asserts nothing under `lib/ routes/ services/ startup/` reads `req.tenant`; a
+slice adding a consumer edits it in the same commit. (4)
+`tests/tenantChain.test.js` loads the real `server.js` (mocked pools; served
+on an ephemeral loopback port, never `server.js`'s own listen) — the one suite
+that does; a new module-scope side effect in `server.js` shows up there.

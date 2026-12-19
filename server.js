@@ -11,6 +11,7 @@ const { processAlertMeta } = require("./lib/processAlertMeta");
 const db = require("./startup/db");
 // D3e: which storage provider the firm's documents live in (app_settings storage_provider) — cached in the process, re-read when the row changes (routes/api.appSettings.js)
 require('./services/documentSourceService').refreshConfigured(db).catch(() => {});
+const tenant = require("./lib/tenant");
 
 const app = express();
 // exposedHeaders: lets a cross-origin caller read the build headers. Same-origin
@@ -30,6 +31,18 @@ app.set('trust proxy', 1);//google cloud run
 // limiter on the client IP, or records request headers (the /hooks receiver,
 // the audit log) — the secret must be gone before any of them runs.
 app.use(require("./lib/frontDoor").middleware());
+
+// The tenant (lib/tenant.js): which tenant this request is for, decided once
+// from the host the front door settled on, kept on req.tenant, and entered as
+// the ambient (tenant.current()) for everything that runs after this line —
+// handlers, and whatever a handler leaves running after it has answered.
+// Directly after the front door: the host is not to be believed before it.
+// Nothing reads either yet; req.db below is unchanged.
+const frontDoor = require("./lib/frontDoor");
+app.use((req, res, next) => {
+  req.tenant = tenant.resolveHost(frontDoor.hostOf(req));
+  tenant.run(req.tenant, next);
+});
 
 // Response compression. Nothing in front of app.4lsg.com compresses (requests
 // hit Cloud Run's Google Frontend directly, and GFE passes bodies through
@@ -152,6 +165,15 @@ app.use('/webhooks', express.urlencoded({
 }));
 app.use(express.json({ limit: '10mb' }));//maybe limit to /upload?
 app.use(express.urlencoded({ extended: true }));
+// The tenant ambient, entered AGAIN — after every body parser above. A reader
+// that calls next() from the request stream's own 'end' event continues in the
+// connection's async context, not the one entered after the front door, and
+// tenant.current() can be null from there on: lib/multipartBody.js and
+// lib/rawBodyFallback.js do, depending on when the body arrived (measured,
+// tests/tenantChain.test.js; express.json and express.urlencoded do not). So
+// this entry is unconditional. A body reader added above this line is covered
+// by it; one added below, or inside a route, re-enters itself.
+app.use((req, res, next) => tenant.run(req.tenant, next));
 // Landing pages: vanity-host middleware must run BEFORE express.static so a
 // mapped domain's root doesn't fall into public/index.html.
 // (`db` is required at the top of the file — the build-header middleware needs it.)

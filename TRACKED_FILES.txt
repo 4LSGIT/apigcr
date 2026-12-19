@@ -159,6 +159,8 @@ lib/ssrfGuard.js
 lib/staffRef.js
 lib/storageDefaults.js
 lib/taskQueue.js
+lib/tenant.js
+lib/tenantDb.js
 lib/token.js
 lib/trackingDomainCheck.js
 lib/triggerCodeGate.js
@@ -2302,6 +2304,10 @@ tests/tasksEmailLink.test.js
 tests/tasksUi.boot.test.js
 tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
+tests/tenant.test.js
+tests/tenantChain.test.js
+tests/tenantDb.test.js
+tests/tenantSpine.sweep.test.js
 tests/test-credential-crypto.js
 tests/test-cron.js
 tests/test-oauthService.js

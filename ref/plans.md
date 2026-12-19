@@ -280,6 +280,27 @@ time-limited), never a bypass account.
   `lib/domainEvents.js:184`, the 3 `process_jobs` handlers) → P0-9 scripts
   gain `--tenant`. The former P1/P2 (registry, pools) are absorbed into
   P0-1/P0-2.
+  **Where P0 stands (the tenancy P0 arc, started 2026-12-19; working state in
+  scratch `fred/tenancy_p0_state`).** Landed: P0-0 (the `/db`, `/db64`, legacy
+  `/dropbox/*` and `/unplacehold` routes are deleted) and the tenant spine,
+  dark (`lib/tenant.js`, `lib/tenantDb.js`, `req.tenant` and the ambient
+  entered in `server.js` — `ref/AI_CONTEXT.md` §40): one IMPLICIT tenant built
+  from the environment (id 1, slug `TENANT_SLUG`, default `4lsg`), nothing
+  reading it yet. Decided along the way: `yc_master` comes LAST of P0 — until
+  then the registry is that one implicit tenant; `resolveHost` is synchronous,
+  so the `yc_master` registry is loaded in the process ahead of requests (the
+  `lib/publicHosts.js` pattern), never read per request; an unknown host is
+  answered explicitly (the front door's 421), not thrown; a host selects a
+  tenant only for a request that came through the front door (in mode `off`
+  `lib/frontDoor.hostOf` honours a client-sent `x-original-host`), else the
+  raw Host; the ambient may be lost by a reader of the request stream and can
+  be WRONG in a callback of something created during another request, so
+  caches are keyed and loaded by an explicit tenant; token tenancy is one
+  shared `JWT_SECRET` plus a tenant claim (open decision 10, Fred 2026-12-19);
+  the Scheduler ticks loop over tenants inside the request (open decision 7,
+  Fred 2026-12-19 — one Cloud Task per tenant when the count outgrows one
+  request); `CLOUD_TASKS_TARGET_URL` is not set on the service (open decision
+  8, read 2026-12-19), so tasks dispatch to `app_url`.
 - **Isolation completion — prerequisite for any usable tenant 2.** Per-tenant
   integration credentials (the audit's ~27 CRITICAL flush items: Dropbox
   credential 8 + 4 folder paths, Google credential 11 + `'primary'` calendars
