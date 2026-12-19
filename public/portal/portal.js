@@ -42,6 +42,9 @@
     },
     clearToken() {
       try { localStorage.removeItem(TOKEN_KEY); } catch (_) {}
+      // What cases.html remembered for this client's back link (their only
+      // case) goes with the session: the next client on this tab starts clean.
+      try { sessionStorage.removeItem('portal_only_case'); } catch (_) {}
     },
     toLogin() {
       window.location.href = 'login.html';

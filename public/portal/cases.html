@@ -123,6 +123,16 @@
     }).join('');
   }
 
+  // The id of the client's ONLY case, for case.html's back link. Per tab
+  // (sessionStorage) and keyed by the id, so it never applies to another
+  // case or outlives the tab; storage refused → the link stays as it was.
+  function setOnlyCase(id) {
+    try {
+      if (id) sessionStorage.setItem('portal_only_case', id);
+      else sessionStorage.removeItem('portal_only_case');
+    } catch (_) { /* no storage — nothing to remember */ }
+  }
+
   async function load() {
     try {
       const res = await Portal.fetch('/api/portal/cases');
@@ -134,10 +144,14 @@
       }
       if (data.cases.length === 1) {
         // Single case → straight into it. replace, not assign — no
-        // back-button loop through this page.
+        // back-button loop through this page. The case page is told which
+        // case is the only one, so its own back link goes to home instead
+        // of here (a link here would land straight back on the case).
+        setOnlyCase(String(data.cases[0].case_id));
         window.location.replace(caseHref(data.cases[0].case_id));
         return;
       }
+      setOnlyCase(null);
       render(data.cases);
     } catch (_) {
       document.getElementById('list').innerHTML =

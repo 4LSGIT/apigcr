@@ -140,7 +140,7 @@
 </head>
 <body>
 <div class="wrap">
-  <a class="backlink" href="cases.html">&larr; Your cases</a>
+  <a class="backlink" id="backlink" href="cases.html">&larr; Your cases</a>
   <div id="content"><p class="msg">Loading&hellip;</p></div>
 </div>
 
@@ -441,6 +441,16 @@
   async function load() {
     var id = new URLSearchParams(window.location.search).get('id');
     if (!id) { window.location.replace('cases.html'); return; }
+
+    // The client's only case (cases.html says so, per tab): the list would
+    // send them straight back here, so the back link goes to home.
+    var only = null;
+    try { only = sessionStorage.getItem('portal_only_case'); } catch (_) { /* no storage */ }
+    if (only && only === id) {
+      var back = document.getElementById('backlink');
+      back.href = 'home.html';
+      back.innerHTML = '&larr; Home';
+    }
 
     try {
       var res = await Portal.fetch('/api/portal/cases/' + encodeURIComponent(id));

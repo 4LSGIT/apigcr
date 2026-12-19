@@ -2185,6 +2185,7 @@ tests/pipelineRequirementsRoute.test.js
 tests/pipelineService.test.js
 tests/portalAccessAdmin.test.js
 tests/portalAuth.test.js
+tests/portalBackLink.test.js
 tests/portalBranding.test.js
 tests/portalCallbackService.test.js
 tests/portalCardEngine.home.test.js
