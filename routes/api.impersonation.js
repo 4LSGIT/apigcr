@@ -18,6 +18,7 @@
 
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const tokenTenant = require('../lib/tokenTenant');
 const requireAuth = require('../lib/auth.requireAuth');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
@@ -126,7 +127,7 @@ router.post('/api/impersonation/users/:id/start', canViewAs, async (req, res) =>
 
     // Cosmetic hint for the shell's Live toggle; POST /mode re-reads the DB.
     const liveAllowed = Array.isArray(req.auth.roles) && req.auth.roles.includes('su');
-    const token = jwt.sign({
+    const token = jwt.sign(tokenTenant.stamp({
       sub: target.user, username: target.username,
       user_type: target.user_type, user_auth: target.user_auth,
       aud: 'staff', roles: rolesOf(target.roles),
@@ -136,7 +137,7 @@ router.post('/api/impersonation/users/:id/start', canViewAs, async (req, res) =>
       view_as_live_allowed: liveAllowed,
       act: { sub: String(req.auth.userId), username: req.auth.username },
       iat: Math.floor(Date.now() / 1000),
-    }, process.env.JWT_SECRET, { expiresIn: VIEW_AS_TTL });
+    }, tokenTenant.ofRequest(req)), process.env.JWT_SECRET, { expiresIn: VIEW_AS_TTL });
 
     await audit(req, 'view_as_started', {
       target_user_id: target.user,
@@ -189,7 +190,7 @@ router.post('/api/impersonation/mode', ...viewAsControl, async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'This user can no longer be viewed as' });
     }
 
-    const token = jwt.sign({
+    const token = jwt.sign(tokenTenant.stamp({
       sub: target.user, username: target.username,
       user_type: target.user_type, user_auth: target.user_auth,
       aud: 'staff', roles: rolesOf(target.roles),
@@ -200,7 +201,7 @@ router.post('/api/impersonation/mode', ...viewAsControl, async (req, res) => {
       act: { sub: String(actor.userId), username: actor.username },
       iat: Math.floor(Date.now() / 1000),
       exp: current.exp,
-    }, process.env.JWT_SECRET);
+    }, tokenTenant.ofRequest(req)), process.env.JWT_SECRET);
 
     await audit(req, mode === 'live' ? 'view_as_live' : 'view_as_readonly', details, actor);
     res.json({ status: 'success', token, mode });

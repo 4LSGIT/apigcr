@@ -28,7 +28,7 @@ module.exports = {
       };
     }
     const su = isSuperuser(auth);
-    const elevated = su && (!stepupEnabled() || verifyElevationToken((ctx.headers || {})['x-su-elevation'], auth.userId));
+    const elevated = su && (!stepupEnabled() || verifyElevationToken((ctx.headers || {})['x-su-elevation'], auth.userId, ctx.tenant));
     return {
       authenticated: true, kind: auth.type || null,
       user_id: auth.userId ?? null, username: auth.username ?? null,

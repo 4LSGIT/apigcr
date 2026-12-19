@@ -33,7 +33,10 @@
  *    routes/pageLanding.js (its pool lookup), routes/api.readonly.js (the
  *    read-only pool, twice), lib/responseObserver.js and
  *    lib/errorMiddleware.js (the alert's context), routes/api.assets.js (the
- *    re-entry). No other `.tenant`
+ *    re-entry), and since T6 the token sites: every mint, verify and MAC
+ *    route hands its request's tenant to lib/tokenTenant.js or to a function
+ *    that takes one (the lines in PROP_READERS; which call takes it is
+ *    tests/tokenTenant.sweep.test.js). No other `.tenant`
  *    property, ['tenant'] key or `{ tenant } = req` exists.
  * 4. WHO REQUIRES A POOL MODULE (startup/db, dbReadonly, dbReport): only
  *    lib/tenantDb.js (and startup/dbReport.js its own read-only fallback).
@@ -65,7 +68,7 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tenantDb.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenant: ['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tenantDb.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
   tenantDb: ['lib/firmConfig.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
   platformDb: ['lib/appBuild.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'server.js', 'startup/init.js'],
 };
@@ -100,9 +103,52 @@ const PROP_READERS = {
   'routes/api.assets.js': [
     'const inTenant = (fn) => (...args) => (req.tenant ? tenant.run(req.tenant, fn, ...args) : fn(...args));',
   ],
+  // T6: a token or MAC is judged against the request's tenant, handed in by name (lib/tokenTenant.js;
+  // which call takes it is tests/tokenTenant.sweep.test.js)
+  'lib/tokenTenant.js': [
+    'const t = holder == null ? undefined : holder.tenant;',
+  ],
+  'lib/auth.superuser.js': [
+    'if (verifyElevationToken(req.headers["x-su-elevation"], req.auth.userId, req.tenant)) {',
+  ],
+  'routes/admin.elevate.js': [
+    'const token = mintElevationToken(req.auth.userId, req.tenant);',
+  ],
+  'routes/api.documents.js': [
+    'const claim = tickets.verify(b.ticket, req.tenant);   // throws 400 on anything wrong',
+  ],
+  'routes/api.mail.js': [
+    "&& !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid, req.tenant))) {",
+    "&& !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid, req.tenant))) {",
+  ],
+  'routes/api.mailboxes.js': [
+    "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",
+  ],
+  'routes/api.phoneComms.js': [
+    "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",
+  ],
+  'routes/booking.js': [
+    'sig: signTs(ts, req.tenant),',
+    'if (!Number.isFinite(ts) || !sigValid(ts, body.sig, req.tenant)) {',
+  ],
+  'routes/mcp.js': [
+    "db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, rawKey: req.get('x-readonly-api-key'), ip: req.ip || null,",
+  ],
+  'routes/portal.auth.js': [
+    'identifier, pin, trustDevice, ip, tenant: req.tenant,',
+  ],
+  'services/casey/loop.js': [
+    'const cb = contextBlock({ auth, headers: ctx.headers, tenant: ctx.tenant, now: now(), context: sanitizeContext(context) });',
+  ],
+  'services/casey/tools/index.js': [
+    'tenant: req.tenant,   // T6: an elevation token is judged against the tenant of the request',
+  ],
+  'services/casey/tools/whoami.js': [
+    "const elevated = su && (!stepupEnabled() || verifyElevationToken((ctx.headers || {})['x-su-elevation'], auth.userId, ctx.tenant));",
+  ],
 };
 // Files that may NAME req.tenant in comments (checked line by line; code lines there still count).
-const PROP_IN_COMMENTS = ['lib/tenant.js', 'lib/platformDb.js', 'lib/responseObserver.js', 'lib/errorMiddleware.js', 'routes/pageLanding.js', 'routes/api.readonly.js', 'services/reportService.js'];
+const PROP_IN_COMMENTS = ['lib/tenant.js', 'lib/tokenTenant.js', 'lib/platformDb.js', 'lib/responseObserver.js', 'lib/errorMiddleware.js', 'routes/pageLanding.js', 'routes/api.readonly.js', 'services/reportService.js'];
 
 function walk(dir, out) {
   for (const ent of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {

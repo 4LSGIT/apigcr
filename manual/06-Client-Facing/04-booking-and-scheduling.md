@@ -251,7 +251,9 @@ The config endpoint deliberately never exposes `buffer_min`, `min_notice_min`,
 ### Anti-abuse mechanics
 
 `GET /api/book/:slug/config` hands out `{ ts, sig }` where
-`sig = HMAC-SHA256(JWT_SECRET, String(ts))`. The POST requires a valid pair with
+`sig = HMAC-SHA256(JWT_SECRET, "tn=<firm id>;" + String(ts))` — the signature
+covers the firm (tenant) whose booking page handed it out, so a pair from one
+firm's page is refused on another's. The POST requires a valid pair with
 `3s ≤ now − ts ≤ 2h`:
 
 | Condition | Response |

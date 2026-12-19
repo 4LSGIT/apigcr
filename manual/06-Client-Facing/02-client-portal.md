@@ -161,9 +161,10 @@ without understanding what it buys:
   model here.) The `pin_multi_match` access-log row is the staff-visible signal.
 - **No `SELECT contacts.*` anywhere** — `contact_ssn` lives on that table.
   Named columns only.
-- **Portal JWTs carry exactly `{sub, aud:'contact', ver}`** plus `iat`/`exp` —
+- **Portal JWTs carry exactly `{sub, aud:'contact', ver, tn}`** plus `iat`/`exp` —
   never `user_auth`, the claim the two staff verify sites gate on. A portal token
-  cannot be mistaken for a staff token.
+  cannot be mistaken for a staff token. `tn` is the firm (tenant) the token
+  belongs to: a token is refused on any other firm's portal.
 - Rate limiters return **real 429s**. Rate limiting is not part of the
   no-oracle surface.
 

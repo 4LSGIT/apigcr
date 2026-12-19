@@ -1792,7 +1792,10 @@ deploying code that writes new values.
 ## 3. AUTH & CODE PATTERNS
 
 `jwtOrApiKey` (lib/auth.jwtOrApiKey.js): `x-api-key` vs the internal key
-(yci_, two slots), then the external `api_keys` (yck_), then Bearer JWT. A
+(yci_, two slots), then the external `api_keys` (yck_), then Bearer JWT (every
+app-minted token carries a tenant claim, checked against `req.tenant` — §40,
+"Tokens belong to a tenant"; a new `jwt.sign` / `jwt.verify` / secret-keyed
+MAC goes through `lib/tokenTenant.js` in the same slice). A
 yck_ key with `scopes` reaches only its `route:/` paths (403
 `forbidden_scope` otherwise); capability gates judge it by the capability
 names it carries; NULL scopes = everything (access-control B2,
@@ -5047,7 +5050,8 @@ Plan and the ten invariants: `ref/plans.md` "YC 3.0 — Tenancy plan". T1
 database handle a request, a boot step or a process guard uses is asked for
 BY TENANT, and `server.js` holds no pool. T3 (12-19): the two config caches
 answer for a tenant (below), and no file but `lib/tenantDb.js` requires a pool
-module. 4LSG is the only tenant, so each handle is the same object as before
+module. T6 (12-20): every app-minted token and MAC belongs to a tenant (below).
+4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
 **`lib/tenant.js`** (its header is the contract). A tenant is a frozen
@@ -5164,6 +5168,55 @@ host list's time limit are per tenant and unchanged.
   modules and wants the production lookup says `_test({ viaTenantDb: true })`
   (`appBuild`: `viaPlatformDb`) — the sweep refuses that flag in a suite that
   does not mock them.
+
+**Tokens belong to a tenant (T6) — `lib/tokenTenant.js`** (its header is the
+contract). ONE `JWT_SECRET` signs for every tenant (Fred, 2026-12-19), so the
+tenant is IN the token: claim `tn` = the registry id (a number), written by
+`stamp(payload, tenant)` at every mint and compared by `check(payload, tenant)`
+at every verify with the REQUEST's tenant. That module is the only file that
+spells the claim; `tests/tokenTenant.sweep.test.js` holds the exact lists.
+- **Mints (5)**: `/login` 24 h, View-as start 30 min, View-as mode switch (the
+  replaced token's `exp`), the portal PIN token 90 d / 12 h, SU elevation
+  15 min. Every one carries an expiry — the sweep refuses a `jwt.sign` without.
+- **Verifies (4)**: `jwtOrApiKey`, `requireAuth` staff, `requireAuth` contact,
+  `verifyElevationToken(token, userId, tenant)`. A token of another tenant is
+  an INVALID token: the site's bad-signature answer byte for byte — status,
+  body, headers, and at the staff sites the `jwt_api_audit_log`
+  `invalid_token` row, written to the request's tenant — plus one log line,
+  `[auth] token of tenant <a> on tenant <b>` (ids only). A claim of the wrong
+  type (`'1'`, null, 0, an object) is a mismatch, not "no claim".
+- **MACs keyed on `JWT_SECRET`**: the upload ticket (`lib/uploadTicket.js`
+  `sign(payload, ttl, tenant)` / `verify(ticket, tenant)`) and the booking
+  form signature (`routes/booking.js` `signTs` / `sigValid`) sign
+  `tokenTenant.macInput(tenant, text)` — the tenant id framed in front — so one
+  tenant's MAC is a bad signature on another. `pin_hash` and the video
+  `ip_hash` are unchanged: stored in, and compared within, the tenant's own
+  database.
+- **The tenant is always handed in**, never read from the ambient: `req.tenant`
+  at a route or middleware (`tokenTenant.ofRequest(req)` at a mint,
+  `checkRequest(payload, req)` at a verify), a `tenant` argument in a function
+  (`mintElevationToken(userId, tenant)`, `portalAuth.verifyPin(db, {…, tenant})`,
+  the ticket and booking signers — resolved by `tokenTenant.ofArgument`).
+  Casey's tool ctx carries it (`ctxFromRequest`, `routes/mcp.js` `toolCtx`:
+  `tenant: req.tenant`) for `whoami` and the turn's context block. No tenant:
+  a mint THROWS (TypeError — `/login` answers its 500), a verify answers
+  invalid and logs `[auth] no registry tenant at a token check (<route>)`;
+  an elevation is never judged tenant-blind (false).
+- **Tokens from before T6 carry no claim**: accepted on the implicit tenant
+  ONLY (`legacyAllowed`), as is a MAC of the old shape. No date: every token
+  the app ever minted expires by its own lifetime, the longest in 90 days, so
+  the branch is dead code 90 days after T6 deployed. Deleting it needs a
+  shared test mint helper first (some 94 test files sign staff tokens by hand
+  with no claim).
+- **The one jest-only branch in auth code**: ~190 suites mount a router on a
+  bare app, with no `req.tenant`. Under jest (`NODE_ENV=test` AND
+  `JEST_WORKER_ID`) AND while the registry holds ONE tenant, an ABSENT tenant
+  resolves to the implicit one — one expression, in the module's `resolve()`.
+  A tenant that is present but not a registry tenant is refused everywhere. A
+  suite that registers a second tenant gets no allowance: it sets `req.tenant`
+  (or passes `tenant`) itself.
+- The implicit tenant's id (1) is now inside live tokens: `yc_master` (T8)
+  must register 4LSG under id 1.
 
 **`server.js`**: directly after the front door, `req.tenant =
 tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is

@@ -414,7 +414,7 @@ router.post('/api/mail/send', ...guard, async function sendMail(req, res) {
     // Checked before anything is dispatched, so apiSend's prompt-and-retry
     // can never send twice.
     if (await mbx.isSuperuser(req.db, uid)
-        && !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid))) {
+        && !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid, req.tenant))) {
       auditSend(req, 'rejected_no_elevation', meta);
       return res.status(401).json({
         error: 'Elevation required — confirm your password to send as a mailbox through superuser access.',
@@ -489,7 +489,7 @@ router.post('/api/mail/send/schedule', ...guard, async function scheduleMail(req
     // (its answer travels with the job, so the send never asks again), the
     // limiter, then the service's identity / parent / case / documents checks.
     if (await mbx.isSuperuser(req.db, uid)
-        && !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid))) {
+        && !(!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], uid, req.tenant))) {
       auditSend(req, 'rejected_no_elevation', meta);
       return res.status(401).json({
         error: 'Elevation required — confirm your password to schedule a send as a mailbox through superuser access.',

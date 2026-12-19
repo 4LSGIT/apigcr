@@ -477,6 +477,9 @@ function parentLower(p) {
  */
 router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
   try {
+    // T6: whose ticket this will be — settled before any link or folder is
+    // created at the provider, so a request without a tenant creates nothing.
+    const ticketOwner = require('../lib/tokenTenant').ofRequest(req);   // lazy (convention)
     const storage     = sources.get(DEFAULT_SOURCE());
     const uploadTarget = require('../services/uploadTargetService');
     const tickets     = require('../lib/uploadTicket');
@@ -548,7 +551,7 @@ router.post('/api/documents/upload-link', jwtOrApiKey, async (req, res) => {
       path,
       ...(caseId    ? { link_type: 'case',    link_id: caseId }    : {}),
       ...(contactId ? { link_type: 'contact', link_id: contactId } : {}),
-    });
+    }, undefined, ticketOwner);
 
     res.json({
       status: 'success', link, path, placement, ticket,
@@ -587,7 +590,7 @@ router.post('/api/documents/upload-commit', jwtOrApiKey, async (req, res) => {
     const ingest  = require('../services/documentIngestService');
 
     const b = req.body || {};
-    const claim = tickets.verify(b.ticket);   // throws 400 on anything wrong
+    const claim = tickets.verify(b.ticket, req.tenant);   // throws 400 on anything wrong
 
     const source   = b.source || DEFAULT_SOURCE();
     const provider = sources.get(source);

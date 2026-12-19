@@ -105,13 +105,16 @@ router.post('/admin/elevate', ...superuserPreElevationFor(TOOL), async (req, res
         .json({ error: 'Incorrect password', code: 'bad_password' });
     }
 
+    // Minted BEFORE the audit row: a mint that throws (no tenant on the
+    // request) must not leave an 'elevated' row for an elevation nobody got.
+    const token = mintElevationToken(req.auth.userId, req.tenant);
     audit({
       status: 'elevated',
       durationMs: Date.now() - started,
       details: { ttl_seconds: ELEV_TTL_S },
     });
     return res.json({
-      token: mintElevationToken(req.auth.userId),
+      token,
       expires_in: ELEV_TTL_S,
     });
   } catch (err) {

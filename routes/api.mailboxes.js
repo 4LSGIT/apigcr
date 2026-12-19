@@ -126,7 +126,7 @@ function requireJwt(req, res, next) {
 
 /** True iff the request carries a live elevation token for its user (or step-up is off). */
 function isElevated(req) {
-  return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId);
+  return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);
 }
 
 /** Same response + audit shape as lib/auth.superuser's elevation check. */

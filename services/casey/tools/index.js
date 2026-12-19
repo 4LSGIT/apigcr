@@ -171,6 +171,7 @@ function ctxFromRequest(req, via = 'tool-test') {
   return {
     db: req.db,
     auth: req.auth,
+    tenant: req.tenant,   // T6: an elevation token is judged against the tenant of the request
     app: req.app,
     headers: req.headers || {},
     ip: req.ip || null,

@@ -111,7 +111,7 @@ router.post('/api/portal/verify-pin', async (req, res) => {
 
   try {
     const result = await portalAuth.verifyPin(req.db, {
-      identifier, pin, trustDevice, ip,
+      identifier, pin, trustDevice, ip, tenant: req.tenant,
     });
     if (result.ok) {
       return res.json({ status: 'success', token: result.token });

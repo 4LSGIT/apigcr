@@ -44,7 +44,10 @@
  *     Read overflow → 429. POST overflow → silent fake success (see below).
  *   - Honeypot: non-empty `website` field → silent fake success.
  *   - Min-fill-time: config hands out { ts, sig } where
- *     sig = HMAC-SHA256(JWT_SECRET, String(ts)). POST requires a valid pair
+ *     sig = HMAC-SHA256(JWT_SECRET, "tn=<tenant id>;" + String(ts)) — the
+ *     tenant is inside the signed bytes (lib/tokenTenant.js macInput; the
+ *     bare String(ts) shape of before T6 passes on the implicit tenant
+ *     only). POST requires a valid pair
  *     with 3s ≤ now − ts ≤ 2h.
  *       too-fast (<3s)   → silent fake success (bot signal)
  *       bad sig          → 400 invalid_request (tampered)
@@ -105,6 +108,7 @@
 
 const express = require('express');
 const crypto  = require('crypto');
+const tokenTenant = require('../lib/tokenTenant');
 const path    = require('path');
 const { DateTime } = require('luxon');
 
@@ -168,21 +172,36 @@ const DEFAULT_THANKYOU_HTML =
 // Helpers — IP, HMAC, rate limiting
 // ─────────────────────────────────────────────────────────────
 
-function signTs(ts) {
+function hmacHex(text) {
   return crypto
     .createHmac('sha256', process.env.JWT_SECRET)
-    .update(String(ts))
+    .update(text)
     .digest('hex');
 }
 
-function sigValid(ts, sig) {
-  if (typeof sig !== 'string' || !/^[a-f0-9]{64}$/.test(sig)) return false;
-  const expected = signTs(ts);
+// T6: the form signature covers the tenant as well as the timestamp, so a
+// page served by one tenant cannot be submitted to another (one JWT_SECRET
+// signs for all of them). lib/tokenTenant.js owns the framing.
+function signTs(ts, tenant) {
+  return hmacHex(tokenTenant.macInput(tokenTenant.ofArgument(tenant), String(ts)));
+}
+
+function sameHex(expected, sig) {
   try {
     return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(sig, 'hex'));
   } catch {
     return false;
   }
+}
+
+function sigValid(ts, sig, tenant) {
+  if (typeof sig !== 'string' || !/^[a-f0-9]{64}$/.test(sig)) return false;
+  const owner = tokenTenant.forVerify({ tenant, via: 'booking' });
+  if (!owner) return false;
+  if (sameHex(signTs(ts, owner), sig)) return true;
+  // A page loaded before T6 deployed signed the bare timestamp. Accepted on
+  // the implicit tenant only; MAX_FORM_AGE ends it two hours after the deploy.
+  return tokenTenant.legacyAllowed(owner) && sameHex(hmacHex(String(ts)), sig);
 }
 
 // makeLimiter now comes from lib/rateLimiter (the local copy it replaces was
@@ -501,7 +520,7 @@ router.get('/api/book/:slug/config', async (req, res) => {
       page_expired,
       providers,
       ts,
-      sig: signTs(ts),
+      sig: signTs(ts, req.tenant),
     });
   } catch (err) {
     console.error('GET /api/book/:slug/config error:', err);
@@ -947,7 +966,7 @@ router.post('/api/book/:slug', async (req, res) => {
       return fakeSuccess(res, view);             // honeypot → silent drop
     }
     const ts = Number(body.ts);
-    if (!Number.isFinite(ts) || !sigValid(ts, body.sig)) {
+    if (!Number.isFinite(ts) || !sigValid(ts, body.sig, req.tenant)) {
       return res.status(400).json({ status: 'error', code: 'invalid_request' });
     }
     const age = Date.now() - ts;

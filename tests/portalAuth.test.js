@@ -472,7 +472,7 @@ describe('verifyPin', () => {
     expect(accessLogCalls(db).map(eventOf)).toEqual(['login']);
 
     const payload = jwt.verify(out.token, SECRET);
-    expect(Object.keys(payload).sort()).toEqual(['aud', 'exp', 'iat', 'sub', 'ver']);
+    expect(Object.keys(payload).sort()).toEqual(['aud', 'exp', 'iat', 'sub', 'tn', 'ver']);   // tn: the tenant claim (T6)
     expect(payload.sub).toBe(7);
     expect(payload.aud).toBe('contact');
     expect(payload.ver).toBe(3);          // CURRENT portal_session_version

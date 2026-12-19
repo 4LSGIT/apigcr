@@ -58,7 +58,7 @@ async function logTool(req, { tool, params, status = 'success', rowCount = null,
 
 function toolCtx(req) {
   return {
-    db: req.db, app: req.app, auth: req.auth, rawKey: req.get('x-readonly-api-key'), ip: req.ip || null,
+    db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, rawKey: req.get('x-readonly-api-key'), ip: req.ip || null,
     headers: req.headers || {}, port: Number(process.env.PORT) || 8080, via: 'mcp',
     build: { build: appBuild.build, revision: appBuild.revision, commit: appBuild.commit, started_at: appBuild.startedAt },   // in-process: no loopback to the public route with the key header
     log: (entry) => logTool(req, entry),

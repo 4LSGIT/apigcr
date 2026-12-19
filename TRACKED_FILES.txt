@@ -163,6 +163,7 @@ lib/taskQueue.js
 lib/tenant.js
 lib/tenantDb.js
 lib/token.js
+lib/tokenTenant.js
 lib/trackingDomainCheck.js
 lib/triggerCodeGate.js
 lib/trusteeMatch.js
@@ -1861,6 +1862,8 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/fixtures/tokenTenantChainNoJest.fixture.js
+tests/fixtures/tokenTenantNoJest.fixture.js
 tests/fixtures/wf27_v12_steps.json
 tests/followupActions.mysql.test.js
 tests/followupActions.test.js
@@ -2334,6 +2337,10 @@ tests/test_classifier.js
 tests/test_report_author.sh
 tests/themePrefsS5d.test.js
 tests/token.test.js
+tests/tokenTenant.chain.test.js
+tests/tokenTenant.sites.test.js
+tests/tokenTenant.sweep.test.js
+tests/tokenTenant.test.js
 tests/toolManagerVisibility.test.js
 tests/toolShellS33.test.js
 tests/trackingDomainCheck.test.js

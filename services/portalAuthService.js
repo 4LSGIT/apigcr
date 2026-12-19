@@ -24,6 +24,7 @@
 
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const tokenTenant = require('../lib/tokenTenant');
 const { getSetting, getSettings } = require('./settingsService');
 const phoneService = require('./phoneService');
 const emailService = require('./emailService');
@@ -323,7 +324,9 @@ async function requestPin(db, { identifier, ip = null, brandId = null }) {
  * @returns {{ok:true, token:string} | {ok:false}} — every failure mode is
  * identical to the caller.
  */
-async function verifyPin(db, { identifier, pin, trustDevice = true, ip = null }) {
+async function verifyPin(db, { identifier, pin, trustDevice = true, ip = null, tenant }) {
+  // T6: the tenant the token will belong to — settled before a PIN is spent.
+  const tokenOwner = tokenTenant.ofArgument(tenant);
   const resolved = await resolveIdentifier(db, identifier);
   if (!resolved.kind || resolved.contactIds.length !== 1) return { ok: false };
 
@@ -378,10 +381,10 @@ async function verifyPin(db, { identifier, pin, trustDevice = true, ip = null })
   );
   if (!contact || contact.portal_enabled !== 1) return { ok: false };
 
-  // EXACTLY these claims (+ iat/exp). Never user_auth — that claim is what
-  // makes the two staff verify sites accept a token as staff.
+  // EXACTLY these claims (+ the tenant claim, + iat/exp). Never user_auth —
+  // that claim is what makes the two staff verify sites accept a token as staff.
   const token = jwt.sign(
-    { sub: contactId, aud: 'contact', ver: contact.portal_session_version },
+    tokenTenant.stamp({ sub: contactId, aud: 'contact', ver: contact.portal_session_version }, tokenOwner),
     process.env.JWT_SECRET,
     { expiresIn: trustDevice ? '90d' : '12h' }
   );

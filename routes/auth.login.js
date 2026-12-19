@@ -3,6 +3,7 @@
 const express = require("express");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const tokenTenant = require("../lib/tokenTenant");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
 
@@ -59,7 +60,7 @@ router.post("/login", loginLimiter, async (req, res) => {
 
     // Issue 24-hour JWT
     const token = jwt.sign(
-      {
+      tokenTenant.stamp({
         sub: user.user,           // primary key
         username: user.username,
         user_type: user.user_type,
@@ -71,7 +72,7 @@ router.post("/login", loginLimiter, async (req, res) => {
         aud: "staff",
         roles: (user.roles || "").split(",").filter(Boolean),
         ver: parseInt(process.env.JWT_VERSION || 1) // optional global logout
-      },
+      }, tokenTenant.ofRequest(req)),   // T6: the tenant this login belongs to
       process.env.JWT_SECRET,
       { expiresIn: "24h" }
       //{ expiresIn: "1m" }

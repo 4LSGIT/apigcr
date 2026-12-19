@@ -177,7 +177,9 @@ MySQL-native).
 ### Invariants (copy into every tenancy slice spec)
 
 1. **Hostname selects tenant context; authentication never switches it.**
-   Mismatched host + token/key/session = 403, never a redirect. The resolver
+   A token presented on another tenant's host is refused as an invalid token
+   — the site's own bad-signature answer, so nothing tells a caller it is
+   good elsewhere — never a redirect. The resolver
    trusts the GFE/LB `Host` header only; `x-original-host` is honored solely
    when accompanied by the fronting Worker's shared-secret header — otherwise
    it is a client-spoofable tenant selector on public routes.
@@ -320,7 +322,29 @@ time-limited), never a bypass account.
   catches turn a thrown error into "served" and must not meet `NO_TENANT`:
   `lib/frontDoor.js` `failed()` in off / accept, its `stateOf` (the last mode
   stands), and the page-host catch in `routes/pageLanding.js` (which now lets
-  `NO_TENANT` through as a 500). Still ONE value per process and to be keyed
+  `NO_TENANT` through as a 500). Tokens belong to a tenant (P0-7, bar
+  `JWT_VERSION`): one shared `JWT_SECRET`, a `tn` claim stamped by every mint
+  and checked at every verify, and the tenant inside the signed bytes of the
+  upload ticket and the booking signature — all through `lib/tokenTenant.js`,
+  the tenant taken from `req.tenant`, never the ambient. A token or MAC from
+  before that carries no tenant and is accepted on the implicit tenant only;
+  every one expires on its own (the longest, the trusted-device portal token,
+  in 90 days), so that branch is dead code from late March 2027 — deleting it
+  needs a shared test helper for minting first (94 test files sign by hand
+  without the claim), and the same helper would let the jest-only allowance
+  in `lib/tokenTenant.js` go. After a ROLLBACK past this change, upload
+  tickets and booking signatures issued by the newer revision are refused by
+  the older one for up to 3 h / 2 h; logins are not affected. Still open
+  before a second tenant: `JWT_VERSION` is one value, so a forced logout hits
+  every tenant; `lib/apiKeys.js` caches by key hash alone, so a key looked up
+  on one tenant is accepted on another for the cache's life (the first item
+  of the cache slice); `routes/api.streak.js` gates its admin routes on one
+  env password and `lib/credentialCrypto.js` encrypts every tenant's stored
+  credentials with one env key; the loopback callers (MCP tools, Casey
+  `api_get`, report posts on 127.0.0.1) send no tenant host, so a relayed
+  token of another tenant would be refused; `tenant.implicit()` must stay
+  4LSG under id 1 when the registry is read from `yc_master` — that id is
+  inside live tokens. Still ONE value per process and to be keyed
   by tenant with the caches: `fieldDefReconciler`'s coalescing slot
   (`_inFlight` / `_followUp` — with three tenants at boot the middle one's
   reconcile is dropped, and a follow-up runs in the first tenant's ambient),

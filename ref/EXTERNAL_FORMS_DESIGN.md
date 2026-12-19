@@ -36,7 +36,7 @@ Credentials accepted at the external routes, in v1 order of arrival:
 |---|---|---|---|
 | `case_id` bearer param | A | **40-bit** crypto-random case_id (`lib/caseId.js` — 8 chars Crockford Base32; legacy mixed-case base64url ids are ~42 bits as the DB sees them, since `cases.case_id` is `utf8mb4_general_ci` and the collation folds case); the incumbent pattern (docReq, old intake link) | v1 |
 | none (anonymous) | A | allowed only where the template's badLink mode permits degrade | v1 |
-| portal JWT | B | `Authorization: Bearer` with `{sub, aud:'contact', ver}`; verified exactly as `requireAuth('contact')` does (portal_enabled + session_version + portal_live re-check); token's contact scopes which cases may bind | portal-mode slice |
+| portal JWT | B | `Authorization: Bearer` with `{sub, aud:'contact', ver, tn}` (`tn`: the tenant claim, `lib/tokenTenant.js`); verified exactly as `requireAuth('contact')` does (portal_enabled + session_version + portal_live re-check); token's contact scopes which cases may bind | portal-mode slice |
 | `form_tokens` table | B+ | the v2.2 sketch (token, form_key, link_type, link_id, expires_at, used) | RESERVED — build only when a form's sensitivity exceeds what case_id-bearer justifies. No table in v1. |
 
 > **Entropy correction (X2.1, 2026-08-12 — §9 co-review F1).** This row previously read

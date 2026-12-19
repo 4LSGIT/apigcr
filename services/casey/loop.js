@@ -186,12 +186,12 @@ function pageLine(context) {
 }
 
 /** The volatile first block of a user message, and the facts it was built from. */
-function contextBlock({ auth, headers, now, context }) {
+function contextBlock({ auth, headers, tenant, now, context }) {
   const utc = DateTime.fromJSDate(now, { zone: 'utc' });
   const local = utc.setZone(FIRM_TZ);
   const roles = Array.isArray(auth.roles) ? auth.roles : [];
   const su = auth.type !== 'api_key' && isSuperuser(auth);
-  const elevated = su && (!stepupEnabled() || !!verifyElevationToken((headers || {})['x-su-elevation'], auth.userId));
+  const elevated = su && (!stepupEnabled() || !!verifyElevationToken((headers || {})['x-su-elevation'], auth.userId, tenant));
   const who = auth.type === 'api_key' ? `machine key ${auth.key_label || ''}`.trim() : `${auth.username || 'unknown'} (user_id ${auth.userId})`;
   const text = [
     '[context — refreshed each turn]',
@@ -353,7 +353,7 @@ async function runTurn(db, {
     // ---- This turn's user message ----
     const history = rows.map((m) => ({ role: m.role, content: m.content }));
     const orphans = orphanToolUses(rows);
-    const cb = contextBlock({ auth, headers: ctx.headers, now: now(), context: sanitizeContext(context) });
+    const cb = contextBlock({ auth, headers: ctx.headers, tenant: ctx.tenant, now: now(), context: sanitizeContext(context) });
     const userMessage = { role: 'user', content: [
       ...orphans.map((id) => ({ type: 'tool_result', tool_use_id: id, content: INTERRUPTED_RESULT, is_error: true })),   // repair: results first, then the turn
       { type: 'text', text: cb.text },
