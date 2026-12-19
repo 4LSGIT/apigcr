@@ -343,6 +343,29 @@ describe('the sender pickers', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+describe('the marketing sender (BR14)', () => {
+  test('both fields draw what the brand holds, say what blank means, and save only what changed', async () => {
+    const t = await boot({ brands: [{ ...VMC, marketing_sender: 'news@news.vmc.example', marketing_reply_to: null }, ALPHA] });
+    await t.open(1);
+    expect([t.$('#br-marketing_sender').value, t.$('#br-marketing_reply_to').value]).toEqual(['news@news.vmc.example', '']);
+    expect(t.hint('marketing_sender')).toBe('The address of a sender marked Bulk in Connections, used by this brand only. Blank = none: this brand sends no marketing email.');
+    expect(t.hint('marketing_reply_to')).toBe("Blank = this brand's email above; if that is blank too, replies go to the marketing sender.");
+    expect(t.$('#br-save').disabled).toBe(true);
+    t.setVal('br-marketing_reply_to', ' replies@vmc.example ');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { marketing_reply_to: 'replies@vmc.example' }]]);
+  });
+
+  test('clearing the sender sends null', async () => {
+    const t = await boot({ brands: [{ ...VMC, marketing_sender: 'news@news.vmc.example' }, ALPHA] });
+    await t.open(1);
+    t.setVal('br-marketing_sender', '');
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { marketing_sender: null }]]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 describe('create', () => {
   test('New brand → the fields → Save: ONE POST with every field, null for each blank; the new brand is listed and open', async () => {
     const t = await boot();
@@ -362,7 +385,7 @@ describe('create', () => {
       postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
       manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null,
-      marketing_footer: null,
+      marketing_footer: null, marketing_sender: null, marketing_reply_to: null,
     }]]);
     expect(t.rows()).toEqual([
       ['Alpha Tax', 'alpha', null, false],

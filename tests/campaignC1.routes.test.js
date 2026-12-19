@@ -31,7 +31,8 @@ function makeDb({ settings = {}, campaigns = {} } = {}) {
     T.sqls.push({ sql, p });
     if (/FROM app_settings WHERE `key` IN/.test(sql)) return [p[0].filter((k) => k in settings).map((k) => ({ key: k, value: settings[k] }))];
     if (/FROM email_credentials WHERE email = \?/.test(sql)) return [p[0] === 'ops@firm.test' ? [{ id: 4, bulk_ok: 0 }] : p[0] === 'news@news.test' ? [{ id: 17, bulk_ok: 1 }] : []];
-    if (/FROM email_credentials WHERE bulk_ok = 1/.test(sql)) return [[{ email: 'news@news.test', from_name: 'News' }]];
+    if (/FROM email_credentials e WHERE e\.bulk_ok = 1/.test(sql)) return [[{ email: 'news@news.test', from_name: 'News', brand_id: null }]];
+    if (/FROM brands WHERE marketing_sender = \?/.test(sql)) return [[]];   // BR14: no brand claims a transport here
     if (/^SELECT id, name FROM brands WHERE active = 1/.test(sql)) return [[]];
     if (/FROM comm_topics WHERE channel = 'email' AND active = 1/.test(sql)) return [[{ topic_key: 'newsletter', label: 'Newsletter', description: 'd', consent_model: 'opt_out' }]];
     if (/^INSERT INTO campaigns /.test(sql)) return [{ insertId: 77 }];

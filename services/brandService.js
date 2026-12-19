@@ -66,12 +66,14 @@ const FIELDS = Object.freeze([
   'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
   'public_url', 'favicon_url', 'marketing_footer',
+  'marketing_sender', 'marketing_reply_to',
 ]);
 const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'marketing_footer']);
 
 // brands.marketing_footer: the three footer lines a brand may set for its
 // marketing email, and the longest own text of each.
 const FOOTER_FIELDS = Object.freeze({ attorney_name: 150, debt_relief_statement: 500, ad_label: 60 });
+const EMAIL_LABELS = Object.freeze({ email: 'Email', email_from: 'Email-from address', marketing_sender: 'Marketing sender', marketing_reply_to: 'Marketing Reply-To' });
 const FOOTER_LABELS = Object.freeze({ attorney_name: 'Responsible attorney', debt_relief_statement: 'Debt-relief statement', ad_label: 'Advertisement label' });
 
 function bad(message, status = 400) {
@@ -157,10 +159,12 @@ function cleanField(field, raw) {
       return ten;
     }
     case 'email':
-    case 'email_from': {
+    case 'email_from':
+    case 'marketing_sender':
+    case 'marketing_reply_to': {
       const s = blankToNull(raw);
       if (s === null) return null;
-      if (s.length > 255 || !EMAIL_RE.test(s)) throw bad(`${field === 'email' ? 'Email' : 'Email-from address'} is not an email address.`);
+      if (s.length > 255 || !EMAIL_RE.test(s)) throw bad(`${EMAIL_LABELS[field]} is not an email address.`);
       return s.toLowerCase();
     }
     case 'staff_user': {
@@ -223,8 +227,12 @@ function cleanField(field, raw) {
   }
 }
 
-/** The senders must be ones a send can actually use, or the brand fails at its first message. */
-async function assertSenders(db, values) {
+/**
+ * The senders must be ones a send can actually use, or the brand fails at its
+ * first message. `selfId` = the brand being updated (null on create): its own
+ * claim on a marketing transport is not a clash.
+ */
+async function assertSenders(db, values, selfId = null) {
   if (values.sms_from) {
     const [[line]] = await db.query(
       'SELECT active, credential_id FROM phone_lines WHERE phone_number = ? LIMIT 1', [values.sms_from]);
@@ -236,6 +244,28 @@ async function assertSenders(db, values) {
     const [[cred]] = await db.query('SELECT id FROM email_credentials WHERE email = ? LIMIT 1', [values.email_from]);
     if (!cred) throw bad(`Email-from address ${values.email_from} has no sending credentials.`);
   }
+  if (values.marketing_sender) {
+    // A marketing transport (BR14): a bulk_ok sender, and one brand's only —
+    // two brands on one transport would share its reputation and its List-Id.
+    const [[cred]] = await db.query('SELECT id, bulk_ok FROM email_credentials WHERE email = ? LIMIT 1', [values.marketing_sender]);
+    if (!cred) throw bad(`Marketing sender ${values.marketing_sender} has no sending credentials.`);
+    if (!Number(cred.bulk_ok)) throw bad(`Marketing sender ${values.marketing_sender} is not a marketing transport — tick Bulk on it in Connections first.`);
+    const owner = await marketingTransportOwner(db, values.marketing_sender);
+    if (owner && owner.id !== validId(selfId)) throw bad(`Marketing sender ${values.marketing_sender} is already ${owner.name}'s — a transport belongs to one brand.`);
+  }
+}
+
+/**
+ * The brand that claims a marketing transport (brands.marketing_sender =
+ * the address), retired brands included — a retired brand's transport does
+ * not fall back to the firm. → { id, name, active } | null. Read fresh: the answer
+ * gates a send. `active` false = the claimant is retired.
+ */
+async function marketingTransportOwner(db, email) {
+  const s = blankToNull(email);
+  if (s === null) return null;
+  const [[row]] = await db.query('SELECT id, name, active FROM brands WHERE marketing_sender = ? ORDER BY id LIMIT 1', [s.toLowerCase()]);
+  return row ? { id: Number(row.id), name: row.name, active: !!Number(row.active) } : null;
 }
 
 /** The default person must be an ACTIVE user; the one the brand already holds (`prior`) is kept as it is. */
@@ -482,7 +512,7 @@ async function update(db, id, body, userId) {
   const values = {};
   for (const f of touched) values[f] = cleanField(f, b[f]);
   if (!(await exists(db, n))) throw bad('Brand not found.', 404);
-  await assertSenders(db, values);
+  await assertSenders(db, values, n);
   if (values.staff_user != null) {
     const [[current]] = await db.query('SELECT staff_user FROM brands WHERE id = ? LIMIT 1', [n]);
     await assertStaff(db, values, current ? current.staff_user : null);
@@ -498,7 +528,7 @@ async function update(db, id, body, userId) {
 
 module.exports = {
   list, get, getCached, exists, stampable, create, update, invalidate,
-  sendersFor, sendersOf, firmIdentity, mergeTemplateIdentity, rawBrandValues, marketingValues, FOOTER_FIELDS, cleanField,
+  sendersFor, sendersOf, marketingTransportOwner, firmIdentity, mergeTemplateIdentity, rawBrandValues, marketingValues, FOOTER_FIELDS, cleanField,
   FIELDS, JSON_FIELDS, TTL_MS, RAW_FIELDS,
   _test: { cleanField, assertSenders, rowOut },
 };

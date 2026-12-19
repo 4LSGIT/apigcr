@@ -134,9 +134,12 @@ phone, address, links — are that brand's, `{{brand.X}}` is filled in, and
 `{{staff.X}}` is the brand's default person (the firm's when the brand has none). Leave it on the firm and the
 campaign is what it always was.
 
-- **The sender is still yours to pick.** Send as changes what the message
-  says, not the number or address it comes from: choose the brand's own line
-  or mailbox in **Sender** if the brand has one.
+- **An operational campaign's sender is still yours to pick.** Send as changes
+  what the message says, not the number or address it comes from: choose the
+  brand's own line or mailbox in **Sender** if the brand has one.
+- **A marketing campaign's sender follows Send as.** The Sender box lists only
+  that brand's marketing sender — or only the firm's when Send as is the firm
+  ("A brand's marketing emails" below).
 - **Preview** shows the message as that brand; the confirm box names it; the
   campaign's stats show **Brand**.
 - **A marketing campaign sent as a brand** carries the brand in its footer —
@@ -174,9 +177,46 @@ not the program's: it sends what the brand is set to.
 - What a campaign says is fixed when its first email goes out. Change the
   brand's footer mid-send and the rest of that campaign still goes out as it
   started; the next campaign reads the new footer.
-- The Reply-To and the sender are not the brand's: pick the sender in the
-  campaign, as always.
-- An automation's promotional email (the workflow step) is always the firm's.
+
+#### The brand's own marketing sender
+
+A brand's marketing email goes out from the brand's own marketing sender, and
+from no other. Set it on the brand (Config → Brands, **Marketing email
+sender**):
+
+- **Marketing sender** — the address of a sender marked **Bulk** in
+  [Connections](../04-Integrations/01-connections.md). One brand per sender:
+  an address another brand already has is refused, and so is an address that
+  is not marked Bulk.
+- **Replies go to** — where a reply to the brand's marketing email lands.
+  Blank = the brand's email; if that is blank too, replies go to the marketing
+  sender. A brand's replies never go to the firm's marketing reply address.
+
+What follows from it:
+
+- **A brand with no marketing sender sends no marketing email.** Creating the
+  campaign, and **Send a test to me**, are refused with "… has no marketing
+  transport". It is never sent from the firm's sender instead.
+- **The firm cannot send from a brand's sender**, and a brand cannot send from
+  the firm's or another brand's. The Compose tab offers only the right one;
+  the server refuses the rest.
+- The check runs again when a campaign's first email goes out. If the brand's
+  sender was changed or removed in between, nothing is sent and each recipient
+  is recorded as failed (the reason shown is *footer_missing*, followed by
+  what was wrong with the sender).
+- **An automation's promotional email** (the workflow step) is sent as the
+  brand when its `marketing_sender` names the brand's marketing sender: the
+  brand's name, address, footer lines and reply address. With
+  `marketing_sender` blank it goes out as the firm, from the firm's only
+  marketing sender — a brand's sender is never picked by default.
+- **A retired brand keeps its marketing sender**, and nothing is sent from it:
+  not as the brand (a promotional step naming it is refused), not as the firm.
+  To give the sender back to the firm or to another brand, clear the retired
+  brand's **Marketing sender**.
+- A larger-than-the-cap operational campaign sent from a marketing sender is
+  checked at every email: if a brand takes that sender while it runs, the
+  remaining recipients are recorded as failed (*transport_refused*).
+- The unsubscribe page a brand's email links to still names the firm.
 
 ### Documents for a brand's case
 

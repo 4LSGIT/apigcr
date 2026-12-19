@@ -255,6 +255,23 @@
         </div>
 
         <div class="br-group">
+          <h3>Marketing email sender</h3>
+          <span class="yc-hint">A marketing email sent as this brand goes out from the brand's own marketing sender and from no other. Without one, marketing as this brand is refused.</span>
+          <div class="br-grid">
+            <div class="br-field">
+              <label class="yc-flabel" for="br-marketing_sender">Marketing sender</label>
+              <input type="text" id="br-marketing_sender" data-f="marketing_sender" maxlength="255" autocomplete="off" inputmode="email">
+              <span class="yc-hint" data-inherit="marketing_sender"></span>
+            </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-marketing_reply_to">Replies go to</label>
+              <input type="text" id="br-marketing_reply_to" data-f="marketing_reply_to" maxlength="255" autocomplete="off" inputmode="email">
+              <span class="yc-hint" data-inherit="marketing_reply_to"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="br-group">
           <h3>Marketing email footer</h3>
           <span class="yc-hint">The closing lines of a marketing email sent as this brand. The brand's name, address and phone above are used there too.</span>
           <div class="br-grid">
@@ -424,11 +441,15 @@ const OVERRIDES = [
     show: (v) => (isObj(v) && v.url ? v.url + (v.button_text ? ` (button: ${v.button_text})` : '') : '') },
   { f: 'public_url',  plain: "Blank = this brand's main public host if it has one, else the firm's site address." },
   { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
+  { f: 'marketing_sender', plain: "The address of a sender marked Bulk in Connections, used by this brand only. Blank = none: this brand sends no marketing email." },
+  { f: 'marketing_reply_to', plain: "Blank = this brand's email above; if that is blank too, replies go to the marketing sender." },
 ];
 const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from', 'staff_user',
-  'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url'];
+  'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url',
+  'marketing_sender', 'marketing_reply_to'];
 const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
-  'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url', 'marketing_footer'];
+  'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url', 'marketing_footer',
+  'marketing_sender', 'marketing_reply_to'];
 const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];
 // The marketing footer's three lines (brandService FOOTER_FIELDS) and the firm setting each falls back to.
 const FOOTER_LINES = [

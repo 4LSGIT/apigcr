@@ -250,7 +250,7 @@
          active brand — otherwise this row never shows. -->
     <div id="class-brand" class="hidden">
       <label for="c-brand" class="text-muted">Send as</label>
-      <select id="c-brand"><option value="">The firm (no brand)</option></select>
+      <select id="c-brand" onchange="onSendAsChange()"><option value="">The firm (no brand)</option></select>
       <span class="text-muted">The firm fields in the message (name, phone, address…) become this brand's, and so does a marketing email's footer. The sender below stays your choice.</span>
     </div>
   </div>
@@ -738,7 +738,17 @@ function populateSenders() {
       sel.innerHTML += `<option value="${esc(l.phone_number)}" data-mms-capable="${l.mms_capable ? '1' : '0'}">${esc(label)}</option>`;
     });
   } else {
-    const list = campaignClass() === 'marketing' ? (composeOpts.marketing_senders || []) : emailAddresses;
+    // BR14: a marketing transport belongs to one sender — the firm's are the
+    // ones no brand claims, a brand's is its own. The server refuses any other pairing.
+    const marketing = campaignClass() === 'marketing';
+    const asBrand = campaignBrand();
+    const list = marketing
+      ? (composeOpts.marketing_senders || []).filter(e => (e.brand_id == null ? null : Number(e.brand_id)) === asBrand)
+      : emailAddresses;
+    if (marketing && !list.length) {
+      const who = asBrand == null ? 'The firm' : ((composeOpts.brands || []).find(b => Number(b.id) === asBrand) || {}).name || 'This brand';
+      sel.innerHTML = `<option value="">${esc(who)} has no marketing sender</option>`;
+    }
     list.forEach(e => {
       // C2: a HELD marketing transport stays listed (the reason shows) but refuses creates and sends.
       const label = (e.from_name ? `${e.from_name} (${e.email})` : e.email) + (e.held ? ' — HELD' : '');
@@ -764,6 +774,11 @@ function syncClassUi() {
   document.getElementById('class-cap-note').textContent = klass === 'operational'
     ? `Over ${cap} recipients needs the campaigns.bulk capability and typing the recipient count to confirm.`
     : '';
+}
+
+/** Send as changed: a marketing campaign's senders are that brand's (BR14). */
+function onSendAsChange() {
+  populateSenders();
 }
 
 function onClassChange() {
@@ -2263,6 +2278,7 @@ async function duplicateCampaign(id) {
     const brandOk = [...brandSel.options].some(o => o.value === brandVal);
     brandSel.value = brandOk ? brandVal : '';
     if (!brandOk) Toast.fire({ icon: 'warning', title: `${esc(campaign.brand_name || 'This campaign\'s brand')} is not an active brand — the copy is set to the firm` });
+    populateSenders();   // BR14: the sender list follows the brand just set
 
     // Set sender
     document.getElementById('c-sender').value = campaign.sender;

@@ -46,6 +46,8 @@ async function build(pool, tables) {
   if (creates.length !== tables.length) throw new Error(`schemaFor: found ${creates.length} of ${tables.length} tables`);
   for (const s of creates) await pool.query(s);
   for (const s of alters) await pool.query(s);
+  // brands as the code reads it (BR14's columns reach the dump only after their migration has run live).
+  if (tables.includes('brands')) await require('./brandsBr14Columns').addBr14Columns(pool);
 }
 
 module.exports = { schemaFor, migrationStatements, build };

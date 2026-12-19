@@ -161,8 +161,9 @@ d('C2 marketing send path on real MySQL', () => {
       (23, 3, 'ann@example.com', 'Personal', 1, 0, NULL), (24, 4, 'bo@example.com', 'Personal', 1, 0, NULL)`);
     await q(`INSERT INTO email_credentials (id, email, smtp_host, smtp_port, smtp_user, smtp_pass, smtp_secure, provider, from_name, bulk_ok, events_driver, driver_config, signature_html) VALUES
       (4, 'ops@firm.test', 'mail.firm.test', 587, 'ops@firm.test', ?, 0, 'smtp', 'Ops', 0, NULL, NULL, NULL),
-      (17, 'news@news.test', 'email-smtp.test', 587, 'AKIA', ?, 0, 'smtp', 'Firm News', 1, 'ses', '{"configuration_set":"yisramail-marketing"}', '<p>SIGNATURE-MUST-NOT-APPEAR</p>')`,
-    [encrypt('pw'), encrypt('pw')]);
+      (17, 'news@news.test', 'email-smtp.test', 587, 'AKIA', ?, 0, 'smtp', 'Firm News', 1, 'ses', '{"configuration_set":"yisramail-marketing"}', '<p>SIGNATURE-MUST-NOT-APPEAR</p>'),
+      (18, 'news@brand.test', 'email-smtp.test', 587, 'AKIA', ?, 0, 'smtp', 'Mediation Brand', 1, 'ses', '{"configuration_set":"yisramail-marketing"}', NULL)`,
+    [encrypt('pw'), encrypt('pw'), encrypt('pw')]);   // 18: a brand's own transport (BR14), claimed by the brand block's seedBrand
     await q(`INSERT INTO users (username, user_type, user_name, user_fname, user_lname, user_initials, user_auth, user, email, ringcentral, roles) VALUES
       ('fred', 1, 'Fred', 'Fred', 'F', 'FF', 'authorized', 6, 'fred@firm.test', 0, 'admin'),
       ('sam', 1, 'Sam', 'Sam', 'S', 'SS', 'authorized', 9, 'samstaff@firm.test', 0, 'staff')`);
@@ -501,7 +502,7 @@ d('C2 marketing send path on real MySQL', () => {
     const BODY = '<html><body><p>Hi {{contacts.contact_fname}} from {{firm.name}} at {{firm.postal_address}}.</p></body></html>';
     async function seedBrand(footer = FOOTER, extra = {}) {
       await q('DELETE FROM brands');
-      await q('INSERT INTO brands (id, slug, name, active, phone, postal_address, marketing_footer) VALUES (?, ?, ?, 1, ?, ?, ?)',
+      await q("INSERT INTO brands (id, slug, name, active, marketing_sender, phone, postal_address, marketing_footer) VALUES (?, ?, ?, 1, 'news@brand.test', ?, ?, ?)",
         [VMC, 'vmc', 'Mediation Brand', extra.phone === undefined ? '3135550199' : extra.phone,
           JSON.stringify(extra.address === undefined ? ['9 Brand Ave', 'Novi, MI 48375'] : extra.address), footer == null ? null : JSON.stringify(footer)]);
       brandService.invalidate();
@@ -511,7 +512,7 @@ d('C2 marketing send path on real MySQL', () => {
 
     test('createCampaign stores a marketing campaign\'s brand; the send is the brand\'s — name, address, phone, its own statement, no attorney line — and is frozen', async () => {
       await seedBrand();
-      const made = await campaignService.createCampaign(pool, { type: 'email', klass: 'marketing', topicKey: 'newsletter', sender: 'news@news.test',
+      const made = await campaignService.createCampaign(pool, { type: 'email', klass: 'marketing', topicKey: 'newsletter', sender: 'news@brand.test',
         subject: 'News from {{firm.name}}', body: BODY, contactIds: [2, 3], createdBy: 6, auth: ADMIN, brandId: VMC });
       const cid = made.campaignId;
       expect((await q('SELECT class, brand_id FROM campaigns WHERE campaign_id = ?', [cid]))[0]).toEqual({ class: 'marketing', brand_id: VMC });
@@ -532,7 +533,8 @@ d('C2 marketing send path on real MySQL', () => {
         expect(part).toMatch(/Advertisement/);          // the label was left as the firm's
       }
       expect(o.text).toContain('Mediation is not legal advice.');
-      expect(o.reply_to).toBe('office@firm.test');       // the brand does not choose the sender or the reply address
+      expect(o.from).toBe('news@brand.test');             // BR14: the brand's own transport
+      expect('reply_to' in o).toBe(false);                // a brand with no reply address and no email: none — never the firm's
 
       const snap = await snapOf(cid);
       expect(snap.brand_id).toBe(VMC);
@@ -566,7 +568,7 @@ d('C2 marketing send path on real MySQL', () => {
     test('a brand with no footer of its own keeps the firm\'s three lines; a brand without an address or phone keeps the firm\'s', async () => {
       await seedBrand(null, { phone: null, address: null });
       await seedCampaign({ id: 91, body: BODY });
-      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 91', [VMC]);
+      await q("UPDATE campaigns SET brand_id = ?, sender = 'news@brand.test' WHERE campaign_id = 91", [VMC]);
       expect(await send(91, 2)).toMatchObject({ sent: true });
       const o = direct.mock.calls[0][2];
       expect(o.html).toContain('Mediation Brand · 100 Main St., #2, Springfield, MI 48000 · (248) 555-0100');
@@ -580,7 +582,7 @@ d('C2 marketing send path on real MySQL', () => {
       expect((await brandService.getCached(pool, VMC)).name).toBe('Mediation Brand');          // the cache now holds the old row
       await q("UPDATE brands SET name = 'Fixed Name', marketing_footer = NULL WHERE id = ?", [VMC]);   // another instance's write: no invalidate here
       await seedCampaign({ id: 95 });
-      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 95', [VMC]);
+      await q("UPDATE campaigns SET brand_id = ?, sender = 'news@brand.test' WHERE campaign_id = 95", [VMC]);
       expect(await send(95, 2)).toMatchObject({ sent: true });
       const snap = await snapOf(95);
       expect([snap.firm.name, snap.firm.attorney_name, snap.omit]).toEqual(['Fixed Name', 'Ann Smith', []]);
@@ -589,7 +591,7 @@ d('C2 marketing send path on real MySQL', () => {
     test('all three left out: no attorney, no statement, no label — the unsubscribe links, the name and the address stay', async () => {
       await seedBrand({ attorney_name: { mode: 'none' }, debt_relief_statement: { mode: 'none' }, ad_label: { mode: 'none' } });
       await seedCampaign({ id: 92 });
-      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 92', [VMC]);
+      await q("UPDATE campaigns SET brand_id = ?, sender = 'news@brand.test' WHERE campaign_id = 92", [VMC]);
       expect(await send(92, 2)).toMatchObject({ sent: true });
       const o = direct.mock.calls[0][2];
       const [tok] = await tokens(92);
@@ -603,15 +605,15 @@ d('C2 marketing send path on real MySQL', () => {
     test('a body that names a line the brand leaves out is not sent: failed, no provider call', async () => {
       await seedBrand();
       await seedCampaign({ id: 93, body: '<html><body><p>Ask {{firm.attorney_name}}.</p></body></html>' });
-      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 93', [VMC]);
+      await q("UPDATE campaigns SET brand_id = ?, sender = 'news@brand.test' WHERE campaign_id = 93", [VMC]);
       const out = await send(93, 2);
       expect(out.sent).not.toBe(true);
       expect(direct).not.toHaveBeenCalled();
       expect((await row(93, 2)).status).toBe('failed');
     });
 
-    test('an unbranded campaign is what it was: the firm\'s footer, a snapshot with no brand_id and no omit, and no brands read', async () => {
-      await q('DROP TABLE brands');
+    test('an unbranded campaign is what it was: the firm\'s footer and Reply-To, a snapshot with no brand_id and no omit — with a brand and its transport present', async () => {
+      await seedBrand();   // BR14: brands IS read now (is the transport a brand's?) — the firm's own is not, and nothing else changes
       try {
         await seedCampaign({ id: 94, body: BODY });
         expect(await send(94, 2)).toMatchObject({ sent: true });
@@ -621,7 +623,8 @@ d('C2 marketing send path on real MySQL', () => {
         const snap = await snapOf(94);
         expect(Object.keys(snap).sort()).toEqual(['firm', 'html', 'list_id', 'reply_to', 'sender', 'subject', 'taken_at', 'text', 'token_placeholder', 'topic', 'v']);
         expect(snap.firm).toEqual(complianceFooter.firmValues());
-      } finally { await schema.build(pool, ['brands']); }
+        expect([snap.sender, snap.reply_to, o.from]).toEqual(['news@news.test', 'office@firm.test', 'news@news.test']);
+      } finally { await q('DELETE FROM brands'); }
     });
 
     test('preview and the test send read the brand now; a retired brand is refused', async () => {
@@ -631,7 +634,7 @@ d('C2 marketing send path on real MySQL', () => {
       expect(p.subject).toBe('Mediation Brand');
       expect(p.body).toContain('Mediation Brand / Mediation is not legal advice. / ');
       expect(p.unresolved).toEqual(expect.arrayContaining([expect.stringMatching(/firm\.attorney_name/)]));
-      const out = await campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@news.test', subject: 'S', body: '<p>Hi from {{firm.name}}</p>',
+      const out = await campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@brand.test', subject: 'S', body: '<p>Hi from {{firm.name}}</p>',
         topicKey: 'newsletter', contactId: 2, brandId: VMC });
       expect(out).toMatchObject({ sent: true });
       const o = direct.mock.calls[0][2];
@@ -639,9 +642,153 @@ d('C2 marketing send path on real MySQL', () => {
       expect(o.html).not.toMatch(/Responsible attorney/);
       await q('UPDATE brands SET active = 0 WHERE id = ?', [VMC]);
       brandService.invalidate();
-      await expect(campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@news.test', subject: 'S', body: '<p>x</p>', topicKey: 'newsletter', contactId: 2, brandId: VMC }))
+      await expect(campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@brand.test', subject: 'S', body: '<p>x</p>', topicKey: 'newsletter', contactId: 2, brandId: VMC }))
         .rejects.toMatchObject({ status: 400, code: 'bad_brand' });
       await expect(campaignService.previewCampaign(pool, { body: 'x', contactId: 2, class: 'marketing', brandId: VMC })).rejects.toMatchObject({ status: 400, code: 'bad_brand' });
+    });
+  });
+
+  // ── P (brands BR14) ──────────────────────────────────────────────────────
+  describe('P: a marketing transport belongs to one sender (BR14)', () => {
+    const brandService = require('../services/brandService');
+    const VMC = 3; const OTHER = 4;
+    const mk = (over = {}) => campaignService.createCampaign(pool, { type: 'email', klass: 'marketing', topicKey: 'newsletter', sender: 'news@news.test',
+      subject: 'S', body: '<html><body><p>Hi {{contacts.contact_fname}}</p></body></html>', contactIds: [2], createdBy: 6, auth: ADMIN, ...over });
+    const count = async () => Number((await q('SELECT COUNT(*) n FROM campaigns'))[0].n);
+    /** VMC claims news@brand.test (row 18); OTHER is a brand with no transport. */
+    async function seed({ sender = 'news@brand.test', reply = null, email = null, active = 1 } = {}) {
+      await q('DELETE FROM brands');
+      await q('INSERT INTO brands (id, slug, name, active, email, marketing_sender, marketing_reply_to) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [VMC, 'vmc', 'Mediation Brand', active, email, sender, reply]);
+      await q("INSERT INTO brands (id, slug, name, active) VALUES (?, 'other', 'Other Brand', 1)", [OTHER]);
+      brandService.invalidate();
+    }
+    const snapOf = async (cid) => { const s = (await camp(cid)).send_snapshot; return typeof s === 'string' ? JSON.parse(s) : s; };
+    afterEach(async () => { await q('DELETE FROM brands'); brandService.invalidate(); });
+
+    test('create: the firm on its own transport and the brand on its own are made; every other pairing is refused and nothing is stored', async () => {
+      await seed();
+      const firm = await mk();
+      expect((await q('SELECT brand_id, sender FROM campaigns WHERE campaign_id = ?', [firm.campaignId]))[0]).toEqual({ brand_id: null, sender: 'news@news.test' });
+      const brand = await mk({ sender: 'news@brand.test', brandId: VMC });
+      expect((await q('SELECT brand_id, sender FROM campaigns WHERE campaign_id = ?', [brand.campaignId]))[0]).toEqual({ brand_id: VMC, sender: 'news@brand.test' });
+      const before = await count();
+      await expect(mk({ sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch', message: expect.stringMatching(/is Mediation Brand's marketing transport — a send as the firm cannot use it/) });
+      await expect(mk({ brandId: VMC })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch', message: 'A marketing send as Mediation Brand goes out from news@brand.test, not news@news.test.' });
+      await expect(mk({ brandId: OTHER })).rejects.toMatchObject({ status: 400, code: 'brand_no_transport', message: expect.stringMatching(/^Other Brand has no marketing transport/) });
+      await expect(mk({ brandId: OTHER, sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, code: 'brand_no_transport' });
+      expect(await count()).toBe(before);
+    });
+
+    test('a retired brand keeps its transport: the firm is still refused it', async () => {
+      await seed({ active: 0 });
+      await expect(mk({ sender: 'news@brand.test' })).rejects.toMatchObject({ code: 'sender_brand_mismatch' });
+    });
+
+    test('an over-cap operational campaign that names a marketing transport is held to the same pairing', async () => {
+      await seed();
+      await ON({ campaign_operational_cap: '1' });
+      const over = { klass: 'operational', topicKey: undefined, contactIds: [2, 3], confirmCount: 2 };
+      await expect(mk({ ...over, sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch' });
+      await expect(mk({ ...over, brandId: VMC })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch' });
+      expect((await mk({ ...over, sender: 'news@brand.test', brandId: VMC })).campaignId).toBeGreaterThan(0);
+      expect((await mk(over)).campaignId).toBeGreaterThan(0);
+    });
+
+    test('an over-cap operational send checks at every send: a transport a brand claims mid-run sends no more as the firm', async () => {
+      await seed({ sender: null });
+      await seedCampaign({ id: 94, klass: 'operational', contacts: [2, 3] });
+      await q('UPDATE campaigns SET bulk_confirmed_count = 2 WHERE campaign_id = 94');
+      expect(await send(94, 2)).toMatchObject({ sent: true });
+      expect(direct).toHaveBeenCalledTimes(1);
+      await q("UPDATE brands SET marketing_sender = 'news@news.test' WHERE id = ?", [VMC]);
+      expect(await send(94, 3)).toMatchObject({ failed: true, reason: 'transport_refused' });
+      expect(direct).toHaveBeenCalledTimes(1);
+      expect((await row(94, 3))).toMatchObject({ status: 'failed', error: expect.stringMatching(/^transport_refused: news@news\.test is Mediation Brand's marketing transport/) });
+    });
+
+    test('the first send checks again: a transport a brand has claimed since, or a brand that has lost its own, sends nothing', async () => {
+      await seed();
+      await seedCampaign({ id: 96, sender: 'news@brand.test' });                 // made as the firm before the brand claimed the transport
+      const a = await send(96, 2);
+      expect(a.sent).not.toBe(true);
+      await seedCampaign({ id: 97, sender: 'news@brand.test' });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 97', [VMC]);
+      await q('UPDATE brands SET marketing_sender = NULL WHERE id = ?', [VMC]);  // no invalidate: the gate reads the row, not the cache
+      const b = await send(97, 2);
+      expect(b.sent).not.toBe(true);
+      expect(direct).not.toHaveBeenCalled();
+      expect([(await row(96, 2)).status, (await row(97, 2)).status]).toEqual(['failed', 'failed']);
+      // Refused as the snapshot's own failure, naming the transport — not an unclassified throw.
+      expect([a.reason, b.reason]).toEqual(['footer_missing', 'footer_missing']);
+      expect((await row(96, 2)).error).toMatch(/^footer_missing: .*news@brand\.test/);
+      expect((await row(97, 2)).error).toMatch(/^footer_missing: .*marketing sender/i);
+      expect([(await camp(96)).send_snapshot, (await camp(97)).send_snapshot]).toEqual([null, null]);
+    });
+
+    test('Reply-To of a brand\'s send: its marketing reply address, else its email, else none — never the firm\'s; frozen in the snapshot', async () => {
+      const cases = [
+        [98, { reply: 'replies@brand.test', email: 'hello@brand.test' }, 'replies@brand.test'],
+        [99, { reply: null, email: 'hello@brand.test' }, 'hello@brand.test'],
+        [100, { reply: null, email: null }, null],
+      ];
+      for (const [id, brand, want] of cases) {
+        await seed(brand);
+        direct.mockClear();
+        await seedCampaign({ id, sender: 'news@brand.test' });
+        await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = ?', [VMC, id]);
+        expect(await send(id, 2)).toMatchObject({ sent: true });
+        const o = direct.mock.calls[0][2];
+        expect([id, o.from, o.reply_to === undefined ? null : o.reply_to]).toEqual([id, 'news@brand.test', want]);
+        expect((await snapOf(id)).reply_to).toBe(want);
+        expect(o.headers['List-Id']).toBe('<newsletter.brand.test>');
+      }
+    });
+
+    test('the snapshot\'s Reply-To is read past the brand cache', async () => {
+      await seed({ reply: 'old@brand.test' });
+      expect((await brandService.getCached(pool, VMC)).marketing_reply_to).toBe('old@brand.test');
+      await q("UPDATE brands SET marketing_reply_to = 'new@brand.test' WHERE id = ?", [VMC]);   // another instance's write
+      await seedCampaign({ id: 101, sender: 'news@brand.test' });
+      await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = 101', [VMC]);
+      expect(await send(101, 2)).toMatchObject({ sent: true });
+      expect((await snapOf(101)).reply_to).toBe('new@brand.test');
+    });
+
+    test('the test send: same pairing, the brand\'s Reply-To', async () => {
+      await seed({ reply: 'replies@brand.test' });
+      const t = (over) => campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@news.test', subject: 'S', body: '<p>Hi</p>', topicKey: 'newsletter', contactId: 2, ...over });
+      await expect(t({ sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch' });
+      await expect(t({ brandId: VMC })).rejects.toMatchObject({ status: 400, code: 'sender_brand_mismatch' });
+      await expect(t({ brandId: OTHER })).rejects.toMatchObject({ status: 400, code: 'brand_no_transport' });
+      expect(direct).not.toHaveBeenCalled();
+      expect(await t({ sender: 'news@brand.test', brandId: VMC })).toMatchObject({ sent: true });
+      expect([direct.mock.calls[0][2].from, direct.mock.calls[0][2].reply_to]).toEqual(['news@brand.test', 'replies@brand.test']);
+      expect(await t()).toMatchObject({ sent: true });
+      expect([direct.mock.calls[1][2].from, direct.mock.calls[1][2].reply_to]).toEqual(['news@news.test', 'office@firm.test']);
+    });
+
+    test('compose options name each transport\'s brand', async () => {
+      await seed();
+      const o = await campaignService.getComposeOptions(pool, ADMIN);
+      expect(o.marketing_senders.map((s) => [s.email, s.brand_id])).toEqual([['news@news.test', null], ['news@brand.test', VMC]]);
+    });
+
+    test('brandService: the marketing sender must be a Bulk sender no other brand has; addresses are checked and stored lower-case', async () => {
+      await seed({ sender: null });
+      const up = (id, body) => brandService.update(pool, id, body, 6);
+      await expect(up(VMC, { marketing_sender: 'ops@firm.test' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/is not a marketing transport/) });
+      await expect(up(VMC, { marketing_sender: 'nobody@nowhere.test' })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/has no sending credentials/) });
+      await expect(up(VMC, { marketing_sender: 'not an address' })).rejects.toMatchObject({ status: 400, message: 'Marketing sender is not an email address.' });
+      await expect(up(VMC, { marketing_reply_to: 'nope' })).rejects.toMatchObject({ status: 400, message: 'Marketing Reply-To is not an email address.' });
+      expect(await up(VMC, { marketing_sender: 'News@Brand.test', marketing_reply_to: ' Replies@Brand.test ' })).toMatchObject({ marketing_sender: 'news@brand.test', marketing_reply_to: 'replies@brand.test' });
+      await expect(up(OTHER, { marketing_sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, message: "Marketing sender news@brand.test is already Mediation Brand's — a transport belongs to one brand." });
+      expect(await up(VMC, { marketing_sender: 'news@brand.test', name: 'Mediation Brand' })).toMatchObject({ marketing_sender: 'news@brand.test' });   // its own claim is no clash
+      expect(await up(VMC, { marketing_sender: '', marketing_reply_to: '' })).toMatchObject({ marketing_sender: null, marketing_reply_to: null });
+      expect(await up(OTHER, { marketing_sender: 'news@brand.test' })).toMatchObject({ marketing_sender: 'news@brand.test' });
+      await expect(brandService.create(pool, { slug: 'third', name: 'Third', marketing_sender: 'news@brand.test' }, 6)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/is already Other Brand's/) });
+      expect(await brandService.marketingTransportOwner(pool, 'NEWS@brand.test')).toEqual({ id: OTHER, name: 'Other Brand', active: true });
+      expect(await brandService.marketingTransportOwner(pool, 'news@news.test')).toBeNull();
     });
   });
 

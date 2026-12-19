@@ -52,7 +52,7 @@ function makeDb() {
     if (/^SELECT \* FROM brands WHERE id = \? LIMIT 1$/.test(sql)) return [BRANDS[p[0]] ? [BRANDS[p[0]]] : []];
     if (/^SELECT id, name FROM brands WHERE active = 1 ORDER BY name, id$/.test(sql)) return [[{ id: VMC, name: BRANDS[VMC].name }]];
     if (/FROM email_credentials WHERE email = \?/.test(sql)) return [[{ id: 4, bulk_ok: 0 }]];
-    if (/FROM email_credentials WHERE bulk_ok = 1/.test(sql)) return [[]];
+    if (/FROM email_credentials e WHERE e\.bulk_ok = 1/.test(sql)) return [[]];
     if (/FROM comm_topics/.test(sql)) return [[]];
     if (/^INSERT INTO campaigns /.test(sql)) { T.inserts.push({ sql, p }); return [{ insertId: 77 }]; }
     if (/^INSERT INTO/.test(sql)) return [{ insertId: 900 }];
@@ -133,7 +133,7 @@ describe('R: the routes', () => {
 const HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'campaign.html'), 'utf8');
 const DOMS = [];
 afterAll(() => { for (const d of DOMS) d.window.close(); });
-const OPTS = { marketing_senders: [{ email: 'news@news.test', from_name: 'News' }], topics: [{ topic_key: 'newsletter', label: 'Newsletter' }],
+const OPTS = { marketing_senders: [{ email: 'news@news.test', from_name: 'News', brand_id: null }, { email: 'news@vmc.test', from_name: 'Mediation', brand_id: VMC }], topics: [{ topic_key: 'newsletter', label: 'Newsletter' }],
   operational_cap: 50, marketing_rate: 60, marketing_enabled: true, can_bulk: true, brands: [{ id: VMC, name: 'Mediation <Center>' }] };
 
 function boot(answer, { confirm = true } = {}) {
@@ -222,7 +222,7 @@ describe('U: the Send as box', () => {
     b.w.__t.onChannelChange();
     b.$('c-brand').value = String(VMC);
     pickClass(b, 'marketing');
-    b.$('c-sender').value = 'news@news.test';
+    b.$('c-sender').value = 'news@vmc.test';   // BR14: the brand's own transport is the only one offered
     b.$('c-subject').value = 'S';
     b.$('html-editor').value = '<p>B</p>';
     b.w.__t.pick([{ contact_id: 5 }]);

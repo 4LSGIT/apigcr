@@ -427,7 +427,17 @@ body. Governing migrations in `ref/migrations/`.*
   the attorney, debt-relief and ad-label lines per `brands.marketing_footer` (firm's /
   none / own). `buildComplianceFooter({omit})` drops only a named line; never the sender,
   the address or the unsubscribe links. Frozen in `campaigns.send_snapshot` (`brand_id`,
-  `omit` keys only on a branded one). `sendPromotional` and the `/u/` page stay the firm's.
+  `omit` keys only on a branded one). The `/u/` page stays the firm's.
+- **Brands BR14 — a marketing transport belongs to one sender (12-19):** the firm's are
+  the `bulk_ok` rows no brand claims; a brand's is `brands.marketing_sender`.
+  `campaignService.assertTransportFor` refuses any other pairing (`sender_brand_mismatch`,
+  `brand_no_transport` — a brand with none sends no marketing, never from the firm's) at
+  create, test send, first send, and every over-cap operational send on a bulk row,
+  reading the brand row fresh. Reply-To of a brand's
+  send = `marketing_reply_to` → brand `email` → none (`marketingReplyToFor`).
+  `sendPromotional` derives the brand from the transport's owner (a retired owner →
+  `brand_retired`, nothing sent); its default is the firm's only unclaimed bulk row. A new marketing send path asks the rule and uses
+  `marketingReplyToFor` — `tests/brandsBr14.test.js` block G pins the sites.
 - **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
   (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
   symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is

@@ -103,7 +103,7 @@ Each send is a standalone `one_time` scheduled job. The job system handles retri
 | `updated_at` | datetime | Auto-updated |
 | `result_summary` | json | Final rollup: `{ sent, failed, skipped, unknown }` |
 | `send_snapshot` | json | Marketing only: the send-start snapshot (footer values, topic, reply-to, the template with its footer), written once by the first send |
-| `brand_id` | int unsigned | Operational only: the brand the campaign is sent as (→ `brands.id`); NULL = the firm |
+| `brand_id` | int unsigned | The brand the campaign is sent as (→ `brands.id`), either class; NULL = the firm. A marketing campaign's sender must be that brand's own marketing sender |
 
 ### `campaign_contacts`
 
@@ -360,7 +360,7 @@ What a marketing send adds, per recipient:
 - **An unsubscribe link of its own** — a token row (`comm_unsub_tokens`) minted with the send. The link opens the unsubscribe page (unsubscribe from this topic, stop all marketing email, preferences); mail clients' one-click unsubscribe uses the same link. If a send is retried after the provider refused it, the same link is reused.
 - **The compliance footer** — the advertisement label (topics without opt-in consent), why they got it + the unsubscribe link + "Manage preferences", the firm's name, postal address and phone, the responsible attorney and the debt-relief-agency statement (Config → Firm → Identity and Marketing email & consent). It goes before `</body>` — or wherever the body has the marker `<!-- yc:footer-slot -->` (every Designer email has it, in its locked footer block — see "Designer" below). If the firm's name, address or attorney is missing, the recipient is recorded `failed` (`footer_missing`) and nothing is sent; after rendering, the send checks that the footer and the unsubscribe link really are in both the HTML and the plain-text version, and refuses to send otherwise.
 - **A plain-text version** written from the HTML, links kept as visible URLs, the footer at the end.
-- **Headers** — `List-Unsubscribe` (the link), `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, `List-Id` (`<topic.sending-domain>`, e.g. `<newsletter.news.4lsg.com>`), and the **Reply-To**: *Marketing reply-to address* (Config → Firm → Marketing email & consent), or the firm email when blank. No signature is appended.
+- **Headers** — `List-Unsubscribe` (the link), `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, `List-Id` (`<topic.sending-domain>`, e.g. `<newsletter.news.4lsg.com>`), and the **Reply-To**: *Marketing reply-to address* (Config → Firm → Marketing email & consent), or the firm email when blank — for a campaign sent as a brand, the brand's *Replies go to* address, else the brand's email, else none ([Brands](../05-Subsystems/18-brands.md)). No signature is appended.
 - **The send log** (`email_log`) keeps who / when / the provider's reply, not the body — the campaign's snapshot is the copy.
 
 **Attachments** (every email campaign and the test send) must be an `https://` link — the attach button's uploads always are; anything else is refused when the campaign is created. The file goes out once.
@@ -429,7 +429,7 @@ Filter controls for channel, tags, case type, case stage, and case open date ran
 ### Tab 2: Compose
 
 - **Campaign type** — Operational (default; shows the honesty line and the cap) or Marketing (email only; a Topic select appears and the sender list switches to the marketing transports from `/api/campaigns/compose-options`)
-- **Send as** (shown once the firm has an active brand) — *The firm (no brand)* or an active brand from `/api/campaigns/compose-options` (`brands`); sent as `brand_id`. It changes what the firm fields say, not the sender
+- **Send as** (shown once the firm has an active brand) — *The firm (no brand)* or an active brand from `/api/campaigns/compose-options` (`brands`); sent as `brand_id`. It changes what the firm fields say; for a marketing campaign it also decides the Sender list — only that sender's own marketing transports (`marketing_senders[].brand_id`; a brand with none shows "… has no marketing sender" and the create is refused). An operational campaign's sender stays the composer's choice — not the sender
 - **Sender** — dropdown from the shell's firm data: phone lines (SMS) or the email senders (email; never a marketing transport), or the marketing senders for a marketing campaign (a held one reads "— HELD")
 - **Subject** (email only) — with placeholder inserter and character count hint
 - **Body** — channel-dependent:

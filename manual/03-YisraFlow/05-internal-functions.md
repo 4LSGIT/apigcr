@@ -469,7 +469,7 @@ Send a single email via the configured provider (smtp or pabbly).
 | `contact_id` | integer | with design_id / promotional (placeholderAllowed) | — | The recipient's contact — merge tags and the unsubscribe token resolve against it. |
 | `promotional` | boolean | optional, default false | — | **Marketing mail from an automation** (below). |
 | `topic` | string | with promotional | — | The marketing topic (`comm_topics` key, e.g. `newsletter`). |
-| `marketing_sender` | string | optional | — | Promotional only: the marketing transport's address. Blank = the firm's only marketing transport (refused if several). |
+| `marketing_sender` | string | optional | — | Promotional only: the marketing transport's address. Blank = the firm's only marketing transport (refused if the firm has several or none; a brand's is never the default). Naming a brand's marketing sender sends the email AS that brand — its name, address, footer lines and reply address ([Brands](../05-Subsystems/18-brands.md)). |
 | `attachment_urls` | array | optional | — | JSON array. Either URL strings or `{url, name}` objects. Single `{url, name}` also accepted at runtime but rejected by the workflow editor (must be wrapped in an array there — see pitfall #7). |
 | `attachment_names` | array | optional | — | Parallel array of display names. Usually unnecessary — names are inferred from URL or the `{name}` field. |
 

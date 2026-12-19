@@ -42,6 +42,7 @@ function makeDb(settings = {}) {
     sqls.push(sql);
     if (/FROM app_settings WHERE `key` IN/.test(sql)) return [p[0].filter((k) => k in settings).map((k) => ({ key: k, value: settings[k] }))];
     if (/FROM email_credentials WHERE email = \?/.test(sql)) return [SENDERS[p[0]] ? [SENDERS[p[0]]] : []];
+    if (/FROM brands WHERE marketing_sender = \?/.test(sql)) return [[]];   // BR14: no brand claims a transport here
     if (/FROM comm_topics WHERE topic_key = \?/.test(sql)) return [TOPICS[p[0]] ? [TOPICS[p[0]]] : []];
     if (/^INSERT INTO campaigns /.test(sql)) { inserts.campaigns.push(p); return [{ insertId: 77 }]; }
     if (/^INSERT INTO campaign_contacts/.test(sql)) { inserts.contacts.push(p[0]); return [{}]; }

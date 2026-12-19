@@ -77,6 +77,7 @@ d('the person a message is from, on real MySQL', () => {
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of TABLES) await q(`DROP TABLE IF EXISTS \`${t}\``);
     for (const sql of creates(TABLES)) await q(sql);
+    await require('./helpers/brandsBr14Columns').addBr14Columns(pool);
     await q('SET FOREIGN_KEY_CHECKS = 1');
     const conn = await pool.getConnection();
     try { await migrate.run(conn, { apply: true, log: () => {} }); } finally { conn.release(); }

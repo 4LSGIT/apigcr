@@ -3319,17 +3319,34 @@ with the other two tabs".
   run the script move together.
 - **A brand's marketing email (BR9, 2026-12-09) — what is still the firm's.**
   The unsubscribe / preferences page its links open (`routes/unsubActions.js`)
-  names the firm; the Reply-To is `marketing_reply_to`, not the brand's email;
-  a workflow's promotional email (`campaignService.sendPromotional`) has no
-  brand; the campaign list does not show the brand. Which footer lines a brand
+  names the firm, lists the firm's topics, and its links are minted on the
+  firm's host (BR14 gave the brand its own transport and Reply-To, and a
+  promotional send its brand; the page is the next slice — a token knows its
+  campaign, but a promotional send's token has none, so the brand has to ride
+  on the token); the campaign list does not show the brand. Which footer lines a brand
   that is not the law firm must carry is Stuart's to set on the brand — the
   code sends what the brand says, and a brand set to "none" on all three sends
   a footer with no attorney, statement or label.
-- **A branded campaign does not pick its sender.** Send as changes the firm
-  fields only; the composer still chooses the line or mailbox. Defaulting the
+- **A branded OPERATIONAL campaign does not pick its sender.** Send as changes
+  the firm fields only; the composer still chooses the line or mailbox (a
+  marketing campaign's sender follows the brand since BR14). Defaulting the
   Sender box to the brand's `sms_from` / `email_from` when a brand is picked is
   a few lines in `public/campaign.html` (`populateSenders`) — left out until
   someone sends a branded campaign and misses it.
+- **BR14 leftovers.** The brand page's Marketing sender is a text box, not a
+  pick-list of the Bulk senders (the server checks it). Topics have no brand:
+  a brand's newsletter is its own `comm_topics` row by convention only, and
+  the preferences page offers every active email topic to every recipient.
+  Click tracking of a brand's email rides whatever tracking domain its SES
+  configuration set names — a brand on the firm's set shows the firm's
+  `r.news.4lsg.com` in its links. Unticking Bulk on a sender a brand claims
+  leaves the claim in place (the brand's marketing is then refused as
+  `marketing_requires_bulk_sender`, which is the safe side). Claiming a
+  transport does not look for the firm's scheduled campaigns on it: they fail
+  recipient by recipient at send, with no warning at claim time. A brand's
+  first-send refusal is recorded under the `footer_missing` reason, which
+  misnames it. `brands.marketing_sender` has no UNIQUE key (the app checks,
+  and the send gate takes the first claimant).
 - **The campaign list does not show the brand** — only the stats dialog does.
 - **The Compose tab is wider than a phone.** At 320 and 375 px the email
   editor's placeholder select (`#c-placeholder-email`) runs to 409 px and the

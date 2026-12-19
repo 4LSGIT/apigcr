@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-19T18:56:29.441Z
+-- Generated: 2026-12-19T22:35:00.524Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:fec6468eb82715ab1fddb6b359df4e2e
+-- Fingerprint: sha256:db4959c48d8fe28a0ec0287ee7cce9f9
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -366,7 +366,9 @@ CREATE TABLE `brands` (
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   `created_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
   `updated_by` tinyint DEFAULT NULL COMMENT 'users.user (FK by convention)',
-  `marketing_footer` json DEFAULT NULL COMMENT 'what a MARKETING email sent as this brand says in its compliance footer: {attorney_name, debt_relief_statement, ad_label}, each {"mode":"none"} (the line is left out) or {"mode":"own","text":"..."}; a key that is absent = the firm''s value. NULL = the firm''s for all three (lib/complianceFooter.js, brandService.marketingFooterValues)'
+  `marketing_footer` json DEFAULT NULL COMMENT 'what a MARKETING email sent as this brand says in its compliance footer: {attorney_name, debt_relief_statement, ad_label}, each {"mode":"none"} (the line is left out) or {"mode":"own","text":"..."}; a key that is absent = the firm''s value. NULL = the firm''s for all three (lib/complianceFooter.js, brandService.marketingFooterValues)',
+  `marketing_sender` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the brand''s MARKETING transport: the email of a bulk_ok email_credentials row, claimed by at most one brand (brandService.assertSenders). A marketing campaign, test send or promotional send as this brand goes out from it and from no other; a send as the firm, or as another brand, is refused it (campaignService.assertTransportFor). NULL = none: marketing as this brand is refused — never sent from the firm''s transport',
+  `marketing_reply_to` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Reply-To of a marketing email sent as this brand; NULL = the brand''s email, and when that is NULL too no Reply-To (a reply reaches the transport address). Never the firm setting marketing_reply_to (campaignService.marketingReplyTo)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A separately branded public face of the one firm account (ref/BRANDS_DESIGN.md). An override layer: every nullable column inherits the firm setting it names. Not a tenant: brands share data, staff and calendars.';
 
 -- --------------------------------------------------------

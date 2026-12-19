@@ -354,14 +354,18 @@ async function getCaseTypeFacets(db) {
 async function getComposeOptions(db, auth) {
   const settings = await readCampaignSettings(db);
   const { UNSUB_SQL } = require('./unsubService'); // lazy require (convention)
+  // BR14: each transport with the brand that claims it (brands.marketing_sender;
+  // NULL = the firm's) — the form offers a campaign only its own brand's.
   const [senders] = await db.query(
-    'SELECT id, email, from_name, held_at, held_reason FROM email_credentials WHERE bulk_ok = 1 ORDER BY id'
+    `SELECT e.id, e.email, e.from_name, e.held_at, e.held_reason,
+            (SELECT MIN(b.id) FROM brands b WHERE b.marketing_sender = e.email) AS brand_id
+       FROM email_credentials e WHERE e.bulk_ok = 1 ORDER BY e.id`
   );
   const [topics] = await db.query(UNSUB_SQL.topics);
   const [brands] = await db.query('SELECT id, name FROM brands WHERE active = 1 ORDER BY name, id');
   return {
     // held (C2, §6.5): a held transport refuses marketing creates and sends until an SU release.
-    marketing_senders: (senders || []).map((r) => ({ id: r.id, email: r.email, from_name: r.from_name, held: r.held_at != null, held_reason: r.held_at != null ? (r.held_reason || null) : null })),
+    marketing_senders: (senders || []).map((r) => ({ id: r.id, email: r.email, from_name: r.from_name, held: r.held_at != null, held_reason: r.held_at != null ? (r.held_reason || null) : null, brand_id: r.brand_id == null ? null : Number(r.brand_id) })),
     topics: (topics || []).map((t) => ({ topic_key: t.topic_key, label: t.label, description: t.description, consent_model: t.consent_model })),
     operational_cap: settings.cap,
     marketing_rate: settings.rate,
@@ -392,6 +396,51 @@ async function campaignBrand(db, brandId) {
   } catch (err) {
     if (err && err.status === 400) throw new CampaignError(400, 'bad_brand', err.message);
     throw err;
+  }
+}
+
+/**
+ * A marketing transport belongs to ONE sender (BR14): the firm's transports
+ * are the bulk rows no brand claims; a brand's is brands.marketing_sender and
+ * nothing else. So a send as the firm is refused a brand's transport, a send
+ * as a brand is refused every transport but its own, and a brand with none is
+ * refused outright — a brand's marketing email never leaves from the firm's
+ * address. Read fresh at every gate (create, test send, first send,
+ * promotional): the answer decides whose name is on the envelope.
+ * `sender` is a bulk row's address the caller has already checked exists.
+ */
+async function assertTransportFor(db, brandId, sender) {
+  const brandService = require('./brandService'); // lazy require (convention)
+  const addr = String(sender).trim().toLowerCase();
+  if (brandId == null) {
+    const owner = await brandService.marketingTransportOwner(db, addr);
+    if (owner) {
+      throw new CampaignError(400, 'sender_brand_mismatch',
+        `${sender} is ${owner.name}'s marketing transport — a send as the firm cannot use it. Choose ${owner.name} under Send as, or one of the firm's transports.`,
+        { brand_id: owner.id });
+    }
+    return;
+  }
+  const brand = await brandService.get(db, brandId);
+  const name = brand && brand.name ? brand.name : `Brand ${brandId}`;
+  const own = brand && brand.marketing_sender ? String(brand.marketing_sender).trim().toLowerCase() : '';
+  if (!own) {
+    throw new CampaignError(400, 'brand_no_transport',
+      `${name} has no marketing transport — set its Marketing sender on the brand first. A brand's marketing email is never sent from the firm's transport.`,
+      { brand_id: Number(brandId) });
+  }
+  if (own !== addr) {
+    throw new CampaignError(400, 'sender_brand_mismatch',
+      `A marketing send as ${name} goes out from ${brand.marketing_sender}, not ${sender}.`,
+      { brand_id: Number(brandId), marketing_sender: brand.marketing_sender });
+  }
+  // One claimant only: two brands on one address (a hand-written row, two
+  // saves at once) is nobody's transport but the first's.
+  const owner = await brandService.marketingTransportOwner(db, addr);
+  if (owner && owner.id !== Number(brandId)) {
+    throw new CampaignError(400, 'sender_brand_mismatch',
+      `${sender} is ${owner.name}'s marketing transport — ${name} cannot send from it.`,
+      { brand_id: owner.id });
   }
 }
 
@@ -549,6 +598,9 @@ async function createCampaign(db, {
     if (klass === 'operational' && bulkSender && !overCap) {
       throw new CampaignError(400, 'bulk_sender_refused', `Operational campaigns cannot send from a marketing transport (${sender})`);
     }
+    // BR14: a marketing transport carries only its own sender's mail — a
+    // marketing campaign, and an over-cap operational one that names one.
+    if (bulkSender) await assertTransportFor(db, brandIdValue, sender);
   }
 
   // Email attachment: https:// only (assertHttpsAttachment — create time;
@@ -1562,6 +1614,21 @@ function marketingReplyTo() {
   return norm(cfg('marketing_reply_to')) || norm(cfg('firm_email'));
 }
 
+/**
+ * The Reply-To of a marketing email sent as a brand (BR14): the brand's
+ * marketing_reply_to, else the brand's email, else none — never the firm's
+ * (a reply to a brand's newsletter must not land in the firm's inbox under
+ * the firm's name). brandId null → marketingReplyTo(), with no query. `fresh`
+ * as marketingSender: what a snapshot freezes is read past the brand cache.
+ */
+async function marketingReplyToFor(db, brandId, { fresh = false } = {}) {
+  if (brandId == null) return marketingReplyTo();
+  const brandService = require('./brandService'); // lazy require (convention)
+  const brand = fresh ? await brandService.get(db, brandId) : await brandService.getCached(db, brandId);
+  const norm = (v) => (v == null || String(v).trim() === '' ? null : String(v).trim());
+  return brand ? (norm(brand.marketing_reply_to) || norm(brand.email)) : null;
+}
+
 /** comm_topics row of a marketing topic → { topic_key, label, consent_model, active } | null. */
 async function topicRow(db, topicKey) {
   const [[t]] = await db.query('SELECT topic_key, label, consent_model, active, channel FROM comm_topics WHERE topic_key = ?', [topicKey]);
@@ -1676,7 +1743,17 @@ async function ensureSendSnapshot(db, campaign) {
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
   // The campaign's brand (BR9), frozen with everything else: an unbranded
   // campaign's snapshot is the one it always was — no omit, no brand_id key.
-  const { firm, omit } = await marketingSender(db, campaign.brand_id == null ? null : campaign.brand_id, { fresh: true });
+  const snapBrand = campaign.brand_id == null ? null : campaign.brand_id;
+  const { firm, omit } = await marketingSender(db, snapBrand, { fresh: true });
+  // BR14: the transport is still this sender's own at send start — a brand may
+  // have claimed (or lost) it since the campaign was created.
+  try {
+    await assertTransportFor(db, snapBrand, campaign.sender);
+  } catch (err) {
+    if (err instanceof CampaignError) return { error: err.message };
+    throw err;
+  }
+  const replyTo = await marketingReplyToFor(db, snapBrand, { fresh: true });
   let footer;
   try {
     footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl: urlFor(SNAPSHOT_TOKEN), preferencesUrl: preferencesUrlFor(SNAPSHOT_TOKEN), topic, firm, omit });
@@ -1689,7 +1766,7 @@ async function ensureSendSnapshot(db, campaign) {
     firm,
     ...(campaign.brand_id == null ? {} : { brand_id: Number(campaign.brand_id), omit }),
     topic,
-    reply_to: marketingReplyTo(),
+    reply_to: replyTo,
     list_id: listIdFor(campaign.topic_key, campaign.sender),
     sender: campaign.sender,
     subject: campaign.subject,
@@ -1856,10 +1933,12 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   if (attachmentUrl != null && attachmentUrl !== '') assertHttpsAttachment(attachmentUrl);
   await assertMarketingTopic(db, topicKey);
   // The brand the draft is composed as (BR9): its name, address and footer lines, read now.
-  const testFrom = await marketingSender(db, await campaignBrand(db, brandId));
+  const testBrand = await campaignBrand(db, brandId);
+  const testFrom = await marketingSender(db, testBrand);
   const [[row]] = await db.query('SELECT * FROM email_credentials WHERE email = ? LIMIT 1', [sender]);
   if (!row) throw new CampaignError(400, 'unknown_sender', `Email sender ${sender} is not a configured sender`);
   if (!emailService.isBulkRow(row)) throw new CampaignError(400, 'marketing_requires_bulk_sender', `Marketing email sends only from a marketing transport — ${sender} is not one.`);
+  await assertTransportFor(db, testBrand, sender);   // BR14
   if (row.held_at != null) throw new CampaignError(422, 'transport_held', `Transport ${sender} is held: ${row.held_reason || 'no reason recorded'}. A superuser release lifts it.`, { held_reason: row.held_reason || null });
   const [[me]] = await db.query('SELECT email FROM users WHERE user = ?', [userId]);
   const to = me && me.email ? String(me.email).trim() : '';
@@ -1876,7 +1955,7 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   });
   if (r.status === 'unresolved') throw new CampaignError(400, 'body_unresolved', r.detail);
   if (r.status !== 'ok') throw new CampaignError(422, 'footer_missing', r.detail);
-  const replyTo = marketingReplyTo();
+  const replyTo = await marketingReplyToFor(db, testBrand, { fresh: true });
   const opts = {
     from: sender, to, subject: `[TEST] ${r.subject}`, html: r.html, text: r.text,
     bulk: true, headers: marketingHeaders(unsubscribeUrl, listIdFor(topicKey, sender)),
@@ -1919,8 +1998,10 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
  *   - email_log KEEPS the body: there is no campaign snapshot, so the log is
  *     the MRPC 7.2(b) record of what went out.
  *
- * sender: a bulk row's address; null → the ONLY bulk row (refused when none
- * or several — never a silent pick among transports).
+ * sender: a bulk row's address; null → the firm's ONLY bulk row (refused when
+ * none or several — never a silent pick among transports; a brand's transport
+ * is never the default). A brand's transport, named, sends AS that brand
+ * (BR14): the transport's owner decides the footer values and the Reply-To.
  * → { sent:true, to, messageId, providerMessageId }
  *   | { sent:false, skipped:'opted_out' }
  */
@@ -1943,13 +2024,26 @@ async function sendPromotional(db, { sender = null, to, subject, body, topicKey,
     if (!row) throw new CampaignError(400, 'unknown_sender', `Email sender ${sender} is not a configured sender`);
     if (!emailService.isBulkRow(row)) throw new CampaignError(400, 'marketing_requires_bulk_sender', `A promotional send goes out only from a marketing transport — ${sender} is not one.`);
   } else {
-    const [rows] = await db.query('SELECT * FROM email_credentials WHERE bulk_ok = 1');
+    // The FIRM's transports only (BR14): a brand's is never a default — it is
+    // chosen by naming it, and the send is then that brand's.
+    const [rows] = await db.query(
+      'SELECT e.* FROM email_credentials e WHERE e.bulk_ok = 1 AND NOT EXISTS (SELECT 1 FROM brands b WHERE b.marketing_sender = e.email)');
     if (rows.length !== 1) {
       throw new CampaignError(400, rows.length ? 'ambiguous_sender' : 'no_bulk_sender',
-        rows.length ? `There are ${rows.length} marketing transports — name one in marketing_sender.` : 'No marketing transport (bulk_ok sender) is configured.');
+        rows.length ? `The firm has ${rows.length} marketing transports — name one in marketing_sender.` : 'The firm has no marketing transport (a bulk_ok sender no brand claims) — name a brand\'s in marketing_sender, or configure one.');
     }
     row = rows[0];
   }
+  // BR14: the transport says whose send this is — a brand's transport sends as
+  // that brand (its name, address, footer lines and Reply-To), every other as
+  // the firm. Read fresh: single send, no snapshot.
+  const owner = await require('./brandService').marketingTransportOwner(db, row.email); // lazy require (convention)
+  if (owner && !owner.active) {
+    throw new CampaignError(400, 'brand_retired',
+      `${row.email} is the marketing transport of ${owner.name}, a retired brand — nothing is sent as a retired brand. Clear its Marketing sender to free the transport.`,
+      { brand_id: owner.id });
+  }
+  const promoBrand = owner ? owner.id : null;
   if (row.held_at != null) throw new CampaignError(422, 'transport_held', `Transport ${row.email} is held: ${row.held_reason || 'no reason recorded'}. A superuser release lifts it.`, { held_reason: row.held_reason || null });
 
   const [[contact]] = await db.query('SELECT contact_id FROM contacts WHERE contact_id = ?', [cid]);
@@ -1974,12 +2068,12 @@ async function sendPromotional(db, { sender = null, to, subject, body, topicKey,
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
   const r = await renderMarketing(db, {
     body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token),
-    topic, firm: complianceFooter.firmValues(),
+    topic, ...(await marketingSender(db, promoBrand, { fresh: true })),
   });
   if (r.status === 'unresolved') throw new CampaignError(400, 'body_unresolved', r.detail);
   if (r.status !== 'ok') throw new CampaignError(422, 'footer_missing', r.detail);
 
-  const replyTo = marketingReplyTo();
+  const replyTo = await marketingReplyToFor(db, promoBrand, { fresh: true });
   const opts = {
     from: row.email, to: dest, subject: r.subject, html: r.html, text: r.text,
     bulk: true, headers: marketingHeaders(unsubscribeUrl, listIdFor(topicKey, row.email)),
@@ -2309,6 +2403,19 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
       const live = await topicRow(db, campaign.topic_key);
       sendTopic = { ...snapshot.topic,
         consent_model: snapshot.topic.consent_model === 'opt_out' || (live && String(live.consent_model) === 'opt_out') ? 'opt_out' : 'opt_in' };
+    }
+
+    if (bulkRow && !marketing) {
+      // BR14: an over-cap operational send has no snapshot to be checked at —
+      // the transport must still be this sender's own now, not only at create.
+      try {
+        await assertTransportFor(db, campaign.brand_id == null ? null : campaign.brand_id, campaign.sender);
+      } catch (err) {
+        if (!(err instanceof CampaignError)) throw err;
+        await recordResult(db, campaignId, contactId, 'failed', `transport_refused: ${err.message}`.slice(0, 1000), { reason: 'transport_refused' });
+        await checkCompletion(db, campaignId);
+        return { failed: true, reason: 'transport_refused', detail: err.message };
+      }
     }
 
     if (bulkRow) {
@@ -2862,6 +2969,8 @@ module.exports = {
   injectFooter,
   textPartFor,
   listIdFor,
+  assertTransportFor,
+  marketingReplyToFor,
   marketingHeaders,
   footerHoles,
   isAccountPausedError,

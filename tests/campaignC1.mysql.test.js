@@ -51,7 +51,8 @@ const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVIS
 
 const TABLES = ['campaigns', 'campaign_contacts', 'campaign_results', 'scheduled_jobs', 'job_results',
   'contacts', 'contact_phones', 'contact_emails', 'app_settings', 'email_credentials', 'admin_audit_log',
-  'users', 'workflow_executions', 'domain_event_queue', 'hook_executions', 'hooks'];
+  'users', 'workflow_executions', 'domain_event_queue', 'hook_executions', 'hooks',
+  'brands'];   // BR14: a marketing transport is checked against the brands that claim one
 
 d('C1 campaign hardening on real MySQL', () => {
   const mysql = require('mysql2/promise');

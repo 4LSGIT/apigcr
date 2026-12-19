@@ -58,7 +58,8 @@ const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVIS
 
 const TABLES = ['campaigns', 'campaign_contacts', 'campaign_results', 'contacts', 'contact_phones', 'contact_emails',
   'app_settings', 'email_credentials', 'users', 'comm_unsub_tokens', 'email_log', 'system_alerts', 'alert_state',
-  'scheduled_jobs', 'job_results', 'admin_audit_log'];
+  'scheduled_jobs', 'job_results', 'admin_audit_log',
+  'brands'];   // BR14: the transport's owner decides whose send it is
 
 d('C7 triggered promotional sends on real MySQL', () => {
   const mysql = require('mysql2/promise');
@@ -332,5 +333,78 @@ d('C7 triggered promotional sends on real MySQL', () => {
     await expect(fns.send_sms({ from: '2485559999', to: '3135550002', message: 'hi', promotional: true }, pool))
       .rejects.toThrow(/D1/);
     expect(mockSent).toHaveLength(0);
+  });
+
+  // ── B (brands BR14) ──────────────────────────────────────────────────────
+  describe('B: the transport says whose send it is (BR14)', () => {
+    const brandService = require('../services/brandService');
+    const VMC = 3;
+    beforeAll(async () => {
+      await q(`INSERT INTO email_credentials (id, email, smtp_host, smtp_port, smtp_user, smtp_pass, smtp_secure, provider, from_name, bulk_ok, events_driver, driver_config, signature_html) VALUES
+        (18, 'news@brand.test', 'email-smtp.test', 587, 'AKIA', ?, 0, 'smtp', 'Mediation Brand', 1, 'ses', '{"configuration_set":"yisramail-marketing"}', NULL)`, [encrypt('pw')]);
+    });
+    afterAll(async () => { await q('DELETE FROM email_credentials WHERE id = 18'); await q('DELETE FROM brands'); brandService.invalidate(); });
+    async function seed({ claim = true, reply = 'replies@brand.test', footer = { attorney_name: { mode: 'none' } } } = {}) {
+      await q('DELETE FROM brands');
+      await q('INSERT INTO brands (id, slug, name, active, phone, postal_address, marketing_sender, marketing_reply_to, marketing_footer) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)',
+        [VMC, 'vmc', 'Mediation Brand', '3135550199', JSON.stringify(['9 Brand Ave', 'Novi, MI 48375']), claim ? 'news@brand.test' : null, reply, JSON.stringify(footer)]);
+      brandService.invalidate();
+    }
+
+    test('no sender named: the firm\'s only transport, as the firm — a brand\'s transport is never the default', async () => {
+      await seed();
+      expect(await send()).toMatchObject({ sent: true });
+      const m = mockSent[0];
+      expect(m.from).toMatch(/news@news\.test/);
+      expect(m.replyTo).toBe('office@firm.test');
+      expect(m.html).toContain('Responsible attorney: Ann Smith');
+      expect(m.html).not.toContain('Mediation Brand');
+    });
+
+    test('the brand\'s transport, named: sent as the brand — its name, address, footer lines and Reply-To', async () => {
+      await seed();
+      expect(await send({ sender: 'news@brand.test', body: '<html><body><p>From {{firm.name}}.</p></body></html>' })).toMatchObject({ sent: true });
+      const m = mockSent[0];
+      expect(m.from).toMatch(/news@brand\.test/);
+      expect(m.replyTo).toBe('replies@brand.test');
+      expect(m.html).toContain('<p>From Mediation Brand.</p>');
+      expect(m.html).toContain('Mediation Brand · 9 Brand Ave, Novi, MI 48375 · (313) 555-0199');
+      expect(m.html).not.toMatch(/Responsible attorney|Ann Smith|Smith &(amp;)? Jones/);
+      expect(m.headers['List-Id']).toBe('<newsletter.brand.test>');
+    });
+
+    test('a second transport no brand claims makes the firm\'s default ambiguous; one a brand claims does not', async () => {
+      await seed({ claim: false });
+      await expect(send()).rejects.toMatchObject({ status: 400, code: 'ambiguous_sender', message: 'The firm has 2 marketing transports — name one in marketing_sender.' });
+      expect(mockSent).toHaveLength(0);
+      await seed();
+      expect(await send()).toMatchObject({ sent: true });
+    });
+
+    test('a retired brand\'s transport sends nothing — not as the brand, not as the firm', async () => {
+      await seed();
+      await q('UPDATE brands SET active = 0 WHERE id = ?', [VMC]);
+      brandService.invalidate();
+      await expect(send({ sender: 'news@brand.test' })).rejects.toMatchObject({ status: 400, code: 'brand_retired', message: expect.stringMatching(/Mediation Brand, a retired brand/) });
+      expect(mockSent).toHaveLength(0);
+      expect(await send()).toMatchObject({ sent: true });      // the firm's own transport is untouched
+      expect(mockSent[0].from).toMatch(/news@news\.test/);
+    });
+
+    test('every transport claimed: the firm has none', async () => {
+      await seed();
+      await q("INSERT INTO brands (id, slug, name, active, marketing_sender) VALUES (4, 'other', 'Other', 1, 'news@news.test')");
+      await expect(send()).rejects.toMatchObject({ status: 400, code: 'no_bulk_sender' });
+      expect(mockSent).toHaveLength(0);
+    });
+
+    test('through send_email: marketing_sender names the brand\'s transport and the step sends as the brand', async () => {
+      await seed({ reply: null });
+      const r = await fns.send_email({ to: 'sam@example.com', subject: 'Hi', html: '<html><body><p>From {{firm.name}}.</p></body></html>',
+        promotional: true, topic: 'newsletter', marketing_sender: 'news@brand.test', contact_id: 2 }, pool);
+      expect(r.output).toMatchObject({ sent: true });
+      expect(mockSent[0].html).toContain('<p>From Mediation Brand.</p>');
+      expect(mockSent[0].replyTo).toBeUndefined();     // no reply address, no brand email: none — never the firm's
+    });
   });
 });
