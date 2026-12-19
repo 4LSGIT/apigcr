@@ -1,9 +1,12 @@
 // tests/tenantChain.test.js
 //
 /**
- * Tenancy P0, slices T1–T2 — req.tenant, the tenant ambient and (T2) every
- * database handle through the REAL server.js: the file itself is loaded, not
- * a copy of its middleware order.
+ * Tenancy P0, slices T1–T3 — req.tenant, the tenant ambient, (T2) every
+ * database handle and (T3) the two config caches through the REAL server.js:
+ * the file itself is loaded, not a copy of its middleware order. T3: each
+ * pool stub answers the caches' loads with its own tenant's rows, the caches
+ * ask lib/tenantDb as production does (`viaTenantDb`), and a request on each
+ * tenant's host reads its own cfg() values and its own primary host.
  *
  * HOW server.js LOADS HERE WITHOUT A DATABASE (AND WITHOUT ITS OWN LISTEN)
  *   - `dotenv` is mocked: .env is never read, so no credential is in the
@@ -38,11 +41,16 @@
  *       and in a promise the handler leaves running after it has answered;
  *     - req.db is the tenant's main pool, the object startup/db exports.
  *   T2: the read-only and report handles a handler reaches are the objects
- *   startup/dbReadonly and startup/dbReport export; the build stamp sets both
- *   headers from the tenant's pool; a 5xx — answered by the route, thrown, or
- *   passed to next() — raises ONE alert on the platform sink with the tenant
- *   in its context; a request for a tenant with no database is a 500 that
- *   reaches no handler and touches no pool.
+ *   startup/dbReadonly and startup/dbReport export; a 5xx — answered by the
+ *   route, thrown, or passed to next() — raises ONE alert on the platform
+ *   sink with the tenant in its context; a request for a tenant with no
+ *   database is a 500 that reaches no handler.
+ *   T3: the build stamp sets both headers from the PLATFORM's pool, whichever
+ *   tenant asks; so a tenant with no database gets as far as the req.db
+ *   middleware (a static file is served, anything else is the 500); two
+ *   tenants read their own settings and hosts concurrently and in both
+ *   orders, within one TTL window without a second query, and one tenant's
+ *   invalidate() reloads that tenant only.
  *   The multipart and text/plain /hooks deliveries are the ones that can
  *   lose an ambient entered before the parsers (lib/multipartBody.js and
  *   lib/rawBodyFallback.js call next() from the request stream's 'end'
@@ -70,13 +78,17 @@ const mockSeen = { early: new Map(), handler: new Map() };
 // Three DISTINCT pool stubs, so a handle can be told from its siblings. Every
 // query answers no rows, except the client-build floor (the build stamp).
 const MIN_BUILD = '2026-01-02 03:04';
-const mockPool = (name) => {
+// T3: a pool also answers the two config caches' loads with ITS tenant's rows
+// (`settings`: app_settings key → value; `hosts`: rows of the hosts table).
+const mockPool = (name, { settings = {}, hosts = [] } = {}) => {
   const pool = {
     __pool: name,
     queries: [],
     query: async (sql) => {
       pool.queries.push(String(sql));
       if (/min_client_build/.test(String(sql))) return [[{ value: '2026-01-02 03:04' }], []];
+      if (/FROM app_settings WHERE `key` IN/.test(String(sql))) return [Object.entries(settings).map(([key, value]) => ({ key, value })), []];
+      if (/FROM hosts\b/.test(String(sql))) return [hosts.map((h) => ({ ...h })), []];
       return [[], []];
     },
     execute: async () => [[], []],
@@ -85,7 +97,16 @@ const mockPool = (name) => {
   };
   return pool;
 };
-const mockDb = mockPool('main');
+const mockDb = mockPool('main', {
+  settings: { firm_name: 'Firm One', firm_email: 'one@4lsg.com' },
+  hosts: [{ id: 1, hostname: '4lsg.com', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: null }],
+});
+// The SECOND tenant's database: no pool module can hand it out before T8, so
+// it is given to the two caches through their test seam (beforeAll).
+const mockSecondDb = mockPool('second tenant main', {
+  settings: { firm_name: 'Firm Two', firm_email: 'two@tenant-two.test' },
+  hosts: [{ id: 1, hostname: 'pages.tenant-two.test', role: 'public', is_primary: 1, redirect_to_primary: 0, brand_id: null }],
+});
 const mockRo = mockPool('readonly');
 const mockReport = mockPool('report');
 
@@ -132,7 +153,15 @@ jest.mock('../lib/maintenance', () => {
       const gate = real.gate(...args);
       return function tappedMaintenanceGate(req, res, next) {
         const id = req.headers['x-tenant-probe'];
-        if (id) mockSeen.early.set(id, { reqTenant: req.tenant, current: require('../lib/tenant').current() });
+        if (id) {
+          const seen = { reqTenant: req.tenant, current: require('../lib/tenant').current() };
+          // T3: what the two config caches answer HERE, with no argument but the ambient
+          try {
+            const fc = require('../lib/firmConfig');
+            seen.config = { firmName: fc.cfg('firm_name'), firmEmail: fc.cfg('firm_email'), primary: require('../lib/publicHosts').primary(), publicUrl: fc.publicUrl() };
+          } catch (err) { seen.configError = err; }
+          mockSeen.early.set(id, seen);
+        }
         return gate(req, res, next);
       };
     },
@@ -221,6 +250,15 @@ beforeAll((done) => {
     app = this;
     return { close() {} };
   });
+  // T3: the caches ask lib/tenantDb as production does (the pool modules are
+  // mocked above); the second tenant's handle is injected — and all of it
+  // BEFORE the load, so server.js's own prime at load is what reads the hosts.
+  const second = tenant.byId(2);
+  require('../lib/firmConfig')._test({ viaTenantDb: true });
+  require('../lib/firmConfig')._test({ tenant: second, db: mockSecondDb });
+  require('../lib/publicHosts')._test({ viaTenantDb: true });
+  require('../lib/publicHosts')._test({ tenant: second, db: mockSecondDb });
+  require('../lib/appBuild')._test({ viaPlatformDb: true });
   try {
     require('../server.js');
   } finally {
@@ -399,7 +437,7 @@ describe('T2: every database handle comes from lib/tenantDb', () => {
     expect(out.rec.sink).toBe(platformDb());
   });
 
-  test('the build stamp: X-App-Build on every answer, and X-App-Min-Build once the floor has been read — from the request\'s tenant\'s main pool', async () => {
+  test('the build stamp: X-App-Build on every answer, and X-App-Min-Build once the floor has been read — from the PLATFORM\'s pool, whichever tenant asks', async () => {
     const first = await fetch(base + '/__tenant-probe/first', { signal: AbortSignal.timeout(8000) });
     expect(first.headers.get('x-app-build')).toBeTruthy();
     await first.text();
@@ -417,6 +455,12 @@ describe('T2: every database handle comes from lib/tenantDb', () => {
     expect(mockDb.queries.filter((q) => /min_client_build/.test(q)).length).toBeGreaterThanOrEqual(1);
     expect(mockRo.queries.filter((q) => /min_client_build/.test(q))).toEqual([]);
     expect(mockReport.queries.filter((q) => /min_client_build/.test(q))).toEqual([]);
+    // T3: one floor for the deployment — the second tenant's answers carry the same one, read from the platform's pool
+    const onSecond = await fetch(base + '/style.css', { headers: { 'x-original-host': mockSecondHost }, signal: AbortSignal.timeout(8000) });
+    await onSecond.text();
+    expect(onSecond.headers.get('x-app-min-build')).toBe(floor);
+    expect(onSecond.headers.get('x-app-build')).toBe(first.headers.get('x-app-build'));
+    expect(mockSecondDb.queries.filter((q) => /min_client_build/.test(q))).toEqual([]);
     // a static file carries both too
     const css = await fetch(base + '/style.css', { signal: AbortSignal.timeout(8000) });
     expect(css.headers.get('x-app-build')).toBeTruthy();
@@ -474,16 +518,19 @@ describe('T2: a tenant with no database fails closed on a request', () => {
     ['a GET', '/__tenant-probe/first', {}],
     ['a JSON POST', '/__tenant-probe/last', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}' }],
     ['a multipart POST to /hooks/…', '/hooks/__tenant-probe/first', { method: 'POST', body: multipart() }],
-    ['a real static file', '/style.css', {}],
-  ])('%s on that tenant\'s host: 500 "internal error", no handler runs, no pool is touched, the platform is told whose request it was', async (_name, p, init) => {
+  ])('%s on that tenant\'s host: 500 "internal error", no handler runs, no tenant\'s pool is touched, the platform is told whose request it was', async (_name, p, init) => {
     const before = { main: mockDb.queries.length, ro: mockRo.queries.length, report: mockReport.queries.length, alerts: mockAlerts.length };
     const out = await send(p, { ...init, headers: { ...(init.headers || {}), 'x-original-host': mockSecondHost } });
     expect({ status: out.status, text: out.text }).toEqual({ status: 500, text: '{"error":"internal error"}' });
     expect(out.rec).toBeUndefined();             // no route handler saw it
-    expect(out.early).toBeUndefined();           // it never got as far as the maintenance gate
-    // not the implicit tenant's pool, nor any other
-    expect({ main: mockDb.queries.length, ro: mockRo.queries.length, report: mockReport.queries.length })
-      .toEqual({ main: before.main, ro: before.ro, report: before.report });
+    // T3: the build stamp no longer asks for the tenant's pool, so the request
+    // gets as far as the req.db middleware — as the second tenant throughout
+    expect(out.early.reqTenant).toBe(second);
+    expect(out.early.current).toBe(second);
+    // not the implicit tenant's pool as a stand-in: the only thing the main
+    // pool may have been asked meanwhile is the PLATFORM's build floor
+    expect(mockDb.queries.slice(before.main).filter((q) => !/min_client_build/.test(q))).toEqual([]);
+    expect({ ro: mockRo.queries.length, report: mockReport.queries.length }).toEqual({ ro: before.ro, report: before.report });
     const mine = mockAlerts.slice(before.alerts);
     expect(mine).toHaveLength(1);
     expect(mine[0].db).toBe(mockDb);             // the platform sink
@@ -492,9 +539,110 @@ describe('T2: a tenant with no database fails closed on a request', () => {
     expect(mine[0].o.context.tenant).toEqual({ id: 2, slug: 'second' });
   });
 
+  test('a static file needs no database: it is served on that tenant\'s host, no pool asked, no alert', async () => {
+    const before = { main: mockDb.queries.length, ro: mockRo.queries.length, report: mockReport.queries.length, alerts: mockAlerts.length };
+    const out = await send('/style.css', { headers: { 'x-original-host': mockSecondHost } });
+    expect(out.status).toBe(200);
+    expect(out.text).toBe(fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8'));
+    expect(out.early.current).toBe(second);
+    expect(mockDb.queries.slice(before.main).filter((q) => !/min_client_build/.test(q))).toEqual([]);
+    expect({ ro: mockRo.queries.length, report: mockReport.queries.length }).toEqual({ ro: before.ro, report: before.report });
+    expect(mockAlerts.slice(before.alerts)).toEqual([]);
+  });
+
   test('the same paths on any other host are the implicit tenant\'s and are served', async () => {
     const out = await send('/__tenant-probe/first', { headers: { 'x-original-host': 'app.4lsg.com' } });
     await expectTenantThroughout(out, 'first');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T3 — the two config caches are a tenant's. Two registry tenants, each with
+// its own app_settings and hosts rows (the implicit tenant's on the pool
+// startup/db exports, the second's on an injected handle). What a request
+// reads with a bare cfg() / publicHosts.primary() / publicUrl() — at the tap
+// between the front door and the parsers, inside the real chain — is its own
+// tenant's. front_door_mode is off here: the gate's own reads are in
+// tests/frontDoor.tenants.test.js.
+describe('T3: cfg() and the host list answer for the request\'s tenant', () => {
+  const firmConfig = require('../lib/firmConfig');
+  const publicHosts = require('../lib/publicHosts');
+  const second = tenant.byId(2);
+  const ONE = { firmName: 'Firm One', firmEmail: 'one@4lsg.com', primary: '4lsg.com', publicUrl: 'https://4lsg.com' };
+  const TWO = { firmName: 'Firm Two', firmEmail: 'two@tenant-two.test', primary: 'pages.tenant-two.test', publicUrl: 'https://pages.tenant-two.test' };
+  const count = (pool, re) => pool.queries.filter((q) => re.test(q)).length;
+  const SETTINGS = /FROM app_settings WHERE `key` IN/;
+  const HOSTS = /FROM hosts\b/;
+  const asOne = () => send('/style.css');
+  const asTwo = () => send('/style.css', { headers: { 'x-original-host': mockSecondHost } });
+
+  beforeAll(async () => {
+    // the settings are loaded fire-and-forget on first read: load both now, each by name
+    await firmConfig.prime(T);
+    await firmConfig.prime(second);
+    await publicHosts.ready(T);
+    await publicHosts.ready(second);
+  });
+
+  test('server.js primed the host list at load for EVERY registry tenant, each from its own handle, once', () => {
+    expect(count(mockDb, HOSTS)).toBe(1);
+    expect(count(mockSecondDb, HOSTS)).toBe(1);
+    expect(publicHosts.isReady(T)).toBe(true);
+    expect(publicHosts.isReady(second)).toBe(true);
+  });
+
+  test('a request on each host reads its own settings and its own primary host', async () => {
+    const one = await asOne();
+    const two = await asTwo();
+    expect(one.early.configError).toBeUndefined();
+    expect(two.early.configError).toBeUndefined();
+    expect(one.early.current).toBe(T);
+    expect(two.early.current).toBe(second);
+    expect(one.early.config).toEqual(ONE);
+    expect(two.early.config).toEqual(TWO);
+  });
+
+  test('concurrently, in both orders, many times: never the other tenant\'s value', async () => {
+    const rounds = [];
+    for (let i = 0; i < 6; i += 1) rounds.push(i % 2 ? [asOne(), asTwo(), asTwo(), asOne()] : [asTwo(), asOne(), asOne(), asTwo()]);
+    for (const [i, round] of rounds.entries()) {
+      const outs = await Promise.all(round);
+      const want = i % 2 ? [ONE, TWO, TWO, ONE] : [TWO, ONE, ONE, TWO];
+      expect(outs.map((o) => o.early.config)).toEqual(want);
+    }
+  });
+
+  test('within the TTL the reads above cost no query on either handle, and each handle only ever served its own tenant', async () => {
+    const before = [count(mockDb, SETTINGS), count(mockDb, HOSTS), count(mockSecondDb, SETTINGS), count(mockSecondDb, HOSTS)];
+    const outs = await Promise.all([asOne(), asTwo(), asOne(), asTwo(), asTwo(), asOne()]);
+    expect(outs.map((o) => o.early.config.firmName)).toEqual(['Firm One', 'Firm Two', 'Firm One', 'Firm Two', 'Firm Two', 'Firm One']);
+    expect([count(mockDb, SETTINGS), count(mockDb, HOSTS), count(mockSecondDb, SETTINGS), count(mockSecondDb, HOSTS)]).toEqual(before);
+    // the hosts table: one load per tenant since boot (server.js's prime) — not one per request
+    expect([before[1], before[3]]).toEqual([1, 1]);
+    expect(count(mockRo, SETTINGS) + count(mockRo, HOSTS) + count(mockReport, SETTINGS) + count(mockReport, HOSTS)).toBe(0);
+  });
+
+  test('tenant one\'s invalidate() reloads tenant one only — settings and hosts', async () => {
+    const before = { one: [count(mockDb, SETTINGS), count(mockDb, HOSTS)], two: [count(mockSecondDb, SETTINGS), count(mockSecondDb, HOSTS)] };
+    tenant.run(T, () => { firmConfig.invalidate(); publicHosts.invalidate(); });   // as PUT /api/app-settings does, in its request
+    const [one, two] = await Promise.all([asOne(), asTwo()]);
+    expect(one.early.config).toEqual(ONE);
+    expect(two.early.config).toEqual(TWO);
+    await firmConfig.prime(T);
+    expect([count(mockDb, SETTINGS), count(mockDb, HOSTS)]).toEqual([before.one[0] + 2, before.one[1] + 1]);   // the read's reload, then prime's
+    expect([count(mockSecondDb, SETTINGS), count(mockSecondDb, HOSTS)]).toEqual(before.two);
+  });
+
+  test('outside any request, with two tenants registered: a bare read throws NO_TENANT — no tenant is picked', () => {
+    expect(tenant.current()).toBeNull();
+    expect(tenant.all()).toHaveLength(2);
+    for (const read of [() => firmConfig.cfg('firm_name'), () => firmConfig.publicUrl(), () => publicHosts.primary(), () => publicHosts.list(), () => firmConfig.invalidate(), () => publicHosts.isReady()]) {
+      expect(read).toThrow(expect.objectContaining({ code: 'NO_TENANT' }));
+    }
+    // the platform's keys are not a tenant's: they answer here, by name
+    expect(firmConfig.platformCfg('front_door_mode')).toBeNull();
+    expect(publicHosts.forTenant(T).primary()).toBe('4lsg.com');
+    expect(publicHosts.forTenant(second).primary()).toBe('pages.tenant-two.test');
   });
 });
 
@@ -696,6 +844,6 @@ describe('server.js source order', () => {
     expect(observer).toBeLessThan(errors);
     expect(src.slice(reqDb, observer).match(/app\.use\(/g)).toHaveLength(1);
     idx('require("./startup/init")();');
-    idx('  appBuild.refreshMinBuild(tenantDb.getDb(req.tenant));');
+    idx('  appBuild.refreshMinBuild();');
   });
 });

@@ -291,11 +291,41 @@ time-limited), never a bypass account.
   boot loop in `startup/init.js`; `server.js` holds no pool, and the 5xx /
   process / guest-code alerts go to one platform sink (`lib/platformDb.js` —
   the implicit tenant's pool until `yc_master`) with the tenant in their
-  context. Still ONE value per process and to be keyed by tenant with the
-  caches: `fieldDefReconciler`'s coalescing slot (`_inFlight` / `_followUp` —
-  with three tenants at boot the middle one's reconcile is dropped, and a
-  follow-up runs in the first tenant's ambient),
-  `documentSourceService._configured`, `appBuild`'s floor cache. For the
+  context. The config caches answer for a tenant (P0-4f): `lib/firmConfig.js`
+  and `lib/publicHosts.js` keep their state per tenant and load it by an
+  explicit tenant; `cfg()` and the host readers take the tenant from the
+  ambient, and with none they answer only while the registry holds ONE tenant
+  (`tenant.currentOrOnly`) — with two they throw `NO_TENANT`. The server
+  process logs each such call site once (`[tenant] no ambient: <file>:<fn>`):
+  that log, read in production before `yc_master`, is the list of sites to
+  fix before a second tenant exists. The front door's three keys and its
+  whole host judgement are PLATFORM reads (`firmConfig.platformCfg`,
+  `publicHosts.forTenant(implicit)`; `cfg('front_door_*')` throws): until
+  `yc_master` the gate knows the implicit tenant's hosts only, so another
+  tenant's host is refused. `min_client_build` is a platform value read from
+  the platform sink. Before a second tenant: `firmConfig`'s ENV FALLBACK
+  applies to every tenant, so one with no row inherits this deployment's
+  `INTERNAL_API_KEY`, `gcs_bucket`, `app_url`, `email_automations` (and
+  `publicUrl()` falls back to a literal app URL) — the fallback must become
+  the implicit tenant's only; a platform key saved from another tenant's
+  request would not invalidate the cache `platformCfg` reads. Readers that run
+  with no ambient or the WRONG one, not fixed: the error-alert sweep cron →
+  `sendAlertEmail` → `cfg('email_automations')`; the process guards'
+  `critical` alert (email from-address and CTA link) runs in the THROWER's
+  tenant; `taskService`'s two `setImmediate` notifiers when their caller had
+  no ambient; `hookSpool.warmup()` in `startup/init.js` reads `app_url` /
+  `internal_api_key` outside the per-tenant loop; the email adapters behind
+  `emailService.sendEmail` were not traced. A response ended from a busboy or
+  GCS stream callback (`routes/api.videos.js`) finishes with no ambient. Three
+  catches turn a thrown error into "served" and must not meet `NO_TENANT`:
+  `lib/frontDoor.js` `failed()` in off / accept, its `stateOf` (the last mode
+  stands), and the page-host catch in `routes/pageLanding.js` (which now lets
+  `NO_TENANT` through as a 500). Still ONE value per process and to be keyed
+  by tenant with the caches: `fieldDefReconciler`'s coalescing slot
+  (`_inFlight` / `_followUp` — with three tenants at boot the middle one's
+  reconcile is dropped, and a follow-up runs in the first tenant's ambient),
+  `documentSourceService._configured`, and the single-flight caches of
+  `hookCredentialHeaders`, `hostRouteService` and `brandService`. For the
   async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
   per route, not per tenant; another tenant's 5xx alert (response body, path,
   stack) lands in the platform sink, which is 4LSG's database until

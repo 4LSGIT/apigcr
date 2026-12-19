@@ -6,27 +6,42 @@
  * list below is EXACT: a slice that adds a consumer edits the list, in the
  * same commit, deliberately. That is the point of the guard.
  *
- * 1. WHO REQUIRES THE SPINE (T1 shipped it dark; T2 opened it this far):
+ * 1. WHO REQUIRES THE SPINE (T1 shipped it dark; T2 and T3 opened it this far):
  *      lib/tenant     ← lib/tenantDb.js, lib/platformDb.js, server.js,
  *                       startup/init.js (the per-tenant boot loop),
- *                       services/reportService.js (the report pool's tenant)
+ *                       services/reportService.js (the report pool's tenant),
+ *                       lib/firmConfig.js and lib/publicHosts.js (T3: the two
+ *                       config caches, keyed by tenant), lib/frontDoor.js
+ *                       (T3: the implicit tenant, by name),
+ *                       routes/api.assets.js (T3: re-enters the request's
+ *                       tenant in its upload callbacks)
  *      lib/tenantDb   ← lib/platformDb.js, server.js, startup/init.js,
  *                       routes/pageLanding.js, routes/api.readonly.js,
- *                       services/reportService.js
+ *                       services/reportService.js, lib/firmConfig.js,
+ *                       lib/publicHosts.js
  *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
- *                       lib/errorMiddleware.js
- * 2. WHO READS THE AMBIENT (tenant.current() / must()): only
- *    services/reportService.js, in reportTenant(). lib/tenantDb.js and
- *    lib/platformDb.js never do — the tenant is an argument, or the implicit
- *    one by name.
+ *                       lib/errorMiddleware.js, lib/appBuild.js (T3: the
+ *                       build floor is a platform value)
+ * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
+ *    services/reportService.js, in reportTenant(); tenant.currentOrOnly()
+ *    (T3) — only the two config caches, lib/firmConfig.js and
+ *    lib/publicHosts.js, on the exact lines listed, and never inside a
+ *    loader. lib/tenantDb.js and lib/platformDb.js never do — the tenant is
+ *    an argument, or the implicit one by name. The no-ambient tally is turned
+ *    on by server.js alone (tenant.countNoAmbient).
  * 3. WHO READS req.tenant — the handle that needs no require — line by line:
  *    routes/pageLanding.js (its pool lookup), routes/api.readonly.js (the
  *    read-only pool, twice), lib/responseObserver.js and
- *    lib/errorMiddleware.js (the alert's context). No other `.tenant`
+ *    lib/errorMiddleware.js (the alert's context), routes/api.assets.js (the
+ *    re-entry). No other `.tenant`
  *    property, ['tenant'] key or `{ tenant } = req` exists.
  * 4. WHO REQUIRES A POOL MODULE (startup/db, dbReadonly, dbReport): only
- *    lib/tenantDb.js — and the two lazy captures T3 removes, lib/firmConfig.js
- *    and lib/publicHosts.js. server.js requires none and holds no pool.
+ *    lib/tenantDb.js (and startup/dbReport.js its own read-only fallback).
+ *    server.js requires none and holds no pool.
+ *    PLATFORM CONFIG (T3): firmConfig.platformCfg() has one caller,
+ *    lib/frontDoor.js; the three front_door_* keys are named by three files;
+ *    and no test or script reads one through cfg() — it throws, and a gated
+ *    suite CI skips would hide that.
  * 5. TESTS: a test that calls one of the four factories whose default is a
  *    real lookup (pageHostMiddleware, responseObserver, errorMiddleware,
  *    startup/init) either names every lookup in the call or mocks the pool
@@ -50,9 +65,9 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/platformDb.js', 'lib/tenantDb.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
-  tenantDb: ['lib/platformDb.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
-  platformDb: ['lib/errorMiddleware.js', 'lib/responseObserver.js', 'server.js', 'startup/init.js'],
+  tenant: ['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tenantDb.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenantDb: ['lib/firmConfig.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  platformDb: ['lib/appBuild.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the three pool modules, any spelling of the path.
@@ -60,8 +75,8 @@ const POOL_REQ = /(?:require|import)\s*\(\s*['"`][^'"`]*startup\/(db|dbReadonly|
 // …and, from inside startup/ itself, the sibling form require('./db').
 const POOL_REQ_SIBLING = /(?:require|import)\s*\(\s*['"`]\.\/(db|dbReadonly|dbReport)(?:\.js)?['"`]\s*\)/g;
 const POOL_REQUIRERS = {
-  // lib/firmConfig.js and lib/publicHosts.js: the two lazy captures T3 removes.
-  db: ['lib/firmConfig.js', 'lib/publicHosts.js', 'lib/tenantDb.js'],
+  // lib/tenantDb.js ALONE (T3 removed lib/firmConfig.js's and lib/publicHosts.js's lazy captures).
+  db: ['lib/tenantDb.js'],
   dbReadonly: ['lib/tenantDb.js', 'startup/dbReport.js'],     // dbReport's own fallback to the read-only pool
   dbReport: ['lib/tenantDb.js'],
 };
@@ -80,6 +95,10 @@ const PROP_READERS = {
   ],
   'lib/errorMiddleware.js': [
     'const tenantOfReq = (req) => (req.tenant ? { id: req.tenant.id, slug: req.tenant.slug } : null);',
+  ],
+  // T3: the upload's busboy callbacks run in the connection's context — the route re-enters the tenant itself
+  'routes/api.assets.js': [
+    'const inTenant = (fn) => (...args) => (req.tenant ? tenant.run(req.tenant, fn, ...args) : fn(...args));',
   ],
 };
 // Files that may NAME req.tenant in comments (checked line by line; code lines there still count).
@@ -232,6 +251,144 @@ test('the ambient is read by services/reportService.js alone, in reportTenant()'
   expect(svc).toMatch(/async function execute\(db, opts = \{\}\) \{\n  const forTenant = reportTenant\(db\);/);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// T3: the config caches. currentOrOnly() — the ambient, or the registry's only
+// tenant — is for lib/firmConfig.js and lib/publicHosts.js alone, at the
+// exact lines below; their LOADERS take the tenant as an argument and read no
+// ambient (a single-flight load runs in its first caller's context).
+const codeOf = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n').filter((l) => !isCommentLine(l)).join('\n');
+const between = (code, from, to) => {
+  const a = code.indexOf(from);
+  const b = code.indexOf(to, a + from.length);
+  if (a < 0 || b < 0) throw new Error(`not found: ${a < 0 ? from : to}`);
+  return code.slice(a, b);
+};
+
+test('tenant.currentOrOnly is called by the two config caches alone, at exactly these lines', () => {
+  const callers = {};
+  for (const rel of files) {
+    if (rel === 'lib/tenant.js') continue;
+    const lines = codeOf(rel).split('\n').filter((l) => /currentOrOnly/.test(l)).map((l) => l.trim());
+    if (lines.length) callers[rel] = lines;
+  }
+  expect(callers).toEqual({
+    'lib/firmConfig.js': [
+      "return valueFor(tenant.currentOrOnly('cfg:' + key), key);",
+      "stateOf(t === undefined ? tenant.currentOrOnly('cfg.invalidate') : mustBeTenant(t)).cacheAt = 0;",
+      "const who = t === undefined ? tenant.currentOrOnly('cfg.prime') : mustBeTenant(t);",
+    ],
+    'lib/publicHosts.js': [
+      "ambient[name] = (...args) => forTenant(tenant.currentOrOnly('hosts:' + name))[name](...args);",
+      "ambient[name] = (t) => forTenant(t === undefined ? tenant.currentOrOnly('hosts:' + name) : t)[name]();",
+    ],
+  });
+});
+
+test('the loaders take the tenant as an argument: no ambient read inside refresh(t), its callbacks, or any reader bound to a tenant', () => {
+  const AMBIENT = /\b(current|must|currentOrOnly)\s*\(/;
+  const fc = codeOf('lib/firmConfig.js');
+  const fcLoader = between(fc, 'function refresh(t) {', 'function cfg(key) {');
+  expect(fcLoader).toContain('db = st.db || tenantDb.getDb(t);');
+  expect(fcLoader).toContain('function valueFor(t, key) {');
+  expect(fcLoader).not.toMatch(AMBIENT);
+  // platformCfg names the implicit tenant; it never asks who is calling
+  expect(between(fc, 'function platformCfg(key) {', '\n}\n')).toContain('return valueFor(tenant.implicit(), key);');
+  expect(between(fc, 'function platformCfg(key) {', '\n}\n')).not.toMatch(AMBIENT);
+  const ph = codeOf('lib/publicHosts.js');
+  const phLoader = between(ph, 'function refresh(t) {', 'const READER_NAMES = [');
+  expect(phLoader).toContain('db = st.db || tenantDb.getDb(t);');
+  expect(phLoader).toContain('function readersFor(t) {');
+  expect(phLoader).toContain('function forTenant(t) {');
+  expect(phLoader).not.toMatch(AMBIENT);
+  // and neither file holds module-level cache state any more
+  for (const code of [fc, ph]) expect(code).not.toMatch(/^let (cache|cacheAt|inflight|dbRef|appCache|portalCache|firstDone)\b/m);
+});
+
+test('the front door reads PLATFORM config by name: platformCfg and forTenant(implicit) — never cfg(), never an ambient host reader', () => {
+  const fd = codeOf('lib/frontDoor.js');
+  expect(fd).not.toMatch(/\.cfg(List|Json)?\s*\(/);
+  expect(fd).not.toMatch(/\b(current|must|currentOrOnly)\s*\(/);
+  expect(fd.match(/platformCfg\('[^']+'\)/g).sort()).toEqual(
+    ["platformCfg('app_url')", "platformCfg('front_door_mode')", "platformCfg('front_door_secret')", "platformCfg('front_door_secret_prev')"]);
+  expect(fd).toContain("return publicHosts().forTenant(require('./tenant').implicit());");
+  // the module itself (the ambient readers) is used for normalize() and forTenant() only
+  expect([...new Set(fd.match(/publicHosts\(\)\.\w+/g))].sort()).toEqual(['publicHosts().forTenant', 'publicHosts().normalize']);
+  // every host-list read goes through hosts(): the named reader
+  expect([...new Set(fd.match(/\b(?:hosts\(\)|ph)\.\w+/g))].sort())
+    .toEqual(['hosts().isReady', 'hosts().ready', 'ph.appHosts', 'ph.isPortal', 'ph.list', 'ph.portalHosts']);
+});
+
+test('platformCfg has one caller, and the three front_door_* keys are named in code by three files only', () => {
+  const callers = [];
+  const namers = [];
+  for (const rel of files) {
+    const code = codeOf(rel);
+    if (/platformCfg\s*\(/.test(code) && rel !== 'lib/firmConfig.js') callers.push(rel);
+    if (/['"`]front_door_(mode|secret|secret_prev)['"`]/.test(code) || /\bfront_door_(mode|secret|secret_prev)\s*:/.test(code)) namers.push(rel);
+  }
+  expect(callers).toEqual(['lib/frontDoor.js']);
+  // lib/firmConfig.js (REGISTRY + the platform list), lib/frontDoor.js (the reader), lib/settingsRegistry.js (the editor's definitions)
+  expect(namers.sort()).toEqual(['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/settingsRegistry.js']);
+});
+
+test('no test and no script reads a front_door_* key through cfg() / cfgList() / cfgJson() — it throws; platformCfg() is the reader', () => {
+  const walk = (dir, out = []) => {
+    for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(rel, out);
+      else if (e.name.endsWith('.js')) out.push(rel);
+    }
+    return out;
+  };
+  const READ = /\bcfg(?:List|Json)?\s*\(\s*['"`]front_door_/;
+  const hits = [];
+  // this file is left out: it holds the pattern's own examples
+  const scanned = [...walk('tests'), ...walk('scripts')].filter((f) => f !== 'tests/tenantSpine.sweep.test.js');
+  for (const rel of scanned) {
+    fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n').forEach((line) => {
+      if (READ.test(line) && !isCommentLine(line)) hits.push(`${rel}: ${line.trim()}`);
+    });
+  }
+  // the one allowed line asserts the THROW
+  expect(hits).toEqual(["tests/tenantConfigCaches.test.js: expect(() => fc.cfg('front_door_mode')).toThrow(/is platform config/);"]);
+  // the sweep sees the gated twins (CI skips them) and the pattern sees every spelling
+  expect(scanned).toContain('tests/frontDoorScript.mysql.test.js');
+  expect(scanned.some((f) => f.startsWith('scripts/'))).toBe(true);
+  for (const s of ["firmConfig.cfg('front_door_secret')", 'cfg("front_door_mode")', 'fc.cfgList( `front_door_secret_prev`)', "cfgJson('front_door_mode')"]) expect([s, READ.test(s)]).toEqual([s, true]);
+  for (const s of ["platformCfg('front_door_mode')", "cfg('app_url')", "settings({ front_door_mode: 'off' })"]) expect([s, READ.test(s)]).toEqual([s, false]);
+});
+
+test('the no-ambient tally is turned on by server.js alone, at load, before anything that could read config', () => {
+  const callers = [];
+  for (const rel of files) {
+    if (rel === 'lib/tenant.js') continue;
+    if (/\bcountNoAmbient\s*\(/.test(codeOf(rel))) callers.push(rel);
+  }
+  expect(callers).toEqual(['server.js']);
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  expect(srv.match(/tenant\.countNoAmbient\(true\);/g)).toHaveLength(1);
+  // directly after lib/tenant is required — before the boot's first database
+  // call, the first middleware, the host prime and startup/init (requiring a
+  // module reads no config: no module-scope cfg() exists)
+  expect(srv).toMatch(/const tenant = require\("\.\/lib\/tenant"\);\ntenant\.countNoAmbient\(true\);/);
+  const before = srv.slice(0, srv.indexOf('tenant.countNoAmbient(true);')).split('\n').filter((l) => !isCommentLine(l)).join('\n');
+  expect(before).not.toMatch(/app\.use\(|platformDb\(\)|\.prime\(|startup\/init|cfg\(/);
+});
+
+test('the build floor is read from lib/platformDb: appBuild takes no handle, and its two callers pass none', () => {
+  const ab = codeOf('lib/appBuild.js');
+  expect(ab).toContain('const db = testDb || require("./platformDb").platformDb();');
+  expect(ab).toMatch(/function refreshMinBuild\(legacy\) \{\n  refuseHandle\(legacy, 'refreshMinBuild'\);/);
+  expect(ab).toMatch(/async function getMinBuild\(legacy\) \{\n  refuseHandle\(legacy, 'getMinBuild'\);/);
+  const calls = {};
+  for (const rel of files) {
+    if (rel === 'lib/appBuild.js') continue;
+    const hits = codeOf(rel).match(/\b(?:refreshMinBuild|getMinBuild)\([^)]*\)/g);
+    if (hits) calls[rel] = hits;
+  }
+  expect(calls).toEqual({ 'routes/api.version.js': ['getMinBuild()'], 'server.js': ['refreshMinBuild()'] });
+});
+
 test('lib/platformDb.js names the implicit tenant and reads no ambient', () => {
   const src = fs.readFileSync(path.join(ROOT, 'lib/platformDb.js'), 'utf8');
   const code = src.split('\n').filter((l) => !isCommentLine(l)).join('\n');
@@ -248,16 +405,19 @@ test('lib/tenantDb.js never reads the ambient: the tenant is its argument', () =
 test('server.js resolves once and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.resolveHost', 'tenant.run', 'tenant.run']);
-  // req.tenant: assigned once, handed to run twice, and to tenantDb twice (the build stamp, req.db)
+  // tenant.all: the host list is primed per registry tenant at load (T3)
+  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.countNoAmbient', 'tenant.resolveHost', 'tenant.run', 'tenant.run', 'tenant.all']);
+  expect(code).toContain('for (const t of tenant.all()) require("./lib/publicHosts").prime(t);');
+  // req.tenant: assigned once, handed to run twice, and to tenantDb once (req.db)
   expect(code.match(/req\.tenant\b[^\n]*/g)).toEqual([
     'req.tenant = tenant.resolveHost(frontDoor.hostOf(req));',
     'req.tenant, next);',
-    'req.tenant));',
     'req.tenant, next));',
     'req.tenant);',
   ]);
-  expect(code.match(/\btenantDb\.\w+\([^)]*\)/g)).toEqual(['tenantDb.getDb(req.tenant)', 'tenantDb.getDb(req.tenant)']);
+  expect(code.match(/\btenantDb\.\w+\([^)]*\)/g)).toEqual(['tenantDb.getDb(req.tenant)']);
+  // the build floor is a platform value: no handle is passed (T3)
+  expect(code.match(/appBuild\.refreshMinBuild\([^)]*\)/g)).toEqual(['appBuild.refreshMinBuild()']);
   // platformDb(): the two process guards (`alert(platformDb(), {`) and ONE bare
   // statement at load, above everything, so a pool module that throws stops
   // the boot (tests/serverBoot.failFast.test.js). Its value is never kept.
@@ -364,6 +524,20 @@ test('the test-call sweep sees each call form, and tells a named lookup from a d
   expect(bad("at('app.use(require(\"./routes/pageLanding\").pageHostMiddleware());')")).toEqual([]);
   expect(bad(" * mounts pageHostMiddleware() with NO arguments")).toEqual([]);
   expect(bad("const makeErrorMiddleware = require('../lib/errorMiddleware');\nconst cap = makeErrorMiddleware.STORM_CAP;")).toEqual([]);
+});
+
+test('a test that turns on the production lookup of a config cache (viaTenantDb / viaPlatformDb) mocks startup/db', () => {
+  const offenders = [];
+  let users = 0;
+  for (const rel of walk('tests', [])) {
+    if (!/\.test\.js$/.test(rel) || rel === 'tests/tenantSpine.sweep.test.js') continue;
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    if (!/\bvia(TenantDb|PlatformDb)\s*:\s*true/.test(src)) continue;
+    users += 1;
+    if (!mocksPool(src, 'db')) offenders.push(rel);
+  }
+  expect(offenders).toEqual([]);
+  expect(users).toBeGreaterThan(0);
 });
 
 test('no test calls a factory on its default lookup without the pool modules mocked', () => {

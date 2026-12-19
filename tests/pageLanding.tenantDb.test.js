@@ -60,6 +60,7 @@ const tenantDb = require('../lib/tenantDb');
 const hookService = require('../services/hookService');
 const firmConfig = require('../lib/firmConfig');
 const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
+const publicHosts = require('../lib/publicHosts');
 
 const A = tenant.implicit();
 const B = tenant._test({ add: { id: 2, slug: 'second' } });
@@ -71,12 +72,17 @@ const reqDbSeen = [];
 
 beforeAll((done) => {
   seedPublicHosts('4lsg.com');
+  // Tenancy T3: the host list is a tenant's. Tenant 2 holds the same host here
+  // (only a test can make that so), so a request resolved to it is a landing
+  // request for it too.
+  publicHosts._test({ tenant: B, rows: [{ id: 1, hostname: '4lsg.com', is_primary: 1, redirect_to_primary: 0 }] });
   firmConfig._test({ resetCache: true });
   require('../services/hostRouteService')._reset();
   pageLanding = require('../routes/pageLanding');
   const app = express();
   app.use(express.urlencoded({ extended: true }));
-  app.use((req, _res, next) => { const t = tenantFor(); if (t) req.tenant = t; next(); });   // as server.js does
+  // as server.js does: req.tenant, and the ambient entered from it
+  app.use((req, _res, next) => { const t = tenantFor(); if (!t) return next(); req.tenant = t; tenant.run(t, next); });
   app.use(pageLanding.pageHostMiddleware());   // the production call: no arguments
   app.use((req, res) => { reqDbSeen.push(req.db); res.status(299).send('fell through to the app'); });
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
@@ -140,14 +146,17 @@ describe('fails closed: never another tenant\'s pool', () => {
     expect(errSpy.mock.calls.map((c) => String(c[1] && c[1].message)).join('\n')).toMatch(/no database for tenant 2/);
   });
 
-  test('no req.tenant at all (the middleware mounted without server.js\'s resolve): the same — no pool is guessed', async () => {
+  test('no req.tenant and no ambient (the middleware mounted without server.js\'s resolve), two tenants registered: a 500 — no host list is guessed, no pool, never the app', async () => {
+    // T3: the host list is a tenant's, and with two tenants there is none to
+    // read it for (NO_TENANT). Whether this is a landing request cannot be
+    // known, so the middleware hands the error on instead of failing open.
     tenantFor = () => null;
     const res = await post('/ch7');
-    expect(res.status).not.toBe(303);
-    expect(res.status).not.toBe(299);
+    expect(res.status).toBe(500);
     expect(hookService.recordExecution).not.toHaveBeenCalled();
     expect(mockMain.query).not.toHaveBeenCalled();
-    expect(errSpy.mock.calls.map((c) => String(c[1] && c[1].message)).join('\n')).toMatch(/not a tenant from the registry/);
+    expect(reqDbSeen).toEqual([]);                // the app below was never reached
+    expect(errSpy.mock.calls.map((c) => String(c[1] && c[1].code)).join(' ')).toMatch(/NO_TENANT/);
   });
 });
 
@@ -163,6 +172,7 @@ describe('the factory', () => {
     const getDb = jest.fn(() => mockMain);
     const app = express();
     app.use(express.urlencoded({ extended: true }));
+    app.use((req, _res, next) => { req.tenant = A; tenant.run(A, next); });   // the host list is read for the ambient tenant (T3)
     app.use(pageLanding.pageHostMiddleware({ getDb }));
     app.use((_req, res) => res.status(299).send('app'));
     const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });

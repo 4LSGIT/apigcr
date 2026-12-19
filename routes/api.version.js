@@ -25,7 +25,7 @@ const appBuild = require("../lib/appBuild");
 router.get("/api/version", async (req, res) => {
   let minBuild = 0;
   try {
-    minBuild = await appBuild.getMinBuild(req.db);
+    minBuild = await appBuild.getMinBuild();   // a platform value: no handle (lib/appBuild.js)
   } catch (_) {
     minBuild = 0; // fail open — never force a reload because the DB hiccuped
   }

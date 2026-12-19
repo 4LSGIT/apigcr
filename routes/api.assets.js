@@ -32,6 +32,7 @@ const Busboy         = require('busboy');
 const jwtOrApiKey    = require('../lib/auth.jwtOrApiKey');
 const storageService = require('../services/storageService');
 const assetService   = require('../services/assetService');
+const tenant         = require('../lib/tenant');
 
 const router = express.Router();
 
@@ -209,9 +210,19 @@ function handleMultipart(req, res, policy, cfg) {
     }
   }
 
+  // busboy's callbacks run from the request stream's events — in the
+  // connection's async context, where the tenant ambient server.js entered is
+  // GONE when the body arrives after the route attached (measured:
+  // tests/tenantAmbient.listeners.test.js). Two of them go on to read config
+  // and write the database (putStream → cfg('gcs_bucket'); maybeFinalize →
+  // assetService.create), so each re-enters the tenant kept on the request,
+  // which survives everything. A router mounted without server.js's resolve
+  // has none: nothing to enter, the callback runs as it is.
+  const inTenant = (fn) => (...args) => (req.tenant ? tenant.run(req.tenant, fn, ...args) : fn(...args));
+
   bb.on('field', (name, val) => { fields[name] = val; });
 
-  bb.on('file', (fieldName, fileStream, info) => {
+  bb.on('file', inTenant((fieldName, fileStream, info) => {
     fileStarted = true;
 
     if (fieldName !== 'file') {
@@ -247,21 +258,21 @@ function handleMultipart(req, res, policy, cfg) {
         respond(500, { error: 'Upload failed: ' + (err.message || 'unknown') });
       }
     });
-  });
+  }));
 
   bb.on('error', err => {
     respond(400, { error: 'Multipart parse error: ' + err.message });
   });
 
   // 'close' fires once the whole multipart stream is consumed.
-  bb.on('close', () => {
+  bb.on('close', inTenant(() => {
     if (!fileStarted) {
       respond(400, { error: 'No file provided. Use multipart field name "file"' });
       return;
     }
     parsingDone = true;
     maybeFinalize();
-  });
+  }));
 
   req.on('aborted', () => { aborted = true; });
 

@@ -49,6 +49,13 @@ const EXEMPT = {
     'child_process.fork, not DB rows: an empty queue falls through to a real ' +
     'QuickJS fork by design, and afterEach asserts every requested fake fork ' +
     'was consumed, so both drift directions are already caught.',
+  'tenantConfigCaches.test.js':
+    'heldDb().waiting.shift() takes the oldest PENDING QUERY (its resolve / ' +
+    'reject pair) so the test decides WHEN each load answers; it is not a script ' +
+    'of results. The rows come from answer(sql), which matches on SQL text and ' +
+    'throws on any other statement, so an added query cannot shift fixture data, ' +
+    'and release() / fail() throw when nothing is waiting. How many queries ran ' +
+    'is asserted directly in every test (the per-handle call counts).',
   'scriptGuardCoverage.test.js':
     'this file — its own source text contains the pattern it searches for.',
   'aiService.promptCache.test.js':

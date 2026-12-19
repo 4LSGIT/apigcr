@@ -376,8 +376,8 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
     test('after the first secret: a request carrying it is from the front door; any other is not', async () => {
       const { secret } = await L.writeSecret(conn, { mode: 'ensure' });
       await firmConfig.prime();
-      expect(firmConfig.cfg('front_door_secret')).toBe(secret);
-      expect(frontDoor.sameSecret(secret, firmConfig.cfg('front_door_secret'))).toBe(true);
+      expect(firmConfig.platformCfg('front_door_secret')).toBe(secret);
+      expect(frontDoor.sameSecret(secret, firmConfig.platformCfg('front_door_secret'))).toBe(true);
       expect(from(secret)).toBe(true);
       expect(from(L.newSecret())).toBe(false);
       expect(from(secret + 'x')).toBe(false);

@@ -174,14 +174,14 @@ describe('server.js', () => {
 
   test('starts the first load at boot — after the host middleware is mounted, before static, not awaited, before listen', () => {
     const mount = at('app.use(require("./routes/pageLanding").pageHostMiddleware());');
-    const prime = at('require("./lib/publicHosts").prime();');
+    const prime = at('for (const t of tenant.all()) require("./lib/publicHosts").prime(t);');   // per registry tenant, each named (tenancy T3)
     const stat = at('express.static(path.join(__dirname, "public"), {');
     const listen = at('app.listen(PORT, () => {');
     expect(mount).toBeLessThan(prime);
     expect(prime).toBeLessThan(stat);
     expect(stat).toBeLessThan(listen);
     expect(SRC).not.toMatch(/await\s+require\("\.\/lib\/publicHosts"\)/);
-    expect(SRC).not.toMatch(/prime\(\)\s*\.then\(/);
+    expect(SRC).not.toMatch(/prime\(t?\)\s*\.then\(/);
   });
 
   test('the middleware is mounted with the default bound (3 s)', () => {

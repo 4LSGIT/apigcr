@@ -228,7 +228,11 @@ function putStream(readable, opts = {}) {
     writeStream.on('finish', () => {
       if (limitExceeded) return;
       settleResolve({
-        url:        publicUrl(gcsName),
+        // Built from the bucket this upload was WRITTEN to (captured above) —
+        // not publicUrl(), which reads config again: a stream listener runs
+        // in whatever context the stream emits from, where the tenant ambient
+        // may be gone or another request's (lib/tenant.js, "the other hazard").
+        url:        `https://storage.googleapis.com/${bucketName}/${gcsName}`,
         filename:   gcsName,
         size:       bytes,
         mime:       mime || null,

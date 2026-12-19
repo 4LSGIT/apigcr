@@ -1154,6 +1154,11 @@ function pageHostMiddleware({ readyWaitMs = HOSTS_READY_WAIT_MS, getDb = (req) =
       return res.status(405).set('Allow', 'GET, HEAD, POST').set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');
     } catch (err) {
       console.error('[pages] host middleware error:', err);
+      // No tenant to read the host list FOR (lib/tenant currentOrOnly: no
+      // ambient, and more than one tenant): whether this is a landing request
+      // cannot be known, so the fail-open below would be a guess. The request
+      // ends in the error middleware — a 500, never the app, never a page.
+      if (err && err.code === 'NO_TENANT') return next(err);
       // Fail-open ONLY off the landing boundary: on a landing request a
       // thrown error must not fall through to the full app surface.
       try {

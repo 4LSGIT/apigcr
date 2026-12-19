@@ -27,6 +27,15 @@ const frontDoor = require('../lib/frontDoor');
 const rateLimiter = require('../lib/rateLimiter');
 const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 
+// Tenancy T3: the gate reads its settings with firmConfig.platformCfg() and
+// its host list with publicHosts.forTenant(tenant.implicit()) — never the
+// ambient readers — so that is what a test replaces to make the gate's own
+// read fail. The reader object is frozen: a copy with one reader swapped.
+function spyGateHosts(overrides) {
+  const real = publicHosts.forTenant;
+  return jest.spyOn(publicHosts, 'forTenant').mockImplementation((t) => ({ ...real(t), ...overrides }));
+}
+
 const SECRET = 'test-front-door-secret-AAAA';
 const PREV = 'test-front-door-secret-BBBB';
 const WRONG_SAME_LENGTH = 'test-front-door-secret-AAAB';
@@ -141,7 +150,7 @@ describe('the mode', () => {
     test('when env names the mode the row is not consulted at all', async () => {
       await settings({ front_door_mode: 'accept' });
       process.env.FRONT_DOOR_MODE = 'off';
-      const spy = jest.spyOn(firmConfig, 'cfg');
+      const spy = jest.spyOn(firmConfig, 'platformCfg');
       try {
         expect(frontDoor.modeOf(reqOf({ [H]: SECRET }))).toBe('off');
         expect(spy).not.toHaveBeenCalled();
@@ -289,7 +298,7 @@ describe('isFromFrontDoor: mode × secret', () => {
   test('settings that cannot be read: not from the front door, the last mode stands, one error line, no secret in it', async () => {
     await settings({ front_door_mode: 'enforce', ...both });
     expect(frontDoor.modeOf(reqOf())).toBe('enforce');
-    const spy = jest.spyOn(firmConfig, 'cfg').mockImplementation(() => { throw new Error('boom'); });
+    const spy = jest.spyOn(firmConfig, 'platformCfg').mockImplementation(() => { throw new Error('boom'); });
     try {
       const req = reqOf({ [H]: SECRET, host: 'app.4lsg.com' });
       expect(frontDoor.isFromFrontDoor(req)).toBe(false);
@@ -302,7 +311,7 @@ describe('isFromFrontDoor: mode × secret', () => {
   });
 
   test('before any mode was ever read, settings that cannot be read mean off', () => {
-    const spy = jest.spyOn(firmConfig, 'cfg').mockImplementation(() => { throw new Error('boom'); });
+    const spy = jest.spyOn(firmConfig, 'platformCfg').mockImplementation(() => { throw new Error('boom'); });
     try {
       expect(frontDoor.modeOf(reqOf({ [H]: SECRET }))).toBe('off');
     } finally { spy.mockRestore(); }
@@ -1070,7 +1079,7 @@ describe('through the middleware chain (server.js order)', () => {
     });
 
     test('an error while judging the host lets the request through (accept fails open on its own errors)', async () => {
-      const spy = jest.spyOn(publicHosts, 'appHosts').mockImplementation(() => { throw new Error('kind-boom'); });
+      const spy = spyGateHosts({ appHosts: () => { throw new Error('kind-boom'); } });
       try {
         serves(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 'LOGIN');
         expect(errSpy.mock.calls.map((c) => c.join(' ')).join('\n')).toMatch(/\[frontDoor\] middleware error: kind-boom/);
@@ -1296,7 +1305,7 @@ describe('through the middleware chain (server.js order)', () => {
     });
 
     test('an error while judging the host REFUSES (503), from the front door too', async () => {
-      const spy = jest.spyOn(publicHosts, 'appHosts').mockImplementation(() => { throw new Error('kind-boom'); });
+      const spy = spyGateHosts({ appHosts: () => { throw new Error('kind-boom'); } });
       try {
         refused(await call('svc-1.run.app', '/login', { headers: { 'x-original-host': 'nobody.example', ...door } }), 503, 'Service Unavailable');
       } finally { spy.mockRestore(); }
@@ -1304,7 +1313,7 @@ describe('through the middleware chain (server.js order)', () => {
 
     test('settings that stop being readable: the instance stays closed', async () => {
       refused(await call('app.4lsg.com', '/login'), 403, 'Forbidden');       // enforce was read
-      const spy = jest.spyOn(firmConfig, 'cfg').mockImplementation(() => { throw new Error('cfg-boom'); });
+      const spy = jest.spyOn(firmConfig, 'platformCfg').mockImplementation(() => { throw new Error('cfg-boom'); });
       try {
         const r = await call('app.4lsg.com', '/login', { headers: door });
         expect(r.status).toBe(403);       // not from the front door (the secret cannot be checked), and enforce stands

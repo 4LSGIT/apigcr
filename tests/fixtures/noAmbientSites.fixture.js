@@ -1,0 +1,49 @@
+// Run by tests/tenant.test.js in a plain node child (no jest): the tally of
+// no-ambient reads names a call site from a stack, and jest's source maps
+// rename stack frames — so the names are proven where production runs them.
+// Prints one JSON object: the log lines and the tally.
+// argv[2] 'off' = a process that never turns the tally on (any script);
+// otherwise the tally is turned on as server.js does, with the public call.
+const path = require('path');
+const lines = [];
+const realLog = console.log;
+console.log = (...a) => { lines.push(a.join(' ')); };
+
+// NO REAL POOL: on a dev machine the pool module dials production. It is
+// replaced in the module cache BEFORE anything can require it, and the test
+// asserts this stand-in is what answered.
+const poolPath = require.resolve(path.join(__dirname, '..', '..', 'startup', 'db'));
+let poolQueries = 0;
+const fakePool = { query: (sql, cb) => { poolQueries += 1; const e = new Error('fixture: no database'); if (typeof cb === 'function') return cb(e); return Promise.reject(e); } };
+fakePool.promise = () => ({ query: () => { poolQueries += 1; return Promise.reject(new Error('fixture: no database')); } });
+require.cache[poolPath] = { id: poolPath, filename: poolPath, loaded: true, exports: fakePool, children: [], paths: [] };
+
+const tenant = require(path.join(__dirname, '..', '..', 'lib', 'tenant'));
+const firmConfig = require(path.join(__dirname, '..', '..', 'lib', 'firmConfig'));
+const out = { hasTestSeam: typeof tenant._test === 'function' };
+if (process.argv[2] !== 'off') tenant.countNoAmbient(true);
+
+function readerOne() { return tenant.currentOrOnly('cfg:a'); }
+function readerTwo() { return tenant.currentOrOnly('cfg:b'); }
+for (let i = 0; i < 40; i += 1) readerOne();
+for (let i = 0; i < 3; i += 1) readerTwo();
+readerOne();
+
+// a second site behind an already-busy hint: found by the sampling
+function first() { return tenant.currentOrOnly('cfg:shared'); }
+function latecomer() { return tenant.currentOrOnly('cfg:shared'); }
+for (let i = 0; i < 20; i += 1) first();
+for (let i = 0; i < 600; i += 1) latecomer();
+
+// through a config cache: the site is the cache's CALLER
+function whoAsksForTheItEmail() {
+  try { return firmConfig.cfg('email_it'); } catch (err) { out.cfgThrew = err.message; return undefined; }
+}
+whoAsksForTheItEmail();
+
+out.poolIsFake = require(poolPath) === fakePool;
+out.poolQueries = poolQueries;
+out.lines = lines.filter((l) => l.startsWith('[tenant] no ambient'));
+out.tally = tenant.noAmbientSites();
+realLog(JSON.stringify(out));
+process.exit(0);

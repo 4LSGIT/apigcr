@@ -13,6 +13,9 @@ const { processAlertMeta } = require("./lib/processAlertMeta");
 // (lib/platformDb.js); what boot runs against a database, startup/init.js runs
 // per tenant — the storage-provider read that used to sit on this line too.
 const tenant = require("./lib/tenant");
+tenant.countNoAmbient(true);
+// ^ the server counts config reads made outside any tenant (currentOrOnly's
+// tally, one log line per new call site); scripts and tests never do.
 const tenantDb = require("./lib/tenantDb");
 const { platformDb } = require("./lib/platformDb");
 // Fail fast: a main-pool module that throws when it is created must stop the
@@ -100,7 +103,7 @@ app.use((req, res, next) => {
   res.set("X-App-Build", appBuild.build);
   const floor = appBuild.minBuildCached();
   if (floor) res.set("X-App-Min-Build", String(floor));
-  appBuild.refreshMinBuild(tenantDb.getDb(req.tenant));
+  appBuild.refreshMinBuild();   // a platform value: it takes no handle (lib/appBuild.js)
   next();
 });
 console.log(`app build: ${appBuild.build} (mtime ${appBuild.mtime}, commit ${appBuild.commit || "unknown"})`);
@@ -190,7 +193,8 @@ app.use(require("./routes/pageLanding").pageHostMiddleware());
 // Load the public host list now, so the first request rarely has to wait for
 // it (the middleware above holds a request until this first load finishes).
 // Not awaited: listen() must not depend on the database. Never rejects.
-require("./lib/publicHosts").prime();
+// Per registry tenant, each named: there is no ambient at load.
+for (const t of tenant.all()) require("./lib/publicHosts").prime(t);
 app.use(
   express.static(path.join(__dirname, "public"), {
     setHeaders: (res, path, stat) => {
@@ -226,8 +230,9 @@ app.get("/:page", (req, res, next) => {
 
 // The request's database: its tenant's main pool. For the one implicit tenant
 // that is the very pool this file used to hold. A request whose tenant has no
-// database never gets here: the build stamp's getDb, far above, throws first
-// and the request ends in the error middleware (a 500).
+// database fails HERE: getDb throws and the request ends in the error
+// middleware (a 500) — unless pageHostMiddleware above needed the database
+// for it first, and answered.
 app.use((req, res, next) => {
   req.db = tenantDb.getDb(req.tenant);
   next();

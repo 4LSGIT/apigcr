@@ -1456,6 +1456,7 @@ tests/apiCta.send.test.js
 tests/apiTools.routes.test.js
 tests/apikeys.k1.test.js
 tests/appBuildCommit.test.js
+tests/appBuildFloor.test.js
 tests/appSettingsGate.test.js
 tests/appSettingsRegistry.test.js
 tests/applyFeSetting.test.js
@@ -1828,6 +1829,7 @@ tests/fixtures/emailDesign/newsletter.html
 tests/fixtures/ingestNativeGolden.json
 tests/fixtures/ingestRuleTestRoutes.golden.json
 tests/fixtures/intake_cards_definition.json
+tests/fixtures/noAmbientSites.fixture.js
 tests/fixtures/quick_notes_slice2_definition.json
 tests/fixtures/ses-events/bounce-multi.assumed.json
 tests/fixtures/ses-events/bounce-permanent.json
@@ -1923,6 +1925,7 @@ tests/formsubmissions.x4.test.js
 tests/formtemplates.d4schema.test.js
 tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
+tests/frontDoor.tenants.test.js
 tests/frontDoor.test.js
 tests/frontDoorEcho.test.js
 tests/frontDoorLimiterKeys.test.js
@@ -2298,6 +2301,7 @@ tests/storageSeamD3d1CaseFolderLink.test.js
 tests/storageSeamD3d2Contract.test.js
 tests/storageSeamD3d3Drop.test.js
 tests/storageSeamD3eConfiguredProvider.test.js
+tests/storageService.putStream.tenant.test.js
 tests/su.stepup.test.js
 tests/systemAlertStatusFn.test.js
 tests/taskCreate.badInput400.test.js
@@ -2312,7 +2316,9 @@ tests/tasksUi.boot.test.js
 tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
 tests/tenant.test.js
+tests/tenantAmbient.listeners.test.js
 tests/tenantChain.test.js
+tests/tenantConfigCaches.test.js
 tests/tenantDb.test.js
 tests/tenantSpine.sweep.test.js
 tests/test-credential-crypto.js

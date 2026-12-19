@@ -124,7 +124,7 @@ describe('the test seam', () => {
     expect(fresh({ JEST_WORKER_ID: undefined })._test).toBeUndefined();
     // and nothing else on the module can make a tenant
     expect(Object.keys(fresh({ NODE_ENV: 'production' })).sort())
-      .toEqual(['all', 'byId', 'current', 'implicit', 'isTenant', 'must', 'resolveHost', 'run']);
+      .toEqual(['all', 'byId', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'resolveHost', 'run']);
   });
 });
 
@@ -291,3 +291,207 @@ describe('the ambient', () => {
     expect(tenant.current()).toBeNull();
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T3 — currentOrOnly(): the ambient; with none, the registry's ONLY tenant
+// (counted by call site); with none and more than one tenant, a throw. It is
+// not a default tenant: it answers only while there is nothing to choose.
+describe('currentOrOnly()', () => {
+  test('inside a run it is the ambient tenant, whatever the registry holds — and nothing is counted', () => {
+    const tenant = fresh();
+    const a = tenant.implicit();
+    const b = tenant._test({ add: { id: 2, slug: 'second' }, countNoAmbient: true });
+    expect(tenant.run(a, () => tenant.currentOrOnly('x'))).toBe(a);
+    expect(tenant.run(b, () => tenant.currentOrOnly('x'))).toBe(b);
+    expect(tenant.noAmbientSites()).toEqual({ calls: 0, overflow: 0, sites: [] });
+  });
+
+  test('no ambient, ONE tenant registered: that tenant', () => {
+    const tenant = fresh();
+    expect(tenant.current()).toBeNull();
+    expect(tenant.currentOrOnly()).toBe(tenant.implicit());
+    expect(tenant.currentOrOnly('cfg:email_it')).toBe(tenant.implicit());
+  });
+
+  test('no ambient, TWO tenants registered: NO_TENANT — never the implicit one, never the first', () => {
+    const tenant = fresh();
+    tenant._test({ add: { id: 2, slug: 'second' } });
+    let thrown;
+    try { tenant.currentOrOnly('cfg:email_it'); } catch (err) { thrown = err; }
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown.code).toBe('NO_TENANT');
+    expect(thrown.message).toMatch(/registry holds 2 tenants/);
+    // and the moment the second tenant appears is the moment it starts: same module, one call earlier it answered
+    const t2 = fresh();
+    expect(t2.currentOrOnly()).toBe(t2.implicit());
+    t2._test({ add: { id: 9, slug: 'ninth' } });
+    expect(() => t2.currentOrOnly()).toThrow(expect.objectContaining({ code: 'NO_TENANT' }));
+  });
+
+  describe('the tally of no-ambient answers', () => {
+    let logSpy;
+    beforeEach(() => { logSpy = jest.spyOn(console, 'log').mockImplementation(() => {}); });
+    afterEach(() => logSpy.mockRestore());
+    const lines = () => logSpy.mock.calls.map((c) => c.join(' ')).filter((l) => l.startsWith('[tenant] no ambient'));
+
+    test('off under jest unless a test turns it on: nothing counted, nothing logged', () => {
+      const tenant = fresh();
+      for (let i = 0; i < 50; i += 1) tenant.currentOrOnly('cfg:x');
+      expect(tenant.noAmbientSites()).toEqual({ calls: 0, overflow: 0, sites: [] });
+      expect(lines()).toEqual([]);
+    });
+
+    test('OFF by default outside jest too: a process that never asks (any script) counts nothing and prints nothing', () => {
+      const tenant = fresh({ JEST_WORKER_ID: undefined });
+      for (let i = 0; i < 20; i += 1) tenant.currentOrOnly('cfg:x');
+      expect(tenant.noAmbientSites()).toEqual({ calls: 0, overflow: 0, sites: [] });
+      expect(lines()).toEqual([]);
+    });
+
+    test('countNoAmbient(true) turns it on for the process — what server.js calls at load; (false) turns it off again', () => {
+      const saved = process.env.JEST_WORKER_ID;
+      const tenant = fresh({ JEST_WORKER_ID: undefined });
+      delete process.env.JEST_WORKER_ID;                    // the call itself checks for jest
+      try {
+        expect(tenant.countNoAmbient(true)).toBe(undefined);
+        tenant.currentOrOnly('cfg:x');
+        expect(tenant.noAmbientSites().calls).toBe(1);
+        expect(lines()).toHaveLength(1);
+        tenant.countNoAmbient(false);
+        tenant.currentOrOnly('cfg:y');
+        expect(tenant.noAmbientSites().calls).toBe(1);
+        expect(lines()).toHaveLength(1);
+      } finally { process.env.JEST_WORKER_ID = saved; }
+    });
+
+    test('under jest the public call is ignored: a suite that loads server.js never counts or prints', () => {
+      const tenant = fresh();
+      tenant.countNoAmbient(true);
+      for (let i = 0; i < 20; i += 1) tenant.currentOrOnly('cfg:x');
+      expect(tenant.noAmbientSites()).toEqual({ calls: 0, overflow: 0, sites: [] });
+      expect(lines()).toEqual([]);
+    });
+
+    // Site NAMES are proven in a plain node child: jest's source maps rename
+    // stack frames (the caller comes out named after the callee), so in here a
+    // site's name proves nothing. tests/fixtures/noAmbientSites.fixture.js.
+    describe('in plain node, as production runs it', () => {
+      let out, off;
+      beforeAll(() => {
+        const { execFileSync } = require('child_process');
+        const path = require('path');
+        const env = { ...process.env };
+        delete env.JEST_WORKER_ID;
+        const run = (...args) => {
+          const stdout = execFileSync(process.execPath, [path.join(__dirname, 'fixtures', 'noAmbientSites.fixture.js'), ...args], {
+            env, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          return { json: JSON.parse(stdout.trim().split('\n').pop()), stdout };
+        };
+        out = run().json;
+        off = run('off');
+      });
+
+      test('a process that never turns the tally on — the same 665 reads — prints no line and counts nothing', () => {
+        expect(off.json.lines).toEqual([]);
+        expect(off.json.tally).toEqual({ calls: 0, overflow: 0, sites: [] });
+        expect(off.json.poolIsFake).toBe(true);
+        expect(off.stdout).not.toMatch(/no ambient/);       // nothing on the script's own stdout
+        expect(out.tally.calls).toBe(665);                   // …while the same reads, counted, are these
+      });
+
+      const F = 'tests/fixtures/noAmbientSites.fixture.js';
+
+      test('the fixture reached no real pool, and ran without the test seam', () => {
+        expect(out.poolIsFake).toBe(true);
+        expect(out.hasTestSeam).toBe(false);
+      });
+
+      test('one log line per NEW call site, named <file>:<function>, never one per call', () => {
+        expect(out.lines.slice(0, 2)).toEqual([
+          `[tenant] no ambient: ${F}:readerOne`,
+          `[tenant] no ambient: ${F}:readerTwo`,
+        ]);
+        expect(out.lines).toHaveLength(5);
+        expect(out.tally.calls).toBe(665);
+      });
+
+      test('a second site behind an already-busy hint is still found (the sampling), and is logged once', () => {
+        expect(out.lines.slice(2, 4)).toEqual([
+          `[tenant] no ambient: ${F}:first`,
+          `[tenant] no ambient: ${F}:latecomer`,
+        ]);
+      });
+
+      test('the frames of the config caches are skipped: the site is THEIR caller', () => {
+        expect(out.lines[4]).toBe(`[tenant] no ambient: ${F}:whoAsksForTheItEmail`);
+        expect(out.tally.sites.map(([site]) => site)).not.toEqual(expect.arrayContaining([expect.stringMatching(/lib\/(tenant|firmConfig|publicHosts)\.js/)]));
+      });
+    });
+
+    test('under jest: one log line per new site however many calls', () => {
+      const tenant = fresh();
+      tenant._test({ countNoAmbient: true });
+      function readerOne() { return tenant.currentOrOnly('cfg:a'); }
+      for (let i = 0; i < 40; i += 1) readerOne();
+      expect(lines()).toHaveLength(1);
+      expect(lines()[0]).toMatch(/^\[tenant\] no ambient: tests\/tenant\.test\.js:/);
+      expect(tenant.noAmbientSites().calls).toBe(40);
+    });
+
+    test('a stack is captured for the first calls of a hint, then for one call in many — a busy read does not pay for one each time', () => {
+      const tenant = fresh();
+      tenant._test({ countNoAmbient: true });
+      const capture = jest.spyOn(Error, 'captureStackTrace');
+      try {
+        function busy() { return tenant.currentOrOnly('cfg:busy'); }
+        for (let i = 0; i < 2000; i += 1) busy();
+        // 8 first calls, then calls 256, 512, … 1792: 7 more
+        expect(capture).toHaveBeenCalledTimes(15);
+        expect(tenant.noAmbientSites().calls).toBe(2000);
+      } finally { capture.mockRestore(); }
+    });
+
+    test('bounded: past the cap of sites nothing more is stored or logged, the overflow is counted, and the answer is unchanged', () => {
+      const tenant = fresh();
+      tenant._test({ countNoAmbient: true });
+      const makers = [];
+      for (let i = 0; i < 230; i += 1) {
+        // 230 distinct call sites: a function of its own name each
+        makers.push(new Function('t', `return function site${i}() { return t.currentOrOnly('h${i}'); };`)(tenant));
+      }
+      for (const fn of makers) expect(fn()).toBe(tenant.implicit());
+      const tally = tenant.noAmbientSites();
+      expect(tally.sites).toHaveLength(200);
+      expect(tally.overflow).toBe(30);
+      expect(lines()).toHaveLength(200);
+      expect(tally.calls).toBe(230);
+    });
+
+    test('noAmbientSites() hands out a copy, busiest site first; resetNoAmbient empties it', () => {
+      const tenant = fresh();
+      tenant._test({ countNoAmbient: true });
+      const quiet = new Function('t', 'return function quiet() { return t.currentOrOnly("q"); };')(tenant);
+      const loud = new Function('t', 'return function loud() { return t.currentOrOnly("l"); };')(tenant);
+      quiet();
+      for (let i = 0; i < 5; i += 1) loud();
+      const tally = tenant.noAmbientSites();
+      expect(tally.sites.map(([, n]) => n)).toEqual([5, 1]);
+      expect(tally.sites[0][0]).toMatch(/:loud$/);
+      tally.sites.length = 0;
+      expect(tenant.noAmbientSites().sites).toHaveLength(2);
+      tenant._test({ resetNoAmbient: true });
+      expect(tenant.noAmbientSites()).toEqual({ calls: 0, overflow: 0, sites: [] });
+    });
+
+    test('a tally that throws never breaks the read', () => {
+      const tenant = fresh();
+      tenant._test({ countNoAmbient: true });
+      const capture = jest.spyOn(Error, 'captureStackTrace').mockImplementation(() => { throw new Error('no stacks today'); });
+      try {
+        expect(tenant.currentOrOnly('cfg:x')).toBe(tenant.implicit());
+      } finally { capture.mockRestore(); }
+    });
+  });
+});
+
