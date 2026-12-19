@@ -83,7 +83,8 @@ describe.each([
 test('the module is frozen: no getter can be replaced', () => {
   expect(Object.isFrozen(tenantDb)).toBe(true);
   expect(() => { 'use strict'; tenantDb.getDb = () => ({}); }).toThrow(TypeError);
-  expect(Object.keys(tenantDb).sort()).toEqual(['getDb', 'getReportDb', 'getRoDb']);
+  expect(Object.keys(tenantDb).sort()).toEqual(['getDb', 'getReportDb', 'getRoDb', 'tenantOf']);
+  expect(() => { 'use strict'; tenantDb.tenantOf = () => T; }).toThrow(TypeError);
 });
 
 test('a registry tenant other than the implicit one has no database — never the implicit tenant\'s pool', () => {
@@ -97,4 +98,58 @@ test('a registry tenant other than the implicit one has no database — never th
     expect(err).toBeInstanceOf(Error);
     expect(err.code).toBe('TENANT_DB_UNAVAILABLE');
   }
+});
+
+// ── tenantOf (T2): which tenant a handle was handed out for ──────────────────
+describe('tenantOf(handle)', () => {
+  // A fresh copy of lib/tenant + lib/tenantDb (own WeakMap), over fresh pool objects.
+  function freshPair() {
+    let out;
+    jest.isolateModules(() => {
+      out = { tenant: require('../lib/tenant'), tenantDb: require('../lib/tenantDb'), main: require('../startup/db'), ro: require('../startup/dbReadonly'), report: require('../startup/dbReport') };
+    });
+    return out;
+  }
+
+  test('a pool is unknown until a getter has handed it out — then it is its tenant\'s, each of the three', () => {
+    const f = freshPair();
+    const t = f.tenant.implicit();
+    expect(f.tenantDb.tenantOf(f.main)).toBeNull();
+    expect(f.tenantDb.tenantOf(f.ro)).toBeNull();
+    expect(f.tenantDb.tenantOf(f.report)).toBeNull();
+    expect(f.tenantDb.getDb(t)).toBe(f.main);
+    expect(f.tenantDb.tenantOf(f.main)).toBe(t);
+    expect(f.tenantDb.tenantOf(f.ro)).toBeNull();          // handing out one pool says nothing of the others
+    expect(f.tenantDb.tenantOf(f.report)).toBeNull();
+    f.tenantDb.getRoDb(t);
+    expect(f.tenantDb.tenantOf(f.ro)).toBe(t);
+    expect(f.tenantDb.tenantOf(f.report)).toBeNull();
+    f.tenantDb.getReportDb(t);
+    expect(f.tenantDb.tenantOf(f.report)).toBe(t);
+  });
+
+  test('null for anything this module did not hand out — no structural guess', () => {
+    tenantDb.getDb(T);
+    const main = require('../startup/db');
+    expect(tenantDb.tenantOf(main)).toBe(T);
+    for (const no of [{ ...main }, { __pool: 'main' }, Object.create(main), { query() {}, getConnection() {} }, T, 'main', 1, null, undefined, () => {}]) {
+      expect(tenantDb.tenantOf(no)).toBeNull();
+    }
+  });
+
+  test('a refused getter hands nothing out', () => {
+    const f = freshPair();
+    const other = f.tenant._test({ add: { id: 2, slug: 'second' } });
+    expect(() => f.tenantDb.getDb(other)).toThrow(/no database for tenant 2/);
+    expect(() => f.tenantDb.getDb({ id: 1, slug: '4lsg' })).toThrow(TypeError);
+    expect(f.tenantDb.tenantOf(f.main)).toBeNull();
+  });
+
+  test('the record is this module\'s own: a second copy of lib/tenantDb does not know a pool the first handed out', () => {
+    tenantDb.getDb(T);
+    const f = freshPair();
+    expect(f.main).toBe(require('../startup/db'));         // jest shares the mocked pool object between the copies
+    expect(tenantDb.tenantOf(f.main)).toBe(T);
+    expect(f.tenantDb.tenantOf(f.main)).toBeNull();
+  });
 });

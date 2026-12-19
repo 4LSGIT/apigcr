@@ -177,7 +177,8 @@ describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
     };
     const app = express();
     app.use(express.json());
-    app.use((req, _res, next) => { req.db = db; next(); });
+    // server.js sets req.tenant; the read-only pool is asked for by it (tenancy T2)
+    app.use((req, _res, next) => { req.db = db; req.tenant = require('../lib/tenant').implicit(); next(); });
     app.use(router);
     const r = await listen(app, 'POST', '/api/readonly/sql', { headers: { 'x-readonly-api-key': 'ycro_test' }, body: { sql } });
     await flush();

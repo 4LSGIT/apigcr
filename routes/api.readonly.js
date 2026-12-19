@@ -41,7 +41,7 @@
 const crypto  = require("crypto");
 const express = require("express");
 const router  = express.Router();
-const roPool  = require("../startup/dbReadonly");
+const tenantDb = require("../lib/tenantDb");   // the read-only pool is asked for per request, by tenant
 const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
 const { isReadOnlyQuery, hasFileExfilClause, deniedTable } = require("../lib/sqlGuard");
 const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
@@ -148,7 +148,7 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
 
   let conn;
   try {
-    conn = await roPool.getConnection();
+    conn = await tenantDb.getRoDb(req.tenant).getConnection();
     await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [timeout]);
     const [rows, fields] = await conn.query(
       sql,
@@ -237,7 +237,7 @@ router.get("/api/readonly/settings", readonlyApiKeyAuth, requireKeyScope("sql.ro
   const started = Date.now();
   let conn;
   try {
-    conn = await roPool.getConnection();
+    conn = await tenantDb.getRoDb(req.tenant).getConnection();
     await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [DEFAULT_TIMEOUT]);
     const [rows] = await conn.query(SETTINGS_SQL);
     const settings = rows.map(aiReadableSetting).filter(Boolean);

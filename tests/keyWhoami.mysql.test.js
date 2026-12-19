@@ -61,7 +61,8 @@ d('whoami on real MySQL', () => {
       CONSTRAINT fk_rqlog_key FOREIGN KEY (api_key_id) REFERENCES readonly_api_keys (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
     const app = express();
-    app.use((req, _res, next) => { req.db = pool; next(); });
+    // server.js sets req.tenant; the read-only pool is asked for by it (tenancy T2)
+    app.use((req, _res, next) => { req.db = pool; req.tenant = require('../lib/tenant').implicit(); next(); });
     app.use(require('../routes/api.readonly'));
     server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
     base = `http://127.0.0.1:${server.address().port}`;

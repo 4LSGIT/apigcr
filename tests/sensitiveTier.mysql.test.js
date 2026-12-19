@@ -112,7 +112,8 @@ d('SEC-3 on real MySQL', () => {
     const router = require('../routes/api.readonly');
     const app = express();
     app.use(express.json());
-    app.use((req, _r, next) => { req.db = db; next(); });
+    // server.js sets req.tenant; the read-only pool is asked for by it (tenancy T2)
+    app.use((req, _r, next) => { req.db = db; req.tenant = require('../lib/tenant').implicit(); next(); });
     app.use(router);
     const status = await new Promise((resolve, reject) => {
       const server = app.listen(0, () => {

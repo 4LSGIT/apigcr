@@ -611,15 +611,19 @@ describe('every site names its lane (observed at runBodies, the one entry point)
     expect(src).toContain("hookService.runTransform(mode, config, data, { lane: 'preview' })");
   });
 
-  test('boot hands the app pool to guestCode for saturation alerts', async () => {
+  test('boot hands the platform sink to guestCode for saturation alerts', async () => {
     jest.spyOn(require('../lib/taskQueue'), 'warmup').mockImplementation(() => {});
     const reconciler = require('../services/fieldDefReconciler');
     const sched = jest.spyOn(reconciler, 'scheduleReconcile').mockImplementation(() => {});
     const set = jest.spyOn(guestCode, 'setAlertDb');
+    const refresh = jest.spyOn(require('../services/documentSourceService'), 'refreshConfigured').mockImplementation(async () => false);
     try {
-      const pool = { marker: 'pool' };
-      await require('../startup/init')(pool);
-      expect(set).toHaveBeenCalledWith(pool);
-    } finally { set.mockRestore(); sched.mockRestore(); guestCode.setAlertDb(null); }
+      // tenancy T2: the sink is lib/platformDb's, not a tenant's pool — two distinct fakes show which one is handed over
+      const tenantPool = { marker: 'tenant pool' };
+      const sink = { marker: 'platform sink' };
+      await require('../startup/init')({ getDb: () => tenantPool, getRoDb: () => tenantPool, getReportDb: () => tenantPool, platformDb: () => sink });
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(set).toHaveBeenCalledWith(sink);
+    } finally { set.mockRestore(); sched.mockRestore(); refresh.mockRestore(); guestCode.setAlertDb(null); }
   });
 });

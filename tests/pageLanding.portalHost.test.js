@@ -78,7 +78,7 @@ function build({ withStatic }) {
   app.use(frontDoor.middleware({ loopback: () => false, readyWaitMs: 300 }));
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.use(pageLanding.pageHostMiddleware(db, { readyWaitMs: 300 }));
+  app.use(pageLanding.pageHostMiddleware({ getDb: () => db, readyWaitMs: 300 }));
   if (withStatic) app.use(express.static(path.join(__dirname, '..', 'public')));
   // ANY path that got past the gate: the app would have answered it.
   app.use((req, res) => res.status(200).set('x-reached', 'app').type('text/plain').send(`${MARKER} ${req.method} ${req.originalUrl}`));

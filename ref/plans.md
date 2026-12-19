@@ -285,8 +285,27 @@ time-limited), never a bypass account.
   `/dropbox/*` and `/unplacehold` routes are deleted) and the tenant spine,
   dark (`lib/tenant.js`, `lib/tenantDb.js`, `req.tenant` and the ambient
   entered in `server.js` — `ref/AI_CONTEXT.md` §40): one IMPLICIT tenant built
-  from the environment (id 1, slug `TENANT_SLUG`, default `4lsg`), nothing
-  reading it yet. Decided along the way: `yc_master` comes LAST of P0 — until
+  from the environment (id 1, slug `TENANT_SLUG`, default `4lsg`). Every
+  database handle is now asked for by tenant (`lib/tenantDb.js`): `req.db`,
+  the read-only and report pools, the page-host lookup and the per-tenant
+  boot loop in `startup/init.js`; `server.js` holds no pool, and the 5xx /
+  process / guest-code alerts go to one platform sink (`lib/platformDb.js` —
+  the implicit tenant's pool until `yc_master`) with the tenant in their
+  context. Still ONE value per process and to be keyed by tenant with the
+  caches: `fieldDefReconciler`'s coalescing slot (`_inFlight` / `_followUp` —
+  with three tenants at boot the middle one's reconcile is dropped, and a
+  follow-up runs in the first tenant's ambient),
+  `documentSourceService._configured`, `appBuild`'s floor cache. For the
+  async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
+  per route, not per tenant; another tenant's 5xx alert (response body, path,
+  stack) lands in the platform sink, which is 4LSG's database until
+  `yc_master`, so no second tenant before that; `guestCode` keeps the sink it
+  was handed at boot; `tenantDb.tenantOf` is last-write-wins, so the pool
+  factory must refuse to hand one handle to two tenants (today
+  `startup/dbReport.js` exports the read-only pool itself when its account is
+  unset); a read-only or report pool module that throws at require is an
+  alerted boot step, not a failed boot (only the main pool fails fast).
+  Decided along the way: `yc_master` comes LAST of P0 — until
   then the registry is that one implicit tenant; `resolveHost` is synchronous,
   so the `yc_master` registry is loaded in the process ahead of requests (the
   `lib/publicHosts.js` pattern), never read per request; an unknown host is

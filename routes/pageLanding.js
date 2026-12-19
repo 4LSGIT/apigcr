@@ -73,6 +73,7 @@ const bookShell = require('../lib/bookShell');
 const taskQueue = require('../lib/taskQueue');
 const publicHosts = require('../lib/publicHosts');
 const frontDoor = require('../lib/frontDoor');
+const tenantDb = require('../lib/tenantDb');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -993,12 +994,17 @@ async function servePin(req, res, next, db, pin, groupPrimary, host) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Host-routing middleware (factory — closes over the db pool because it
-// runs BEFORE the req.db-attaching middleware in server.js)
+// Host-routing middleware (factory). It runs BEFORE the req.db-attaching
+// middleware in server.js, so it asks lib/tenantDb for the request's
+// tenant's pool itself — per request, never a pool captured at mount
+// (tenancy T2). `getDb(req)` is a test seam for that lookup.
 // ─────────────────────────────────────────────────────────────
 
-function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
+function pageHostMiddleware({ readyWaitMs = HOSTS_READY_WAIT_MS, getDb = (req) => tenantDb.getDb(req.tenant), query } = {}) {
+  if (typeof query === 'function') throw new TypeError('pageHostMiddleware no longer takes a pool: pass { getDb } or nothing');
   return async function pageHost(req, res, next) {
+    let db;                // the request's tenant's pool, looked up on first need
+    const dbOf = () => db || (db = getDb(req));
     try {
       const host = effectiveHost(req);
 
@@ -1083,8 +1089,8 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
         const pinPath = pageService.normalizePath(req.path);   // null = the root
         if (!pageService.isReservedPath(pinPath)) {
           // (the lookup matches host and path case-insensitively)
-          const pin = await hostRouteService.lookup(db, host, pinPath === null ? '' : pinPath);
-          if (pin && await servePin(req, res, next, db, pin, groupPrimary, host)) return;
+          const pin = await hostRouteService.lookup(dbOf(), host, pinPath === null ? '' : pinPath);
+          if (pin && await servePin(req, res, next, dbOf(), pin, groupPrimary, host)) return;
         }
       }
 
@@ -1129,10 +1135,10 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
         !pageService.isReservedPath(seg) &&
         (req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST')
       ) {
-        const page = await pageService.getPageBySlug(db, seg);
+        const page = await pageService.getPageBySlug(dbOf(), seg);
         if (page && page.status === 'live') {
           if (req.method === 'POST') {
-            if (!req.db) req.db = db;
+            if (!req.db) req.db = dbOf();
             return await handleSubmit(req, res, page);
           }
           return servePage(res, page);
@@ -1142,7 +1148,7 @@ function pageHostMiddleware(db, { readyWaitMs = HOSTS_READY_WAIT_MS } = {}) {
       // 4. Dead end — including '/', which replicates the registrar-level
       //    firm-site redirect this domain carried before the mapping. Never
       //    next(): nothing below this middleware may answer on this host.
-      const to = req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST' ? await brandDeadUrl(req.db || db, host, req.path) : undefined;
+      const to = req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST' ? await brandDeadUrl(req.db || dbOf(), host, req.path) : undefined;
       if (req.method === 'GET' || req.method === 'HEAD') return deadPage(res, { to });
       if (req.method === 'POST') return deadPage(res, { post: true, to });
       return res.status(405).set('Allow', 'GET, HEAD, POST').set('Cache-Control', 'no-store').type('text').send('Method Not Allowed');

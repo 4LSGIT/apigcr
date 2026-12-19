@@ -46,7 +46,9 @@ suite('sql_read — real engine', () => {
   const q = async (sql, p) => (await pool.query(sql, p))[0];
   const runs = async () => q('SELECT report_key, run_by, params_json, sql_text, row_count, status, error_text FROM report_runs ORDER BY id');
   const ctx = () => ({ db: pool, auth: { type: 'jwt', userId: 6, username: 'IT', roles: ['su'] }, app: null, headers: {}, port: 0, via: 'test' });
-  const run = (input) => tools.runTool('sql_read', ctx(), input);
+  // reportService.execute asks for the report pool by tenant (tenancy T2): ctx.db is this suite's own pool,
+  // not one lib/tenantDb handed out, so the tenant comes from the ambient — as inside a request.
+  const run = (input) => require('../lib/tenant').run(require('../lib/tenant').implicit(), () => tools.runTool('sql_read', ctx(), input));
 
   beforeAll(async () => {
     const url = new URL(URL_);

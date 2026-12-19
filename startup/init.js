@@ -1,7 +1,11 @@
 // startup/init.js
 //
 // Boot-time initialization hook, invoked once from server.js:
-//   require("./startup/init")(db);
+//   require("./startup/init")();
+// It takes no pool (tenancy T2): what runs against a tenant's database runs
+// once PER REGISTRY TENANT, inside that tenant's ambient, on the handle
+// lib/tenantDb hands out for it; one tenant's failure does not stop the next
+// and raises an alert on the platform sink (lib/platformDb.js).
 //
 // HISTORY: originally pre-warmed the legacy RingCentral token cache; that
 // went away and this sat as a kept-alive no-op. It has a real job again:
@@ -33,11 +37,84 @@
 // reconcile is SKIPPED — it is DDL, the database is meant to be frozen, and
 // such a revision is expected to hold the read-only DB user anyway.
 
-module.exports = async function init(db) {
+/**
+ * One tenant's boot step failed: say so on stderr AND raise an alert on the
+ * platform sink — before T2 a step that threw rejected init, which reached IT
+ * as an unhandled rejection; a log line alone would be a quieter boot than
+ * that. Severity by the house convention: a dead-socket error on this, the
+ * instance's first and only attempt, is a warning; anything else an error.
+ * Never throws (alert() does not; a sink that cannot be resolved is logged).
+ */
+function stepFailed(label, t, err, platformDb) {
+  console.error(`[init] ${label} failed for tenant ${t.id} (${t.slug}):`, err && err.message);
+  try {
+    const transient = require('../lib/dbTransientRetry').isTransient(err);
+    require('../lib/alerting').alert(platformDb(), {
+      source: 'app',
+      kind: 'boot_step_failed',
+      group_key: `boot_step_failed:${label}:${t.id}`,
+      severity: transient ? 'warning' : 'error',
+      title: `Boot step "${label}" failed for tenant ${t.slug}`,
+      message: (err && (err.stack || err.message)) || String(err),
+      context: { step: label, tenant: { id: t.id, slug: t.slug }, transient },
+    });
+  } catch (e) {
+    console.error(`[init] could not raise the alert for "${label}" (tenant ${t.id}):`, e && e.message);
+  }
+}
+
+/**
+ * Run step(tenant) for every registry tenant, each inside its own ambient.
+ * A throw — from a handle lookup or from the step — is reported (stepFailed)
+ * and the loop goes on. A promise the step returns is not awaited (boot must
+ * not wait on a database); its rejection is reported the same way.
+ */
+function forEachTenant(label, platformDb, step) {
+  const tenant = require('../lib/tenant');
+  for (const t of tenant.all()) {
+    try {
+      const out = tenant.run(t, () => step(t));
+      if (out && typeof out.catch === 'function') {
+        out.catch((err) => stepFailed(label, t, err, platformDb));
+      }
+    } catch (err) {
+      stepFailed(label, t, err, platformDb);
+    }
+  }
+}
+
+// The four options are test seams (a second registry tenant has no pool
+// before T8, and no test may open a real one). A pool passed the old way is
+// refused rather than ignored.
+module.exports = async function init({
+  getDb = require('../lib/tenantDb').getDb,
+  getRoDb = require('../lib/tenantDb').getRoDb,
+  getReportDb = require('../lib/tenantDb').getReportDb,
+  platformDb = require('../lib/platformDb').platformDb,
+  query,
+} = {}) {
+  if (typeof query === 'function') throw new TypeError('startup/init no longer takes a pool');
+  // The read-only and report pools are CREATED here, at boot, for every
+  // tenant — a require, no I/O. Before T2 routes/api.readonly.js and
+  // services/reportService.js required them at load, and startup/dbReport's
+  // boot line (least-privilege account, or the loud fallback to the broad
+  // pool) is a documented check of a deploy (ref/plans.md): it must be in the
+  // boot log, not wait for the first report. Maintenance revisions included,
+  // as before.
+  forEachTenant('read-only and report pools', platformDb, (t) => { getRoDb(t); getReportDb(t); });
   require('../lib/taskQueue').warmup();
   // Guest-code saturation alerts (lib/guestCode.js): the module never opens a
-  // pool of its own, so the app's is handed over here. Synchronous, no I/O.
-  require('../lib/guestCode').setAlertDb(db);
+  // pool of its own, so the platform's sink is handed over here (an
+  // application fault, not a tenant's — lib/platformDb.js). Synchronous, no I/O.
+  require('../lib/guestCode').setAlertDb(platformDb());
+  // D3e: which storage provider each firm's documents live in (app_settings
+  // storage_provider) — read at boot, re-read when the row changes
+  // (routes/api.appSettings.js). A read: it runs on a maintenance revision too.
+  // Its cache in services/documentSourceService.js is ONE value for the
+  // process, not keyed by tenant, until T4: with one tenant that is the same
+  // thing; with two, the last read would win.
+  forEachTenant('storage provider read', platformDb, (t) =>
+    require('../services/documentSourceService').refreshConfigured(getDb(t)));
   if (require('../lib/maintenance').isOn()) {
     console.warn('[maintenance] MAINTENANCE_MODE=1 — every route answers 503 except POST /hooks/:slug, which captures to the hook spool');
     // warmup() never rejects by contract; the catch keeps a future regression
@@ -45,7 +122,8 @@ module.exports = async function init(db) {
     Promise.resolve(require('../lib/hookSpool').warmup()).catch(() => {});
     return;
   }
-  require('../services/fieldDefReconciler').scheduleReconcile(db, { trigger: 'boot' });
+  forEachTenant('custom-field reconcile', platformDb, (t) =>
+    require('../services/fieldDefReconciler').scheduleReconcile(getDb(t), { trigger: 'boot' }));
 };
 
 // ── Legacy RingCentral cleanup checklist (still pending) ──

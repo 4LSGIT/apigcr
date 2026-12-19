@@ -59,7 +59,7 @@ beforeAll((done) => {
     next(e);
   });
   app.get('/boom', (req, res, next) => next(new Error('boom')));
-  app.use(makeErrorMiddleware({}));
+  app.use(makeErrorMiddleware({ platformDb: () => ({}) }));   // the alert sink: a fake, never lib/platformDb's real pool
   server = app.listen(0, '127.0.0.1', () => { port = server.address().port; done(); });
 });
 

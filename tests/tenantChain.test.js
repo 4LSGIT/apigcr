@@ -1,15 +1,22 @@
 // tests/tenantChain.test.js
 //
 /**
- * Tenancy P0, slice T1 — req.tenant and the tenant ambient through the REAL
- * server.js: the file itself is loaded, not a copy of its middleware order.
+ * Tenancy P0, slices T1–T2 — req.tenant, the tenant ambient and (T2) every
+ * database handle through the REAL server.js: the file itself is loaded, not
+ * a copy of its middleware order.
  *
  * HOW server.js LOADS HERE WITHOUT A DATABASE (AND WITHOUT ITS OWN LISTEN)
  *   - `dotenv` is mocked: .env is never read, so no credential is in the
  *     process (on a dev machine 127.0.0.1:3306 is production).
- *   - the three startup/ pool modules are mocked with a stub whose every
- *     query answers no rows (the stub of tests/routeCatalog.test.js);
- *     startup/init is mocked (it warms Cloud Tasks and runs DDL).
+ *   - the three startup/ pool modules are mocked with three DISTINCT stubs
+ *     whose every query answers no rows (the stub of
+ *     tests/routeCatalog.test.js), except the client-build floor;
+ *     startup/init is mocked (it warms Cloud Tasks and runs DDL) —
+ *     tests/startupInit.tenants.test.js runs the real one.
+ *   - lib/alerting's alert() is replaced by a recorder (the rest of the
+ *     module is real), and lib/tenant is the real module with resolveHost
+ *     answering a second registry tenant for ONE made-up host, so a request
+ *     for a tenant with no database can be sent.
  *   - express's `listen` is replaced for the load: it opens nothing and hands
  *     this suite the app server.js built. The suite then serves that app on
  *     an ephemeral loopback port.
@@ -29,7 +36,13 @@
  *       route handler;
  *     - tenant.current() is that tenant before the parsers, in the handler,
  *       and in a promise the handler leaves running after it has answered;
- *     - req.db is still the one pool.
+ *     - req.db is the tenant's main pool, the object startup/db exports.
+ *   T2: the read-only and report handles a handler reaches are the objects
+ *   startup/dbReadonly and startup/dbReport export; the build stamp sets both
+ *   headers from the tenant's pool; a 5xx — answered by the route, thrown, or
+ *   passed to next() — raises ONE alert on the platform sink with the tenant
+ *   in its context; a request for a tenant with no database is a 500 that
+ *   reaches no handler and touches no pool.
  *   The multipart and text/plain /hooks deliveries are the ones that can
  *   lose an ambient entered before the parsers (lib/multipartBody.js and
  *   lib/rawBodyFallback.js call next() from the request stream's 'end'
@@ -54,18 +67,60 @@ jest.setTimeout(20000);
 
 const mockSeen = { early: new Map(), handler: new Map() };
 
-const mockDb = {
-  query: async () => [[], []],
-  execute: async () => [[], []],
-  withTransaction: async (fn) => fn(mockDb),
-  getConnection: async () => ({ query: async () => [[], []], execute: async () => [[], []], release() {}, beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {} }),
+// Three DISTINCT pool stubs, so a handle can be told from its siblings. Every
+// query answers no rows, except the client-build floor (the build stamp).
+const MIN_BUILD = '2026-01-02 03:04';
+const mockPool = (name) => {
+  const pool = {
+    __pool: name,
+    queries: [],
+    query: async (sql) => {
+      pool.queries.push(String(sql));
+      if (/min_client_build/.test(String(sql))) return [[{ value: '2026-01-02 03:04' }], []];
+      return [[], []];
+    },
+    execute: async () => [[], []],
+    withTransaction: async (fn) => fn(pool),
+    getConnection: async () => ({ query: async () => [[], []], execute: async () => [[], []], release() {}, beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {} }),
+  };
+  return pool;
 };
+const mockDb = mockPool('main');
+const mockRo = mockPool('readonly');
+const mockReport = mockPool('report');
 
 jest.mock('dotenv', () => ({ config: () => ({}) }));
 jest.mock('../startup/db', () => mockDb);
-jest.mock('../startup/dbReadonly', () => mockDb);
-jest.mock('../startup/dbReport', () => mockDb);
-jest.mock('../startup/init', () => () => {});
+jest.mock('../startup/dbReadonly', () => mockRo);
+jest.mock('../startup/dbReport', () => mockReport);
+jest.mock('../startup/init', () => jest.fn());
+
+// Alerts are recorded, not sent: (db, alert) as lib/responseObserver.js,
+// lib/errorMiddleware.js and server.js's process guards raise them.
+const mockAlerts = [];
+jest.mock('../lib/alerting', () => ({
+  ...jest.requireActual('../lib/alerting'),
+  alert: async (db, o) => { mockAlerts.push({ db, o }); return { id: null }; },
+}));
+
+// lib/tenant with ONE thing changed: resolveHost answers a second registry
+// tenant for the host SECOND_HOST, and the real answer for every other host.
+// (T8 replaces resolveHost's body; until then no production host can resolve
+// to anything but the implicit tenant.) Everything else is the real module —
+// the same WeakSet, the same AsyncLocalStorage.
+const mockSecondHost = 'tenant-two.test';
+const mockResolved = [];
+jest.mock('../lib/tenant', () => {
+  const real = jest.requireActual('../lib/tenant');
+  const second = real._test({ add: { id: 2, slug: 'second' } });
+  return Object.freeze({
+    ...real,
+    resolveHost: (host) => {
+      mockResolved.push(host);
+      return host === 'tenant-two.test' ? second : real.resolveHost(host);
+    },
+  });
+});
 
 // The real gate, with a tap in front of it: it sits between the front door
 // and the body parsers in server.js.
@@ -107,6 +162,21 @@ function mockProbeRouter(tag) {
     })();
     rec.after.catch(() => {});
   };
+  // T2: what a handler can reach, and the two ways a request becomes a 5xx
+  router.get(`/__tenant-probe/${tag}/handles`, (req, res) => {
+    const tenantDb = require('../lib/tenantDb');
+    mockSeen.handler.set(req.headers['x-tenant-probe'], {
+      db: req.db,
+      ofDb: tenantDb.tenantOf(req.db),
+      ro: tenantDb.getRoDb(req.tenant),
+      report: tenantDb.getReportDb(req.tenant),
+      sink: require('../lib/platformDb').platformDb(),
+    });
+    res.json({ ok: true, tag });
+  });
+  router.get(`/__tenant-probe/${tag}/answers-500`, (_req, res) => res.status(500).json({ error: 'the route answered 500 itself' }));
+  router.get(`/__tenant-probe/${tag}/throws`, () => { throw new Error('probe route threw'); });
+  router.get(`/__tenant-probe/${tag}/next-err`, (_req, _res, next) => next(new Error('probe route passed an error on')));
   router.all(`/__tenant-probe/${tag}`, handler);
   router.all(`/__tenant-probe/${tag}/asset.js`, handler);
   router.all(`/__tenant-probe-${tag}`, handler);
@@ -208,7 +278,8 @@ async function expectTenantThroughout(out, tag) {
   expect(out.rec.reqTenant).toBe(T);
   expect(tenant.isTenant(out.rec.reqTenant)).toBe(true);
   expect(out.rec.current).toBe(T);
-  expect(out.rec.db).toBe(mockDb);
+  expect(out.rec.db).toBe(mockDb);                   // req.db: the tenant's MAIN pool, the object startup/db exports
+  expect(out.rec.db).not.toBe(mockRo);
   // in what the handler left running, after it answered
   const after = await bounded(out.rec.after);
   expect(after.answered).toBe(true);
@@ -295,6 +366,135 @@ describe('concurrent requests', () => {
       jobs.push(send(p, init).then((out) => expectTenantThroughout(out, i % 2 ? 'first' : 'last')));
     }
     await Promise.all(jobs);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// T2 — the flip. server.js holds no pool: every handle is asked for by tenant,
+// and application faults go to the platform sink.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('T2: every database handle comes from lib/tenantDb', () => {
+  const tenantDb = require('../lib/tenantDb');
+  const { platformDb } = require('../lib/platformDb');
+
+  test('server.js booted startup/init with NO pool, once', () => {
+    const init = require('../startup/init');
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(init.mock.calls[0]).toEqual([]);
+  });
+
+  test.each(['first', 'last'])('in a handler mounted %s: req.db, the read-only and the report handle are the three objects startup/* export, each known as the tenant\'s', async (tag) => {
+    const out = await send(`/__tenant-probe/${tag}/handles`);
+    expect(out.status).toBe(200);
+    expect(out.rec.db).toBe(mockDb);
+    expect(out.rec.db).toBe(require('../startup/db'));
+    expect(out.rec.ofDb).toBe(T);
+    expect(out.rec.ro).toBe(mockRo);
+    expect(out.rec.ro).toBe(require('../startup/dbReadonly'));
+    expect(out.rec.report).toBe(mockReport);
+    expect(out.rec.report).toBe(require('../startup/dbReport'));
+    expect(tenantDb.tenantOf(mockRo)).toBe(T);
+    expect(tenantDb.tenantOf(mockReport)).toBe(T);
+    expect(out.rec.sink).toBe(mockDb);           // the platform sink: the implicit tenant's main pool, until T8
+    expect(out.rec.sink).toBe(platformDb());
+  });
+
+  test('the build stamp: X-App-Build on every answer, and X-App-Min-Build once the floor has been read — from the request\'s tenant\'s main pool', async () => {
+    const first = await fetch(base + '/__tenant-probe/first', { signal: AbortSignal.timeout(8000) });
+    expect(first.headers.get('x-app-build')).toBeTruthy();
+    await first.text();
+    // the floor is read fire-and-forget; poll (bounded) for the header
+    const until = Date.now() + 5000;
+    let floor = null;
+    while (Date.now() < until && !floor) {
+      const r = await fetch(base + '/__tenant-probe/first', { signal: AbortSignal.timeout(8000) });
+      floor = r.headers.get('x-app-min-build');
+      expect(r.headers.get('x-app-build')).toBe(first.headers.get('x-app-build'));
+      await r.text();
+      if (!floor) await new Promise((r2) => setTimeout(r2, 20));
+    }
+    expect(floor).toBe(String(Date.parse(MIN_BUILD)));
+    expect(mockDb.queries.filter((q) => /min_client_build/.test(q)).length).toBeGreaterThanOrEqual(1);
+    expect(mockRo.queries.filter((q) => /min_client_build/.test(q))).toEqual([]);
+    expect(mockReport.queries.filter((q) => /min_client_build/.test(q))).toEqual([]);
+    // a static file carries both too
+    const css = await fetch(base + '/style.css', { signal: AbortSignal.timeout(8000) });
+    expect(css.headers.get('x-app-build')).toBeTruthy();
+    expect(css.headers.get('x-app-min-build')).toBe(floor);
+    await css.text();
+  });
+
+  test('resolveHost is given the host the front door settled on', async () => {
+    mockResolved.length = 0;
+    const res = await fetch(base + '/__tenant-probe/first', { headers: { 'x-original-host': 'App.4LSG.com:443' }, signal: AbortSignal.timeout(8000) });
+    await res.text();
+    expect(mockResolved).toEqual(['app.4lsg.com']);
+  });
+});
+
+describe('T2: a 5xx is written to the platform sink, with the tenant in its context', () => {
+  const { platformDb } = require('../lib/platformDb');
+  const alertsFor = (p) => mockAlerts.filter((a) => a.o && a.o.context && String(a.o.context.path || '').includes(p));
+  const settle = async (p) => {                 // the observer alerts on res 'finish'; wait (bounded) for it
+    const until = Date.now() + 3000;
+    while (Date.now() < until && alertsFor(p).length === 0) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 30));  // and a moment more: a second alert would be a bug
+    return alertsFor(p);
+  };
+
+  test.each([
+    ['a route that answers 500 itself', 'answers-500', 500, '{"error":"the route answered 500 itself"}', /the route answered 500 itself/],
+    ['a route that throws (reaches errorMiddleware)', 'throws', 500, '{"error":"internal error"}', /probe route threw/],
+    ['a route that calls next(err)', 'next-err', 500, '{"error":"internal error"}', /probe route passed an error on/],
+  ])('%s', async (_name, leaf, status, body, message) => {
+    const p = `/__tenant-probe/last/${leaf}`;
+    const out = await send(p);
+    expect({ status: out.status, text: out.text }).toEqual({ status, text: body });
+    const got = await settle(p);
+    expect(got).toHaveLength(1);                 // one alert, not one per emitter
+    const [{ db, o }] = got;
+    expect(db).toBe(platformDb());
+    expect(db).toBe(mockDb);
+    expect(o).toMatchObject({ source: 'app', kind: 'route_500', severity: 'error' });
+    expect(o.message).toMatch(message);
+    expect(o.context.tenant).toEqual({ id: 1, slug: T.slug });
+    expect(o.context).toMatchObject({ method: 'GET', status: 500 });
+  });
+});
+
+describe('T2: a tenant with no database fails closed on a request', () => {
+  const second = tenant.byId(2);
+
+  test('the seam tenant exists and has no pool', () => {
+    expect(tenant.isTenant(second)).toBe(true);
+    expect(() => require('../lib/tenantDb').getDb(second)).toThrow(/no database for tenant 2/);
+  });
+
+  test.each([
+    ['a GET', '/__tenant-probe/first', {}],
+    ['a JSON POST', '/__tenant-probe/last', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"a":1}' }],
+    ['a multipart POST to /hooks/…', '/hooks/__tenant-probe/first', { method: 'POST', body: multipart() }],
+    ['a real static file', '/style.css', {}],
+  ])('%s on that tenant\'s host: 500 "internal error", no handler runs, no pool is touched, the platform is told whose request it was', async (_name, p, init) => {
+    const before = { main: mockDb.queries.length, ro: mockRo.queries.length, report: mockReport.queries.length, alerts: mockAlerts.length };
+    const out = await send(p, { ...init, headers: { ...(init.headers || {}), 'x-original-host': mockSecondHost } });
+    expect({ status: out.status, text: out.text }).toEqual({ status: 500, text: '{"error":"internal error"}' });
+    expect(out.rec).toBeUndefined();             // no route handler saw it
+    expect(out.early).toBeUndefined();           // it never got as far as the maintenance gate
+    // not the implicit tenant's pool, nor any other
+    expect({ main: mockDb.queries.length, ro: mockRo.queries.length, report: mockReport.queries.length })
+      .toEqual({ main: before.main, ro: before.ro, report: before.report });
+    const mine = mockAlerts.slice(before.alerts);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].db).toBe(mockDb);             // the platform sink
+    expect(mine[0].o.kind).toBe('route_500');
+    expect(mine[0].o.message).toMatch(/no database for tenant 2/);
+    expect(mine[0].o.context.tenant).toEqual({ id: 2, slug: 'second' });
+  });
+
+  test('the same paths on any other host are the implicit tenant\'s and are served', async () => {
+    const out = await send('/__tenant-probe/first', { headers: { 'x-original-host': 'app.4lsg.com' } });
+    await expectTenantThroughout(out, 'first');
   });
 });
 
@@ -475,7 +675,7 @@ describe('server.js source order', () => {
   test('the ambient is entered again after the last body parser and before anything else mounts', () => {
     const lastParser = idx('app.use(express.urlencoded({ extended: true }));');
     const again = idx('app.use((req, res, next) => tenant.run(req.tenant, next));');
-    const landing = idx('app.use(require("./routes/pageLanding").pageHostMiddleware(db));');
+    const landing = idx('app.use(require("./routes/pageLanding").pageHostMiddleware());');
     expect(lastParser).toBeLessThan(again);
     expect(again).toBeLessThan(landing);
     expect(src.slice(lastParser, landing).match(/app\.use\(/g)).toHaveLength(2);     // the parser's own mount, and this one
@@ -486,7 +686,16 @@ describe('server.js source order', () => {
     expect(src.slice(again).match(/express\.(json|urlencoded|raw|text)\(|multipartBody\(|rawBodyFallback\(/g)).toBeNull();
   });
 
-  test('req.db is assigned exactly as before', () => {
-    idx('app.use((req, res, next) => {\n  req.db = db;\n  next();\n});');
+  test('req.db is assigned where it always was — after the /:page fall-through, before the 500 observer — from the tenant', () => {
+    const page = idx('app.get("/:page", (req, res, next) => {');
+    const reqDb = idx('app.use((req, res, next) => {\n  req.db = tenantDb.getDb(req.tenant);\n  next();\n});');
+    const observer = idx('app.use(require("./lib/responseObserver")());');
+    const errors = idx('app.use(require("./lib/errorMiddleware")());');
+    expect(page).toBeLessThan(reqDb);
+    expect(reqDb).toBeLessThan(observer);
+    expect(observer).toBeLessThan(errors);
+    expect(src.slice(reqDb, observer).match(/app\.use\(/g)).toHaveLength(1);
+    idx('require("./startup/init")();');
+    idx('  appBuild.refreshMinBuild(tenantDb.getDb(req.tenant));');
   });
 });

@@ -154,7 +154,7 @@ beforeAll((done) => {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.use(pageLanding.pageHostMiddleware(db));
+  app.use(pageLanding.pageHostMiddleware({ getDb: () => db }));
   // express.static stand-ins for the allowlisted assets
   app.get('/forms/render.html', (req, res) => res.type('html').send('RENDER'));
   app.get('/forms/hooks/:name', (req, res) => res.type('js').send('//hook'));

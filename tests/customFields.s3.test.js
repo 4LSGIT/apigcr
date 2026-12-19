@@ -716,8 +716,11 @@ describe('the service fires the reconcile exactly for column-surface changes', (
   test('boot (startup/init.js) schedules one reconcile with trigger boot', async () => {
     jest.spyOn(require('../lib/taskQueue'), 'warmup').mockImplementation(() => {});
     const pool = { marker: 'pool' };
-    await require('../startup/init')(pool);
+    // tenancy T2: init asks lib/tenantDb per tenant — the lookups are injected, nothing is opened
+    const refresh = jest.spyOn(require('../services/documentSourceService'), 'refreshConfigured').mockImplementation(async () => false);
+    await require('../startup/init')({ getDb: () => pool, getRoDb: () => pool, getReportDb: () => pool, platformDb: () => pool });
     expect(spy).toHaveBeenCalledWith(pool, { trigger: 'boot' });
+    refresh.mockRestore();
   });
 });
 

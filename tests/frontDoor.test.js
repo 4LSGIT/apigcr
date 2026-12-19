@@ -773,7 +773,7 @@ describe('through the middleware chain (server.js order)', () => {
     }));
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
-    app.use(pageLanding.pageHostMiddleware(db, { readyWaitMs: 200 }));
+    app.use(pageLanding.pageHostMiddleware({ getDb: () => db, readyWaitMs: 200 }));
     app.use((req, _res, next) => { req.db = db; next(); });
     app.use(pageLanding);
     const probe = (name) => (req, res) => {
@@ -1344,8 +1344,8 @@ describe('server.js mounts the gate first', () => {
       'app.use(require("./lib/maintenance").gate());',
       "app.use('/hooks', express.json({",
       "app.use(express.json({ limit: '10mb' }));",
-      'app.use(require("./routes/pageLanding").pageHostMiddleware(db));',
-      'app.use(require("./lib/responseObserver")(db));',
+      'app.use(require("./routes/pageLanding").pageHostMiddleware());',
+      'app.use(require("./lib/responseObserver")());',
     ]) expect(at(later)).toBeGreaterThan(gate);
   });
 });

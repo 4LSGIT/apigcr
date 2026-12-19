@@ -1,30 +1,38 @@
 // tests/tenantSpine.sweep.test.js
 //
 /**
- * Tenancy P0, slice T1 — the spine ships DARK: nothing reads it yet.
+ * Tenancy P0 — who may reach the tenant spine, and who may open a pool.
+ * A source sweep over lib/, routes/, services/, startup/ and server.js. Every
+ * list below is EXACT: a slice that adds a consumer edits the list, in the
+ * same commit, deliberately. That is the point of the guard.
  *
- * A source sweep over lib/, routes/, services/, startup/ and server.js
- * (startup/init.js runs at server load). The ambient (tenant.current() /
- * must()) and the by-tenant database handles can only be reached by requiring
- * lib/tenant or lib/tenantDb, so the first guard is the exact list of files
- * that do:
+ * 1. WHO REQUIRES THE SPINE (T1 shipped it dark; T2 opened it this far):
+ *      lib/tenant     ← lib/tenantDb.js, lib/platformDb.js, server.js,
+ *                       startup/init.js (the per-tenant boot loop),
+ *                       services/reportService.js (the report pool's tenant)
+ *      lib/tenantDb   ← lib/platformDb.js, server.js, startup/init.js,
+ *                       routes/pageLanding.js, routes/api.readonly.js,
+ *                       services/reportService.js
+ *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
+ *                       lib/errorMiddleware.js
+ * 2. WHO READS THE AMBIENT (tenant.current() / must()): only
+ *    services/reportService.js, in reportTenant(). lib/tenantDb.js and
+ *    lib/platformDb.js never do — the tenant is an argument, or the implicit
+ *    one by name.
+ * 3. WHO READS req.tenant — the handle that needs no require — line by line:
+ *    routes/pageLanding.js (its pool lookup), routes/api.readonly.js (the
+ *    read-only pool, twice), lib/responseObserver.js and
+ *    lib/errorMiddleware.js (the alert's context). No other `.tenant`
+ *    property, ['tenant'] key or `{ tenant } = req` exists.
+ * 4. WHO REQUIRES A POOL MODULE (startup/db, dbReadonly, dbReport): only
+ *    lib/tenantDb.js — and the two lazy captures T3 removes, lib/firmConfig.js
+ *    and lib/publicHosts.js. server.js requires none and holds no pool.
+ * 5. TESTS: a test that calls one of the four factories whose default is a
+ *    real lookup (pageHostMiddleware, responseObserver, errorMiddleware,
+ *    startup/init) either names every lookup in the call or mocks the pool
+ *    modules that default could create. See the limits at the test.
  *
- *   lib/tenant     ← lib/tenantDb.js, server.js
- *   lib/tenantDb   ← nobody
- *
- * and, inside those two, what they use: lib/tenantDb.js never reads the
- * ambient (it takes the tenant as an argument), and server.js calls
- * resolveHost once and run twice — it does not read current() / must().
- *
- * The second guard is the one handle that needs NO require: req.tenant. No
- * file under those directories reads a `.tenant` property, a ['tenant'] key,
- * or destructures `tenant` out of a request; server.js names req.tenant
- * exactly three times (the assignment and the two entries).
- *
- * A LATER SLICE THAT ADDS A CONSUMER EDITS THE LISTS BELOW, deliberately, in
- * the same commit. That is the point of the guard.
- *
- * Mutation-checked by jest exit code (T1 report).
+ * Mutation-checked by jest exit code (T1 and T2 reports).
  *
  * Run: npx jest tests/tenantSpine.sweep.test.js
  */
@@ -36,15 +44,46 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const DIRS = ['lib', 'routes', 'services', 'startup'];
 
-// A require / import of a module whose last path segment is tenant or tenantDb.
-const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb)(?:\.js)?['"`]\s*\)/g;
+// A require / import of a module whose last path segment is tenant, tenantDb or platformDb.
+const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]\s*\)/g;
 // import … from '…/tenant'
-const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb)(?:\.js)?['"`]/g;
+const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/tenantDb.js', 'server.js'],
-  tenantDb: [],
+  tenant: ['lib/platformDb.js', 'lib/tenantDb.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenantDb: ['lib/platformDb.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  platformDb: ['lib/errorMiddleware.js', 'lib/responseObserver.js', 'server.js', 'startup/init.js'],
 };
+
+// A require of one of the three pool modules, any spelling of the path.
+const POOL_REQ = /(?:require|import)\s*\(\s*['"`][^'"`]*startup\/(db|dbReadonly|dbReport)(?:\.js)?['"`]\s*\)/g;
+// …and, from inside startup/ itself, the sibling form require('./db').
+const POOL_REQ_SIBLING = /(?:require|import)\s*\(\s*['"`]\.\/(db|dbReadonly|dbReport)(?:\.js)?['"`]\s*\)/g;
+const POOL_REQUIRERS = {
+  // lib/firmConfig.js and lib/publicHosts.js: the two lazy captures T3 removes.
+  db: ['lib/firmConfig.js', 'lib/publicHosts.js', 'lib/tenantDb.js'],
+  dbReadonly: ['lib/tenantDb.js', 'startup/dbReport.js'],     // dbReport's own fallback to the read-only pool
+  dbReport: ['lib/tenantDb.js'],
+};
+
+// req.tenant readers: file → the exact code lines (trimmed) that name a .tenant property.
+const PROP_READERS = {
+  'routes/pageLanding.js': [
+    'function pageHostMiddleware({ readyWaitMs = HOSTS_READY_WAIT_MS, getDb = (req) => tenantDb.getDb(req.tenant), query } = {}) {',
+  ],
+  'routes/api.readonly.js': [
+    'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+    'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+  ],
+  'lib/responseObserver.js': [
+    'const tenantOfReq = (req) => (req.tenant ? { id: req.tenant.id, slug: req.tenant.slug } : null);',
+  ],
+  'lib/errorMiddleware.js': [
+    'const tenantOfReq = (req) => (req.tenant ? { id: req.tenant.id, slug: req.tenant.slug } : null);',
+  ],
+};
+// Files that may NAME req.tenant in comments (checked line by line; code lines there still count).
+const PROP_IN_COMMENTS = ['lib/tenant.js', 'lib/platformDb.js', 'lib/responseObserver.js', 'lib/errorMiddleware.js', 'routes/pageLanding.js', 'routes/api.readonly.js', 'services/reportService.js'];
 
 function walk(dir, out) {
   for (const ent of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -65,21 +104,26 @@ const PROP = [
 ];
 const propRead = (line) => PROP.some((re) => re.test(line));
 const isCommentLine = (line) => /^\s*(\/\/|\*|\/\*)/.test(line);
-// Files that may NAME req.tenant — in comments only (checked line by line).
-const PROP_IN_COMMENTS_ONLY = ['lib/tenant.js'];
 
 function sweep() {
   const files = [...DIRS.flatMap((d) => walk(d, [])), 'server.js'];
-  const found = { tenant: [], tenantDb: [], prop: [] };
+  const found = { tenant: [], tenantDb: [], platformDb: [], prop: {}, pools: { db: [], dbReadonly: [], dbReport: [] } };
   for (const rel of files) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     if (rel !== 'server.js') {
-      const commentsOnly = PROP_IN_COMMENTS_ONLY.includes(rel);
-      src.split('\n').forEach((line, i) => {
+      const commentsOk = PROP_IN_COMMENTS.includes(rel);
+      src.split('\n').forEach((line) => {
         if (!propRead(line)) return;
-        if (commentsOnly && isCommentLine(line)) return;
-        found.prop.push(`${rel}:${i + 1}`);
+        if (commentsOk && isCommentLine(line)) return;
+        (found.prop[rel] = found.prop[rel] || []).push(line.trim());
       });
+    }
+    for (const re of rel.startsWith('startup/') ? [POOL_REQ, POOL_REQ_SIBLING] : [POOL_REQ]) {
+      re.lastIndex = 0;
+      let pm;
+      while ((pm = re.exec(src))) {
+        if (!found.pools[pm[1]].includes(rel)) found.pools[pm[1]].push(rel);
+      }
     }
     for (const re of [REQ, FROM]) {
       re.lastIndex = 0;
@@ -114,12 +158,38 @@ test('the patterns see every way of loading the module', () => {
   }
 });
 
-test('lib/tenant is required by lib/tenantDb.js and server.js — and by nothing else', () => {
-  expect(found.tenant.sort()).toEqual(REQUIRERS.tenant);
+test.each(Object.keys(REQUIRERS))('lib/%s is required by exactly the listed files', (mod) => {
+  expect(found[mod].sort()).toEqual(REQUIRERS[mod]);
 });
 
-test('lib/tenantDb is required by nothing yet', () => {
-  expect(found.tenantDb.sort()).toEqual(REQUIRERS.tenantDb);
+test.each(Object.keys(POOL_REQUIRERS))('startup/%s is required by exactly the listed files — a pool is opened nowhere else', (mod) => {
+  expect(found.pools[mod].sort()).toEqual(POOL_REQUIRERS[mod]);
+});
+
+test('the pool pattern sees every spelling of the path, and only the three pool modules', () => {
+  const hit = (s) => { POOL_REQ.lastIndex = 0; return POOL_REQ.test(s); };
+  for (const s of ['require("./startup/db")', "require('../startup/db')", "require('../../startup/dbReadonly.js')", 'require(`../startup/dbReport`)', "await import('../startup/db.js')"]) {
+    expect([s, hit(s)]).toEqual([s, true]);
+  }
+  for (const s of ["require('./startup/init')", "require('../lib/dbTarget')", "require('../startup/dbx')", "'../startup/db'", "require('./db')"]) {
+    expect([s, hit(s)]).toEqual([s, false]);
+  }
+  const sib = (s) => { POOL_REQ_SIBLING.lastIndex = 0; return POOL_REQ_SIBLING.test(s); };
+  expect(sib('require("./dbReadonly")')).toBe(true);
+  expect(sib("require('./db')")).toBe(true);
+  expect(sib("require('./dbTarget')")).toBe(false);
+  // the sibling form is really found where it exists today
+  expect(found.pools.dbReadonly).toContain('startup/dbReport.js');
+});
+
+test('server.js requires no pool module and holds no pool: no `db` binding, no startup/db text at all', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  expect(src).not.toMatch(/startup\/db/);
+  expect(src).not.toMatch(/\b(const|let|var)\s+(db|pool)\b/);
+  const code = src.split('\n').filter((l) => !isCommentLine(l)).join('\n');
+  // the only `db` left in code is the property req.db (and the words of a boot log line)
+  expect(code.match(/(?<![.\w"])db\b/g)).toBeNull();
+  expect(code.match(/\(db\)|\(db,/g)).toBeNull();
 });
 
 test('the property patterns see every way of reading the tenant off a request', () => {
@@ -135,11 +205,38 @@ test('the property patterns see every way of reading the tenant off a request', 
   expect(isCommentLine('  x = req.tenant; // why')).toBe(false);
 });
 
-test('nothing under lib/ routes/ services/ startup/ reads req.tenant (or any .tenant property)', () => {
-  expect(found.prop).toEqual([]);
-  // the one file allowed to name it does, in comments — so the allowance is not dead
+test('req.tenant (or any .tenant property) is read by exactly the listed lines under lib/ routes/ services/ startup/', () => {
+  expect(found.prop).toEqual(PROP_READERS);
+  // the comment allowance is not dead: lib/tenant.js names it, in comments only
   const header = fs.readFileSync(path.join(ROOT, 'lib/tenant.js'), 'utf8').split('\n');
   expect(header.some((l) => isCommentLine(l) && propRead(l))).toBe(true);
+  expect(found.prop['lib/tenant.js']).toBeUndefined();
+});
+
+test('the ambient is read by services/reportService.js alone, in reportTenant()', () => {
+  const readers = [];
+  for (const rel of files) {
+    if (rel === 'lib/tenant.js') continue;
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    if (!REQUIRERS.tenant.includes(rel)) continue;
+    const code = src.split('\n').filter((l) => !isCommentLine(l)).join('\n');
+    const hits = code.match(/\btenants?\.(current|must)\s*\(/g);
+    if (hits) readers.push([rel, hits]);
+  }
+  expect(readers).toEqual([['services/reportService.js', ['tenant.current(', 'tenant.must(']]]);
+  const svc = fs.readFileSync(path.join(ROOT, 'services/reportService.js'), 'utf8');
+  const fn = svc.slice(svc.indexOf('function reportTenant(db) {'), svc.indexOf('\n}\n', svc.indexOf('function reportTenant(db) {')));
+  expect(fn).toMatch(/tenant\.current\(\)/);
+  expect(fn).toMatch(/tenant\.must\(\)/);
+  // and execute asks it FIRST — before its first await
+  expect(svc).toMatch(/async function execute\(db, opts = \{\}\) \{\n  const forTenant = reportTenant\(db\);/);
+});
+
+test('lib/platformDb.js names the implicit tenant and reads no ambient', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'lib/platformDb.js'), 'utf8');
+  const code = src.split('\n').filter((l) => !isCommentLine(l)).join('\n');
+  expect(code).not.toMatch(/\.(current|must)\s*\(/);
+  expect(code).toMatch(/return tenantDb\.getDb\(tenant\.implicit\(\)\);/);
 });
 
 test('lib/tenantDb.js never reads the ambient: the tenant is its argument', () => {
@@ -148,17 +245,140 @@ test('lib/tenantDb.js never reads the ambient: the tenant is its argument', () =
   expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.implicit', 'tenants.isTenant']);
 });
 
-test('server.js resolves once and enters twice; it reads no ambient and hands out no tenant database', () => {
+test('server.js resolves once and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.resolveHost', 'tenant.run', 'tenant.run']);
-  // req.tenant: assigned once, handed to run twice — read by nothing else
+  // req.tenant: assigned once, handed to run twice, and to tenantDb twice (the build stamp, req.db)
   expect(code.match(/req\.tenant\b[^\n]*/g)).toEqual([
     'req.tenant = tenant.resolveHost(frontDoor.hostOf(req));',
     'req.tenant, next);',
+    'req.tenant));',
     'req.tenant, next));',
+    'req.tenant);',
   ]);
+  expect(code.match(/\btenantDb\.\w+\([^)]*\)/g)).toEqual(['tenantDb.getDb(req.tenant)', 'tenantDb.getDb(req.tenant)']);
+  // platformDb(): the two process guards (`alert(platformDb(), {`) and ONE bare
+  // statement at load, above everything, so a pool module that throws stops
+  // the boot (tests/serverBoot.failFast.test.js). Its value is never kept.
+  expect(code.match(/[^\n]*platformDb\(\)[^\n]*/g)).toEqual(['platformDb();', '      alert(platformDb(), {', '      alert(platformDb(), {']);
+  expect(code.indexOf('\nplatformDb();\n')).toBeGreaterThan(-1);
+  expect(code.indexOf('\nplatformDb();\n')).toBeLessThan(code.indexOf('const app = express();'));
+  expect(code).not.toMatch(/=\s*platformDb\(/);
   expect(code).not.toMatch(/\.(current|must)\s*\(/);
-  // req.db is still the one pool, assigned exactly as before
-  expect(code.match(/req\.db\s*=[^;]*;/g)).toEqual(['req.db = db;']);
+  // req.db: assigned once, from the request's tenant
+  expect(code.match(/req\.db\s*=[^;]*;/g)).toEqual(['req.db = tenantDb.getDb(req.tenant);']);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. Tests and the default lookups.
+//
+// Since T2 the four factories take no pool: called WITHOUT their lookup
+// option(s) they ask lib/tenantDb / lib/platformDb, which create the real pool
+// module — on a dev machine a pool aimed at the Cloud SQL proxy, i.e.
+// production. `makeErrorMiddleware({})` did exactly that (T2 review).
+//
+// The rule, per call found in tests/*.test.js: the call's arguments name every
+// lookup option of that factory, OR the file jest.mock()s every pool module
+// the factory's defaults can create.
+//
+// LIMITS — this is a sweep of source text, not of behaviour: it sees a call
+// made through `const x = require('../<module>')`, an inline
+// `require('../<module>')(…)` and `.pageHostMiddleware(…)`; it does not see a
+// factory reached through a re-export, a wrapper in tests/helpers, or a seam
+// object built elsewhere and spread in (a call like that fails the rule, and
+// is settled by mocking the pool modules). What ran is a different check:
+// the T2 report records which suites loaded a real pool module, before and
+// after, with a recorder in the three modules.
+const FACTORIES = [
+  { mod: 'routes/pageLanding', member: 'pageHostMiddleware', keys: ['getDb'], pools: ['db'] },
+  { mod: 'lib/responseObserver', keys: ['platformDb'], pools: ['db'] },
+  { mod: 'lib/errorMiddleware', keys: ['platformDb'], pools: ['db'] },
+  { mod: 'startup/init', keys: ['getDb', 'getRoDb', 'getReportDb', 'platformDb'], pools: ['db', 'dbReadonly', 'dbReport'] },
+];
+
+// The text between the parenthesis at `open` and its match.
+function argsAt(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i += 1) {
+    if (src[i] === '(') depth += 1;
+    else if (src[i] === ')') { depth -= 1; if (depth === 0) return src.slice(open + 1, i); }
+  }
+  return null;
+}
+
+// Is the position inside a quoted string on its line, or on a comment line?
+function inStringOrComment(src, at) {
+  const lineStart = src.lastIndexOf('\n', at - 1) + 1;
+  const before = src.slice(lineStart, at);
+  if (isCommentLine(before) || /\/\/|^\s*\*/.test(before)) return true;
+  return ((before.match(/'/g) || []).length % 2 === 1) || ((before.match(/`/g) || []).length % 2 === 1);
+}
+
+function factoryCalls(src) {
+  const calls = [];
+  for (const f of FACTORIES) {
+    const esc = f.mod.replace(/[/.]/g, '\\$&');
+    const starts = [];
+    if (f.member) {
+      for (const m of src.matchAll(new RegExp(`\\b${f.member}\\s*\\(`, 'g'))) starts.push(m.index + m[0].length - 1);
+    } else {
+      for (const m of src.matchAll(new RegExp(`require\\(\\s*['"\`]\\.\\./${esc}(?:\\.js)?['"\`]\\s*\\)\\s*\\(`, 'g'))) starts.push(m.index + m[0].length - 1);
+      for (const b of src.matchAll(new RegExp(`(?:const|let|var)\\s+(\\w+)\\s*=\\s*require\\(\\s*['"\`]\\.\\./${esc}(?:\\.js)?['"\`]\\s*\\)\\s*;`, 'g'))) {
+        for (const m of src.matchAll(new RegExp(`(?<![.\\w])${b[1]}\\s*\\(`, 'g'))) starts.push(m.index + m[0].length - 1);
+      }
+    }
+    for (const open of starts) {
+      if (inStringOrComment(src, open)) continue;
+      const args = argsAt(src, open);
+      if (args === null) continue;
+      calls.push({ factory: f, args, named: f.keys.every((k) => new RegExp(`\\b${k}\\b`).test(args)) });
+    }
+  }
+  return calls;
+}
+
+const mocksPool = (src, pool) => new RegExp(`jest\\.(?:mock|doMock)\\(\\s*['"\`]\\.\\./startup/${pool}['"\`]`).test(src);
+
+function unsafeCalls(src) {
+  return factoryCalls(src)
+    .filter((c) => !c.named && !c.factory.pools.every((p) => mocksPool(src, p)))
+    .map((c) => `${c.factory.member || c.factory.mod}(${c.args.replace(/\s+/g, ' ').slice(0, 60)})`);
+}
+
+test('the test-call sweep sees each call form, and tells a named lookup from a default one', () => {
+  const bad = (src) => unsafeCalls(src);
+  expect(bad("const mk = require('../lib/errorMiddleware');\napp.use(mk({}));")).toEqual(['lib/errorMiddleware({})']);
+  expect(bad("const mk = require('../lib/errorMiddleware');\napp.use(mk());")).toEqual(['lib/errorMiddleware()']);
+  expect(bad("const mk = require('../lib/errorMiddleware');\napp.use(mk({ platformDb: () => ({}) }));")).toEqual([]);
+  expect(bad("jest.mock('../startup/db', () => ({}));\nconst mk = require('../lib/errorMiddleware');\napp.use(mk());")).toEqual([]);
+  expect(bad("app.use(require('../lib/responseObserver')());")).toEqual(['lib/responseObserver()']);
+  expect(bad("app.use(pageLanding.pageHostMiddleware({ readyWaitMs: 5 }));")).toEqual(['pageHostMiddleware({ readyWaitMs: 5 })']);
+  expect(bad("app.use(pageLanding.pageHostMiddleware({ getDb: () => db }));")).toEqual([]);
+  // init needs all four lookups named, or all three pool modules mocked
+  expect(bad("await require('../startup/init')({ getDb, platformDb });")).toEqual(['startup/init({ getDb, platformDb })']);
+  expect(bad("await require('../startup/init')({ getDb, getRoDb, getReportDb, platformDb });")).toEqual([]);
+  expect(bad("jest.mock('../startup/db', () => ({}));\nconst init = require('../startup/init');\nawait init(seams);")).toEqual(['startup/init(seams)']);
+  expect(bad("jest.mock('../startup/db', () => ({}));\njest.mock('../startup/dbReadonly', () => ({}));\njest.mock('../startup/dbReport', () => ({}));\nconst init = require('../startup/init');\nawait init(seams);")).toEqual([]);
+  // a pin of server.js's own text, and a comment, are not calls
+  expect(bad("at('app.use(require(\"./routes/pageLanding\").pageHostMiddleware());')")).toEqual([]);
+  expect(bad(" * mounts pageHostMiddleware() with NO arguments")).toEqual([]);
+  expect(bad("const makeErrorMiddleware = require('../lib/errorMiddleware');\nconst cap = makeErrorMiddleware.STORM_CAP;")).toEqual([]);
+});
+
+test('no test calls a factory on its default lookup without the pool modules mocked', () => {
+  const offenders = {};
+  let seen = 0;
+  const byFactory = {};
+  for (const rel of walk('tests', [])) {
+    if (!/\.test\.js$/.test(rel) || rel === 'tests/tenantSpine.sweep.test.js') continue;
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    for (const c of factoryCalls(src)) { seen += 1; byFactory[c.factory.mod] = (byFactory[c.factory.mod] || 0) + 1; }
+    const bad = unsafeCalls(src);
+    if (bad.length) offenders[rel] = bad;
+  }
+  expect(offenders).toEqual({});
+  // not vacuous: every factory is really called from tests
+  expect(Object.keys(byFactory).sort()).toEqual(FACTORIES.map((f) => f.mod).sort());
+  expect(seen).toBeGreaterThan(20);
 });

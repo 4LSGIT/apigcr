@@ -57,7 +57,7 @@ beforeAll((done) => {
   process.env.LANDING_REDIRECT = '1';
   firmConfig._test({ db: null, resetCache: true });
   const app = express();
-  app.use(pageLanding.pageHostMiddleware(db, { readyWaitMs: WAIT_MS }));
+  app.use(pageLanding.pageHostMiddleware({ getDb: () => db, readyWaitMs: WAIT_MS }));
   app.get('/login', (_req, res) => res.send('LOGIN'));
   app.get('/p/:slug', (_req, res) => res.send('PAGE'));
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
@@ -173,7 +173,7 @@ describe('server.js', () => {
   const at = (s) => { const i = SRC.indexOf(s); expect([s, SRC.split(s).length - 1]).toEqual([s, 1]); return i; };
 
   test('starts the first load at boot — after the host middleware is mounted, before static, not awaited, before listen', () => {
-    const mount = at('app.use(require("./routes/pageLanding").pageHostMiddleware(db));');
+    const mount = at('app.use(require("./routes/pageLanding").pageHostMiddleware());');
     const prime = at('require("./lib/publicHosts").prime();');
     const stat = at('express.static(path.join(__dirname, "public"), {');
     const listen = at('app.listen(PORT, () => {');
@@ -187,6 +187,6 @@ describe('server.js', () => {
   test('the middleware is mounted with the default bound (3 s)', () => {
     const SRC_PL = fs.readFileSync(path.join(__dirname, '..', 'routes', 'pageLanding.js'), 'utf8');
     expect(SRC_PL).toMatch(/const HOSTS_READY_WAIT_MS = 3000;/);
-    expect(SRC_PL).toMatch(/function pageHostMiddleware\(db, \{ readyWaitMs = HOSTS_READY_WAIT_MS \} = \{\}\)/);
+    expect(SRC_PL).toMatch(/function pageHostMiddleware\(\{ readyWaitMs = HOSTS_READY_WAIT_MS, /);
   });
 });

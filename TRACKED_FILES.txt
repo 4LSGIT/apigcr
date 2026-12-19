@@ -131,6 +131,7 @@ lib/maintenance.js
 lib/multipartBody.js
 lib/noteLimits.js
 lib/parseName.js
+lib/platformDb.js
 lib/portalBrand.js
 lib/portalCardEngine.js
 lib/processAlertMeta.js
@@ -1442,6 +1443,7 @@ tests/aiService.stream.test.js
 tests/aiService.wai.test.js
 tests/aiServiceConverse.test.js
 tests/aimatch.service.test.js
+tests/alertSink.tenant.test.js
 tests/alertingDigestCta.test.js
 tests/alertingSmsCooldown.test.js
 tests/alertingStartLatency.test.js
@@ -2153,6 +2155,7 @@ tests/pageLanding.originsep.test.js
 tests/pageLanding.portalAssets.test.js
 tests/pageLanding.portalHost.test.js
 tests/pageLanding.submitQueue.test.js
+tests/pageLanding.tenantDb.test.js
 tests/pageLandingSubmit.mysql.test.js
 tests/pageManagerAddresses.test.js
 tests/pageService.hostBinding.test.js
@@ -2185,6 +2188,7 @@ tests/pipelineMoveCandidates.test.js
 tests/pipelineR15RuleSeeds.test.js
 tests/pipelineRequirementsRoute.test.js
 tests/pipelineService.test.js
+tests/platformDb.test.js
 tests/portalAccessAdmin.test.js
 tests/portalAuth.test.js
 tests/portalBackLink.test.js
@@ -2217,6 +2221,7 @@ tests/refreshonmiss.k3.test.js
 tests/reportGrantEnsureAccount.test.js
 tests/reportSchemaDenylist.test.js
 tests/reportServiceAssistantLog.test.js
+tests/reportServiceTenant.test.js
 tests/reportValidatorHardening.test.js
 tests/reportsDeepLink.test.js
 tests/requestIdempotency.mysql.test.js
@@ -2257,6 +2262,7 @@ tests/sequences.expectedBase.mysql.test.js
 tests/sequences.recover.test.js
 tests/sequences.routeOrder.test.js
 tests/sequences.stepValidation.test.js
+tests/serverBoot.failFast.test.js
 tests/sesEvents.parse.test.js
 tests/sessionKeysUi.test.js
 tests/settingRefs.test.js
@@ -2275,6 +2281,7 @@ tests/smtpAdapter.deliveryInfo.test.js
 tests/sqlGuard.secretTables.test.js
 tests/ssnModifiers.test.js
 tests/startupInit.maintenance.test.js
+tests/startupInit.tenants.test.js
 tests/storageConfigDump.test.js
 tests/storageDefaults.test.js
 tests/storageReaders.test.js

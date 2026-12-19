@@ -87,7 +87,7 @@ beforeAll((done) => {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.use(pageLanding.pageHostMiddleware(db));
+  app.use(pageLanding.pageHostMiddleware({ getDb: () => db }));
   app.use((req, _res, next) => { req.db = db; next(); });
   app.use(pageLanding);
   server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; done(); });

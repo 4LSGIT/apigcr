@@ -13,7 +13,9 @@ const tools = require('../services/casey/tools');
 
 const dbLog = { query: jest.fn(async () => [{ affectedRows: 1 }, []]) };
 const ctx = (auth = { type: 'jwt', userId: 6, username: 'IT', roles: ['su'] }) => ({ db: dbLog, auth, app: null, headers: {}, port: 0, via: 'test' });
-const run = (input, c) => tools.runTool('sql_read', c || ctx(), input);
+// reportService.execute asks for the report pool by tenant (tenancy T2): ctx.db here is a fake no
+// tenant was handed, so the tenant comes from the ambient — as inside a request.
+const run = (input, c) => require('../lib/tenant').run(require('../lib/tenant').implicit(), () => tools.runTool('sql_read', c || ctx(), input));
 
 beforeEach(() => {
   mockConn.query.mockReset();

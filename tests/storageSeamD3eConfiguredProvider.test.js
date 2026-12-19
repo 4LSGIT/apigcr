@@ -66,8 +66,16 @@ test('refreshConfigured reads app_settings storage_provider through settingsServ
 });
 
 test('the wiring: boot refreshes once the pool exists; the settings write path refreshes after a changed storage_provider row', () => {
+  // Tenancy T2 moved the boot read out of server.js (which holds no pool any more) into
+  // startup/init.js, where it runs once per registry tenant on that tenant's handle —
+  // before the maintenance early return, since it ran on a maintenance revision before too.
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  expect(server).toMatch(/const db = require\("\.\/startup\/db"\);\n[^\n]*\n?require\('\.\/services\/documentSourceService'\)\.refreshConfigured\(db\)/);
+  expect(server).not.toMatch(/refreshConfigured/);
+  expect(server).toMatch(/require\("\.\/startup\/init"\)\(\);/);
+  const init = fs.readFileSync(path.join(__dirname, '..', 'startup', 'init.js'), 'utf8');
+  const boot = init.indexOf("forEachTenant('storage provider read', platformDb, (t) =>\n    require('../services/documentSourceService').refreshConfigured(getDb(t)));");
+  expect(boot).toBeGreaterThan(-1);
+  expect(boot).toBeLessThan(init.indexOf("if (require('../lib/maintenance').isOn()) {"));
   const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'api.appSettings.js'), 'utf8');
   expect(route).toMatch(/if \(out\.changed && key === 'storage_provider'\) await require\('\.\.\/services\/documentSourceService'\)\.refreshConfigured\(req\.db\);/);
 });

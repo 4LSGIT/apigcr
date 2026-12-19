@@ -5033,8 +5033,10 @@ latest event, so `--retriage` leaves a flagged dropped item closed. Comments:
 ## ═══════════════════════════════════════════════════════════════
 
 Plan and the ten invariants: `ref/plans.md` "YC 3.0 — Tenancy plan". T1
-(12-19) ships the three primitives DARK: nothing reads them, `req.db` is the
-one pool as before, 4LSG is the only tenant.
+(12-19) shipped the three primitives dark; T2 (12-19) is the flip: every
+database handle a request, a boot step or a process guard uses is asked for
+BY TENANT, and `server.js` holds no pool. 4LSG is the only tenant, so each
+handle is the same object as before.
 
 **`lib/tenant.js`** (its header is the contract). A tenant is a frozen
 `{id, slug}` the registry made; `isTenant(x)` is identity (a WeakSet), never
@@ -5051,7 +5053,56 @@ a run inside a run is allowed, inner wins.
 whatever `isTenant` rejects (invariant 4); for the implicit tenant the SAME
 object as `startup/db`, `startup/dbReadonly`, `startup/dbReport`, required
 lazily; any other registry tenant throws `TENANT_DB_UNAVAILABLE` (no pool
-factory yet, and never the implicit pool as a fallback).
+factory yet, and never the implicit pool as a fallback). `tenantOf(handle)`:
+the tenant a handle was handed out FOR (a WeakMap filled by the getters), else
+null — null for a test fake, a transaction connection, and for the same pool
+object reached through another door (`lib/firmConfig.js` / `lib/publicHosts.js`
+still require `startup/db` lazily, until T3) before a getter has returned it.
+
+**What reads the spine (T2)** — the exact lists are
+`tests/tenantSpine.sweep.test.js`:
+- `server.js`: `req.db = tenantDb.getDb(req.tenant)` (same place in the
+  chain); the build stamp's floor read uses the request's tenant's pool
+  (`lib/appBuild.js`'s floor cache is one value for the process until T4).
+- `routes/pageLanding.js` `pageHostMiddleware()` takes no pool: it runs before
+  `req.db` is attached and asks `tenantDb.getDb(req.tenant)` per request, on
+  first need (`getDb` option = test seam; a pool passed the old way throws).
+- `routes/api.readonly.js`: `tenantDb.getRoDb(req.tenant)` at each use.
+- `services/reportService.js` `execute(db, …)`: the report pool of the tenant
+  `db` was handed out for (`tenantOf`), else the ambient's; both known and
+  different → `TENANT_MISMATCH`, neither → `NO_TENANT`, decided as execute's
+  first statement, so a refusal comes before anything is validated, logged or
+  read. No caller passes a tenant. A caller with
+  a fake or a transaction connection for `db` and no ambient now throws.
+- **Platform sink — `lib/platformDb.js`**: `platformDb()` is where faults of
+  the APPLICATION are written, whichever tenant's request tripped them: the
+  implicit tenant's main pool until T8. Each caller asks at the moment it
+  alerts — except `lib/guestCode.js`, which KEEPS the handle `startup/init.js`
+  gives it once at boot (`setAlertDb`). Users (exact): `server.js` (the two
+  process guards, and one bare `platformDb()` at load so a pool module that
+  throws stops the boot instead of leaving a revision that answers 500),
+  `startup/init.js` (`guestCode.setAlertDb`, and the alert for a failed boot
+  step), `lib/responseObserver.js` and `lib/errorMiddleware.js` — those two
+  put `tenant: {id, slug}` in the alert's `context`; the storm cap and
+  `group_key` stay per route, not per tenant. Not for a tenant's own data.
+- **Boot, per tenant — `startup/init.js`** takes no pool. Once per
+  `tenant.all()`, inside `tenant.run(t, …)`: the read-only and report pools
+  are created (`getRoDb(t)`, `getReportDb(t)` — a require, no I/O; this is
+  what puts `startup/dbReport.js`'s least-privilege / fallback line in the
+  BOOT log, a documented deploy check), then the storage-provider read
+  (`documentSourceService.refreshConfigured`, moved here from `server.js`; its
+  cache is one value for the process until T4) — both on a maintenance
+  revision too — then the custom-field reconcile, on `getDb(t)`. A throw or a
+  rejection for one tenant does not stop the next; it is logged with the
+  tenant and raises `boot_step_failed` on the platform sink (`warning` for a
+  dead-socket error, else `error`).
+  KNOWN LIMIT for more than two tenants: `fieldDefReconciler.scheduleReconcile`
+  coalesces into ONE process-wide follow-up slot, so a third tenant's boot
+  reconcile would replace the second's (T4/T5 key it).
+- A request whose tenant has no database (cannot happen before T8) fails
+  closed: the build stamp's `getDb` throws, no later middleware or handler
+  runs, the answer is the error middleware's 500 `internal error`, and the
+  alert names the tenant.
 
 **`server.js`**: directly after the front door, `req.tenant =
 tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is
@@ -5070,10 +5121,16 @@ only null: a long-lived resource created inside one request (a timer, a pooled
 socket, a limiter queue) fires its callbacks in that request's tenant, and a
 single-flight loader runs as its first caller — caches are keyed and loaded by
 an explicit tenant, never `current()` inside the loader (`lib/tenant.js`
-header). (3) The spine is dark by a guard: `tests/tenantSpine.sweep.test.js`
-holds the exact list of files that require `lib/tenant` / `lib/tenantDb` and
-asserts nothing under `lib/ routes/ services/ startup/` reads `req.tenant`; a
-slice adding a consumer edits it in the same commit. (4)
-`tests/tenantChain.test.js` loads the real `server.js` (mocked pools; served
-on an ephemeral loopback port, never `server.js`'s own listen) — the one suite
-that does; a new module-scope side effect in `server.js` shows up there.
+header). (3) Access to the spine is by exact lists:
+`tests/tenantSpine.sweep.test.js` holds who requires `lib/tenant` /
+`lib/tenantDb` / `lib/platformDb`, who reads the ambient
+(`reportService.reportTenant` alone), every line under `lib/ routes/ services/
+startup/` that reads `req.tenant`, and who requires a pool module
+(`lib/tenantDb.js` plus the two T3 captures) — a slice adding a consumer edits
+the list in the same commit. (4) `tests/tenantChain.test.js` loads the real
+`server.js` (mocked pools; served on an ephemeral loopback port, never
+`server.js`'s own listen) — the one suite that does; a new module-scope side
+effect in `server.js` shows up there. (5) A route or a suite that mounts a
+router WITHOUT `server.js` sets `req.tenant` itself (`tenant.implicit()` in a
+test) wherever `routes/api.readonly.js` or `pageHostMiddleware()` is used, and
+runs `reportService.execute` inside `tenant.run(…)` when its `db` is a fake.

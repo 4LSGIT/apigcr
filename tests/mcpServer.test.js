@@ -78,7 +78,8 @@ beforeAll(async () => {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
-  app.use((req, _res, next) => { req.db = dbStub; hits.push(req.path); next(); });
+  // server.js sets req.tenant; the read-only pool is asked for by it (tenancy T2)
+  app.use((req, _res, next) => { req.db = dbStub; req.tenant = require('../lib/tenant').implicit(); hits.push(req.path); next(); });
   for (const f of ['../routes/mcp', '../routes/api.readonly', '../routes/api.scratch', '../routes/api.version', '../routes/api.casey']) app.use(require(f));
   try { app.use(require('../routes/api.alertIt')); } catch (e) { console.warn('alertIt not mounted:', e.message); }
   server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });

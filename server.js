@@ -8,10 +8,18 @@ const { alert } = require("./lib/alerting");
 
 const appBuild = require("./lib/appBuild");
 const { processAlertMeta } = require("./lib/processAlertMeta");
-const db = require("./startup/db");
-// D3e: which storage provider the firm's documents live in (app_settings storage_provider) — cached in the process, re-read when the row changes (routes/api.appSettings.js)
-require('./services/documentSourceService').refreshConfigured(db).catch(() => {});
+// No pool is held here (tenancy T2). A request's database is asked for by its
+// tenant (lib/tenantDb.js); application faults go to the platform sink
+// (lib/platformDb.js); what boot runs against a database, startup/init.js runs
+// per tenant — the storage-provider read that used to sit on this line too.
 const tenant = require("./lib/tenant");
+const tenantDb = require("./lib/tenantDb");
+const { platformDb } = require("./lib/platformDb");
+// Fail fast: a main-pool module that throws when it is created must stop the
+// boot HERE, as the require on this line used to, so the revision never goes
+// ready — not let listen() run and every request answer 500. A bare call:
+// the handle is not kept.
+platformDb();
 
 const app = express();
 // exposedHeaders: lets a cross-origin caller read the build headers. Same-origin
@@ -37,7 +45,8 @@ app.use(require("./lib/frontDoor").middleware());
 // the ambient (tenant.current()) for everything that runs after this line —
 // handlers, and whatever a handler leaves running after it has answered.
 // Directly after the front door: the host is not to be believed before it.
-// Nothing reads either yet; req.db below is unchanged.
+// req.db below, and everything else in this file that needs a database, is
+// asked for from this tenant.
 const frontDoor = require("./lib/frontDoor");
 app.use((req, res, next) => {
   req.tenant = tenant.resolveHost(frontDoor.hostOf(req));
@@ -91,7 +100,7 @@ app.use((req, res, next) => {
   res.set("X-App-Build", appBuild.build);
   const floor = appBuild.minBuildCached();
   if (floor) res.set("X-App-Min-Build", String(floor));
-  appBuild.refreshMinBuild(db);
+  appBuild.refreshMinBuild(tenantDb.getDb(req.tenant));
   next();
 });
 console.log(`app build: ${appBuild.build} (mtime ${appBuild.mtime}, commit ${appBuild.commit || "unknown"})`);
@@ -176,8 +185,8 @@ app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => tenant.run(req.tenant, next));
 // Landing pages: vanity-host middleware must run BEFORE express.static so a
 // mapped domain's root doesn't fall into public/index.html.
-// (`db` is required at the top of the file — the build-header middleware needs it.)
-app.use(require("./routes/pageLanding").pageHostMiddleware(db));
+// (It runs before req.db is attached below, so it asks lib/tenantDb itself.)
+app.use(require("./routes/pageLanding").pageHostMiddleware());
 // Load the public host list now, so the first request rarely has to wait for
 // it (the middleware above holds a request until this first load finishes).
 // Not awaited: listen() must not depend on the database. Never rejects.
@@ -201,8 +210,6 @@ app.use(
   })
 );
 
-//const db = require("./startup/db");//and we are going to attach it to each route
-
 
 const routesPath = path.join(__dirname, "routes");
 
@@ -217,15 +224,19 @@ app.get("/:page", (req, res, next) => {
   next(); // continue to normal routes if file doesn’t exist
 });
 
+// The request's database: its tenant's main pool. For the one implicit tenant
+// that is the very pool this file used to hold. A request whose tenant has no
+// database never gets here: the build stamp's getDb, far above, throws first
+// and the request ends in the error middleware (a 500).
 app.use((req, res, next) => {
-  req.db = db;
+  req.db = tenantDb.getDb(req.tenant);
   next();
 });
 
 // 500-response observer — must mount BEFORE the route loop so every
 // route's res is wrapped. Records ANY outgoing 5xx regardless of whether
 // the route self-handled or called next(err). See lib/responseObserver.js.
-app.use(require("./lib/responseObserver")(db));
+app.use(require("./lib/responseObserver")());
 
 // Process-level guards — registered once. unhandledRejection is the ONLY
 // thing that catches async route handlers without try/catch (Express 4
@@ -235,7 +246,7 @@ if (!global.__ycProcessGuards) {
   const processMeta = processAlertMeta({ build: appBuild.build });
   process.on("unhandledRejection", (reason) => {
     try {
-      alert(db, {
+      alert(platformDb(), {
         source: "app", kind: "unhandled_rejection", severity: "error",
         group_key: processMeta.groupKey("unhandled_rejection"),
         title: `[${processMeta.environment}] Unhandled promise rejection`,
@@ -248,7 +259,7 @@ if (!global.__ycProcessGuards) {
   });
   process.on("uncaughtException", (err) => {
     try {
-      alert(db, {
+      alert(platformDb(), {
         source: "app", kind: "uncaught_exception", severity: "critical",
         group_key: processMeta.groupKey("uncaught_exception"),
         title: `[${processMeta.environment}] Uncaught exception`,
@@ -273,9 +284,9 @@ fs.readdirSync(routesPath).forEach((file) => {
 // Error middleware — must mount AFTER all route mounts so next(err) from
 // any route/middleware lands here. See lib/errorMiddleware.js for the
 // coverage limitation note (most routes self-handle 500s and never reach it).
-app.use(require("./lib/errorMiddleware")(db));
+app.use(require("./lib/errorMiddleware")());
 
-require("./startup/init")(db);
+require("./startup/init")();
 console.log("db ready");
 
 

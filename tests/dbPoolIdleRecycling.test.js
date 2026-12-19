@@ -35,8 +35,8 @@
  *   4. The sweeper timer must be unref'd, and must STAY unref'd across its 1s
  *      self-rearm (lib/unrefPoolIdleSweeper.js). mysql2 never unrefs it, and a
  *      ref'd repeating timer holds every Jest worker (and one-shot script)
- *      that transitively requires a pool module — several suites reach
- *      startup/dbReadonly via reportService ← internal_functions. This file
+ *      that creates a pool — by requiring a pool module itself, or by asking
+ *      lib/tenantDb for a handle with the module unmocked. This file
  *      deliberately uses REAL timers: it is itself the canary — if the unref
  *      shim regresses, this suite hangs its worker and Jest says so.
  *

@@ -4,10 +4,11 @@
 // the read-only pool.
 //
 // ── TWO POOLS, DELIBERATELY ─────────────────────────────────────────────────
-// Report SQL runs on `startup/dbReadonly` (the yc_readonly MySQL user, SELECT
-// grant only). Definition CRUD and run logging use the caller's normal pool
-// (`db`), because the RO pool physically cannot INSERT. Never cross them: a
-// report body must never touch `db`, and a write must never touch `roPool`.
+// Report SQL runs on the tenant's REPORT pool (lib/tenantDb.getReportDb —
+// startup/dbReport: the least-privilege yc_report account, SELECT only).
+// Definition CRUD and run logging use the caller's normal pool (`db`), because
+// the report pool physically cannot INSERT. Never cross them: a report body
+// must never touch `db`, and a write must never touch the report pool.
 //
 // ── PARAMETER BINDING ───────────────────────────────────────────────────────
 // A report's `params` array is an ORDERED declaration matching the `?`
@@ -65,7 +66,35 @@
 // Least-privilege pool (yc_report: per-column SELECT on the manifest tables
 // only). Falls back to dbReadonly with a loud boot line until the
 // user_report / password_report env vars are set — see startup/dbReport.js.
-const roPool = require("../startup/dbReport");
+// It is asked for BY TENANT, per execute() call (tenancy T2) — reportTenant().
+const tenant = require("../lib/tenant");
+const tenantDb = require("../lib/tenantDb");
+
+/**
+ * Whose report pool execute(db, …) reads. Called as execute()'s FIRST
+ * statement, so a refusal comes before anything is validated, logged or read.
+ * (Not for the ambient's sake: an AsyncLocalStorage ambient is the same
+ * before and after execute's own awaits.)
+ *   1. the tenant `db` was handed out for (tenantDb.tenantOf) — the handle the
+ *      caller already passes names the tenant with no ambient at all;
+ *   2. else the ambient tenant (tenant.current());
+ *   3. both known and DIFFERENT → throw TENANT_MISMATCH: the log would be
+ *      written to one tenant and the rows read from another. Nothing is read.
+ *   4. neither → throw NO_TENANT.
+ * A handle is known only once lib/tenantDb has handed it out (server.js does,
+ * on the first request). An execute() before that — or with a transaction
+ * connection or a test fake for `db` — goes by the ambient, or throws.
+ */
+function reportTenant(db) {
+  const byHandle = tenantDb.tenantOf(db);
+  const ambient = tenant.current();
+  if (byHandle && ambient && byHandle !== ambient) {
+    const e = new Error(`reportService.execute: the db handle belongs to tenant ${byHandle.id} but the ambient tenant is ${ambient.id}`);
+    e.code = "TENANT_MISMATCH";
+    throw e;
+  }
+  return byHandle || ambient || tenant.must();
+}
 const {
   validateSql, validateParams, sanitizeViz, sanitizeColumnsMeta,
 } = require("../lib/reportSchema/validator");
@@ -381,6 +410,7 @@ function estimateRowsExamined(plan) {
  * @returns {Promise<{rows, fields, rowCount, truncated, durationMs, estimatedRows}>}
  */
 async function execute(db, opts = {}) {
+  const forTenant = reportTenant(db);          // first: a refusal precedes all work (see reportTenant)
   const started = Date.now();
   const sql = String(opts.sql || "");
   const values = Array.isArray(opts.values) ? opts.values : [];
@@ -406,7 +436,7 @@ async function execute(db, opts = {}) {
 
   let conn;
   try {
-    conn = await roPool.getConnection();
+    conn = await tenantDb.getReportDb(forTenant).getConnection();
     await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [EXEC_TIMEOUT_MS]);
 
     // EXPLAIN gate. Cheap, and catches the accidental cross join before it

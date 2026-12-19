@@ -77,7 +77,9 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
   let root, ro, dbName, plan;
   const q = async (sql, p) => (await root.query(sql, p))[0];
   const ctx = () => ({ db: root, auth: { type: 'jwt', userId: 6, username: 'IT', roles: ['su'] }, app: null, headers: {}, port: 0, via: 'test' });
-  const run = (input) => tools.runTool('sql_read', ctx(), input);
+  // reportService.execute asks for the report pool by tenant (tenancy T2): ctx.db is this suite's own pool,
+  // not one lib/tenantDb handed out, so the tenant comes from the ambient — as inside a request.
+  const run = (input) => require('../lib/tenant').run(require('../lib/tenant').implicit(), () => tools.runTool('sql_read', ctx(), input));
   const runs = async () => q('SELECT report_key, run_by, sql_text, row_count, status, error_text FROM report_runs ORDER BY id');
   const asAccount = async (sql) => {
     try { const [rows] = await ro.query(sql); return { ok: true, rows }; }
