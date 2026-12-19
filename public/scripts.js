@@ -363,26 +363,6 @@ function showProcessingSwal() {
   });
 }
 
-async function sendQuery(q) {
-  try {
-    const response = await fetch(
-      `/db?username=${username}&password=${password}&query=${encodeURIComponent(
-        q
-      )}`
-    );
-
-    if (!response.ok) {
-      throw new Error("Network response was not ok.");
-    }
-
-    const data = await response.json();
-    console.log(data); // Handle the response data as needed
-    return data;
-  } catch (error) {
-    console.error("Error:", error);
-  }
-}
-
 function dateParts(dateString) {
   return dateString && !dateString.startsWith("0000-00-00")
     ? dateString.split("T")[0].split("-")

@@ -909,8 +909,6 @@ routes/campaign.js
 routes/courtPreview.js
 routes/courtReview.js
 routes/ctaActions.js
-routes/db64.js
-routes/dbQuery.js
 routes/decisionActions.js
 routes/dropbox.js
 routes/f.js

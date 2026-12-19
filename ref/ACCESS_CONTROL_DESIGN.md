@@ -85,7 +85,7 @@ SU_STEPUP=0) → per-tool rate limit → `admin_audit_log` on every rejection.
 | mailboxService.isSuperuserDb (DB read, not JWT) | === SU string | capability read from DB (pattern stays) |
 | ADMIN_AUTH ×2 (issueReports, featureRequests) | phantom admin | replace with `can('firm.settings')` or kin |
 | admin.users.js | writes user_auth | gains roles write + new enum |
-| dbQuery / db64 / dropbox / unplacehold | plaintext `users.password` + startsWith | legacy; never gain role semantics; retirement tracked in plans.md (blocked on Phase 6) |
+| dropbox / unplacehold | plaintext `users.password` + startsWith | legacy; never gain role semantics; retirement tracked in plans.md (blocked on Phase 6) |
 | internal_functions/users.js, reportSchema/manifest | expose/describe values | follow-on rename only |
 
 ### 1g. Gates currently missing (the demand side)
@@ -298,7 +298,7 @@ role") — this model keeps that true.
 
 ### 2.8 Target state for legacy authn
 Design states the target (retirement itself tracked in plans.md, blocked
-on Phase 6): dbQuery/db64/dropbox-legacy/unplacehold
+on Phase 6): dropbox-legacy/unplacehold
 retire → `users.password` (9 plaintext) and `tempusers` (2 plaintext) are
 DROPPED. Until then those routes stay frozen: never gain role semantics,
 never accept the new enum beyond `startsWith('authorized')`.

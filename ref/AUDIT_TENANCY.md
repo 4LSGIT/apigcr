@@ -4,7 +4,7 @@
 
 **Provenance:** this document merges two independent audits of the same commit (audit-1 and audit-2). Every claim either survived cross-verification or was re-verified fresh on 2026-10-05; where the two audits disagreed, §5 records the discrepancy and the ruling. Line citations in this merged document were re-checked against the working tree.
 
-- **Repo:** `4LSGIT/apigcr` @ `540a27bcbafa69e8ca5754e6033704af88690fbd` (shallow clone, `main`). Exception: the `api.temp.*` proxy rows and counts (§B2, §B5, §C3, §D3's `ycro_` row, the CRITICAL list's item 3) track the tree after `routes/api.temp.ringcentral.js` was deleted (2026-10-28); surfaces added after the audited commit (child keys, key tasks) are not in them.
+- **Repo:** `4LSGIT/apigcr` @ `540a27bcbafa69e8ca5754e6033704af88690fbd` (shallow clone, `main`). Exception: the `api.temp.*` proxy rows and counts (§B2, §B5, §C3, §D3's `ycro_` row, the CRITICAL list's item 3) track the tree after `routes/api.temp.ringcentral.js` was deleted (2026-10-28); surfaces added after the audited commit (child keys, key tasks) are not in them. `routes/db64.js` and `routes/dbQuery.js` were deleted 2026-12-19 (P0-0): §A2's legacy row and §1's P0-0 row say so, while the counts elsewhere (136 route files, the 2 legacy captures, Tier 1's list) still describe the audited commit.
 - **Live DB:** readonly key → schema `dbnwqdrfyz9vmq`, MySQL **8.4.6-6**. RO user `uilnnfwkvf7b3@35.227.91.145` holds `GRANT USAGE ON *.*` + `GRANT SELECT ON dbnwqdrfyz9vmq.*` **only** (live `SHOW GRANTS`) — see §E5 for what that makes unverifiable.
 - **Sweep scope:** production code (`lib/ routes/ services/ startup/ scripts/ public/ views/ server.js`); `tests/` excluded except where noted.
 - Target model assumed for classification: DB-per-tenant MySQL + `yc_master` registry, tenant by hostname (`tenant_hosts`), `app.4lsg.com` = tenant #1.
@@ -41,8 +41,7 @@
 | A2-6 | `server.js:224` | `errorMiddleware(db)` | Error middleware closure. |
 | A2-7 | `server.js:226` | `init(db)` → `fieldDefReconciler.scheduleReconcile(db, {trigger:'boot'})` (`startup/init.js:32`) + `taskQueue.warmup()` (`:31`) | Boot-time per-instance DDL reconcile against **one** DB; needs a per-tenant loop. |
 | lazy | `lib/firmConfig.js:105, :111` | `let dbRef = null; … dbRef = require('../startup/db')` on first `cfg()` — never released | Plus the flat un-keyed cache below. **The second P0-class blocker, independent of the pool.** |
-| legacy | `routes/db64.js:5` | `const db = require("../startup/db")` (used for `query_log` inserts `:36`) | `trap("db64")`-wrapped for retirement (`lib/legacyTrap.js:5-6`). **Deleting beats refactoring.** |
-| legacy | `routes/dbQuery.js:8` | identical | `trap("dbQuery")`. |
+| legacy | `routes/db64.js`, `routes/dbQuery.js` | — | Both deleted 2026-12-19 (P0-0). |
 | RO | `routes/api.readonly.js:23` | `const roPool = require("../startup/dbReadonly")`; `getConnection` at `:99` (per-request `SET SESSION MAX_EXECUTION_TIME` `:100`) | |
 | RO | `services/reportService.js:65` | same; report SQL deliberately pinned to the SELECT-only grant (`:399`) | |
 
@@ -542,7 +541,7 @@ Tools rows use the same runtime contract (`routes/api.tools.js:7-9`). Inventorie
 
 | # | slice | deployable alone? | notes |
 |---|---|---|---|
-| **P0-0** | **Delete `routes/db64.js` + `routes/dbQuery.js`** (check `legacy_route_log` for live callers first) | yes | 2 of the 3 app-pool module captures gone; cheapest win |
+| **P0-0** | **Delete `routes/db64.js` + `routes/dbQuery.js`** — DONE 2026-12-19 | yes | 2 of the 3 app-pool module captures gone |
 | **P0-1** | `yc_master` + `tenant_hosts` schema; `tenantResolver` middleware ahead of `pageHostMiddleware` at `server.js:135`; sets `req.tenant`, nothing else; host-candidate **union** copied from `pageLanding.js:314-336` | yes | ship and watch before anything consumes it |
 | **P0-2** | `getDb(tenant)` registry in `startup/db.js` (retry wrappers + bound withTransaction per pool); default tenant = today's pool byte-identically. Twin: `getRoDb(tenant)` in `startup/dbReadonly.js` | yes | pure addition |
 | **P0-2b** | RO consumers through the registry: `routes/api.readonly.js:23`, `services/reportService.js:65`; per-tenant RO users/grants decision (§3-6) | after P0-2 | |

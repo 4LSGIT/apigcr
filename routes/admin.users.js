@@ -21,8 +21,8 @@
  *
  * DUAL-WRITE NOTE:
  *   Both `password` (plaintext) and `password_hash` (bcrypt) are written on
- *   create-with-password and set-password. Legacy routes (dropbox.js, db64.js,
- *   dbQuery.js, unplacehold.js) still authenticate against plaintext `password`.
+ *   create-with-password and set-password. Legacy routes (dropbox.js,
+ *   unplacehold.js) still authenticate against plaintext `password`.
  *   Lines marked with:
  *       // TODO: REMOVE when dropping plaintext password column
  *   should be deleted once all legacy routes use password_hash exclusively.
@@ -458,7 +458,7 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
 
   try {
     // Wipe both password columns: kills future JWT logins AND the legacy
-    // plaintext-auth routes (dropbox/db64/dbQuery/unplacehold) for this user.
+    // plaintext-auth routes (dropbox/unplacehold) for this user.
     // NOTE: a JWT the user already holds remains valid up to 24h.
     const [r] = await req.db.query(
       `UPDATE users

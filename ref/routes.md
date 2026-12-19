@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-11T13:19:00.112Z_  
-_907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_Generated 2026-12-19T18:56:21.379Z_  
+_905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -855,18 +855,6 @@ _907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL:
 |--------|------|-------------|---------|
 | GET | `/date` | — | — |
 
-## /db
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| GET | `/db` | `<anonymous>` | — |
-
-## /db64
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| GET | `/db64` | `<anonymous>` | — |
-
 ## /docs
 
 | Method | Path | Middlewares | Handler |
@@ -1187,4 +1175,4 @@ _907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL:
 
 ---
 
-_907 routes total — DELETE: 74, GET: 372, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_
+_905 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 354, PUT: 42, _ALL: 3_

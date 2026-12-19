@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-11T13:19:07.802Z
+-- Generated: 2026-12-19T18:56:29.441Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:0b96bdc3f16ded064442d79636cd86e4
+-- Fingerprint: sha256:fec6468eb82715ab1fddb6b359df4e2e
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -2721,7 +2721,8 @@ CREATE TABLE `hosts` (
   `status` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'active' COMMENT 'active | pending | off (app-validated). pending = inserted for a client hostname that Cloudflare has not finished validating (scripts/frontDoor.js hostname add); read by nothing but that script, and not a host of the app: lib/publicHosts.js loads active rows only. off = kept but not a host of the firm: requests on it are treated as on any unknown host',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-  `cf_custom_hostname_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Cloudflare''s id of this host''s custom hostname on the platform zone (Cloudflare for SaaS: a client''s own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it'
+  `cf_custom_hostname_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Cloudflare''s id of this host''s custom hostname on the platform zone (Cloudflare for SaaS: a client''s own hostname, attached by scripts/frontDoor.js hostname add). NULL = not attached that way. Written and read by that script only: the app does not read it',
+  `cf_adopted_at` datetime DEFAULT NULL COMMENT 'UTC. Set when a host the app already served (an active row) was attached as a client hostname (scripts/frontDoor.js hostname add --adopt), in the statement that writes cf_custom_hostname_id. While set, that script never switches the row off: hostname remove refuses it. Cleared, with the id, by hostname release. NULL = not adopted. Written and read by that script only: the app does not read it'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The host names the firm answers on (lib/publicHosts.js is the one reader). Which hosts are public is a security boundary: authored page HTML serves only on a public host, never on the app host that holds the staff login. Rows are changed in the SU db console; the app picks a change up within 60 s.';
 
 -- --------------------------------------------------------
