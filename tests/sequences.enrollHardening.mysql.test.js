@@ -9,7 +9,9 @@
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3378/yc_a184_test npx jest tests/sequences.enrollHardening.mysql.test.js --runInBand
- * The database name must end in _test; this suite DROPS and recreates the
+ * A scratch server only: the URL needs an explicit port that is not 3306 and a
+ * database matching /^[a-z0-9_]+_test$/ (tests/helpers/twinUrl.js), or the
+ * suite is skipped with nothing connected. This suite DROPS and recreates the
  * tables below in it, cloned line-by-line from ref/database.sql (live types,
  * keys, FKs — a clause referencing a table outside the list, i.e.
  * sequence_enrollments → contacts, is dropped). Drops run with
@@ -49,9 +51,17 @@ jest.mock('../lib/taskQueue', () => ({
 }));
 
 const seq = require('../lib/sequenceEngine');
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[sequences.enrollHardening.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 // Production SESSION sql_mode (verified live 2026-09-25; CLAUDE.md "SQL mode is relaxed").
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['sequence_templates', 'sequence_template_versions', 'sequence_steps', 'sequence_enrollments',
@@ -97,10 +107,7 @@ d('enrollment duplicate fence + scheduling-wedge fix on real MySQL (A18.4a)', ()
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    if (new URL(URL_).port === '3306') throw new Error('refusing to run against the production proxy port');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 10, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 10, timezone: 'Z' });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of [...TABLES].reverse()) await q(`DROP TABLE IF EXISTS \`${t}\``);
@@ -153,7 +160,7 @@ d('enrollment duplicate fence + scheduling-wedge fix on real MySQL (A18.4a)', ()
   });
 
   test('a lock held past the wait is ENROLL_BUSY and inserts nothing; released, the same enrollment goes through', async () => {
-    const holder = await mysql.createConnection({ uri: URL_ });
+    const holder = await mysql.createConnection({ ...TWIN.config });
     try {
       const [[got]] = await holder.query("SELECT GET_LOCK('seq_enroll_1_3003_0_0', 0) AS got");
       expect(got.got).toBe(1);

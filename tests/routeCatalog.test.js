@@ -317,7 +317,7 @@ describe('snapshots — a change here is a deliberate review', () => {
       'POST /api/readonly-keys', 'POST /internal/dropbox/create-folder', 'POST /internal/email-test/send', 'POST /internal/email/send', 'POST /internal/hook-replay',
       'POST /internal/mms/send', 'POST /internal/sequence/enroll', 'POST /internal/sms/send',
       '_ALL /mailbox-ingest', 'POST /process-domain-event/:id', 'POST /process-hook-execution/:id', 'POST /process-job/:id', '_ALL /process-jobs',
-      'POST /test-advance/:executionId', 'POST /workflows/test-step',
+      'POST /workflows/test-step',
     ]);
   });
 

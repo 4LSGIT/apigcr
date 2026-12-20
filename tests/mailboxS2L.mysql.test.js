@@ -8,7 +8,10 @@
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  * A fresh throwaway *_test database, loaded as tests/mailboxS2.mysql.test.js
- * describes (its header has the setup and the one-fresh-database protocol).
+ * describes (its header has the setup and the one-fresh-database protocol),
+ * on a scratch server: the URL needs an explicit port that is not 3306 (on a
+ * dev machine 3306 is production) and a database matching /^[a-z0-9_]+_test$/
+ * (tests/helpers/twinUrl.js), or the suite is skipped with nothing connected.
  * Worker run 2026-10-11: MySQL 8.0.46 and 8.4.6, all green.
  *
  * Mutation-checked here: the label half of isDraft removed (the fake account
@@ -29,8 +32,17 @@ jest.mock('../services/mailbox/imapTransport', () => {
 });
 jest.mock('../lib/alerting', () => ({ alert: jest.fn(async () => {}) }));
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[mailboxS2L.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
@@ -51,13 +63,7 @@ maybe('mailbox S2-L on real MySQL', () => {
   const gmsg = (uid, labels) => msg(uid, { providerId: hex(uid), labels, date: new Date(Date.UTC(2026, 9, 11, 9, uid)) });
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 6,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 6 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     const [[col]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mail_messages' AND COLUMN_NAME = 'in_inbox'");
     if (!Number(col.n)) throw new Error('apply ref/migrations/2026-10-11_mailbox_s2l_labels.sql to the test database first');

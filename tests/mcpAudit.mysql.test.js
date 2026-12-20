@@ -5,6 +5,11 @@
 //   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_mcp_audit_test \
 //     npx jest tests/mcpAudit.mysql.test.js
 //
+// A scratch server only: the URL needs an explicit port that is not 3306 (on a
+// dev machine 3306 is production) and a database matching /^[a-z0-9_]+_test$/
+// (tests/helpers/twinUrl.js), or the suite is skipped with nothing connected —
+// it DROPs readonly_query_log in the URL's database.
+//
 // Review r1 of S5a found the blocker this file exists for: the audit INSERT
 // named columns the table does not have (key_id, key_label, ip_address), the
 // failure was swallowed, and tests/mcpServer.test.js's SQL stub accepted the
@@ -17,9 +22,17 @@
 const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[mcpAudit.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const suite = TWIN.ok ? describe : describe.skip;
 
 function ddl() {
   const sql = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
@@ -35,7 +48,7 @@ suite('mcp logTool on the real readonly_query_log', () => {
   const req = (over = {}) => ({ db: conn, auth: { keyId: 77, scopes: ['sql.ro', 'casey.review'] }, ip: '10.1.2.3', headers: { 'user-agent': 'claude-code/2.0' }, ...over });
 
   beforeAll(async () => {
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query('DROP TABLE IF EXISTS readonly_query_log');
     await conn.query(ddl());
   });

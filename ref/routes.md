@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-19T19:16:29.632Z_  
-_900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL: 3_
+_Generated 2026-12-20T01:42:13.897Z_  
+_899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -1086,12 +1086,6 @@ _900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL:
 | POST | `/t/:token([A-Za-z0-9_\-]{10,40})/complete` | — | — |
 | GET | `/t/:token([A-Za-z0-9_\-]{10,40})/status.svg` | — | — |
 
-## /test-advance
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| POST | `/test-advance/:executionId` | `jwtOrApiKey` | — |
-
 ## /test-alert
 
 | Method | Path | Middlewares | Handler |
@@ -1160,4 +1154,4 @@ _900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL:
 
 ---
 
-_900 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 349, PUT: 42, _ALL: 3_
+_899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_

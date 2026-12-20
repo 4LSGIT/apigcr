@@ -113,7 +113,7 @@ Both paths use a per-credential MySQL `GET_LOCK` to prevent thundering-herd refr
 
 ### Refresh failure
 
-`refresh_failure_count` increments on each failed refresh, resets on success. At exactly count=2, `oauth_status` flips to `'refresh_failed'` and one alert fires to Pabbly (the existing alert URL used by `ringcentralService`). No further alerts fire from the same failure run; admin must re-authorize manually.
+`refresh_failure_count` increments on each failed refresh, resets on success. At exactly count=2, `oauth_status` flips to `'refresh_failed'` and one critical alert fires through `lib/alerting` (immediate email, SMS fallback). No further alerts fire from the same failure run; admin must re-authorize manually.
 
 ### Revoke
 

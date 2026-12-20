@@ -228,7 +228,6 @@ describe('3. who uses lib/dbLock, and who double-takes for the rollout', () => {
       'services/phoneConsentService.js',
       'services/phoneDeliveryService.js',
       'services/pipelineService.js',
-      'services/ringcentralService.js',
     ]);
   });
 

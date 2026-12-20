@@ -7,7 +7,10 @@
 // ref/database.sql's `appts` CREATE, so a width change in the schema reaches
 // this twin, and the composer's cap (APPT_SOURCE_MAX) has to agree with it.
 //
-// Run:  YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/yc_booking_src_test npx jest tests/bookingSrcTag.mysql.test.js
+// Run:  YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_booking_src_test npx jest tests/bookingSrcTag.mysql.test.js
+// A scratch server only: an explicit port that is not 3306 (on a dev machine 3306
+// is production), a database matching /^[a-z0-9_]+_test$/ (tests/helpers/twinUrl.js)
+// and a local host, or the suite is skipped with nothing connected.
 'use strict';
 
 process.env.CREDENTIALS_ENCRYPTION_KEY = process.env.CREDENTIALS_ENCRYPTION_KEY || 'x'.repeat(64);
@@ -19,9 +22,18 @@ const mysql = require('mysql2/promise');
 
 jest.mock('../lib/auth.jwtOrApiKey', () => (req, res, next) => next());
 const { composeApptSource } = require('../routes/booking')._test;
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[bookingSrcTag.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 
 // Production's sql_mode (ref/INFRA_GCP.md §7): no STRICT_TRANS_TABLES.
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -39,9 +51,7 @@ function apptSourceColumnDdl() {
 suite('appts.appt_source on the real engine — the composed tag fits the column, a 61st character would not', () => {
   let conn;
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     await conn.query('DROP TABLE IF EXISTS appts_appt_source_twin');
     await conn.query(`CREATE TABLE appts_appt_source_twin (

@@ -127,7 +127,7 @@ JWT-authenticated MMS sending. In `routes/internal/mms.js`. No mounting step —
 
 **Body:** `{ from, to, text, attachment_url }`
 
-Validates that `from` is an active RingCentral number in `phone_lines`. URL-only — no file upload. Delegates to `ringcentralService.sendMms()`.
+Validates that `from` is an active RingCentral number in `phone_lines`. URL-only — no file upload. Delegates to `phoneService.sendMms()`.
 
 ---
 

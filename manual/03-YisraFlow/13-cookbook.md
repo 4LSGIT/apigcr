@@ -1378,8 +1378,8 @@ await phoneService.sendSms(db, from, to, message);
 // Email — OBJECT
 await emailService.sendEmail(db, { from, to, subject, text, html, attachments, attachment_urls });
 
-// MMS — POSITIONAL (RC only)
-await ringcentralService.sendMms(db, from, to, text, country, buffer, filename, mimetype, url, rehost);
+// MMS — POSITIONAL (MMS-capable lines only)
+await phoneService.sendMms(db, from, to, text, attachmentUrl, { sentBy });
 ```
 
 **`/internal/mms/send`** takes `attachment_url` (singular). **Email** takes `attachment_urls` (plural).

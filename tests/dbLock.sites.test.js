@@ -14,8 +14,6 @@
  *   - routes/api.keyTasks.js takes 'yc_key_tasks_<root>' SINGLE: the
  *     per-database name only, 5 s wait — a bare name held elsewhere does not
  *     block it; the suffixed one held is the route's 503.
- *   - services/ringcentralService.js (dead module, never loaded) takes
- *     'rc_token_refresh' suffixed only, through lib/dbLock's statements.
  * The other sites are proven in their own suites: sequenceEngine
  * (sequences.enrollHardening), pipelineService (pipelineService),
  * oauthService (oauthService.lock), fieldDefReconciler (customFields.s3).
@@ -306,40 +304,6 @@ describe('routes/manage.js reschedule — the same book:<provider>, double take'
     const res = await reschedule();
     expect(res.status).toBe(500);
     expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-describe('services/ringcentralService.js — dead module, suffixed only', () => {
-  test('the refresh takes and releases rc_token_refresh through lib/dbLock, no bare name', async () => {
-    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
-    const realFetch = global.fetch;
-    try {
-      const raw = JSON.stringify({ access_token: 'a0', refresh_token: 'r0', expires_in: 0, access_issued_at: 1,
-        refresh_issued_at: Date.now(), refresh_token_expires_in: 86400 });
-      const w = lockWorld({
-        handle: (_s, s) => {
-          if (/^SELECT value FROM app_settings WHERE `key` = \?$/.test(s)) return [[{ value: raw }]];
-          if (/^REPLACE INTO app_settings/.test(s)) return [{ affectedRows: 1 }];
-          throw new Error(`unscripted: ${s}`);
-        },
-      });
-      const db = w.pool();
-      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ access_token: 'a1', refresh_token: 'r1', expires_in: 3600 }) }));
-      const rc = require('../services/ringcentralService');
-      await rc.loadToken(db);
-      const steps = lockSteps(w.log);
-      expect(steps.map(([, k, form, b]) => [k, form, b])).toEqual([
-        ['GET', 'suffixed', 'rc_token_refresh'], ['RELEASE', 'suffixed', 'rc_token_refresh'],
-      ]);
-      const get = w.log.find(([, s]) => /GET_LOCK/.test(s));
-      expect(get[1]).toBe(dbLock.getLockSql('lockAcquired'));
-      expect(get[2]).toEqual(['rc_token_refresh', 'rc_token_refresh', 'rc_token_refresh', 10]);
-    } finally {
-      global.fetch = realFetch;
-      jest.clearAllTimers();
-      jest.useRealTimers();
-    }
   });
 });
 

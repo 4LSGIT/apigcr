@@ -5261,8 +5261,8 @@ in 64; an over-long one, an error before, is hashed). Exact lists:
 refresh (`oauth_refresh_<id>`) also take the BARE pre-T5 name: suffixed first,
 bare second, released in reverse; a refused bare name releases the suffixed
 one at once and the site answers its usual busy answer — so a deploy's old
-revision still excludes them. Key tasks, the custom-field reconcile and the
-dead `ringcentralService` take the suffixed name only. `oauthService` takes its
+revision still excludes them. Key tasks and the custom-field reconcile take
+the suffixed name only. `oauthService` takes its
 lock pair on a pinned connection since T5 (before, through the pool, the
 RELEASE could land on another session and leave the lock on an idle one); a
 failed release destroys that connection, and every provider POST (refresh,

@@ -95,6 +95,11 @@ const SCAN_BLIND = {
   // Quo phone driver authenticates through its Connections credential. Its row
   // was deleted the same day; the key stays registered so the name is never reused.
   quo_api_key: 'no code reads it — the phone driver uses its Connections credential',
+  // Nothing reads it since services/ringcentralService.js was deleted
+  // (2026-12-20): the RingCentral phone driver authenticates through its
+  // Connections credential. Deleting its row is the SQL step of the legacy
+  // RingCentral checklist in startup/init.js.
+  rc_token: 'no code reads it — the phone driver uses its Connections credential',
   // Read only by an automation definition: the payment-failed workflow's
   // get_settings step (registered 2026-10-28; was an automation variable).
   payment_failed_cooldown_days: 'read by the payment-failed workflow, not by code',
@@ -121,6 +126,7 @@ const SCAN_BLIND = {
 const EXEMPT = {
   calendly_webhook_signing_key: 'no code reads it; its row was deleted 2026-10-28 (see SCAN_BLIND)',
   quo_api_key: 'no code reads it since services/quoService.js was deleted (2026-10-28); the phone driver uses its Connections credential',
+  rc_token: 'no code reads it since services/ringcentralService.js was deleted (2026-12-20); the phone driver uses its Connections credential',
   payment_failed_cooldown_days: 'read by the payment-failed workflow (get_settings), not by code',
   deadline_tasks_to: 'read by automation definitions only ({{setting.deadline_tasks_to.id}}), not by code',
   lead_followup_assignee: 'read by automation definitions only ({{setting.lead_followup_assignee.*}}), not by code',

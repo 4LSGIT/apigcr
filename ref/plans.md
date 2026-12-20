@@ -324,11 +324,14 @@ time-limited), never a bypass account.
   stands), and the page-host catch in `routes/pageLanding.js` (which now lets
   `NO_TENANT` through as a 500). Named locks are per database (P0-6):
   `lib/dbLock.js` builds every `GET_LOCK` name as `<base>:<DATABASE()>` in SQL,
-  on the connection that takes it, at all seven sites (the audit listed
-  five). During the rollout an old revision still takes the bare name, so
+  on the connection that takes it, at all six sites (the audit listed
+  five; a seventh at T5, the dead `services/ringcentralService.js`, is
+  deleted). During the rollout an old revision still takes the bare name, so
   the sites where a two-minute loss of exclusion matters take BOTH, suffixed
   then bare (`dbLock.ROLLOUT_ALSO_BARE`). A follow-up slice deletes that
-  constant and every `alsoBare` option — only once every serving revision is
+  constant and every `alsoBare` option (and rewrites
+  `tests/sequences.enrollHardening.mysql.test.js`, which holds and checks the
+  bare `seq_enroll_…` names) — only once every serving revision is
   this one or newer, with no base string changed in the same slice, and
   before a second tenant exists (the bare name is the one thing two tenants
   would still share). The registry (`yc_master`) must refuse a schema name
@@ -339,9 +342,11 @@ time-limited), never a bypass account.
   `services/pipelineService.js` swallow a failed release and return the
   connection to the pool, where it may still hold its lock until the
   connection is recycled (booking, manage, enrollment, OAuth refresh and the
-  reconciler destroy it); five older `*.mysql.test.js` twins gate on a
-  `_test` database name but not on the port, so a URL without one dials 3306
-  (`tests/helpers/twinUrl.js` is the gate to move them to). Tokens belong to a tenant (P0-7, bar
+  reconciler destroy it); nine `*.mysql.test.js` twins are judged by
+  `tests/helpers/twinUrl.js` at module scope, and the rest still gate inside
+  a hook — most on a `_test` database name alone, so a URL without a port
+  dials 3306 — each named with its gate in `tests/twinUrl.sweep.test.js`
+  EXEMPT, the list to move them off. Tokens belong to a tenant (P0-7, bar
   `JWT_VERSION`): one shared `JWT_SECRET`, a `tn` claim stamped by every mint
   and checked at every verify, and the tenant inside the signed bytes of the
   upload ticket and the booking signature — all through `lib/tokenTenant.js`,
@@ -2545,11 +2550,6 @@ the native-side leftovers it surfaced.)
 (`rc_messages_log.sent_by` / `email_log.sent_by`, `lib/sentBy.js`; AI_CONTEXT
 "Who sent it".)
 
-- **`services/ringcentralService.js` is dead** — its `sendSms` / `sendMms`
-  still INSERT into `rc_messages_log` (without `sent_by`) and nothing calls
-  them: every send goes through `phoneService`. Delete the two functions (or
-  the file, after a sweep for its other exports) so no future caller writes
-  an unattributed row through it.
 - **A scheduled mail send under live View-as is the target's** — the job
   stores `req.auth.userId` at scheduling time, and `runScheduledSend` sends
   as that user; an immediate send records the actor. Live View-as is SU-only,
@@ -2691,7 +2691,7 @@ Active surfaces with known next steps.
 - **Custom fields: per-case-type scoping as data (if it gets common).** Since 2026-10-06 a case field meant for some types is a `show_when` on `case_type` (one Custom Fields section, mounted by every Case Details variant). `show_when` v1 is ONE condition, so a type-scoped field cannot also carry a second condition. If that bites, add a first-class `case_types` (JSON list) to `field_defs`, ANDed with `show_when`, rather than growing v1 into and/or trees.
 
 
-- **SMS auth-only migration (active now, not really "future").** `ringcentralService.js` moves from `app_settings.rc_token` + parallel OAuth state to `buildHeadersForCredential(db, credential_id, url)`. Quo is done: its phone driver authenticates through its credential, and the dead `quoService.js` / `smsService.js` were deleted 2026-10-28. Cleanup deletes `loadToken`, `refreshAccessToken`, the boot-time load, and the `routes/internal/mms.js` `loadToken` middleware. The same pattern applies to email (`emailService.js`) once SMS is done — `email_credentials.smtp_pass` (ENCv1-encrypted since 2026-10-08) also goes away as part of email's migration to Connections.
+- **SMS auth-only migration — done for SMS.** Both phone drivers authenticate through their Connections credential (`buildHeadersForCredential(db, credential_id, url)`); the dead `quoService.js` / `smsService.js` were deleted 2026-10-28 and `ringcentralService.js` (with its `app_settings.rc_token` OAuth state) 2026-12-20. What is left of the RingCentral retirement is the checklist in `startup/init.js` (`routes/ringcentral.js`, the `rc_token` row). The same pattern applies to email (`emailService.js`) once SMS is done — `email_credentials.smtp_pass` (ENCv1-encrypted since 2026-10-08) also goes away as part of email's migration to Connections.
 
 ---
 
@@ -2847,7 +2847,7 @@ Active surfaces with known next steps.
 
 - **Cloud Scheduler interval.** Currently 5 minutes (set conservatively at launch). Drop to ~30 seconds when comfortable. Pure GCP config change, no code.
 
-- **Single-instance vs multi-instance Cloud Run rate-limiting.** Bottleneck limiters in `ringcentralService` are per-process — multiple instances each have their own limiter and don't coordinate. Latent issue at current volume. Future fix is Cloud Tasks per-credential queues; design captured in the shelved driver doc §2.10. Don't act unless rate-limit failures actually surface.
+- **Single-instance vs multi-instance Cloud Run rate-limiting.** The Bottleneck limiter in `services/adapters/phone/ringcentral.js` is per-process — multiple instances each have their own limiter and don't coordinate. Latent issue at current volume. Future fix is Cloud Tasks per-credential queues; design captured in the shelved driver doc §2.10. Don't act unless rate-limit failures actually surface.
 
 ---
 

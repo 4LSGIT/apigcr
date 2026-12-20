@@ -7,7 +7,9 @@
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3321/yc_d3_test npx jest tests/keyTasks.mysql.test.js --runInBand
- * The database name must end in _test; this suite DROPS and recreates tasks,
+ * A scratch server only: the URL needs an explicit port that is not 3306 and a
+ * database matching /^[a-z0-9_]+_test$/ (tests/helpers/twinUrl.js), or the
+ * suite is skipped with nothing connected. This suite DROPS and recreates tasks,
  * log, scheduled_jobs, app_settings (production DDL from ref/database.sql —
  * i.e. the PRE-D3 schema), readonly_api_keys, admin_audit_log,
  * jwt_api_audit_log, users, contacts, cases. Needs the tz tables
@@ -53,9 +55,17 @@ const emailService = require('../services/emailService');
 const script = require('../scripts/accessD3TaskSessionKey');
 const taskService = require('../services/taskService');
 const { hashKey } = require('../lib/auth.readonly');
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[keyTasks.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 /** CREATE + index/auto-increment ALTER blocks for `tables`, line-based (COMMENTs carry ';'). */
 function schemaFor(tables) {
@@ -94,9 +104,7 @@ d('D3 session-key tasks on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 30, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 30, timezone: 'Z' });
     const PROD = ['tasks', 'log', 'scheduled_jobs', 'app_settings'];
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of [...PROD, 'readonly_api_keys', 'admin_audit_log', 'jwt_api_audit_log', 'users', 'contacts', 'cases']) {

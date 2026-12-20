@@ -15,7 +15,10 @@
  *   mysql -uroot -e "CREATE DATABASE yc_phdel_test CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
  *   mysql -uroot yc_phdel_test < ref/database.sql
  *   mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -uroot mysql   # a fresh server: else CONVERT_TZ is NULL and ingest fails
- *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/yc_phdel_test npx jest --runInBand tests/phoneDelivery.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_phdel_test npx jest --runInBand tests/phoneDelivery.mysql.test.js
+ * A scratch server only: the URL needs an explicit port that is not 3306 (on a
+ * dev machine 3306 is production) and a database matching /^[a-z0-9_]+_test$/
+ * (tests/helpers/twinUrl.js), or the suite is skipped with nothing connected.
  * The migration script runs INSIDE the suite (and again, asserting
  * idempotence), so the suite is green whether or not ref/database.sql already
  * carries the delivery columns (it will after the live apply + next commit).
@@ -24,8 +27,17 @@
  */
 'use strict';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[phoneDelivery.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 maybe('phone-delivery S1 on real MySQL', () => {
@@ -60,11 +72,8 @@ maybe('phone-delivery S1 on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname.slice(1))) throw new Error('refusing: database name must end in _test');
     pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port || 3306), user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database: u.pathname.slice(1),
+      ...TWIN.config,
       timezone: 'Z', connectionLimit: 4, multipleStatements: false,
       charset: 'utf8mb4_general_ci',
     });

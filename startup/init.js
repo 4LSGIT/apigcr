@@ -128,16 +128,10 @@ module.exports = async function init({
 
 // ── Legacy RingCentral cleanup checklist (still pending) ──
 // NOTE step 5 is SUPERSEDED: this file now hosts the Cloud Tasks warmup
-// and must NOT be deleted. Steps 1–4 and the SQL remain valid.
-// # 1. Verify zero references remain
-// grep -rn "smsService\|quoService\|ringcentralService" --include="*.js" \
-//   | grep -v node_modules | grep -v "\.claude/worktrees" | grep -v local/files
-// # Expected: only doc-comment hits in services/oauthService.js. No active require()s.
-
-// # 2. Delete the legacy service files
-// rm services/smsService.js
-// rm services/quoService.js
-// rm services/ringcentralService.js
+// and must NOT be deleted. Step 3 and the SQL remain valid.
+// # 1–2. DONE: the legacy service files are deleted — services/smsService.js
+// #    and services/quoService.js 2026-10-28, services/ringcentralService.js
+// #    2026-12-20 (nothing required it).
 
 // # 3. After 1+ week of empty [LEGACY-RINGCENTRAL] traps in Cloud Run logs:
 // rm routes/ringcentral.js

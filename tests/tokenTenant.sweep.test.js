@@ -82,7 +82,6 @@ describe('who asks whether jest is running (lib/, routes/, services/, startup/, 
     'lib/publicHosts.js': 'never lazy-open a pool under jest (refresh)',
     'lib/tenant.js': 'the no-ambient tally stays off under jest; the _test seam exists only under jest',
     'lib/tokenTenant.js': 'the one request-tenant allowance (ofHolder)',
-    'routes/test_wf_advance.js': "NODE_ENV === 'development' adds a stack to a 500 body; not a jest branch",
   };
   const WIDE = [...FILES, ...walk('startup'), 'server.js'].sort();
 

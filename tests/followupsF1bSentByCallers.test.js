@@ -206,8 +206,8 @@ const INVENTORY = {
   'services/portalCallbackService.js': [A('sendSms', 'callback cancel notice'), A('sendEmail', 'callback cancel notice')],
   'services/taskService.js': [A('sendEmail', 'task assigned'), A('sendSms', 'task assigned'), A('sendEmail', 'task completed (carries the assignee\'s note; still a system notice)')],
 };
-// The send services themselves and the adapters define, not call; ringcentralService.js is dead (ref/plans.md).
-const NOT_CALLERS = new Set(['services/phoneService.js', 'services/emailService.js', 'services/ringcentralService.js']);
+// The send services themselves and the adapters define, not call.
+const NOT_CALLERS = new Set(['services/phoneService.js', 'services/emailService.js']);
 
 function jsFiles(dir) {
   return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {

@@ -9,7 +9,7 @@
 // thing keeping us under it. Do NOT remove until the queue cutover takes
 // over rate limiting.
 //
-// MMS quirks preserved from the legacy ringcentralService:
+// MMS quirks preserved from the legacy RingCentral service (deleted):
 //   - Strip Content-Type parameters (qs=, charset=, boundary=) before
 //     forwarding to RC; RC's media-type check doesn't normalize and
 //     rejects e.g. "application/pdf; qs=0.001" with MSG-348.

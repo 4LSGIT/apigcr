@@ -8,8 +8,8 @@
 //   - the Connections admin UI (Slice 3)             — refreshTokens, revokeTokens
 //
 // All state lives in the credentials table plus a small in-process refresh
-// dedup map. No module-level token cache (unlike services/ringcentralService.js,
-// which is single-tenant); credentials here are multi-tenant.
+// dedup map. No module-level token cache (unlike the legacy RingCentral
+// service, deleted, which was single-tenant); credentials here are multi-tenant.
 //
 // Concurrency model — TWO layers:
 //   1. Cross-instance: MySQL GET_LOCK on 'oauth_refresh_<id>:<DATABASE()>'

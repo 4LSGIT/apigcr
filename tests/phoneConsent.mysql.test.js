@@ -13,7 +13,9 @@
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3377/yc_p2_test npx jest tests/phoneConsent.mysql.test.js --runInBand
- * The database name must end in _test; this suite DROPS and recreates the
+ * A scratch server only: the URL needs an explicit port that is not 3306 and a
+ * database matching /^[a-z0-9_]+_test$/ (tests/helpers/twinUrl.js), or the
+ * suite is skipped with nothing connected. This suite DROPS and recreates the
  * tables below in it — contacts / contact_phones / case_relate / cases /
  * tasks / scheduled_jobs / app_settings cloned line-by-line from
  * ref/database.sql (with their ALTER blocks: keys, the active-only unique
@@ -40,9 +42,17 @@ const alerting = require('../lib/alerting');
 const calendarService = require('../services/calendarService');
 const svc = require('../services/phoneConsentService');
 const { CONSENT_TABLES: COMM, consentStatements } = require('./helpers/consentSchema');
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[phoneConsent.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['contacts', 'contact_phones', 'case_relate', 'cases', 'tasks', 'scheduled_jobs', 'app_settings', 'phone_lines', 'phone_event_log', 'system_alerts', 'users'];
 // Tables siblings create that hold an FK into ours (consentCore twin:
@@ -119,10 +129,7 @@ d('inbound SMS opt-out on real MySQL', () => {
   });
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    if (new URL(URL_).port === '3306') throw new Error('refusing to run against the production proxy port');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 12, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 12, timezone: 'Z' });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
   });
   beforeEach(async () => {
