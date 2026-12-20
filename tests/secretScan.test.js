@@ -72,12 +72,44 @@ describe('real secrets are refused', () => {
       'Slack token': 'xoxb-' + '1234567890-abcdefghij',
       'Slack webhook URL': 'https://hooks.slack.com/services/T0ABCDEF/B0ABCDEF/' + base62(24),
       'Stripe live key': 'sk_live_' + base62(24),
+      'automation webhook URL': 'https://hooks.zapier.com/hooks/catch/1234567/abc1xyz/',   // secret-scan: allow (fake)
       'JWT': 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.' + base62(43),
       // fixed, not base62(22): a random body can lack a class and miss by design
       'unsubscribe token URL': '/u/aB3dEf7hIj9kLm1nOp5qRs',   // secret-scan: allow
     };
     expect(Object.keys(samples).sort()).toEqual(RULES.map(r => r.name).filter(n => !n.startsWith('YisraCase')).sort());
     for (const [rule, s] of Object.entries(samples)) expect(rulesHit(`x = "${s}"`)).toContain(rule);
+  });
+});
+
+describe('automation webhook URLs (the last-resort alert webhook, 2026-12-20)', () => {
+  test('each vendor shape trips', () => {
+    for (const u of [
+      'https://discord.com/api/webhooks/123456789012345678/' + base62(40),
+      'https://discordapp.com/api/webhooks/123456789012345678/' + base62(40),
+      'https://hooks.zapier.com/hooks/catch/1234567/abc1xyz/',   // secret-scan: allow (fake)
+      'https://hook.us1.make.com/' + base62(32).toLowerCase(),
+      'https://hook.integromat.com/' + base62(32).toLowerCase(),
+      'https://connect.pabbly.com/workflow/sendwebhookdata/' + base62(40),
+      'https://connect.pabbly.com/webhook-listener/webhook/' + base62(40) + '/' + base62(40),
+      'https://maker.ifttt.com/trigger/page_me/with/key/' + base62(22),
+      'https://maker.ifttt.com/trigger/page_me/json/with/key/' + base62(22),
+      'https://contoso.webhook.office.com/webhookb2/' + base62(36) + '@' + base62(36),
+      'https://prod-12.westus.logic.azure.com:443/workflows/' + base62(32) + '/triggers/manual/paths/invoke?sig=x',
+      'https://default1234.12.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/' + base62(32) + '/triggers/manual',
+      'https://chat.googleapis.com/v1/spaces/AAAA' + base62(7) + '/messages?key=x&token=y',
+      'https://eo' + base62(14).toLowerCase() + '.m.pipedream.net',
+      'https://ntfy.sh/' + base62(16),
+    ]) expect({ u, hits: rulesHit(`x = "${u}"`) }).toEqual({ u, hits: ['automation webhook URL'] });
+  });
+
+  test('vendor pages, docs links and fake fixture URLs pass', () => {
+    for (const u of [
+      'https://zapier.com/apps/webhook/integrations', 'https://hooks.zapier.com/hooks/catch/',
+      'https://discord.com/developers/docs/resources/webhook', 'https://www.make.com/en/help/tools/webhooks',
+      'https://connect.pabbly.com/', 'https://ntfy.sh/', 'https://ntfy.sh/docs', 'https://ifttt.com/maker_webhooks',
+      'https://lr-hook.example.invalid/catch/FAKEPATHTOKEN987',
+    ]) expect({ u, hits: scanLine(`x = "${u}"`) }).toEqual({ u, hits: [] });
   });
 });
 

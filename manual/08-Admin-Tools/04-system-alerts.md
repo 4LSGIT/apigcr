@@ -52,6 +52,26 @@ are one row with an occurrence count rather than a hundred rows.
 So an OAuth outage can still page you by email, and an SMTP outage can still
 page you by SMS. If both are quiet, suspect something broader than either.
 
+### The last resort — when a critical alert reached nobody
+
+If a **critical** alert's email fails and its SMS fallback reaches no one (or
+no number / line is set up), the app posts one short message to an outside
+webhook, which notifies by a channel that is neither our mailbox nor
+RingCentral. The main case is the database being down: email and SMS both read
+their settings from it, so both go quiet together.
+
+- The message says only *that* a critical alert went undelivered — never its
+  title or text (alerts can quote client data; the receiver is a third party).
+  Look in this screen (or the Cloud Run logs, if the database is down) for what
+  it was.
+- At most one per 15 minutes per server instance.
+- Never for the digest, and never for a critical alert held back by its
+  once-an-hour throttle.
+- The webhook address is a server setting (`ALERT_LAST_RESORT_URL`), not
+  something on a settings page. Unset, there is no last resort.
+- To check it works: `node scripts/alertLastResortTest.js --dry-run`, then
+  without `--dry-run` for one real test message.
+
 ---
 
 ## Technical reference
@@ -60,6 +80,8 @@ page you by SMS. If both are quiet, suspect something broader than either.
 
 ```
 lib/alerting.js                  alert() + runErrorSweep()
+lib/alertLastResort.js           The last-resort webhook (critical, nothing delivered)
+scripts/alertLastResortTest.js   Operator test fire (--dry-run sends nothing)
 routes/admin.systemAlerts.js     This screen's API
 routes/api.systemStatus.js       The banner's counts
 public/systemAlerts.html         UI (iframed in the Admin tab)

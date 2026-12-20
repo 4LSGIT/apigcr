@@ -28,6 +28,26 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Alerting — the last-resort webhook (12-20; no alerting section yet — manual
+  08-Admin-Tools/04 is authoritative):** when a CRITICAL `alert()`'s immediate email
+  AND its SMS fallback both fail (an SMS skipped for no number / no line counts as
+  failed), or its delivery path throws before both have answered, `alert()` AWAITS
+  `lib/alertLastResort.js` `fire({reason})` — reasons `email_and_sms_failed` |
+  `delivery_path_threw` | `test`, a closed set. Invariants: (1) NO database read on that
+  path — the dead database is the case it exists for (both channels read app_settings),
+  pinned by a db whose every method throws; (2) the body is fixed and content-free,
+  exactly `{source, event:'critical_alert_undelivered', reason, at, revision, commit,
+  test}` — alerts quote client data and the receiver is a third party; (3) target is env
+  `ALERT_LAST_RESORT_URL` (platform-level, never per tenant, not a settings key), https
+  only, unset = inert; never logged or returned, in any part; (4) at most one real request
+  per 15 min per PROCESS (the window starts when a request is made, answered or not; a
+  test fire bypasses it and does not start it); POST, `redirect:'error'`, 5 s bound,
+  never throws; (5) never for the digest (it has its own SMS fallback), nor for a critical
+  the once/hour throttle or its dedup_key held back — nothing was attempted. `tests/jest.setup.js`
+  blanks the var so no suite reaches the real receiver (dotenv never overwrites a present
+  key). Operator test fire: `scripts/alertLastResortTest.js [--dry-run]`. Not wired to
+  `POST /api/alert/it` (synchronous — a failed send is already its caller's 502). Tests:
+  `tests/alertLastResort.test.js`, `tests/alertingLastResort.test.js`.
 - **Hosts — the `hosts` table (hosts-routes S3a, 12-08):** the firm's public hosts are
   rows, not a setting (`landing_hosts` is no longer read; its row is deleted by
   `scripts/hostsS3aMigrate.js --retire-setting`): `hostname` (unique, lower-case),

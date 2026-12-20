@@ -21,7 +21,10 @@
  *   Common provider secrets: private-key blocks, AWS access key ids, Anthropic
  *   (sk-ant-…) and OpenAI (sk-…/sk-proj-…) keys, Google API keys (AIza…),
  *   GitHub tokens (ghp_/gho_/ghu_/ghs_/ghr_, github_pat_), Slack tokens
- *   (xox?-) and incoming-webhook URLs, Stripe live keys, and literal JWTs.
+ *   (xox?-) and incoming-webhook URLs, automation / chat webhook URLs whose
+ *   path is the credential (Discord, Zapier, Make, Pabbly, IFTTT, Teams, Logic
+ *   Apps / Power Automate, Google Chat, Pipedream, ntfy), Stripe live keys,
+ *   and literal JWTs.
  *
  * FIXTURE DISCRIMINATION (deliberate): tests mint key-SHAPED strings —
  * 'yck_not_a_real_key', 'yci_test_internal', 'ycro_legacy'. Those are words
@@ -61,6 +64,25 @@ const RULES = [
   { name: 'GitHub token', re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/ },
   { name: 'Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
   { name: 'Slack webhook URL', re: /hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/ },
+  // Automation / chat webhook URLs whose PATH is the credential (anyone holding
+  // the URL can post). Added with the last-resort alert webhook (2026-12-20),
+  // whose real URL lives only in env ALERT_LAST_RESORT_URL. Vendor shapes,
+  // not "any long path": a generic rule would trip on every hashed asset
+  // name. Every repeat is bounded (the validator-regex rule).
+  { name: 'automation webhook URL', re: new RegExp([
+    /discord(?:app)?\.com\/api\/webhooks\/\d{5,25}\/[A-Za-z0-9_-]{20,}/,              // Discord
+    /hooks\.zapier\.com\/hooks\/catch\/\d{1,15}\/[A-Za-z0-9]{4,}/,                   // Zapier
+    /hook\.(?:[a-z0-9]{1,10}\.)?(?:make|integromat)\.com\/[A-Za-z0-9]{16,}/,           // Make
+    /connect\.pabbly\.com\/workflow\/sendwebhookdata\/[A-Za-z0-9+\/=_-]{16,}/,        // Pabbly
+    /connect\.pabbly\.com\/webhook-listener\/webhook\/[A-Za-z0-9+=_-]{16,}/,          // Pabbly (webhook listener)
+    /maker\.ifttt\.com\/trigger\/[^\s\/]{1,100}\/(?:json\/)?with\/key\/[A-Za-z0-9_-]{10,}/, // IFTTT
+    /\.webhook\.office\.com\/webhookb2\/[A-Za-z0-9@-]{8,}/,                             // Teams
+    /logic\.azure\.com(?::443)?\/workflows\/[A-Za-z0-9]{8,64}\/triggers\//,             // Logic Apps / old Power Automate
+    /powerplatform\.com(?::443)?\/powerautomate\/automations\/direct\/workflows\/[A-Za-z0-9]{8,64}/, // Power Automate
+    /chat\.googleapis\.com\/v1\/spaces\/[A-Za-z0-9_-]{4,40}\/messages\?key=/,          // Google Chat
+    /\b[a-z0-9]{10,40}\.m\.pipedream\.net/,                                             // Pipedream
+    /\bntfy\.sh\/[A-Za-z0-9_-]{8,64}/,                                                   // ntfy topic
+  ].map((r) => r.source).join('|')) },
   { name: 'Stripe live key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/ },
   { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}/ },
   // Unsubscribe-token URL (C6c, after a live one rode a captured SES event's

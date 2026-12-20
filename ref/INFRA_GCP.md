@@ -182,6 +182,14 @@ export command). Non-secret values inline.
   since `services/dropboxServiceLegacy.js` was deleted (2026-12-19; Dropbox auth is
   a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
+- **Alerting:** `ALERT_LAST_RESORT_URL` (secret — the URL is the credential) — the
+  last-resort webhook `lib/alertLastResort.js` posts a fixed, content-free JSON to when a
+  CRITICAL alert's email and SMS both failed (the database down is the main case). A
+  platform-level value: one receiver for the whole service, never per tenant, not an
+  app_settings key. https only; unset = inert. The receiving flow must notify by a channel
+  that is NOT our mailbox and NOT RingCentral, or it goes quiet with them. Test it with
+  `node scripts/alertLastResortTest.js` (`--dry-run` first) from a checkout whose `.env`
+  holds it.
 
 ## 6. Rebuild runbook (dependency order)
 

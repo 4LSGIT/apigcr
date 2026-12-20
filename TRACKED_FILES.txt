@@ -22,6 +22,7 @@ lib/aiPrompts/echo.js
 lib/aiPrompts/followupTriage.js
 lib/aiPrompts/index.js
 lib/aiPrompts/reportBuild.js
+lib/alertLastResort.js
 lib/alerting.js
 lib/apiKeys.js
 lib/appBuild.js
@@ -965,6 +966,7 @@ scripts/accessD1ParentKey.js
 scripts/accessD3TaskSessionKey.js
 scripts/accessSec3SensitiveTier.js
 scripts/add-path-headers.js
+scripts/alertLastResortTest.js
 scripts/apptLengthSmallint.js
 scripts/auditLogCredHeaderScrub.js
 scripts/b2SchedulerKeySwap.sh
@@ -1449,8 +1451,10 @@ tests/aiService.stream.test.js
 tests/aiService.wai.test.js
 tests/aiServiceConverse.test.js
 tests/aimatch.service.test.js
+tests/alertLastResort.test.js
 tests/alertSink.tenant.test.js
 tests/alertingDigestCta.test.js
+tests/alertingLastResort.test.js
 tests/alertingSmsCooldown.test.js
 tests/alertingStartLatency.test.js
 tests/alertingStuckEnrollments.test.js
