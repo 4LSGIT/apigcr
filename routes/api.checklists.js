@@ -1190,6 +1190,28 @@ const docsRateLimit = rateLimit({
   message: { status: 'error', message: 'Too many requests, please try again shortly.' }
 });
 
+/**
+ * Whose page the document-request page is: the CASE's brand — the page is
+ * about that one case, so its cases.brand_id is the stamp (lib/pageBrand;
+ * NULL = the firm, whatever host served the request). null = the firm, and
+ * public/docReq.html then shows what it always showed. A brand: what the page
+ * may print for it (pageBrand.identity) — '' for what the brand lacks; the
+ * page prints nothing there, never the firm's value. Never throws: a case or
+ * brand that cannot be read is the firm's page.
+ */
+async function docsPageBrand(req, caseId) {
+  try {
+    const { pageBrand, identity } = require('../lib/pageBrand');
+    const [[row]] = await req.db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [caseId]);
+    const brand = await pageBrand(req, req.db, { stamped: row ? row.brand_id : null });
+    if (!brand) return null;
+    const { name, logo_url, site_url, favicon_url, phone, email } = identity(brand);
+    return { name, logo_url, site_url, favicon_url, phone, email };
+  } catch (_) {
+    return null;
+  }
+}
+
 // GET /api/public/docs/:caseId
 router.get('/api/public/docs/:caseId', docsRateLimit, async (req, res) => {
   try {
@@ -1221,7 +1243,8 @@ router.get('/api/public/docs/:caseId', docsRateLimit, async (req, res) => {
 
     res.json({
       name: primary.contact_fname,
-      items: items.map(i => i.name)
+      items: items.map(i => i.name),
+      brand: await docsPageBrand(req, caseId)
     });
   } catch (err) {
     console.error('GET /api/public/docs/:caseId error:', err);

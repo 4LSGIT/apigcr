@@ -3460,7 +3460,8 @@ with the other two tabs".
 
 `lib/pageBrand.js` is the rule; the video page and the `/r/` dead-link page ask it. Not yet:
 
-- **The document-request page** (`/docReq`) — the firm's logo, name and phone as literals; it knows its case, so the case's brand is there to read.
+- **The document-request page before its list answers** has the firm's title and icons in its static head (a link preview keeps them), shows the firm's logo when the list cannot be loaded, and shows no logo at all while a stalled request is pending. A neutral static head would fix the first for brands and change the firm's preview.
+- **The text and email that carry the document-request link** (`routes/api.sending.js`) name `DOCS@4LSG.COM` and the app host for every case; the page they open is the case's brand's since 2026-12-21.
 - **A form's page** (`/forms/render.html`) — no logo or icon; the firm's accent colour. `?case_id` names a case. The static files it loads stay the same for every host (the front door's `prove` reads them).
 - **The `/c/` and `/d/` page shells** show the product's name, not the firm's or a brand's.
 - **A brand with no `favicon_url`** keeps the firm's three built-in icons on its booking and manage pages.

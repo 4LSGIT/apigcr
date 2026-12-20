@@ -26,6 +26,13 @@
     .container { max-width: 680px; margin: 0 auto; }
 
     .logo { display: block; margin: 0 auto 20px; max-width: 220px; }
+    /* Whose logo is not known until the case's list answers (a brand's case shows
+       the brand's): its place is kept, the picture waits. A brand's logo has no
+       known proportions and an SVG may have no size of its own: a definite height. */
+    #brand-head { visibility: hidden; text-align: center; }
+    #brand-head.ready { visibility: visible; }
+    .logo.brand-logo { height: 96px; width: auto; max-width: 220px; object-fit: contain; }
+    .brand-name { margin: 0 auto 20px; font-size: 20px; font-weight: bold; color: #333; overflow-wrap: anywhere; }
 
     .card {
       background: #fff;
@@ -117,9 +124,11 @@
 <body>
 
 <div class="container">
+  <div id="brand-head">
   <a href="https://legalsolutions.group" target="_blank" rel="noopener">
     <img class="logo" src="https://iili.io/Jy2nXHv.md.png" alt="Legal Solutions Group">
   </a>
+  </div>
 
   <div id="loading"><i class="fa-solid fa-spinner fa-spin-pulse fa-10x"></i><br><br>Loading your document list…</div>
   <div id="error-msg"></div>
@@ -166,7 +175,7 @@
       </form>
     </div>
 
-    <p class="footer-note">
+    <p class="footer-note" id="footer-note">
       Questions? Call our office at
       <a href="tel:2484179800">248-417-9800</a>
       or email
@@ -195,6 +204,7 @@ if (!caseId) {
   fetch(`/api/public/docs/${caseId}`)
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(data => {
+      applyPageBrand(data.brand);
       document.getElementById('loading').style.display = 'none';
       document.getElementById('main').style.display = 'block';
 
@@ -481,7 +491,67 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+// ── Whose page ──────────────────────────────────────
+// The case's brand, from the list's answer (`brand`; null = the firm, and the
+// page stays exactly as written above). A brand's page shows ONLY the brand's
+// values, built with DOM calls (no markup from a value): its logo — its name as
+// text without one — linked to its site when it has one, its tab icon (none
+// without one: the firm's three are removed), its name in the title, and its
+// phone / email in the Questions line (no line with neither).
+function httpUrl(v) { return typeof v === 'string' && /^https?:\/\//i.test(v) ? v : ''; }
+function applyPageBrand(b) {
+  const head = document.getElementById('brand-head');
+  try {
+    if (b && typeof b === 'object') {
+      const name = String(b.name || '');
+      const logo = httpUrl(b.logo_url), site = httpUrl(b.site_url), icon = httpUrl(b.favicon_url);
+      let mark;
+      if (logo) {
+        mark = document.createElement('img');
+        mark.className = 'logo brand-logo'; mark.src = logo; mark.alt = name;
+      } else {
+        mark = document.createElement('div');
+        mark.className = 'brand-name'; mark.textContent = name;
+      }
+      head.textContent = '';
+      if (site) {
+        const a = document.createElement('a');
+        a.href = site; a.target = '_blank'; a.rel = 'noopener';
+        a.style.color = 'inherit'; a.style.textDecoration = 'none';
+        a.appendChild(mark); head.appendChild(a);
+      } else {
+        head.appendChild(mark);
+      }
+      document.title = name ? 'Documents Needed | ' + name : 'Documents Needed';
+      document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(l => l.remove());
+      if (icon) {
+        const l = document.createElement('link');
+        l.rel = 'icon'; l.href = icon; document.head.appendChild(l);
+      }
+      const note = document.getElementById('footer-note');
+      const phone = String(b.phone || '').trim(), email = String(b.email || '').trim();
+      const digits = phone.replace(/\D/g, '');
+      const shown = digits.length === 10 ? digits.slice(0, 3) + '-' + digits.slice(3, 6) + '-' + digits.slice(6) : phone;
+      note.textContent = '';
+      if (!phone && !email) {
+        note.style.display = 'none';
+      } else {
+        const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.textContent = text; return a; };
+        note.appendChild(document.createTextNode(phone ? 'Questions? Call our office at ' : 'Questions? Email '));
+        if (phone) note.appendChild(link('tel:' + phone.replace(/[^0-9+]/g, ''), shown));
+        if (phone && email) note.appendChild(document.createTextNode(' or email '));
+        if (email) note.appendChild(link('mailto:' + email, email));
+      }
+    }
+  } catch (_) {
+    // Whose logo is cosmetic: it never costs the client their list.
+  } finally {
+    head.classList.add('ready');
+  }
+}
+
 function showError(msg) {
+  applyPageBrand(null);
   document.getElementById('loading').style.display = 'none';
   const err = document.getElementById('error-msg');
   err.style.display = 'block';

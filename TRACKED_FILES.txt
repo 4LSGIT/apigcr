@@ -1748,6 +1748,7 @@ tests/dbmigrateParity.test.js
 tests/decisionResume.order.test.js
 tests/decisionsExecutionUrl.test.js
 tests/deepLinks.test.js
+tests/docReqBrand.test.js
 tests/docReqUploadComplete.test.js
 tests/docsIntakeLog.test.js
 tests/documentGenerateFn.test.js
