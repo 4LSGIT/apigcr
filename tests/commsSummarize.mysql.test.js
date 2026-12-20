@@ -28,8 +28,17 @@
 
 'use strict';
 
-const URL_  = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[commsSummarize.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['users', 'system_alerts', 'alert_state', 'app_settings', 'scheduled_jobs', 'credentials', 'ai_calls',
   'contacts', 'contact_phones', 'case_relate', 'cases', 'phone_event_log'];
@@ -117,9 +126,7 @@ maybe('comms archive S3 summaries on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 8, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 8, timezone: 'Z' });
     pool.on('connection', (c) => { c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`); });
     for (const t of ['comms_transcripts', 'comms_stt_jobs', 'comms_no_transcribe', 'comms_summaries', 'comms_eval_items']) await pool.query(`DROP TABLE IF EXISTS ${t}`);
     await schema.build(pool, TABLES);

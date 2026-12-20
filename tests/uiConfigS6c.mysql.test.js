@@ -33,8 +33,17 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const svc = require('../services/uiConfigService');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[uiConfigS6c.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const ROOT = path.join(__dirname, '..');
 const MIGRATION = path.join(ROOT, 'ref', 'migrations', '2026-10-16_ui_custom_s31_ui_config.sql');
 
@@ -43,9 +52,7 @@ d('S6c: the firm default layout on real MySQL', () => {
   const q = async (sql, p) => (await pool.query(sql, p))[0];
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 8, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 8, timezone: 'Z' });
     for (const t of ['ui_config_versions', 'ui_config', 'jwt_api_audit_log', 'users']) await q(`DROP TABLE IF EXISTS \`${t}\``);
     const stmts = fs.readFileSync(MIGRATION, 'utf8').split('\n').filter((l) => !/^--/.test(l)).join('\n')
       .split(/;\s*$/m).map((x) => x.trim()).filter(Boolean);

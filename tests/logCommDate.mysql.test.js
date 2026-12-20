@@ -13,7 +13,7 @@
  *   mysql -uroot -e "CREATE DATABASE yc_lcd_test CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
  *   mysql -uroot yc_lcd_test < ref/database.sql
  *   mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -uroot mysql
- *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/yc_lcd_test npx jest --runInBand tests/logCommDate.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_lcd_test npx jest --runInBand tests/logCommDate.mysql.test.js
  *
  * Pool timezone 'Z' and production's sql_mode on every connection, like
  * startup/db.js. Run 2026-10-22: MySQL 8.4.11 (production's major), green.
@@ -23,8 +23,17 @@
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'log-comm-date-mysql-secret';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[logCommDate.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
@@ -50,13 +59,7 @@ maybe('log-comm-date on real MySQL', () => {
     "SELECT DATE_FORMAT(log_date, '%Y-%m-%d %H:%i:%s') AS d, log_extra FROM log WHERE log_id = ?", [id]))[0];
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 4,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     const app = express();
     app.use(express.json());

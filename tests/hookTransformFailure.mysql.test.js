@@ -44,8 +44,17 @@ process.env.HOOK_ASYNC_ACK = '0'; // request-bound path for the row-shape tests;
 // The hooks lane waits 10 s by default since the ack-first receiver; the BUSY
 // case below holds both slots for 4 s, so the waiter must give up sooner.
 process.env.GUEST_CODE_QUEUE_WAIT_MS_HOOKS = process.env.GUEST_CODE_QUEUE_WAIT_MS_HOOKS || '1000';
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[hookTransformFailure.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 const mockDispatched = [];
@@ -77,16 +86,7 @@ maybe('a failed hook transform on real MySQL', () => {
   });
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    if (Number(u.port || 3306) === 3306 && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) {
-      throw new Error('refusing 127.0.0.1:3306 — on a dev machine that is production (Cloud SQL proxy)');
-    }
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port), user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 4,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     // S3 (dedup): the clone comes from ref/database.sql, which may predate the
     // S3 columns; add exactly what the migration adds (its script is pinned by

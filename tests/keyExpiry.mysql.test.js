@@ -26,8 +26,17 @@
 const mysql = require('mysql2/promise');
 const apiKeys = require('../lib/apiKeys');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[keyExpiry.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 d('B6 key expiry on real MySQL', () => {
   let pool;
@@ -50,9 +59,7 @@ d('B6 key expiry on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
   });
   afterAll(async () => { if (pool) await pool.end(); });
   beforeEach(() => apiKeys.invalidateCache());
@@ -89,7 +96,7 @@ d('B6 key expiry on real MySQL', () => {
     const [col] = await q(`SELECT LOWER(COLUMN_TYPE) t, IS_NULLABLE n, COLUMN_DEFAULT d, COLUMN_COMMENT c
                              FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'api_keys' AND column_name = 'expires_at'`);
     expect(col).toEqual({ t: 'datetime', n: 'YES', d: null, c: script.COMMENT });
-    const dbName = new URL(URL_).pathname.slice(1);
+    const dbName = TWIN.config.database;
     const [iv] = await q('SELECT TOTAL_ROW_VERSIONS v FROM information_schema.INNODB_TABLES WHERE NAME = ?', [`${dbName}/api_keys`]);
     expect(iv.v).toBeGreaterThan(0);
 

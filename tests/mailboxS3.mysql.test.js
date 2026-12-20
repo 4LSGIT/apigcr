@@ -12,7 +12,7 @@
  * A THROWAWAY database whose name ends in _test (the suite deletes rows in
  * the tables it uses), loaded as tests/mailboxS2.mysql.test.js describes
  * (the dump; the S3 slice adds no migration) — one fresh database per run:
- *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/yc_s3_test npx jest --runInBand tests/mailboxS3.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_s3_test npx jest --runInBand tests/mailboxS3.mysql.test.js
  * Worker run 2026-10-11: MySQL 8.0.46, all green.
  *
  * Mutation-checked HERE (worker run 2026-10-11 — the worlds only match the
@@ -33,8 +33,17 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'mailbox-s3-mysql-secret';
 process.env.EMAIL_DOMAINS = 'firm.test';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[mailboxS3.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 const mockSendMail = jest.fn();
@@ -57,13 +66,7 @@ maybe('mailbox S3 on real MySQL', () => {
   const SS = 1; const SU = 6; const SENDER = 8; const READER = 5;
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 4,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
   });
   afterAll(async () => { if (pool) await pool.end(); });

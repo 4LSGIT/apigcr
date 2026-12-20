@@ -55,8 +55,18 @@ const migrate = require('../scripts/followupsF1bSentBy');
 const rcAdapter = require('../services/adapters/phone/ringcentral');
 const injection = require('../lib/credentialInjection');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[followupsF1bSentBy.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const DUMP = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8');
 const LINES = DUMP.split('\n');
@@ -102,9 +112,7 @@ async function rowsOf(pool, table, where, params, n = 1) {
 suite('F1b sent_by on the real engine', () => {
   let conn; let pool;
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     for (const t of TABLES) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);
     for (const t of TABLES) {
@@ -191,7 +199,7 @@ suite('F1b sent_by on the real engine', () => {
     let fetchSpy;
 
     beforeAll(async () => {
-      pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 4 });
+      pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
       await conn.query("INSERT INTO credentials (id, name, type) VALUES (1, 'rc', 'bearer'), (2, 'gmail', 'oauth2')");
       await conn.query("INSERT INTO phone_lines (phone_number, provider, credential_id, active, mms_capable) VALUES ('2485550001', 'ringcentral', 1, 1, 1)");
       await conn.query(`INSERT INTO email_credentials (email, smtp_host, smtp_port, smtp_user, smtp_pass, from_name, provider, credential_id) VALUES

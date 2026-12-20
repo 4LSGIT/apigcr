@@ -29,8 +29,18 @@ jest.mock('../startup/dbReport', () => ({
 
 const tools = require('../services/casey/tools');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[caseySqlRead.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 function ddl(table) {
@@ -51,9 +61,7 @@ suite('sql_read — real engine', () => {
   const run = (input) => require('../lib/tenant').run(require('../lib/tenant').implicit(), () => tools.runTool('sql_read', ctx(), input));
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 3, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 3, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     mockReportPool.pool = pool;
     for (const t of ['report_runs', 'contacts', 'log']) { await q(`DROP TABLE IF EXISTS \`${t}\``); await q(ddl(t)); }

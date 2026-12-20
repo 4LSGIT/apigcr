@@ -30,8 +30,18 @@ jest.mock('../services/aiService', () => ({ call: jest.fn() }));
 const mysql = require('mysql2/promise');
 const { schemaFor } = require('./helpers/commsArchiveSchema');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[followupTriage.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const d = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 const SOURCE_TABLES = ['mail_messages', 'phone_event_log', 'comms_transcripts', 'comms_media', 'contacts', 'contact_phones',
@@ -214,17 +224,12 @@ async function clientItem({ cid = 101, caseId = 'C-1001', email = 'pat@example.c
 
 d('followup triage — real engine', () => {
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const dbName = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(dbName)) throw new Error('YC_TEST_MYSQL_URL must name a *_test database');
-    if (!['127.0.0.1', 'localhost'].includes(u.hostname) || Number(u.port || 3306) === 3306) {
-      throw new Error('YC_TEST_MYSQL_URL must name a LOCAL database on a port other than 3306 (3306 is production here)');
-    }
-    const root = await mysql.createConnection({ host: u.hostname, port: Number(u.port || 3306), user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password || '') });
+    const dbName = TWIN.config.database;
+    const root = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: TWIN.config.user,
+      password: TWIN.config.password });
     await root.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
     await root.end();
-    pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 10 });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 10 });
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of [...FOLLOWUP_TABLES, ...SOURCE_TABLES]) await q(`DROP TABLE IF EXISTS \`${t}\``);
     const { creates, alters } = schemaFor(SOURCE_TABLES);

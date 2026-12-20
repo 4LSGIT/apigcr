@@ -47,8 +47,17 @@ const jwt = require('jsonwebtoken');
 const mysql = require('mysql2/promise');
 const { schemaFor } = require('./helpers/commsArchiveSchema');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[followupFlag.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 const TABLES = ['followup_items', 'followup_events', 'contacts', 'cases', 'users', 'events', 'tasks', 'app_settings', 'scheduled_jobs',
@@ -90,14 +99,12 @@ const setSetting = (k, v) => q('UPDATE app_settings SET `value` = ? WHERE `key` 
 
 d('Follow-ups Flag / Report a problem over HTTP (real MySQL)', () => {
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const dbName = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(dbName)) throw new Error('YC_TEST_MYSQL_URL must name a *_test database');
-    const root = await mysql.createConnection({ host: u.hostname, port: Number(u.port || 3306), user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password || '') });
+    const dbName = TWIN.config.database;
+    const root = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: TWIN.config.user,
+      password: TWIN.config.password });
     await root.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
     await root.end();
-    pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 10 });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 10 });
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of TABLES) await q(`DROP TABLE IF EXISTS \`${t}\``);
     const { creates, alters } = schemaFor(TABLES);

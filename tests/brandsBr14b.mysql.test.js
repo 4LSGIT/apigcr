@@ -24,8 +24,18 @@ const mysql = require('mysql2/promise');
 const migrate = require('../scripts/brandsBr14bUnsubBrand');
 const p3 = require('../scripts/yisramailP3Migrate');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[brandsBr14b.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const DUMP = fs.readFileSync(path.join(__dirname, '..', 'ref', 'database.sql'), 'utf8').split('\n');
 const NEW = { comm_unsub_tokens: 'brand_id', brands: 'unsub_own_host' };
@@ -61,9 +71,7 @@ suite('comm_unsub_tokens.brand_id / brands.unsub_own_host on the real engine', (
   const build = async (t) => { for (const s of ddl(t)) await conn.query(s); };
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname) || url.port === '3306') throw new Error('Own local *_test DB required');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of ['comm_unsub_tokens', 'brands', 'comm_topics']) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);

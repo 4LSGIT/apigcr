@@ -66,7 +66,7 @@ describe('password fields are contained (autofill cannot reach the rest of the p
 
   test('the sweep sees the known fields (so a silent zero cannot pass)', () => {
     const n = pages.reduce((a, p) => a + passwordFields(fs.readFileSync(path.join(DIR, p), 'utf8')).length, 0);
-    expect(n).toBeGreaterThanOrEqual(15);
+    expect(n).toBeGreaterThanOrEqual(14);
   });
 
   test.each(pages)('%s', (page) => {

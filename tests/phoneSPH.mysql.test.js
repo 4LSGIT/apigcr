@@ -13,7 +13,7 @@
  * the users / contacts it seeds):
  *   mysql -uroot -e "CREATE DATABASE yc_sph_test CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
  *   mysql -uroot yc_sph_test < ref/database.sql      # the dump carries alias_of
- *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/yc_sph_test npx jest --runInBand tests/phoneSPH.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_sph_test npx jest --runInBand tests/phoneSPH.mysql.test.js
  * The suite itself applies ref/migrations/2026-10-12_phone_sph.sql (twice), so
  * a re-run needs a fresh database (the protocol in tests/mailboxS2.mysql.test.js).
  * Worker run 2026-10-12: MySQL 8.0.46, all green.
@@ -43,8 +43,17 @@
 const fs = require('fs');
 const path = require('path');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[phoneSPH.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const MIGRATION = path.join(__dirname, '..', 'ref', 'migrations', '2026-10-12_phone_sph.sql');
 const RS_MIGRATION = path.join(__dirname, '..', 'ref', 'migrations', '2026-11-16_phone_read_state.sql'); // comms-polish-2 B
@@ -66,13 +75,7 @@ maybe('S-PH phone reads on real MySQL', () => {
   const FILLER_LINE = '2486213656'; // line 4 — engine-only volume for the plans, never compared
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    const cfg = {
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z',
-    };
+    const cfg = { ...TWIN.config, timezone: 'Z' };
     pool = mysql.createPool({ ...cfg, connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     conn = await mysql.createConnection({ ...cfg, multipleStatements: true });

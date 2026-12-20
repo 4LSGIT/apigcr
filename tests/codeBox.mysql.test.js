@@ -13,8 +13,18 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const router = require('../routes/api.codeBox');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[codeBox.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const d = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 
 d('Code audit outcomes on real MySQL', () => {
   let pool, server, base;
@@ -36,10 +46,7 @@ d('Code audit outcomes on real MySQL', () => {
     { status, duration_ms: 23 }, actor, target);
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname.slice(1)) || !['127.0.0.1', 'localhost'].includes(u.hostname)
-        || !u.port || u.port === '3306') throw new Error('Use a disposable local *_test DB on a non-production port');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 3, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 3, timezone: 'Z' });
     const schema = fs.readFileSync(path.join(__dirname, '../ref/database.sql'), 'utf8');
     for (const table of ['admin_audit_log', 'jwt_api_audit_log']) {
       await q('DROP TABLE IF EXISTS `' + table + '`');

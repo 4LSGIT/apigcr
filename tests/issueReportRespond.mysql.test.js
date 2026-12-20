@@ -27,8 +27,18 @@ const jwt = require('jsonwebtoken');
 const emailService = require('../services/emailService');
 const migration = require('../scripts/supportReplyColumns');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL_SUPPORT;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL_SUPPORT);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL_SUPPORT) {
+  console.warn(`[issueReportRespond.mysql] YC_TEST_MYSQL_URL_SUPPORT refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const d = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 
 /** CREATE TABLE … through its `) ENGINE=…;` line — line-based: COMMENTs hold ';'. */
 function ddlOf(schema, table) {
@@ -62,15 +72,12 @@ d('Support Inbox replies on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname.slice(1)) || !['127.0.0.1', 'localhost'].includes(u.hostname)
-        || !u.port || u.port === '3306') throw new Error('Use a disposable local *_test DB on a non-production port');
-    const admin = await mysql.createConnection({ host: u.hostname, port: Number(u.port), user: decodeURIComponent(u.username || 'root'),
-      password: decodeURIComponent(u.password || '') });
-    await admin.query('CREATE DATABASE IF NOT EXISTS `' + u.pathname.slice(1) + '`');
+    const admin = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: (TWIN.config.user || 'root'),
+      password: TWIN.config.password });
+    await admin.query('CREATE DATABASE IF NOT EXISTS `' + TWIN.config.database + '`');
     await admin.end();
 
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 3, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 3, timezone: 'Z' });
     const [[mode]] = await pool.query('SELECT @@SESSION.sql_mode AS m, @@SESSION.time_zone AS tz');
     expect(mode.m).not.toMatch(/STRICT_TRANS_TABLES|ONLY_FULL_GROUP_BY|NO_BACKSLASH_ESCAPES/);
     expect(mode.tz).toBe('+00:00');
@@ -96,7 +103,7 @@ d('Support Inbox replies on real MySQL', () => {
              VALUES (5, 'sb', 'Shoshana', 'Shoshana', 'Beitner', 'shoshana@example.test'),
                     (7, 'nomail', 'Nomail', 'No', 'Mail', NULL)`);
 
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
 
     const app = express();
     app.use(express.json());

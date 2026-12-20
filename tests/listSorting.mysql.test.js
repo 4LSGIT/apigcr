@@ -35,8 +35,17 @@ const caseService = require('../services/caseService');
 const eventService = require('../services/eventService');
 const taskService = require('../services/taskService');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[listSorting.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -69,10 +78,7 @@ d('list sorts on a real engine', () => {
   const ids = (rows, key) => rows.map((r) => r[key]);
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname.slice(1))) throw new Error(`refusing to run against "${url.pathname}"`);
-    if (url.port === '3306' || url.port === '') throw new Error('refusing port 3306 — that is production');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     const [[{ mode }]] = await pool.query('SELECT @@SESSION.sql_mode AS mode');
     expect(mode).not.toMatch(/STRICT_TRANS_TABLES|ONLY_FULL_GROUP_BY|NO_BACKSLASH_ESCAPES/);

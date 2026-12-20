@@ -20,8 +20,18 @@ const { schemaFor } = require('./helpers/commsArchiveSchema');
 const mig = require('../scripts/storageSeamD1fStorageFunctions');
 const FIXTURE = require('./fixtures/storageSeamD1f.before.json')   // the frozen BEFORE base (D1f-3);
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[storageSeamD1fStorageFunctions.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const TABLES = ['workflow_steps', 'sequence_steps', 'trigger_rule_actions', 'scheduled_jobs', 'tools', 'workflow_versions'];
 const quiet = { log: () => {} };
 
@@ -30,9 +40,7 @@ suite('D1f-2 definition migration on real MySQL', () => {
   const q = async (sql, params = []) => (await db.query(sql, params))[0];
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    db = mysql.createPool({ uri: URL_, connectionLimit: 2, timezone: 'Z' });
+    db = mysql.createPool({ ...TWIN.config, connectionLimit: 2, timezone: 'Z' });
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of TABLES) await q(`DROP TABLE IF EXISTS \`${t}\``);
     const { creates, alters } = schemaFor(TABLES);

@@ -34,8 +34,17 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const { mintElevationToken, _resetRateLimits } = require('../lib/auth.superuser');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[launcherL5.pickers.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const MIG = (f) => path.join(__dirname, '..', 'ref', 'migrations', f);
 const statements = (f) => fs.readFileSync(MIG(f), 'utf8').split('\n').filter((l) => !/^\s*--/.test(l)).join('\n')
   .split(/;\s*$/m).map((x) => x.trim()).filter(Boolean);
@@ -71,9 +80,7 @@ d('tools.visible_to on real MySQL', () => {
   const putItems = (who, items) => hit('PUT', '/api/ui-config', who, { scope: 'user', config_key: 'items', config: { items } });
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 8, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 8, timezone: 'Z' });
     const [[{ m }]] = await pool.query('SELECT @@sql_mode AS m');
     expect(m).not.toMatch(/STRICT_TRANS_TABLES/);
     for (const t of ['ui_config_versions', 'ui_config', 'jwt_api_audit_log', 'admin_audit_log', 'users', 'tool_versions', 'tools', 'report_definitions']) await q(`DROP TABLE IF EXISTS ${t}`);

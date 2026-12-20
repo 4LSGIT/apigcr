@@ -22,8 +22,18 @@ const mysql = require('mysql2/promise');
 const brandService = require('../services/brandService');
 const migrate = require('../scripts/brandsBr1Migrate');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[brands.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 /** A table's CREATE from ref/database.sql — line-based: COMMENTs contain ';'. */
@@ -55,9 +65,7 @@ suite('brands on the real engine', () => {
   const logs = [];
   let before;
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of ['brands', 'appts', 'booking_views', 'phone_lines', 'email_credentials']) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);

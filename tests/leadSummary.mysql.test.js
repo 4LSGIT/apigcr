@@ -15,7 +15,7 @@
 //     expires_at comes back as a Date and an expired link offers no button
 //   - lead_summary_to is read from app_settings
 //
-// Run:  YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/yc_lead_summary_test npx jest tests/leadSummary.mysql.test.js
+// Run:  YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_lead_summary_test npx jest tests/leadSummary.mysql.test.js
 'use strict';
 
 jest.mock('../lib/firmConfig', () => ({
@@ -34,8 +34,18 @@ const mysql = require('mysql2/promise');
 const emailService = require('../services/emailService');
 const fns = require('../lib/internal_functions/leadSummary');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[leadSummary.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 
 // Production's sql_mode (ref/INFRA_GCP.md §7): no STRICT_TRANS_TABLES.
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -52,9 +62,7 @@ function createTableDdl(table) {
 suite('lead_summary on the real engine', () => {
   let pool;
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 2 });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 2 });
     pool.on('connection', (c) => { c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`); c.query("SET time_zone = '+00:00'"); });
     for (const t of TABLES) {
       await pool.query(`DROP TABLE IF EXISTS \`${t}\``);

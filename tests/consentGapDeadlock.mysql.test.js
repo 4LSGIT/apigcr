@@ -46,8 +46,17 @@ const contactService = require('../services/contactService');
 const { importConsent } = require('../routes/api.consent');
 const { CONSENT_TABLES: COMM, consentStatements } = require('./helpers/consentSchema');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[consentGapDeadlock.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['contacts', 'contact_phones', 'contact_emails', 'users', 'field_defs'];
 const ROUNDS = 30;
@@ -126,10 +135,7 @@ d('comm_consent_state gap deadlock on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    if (new URL(URL_).port === '3306') throw new Error('refusing to run against the production proxy port');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 8, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 8, timezone: 'Z' });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     pool.withTransaction = (fn, opts) => withTransaction(pool, fn, opts);
   });

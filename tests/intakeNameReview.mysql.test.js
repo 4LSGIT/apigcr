@@ -59,8 +59,17 @@ jest.mock('../services/fieldDefReconciler', () => {
 });
 jest.mock('../lib/auth.jwtOrApiKey', () => (req, _res, next) => next());
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[intakeNameReview.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const REPO = path.join(__dirname, '..');
 const TABLES = ['users', 'app_settings', 'contacts', 'contact_phones', 'contact_emails',
   'contact_addresses', 'field_defs', 'tasks', 'log',
@@ -104,11 +113,7 @@ d('intake name review (real engine)', () => {
   const q = async (sql, p) => (await pool.query(sql, p))[0];
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const dbName = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    if (u.port === '3306' || u.port === '') throw new Error('refusing port 3306 — on a dev machine that is production');
-    pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 4 });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     // As startup/db.js decorates the production pool.
     const { withTransaction } = require('../lib/withTransaction');
     pool.withTransaction = (fn, opts) => withTransaction(pool, fn, opts);

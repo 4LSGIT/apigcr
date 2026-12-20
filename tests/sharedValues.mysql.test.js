@@ -51,8 +51,17 @@ const hscript = require('../scripts/sharedValuesHistoryMigrate');
 const svc = require('../services/sharedValuesService');
 const { withTransaction } = require('../lib/withTransaction');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[sharedValues.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 const staff = (userId, extra = {}) => ({ type: 'jwt', userId, roles: ['staff'], ...extra });
@@ -64,15 +73,12 @@ d('shared values on real MySQL', () => {
   const quiet = () => jest.spyOn(console, 'log').mockImplementation(() => {});
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const dbName = u.pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    if (u.port === '3306' || u.port === '') throw new Error('refusing port 3306: on a dev machine that is production');
-    const admin = await mysql.createConnection({ host: u.hostname, port: Number(u.port), user: decodeURIComponent(u.username) || 'root',
-      password: decodeURIComponent(u.password) || undefined });
+    const dbName = TWIN.config.database;
+    const admin = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: TWIN.config.user || 'root',
+      password: TWIN.config.password || undefined });
     await admin.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
     await admin.end();
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 6, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 6, timezone: 'Z' });
     pool.pool.on('connection', (c) => { c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`); });
     db = { query: (s, p) => pool.query(s, p), getConnection: () => pool.getConnection() };
     db.withTransaction = (fn, opts) => withTransaction(db, fn, opts);

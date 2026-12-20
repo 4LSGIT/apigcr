@@ -46,8 +46,17 @@ const videoService = require('../services/videoService');
 const domainEvents = require('../lib/domainEvents');
 const videoFns = require('../lib/internal_functions/video');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[videoService.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 d('videoService on real MySQL', () => {
   let pool;
@@ -55,9 +64,7 @@ d('videoService on real MySQL', () => {
   const TABLES = ['video_views', 'video_slug_aliases', 'videos', 'case_relate', 'cases', 'contacts', 'users'];
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
     pool.withTransaction = async (fn) => {
       const conn = await pool.getConnection();
       try {

@@ -12,8 +12,17 @@
 
 'use strict';
 
-const URL_  = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[commsArchive.lockNames.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const LONG = 'yc_comms_lock_name_check_with_a_very_long_database_name_test';   // 60 characters
 
 maybe('tick-lock names on real MySQL', () => {
@@ -26,12 +35,9 @@ maybe('tick-lock names on real MySQL', () => {
   let adminConn, conn;
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname.slice(1))) throw new Error('refusing to run against a non-_test database');
-    adminConn = await mysql.createConnection({ uri: URL_ });
+    adminConn = await mysql.createConnection({ ...TWIN.config });
     await adminConn.query(`CREATE DATABASE IF NOT EXISTS \`${LONG}\``);
-    u.pathname = `/${LONG}`;
-    conn = await mysql.createConnection({ uri: u.toString() });
+    conn = await mysql.createConnection({ ...TWIN.config, database: LONG });
   });
   afterAll(async () => {
     if (conn) await conn.end();

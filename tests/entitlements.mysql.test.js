@@ -28,8 +28,17 @@ const mysql = require('mysql2/promise');
 const script = require('../scripts/accessA5Entitlements');
 const svc = require('../services/entitlementService');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[entitlements.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 d('entitlements on real MySQL', () => {
   let pool;
@@ -37,9 +46,7 @@ d('entitlements on real MySQL', () => {
   const quiet = () => jest.spyOn(console, 'log').mockImplementation(() => {});
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
     await q('DROP TABLE IF EXISTS entitlement_denies');
     await q('DROP TABLE IF EXISTS users');
     await q(`CREATE TABLE users (

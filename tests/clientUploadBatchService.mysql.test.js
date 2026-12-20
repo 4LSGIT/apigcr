@@ -20,7 +20,7 @@
  *   mysql -uroot -e 'CREATE DATABASE yc_cub_test'
  *   mysql -uroot yc_cub_test < ref/database.sql
  *   mysql -uroot yc_cub_test < ref/migrations/2026-11-19_client_upload_batches.sql
- *   YC_TEST_MYSQL_URL=mysql://user:pw@127.0.0.1:3306/yc_cub_test \
+ *   YC_TEST_MYSQL_URL=mysql://user:pw@127.0.0.1:3379/yc_cub_test \
  *     npx jest tests/clientUploadBatchService.mysql.test.js
  * The session time zone is deliberately NOT UTC (+05:00): every clock in the
  * service must be UTC_TIMESTAMP(), and a NOW() would show up here as a
@@ -30,8 +30,17 @@
 
 'use strict';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[clientUploadBatchService.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 maybe('client upload batches on real MySQL', () => {
@@ -44,13 +53,7 @@ maybe('client upload batches on real MySQL', () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 8,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 8 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}', time_zone = '+05:00'`));
     const [[t]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'client_upload_batches'");
     if (!Number(t.n)) throw new Error('apply ref/migrations/2026-11-19_client_upload_batches.sql to the test database first');

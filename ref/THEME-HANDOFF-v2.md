@@ -64,7 +64,7 @@ re-deciding: does it move a pixel?
 **Out, this arc:** `portal/*` (client-facing, different accent `#2563eb`, its
 own branding), `book.html`, `manage.html`, `appt.html`, `docReq.html`,
 `streak.html`, `survey.html`, `rating.html`, `reset-password.html`,
-`caseerror.html`, `evergreen.html`, `feedback.html`, `esign/sendForm.html`,
+`evergreen.html`, `feedback.html`, `esign/sendForm.html`,
 `esign/templateAdmin.html`, `forms/341notes.html`. They keep their own
 `:root`. Do not touch them.
 

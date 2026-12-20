@@ -32,8 +32,17 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const S = require('../scripts/uiCustomS5e3DropCustomTab');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[uiCustomS5e3.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const ROOT = path.join(__dirname, '..');
 const LIVE_MODE = 'NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const LIVE_OK = async () => ({ ok: true, detail: 'stand-in: the new backend is live' });
@@ -95,9 +104,7 @@ d('S5e-3: dropping users.user_custom_tab on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
     pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${LIVE_MODE}'`));
     expect(ROLLBACK).toHaveLength(1);
     expect((INSERT.match(/\?/g) || []).length).toBe(insertParams(0).length);

@@ -40,8 +40,17 @@ jest.mock('../startup/dbReadonly', () => ({
   }),
 }));
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[sensitiveTier.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 d('SEC-3 on real MySQL', () => {
   let pool;
@@ -85,9 +94,7 @@ d('SEC-3 on real MySQL', () => {
   }
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
   });
   afterAll(async () => {
     if (pool) {
@@ -165,7 +172,7 @@ d('SEC-3 on real MySQL', () => {
                               AND table_name = 'readonly_query_log' AND column_name = 'sensitive_key'`);
     expect(col).toEqual({ t: 'tinyint(1)', n: 'NO', d: '0', c: '1 = the session key held sql.ro.sensitive (access SEC-3)' });
     // added INSTANT (a row version, no table copy): a rebuild would leave 0
-    const dbName = new URL(URL_).pathname.slice(1);
+    const dbName = TWIN.config.database;
     const [iv] = await q('SELECT TOTAL_ROW_VERSIONS v FROM information_schema.INNODB_TABLES WHERE NAME = ?', [`${dbName}/readonly_query_log`]);
     expect(iv.v).toBeGreaterThan(0);
 
@@ -221,12 +228,11 @@ d('SEC-3 on real MySQL', () => {
 
   test('an account without CREATE VIEW: NO-GO at CHECK, nothing changed', async () => {
     await fresh();
-    const dbName = new URL(URL_).pathname.slice(1);
+    const dbName = TWIN.config.database;
     await q("DROP USER IF EXISTS 'sec3_noview'@'%'");
     await q("CREATE USER 'sec3_noview'@'%' IDENTIFIED BY 'FAKEpw-sec3'");   // secret-scan: allow
     await q(`GRANT SELECT, INSERT, UPDATE, ALTER ON \`${dbName}\`.* TO 'sec3_noview'@'%'`);
-    const u = new URL(URL_);
-    const conn = await mysql.createConnection({ host: u.hostname, port: Number(u.port), user: 'sec3_noview', password: 'FAKEpw-sec3', database: dbName });   // secret-scan: allow
+    const conn = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: 'sec3_noview', password: 'FAKEpw-sec3', database: dbName });   // secret-scan: allow
     try {
       expect(await script.canCreateView(conn)).toBe(false);
       for (const apply of [false, true]) {

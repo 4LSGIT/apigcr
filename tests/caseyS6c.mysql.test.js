@@ -39,8 +39,17 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const S = require('../scripts/caseyS6cDropV1Tables');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[caseyS6c.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const ROOT = path.join(__dirname, '..');
 const LIVE_MODE = 'NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const quiet = { log: () => {} };
@@ -171,10 +180,8 @@ d('Casey v2 S6c on MySQL', () => {
   }
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname)) throw new Error('YC_TEST_MYSQL_URL database must end in _test');
-    conn = await mysql.createConnection({ host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username || 'root'),
-      password: decodeURIComponent(u.password || ''), database: u.pathname.slice(1), multipleStatements: false, timezone: 'Z' });
+    conn = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: (TWIN.config.user || 'root'),
+      password: TWIN.config.password, database: TWIN.config.database, multipleStatements: false, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${LIVE_MODE}'`);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 's6c-mysql-'));
     await build();
@@ -231,9 +238,8 @@ d('Casey v2 S6c on MySQL', () => {
   });
 
   test('lock_wait_timeout = 5 is real and the DROP is atomic: a transaction that read `users` fails --apply fast, archive written, ALL THREE tables standing', async () => {
-    const u = new URL(URL_);
-    const other = await mysql.createConnection({ host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username || 'root'),
-      password: decodeURIComponent(u.password || ''), database: u.pathname.slice(1), timezone: 'Z' });
+    const other = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: (TWIN.config.user || 'root'),
+      password: TWIN.config.password, database: TWIN.config.database, timezone: 'Z' });
     const file = path.join(dir, 'locked.json');
     try {
       await other.beginTransaction();

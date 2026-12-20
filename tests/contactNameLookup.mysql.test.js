@@ -6,7 +6,7 @@
  * MySQL: real handler, real pool, production sql_mode.
  *
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
- *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/yc_name_lookup_test npx jest tests/contactNameLookup.mysql.test.js --runInBand
+ *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_name_lookup_test npx jest tests/contactNameLookup.mysql.test.js --runInBand
  * The database name must end in _test; this suite DROPS and recreates
  * contacts, cases and case_relate in it, cloned from ref/database.sql (FK
  * constraints and the json-derived VIRTUAL cf_* columns left out — neither
@@ -35,8 +35,17 @@ jest.mock('../lib/auth.jwtOrApiKey', () => (req, _res, next) => { req.auth = { t
 
 const { schemaFor } = require('./helpers/commsArchiveSchema');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[contactNameLookup.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TABLES = ['contacts', 'cases', 'case_relate'];
 
@@ -88,8 +97,7 @@ d('findContactsByName + GET /api/contact-lookup/by-name (real MySQL)', () => {
   ];
 
   beforeAll(async () => {
-    if (!/_test$/.test(new URL(URL_).pathname.slice(1))) throw new Error('YC_TEST_MYSQL_URL must name a *_test database');
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 4, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 4, timezone: 'Z' });
     pool.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     await pool.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of TABLES) await pool.query(`DROP TABLE IF EXISTS \`${t}\``);

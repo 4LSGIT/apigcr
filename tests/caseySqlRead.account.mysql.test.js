@@ -50,8 +50,18 @@ const tools = require('../services/casey/tools');
 const manifest = require('../lib/reportSchema/manifest');
 const provision = require('../scripts/reportGrantUserProvision');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[caseySqlRead.account.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const RO_USER = 'yc_s6d2_report_test';
 const RO_PASS = 'scratch-only-not-a-secret'; // secret-scan: allow
@@ -87,10 +97,8 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
   };
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    dbName = url.pathname.slice(1);
-    if (!/_test$/.test(dbName) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
-    root = mysql.createPool({ uri: URL_, connectionLimit: 3, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
+    dbName = TWIN.config.database;
+    root = mysql.createPool({ ...TWIN.config, connectionLimit: 3, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
     root.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     for (const t of [...BUILT, NOT_IN_MANIFEST]) { await q(`DROP TABLE IF EXISTS \`${t}\``); await q(ddl(t)); }
     await q('ALTER TABLE report_runs MODIFY id bigint unsigned NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (id)');
@@ -117,7 +125,7 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
       await q(`CREATE USER '${RO_USER}'@'%' IDENTIFIED BY '${RO_PASS}'`);
       for (const stmt of provision.grantStatements(plan.filter((p) => p.table !== UNGRANTED), dbName, `'${RO_USER}'@'%'`)) await q(stmt.replace(/;$/, ''));
     } finally { conn.release(); }
-    ro = mysql.createPool({ host: url.hostname, port: Number(url.port) || 3306, user: RO_USER, password: RO_PASS, database: dbName,
+    ro = mysql.createPool({ host: TWIN.config.host, port: TWIN.config.port, user: RO_USER, password: RO_PASS, database: dbName,
       connectionLimit: 2, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
     ro.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     mockReportPool.pool = ro;

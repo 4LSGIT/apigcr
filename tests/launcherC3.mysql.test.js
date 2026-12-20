@@ -26,8 +26,17 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const C3 = require('../scripts/launcherC3MoreAdminPages');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[launcherC3.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 const ROOT = path.join(__dirname, '..');
 const LIVE_MODE = 'NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const J = (x) => JSON.parse(JSON.stringify(x));
@@ -63,9 +72,6 @@ d('launcher-nits C3 on real MySQL', () => {
   let conn, other;
   const quiet = () => {};
   async function reset() {
-    const u = new URL(URL_);
-    const name = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(name)) throw new Error('YC_TEST_MYSQL_URL: the database name must end in _test');
     const ddl = fs.readFileSync(path.join(ROOT, 'ref/database.sql'), 'utf8');
     await conn.query("SET SESSION sql_mode='NO_AUTO_VALUE_ON_ZERO," + LIVE_MODE + "', foreign_key_checks=0");
     const TABLES = ['users', 'ui_config', 'ui_config_versions', 'entitlement_denies', 'rw_scratch'];
@@ -87,8 +93,8 @@ d('launcher-nits C3 on real MySQL', () => {
   };
 
   beforeAll(async () => {
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
-    other = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
+    other = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query("SET time_zone = '+00:00'");
   });
   afterAll(async () => { if (conn) await conn.end(); if (other) await other.end(); });

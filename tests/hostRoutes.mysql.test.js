@@ -30,8 +30,18 @@ const { seedPublicHosts } = require('./helpers/publicHostsSeed');
 const svc = require('../services/hostRouteService');
 const migrate = require('../scripts/hostRoutesS2Migrate');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[hostRoutes.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+// This twin's own rule, in addition: a local host only.
+const suite = TWIN.ok && ['127.0.0.1', 'localhost'].includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const TARGET_TABLES = ['pages', 'booking_views', 'form_templates', 'redirects'];
 
@@ -52,14 +62,12 @@ suite('host_routes on the real engine', () => {
   const saved = {};
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname)) throw new Error('Own local *_test DB required');
     for (const k of ['APP_URL']) saved[k] = process.env[k];
     seedPublicHosts('4lsg.com,www.4lsg.com');
     process.env.APP_URL = 'https://app.4lsg.com';
     firmConfig._test({ resetCache: true });
 
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of ['host_routes', ...TARGET_TABLES]) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);

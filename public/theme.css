@@ -388,10 +388,9 @@ html[data-theme="dark"] textarea {
    by 14 HTML pages; theme.css by 69. Of the 42 pages that fire a Swal,
    style.css reaches 11 and theme.css reaches 40 -- so style.css would have
    left 29 framed pages with a white popup in dark and failed the very
-   acceptance test the move exists to pass. The two Swal pages theme.css
-   does not reach, caseerror.html and docReq.html, link neither sheet: they
-   are externally served and out of the arc's scope, and they correctly keep
-   swal2's own light defaults.
+   acceptance test the move exists to pass. The Swal page theme.css does
+   not reach, docReq.html, links neither sheet: it is externally served and
+   out of the arc's scope, and it correctly keeps swal2's own light defaults.
 
    Unscoped and dark-only, so light mode keeps swal2's defaults untouched.
    !important is carried over from the shell copy verbatim -- swal2 ships its

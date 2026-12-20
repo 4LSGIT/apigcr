@@ -13,7 +13,7 @@
  * A THROWAWAY database whose name ends in _test, loaded as
  * tests/mailboxS2.mysql.test.js describes (the dump carries this slice's
  * alias_of) — one fresh database per run:
- *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/yc_s3r_test npx jest --runInBand tests/mailboxS3R.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_s3r_test npx jest --runInBand tests/mailboxS3R.mysql.test.js
  * Worker run 2026-10-12: MySQL 8.0.46, all green (with the S2/S3 twins).
  *
  * Mutation-checked HERE (the worlds only match the statement texts, so the
@@ -34,8 +34,17 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'mailbox-s3r-mysql-secret';
 process.env.EMAIL_DOMAINS = 'firm.test';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[mailboxS3R.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 maybe('mailbox S3-R on real MySQL', () => {
@@ -50,13 +59,7 @@ maybe('mailbox S3-R on real MySQL', () => {
   const IT = 7; // the it@firm.test alias box of parent 2
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 4,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     const [[col]] = await pool.query(
       "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mailboxes' AND COLUMN_NAME = 'alias_of'"
