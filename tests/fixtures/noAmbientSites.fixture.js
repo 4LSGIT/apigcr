@@ -56,7 +56,18 @@ const spoolId = hookSpool.newSpoolId();
 function whoSpoolsAnEvent() { return hookSpool.put({ slug: 'x', input: { meta: { spool_id: spoolId } }, spoolId }).then(() => { out.spooled = true; }, () => { out.spooled = false; }); }
 const settled = Promise.all([whoEnqueuesADomainEvent(), whoSpoolsAnEvent()]);
 
-settled.then(() => {
+// T4's helper, lib/tenantDb.tenantFor: a handle nobody can name a tenant for.
+// Called directly the site is the caller; through a cache that was handed a
+// db, the site is the CACHE's function (tenantDb's own frames are skipped).
+const tenantDb = require(path.join(__dirname, '..', '..', 'lib', 'tenantDb'));
+const hookHeaders = require(path.join(__dirname, '..', '..', 'lib', 'hookCredentialHeaders'));
+const unknownDb = { query: () => Promise.resolve([[{ header: 'x-fixture' }]]) };
+function whoHoldsOnlyAHandle() { return tenantDb.tenantFor(unknownDb, 'fixture'); }
+out.helperTenant = whoHoldsOnlyAHandle() === tenant.implicit();
+function whoStripsHookHeaders() { return hookHeaders.configuredHeaderNames(unknownDb).then((names) => { out.headerNames = [...names]; }); }
+const helped = whoStripsHookHeaders();
+
+Promise.all([settled, helped]).then(() => {
   console.warn = realWarn;
   out.poolIsFake = require(poolPath) === fakePool;
   out.poolQueries = poolQueries;

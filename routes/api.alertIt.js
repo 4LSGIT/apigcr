@@ -61,6 +61,7 @@ const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
 const { auditAdminAction }   = require("../lib/auth.superuser");
 const { getSetting }         = require("../services/settingsService");
 const { cfg }                = require("../lib/firmConfig");
+const { tenantKey }          = require("../lib/rateLimiter");
 
 const SUBJECT_MAX    = 200;
 const MESSAGE_MAX    = 10_000;
@@ -80,7 +81,7 @@ function trunc(s, n) {
 
 // ── rate limiter (per-key, sliding window, in-memory) ────────────────────
 // Same idiom as lib/auth.superuser's SU limiter, scoped to this route.
-const hits = new Map(); // rootKeyId → [epoch ms, …] within the window
+const hits = new Map(); // `t<tenant id>:<rootKeyId>` → [epoch ms, …] within the window (T4: key ids collide across tenants)
 
 function rateLimitCheck(keyId) {
   const now    = Date.now();
@@ -170,7 +171,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
   subject = subject.trim();
 
   // 2. Rate limit (post-validation — malformed attempts don't burn quota).
-  const rl = rateLimitCheck(rootKeyId);
+  const rl = rateLimitCheck(tenantKey(req, rootKeyId));
   if (!rl.ok) {
     await audit(req, "rejected_rate_limit", {
       keyId, rootKeyId, keyLabel, severity, subject: trunc(subject, SUBJECT_MAX),

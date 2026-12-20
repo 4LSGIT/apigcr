@@ -1,0 +1,219 @@
+// tests/tenantCaches.sweep.test.js
+//
+/**
+ * Tenancy T4a — the auth path's process-wide caches and throttles are keyed
+ * by tenant, and by ONE of two doors. A source sweep over lib/, routes/,
+ * services/, startup/ and server.js; every list is EXACT — a slice that adds
+ * a caller edits the list in the same commit.
+ *
+ *  1. lib/tenantDb.tenantFor — "the tenant of this handle" — has exactly the
+ *     listed callers, each asking before its first await.
+ *  2. lib/rateLimiter.tenantKey — the tenant of a throttle bucket keyed by a
+ *     row id — has exactly the listed callers; in the four files T4a keyed,
+ *     no limiter is called with a bare id.
+ *  3. lib/apiKeys.js: every read and write of `cache` and `touched` goes
+ *     through a slot built from the tenant; nothing else at module scope
+ *     holds per-key state.
+ *  4. lib/hookCredentialHeaders.js: no process-wide union is left — state
+ *     lives in `unions`, by tenant id; the loader reads on the db it was
+ *     handed and reads no ambient.
+ *  5. lib/auth.jwtOrApiKey.js: the refresh-on-miss throttle is a Map read and
+ *     written by the tenant's slot.
+ *
+ * Behaviour is tests/tenantCaches.auth.test.js (two tenants, colliding keys)
+ * and tests/tenantKeys.chain.test.js (the real server.js).
+ * Mutation-checked by jest exit code (T4a report).
+ *
+ * Run: npx jest tests/tenantCaches.sweep.test.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+/** Source with comments removed (block comments, then whole-line and trailing // comments). */
+function codeOf(rel) {
+  return read(rel)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((l) => l.replace(/^\s*\/\/.*$/, '').replace(/\s\/\/ .*$/, ''))
+    .join('\n');
+}
+function walk(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) out.push(...walk(rel));
+    else if (e.name.endsWith('.js')) out.push(rel);
+  }
+  return out;
+}
+const SERVER_FILES = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'server.js'].sort();
+const linesWhere = (rel, re) => codeOf(rel).split('\n').filter((l) => re.test(l)).map((l) => l.trim());
+function callers(re) {
+  const out = {};
+  for (const f of SERVER_FILES) {
+    const lines = linesWhere(f, re);
+    if (lines.length) out[f] = lines;
+  }
+  return out;
+}
+
+test('the sweep reads real files, and its comment stripper keeps code', () => {
+  expect(SERVER_FILES.length).toBeGreaterThan(300);
+  expect(codeOf('lib/apiKeys.js')).toContain('const cache   = new Map();');
+  expect(codeOf('lib/apiKeys.js')).not.toContain('CACHING');
+});
+
+describe('lib/tenantDb.tenantFor', () => {
+  test('exactly these callers', () => {
+    expect(callers(/tenantFor\(/)).toEqual({
+      'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant });"],
+      'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {'],
+      'services/reportService.js': ['return tenantDb.tenantFor(db, "reportService.execute", { strict: true });'],
+    });
+  });
+
+  test('a cache asks BEFORE its first await, so the ambient read is its caller\'s', () => {
+    const src = codeOf('lib/hookCredentialHeaders.js');
+    const fn = src.slice(src.indexOf('async function configuredHeaderNames(db, tenant) {'), src.indexOf('function invalidateConfiguredHeaderNames'));
+    expect(fn.indexOf('tenantFor(')).toBeGreaterThan(-1);
+    expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('await '));
+    expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('(async () =>'));       // never inside the single-flight loader
+  });
+
+  test('only strict callers skip the one-tenant answer: reportService.js', () => {
+    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['services/reportService.js']);
+  });
+});
+
+describe('lib/rateLimiter.tenantKey', () => {
+  test('exactly these callers — every one hands it the REQUEST', () => {
+    const found = callers(/tenantKey\(/);
+    expect(found).toEqual({
+      'lib/auth.jwtOrApiKey.js': ['const refreshSlot = require("./rateLimiter").tenantKey(req, "yci-refresh");'],
+      'lib/auth.superuser.js': ['const { ok, limit, retryInMs } = rateLimitCheck(tool, require("./rateLimiter").tenantKey(req, req.auth.userId));'],
+      'lib/rateLimiter.js': ['function tenantKey(req, key) {'],
+      'routes/api.alertIt.js': ['const rl = rateLimitCheck(tenantKey(req, rootKeyId));'],
+      'routes/api.commsArchive.js': [
+        'const slot = pwReserve(tenantKey(req, uid));',
+        'if (purgeLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+        'if (mintLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+        'if (resummarizeLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+        'if (details.apply && redoLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+        'if (searchLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+      ],
+      'routes/mcp.js': ["if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });"],
+    });
+    for (const [f, lines] of Object.entries(found)) {
+      if (f === 'lib/rateLimiter.js') continue;
+      for (const l of lines) expect([f, /tenantKey\(req, /.test(l)]).toEqual([f, true]);
+    }
+  });
+
+  test('it takes the tenant from the request through lib/tokenTenant — no ambient, no req.tenant read of its own', () => {
+    const src = codeOf('lib/rateLimiter.js');
+    const fn = src.slice(src.indexOf('function tenantKey(req, key) {'), src.indexOf('module.exports'));
+    expect(fn).toMatch(/const t = require\('\.\/tokenTenant'\)\.ofHolder\(req\);\n\s*return `t\$\{t \? t\.id : 0\}:\$\{key\}`;/);
+    expect(src).not.toMatch(/\.tenant\b|current\(|currentOrOnly|must\(/);
+  });
+
+  test('in the four files T4a keyed, no limiter, reservation or rate check is called without it', () => {
+    const CALL = /\b(\w*[lL]imited|rateLimitCheck|pwReserve)\(/;
+    const DEFINITION = /^(async )?function |^(let|const) \w+ = makeLimiter\(|^router\._reset\w+ = /;
+    for (const f of ['lib/auth.superuser.js', 'routes/api.alertIt.js', 'routes/api.commsArchive.js', 'routes/mcp.js']) {
+      const bare = linesWhere(f, CALL).filter((l) => !DEFINITION.test(l) && !/tenantKey\(req, /.test(l));
+      expect([f, bare]).toEqual([f, []]);
+    }
+  });
+});
+
+describe('lib/apiKeys.js', () => {
+  test('every read and write of the two maps goes through a slot built from the tenant', () => {
+    expect(linesWhere('lib/apiKeys.js', /\b(cache|touched)\.\w+\(/)).toEqual([
+      'const hit = cache.get(slot);',
+      'cache.set(slot, { rec, exp, at: Date.now() });',
+      'const last = touched.get(slot) || 0;',
+      'touched.set(slot, Date.now());',
+      'cache.clear();',
+    ]);
+    expect(linesWhere('lib/apiKeys.js', /\bconst slot = /)).toEqual(['const slot = `${t.id}:${h}`;', 'const slot = `${t.id}:${id}`;']);
+  });
+
+  test('lookup resolves its tenant ARGUMENT first — before the hash, the cache and the db — and answers null without one', () => {
+    const src = codeOf('lib/apiKeys.js');
+    const fn = src.slice(src.indexOf('async function lookup(db, rawKey, tenant) {'), src.indexOf('function touchLastUsed('));
+    expect(fn).toMatch(/const t = tokenTenant\.ofHolder\(\{ tenant \}\);\n\s*if \(!t\) \{\n\s*console\.error\('\[apiKeys\] lookup without a registry tenant — refused'\);\n\s*return null;\n\s*\}/);
+    expect(fn.indexOf('ofHolder(')).toBeLessThan(fn.indexOf('hashKey('));
+    expect(fn.indexOf('ofHolder(')).toBeLessThan(fn.indexOf('cache.get('));
+    expect(fn.indexOf('ofHolder(')).toBeLessThan(fn.indexOf('db.query('));
+    expect(src).not.toMatch(/current\(|currentOrOnly|must\(|require\('\.\/tenant'\)/);       // never the ambient
+  });
+
+  test('its two callers hand it the request\'s tenant; module-scope state is the two maps and nothing else', () => {
+    expect(callers(/apiKeys\.lookup\(/)).toEqual({
+      'lib/auth.jwtOrApiKey.js': ['const rec = await apiKeys.lookup(req.db, apiKey, req.tenant);'],
+      'routes/api.keySelfRevoke.js': ['const rec = await apiKeys.lookup(req.db, machine, req.tenant);'],
+    });
+    expect(linesWhere('lib/apiKeys.js', /^(const|let|var) \w+\s*=\s*new (Map|Set|WeakMap)\(/)).toEqual([
+      'const cache   = new Map();',
+      'const touched = new Map();',
+    ]);
+    expect(linesWhere('lib/apiKeys.js', /^let /)).toEqual([]);
+  });
+
+  test('the mint and the scope edit hand the request\'s tenant to the validator that judges the fan-out scope', () => {
+    expect(linesWhere('lib/apiKeys.js', /machineKeyScopes\(/)).toEqual([
+      'function machineKeyScopes(scopes, tenant) {',
+      'const list = machineKeyScopes(scopes, tenant);',
+      'const list = machineKeyScopes(scopes, tenant);',
+    ]);
+    expect(linesWhere('routes/admin.apiKeys.js', /apiKeys\.(createKey|setScopes)\(|await apply\(/)).toEqual([
+      'const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);',
+      'const { before, after } = await apply(req.db, id, req.body || {}, req.tenant);',
+      "editHandler('scopes_edited', (db, id, body, tenant) => apiKeys.setScopes(db, id, body.scopes, tenant),",
+    ]);
+    expect(callers(/\bgrantableOn\(/)).toEqual({
+      'lib/apiKeys.js': ['if (list.includes(fanOut.FANOUT_SCOPE) && !fanOut.grantableOn(tokenTenant.ofHolder({ tenant }))) {'],
+      'lib/tickFanOut.js': ['function grantableOn(tenant) {'],
+    });
+  });
+});
+
+describe('lib/hookCredentialHeaders.js', () => {
+  test('no process-wide union: state is `unions`, by tenant id, and the loader reads the db it was handed', () => {
+    const src = codeOf('lib/hookCredentialHeaders.js');
+    expect(linesWhere('lib/hookCredentialHeaders.js', /^(const|let|var) unions?\b/)).toEqual(['const unions = new Map();']);
+    expect(linesWhere('lib/hookCredentialHeaders.js', /\bunions\./)).toEqual([
+      'let union = unions.get(t.id);',
+      'if (!union) { union = { names: new Set(), at: 0, inflight: null }; unions.set(t.id, union); }',
+      'function invalidateConfiguredHeaderNames() { for (const u of unions.values()) u.at = 0; }',
+    ]);
+    expect(linesWhere('lib/hookCredentialHeaders.js', /\.query\(/)).toEqual(['const [rows] = await db.query(UNION_SQL);']);
+    expect(src).not.toMatch(/current\(|currentOrOnly|must\(|getDb\(/);
+  });
+
+  test('the receiver names its request\'s tenant; the service (run by the drain inside its tenant) hands only the db', () => {
+    expect(callers(/configuredHeaderNames\(/)).toEqual({
+      'lib/hookCredentialHeaders.js': ['async function configuredHeaderNames(db, tenant) {'],
+      'routes/api.hooks.js': ['headers: stripSensitiveHeaders(req.headers, hook, await configuredHeaderNames(db, req.tenant)),'],
+      'services/hookService.js': [
+        'input = scrubInputHeaders(input, hook, await configuredHeaderNames(db));',
+        'input = scrubInputHeaders(input, hook, await configuredHeaderNames(db));',
+      ],
+    });
+  });
+});
+
+describe('lib/auth.jwtOrApiKey.js', () => {
+  test('the refresh-on-miss throttle is a Map, read and written by the tenant\'s slot', () => {
+    expect(linesWhere('lib/auth.jwtOrApiKey.js', /lastForcedRefreshAt/)).toEqual([
+      'const lastForcedRefreshAt = new Map();',
+      'if (apiKey.startsWith("yci_") && Date.now() - (lastForcedRefreshAt.get(refreshSlot) || 0) > FORCED_REFRESH_MIN_MS) {',
+      'lastForcedRefreshAt.set(refreshSlot, Date.now());',
+    ]);
+    expect(linesWhere('lib/auth.jwtOrApiKey.js', /^let /)).toEqual([]);
+  });
+});

@@ -106,7 +106,7 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { auditAdminAction, superuserOnlyFor } = require('../lib/auth.superuser');
-const { makeLimiter } = require('../lib/rateLimiter');
+const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 const admin = require('../services/commsArchiveAdmin');
 const archive = require('../services/commsArchiveService');
 const { VENDOR_SQL, READABLE_STATES } = require('../services/commsArchiveView');
@@ -132,7 +132,7 @@ const REDO_APPLY_PER_HOUR = 30;
 let redoLimited = makeLimiter(HOUR_MS, REDO_APPLY_PER_HOUR);
 const FAILED_PW_WINDOW_MS = 15 * 60 * 1000;
 const FAILED_PW_MAX = 5;
-let failedPw = new Map();   // user id → [{at}] failures + checks in flight (per instance, like every lib/rateLimiter consumer)
+let failedPw = new Map();   // `t<tenant id>:<user id>` → [{at}] failures + checks in flight (per instance, like every lib/rateLimiter consumer)
 
 /**
  * Check AND reserve one password attempt, synchronously — no await between
@@ -214,7 +214,7 @@ function handler(action) {
     }
     if (action === 'purge') {
       const uid = Number(req.auth.userId);
-      const slot = pwReserve(uid);
+      const slot = pwReserve(tenantKey(req, uid));
       if (!slot) {
         await audit(req, 'rejected_rate_limited', details, 'password failures');
         return res.status(429).json({ status: 'error', message: 'Too many wrong passwords — wait 15 minutes' });
@@ -235,7 +235,7 @@ function handler(action) {
         return res.status(403).json({ status: 'error', code: 'bad_password', message: 'Incorrect password' });
       }
       slot.release();
-      if (purgeLimited(`u${req.auth.userId}`)) {
+      if (purgeLimited(tenantKey(req, `u${req.auth.userId}`))) {
         await audit(req, 'rejected_rate_limited', details);
         return res.status(429).json({ status: 'error', message: `At most ${PURGE_PER_HOUR} purges per hour` });
       }
@@ -304,7 +304,7 @@ async function contentGate(req, res, { action, kinds }) {
     res.status(400).json({ status: 'error', message: 'Bad archive item id' });
     return null;
   }
-  if (mintLimited(`u${req.auth.userId}`)) {
+  if (mintLimited(tenantKey(req, `u${req.auth.userId}`))) {
     await audit(req, 'rejected_rate_limited', details);
     res.status(429).json({ status: 'error', message: 'Too many archive requests — wait a few minutes' });
     return null;
@@ -450,7 +450,7 @@ router.post('/api/comms-archive/media/:id/resummarize', jwtOrApiKey, async (req,
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   details.model = typeof body.model === 'string' ? body.model.slice(0, 48) : resummarizeSvc.DEFAULT_MODEL;
   details.note_len = typeof body.note === 'string' ? body.note.trim().length : 0;   // the LENGTH — never the note
-  if (resummarizeLimited(`u${req.auth.userId}`)) {
+  if (resummarizeLimited(tenantKey(req, `u${req.auth.userId}`))) {
     await audit(req, 'rejected_rate_limited', details);
     return res.status(429).json({ status: 'error', message: `At most ${RESUMMARIZE_PER_HOUR} re-summarise requests per hour` });
   }
@@ -479,7 +479,7 @@ router.post('/api/comms-archive/redo', ...superuserOnlyFor('comms_archive_redo')
     await audit(req, 'rejected_not_jwt', details);
     return res.status(403).json({ status: 'error', message: 'Redo requires a signed-in user' });
   }
-  if (details.apply && redoLimited(`u${req.auth.userId}`)) {
+  if (details.apply && redoLimited(tenantKey(req, `u${req.auth.userId}`))) {
     await audit(req, 'rejected_rate_limited', details);
     return res.status(429).json({ status: 'error', message: `At most ${REDO_APPLY_PER_HOUR} redo applies per hour` });
   }
@@ -613,7 +613,7 @@ router.post('/api/comms-archive/search', jwtOrApiKey, async (req, res) => {
     await audit(req, 'rejected_not_jwt', details);
     return res.status(403).json({ status: 'error', message: 'Archive content requires a signed-in user' });
   }
-  if (searchLimited(`u${req.auth.userId}`)) {
+  if (searchLimited(tenantKey(req, `u${req.auth.userId}`))) {
     await audit(req, 'rejected_rate_limited', details);
     return res.status(429).json({ status: 'error', message: 'Too many searches — wait a few minutes' });
   }

@@ -30,7 +30,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 const { readonlyApiKeyAuth } = require('../lib/auth.readonly');
-const { makeLimiter } = require('../lib/rateLimiter');
+const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 const { keyAllows } = require('../lib/capabilities');
 const appBuild = require('../lib/appBuild');
 const mcpTools = require('../services/mcp/tools');
@@ -66,7 +66,7 @@ function toolCtx(req) {
 }
 
 router.post("/mcp", readonlyApiKeyAuth, async (req, res) => {
-  if (limited(`k:${req.auth.rootKeyId ?? req.auth.keyId}`)) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });
+  if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });
   // A JSON-RPC BATCH (an array body) would run up to 100 calls at once past the limiter (review r1 S1); protocol
   // 2025-06-18 dropped batching and Claude Code sends none. One message per request.
   if (Array.isArray(req.body)) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'One JSON-RPC message per request — batches are not accepted' }, id: null });

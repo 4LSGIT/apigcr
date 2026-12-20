@@ -250,7 +250,7 @@ router.post('/api/api-keys', ...superuserOnlyFor(TOOL), async (req, res) => {
     // scopes (B2): optional; route:/<path> and capability names only.
     // Omitted = NULL = the legacy full surface.
     // ttlMinutes (B6): optional; omitted = NULL = never expires.
-    const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes);
+    const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);
     const expiresAt = out.expires_at ? out.expires_at.toISOString() : null;
     await auditAdminAction(req.db, {
       ...reqMeta(req),
@@ -297,7 +297,7 @@ function editHandler(status, apply, shape) {
       return res.status(400).json({ status: 'error', message: 'invalid id' });
     }
     try {
-      const { before, after } = await apply(req.db, id, req.body || {});
+      const { before, after } = await apply(req.db, id, req.body || {}, req.tenant);
       await auditAdminAction(req.db, {
         ...reqMeta(req),
         status,
@@ -315,7 +315,7 @@ function editHandler(status, apply, shape) {
 }
 
 router.patch('/api/api-keys/:id', ...superuserOnlyFor(TOOL),
-  editHandler('scopes_edited', (db, id, body) => apiKeys.setScopes(db, id, body.scopes),
+  editHandler('scopes_edited', (db, id, body, tenant) => apiKeys.setScopes(db, id, body.scopes, tenant),
     (scopes) => ({ scopes })));
 
 router.post('/api/api-keys/:id/expiry', ...superuserOnlyFor(TOOL),

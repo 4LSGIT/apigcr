@@ -9,7 +9,6 @@
  * 1. WHO REQUIRES THE SPINE (T1 shipped it dark; T2 and T3 opened it this far):
  *      lib/tenant     ← lib/tenantDb.js, lib/platformDb.js, server.js,
  *                       startup/init.js (the per-tenant boot loop),
- *                       services/reportService.js (the report pool's tenant),
  *                       lib/firmConfig.js and lib/publicHosts.js (T3: the two
  *                       config caches, keyed by tenant), lib/frontDoor.js
  *                       (T3: the implicit tenant, by name),
@@ -18,16 +17,19 @@
  *      lib/tenantDb   ← lib/platformDb.js, server.js, startup/init.js,
  *                       routes/pageLanding.js, routes/api.readonly.js,
  *                       services/reportService.js, lib/firmConfig.js,
- *                       lib/publicHosts.js
+ *                       lib/publicHosts.js, lib/hookCredentialHeaders.js
+ *                       (T4: tenantFor, whose union of header names)
  *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
  *                       lib/errorMiddleware.js, lib/appBuild.js (T3: the
  *                       build floor is a platform value)
  * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
- *    services/reportService.js, in reportTenant(); tenant.currentOrOnly()
+ *    lib/tenantDb.js, in tenantFor() (T4: the one "tenant of this handle"
+ *    helper; services/reportService.js reportTenant() calls it strictly and
+ *    no longer requires lib/tenant); tenant.currentOrOnly()
  *    (T3) — only the two config caches, lib/firmConfig.js and
- *    lib/publicHosts.js, on the exact lines listed, and never inside a
- *    loader. lib/tenantDb.js and lib/platformDb.js never do — the tenant is
- *    an argument, or the implicit one by name. The no-ambient tally is turned
+ *    lib/publicHosts.js, and (T4) tenantFor()'s last line, on the exact lines
+ *    listed, and never inside a loader. lib/platformDb.js never does — the
+ *    tenant is an argument, or the implicit one by name. The no-ambient tally is turned
  *    on by server.js alone (tenant.countNoAmbient).
  * 3. WHO READS req.tenant — the handle that needs no require — line by line:
  *    routes/pageLanding.js (its pool lookup), routes/api.readonly.js (the
@@ -76,8 +78,8 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
-  tenantDb: ['lib/firmConfig.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'startup/init.js'],
+  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
   platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
@@ -118,6 +120,27 @@ const PROP_READERS = {
   ],
   'lib/auth.superuser.js': [
     'if (verifyElevationToken(req.headers["x-su-elevation"], req.auth.userId, req.tenant)) {',
+  ],
+  // T4: the caches that answer per tenant are handed the request's tenant by name — the machine-key
+  // lookup (auth, and the self-revoke page), the key mint and scope edit (tick.fanout is judged by
+  // it), the hook receiver's credential-header union; lib/tenantDb.tenantFor reads the tenant its
+  // caller named off its options
+  'lib/auth.jwtOrApiKey.js': [
+    'const rec = await apiKeys.lookup(req.db, apiKey, req.tenant);',
+    'await fc.prime(req.tenant);',
+  ],
+  'lib/tenantDb.js': [
+    'const named = opts && opts.tenant !== undefined && opts.tenant !== null ? opts.tenant : null;',
+  ],
+  'routes/admin.apiKeys.js': [
+    'const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);',
+    'const { before, after } = await apply(req.db, id, req.body || {}, req.tenant);',
+  ],
+  'routes/api.hooks.js': [
+    'headers: stripSensitiveHeaders(req.headers, hook, await configuredHeaderNames(db, req.tenant)),',
+  ],
+  'routes/api.keySelfRevoke.js': [
+    'const rec = await apiKeys.lookup(req.db, machine, req.tenant);',
   ],
   'routes/admin.elevate.js': [
     'const token = mintElevationToken(req.auth.userId, req.tenant);',
@@ -286,7 +309,7 @@ test('req.tenant (or any .tenant property) is read by exactly the listed lines u
   expect(found.prop['lib/tenant.js']).toBeUndefined();
 });
 
-test('the ambient is read by services/reportService.js alone, in reportTenant()', () => {
+test('the ambient is read by lib/tenantDb.js alone, in tenantFor() — and services/reportService.js asks it strictly, first', () => {
   const readers = [];
   for (const rel of files) {
     if (rel === 'lib/tenant.js') continue;
@@ -296,11 +319,17 @@ test('the ambient is read by services/reportService.js alone, in reportTenant()'
     const hits = code.match(/\btenants?\.(current|must)\s*\(/g);
     if (hits) readers.push([rel, hits]);
   }
-  expect(readers).toEqual([['services/reportService.js', ['tenant.current(', 'tenant.must(']]]);
+  expect(readers).toEqual([['lib/tenantDb.js', ['tenants.current(', 'tenants.must(']]]);
+  const tdb = fs.readFileSync(path.join(ROOT, 'lib/tenantDb.js'), 'utf8');
+  const helper = tdb.slice(tdb.indexOf('function tenantFor(handle, what, opts) {'), tdb.indexOf('\n}\n', tdb.indexOf('function tenantFor(handle, what, opts) {')));
+  expect(helper).toMatch(/const ambient = tenants\.current\(\);/);
+  // the last resort, one line: strict → must(), else the counted one-tenant answer
+  expect(helper).toMatch(/return opts && opts\.strict \? tenants\.must\(\) : tenants\.currentOrOnly\('tenantFor:' \+ what\);$/);
+  expect(tdb.match(/\btenants\.(current|must|currentOrOnly)\s*\(/g)).toHaveLength(3);
   const svc = fs.readFileSync(path.join(ROOT, 'services/reportService.js'), 'utf8');
   const fn = svc.slice(svc.indexOf('function reportTenant(db) {'), svc.indexOf('\n}\n', svc.indexOf('function reportTenant(db) {')));
-  expect(fn).toMatch(/tenant\.current\(\)/);
-  expect(fn).toMatch(/tenant\.must\(\)/);
+  expect(fn).toBe('function reportTenant(db) {\n  return tenantDb.tenantFor(db, "reportService.execute", { strict: true });');
+  expect(svc).not.toMatch(/require\(["']\.\.\/lib\/tenant["']\)/);
   // and execute asks it FIRST — before its first await
   expect(svc).toMatch(/async function execute\(db, opts = \{\}\) \{\n  const forTenant = reportTenant\(db\);/);
 });
@@ -318,7 +347,7 @@ const between = (code, from, to) => {
   return code.slice(a, b);
 };
 
-test('tenant.currentOrOnly is called by the two config caches alone, at exactly these lines', () => {
+test('tenant.currentOrOnly is called by the two config caches and tenantDb.tenantFor alone, at exactly these lines', () => {
   const callers = {};
   for (const rel of files) {
     if (rel === 'lib/tenant.js') continue;
@@ -334,6 +363,10 @@ test('tenant.currentOrOnly is called by the two config caches alone, at exactly 
     'lib/publicHosts.js': [
       "ambient[name] = (...args) => forTenant(tenant.currentOrOnly('hosts:' + name))[name](...args);",
       "ambient[name] = (t) => forTenant(t === undefined ? tenant.currentOrOnly('hosts:' + name) : t)[name]();",
+    ],
+    // T4: the last resort of a cache that was handed a db nobody can name a tenant for
+    'lib/tenantDb.js': [
+      "return opts && opts.strict ? tenants.must() : tenants.currentOrOnly('tenantFor:' + what);",
     ],
   });
 });
@@ -450,10 +483,12 @@ test('lib/platformDb.js names the implicit tenant and reads no ambient', () => {
   expect(code).toMatch(/return tenantDb\.getDb\(tenant\.implicit\(\)\);/);
 });
 
-test('lib/tenantDb.js never reads the ambient: the tenant is its argument', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'lib/tenantDb.js'), 'utf8');
-  expect(src).not.toMatch(/\.(current|must)\s*\(/);
-  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.implicit', 'tenants.isTenant']);
+test('lib/tenantDb.js: the getters never read the ambient — the tenant is their argument; only tenantFor() does', () => {
+  const src = codeOf('lib/tenantDb.js');
+  const getters = between(src, 'function check(tenant, fnName) {', 'function mismatch(');
+  expect(getters).not.toMatch(/\.(current|must|currentOrOnly)\s*\(/);
+  expect(getters.match(/tenants\.\w+/g).sort()).toEqual(['tenants.implicit', 'tenants.isTenant']);
+  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must']);
 });
 
 test('server.js resolves once and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {

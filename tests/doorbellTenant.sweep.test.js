@@ -118,7 +118,18 @@ describe('task handlers', () => {
       "const tokenTenant = require('./tokenTenant');",
       'return tokenTenant.ofHolder(req);',
     ]);
-    expect(filesWhere(/tokenTenant\.ofHolder\(/)).toEqual(['lib/doorbellTenant.js']);
+    // T4: two more callers of the silent resolver, neither judging a token — whose api_keys table
+    // (lib/apiKeys.js, a tenant ARGUMENT) and whose throttle bucket (lib/rateLimiter.js tenantKey)
+    const askers = {};
+    for (const f of filesWhere(/\.ofHolder\(/)) askers[f] = linesWhere(f, /\.ofHolder\(/);
+    expect(askers).toEqual({
+      'lib/apiKeys.js': [
+        'const t = tokenTenant.ofHolder({ tenant });',
+        'if (list.includes(fanOut.FANOUT_SCOPE) && !fanOut.grantableOn(tokenTenant.ofHolder({ tenant }))) {',
+      ],
+      'lib/doorbellTenant.js': ['return tokenTenant.ofHolder(req);'],
+      'lib/rateLimiter.js': ["const t = require('./tokenTenant').ofHolder(req);"],
+    });
     expect(filesWhere(/hostTenant\(/)).toEqual(['lib/doorbellTenant.js', 'lib/tickFanOut.js', 'routes/mailboxIngest.js']);
   });
 });

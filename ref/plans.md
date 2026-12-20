@@ -366,15 +366,27 @@ time-limited), never a bypass account.
   tickets and booking signatures issued by the newer revision are refused by
   the older one for up to 3 h / 2 h; logins are not affected. Still open
   before a second tenant: `JWT_VERSION` is one value, so a forced logout hits
-  every tenant; `lib/apiKeys.js` caches by key hash alone, so a key looked up
-  on one tenant is accepted on another for the cache's life (the first item
-  of the cache slice); `routes/api.streak.js` gates its admin routes on one
+  every tenant; `routes/api.streak.js` gates its admin routes on one
   env password and `lib/credentialCrypto.js` encrypts every tenant's stored
   credentials with one env key; the loopback callers (MCP tools, Casey
   `api_get`, report posts on 127.0.0.1) send no tenant host, so a relayed
   token of another tenant would be refused; `tenant.implicit()` must stay
   4LSG under id 1 when the registry is read from `yc_master` — that id is
-  inside live tokens. Doorbells and ticks know their tenant (P0-8): a Cloud
+  inside live tokens. The auth path's caches answer for a tenant (the first
+  half of P0-5): the machine-key cache and its `last_used_at` throttle in
+  `lib/apiKeys.js`, the internal-key refresh throttle, the hook
+  credential-header list and the id-keyed auth throttles are keyed by the
+  request's tenant, and a handle's tenant is asked of ONE function
+  (`tenantDb.tenantFor`: the tenant named, else the handle's, else the
+  ambient, any two different → `TENANT_MISMATCH`, nothing known with two
+  tenants → `NO_TENANT`). Session keys have no cache. Left for `yc_master`:
+  with two tenants a hook receiver that cannot name its tenant answers 200
+  and drops the event with one log line; the internal-key compare in
+  `lib/auth.jwtOrApiKey.js` still reads its config by the ambient (it throws,
+  so a 401, when there is none); the no-ambient log names
+  `hookCredentialHeaders` rather than the caller that lacked the ambient;
+  `apiKeys`' `touched` map is never pruned. The data caches and the
+  in-flight slots are the second half. Doorbells and ticks know their tenant (P0-8): a Cloud
   Task is named for its tenant and carries `x-yc-task-tenant`, the four task
   handlers refuse another tenant's task before they read a handle
   (`lib/doorbellTenant.js`), and `/process-jobs` and `/mailbox-ingest` run
@@ -386,9 +398,10 @@ time-limited), never a bypass account.
   implicit tenant runs and `tick_no_fanout` is raised every tick; the
   Admin → API keys scope dialog (`public/apikeys.html`) drops `tick.fanout`
   on save, because it rebuilds the list from the boxes it knows — it must
-  carry unknown scopes through; `tick.fanout` should be refused on a key
-  minted off the implicit tenant (inert until the `lib/apiKeys.js` cache is
-  keyed by tenant, then not); the Scheduler posts to the `run.app` host,
+  carry unknown scopes through; the superuser database console can still
+  write `tick.fanout` onto any tenant's key row by SQL (the mint and the
+  scope edit refuse it off the implicit tenant, and `tickFanOut.mayFanOut`
+  answers only on the implicit tenant's host); the Scheduler posts to the `run.app` host,
   which the `yc_master` resolver must map to the implicit tenant or no tick
   fans out; `task_tenant_mismatch` and `tick_no_fanout` write an alert row
   per event with no storm cap (a misrouted queue is two writes per task).

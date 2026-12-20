@@ -108,7 +108,7 @@ async function selfKeyAuth(req, res, next) {
       logJwtApiAttempt(req, 'api_key', 'internal', 'unauthorized');
       return res.status(409).json({ error: 'The internal key is rotated, not revoked (POST /api/api-keys/rotate-internal, superuser)' });
     }
-    const rec = await apiKeys.lookup(req.db, machine);
+    const rec = await apiKeys.lookup(req.db, machine, req.tenant);
     if (!rec) {
       logJwtApiAttempt(req, 'api_key', null, 'unauthorized');
       return res.status(401).json({ error: 'Unauthorized' });

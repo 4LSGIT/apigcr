@@ -5091,6 +5091,8 @@ module. T6 (12-20): every app-minted token and MAC belongs to a tenant (below).
 T5 (12-20): every MySQL named lock is per database (below).
 T7 (12-20): every Cloud Task says whose it is, and a Scheduler tick runs once
 per tenant (below).
+T4a (12-20): the auth path's process-wide caches and throttles answer per
+tenant (below); the data caches are T4b.
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5178,8 +5180,9 @@ host list's time limit are per tenant and unchanged.
   tally. The tally is off unless the process turns it on:
   `tenant.countNoAmbient(true)`, called by `server.js` at load and by nothing
   else — a script or a jest run never counts or prints. Those lines are the work list for T4/T7: each is a read
-  that will throw with two tenants. `currentOrOnly` has two callers, the two
-  caches (sweep-pinned) — nothing else may use it.
+  that will throw with two tenants. `currentOrOnly` has three callers: the two
+  caches and the last line of `tenantDb.tenantFor` (T4, below), sweep-pinned
+  line by line — nothing else may use it.
 - `invalidate()` / `prime()` (and `publicHosts.ready()` / `isReady()`) act on
   the caller's tenant, or on `t` when one is passed; a non-registry object is
   refused. `server.js` primes the host list once per `tenant.all()`.
@@ -5353,6 +5356,50 @@ name — or skipped with nothing connected; it drops only what it created).
   throttle is one bucket per tenant; `taskQueue`'s one-shot "off" warning is
   per tenant, its "no tenant" warning once per kind of task.
 
+**Caches answer per tenant (T4a: the auth path)** — one helper, two doors.
+- **`tenantDb.tenantFor(db, what, { tenant, strict })`** is the ONE answer to
+  "whose cache entry is this" for a cache that is handed a db: the tenant the
+  caller names (a route passes its request's), else the tenant the handle was
+  handed out for, else the ambient; any two known and different →
+  `TENANT_MISMATCH`. With none — a transaction connection or a test's fake db
+  outside any `tenant.run` — the registry's only tenant while it holds one
+  (counted in the no-ambient tally under `tenantFor:<what>`; the site logged
+  is the cache's own function), `NO_TENANT` once it holds two. `strict` never
+  takes the one-tenant answer (`reportService.execute`, unchanged). A cache
+  calls it BEFORE its first await and never inside a single-flight loader.
+  Callers are an exact list (`tests/tenantCaches.sweep.test.js`).
+- **`rateLimiter.tenantKey(req, key)`** → `t<id>:<key>` is the bucket of any
+  throttle keyed by a row id (a user, a key): ids collide across tenants. The
+  tenant is the request's, never the ambient; a request with none lands in
+  the shared `t0:` bucket. Keyed so far: the SU limiter, `/api/alert/it`,
+  `/mcp`, the comms archive's five limiters and its wrong-password lockout,
+  and the internal key's refresh-on-miss throttle (which primes the
+  request's tenant by name, `prime(req.tenant)`). A client-IP bucket needs
+  none. The routes' other id-keyed limiters are T4b.
+- **Machine keys.** `apiKeys.lookup(db, rawKey, tenant)` caches by
+  (tenant, key hash) and throttles `last_used_at` by (tenant, row id); both
+  callers pass `req.tenant`; no registry tenant → null, nothing read.
+  `invalidateCache()` clears every tenant's entries. Session keys (`ycro_`)
+  have no cache — `lib/auth.readonly.js` reads the table per request.
+- **`tick.fanout` is the platform tenant's to hold.** `machineKeyScopes(scopes,
+  tenant)` — the mint and the scope edit hand it `req.tenant` — refuses the
+  scope with a 400 for a key of any other tenant
+  (`tickFanOut.grantableOn`), before anything is read or written; and
+  `mayFanOut` refuses such a key at run time whatever its row holds, because
+  the key a request authenticated with is a row of the host tenant's own
+  table.
+- **The hook credential-header union** (`lib/hookCredentialHeaders.js`) is
+  one state per tenant — names, TTL and single-flight load — read on that
+  tenant's handle; the receiver names `req.tenant`, `hookService` hands only
+  its db (the drain runs inside `tenant.run(t)` on `getDb(t)`). A save
+  invalidates every tenant's. Nothing nameable with two tenants is a throw,
+  the caller's failure: an event is never stored with headers stripped by
+  another tenant's list.
+- A reset / invalidate seam clears EVERY tenant; a call that names no tenant
+  under jest resolves through `tokenTenant.ofHolder` (the one jest allowance)
+  or `tenantFor`'s one-tenant answer — a test that registers a second tenant
+  names its tenant everywhere.
+
 **`server.js`**: directly after the front door, `req.tenant =
 tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is
 entered AGAIN after the last body parser. Invariants: (1) the ambient MAY not
@@ -5380,8 +5427,8 @@ an explicit tenant, never `current()` inside the loader (`lib/tenant.js`
 header). (3) Access to the spine is by exact lists:
 `tests/tenantSpine.sweep.test.js` holds who requires `lib/tenant` /
 `lib/tenantDb` / `lib/platformDb`, who reads the ambient
-(`reportService.reportTenant`, and `currentOrOnly` from the two config
-caches), every line under `lib/ routes/ services/ startup/` that reads
+(`tenantDb.tenantFor` alone reads `current()` / `must()`; `currentOrOnly` is
+read by the two config caches and `tenantFor`'s last line), every line under `lib/ routes/ services/ startup/` that reads
 `req.tenant`, who calls `platformCfg`, and who requires a pool module
 (`lib/tenantDb.js` alone) — a slice adding a consumer edits the list in the
 same commit. (4) `tests/tenantChain.test.js` loads the real

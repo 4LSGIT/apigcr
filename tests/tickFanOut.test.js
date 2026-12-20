@@ -375,8 +375,34 @@ describe('the tick.fanout scope (lib/capabilities MACHINE_KEY_SCOPES)', () => {
     const apiKeys = require('../lib/apiKeys');
     const machineKeyScopes = apiKeys.machineKeyScopes || apiKeys._machineKeyScopes;
     expect(typeof machineKeyScopes).toBe('function');
-    expect(machineKeyScopes(['route:/process-jobs', 'tick.fanout'])).toEqual(['route:/process-jobs', 'tick.fanout']);
-    expect(() => machineKeyScopes(['sql.ro', 'tick.fanout'])).toThrow(/session-key scope/);
+    // T4: the scope is judged by the tenant the key belongs to — two tenants are registered here
+    expect(machineKeyScopes(['route:/process-jobs', 'tick.fanout'], A)).toEqual(['route:/process-jobs', 'tick.fanout']);
+    expect(() => machineKeyScopes(['sql.ro', 'tick.fanout'], A)).toThrow(/session-key scope/);
     expect(machineKeyScopes(undefined)).toBeNull();
+  });
+  test('T4: only a key of the implicit tenant may be GIVEN it — any other tenant, or none named, is a 400; other scopes are untouched', () => {
+    const { machineKeyScopes } = require('../lib/apiKeys');
+    const B = tenant.byId(2);
+    expect(tenant.isTenant(B)).toBe(true);
+    const refused = (fn) => { try { fn(); } catch (e) { return [e.status, e.message]; } return 'accepted'; };
+    const MSG = "tick.fanout runs every tenant's tick: only a key of the platform's own tenant may hold it";
+    expect(refused(() => machineKeyScopes(['route:/process-jobs', 'tick.fanout'], B))).toEqual([400, MSG]);
+    expect(refused(() => machineKeyScopes(['tick.fanout']))).toEqual([400, MSG]);                    // two tenants, none named
+    expect(refused(() => machineKeyScopes(['tick.fanout'], { id: 1, slug: A.slug }))).toEqual([400, MSG]);   // a look-alike is not a tenant
+    expect(machineKeyScopes(['route:/process-jobs'], B)).toEqual(['route:/process-jobs']);
+    expect(machineKeyScopes(['route:/process-jobs'])).toEqual(['route:/process-jobs']);
+    expect(tickFanOut.grantableOn(A)).toBe(true);
+    for (const t of [B, null, undefined, { id: 1, slug: A.slug }]) expect(tickFanOut.grantableOn(t)).toBe(false);
+  });
+  test('T4: createKey and setScopes refuse it off the implicit tenant BEFORE anything is written or read', async () => {
+    const apiKeys = require('../lib/apiKeys');
+    const B = tenant.byId(2);
+    const db = { query: jest.fn(async () => [{ insertId: 9, affectedRows: 1 }]) };
+    await expect(apiKeys.createKey(db, 'cron', 6, ['route:/process-jobs', 'tick.fanout'], undefined, B)).rejects.toMatchObject({ status: 400 });
+    await expect(apiKeys.setScopes(db, 4, ['tick.fanout'], B)).rejects.toMatchObject({ status: 400 });
+    expect(db.query).not.toHaveBeenCalled();
+    const made = await apiKeys.createKey(db, 'cron', 6, ['route:/process-jobs', 'tick.fanout'], undefined, A);
+    expect(made.scopes).toEqual(['route:/process-jobs', 'tick.fanout']);
+    expect(db.query).toHaveBeenCalledTimes(1);
   });
 });

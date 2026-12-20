@@ -392,12 +392,12 @@ describe('currentOrOnly()', () => {
         off = run('off');
       });
 
-      test('a process that never turns the tally on — the same 668 reads — prints no line and counts nothing', () => {
+      test('a process that never turns the tally on — the same 670 reads — prints no line and counts nothing', () => {
         expect(off.json.lines).toEqual([]);
         expect(off.json.tally).toEqual({ calls: 0, overflow: 0, sites: [] });
         expect(off.json.poolIsFake).toBe(true);
         expect(off.stdout).not.toMatch(/no ambient/);       // nothing on the script's own stdout
-        expect(out.tally.calls).toBe(668);                   // …while the same reads, counted, are these
+        expect(out.tally.calls).toBe(670);                   // …while the same reads, counted, are these
       });
 
       const F = 'tests/fixtures/noAmbientSites.fixture.js';
@@ -412,8 +412,8 @@ describe('currentOrOnly()', () => {
           `[tenant] no ambient: ${F}:readerOne`,
           `[tenant] no ambient: ${F}:readerTwo`,
         ]);
-        expect(out.lines).toHaveLength(8);
-        expect(out.tally.calls).toBe(668);
+        expect(out.lines).toHaveLength(10);
+        expect(out.tally.calls).toBe(670);
       });
 
       test('a second site behind an already-busy hint is still found (the sampling), and is logged once', () => {
@@ -429,13 +429,23 @@ describe('currentOrOnly()', () => {
       });
 
       test('T7\'s entry (ambientOrSoleOrNull) names a site too — never (unknown) — and skips taskQueue and hookSpool: the site is whoever enqueued', () => {
-        expect(out.lines.slice(5)).toEqual([
+        expect(out.lines.slice(5, 8)).toEqual([
           `[tenant] no ambient: ${F}:ringsWithoutATenant`,
           `[tenant] no ambient: ${F}:whoEnqueuesADomainEvent`,
           `[tenant] no ambient: ${F}:whoSpoolsAnEvent`,
         ]);
         expect(out.tally.sites.map(([site]) => site).filter((s) => /unknown|lib\/(taskQueue|hookSpool)\.js/.test(s))).toEqual([]);
         expect([out.enqueued, out.spooled]).toEqual([false, false]);    // no config in the fixture: nothing was created
+      });
+
+      test('T4\'s helper (tenantDb.tenantFor) names a site: its caller, or the function of the cache that was handed the db — never lib/tenantDb.js', () => {
+        expect(out.lines.slice(8)).toEqual([
+          `[tenant] no ambient: ${F}:whoHoldsOnlyAHandle`,
+          '[tenant] no ambient: lib/hookCredentialHeaders.js:Object.configuredHeaderNames',   // node names a module.exports method so
+        ]);
+        expect(out.tally.sites.map(([site]) => site).filter((s) => /unknown|lib\/tenantDb\.js/.test(s))).toEqual([]);
+        expect(out.helperTenant).toBe(true);                             // one tenant: the answer is that tenant
+        expect(out.headerNames).toEqual(['x-fixture']);                  // and the cache went on to load, on the handle it was given
       });
     });
 

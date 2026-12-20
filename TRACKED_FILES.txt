@@ -2344,9 +2344,13 @@ tests/templateAdmin.listSource.test.js
 tests/templateRenderService.test.js
 tests/tenant.test.js
 tests/tenantAmbient.listeners.test.js
+tests/tenantCaches.auth.test.js
+tests/tenantCaches.sweep.test.js
 tests/tenantChain.test.js
 tests/tenantConfigCaches.test.js
 tests/tenantDb.test.js
+tests/tenantFor.test.js
+tests/tenantKeys.chain.test.js
 tests/tenantSpine.sweep.test.js
 tests/tenantTicks.chain.test.js
 tests/tenantTicks.oneTenant.test.js

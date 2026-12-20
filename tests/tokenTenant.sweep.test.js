@@ -137,8 +137,10 @@ describe('the claim has one owner', () => {
   test('exactly these files use the module', () => {
     const users = FILES.filter((f) => f !== MODULE && /tokenTenant/.test(SRC.get(f)));
     expect(users).toEqual([
+      'lib/apiKeys.js',            // T4: ofHolder only — whose api_keys table a key is looked up in, minted in
       'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js',
       'lib/doorbellTenant.js',     // T7: ofHolder only — a request's tenant where no token is judged
+      'lib/rateLimiter.js',        // T4: ofHolder only — tenantKey(req, key), the tenant of a throttle bucket
       'lib/uploadTicket.js',
       'routes/api.documents.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js', 'services/portalAuthService.js',
     ]);

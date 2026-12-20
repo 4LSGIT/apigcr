@@ -235,7 +235,7 @@ router.post('/hooks/:slug', hookReceiveLimiter, async (req, res) => {
     // per-hook HMAC/header auth still works against the unscrubbed headers.
     const input = {
       body: req.body || {},
-      headers: stripSensitiveHeaders(req.headers, hook, await configuredHeaderNames(db)),
+      headers: stripSensitiveHeaders(req.headers, hook, await configuredHeaderNames(db, req.tenant)),
       query: req.query || {},
       method: req.method,
       meta: {

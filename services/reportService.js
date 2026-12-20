@@ -67,7 +67,6 @@
 // only). Falls back to dbReadonly with a loud boot line until the
 // user_report / password_report env vars are set — see startup/dbReport.js.
 // It is asked for BY TENANT, per execute() call (tenancy T2) — reportTenant().
-const tenant = require("../lib/tenant");
 const tenantDb = require("../lib/tenantDb");
 
 /**
@@ -75,25 +74,19 @@ const tenantDb = require("../lib/tenantDb");
  * statement, so a refusal comes before anything is validated, logged or read.
  * (Not for the ambient's sake: an AsyncLocalStorage ambient is the same
  * before and after execute's own awaits.)
+ * The rule is lib/tenantDb.js tenantFor(), asked strictly:
  *   1. the tenant `db` was handed out for (tenantDb.tenantOf) — the handle the
  *      caller already passes names the tenant with no ambient at all;
- *   2. else the ambient tenant (tenant.current());
+ *   2. else the ambient tenant;
  *   3. both known and DIFFERENT → throw TENANT_MISMATCH: the log would be
  *      written to one tenant and the rows read from another. Nothing is read.
- *   4. neither → throw NO_TENANT.
+ *   4. neither → throw NO_TENANT (strict: never the registry's only tenant).
  * A handle is known only once lib/tenantDb has handed it out (server.js does,
  * on the first request). An execute() before that — or with a transaction
  * connection or a test fake for `db` — goes by the ambient, or throws.
  */
 function reportTenant(db) {
-  const byHandle = tenantDb.tenantOf(db);
-  const ambient = tenant.current();
-  if (byHandle && ambient && byHandle !== ambient) {
-    const e = new Error(`reportService.execute: the db handle belongs to tenant ${byHandle.id} but the ambient tenant is ${ambient.id}`);
-    e.code = "TENANT_MISMATCH";
-    throw e;
-  }
-  return byHandle || ambient || tenant.must();
+  return tenantDb.tenantFor(db, "reportService.execute", { strict: true });
 }
 const {
   validateSql, validateParams, sanitizeViz, sanitizeColumnsMeta,
