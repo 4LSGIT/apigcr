@@ -397,7 +397,7 @@ Capture mode lets you record one real incoming event without dispatching anythin
 
 ### During maintenance (write freeze)
 
-When the app runs with `MAINTENANCE_MODE=1` (a database move — `ref/INFRA_GCP.md` §9) every other route answers 503, but `POST /hooks/:slug` stays open so webhooks are not lost. It does **not** run the pipeline:
+When the app runs with `MAINTENANCE_MODE=1` (a database move — `ref/INFRA_GCP.md` §9) every other route answers 503 (bar the read-only health check, `GET /api/healthz`), but `POST /hooks/:slug` stays open so webhooks are not lost. It does **not** run the pipeline:
 
 1. The hook is looked up and the sender authenticated exactly as usual (a bad key is still a 401; an unknown slug with no catch-all is still a 404).
 2. The event — the same `{body, headers, query, method, meta}` object the pipeline would have received — is stored as a task on the paused Cloud Tasks queue `yc-hook-spool`. The sender gets the usual `200 {"status":"received"}`.

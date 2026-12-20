@@ -21,7 +21,8 @@
  *                       (T4: tenantFor, whose union of header names)
  *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
  *                       lib/errorMiddleware.js, lib/appBuild.js (T3: the
- *                       build floor is a platform value)
+ *                       build floor is a platform value), lib/healthProbe.js
+ *                       (GET /api/healthz: is the platform database up)
  * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
  *    lib/tenantDb.js, in tenantFor() (T4: the one "tenant of this handle"
  *    helper; services/reportService.js reportTenant() calls it strictly and
@@ -80,7 +81,7 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 const REQUIRERS = {
   tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
   tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
-  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the three pool modules, any spelling of the path.

@@ -2661,7 +2661,8 @@ stays `automations.manage` (B5).
 **Maintenance freeze — the hook spool:** `MAINTENANCE_MODE=1` on a revision is
 a write freeze. The `lib/maintenance.js` gate (mounted in `server.js` after
 cors + the build stamp, BEFORE body parsers / static / the 5xx observer —
-order is tested) 503s everything except `POST /hooks/:slug`, which captures
+order is tested) 503s everything except `GET /api/healthz` (a read: it
+answers whether the database does) and `POST /hooks/:slug`, which captures
 the authenticated event to the PAUSED Cloud Tasks queue `yc-hook-spool`
 (`lib/hookSpool.js`) instead of executing; replay is `POST
 /internal/hook-replay` (`routes/internal/hookReplay.js`, internal key only,
@@ -5212,6 +5213,13 @@ host list's time limit are per tenant and unchanged.
 - **The force-update floor** (`min_client_build`, `lib/appBuild.js`) is a
   platform value: one build, one floor. `refreshMinBuild()` / `getMinBuild()`
   take no handle (one passed the old way throws) and read `platformDb()`.
+- **The health probe** (`GET /api/healthz`, `lib/healthProbe.js`) is platform
+  too: `SELECT 1` on `platformDb()`, no ambient read, bounded 3 s (query
+  timeout + race), one answer per process cached 15 s, one probe in flight.
+  200 `{"status":"ok"}` / 503 `{"status":"down"}`, nothing else; no alert
+  (`res.locals.healthzDown` — `lib/responseObserver.js` skips it); open under
+  `MAINTENANCE_MODE`; app host only. `/api/version` answers 200 with the
+  database down — it is not a health check. Uptime check: INFRA_GCP §2.
 - `pageHostMiddleware` ends a request in the error middleware (500) when the
   host list has no tenant to be read for (`NO_TENANT`) — its fail-open to the
   app would be a guess.

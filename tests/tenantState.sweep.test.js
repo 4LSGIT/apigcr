@@ -62,6 +62,7 @@ const STATE = {
   'lib/firmConfig.js': { states: 'T', viaTenantDb: 'P' },
   'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P' },
   'lib/guestCode.js': { activeTotal: 'P', alertDb: 'O' },
+  'lib/healthProbe.js': { last: 'P', inflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
   'lib/hookCredentialHeaders.js': { unions: 'T' },
   'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
   'lib/internal_functions/db.js': { _schemaCache: 'T' },

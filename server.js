@@ -110,7 +110,8 @@ console.log(`app build: ${appBuild.build} (mtime ${appBuild.mtime}, commit ${app
 
 // Maintenance gate — inert unless MAINTENANCE_MODE=1. When on, everything gets
 // a 503 except POST /hooks/:slug, which still runs so webhooks can be captured
-// to the spool instead of lost. Position is load-bearing in both directions:
+// to the spool instead of lost, and GET /api/healthz, which still answers
+// whether the database does (a write freeze is not an outage). Position is load-bearing in both directions:
 // after cors + the build stamp (the 503 is readable cross-origin and carries
 // X-App-Build), before the body parsers, express.static and the 5xx observer
 // (a maintenance 503 is not an application error and must not be recorded as

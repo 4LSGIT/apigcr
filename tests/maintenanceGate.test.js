@@ -11,6 +11,9 @@
  *      deeper path, not /api/hooks (management), and — critically — not
  *      /internal/hook-replay: a spool queue resumed too early must bounce off
  *      a 503 and retry, never execute against a frozen database.
+ *      And ONE READ: GET / HEAD /api/healthz (the uptime check's route — a
+ *      write freeze is not an outage). Not POST, not a deeper path, not a
+ *      longer name.
  *   3. THE 503 IS HONEST AND USABLE: Retry-After, no-store, an HTML page for a
  *      browser navigation and JSON for everything else, and the operator's
  *      message can never inject markup.
@@ -119,6 +122,24 @@ describe('gate ON', () => {
   });
 
   test.each([
+    ['GET', '/api/healthz'],
+    ['GET', '/api/healthz/'],
+    ['HEAD', '/api/healthz'],
+    ['GET', '/API/Healthz'],
+  ])('%s %s — the health route — is let through', async (method, p) => {
+    const res = await call(method, p);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect(reached).toHaveLength(1);
+  });
+
+  test('isHealthPath is exactly GET / HEAD of the one path', () => {
+    const r = (method, p) => maintenance.isHealthPath({ method, path: p });
+    expect([r('GET', '/api/healthz'), r('HEAD', '/api/healthz/'), r('POST', '/api/healthz'), r('GET', '/api/healthzx'),
+      r('GET', '/api/healthz/x'), r('GET', '/healthz'), r('GET', '/x/api/healthz')]).toEqual([true, true, false, false, false, false, false]);
+  });
+
+  test.each([
     ['GET', '/'],
     ['GET', '/index.html'],
     ['GET', '/api/cases'],
@@ -147,6 +168,12 @@ describe('gate ON', () => {
     ['POST', '/HOOKS/rc-call/extra'],
     ['GET', '/Hooks/rc-call'],
     ['POST', '/p/some-landing-page'],
+    ['POST', '/api/healthz'],             // the health route is a read
+    ['PUT', '/api/healthz'],
+    ['GET', '/api/healthz/extra'],
+    ['GET', '/api/healthzx'],
+    ['GET', '/healthz'],
+    ['GET', '/api/version'],              // not a health check: it answers 200 with the database down
   ])('%s %s → 503 and never reaches a route', async (method, p) => {
     const res = await call(method, p);
     expect(res.status).toBe(503);

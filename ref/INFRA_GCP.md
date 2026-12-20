@@ -1,6 +1,6 @@
 # INFRA_GCP.md — Google Cloud setup for svpcac (app.4lsg.com)
 
-Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
+Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2); the uptime check's route and create command added 2026-12-21 (§2 — written from the code and gcloud's help, the check itself not yet created). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
 
 **Why this file exists.** The deploy pipeline (`cloudbuild.yaml`) only ever runs
 `gcloud run services update --image=...` — every other piece of the system (env vars,
@@ -86,6 +86,32 @@ Cloud SQL, the NAT chain was essentially the whole bill. Anything materially abo
 then whether a "Compute Engine" or "Networking" line has reappeared — there should be
 none; then whether the on-demand Cloud SQL vCPU/RAM has grown past cents — the
 instance has outgrown the commitment).
+
+### Uptime check (`GET /api/healthz`)
+
+`GET /api/healthz` (`routes/api.healthz.js`, `lib/healthProbe.js`) is the route that
+fails when the database is down: no auth, `Cache-Control: no-store`, **200
+`{"status":"ok"}`** when `SELECT 1` on the platform database answers within 3 s, **503
+`{"status":"down"}`** otherwise — nothing else in either body, so a reader may go by the
+status code or by a substring match on `"status":"ok"`. The answer is cached 15 s per
+instance with one probe in flight, so polling is never database load. It answers on the
+app host only (a landing host gets its dead end, a portal host a 404, and a brand host on
+someone else's site does not route the path to us); under `MAINTENANCE_MODE=1` it still
+answers its own 200 / 503 (§9). Its 503 records no alert — the uptime check is the alert.
+`GET /api/version` is NOT a health check: it catches a failed database read and still
+answers 200.
+
+Create the check (flags taken from `gcloud monitoring uptime create --help`, SDK 573;
+**not yet run against the project**):
+```
+gcloud monitoring uptime create yc-app-healthz --project=lsg-api-425223 \
+  --resource-type=uptime-url --resource-labels=host=app.4lsg.com,project_id=lsg-api-425223 \
+  --protocol=https --path=/api/healthz --period=1 --timeout=10 \
+  --matcher-type=contains-string --matcher-content='"status":"ok"'
+```
+Then the alert, in the console: Monitoring → Uptime checks → `yc-app-healthz` → Create
+alert, with a notification channel that is **not** the firm's own mailbox and **not**
+RingCentral — the check exists for when the app cannot send, and those go quiet with it.
 
 ## 3. Build pipeline (source of truth: `cloudbuild.yaml`, `Dockerfile`, `Dockerfile.base`)
 
@@ -488,7 +514,9 @@ both scheduler ticks, Cloud Tasks pushes, e-sign webhooks. The one door left ope
 closing it — or leaving it running against a frozen database — would lose RingCentral /
 Quo events, website leads and Calendly bookings silently. Instead it authenticates the
 event as usual and stores it as a task on `yc-hook-spool`. If the event cannot be stored
-it answers 503, so the sender retries. Boot also skips the custom-field reconcile (DDL).
+it answers 503, so the sender retries. `GET /api/healthz` also stays open: it writes nothing
+and answers whether the database does (§2, Uptime check), so a planned freeze does not
+page whoever watches the uptime check. Boot also skips the custom-field reconcile (DDL).
 
 **What it does not do.** It cannot stop a writer that never passes through Express:
 anything holding MySQL credentials directly (Pabbly's MySQL steps, a local dev `.env`).

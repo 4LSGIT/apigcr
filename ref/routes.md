@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-20T01:42:13.897Z_  
-_899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_Generated 2026-12-20T22:51:43.025Z_  
+_900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -439,6 +439,7 @@ _899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL:
 | POST | `/api/gcontacts/import-links` | `jwtOrApiKey` | — |
 | POST | `/api/gcontacts/push/:contactId` | `jwtOrApiKey` | — |
 | POST | `/api/gcontacts/sync-pending` | `jwtOrApiKey` | — |
+| GET | `/api/healthz` | — | — |
 | GET | `/api/hooks` | `jwtOrApiKey` | — |
 | POST | `/api/hooks` | `staffAuth` | — |
 | GET | `/api/hooks/:hookId/executions` | `staffAuth` | — |
@@ -1154,4 +1155,4 @@ _899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL:
 
 ---
 
-_899 routes total — DELETE: 74, GET: 370, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_

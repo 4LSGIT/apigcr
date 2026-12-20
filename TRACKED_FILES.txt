@@ -73,6 +73,7 @@ lib/escapeLike.js
 lib/firmConfig.js
 lib/frontDoor.js
 lib/guestCode.js
+lib/healthProbe.js
 lib/hookCredentialHeaders.js
 lib/hookDrain.js
 lib/hookSpool.js
@@ -861,6 +862,7 @@ routes/api.formTemplates.js
 routes/api.forms.js
 routes/api.gcal.js
 routes/api.gcontacts.js
+routes/api.healthz.js
 routes/api.hooks.js
 routes/api.hostRoutes.js
 routes/api.impersonation.js
@@ -1958,6 +1960,8 @@ tests/frontDoorWorker.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
 tests/guestCodeLanes.test.js
+tests/healthProbe.test.js
+tests/healthz.chain.test.js
 tests/helpers/bcPolyfill.js
 tests/helpers/brandsBr14Columns.js
 tests/helpers/brandsBr2World.js
