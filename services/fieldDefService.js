@@ -33,7 +33,9 @@
  * admin_audit_log row names who caused it.
  *
  * ── CACHE ───────────────────────────────────────────────────────────────────
- * In-process Map, entity → every def row (active and inactive), frozen.
+ * In-process Map, (tenant, entity) → every def row (active and inactive),
+ * frozen. Whose: the tenant of the db handed in, else the ambient
+ * (lib/tenantDb.tenantFor); bump() clears every tenant's, bump(tenant) one.
  * listActive / getByKey read it; listAll (the editor list) always goes to
  * the DB. Every mutation below calls bump() itself, so no caller can
  * forget. bump() advances a generation counter: a load that started before a
@@ -204,27 +206,51 @@ function _assertEntity(entity) {
 // Cache + read API
 // ─────────────────────────────────────────────────────────────
 
-let _gen = 0;
-const _cache = new Map();    // entity → { at, rows: frozen[], byKey: Map }
-const _colCache = new Map(); // entity → { at, set } — writableColumns (S2)
+// PER TENANT (T4): each tenant has its own field_definitions and its own
+// entity tables, so both maps are keyed `<tenant id>:<entity>`. Whose: the
+// tenant of the db the reader was handed (lib/tenantDb.tenantFor — the handle,
+// else the ambient; a transaction connection goes by the ambient). The
+// generation is per tenant too: bump() with no tenant clears every tenant's
+// (the def mutations and the test seams), bump(tenant) only that tenant's —
+// the list query's self-heal uses it, so one degraded tenant does not clear
+// the others' caches on every request.
+let _genAll = 0;
+const _gens = new Map();     // tenant id → that tenant's own bumps
+const _cache = new Map();    // `<tenant id>:<entity>` → { at, rows: frozen[], byKey: Map }
+const _colCache = new Map(); // `<tenant id>:<entity>` → { at, set } — writableColumns (S2)
 
-/** Invalidate every entity's cached defs (and column lists) on this instance. */
-function bump() {
-  _gen++;
-  _cache.clear();
-  _colCache.clear();
+const _who = (db, what) => require('../lib/tenantDb').tenantFor(db, 'fieldDefService.' + what, { from: __filename });
+const _genOf = (t) => `${_genAll}:${_gens.get(t.id) || 0}`;
+
+/**
+ * Invalidate cached defs (and column lists) on this instance: every tenant's
+ * and entity's, or — a registry tenant named — that tenant's only.
+ */
+function bump(tenant) {
+  if (tenant == null) {
+    _genAll++;
+    _cache.clear();
+    _colCache.clear();
+    return;
+  }
+  const t = require('../lib/tenantDb').tenantFor(null, 'fieldDefService.bump', { tenant });   // a registry tenant, or it throws
+  _gens.set(t.id, (_gens.get(t.id) || 0) + 1);
+  const prefix = `${t.id}:`;
+  for (const m of [_cache, _colCache]) for (const k of m.keys()) if (k.startsWith(prefix)) m.delete(k);
 }
 
 async function _load(db, entity) {
-  const hit = _cache.get(entity);
+  const who = _who(db, 'defs');
+  const slot = `${who.id}:${entity}`;
+  const hit = _cache.get(slot);
   if (hit && Date.now() - hit.at < TTL_MS) return hit;
-  const gen = _gen;
+  const gen = _genOf(who);
   const [rows] = await db.query(
     `${SELECT_COLS} WHERE entity = ? ORDER BY sort_order ASC, id ASC`, [entity]
   );
   const shaped = rows.map(r => _deepFreeze(_shape(r)));
   const entry = { at: Date.now(), rows: shaped, byKey: new Map(shaped.map(r => [r.field_key, r])) };
-  if (gen === _gen) _cache.set(entity, entry); // a bump() mid-load discards this result
+  if (gen === _genOf(who)) _cache.set(slot, entry); // a bump() mid-load discards this result
   return entry;
 }
 
@@ -1094,9 +1120,11 @@ function customCreateValue(defaults) {
  */
 async function writableColumns(db, entity) {
   const table = ENTITY_TABLES[_assertEntity(entity)];
-  const hit = _colCache.get(entity);
+  const who = _who(db, 'writableColumns');
+  const slot = `${who.id}:${entity}`;
+  const hit = _colCache.get(slot);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.set;
-  const gen = _gen;
+  const gen = _genOf(who);
   const [rows] = await db.query(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND GENERATION_EXPRESSION = ''`,
@@ -1105,7 +1133,7 @@ async function writableColumns(db, entity) {
   const set = new Set((rows || []).map(r => String(r.COLUMN_NAME).toLowerCase()));
   set.delete('custom');
   if (!set.size) throw _err(500, `could not read the column list for ${table}`);
-  if (gen === _gen) _colCache.set(entity, { at: Date.now(), set });
+  if (gen === _genOf(who)) _colCache.set(slot, { at: Date.now(), set });
   return set;
 }
 
@@ -1171,13 +1199,14 @@ const _cfColumnWarned = new Set();
  */
 async function queryListWithCf(db, { entity, cf, buildSql, params, caller }) {
   const table = ENTITY_TABLES[_assertEntity(entity)];
+  const healFor = _who(db, 'queryListWithCf');   // before the first await
   let cfDefs = await composeListCf(db, entity, cf);
   let rows;
   try {
     [rows] = await db.query(buildSql(cfDefs), params);
   } catch (err) {
     if (err.code !== 'ER_BAD_FIELD_ERROR' || !cfDefs.length) throw err;
-    bump();
+    bump(healFor);   // this tenant's caches only: the heal runs on every list request while a tenant is degraded
     cfDefs = await composeListCf(db, entity, cf);
     if (cfDefs.length) {
       const [cols] = await db.query(

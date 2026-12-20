@@ -2345,6 +2345,7 @@ tests/templateRenderService.test.js
 tests/tenant.test.js
 tests/tenantAmbient.listeners.test.js
 tests/tenantCaches.auth.test.js
+tests/tenantCaches.data.test.js
 tests/tenantCaches.sweep.test.js
 tests/tenantChain.test.js
 tests/tenantConfigCaches.test.js

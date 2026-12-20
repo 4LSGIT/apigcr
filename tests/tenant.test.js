@@ -392,12 +392,12 @@ describe('currentOrOnly()', () => {
         off = run('off');
       });
 
-      test('a process that never turns the tally on — the same 670 reads — prints no line and counts nothing', () => {
+      test('a process that never turns the tally on — the same 678 reads — prints no line and counts nothing', () => {
         expect(off.json.lines).toEqual([]);
         expect(off.json.tally).toEqual({ calls: 0, overflow: 0, sites: [] });
         expect(off.json.poolIsFake).toBe(true);
         expect(off.stdout).not.toMatch(/no ambient/);       // nothing on the script's own stdout
-        expect(out.tally.calls).toBe(670);                   // …while the same reads, counted, are these
+        expect(out.tally.calls).toBe(678);                   // …while the same reads, counted, are these
       });
 
       const F = 'tests/fixtures/noAmbientSites.fixture.js';
@@ -412,8 +412,8 @@ describe('currentOrOnly()', () => {
           `[tenant] no ambient: ${F}:readerOne`,
           `[tenant] no ambient: ${F}:readerTwo`,
         ]);
-        expect(out.lines).toHaveLength(10);
-        expect(out.tally.calls).toBe(670);
+        expect(out.lines).toHaveLength(18);
+        expect(out.tally.calls).toBe(678);
       });
 
       test('a second site behind an already-busy hint is still found (the sampling), and is logged once', () => {
@@ -434,18 +434,34 @@ describe('currentOrOnly()', () => {
           `[tenant] no ambient: ${F}:whoEnqueuesADomainEvent`,
           `[tenant] no ambient: ${F}:whoSpoolsAnEvent`,
         ]);
-        expect(out.tally.sites.map(([site]) => site).filter((s) => /unknown|lib\/(taskQueue|hookSpool)\.js/.test(s))).toEqual([]);
+        expect(out.lines.slice(0, 8).filter((s) => /unknown/.test(s))).toEqual([]);
+        expect(out.tally.sites.map(([site]) => site).filter((s) => /lib\/(taskQueue|hookSpool)\.js/.test(s))).toEqual([]);
         expect([out.enqueued, out.spooled]).toEqual([false, false]);    // no config in the fixture: nothing was created
       });
 
       test('T4\'s helper (tenantDb.tenantFor) names a site: its caller, or the function of the cache that was handed the db — never lib/tenantDb.js', () => {
-        expect(out.lines.slice(8)).toEqual([
+        expect(out.lines.slice(8, 10)).toEqual([
           `[tenant] no ambient: ${F}:whoHoldsOnlyAHandle`,
-          '[tenant] no ambient: lib/hookCredentialHeaders.js:Object.configuredHeaderNames',   // node names a module.exports method so
+          `[tenant] no ambient: ${F}:whoStripsHookHeaders`,                    // the cache names itself as `caller`: the site is whoever called it
         ]);
-        expect(out.tally.sites.map(([site]) => site).filter((s) => /unknown|lib\/tenantDb\.js/.test(s))).toEqual([]);
+        expect(out.tally.sites.map(([site]) => site).filter((s) => /lib\/tenantDb\.js/.test(s))).toEqual([]);
         expect(out.helperTenant).toBe(true);                             // one tenant: the answer is that tenant
         expect(out.headerNames).toEqual(['x-fixture']);                  // and the cache went on to load, on the handle it was given
+      });
+
+      test('T4b: a cache that passes its FILE (`from`) is never the site — the caller is, by name; after the cache\'s own await only a caller that awaited it', () => {
+        expect(out.lines.slice(10)).toEqual([
+          `[tenant] no ambient: ${F}:whoListsFieldDefs`,
+          `[tenant] no ambient: ${F}:whoReadsWritableColumns`,
+          `[tenant] no ambient: ${F}:whoResolvesACalendarType`,
+          `[tenant] no ambient: ${F}:whoListsCalendarOptions`,           // listOptions' first read: the caller is on the stack
+          `[tenant] no ambient: ${F}:whoReadsADefAfterAnAwait`,          // entered after the caller's own await: still the caller
+          '[tenant] no ambient: (unknown)',                              // listOptions' second read, after ITS await, for a caller that did not await it
+          `[tenant] no ambient: ${F}:whoAwaitsCalendarOptions`,
+          `[tenant] no ambient: ${F}:async whoAwaitsCalendarOptions`,    // …and for one that did: V8's async frame names it
+        ]);
+        expect(out.tally.sites.map(([site]) => site).filter((s) => /services\/(fieldDefService|calendarTypeService)\.js/.test(s))).toEqual([]);
+        expect(out.tally.sites.filter(([site]) => site === '(unknown)')).toEqual([['(unknown)', 1]]);
       });
     });
 

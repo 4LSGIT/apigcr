@@ -79,7 +79,7 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'startup/init.js'],
-  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/calendarTypeService.js', 'services/documentSourceService.js', 'services/fieldDefService.js', 'services/reportService.js', 'startup/init.js'],
   platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
@@ -324,7 +324,7 @@ test('the ambient is read by lib/tenantDb.js alone, in tenantFor() — and servi
   const helper = tdb.slice(tdb.indexOf('function tenantFor(handle, what, opts) {'), tdb.indexOf('\n}\n', tdb.indexOf('function tenantFor(handle, what, opts) {')));
   expect(helper).toMatch(/const ambient = tenants\.current\(\);/);
   // the last resort, one line: strict → must(), else the counted one-tenant answer
-  expect(helper).toMatch(/return opts && opts\.strict \? tenants\.must\(\) : tenants\.currentOrOnly\('tenantFor:' \+ what\);$/);
+  expect(helper).toMatch(/return opts && opts\.strict \? tenants\.must\(\) : tenants\.currentOrOnly\('tenantFor:' \+ what, opts && \(opts\.caller \|\| opts\.from\)\);$/);
   expect(tdb.match(/\btenants\.(current|must|currentOrOnly)\s*\(/g)).toHaveLength(3);
   const svc = fs.readFileSync(path.join(ROOT, 'services/reportService.js'), 'utf8');
   const fn = svc.slice(svc.indexOf('function reportTenant(db) {'), svc.indexOf('\n}\n', svc.indexOf('function reportTenant(db) {')));
@@ -366,7 +366,7 @@ test('tenant.currentOrOnly is called by the two config caches and tenantDb.tenan
     ],
     // T4: the last resort of a cache that was handed a db nobody can name a tenant for
     'lib/tenantDb.js': [
-      "return opts && opts.strict ? tenants.must() : tenants.currentOrOnly('tenantFor:' + what);",
+      "return opts && opts.strict ? tenants.must() : tenants.currentOrOnly('tenantFor:' + what, opts && (opts.caller || opts.from));",
     ],
   });
 });

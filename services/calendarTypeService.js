@@ -68,10 +68,16 @@
  * write — this module stays read-only.
  *
  * ── CACHE ───────────────────────────────────────────────────────────────────
- * In-process, TTL 60s. `invalidate()` is called by the U2b admin write path
- * (calendarTypeAdminService). `_primeCache(rows)` is the test hook: suites with scripted DB stubs
- * prime the cache with the seed fixture instead of adding a positional
- * registry query to their scripts (R1.3). Primed caches never expire; only
+ * In-process, TTL 60s, ONE STATE PER TENANT (registry, options, the fail-soft
+ * last good copy): whose is the tenant of the db handed in, else the ambient
+ * (lib/tenantDb.tenantFor) — a failed load never serves another tenant's
+ * registry. `invalidate()` is called by the U2b admin write path
+ * (calendarTypeAdminService) and drops every tenant's — including a load
+ * still in flight, which is then not cached. `_primeCache(rows,
+ * tenant)` is the test hook: suites with scripted DB stubs prime the cache
+ * with the seed fixture instead of adding a positional registry query to
+ * their scripts (R1.3); with no tenant named it primes the ambient tenant,
+ * else the registry's only one. Primed caches never expire; only
  * `invalidate()` or `{ force: true }` replace them.
  *
  * Usage:
@@ -141,18 +147,33 @@ function _shapeRow(r) {
 // Cache
 // ─────────────────────────────────────────────────────────────────────────────
 
-// { at: ms, primed: bool, map: Map<type_key,row>, byKey, byLabel, byAlias }
-let _cache = null;
-let _lastLoadWarnAt = 0;
+// PER TENANT (T4): each tenant has its own calendar_item_types and
+// calendar_type_options, so the registry, the options and the fail-soft "last
+// good copy" are one state per tenant — a failed load serves THAT tenant's
+// last good registry or an empty one, never another tenant's. Whose: the
+// tenant of the db the reader was handed (lib/tenantDb.tenantFor — the handle,
+// else the ambient; a transaction connection goes by the ambient), resolved
+// before the first await and held: nothing re-reads a module variable after
+// an await.
+// state.cache: { at: ms, primed: bool, map: Map<type_key,row>, byKey, byLabel, byAlias }
+// state.optCache: { at, primed, rows }
+const _states = new Map();   // tenant id → { cache, optCache, lastLoadWarnAt }
 const _warnedUnmapped = new Set();
 const _warnedCollisions = new Set();
 
-function _warnLoad(err) {
+function _stateFor(db, what, tenant) {
+  const t = require('../lib/tenantDb').tenantFor(db, 'calendarTypeService.' + what, { tenant, from: __filename });
+  let st = _states.get(t.id);
+  if (!st) { st = { cache: null, optCache: null, lastLoadWarnAt: 0 }; _states.set(t.id, st); }
+  return st;
+}
+
+function _warnLoad(st, err) {
   const now = Date.now();
-  if (now - _lastLoadWarnAt < WARN_THROTTLE_MS) return;
-  _lastLoadWarnAt = now;
+  if (now - st.lastLoadWarnAt < WARN_THROTTLE_MS) return;
+  st.lastLoadWarnAt = now;
   console.warn(
-    `[calendarTypeService] registry load failed — serving ${_cache ? 'the last good cache' : 'an EMPTY registry (type_key will be NULL on new rows until it recovers)'}: ` +
+    `[calendarTypeService] registry load failed — serving ${st.cache ? 'the last good cache' : 'an EMPTY registry (type_key will be NULL on new rows until it recovers)'}: ` +
     `${err && err.message}`
   );
 }
@@ -208,40 +229,50 @@ const REGISTRY_SQL =
  * Load the registry (cached, TTL 60s). Returns Map<type_key, row>.
  * `force` bypasses the cache (and a primed cache). Never throws (fail-soft).
  */
-async function loadRegistry(db, { force = false } = {}) {
-  if (!force && _cache && (_cache.primed || Date.now() - _cache.at < TTL_MS)) {
-    return _cache.map;
+async function loadRegistry(db, opts) {
+  return (await _loadInto(_stateFor(db, 'loadRegistry'), db, opts)).map;
+}
+
+/** Load (if needed) into ONE tenant's state and return that state's index — the object written, not a re-read. */
+async function _loadInto(st, db, { force = false } = {}) {
+  if (!force && st.cache && (st.cache.primed || Date.now() - st.cache.at < TTL_MS)) {
+    return st.cache;
   }
   let rows;
   try {
     const [res] = await db.query(REGISTRY_SQL);
     rows = (Array.isArray(res) ? res : []).map(_shapeRow);
   } catch (err) {
-    _warnLoad(err);
-    if (_cache) {
+    _warnLoad(st, err);
+    if (st.cache) {
       // Keep serving the last good registry; try again after the normal TTL.
-      _cache.at = Date.now();
-      return _cache.map;
+      st.cache.at = Date.now();
+      return st.cache;
     }
     const empty = _index([]);
-    _cache = { at: Date.now() - (TTL_MS - FAIL_RETRY_MS), primed: false, ...empty };
-    return _cache.map;
+    const cold = { at: Date.now() - (TTL_MS - FAIL_RETRY_MS), primed: false, ...empty };
+    st.cache = cold;
+    return cold;
   }
-  _cache = { at: Date.now(), primed: false, ..._index(rows) };
-  return _cache.map;
+  const loaded = { at: Date.now(), primed: false, ..._index(rows) };
+  st.cache = loaded;
+  return loaded;
 }
 
 /** Internal: the full index (loads if needed). */
 async function _idx(db, opts) {
-  await loadRegistry(db, opts);
-  return _cache;
+  return _loadInto(_stateFor(db, 'registry'), db, opts);
 }
 
-/** Drop both caches (registry + options). Called by the admin write path (U2b). */
+/**
+ * Drop both caches (registry + options) of EVERY tenant. Called by the admin
+ * write path (U2b). The states themselves go, so a load that was out when the
+ * write landed finishes into a dropped state and is NOT cached: the next
+ * reader queries again. (Before T4b such a load was put back as the cache and
+ * served pre-write rows for the TTL.)
+ */
 function invalidate() {
-  _cache = null;
-  _optCache = null;
-  _lastLoadWarnAt = 0;   // a fresh load deserves a fresh warning if it fails
+  _states.clear();   // lastLoadWarnAt goes with it: a fresh load deserves a fresh warning if it fails
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -266,29 +297,31 @@ function _shapeOption(o) {
   };
 }
 
-let _optCache = null;   // { at, primed, rows }
-
 async function loadOptions(db, { force = false } = {}) {
-  if (!force && _optCache && (_optCache.primed || Date.now() - _optCache.at < TTL_MS)) {
-    return _optCache.rows;
+  const st = _stateFor(db, 'loadOptions');
+  if (!force && st.optCache && (st.optCache.primed || Date.now() - st.optCache.at < TTL_MS)) {
+    return st.optCache.rows;
   }
   let rows;
   try {
     const [res] = await db.query(OPTIONS_SQL);
     rows = (Array.isArray(res) ? res : []).map(_shapeOption);
   } catch (err) {
-    _warnLoad(err);
-    if (_optCache) { _optCache.at = Date.now(); return _optCache.rows; }
-    _optCache = { at: Date.now() - (TTL_MS - FAIL_RETRY_MS), primed: false, rows: [] };
-    return _optCache.rows;
+    _warnLoad(st, err);
+    if (st.optCache) { st.optCache.at = Date.now(); return st.optCache.rows; }
+    st.optCache = { at: Date.now() - (TTL_MS - FAIL_RETRY_MS), primed: false, rows: [] };
+    return [];
   }
-  _optCache = { at: Date.now(), primed: false, rows };
-  return _optCache.rows;
+  st.optCache = { at: Date.now(), primed: false, rows };
+  return rows;
 }
 
-/** TEST HOOK. Prime the options cache (raw DB shape or fixture shape). */
-function _primeOptions(rows) {
-  _optCache = { at: Date.now(), primed: true, rows: (rows || []).map(_shapeOption) };
+/**
+ * TEST HOOK. Prime the options cache (raw DB shape or fixture shape) of ONE
+ * tenant: `tenant`, else the ambient, else the registry's only tenant.
+ */
+function _primeOptions(rows, tenant) {
+  _stateFor(null, '_primeOptions', tenant).optCache = { at: Date.now(), primed: true, rows: (rows || []).map(_shapeOption) };
 }
 
 /**
@@ -344,12 +377,13 @@ async function listOptions(db, { surface, case_type, active = true } = {}) {
  * A primed cache never expires; `invalidate()` or `{ force: true }` clears it.
  * Also resets the per-process warning dedup so suites see warnings again.
  */
-function _primeCache(rows) {
+function _primeCache(rows, tenant) {
   const shaped = (rows || []).map(_shapeRow);
-  _cache = { at: Date.now(), primed: true, ..._index(shaped) };
+  const st = _stateFor(null, '_primeCache', tenant);
+  st.cache = { at: Date.now(), primed: true, ..._index(shaped) };
   _warnedUnmapped.clear();
   _warnedCollisions.clear();
-  _lastLoadWarnAt = 0;
+  st.lastLoadWarnAt = 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

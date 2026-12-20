@@ -20,6 +20,10 @@
  *  5. lib/auth.jwtOrApiKey.js: the refresh-on-miss throttle is a Map read and
  *     written by the tenant's slot.
  *
+ *  6. T4b, first cut: the write-schema cache of update_db / insert_db, the
+ *     field-definition caches, the calendar type registry and the configured
+ *     storage provider hold nothing outside a tenant's slot.
+ *
  * Behaviour is tests/tenantCaches.auth.test.js (two tenants, colliding keys)
  * and tests/tenantKeys.chain.test.js (the real server.js).
  * Mutation-checked by jest exit code (T4a report).
@@ -70,8 +74,15 @@ test('the sweep reads real files, and its comment stripper keeps code', () => {
 describe('lib/tenantDb.tenantFor', () => {
   test('exactly these callers', () => {
     expect(callers(/tenantFor\(/)).toEqual({
-      'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant });"],
+      'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant, caller: configuredHeaderNames });"],
+      'lib/internal_functions/db.js': ["return require('../tenantDb').tenantFor(db, fnName, { caller });"],
       'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {'],
+      'services/calendarTypeService.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'calendarTypeService.' + what, { tenant, from: __filename });"],
+      'services/documentSourceService.js': ["const _tenantOf = (db, what, opts) => require('../lib/tenantDb').tenantFor(db, 'documentSource.' + what, opts);"],
+      'services/fieldDefService.js': [
+        "const _who = (db, what) => require('../lib/tenantDb').tenantFor(db, 'fieldDefService.' + what, { from: __filename });",
+        "const t = require('../lib/tenantDb').tenantFor(null, 'fieldDefService.bump', { tenant });",
+      ],
       'services/reportService.js': ['return tenantDb.tenantFor(db, "reportService.execute", { strict: true });'],
     });
   });
@@ -135,6 +146,8 @@ describe('lib/apiKeys.js', () => {
     expect(linesWhere('lib/apiKeys.js', /\b(cache|touched)\.\w+\(/)).toEqual([
       'const hit = cache.get(slot);',
       'cache.set(slot, { rec, exp, at: Date.now() });',
+      'for (const [k, at] of touched) if (at < cutoff) touched.delete(k);',
+      'if (touched.size > TOUCHED_MAX) touched.clear();',
       'const last = touched.get(slot) || 0;',
       'touched.set(slot, Date.now());',
       'cache.clear();',
@@ -215,5 +228,117 @@ describe('lib/auth.jwtOrApiKey.js', () => {
       'lastForcedRefreshAt.set(refreshSlot, Date.now());',
     ]);
     expect(linesWhere('lib/auth.jwtOrApiKey.js', /^let /)).toEqual([]);
+  });
+});
+
+// ─── T4b, first cut: the write-path data caches and the configured provider ───
+// Behaviour is tests/tenantCaches.data.test.js.
+describe('T4b: the write-path data caches hold nothing outside a tenant\'s slot', () => {
+  test('lib/internal_functions/db.js: the write-schema cache is read and written by `<tenant id>:<table>`; both callers resolve the tenant before the transaction', () => {
+    const f = 'lib/internal_functions/db.js';
+    expect(linesWhere(f, /_schemaCache\b/)).toEqual([
+      'let _schemaCache = new Map();',
+      'if (_schemaCache.has(slot)) return _schemaCache.get(slot);',
+      '_schemaCache.set(slot, entry);',
+      'function resetWriteSchemaCache() { _schemaCache = new Map(); }',
+    ]);
+    expect(linesWhere(f, /\bconst slot = /)).toEqual(['const slot = `${forTenant.id}:${table}`;']);
+    expect(linesWhere(f, /_getWritableSchema\(|_wdbTenant\(/)).toEqual([
+      'function _wdbTenant(db, fnName, caller) {',
+      'async function _getWritableSchema(conn, table, forTenant) {',
+      "const forTenant = _wdbTenant(db, 'update_db', fns.update_db);",
+      'const schema  = await _getWritableSchema(conn, table, forTenant);',
+      "const forTenant = _wdbTenant(db, 'insert_db', fns.insert_db);",
+      'const schema = await _getWritableSchema(conn, table, forTenant);',
+    ]);
+    const src = codeOf(f);
+    for (const fn of ['update_db', 'insert_db']) {
+      const body = src.slice(src.indexOf(`fns.${fn} = async (params, db) => {`));
+      expect([fn, body.indexOf('_wdbTenant(') > -1 && body.indexOf('_wdbTenant(') < body.indexOf('await ')]).toEqual([fn, true]);
+    }
+  });
+
+  test('services/fieldDefService.js: both maps are read and written by the tenant\'s slot, resolved before the query', () => {
+    const f = 'services/fieldDefService.js';
+    expect(linesWhere(f, /\b(_cache|_colCache)\.\w+\(/)).toEqual([
+      '_cache.clear();',
+      '_colCache.clear();',
+      'const hit = _cache.get(slot);',
+      'if (gen === _genOf(who)) _cache.set(slot, entry);',
+      'const hit = _colCache.get(slot);',
+      'if (gen === _genOf(who)) _colCache.set(slot, { at: Date.now(), set });',
+    ]);
+    expect(linesWhere(f, /\bconst (slot|who|healFor) = /)).toEqual([
+      "const who = _who(db, 'defs');", 'const slot = `${who.id}:${entity}`;',
+      "const who = _who(db, 'writableColumns');", 'const slot = `${who.id}:${entity}`;',
+      "const healFor = _who(db, 'queryListWithCf');",
+    ]);
+    // the generation is the tenant's own; the list query's self-heal bumps its own tenant only
+    expect(linesWhere(f, /\bbump\(/)).toEqual(['function bump(tenant) {', 'bump();', 'bump();', 'bump();', 'bump(healFor);']);
+    expect(linesWhere(f, /_genOf\(|_genAll|_gens\b/)).toEqual([
+      'let _genAll = 0;',
+      'const _gens = new Map();',
+      'const _genOf = (t) => `${_genAll}:${_gens.get(t.id) || 0}`;',
+      '_genAll++;',
+      '_gens.set(t.id, (_gens.get(t.id) || 0) + 1);',
+      'const gen = _genOf(who);',
+      'if (gen === _genOf(who)) _cache.set(slot, entry);',
+      'const gen = _genOf(who);',
+      'if (gen === _genOf(who)) _colCache.set(slot, { at: Date.now(), set });',
+    ]);
+    const src = codeOf(f);
+    for (const head of ['async function _load(db, entity) {', 'async function writableColumns(db, entity) {', 'async function queryListWithCf(db, {']) {
+      const body = src.slice(src.indexOf(head));
+      expect([head, body.indexOf('_who(') > -1 && body.indexOf('_who(') < body.indexOf('await ')]).toEqual([head, true]);
+    }
+  });
+
+  test('services/calendarTypeService.js: no registry or options variable at module scope — one state per tenant, and nothing re-reads it after an await', () => {
+    const f = 'services/calendarTypeService.js';
+    expect(linesWhere(f, /^let /)).toEqual([]);
+    expect(linesWhere(f, /^(const|let|var) \w+\s*=\s*new (Map|Set|WeakMap)\(/)).toEqual([
+      'const _states = new Map();',
+      'const _warnedUnmapped = new Set();',
+      'const _warnedCollisions = new Set();',
+    ]);
+    expect(linesWhere(f, /_states\./)).toEqual([
+      'let st = _states.get(t.id);',
+      'if (!st) { st = { cache: null, optCache: null, lastLoadWarnAt: 0 }; _states.set(t.id, st); }',
+      '_states.clear();',
+    ]);
+    expect(linesWhere(f, /_stateFor\(/)).toEqual([
+      'function _stateFor(db, what, tenant) {',
+      "return (await _loadInto(_stateFor(db, 'loadRegistry'), db, opts)).map;",
+      "return _loadInto(_stateFor(db, 'registry'), db, opts);",
+      "const st = _stateFor(db, 'loadOptions');",
+      "_stateFor(null, '_primeOptions', tenant).optCache = { at: Date.now(), primed: true, rows: (rows || []).map(_shapeOption) };",
+      "const st = _stateFor(null, '_primeCache', tenant);",
+    ]);
+    // the loaders answer with the object they wrote or checked, never `st.cache` / `st.optCache` read back after the query
+    const src = codeOf(f);
+    const loadInto = src.slice(src.indexOf('async function _loadInto('), src.indexOf('async function _idx('));
+    expect(loadInto.match(/return [^;]+;/g)).toEqual(['return st.cache;', 'return st.cache;', 'return cold;', 'return loaded;']);
+    const loadOptions = src.slice(src.indexOf('async function loadOptions('), src.indexOf('function _primeOptions('));
+    expect(loadOptions.match(/return [^;]+;/g)).toEqual(['return st.optCache.rows;', 'return st.optCache.rows;', 'return [];', 'return rows;']);
+  });
+
+  test('services/documentSourceService.js: the configured provider is a value per tenant id; no process-wide one is left', () => {
+    const f = 'services/documentSourceService.js';
+    expect(linesWhere(f, /^let /)).toEqual([]);
+    expect(linesWhere(f, /_configuredBy\b/)).toEqual([
+      'const _configuredBy = new Map();',
+      'const _valueOf = (t) => _configuredBy.get(t.id) || CONFIGURED_DEFAULT;',
+      '_configuredBy.set(t.id, next);',
+    ]);
+    expect(linesWhere(f, /\b_tenantOf\(/)).toEqual([
+      "return _valueOf(_tenantOf(null, 'configured', { caller: configured }));",
+      "const t = _tenantOf(null, '_setConfigured', { tenant });",
+      "t = _tenantOf(db, 'refreshConfigured');",
+    ]);
+    expect(callers(/refreshConfigured\(/)).toEqual({
+      'routes/api.appSettings.js': ["if (out.changed && key === 'storage_provider') await require('../services/documentSourceService').refreshConfigured(req.db);"],
+      'services/documentSourceService.js': ['async function refreshConfigured(db) {'],
+      'startup/init.js': ["require('../services/documentSourceService').refreshConfigured(getDb(t)));"],
+    });
   });
 });

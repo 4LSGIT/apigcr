@@ -383,10 +383,26 @@ time-limited), never a bypass account.
   with two tenants a hook receiver that cannot name its tenant answers 200
   and drops the event with one log line; the internal-key compare in
   `lib/auth.jwtOrApiKey.js` still reads its config by the ambient (it throws,
-  so a 401, when there is none); the no-ambient log names
-  `hookCredentialHeaders` rather than the caller that lacked the ambient;
-  `apiKeys`' `touched` map is never pruned. The data caches and the
-  in-flight slots are the second half. Doorbells and ticks know their tenant (P0-8): a Cloud
+  so a 401, when there is none). The write-path data caches followed: the
+  `update_db` / `insert_db` schema whitelist, `fieldDefService`'s definitions
+  and columns (with a generation per tenant), `calendarTypeService`'s
+  registry and options (fail-soft per tenant) and
+  `documentSourceService`'s storage provider (one value per tenant; its
+  sync `configured()` goes by the ambient — every one of its readers runs
+  in a request, a tick or a boot step). A reader handed a handle that names
+  no tenant goes by the ambient, and the no-ambient log names the reader's
+  CALLER. Known limits for `yc_master`: a transaction connection is an
+  anonymous handle, so a WRONG ambient there cannot be detected (no path
+  hands one to these caches today; registering `conn → tenant` in
+  `tenantDb` at all three transaction entry shapes, with a real-engine
+  proof, would close it); four catches turn a `NO_TENANT` into a plausible
+  empty answer — `getType` in `calendarWriteService`, `eventService` and
+  `caseEventService`, and `customFieldsAppendix.toPromptContext`; the
+  upload routes keep the ambient only because multer hands it on
+  (`tests/tenantChain.test.js` pins that); timers and listeners of shared
+  singletons (the PDF browser's idle timer, the code-runner children, pool
+  listeners, the RingCentral limiter) run in the tenant that created them.
+  The remaining caches and the in-flight slots are the last part of P0-5. Doorbells and ticks know their tenant (P0-8): a Cloud
   Task is named for its tenant and carries `x-yc-task-tenant`, the four task
   handlers refuse another tenant's task before they read a handle
   (`lib/doorbellTenant.js`), and `/process-jobs` and `/mailbox-ingest` run
@@ -415,8 +431,7 @@ time-limited), never a bypass account.
   by tenant with the caches: `fieldDefReconciler`'s coalescing slot
   (`_inFlight` / `_followUp` — with three tenants at boot the middle one's
   reconcile is dropped, and a follow-up runs in the first tenant's ambient),
-  `documentSourceService._configured`, and the single-flight caches of
-  `hookCredentialHeaders`, `hostRouteService` and `brandService`. For the
+  and the caches of `hostRouteService` and `brandService`. For the
   async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
   per route, not per tenant; another tenant's 5xx alert (response body, path,
   stack) lands in the platform sink, which is 4LSG's database until

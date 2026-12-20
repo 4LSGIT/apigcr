@@ -110,9 +110,8 @@ module.exports = async function init({
   // D3e: which storage provider each firm's documents live in (app_settings
   // storage_provider) — read at boot, re-read when the row changes
   // (routes/api.appSettings.js). A read: it runs on a maintenance revision too.
-  // Its cache in services/documentSourceService.js is ONE value for the
-  // process, not keyed by tenant, until T4: with one tenant that is the same
-  // thing; with two, the last read would win.
+  // Its cache in services/documentSourceService.js is one value per tenant,
+  // set for the tenant of the handle passed here.
   forEachTenant('storage provider read', platformDb, (t) =>
     require('../services/documentSourceService').refreshConfigured(getDb(t)));
   if (require('../lib/maintenance').isOn()) {

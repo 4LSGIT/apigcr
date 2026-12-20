@@ -67,7 +67,27 @@ out.helperTenant = whoHoldsOnlyAHandle() === tenant.implicit();
 function whoStripsHookHeaders() { return hookHeaders.configuredHeaderNames(unknownDb).then((names) => { out.headerNames = [...names]; }); }
 const helped = whoStripsHookHeaders();
 
-Promise.all([settled, helped]).then(() => {
+// T4b: two caches whose tenantFor call sits in a private helper under several
+// public functions — they pass their FILE (`from`), and the site is the first
+// frame outside it: the caller by NAME, also when the cache was entered after
+// an await, and when the cache itself awaits before it asks.
+const fieldDefs = require(path.join(__dirname, '..', '..', 'services', 'fieldDefService'));
+const calTypes = require(path.join(__dirname, '..', '..', 'services', 'calendarTypeService'));
+const emptyDb = { query: () => Promise.resolve([[]]) };
+function whoListsFieldDefs() { return fieldDefs.listActive(emptyDb, 'case'); }
+async function whoReadsADefAfterAnAwait() { await null; return fieldDefs.getByKey(emptyDb, 'contact', 'cf_fixture'); }
+function whoReadsWritableColumns() { return fieldDefs.writableColumns(emptyDb, 'case').catch(() => null); }
+function whoResolvesACalendarType() { return calTypes.getType(emptyDb, 'consult'); }
+function whoListsCalendarOptions() { return calTypes.listOptions(emptyDb, { surface: calTypes.SURFACES[0] }); }
+// listOptions asks twice: before its first await (the caller is on the stack)
+// and again after it. The second read finds its caller only through V8's
+// async frames — there when the caller AWAITED the cache, (unknown) when it
+// just returned the promise.
+async function whoAwaitsCalendarOptions() { calTypes.invalidate(); return await calTypes.listOptions(emptyDb, { surface: calTypes.SURFACES[0] }); }
+const cached = Promise.all([whoListsFieldDefs(), whoReadsADefAfterAnAwait(), whoReadsWritableColumns(), whoResolvesACalendarType(), whoListsCalendarOptions()])
+  .then(() => whoAwaitsCalendarOptions());
+
+Promise.all([settled, helped, cached]).then(() => {
   console.warn = realWarn;
   out.poolIsFake = require(poolPath) === fakePool;
   out.poolQueries = poolQueries;

@@ -156,7 +156,7 @@ function list() {
 //
 // Where the firm's documents live — the one setting every writer and reader
 // consults (`sources.get(sources.configured())`). The value is cached in the
-// process: read at boot (server.js) and again when the row changes (the
+// process, ONE PER TENANT: read at boot (startup/init.js, per tenant) and again when the row changes (the
 // settings API's write path); the default is 'dropbox' until the first read
 // resolves, and whenever the row is absent. A value naming no registered
 // provider is REFUSED (logged, the previous value kept): a typo in the row
@@ -166,33 +166,53 @@ function list() {
 // tenant lifetime.
 const CONFIGURED_KEY = 'storage_provider';
 const CONFIGURED_DEFAULT = 'dropbox';
-let _configured = CONFIGURED_DEFAULT;
+// PER TENANT (T4): each tenant has its own storage_provider row, so the cached
+// value is one per tenant id. A tenant never read answers CONFIGURED_DEFAULT
+// (what the process answered before boot's read); a refresh sets its own
+// tenant's value and no other; a refused or failed one keeps that tenant's
+// current value — its last good one, else the default — never another's.
+const _configuredBy = new Map();   // tenant id → source name
+const _tenantOf = (db, what, opts) => require('../lib/tenantDb').tenantFor(db, 'documentSource.' + what, opts);   // deferred require (convention)
+const _valueOf = (t) => _configuredBy.get(t.id) || CONFIGURED_DEFAULT;
 
-/** The configured source name (sync; the cached value). */
+/**
+ * The configured source name (sync; the cached value) of the AMBIENT tenant,
+ * else of the registry's only tenant. Two tenants and no ambient throws
+ * NO_TENANT: it never answers another tenant's provider.
+ */
 function configured() {
-  return _configured;
+  return _valueOf(_tenantOf(null, 'configured', { caller: configured }));
 }
 
-/** Set the configured source from a raw row value; false (and a warning) when it names no registered provider. */
-function _setConfigured(raw) {
+/**
+ * Set the configured source from a raw row value; false (and a warning) when
+ * it names no registered provider. Whose: `tenant`, else the ambient, else the
+ * only tenant.
+ */
+function _setConfigured(raw, tenant) {
+  const t = _tenantOf(null, '_setConfigured', { tenant });
   const name = raw == null ? '' : String(raw).trim();
   const next = name || CONFIGURED_DEFAULT;
   if (!providers.has(next)) {
-    console.warn(`[documentSourceService] storage_provider "${name}" names no registered provider (${[...providers.keys()].join(', ')}); keeping "${_configured}"`);
+    console.warn(`[documentSourceService] storage_provider "${name}" names no registered provider (${[...providers.keys()].join(', ')}); keeping "${_valueOf(t)}"`);
     return false;
   }
-  _configured = next;
+  _configuredBy.set(t.id, next);
   return true;
 }
 
 /** Re-read app_settings storage_provider (boot, and after the row changes). Never throws: a failed read keeps the current value. */
 async function refreshConfigured(db) {
+  let t = null;
   try {
+    t = _tenantOf(db, 'refreshConfigured');   // the handle's tenant (boot hands getDb(t)), else the ambient — before the first await
     const { getSetting } = require('./settingsService');   // deferred require (convention)
     const raw = await getSetting(db, CONFIGURED_KEY);
-    return _setConfigured(raw);
+    return _setConfigured(raw, t);
   } catch (err) {
-    console.warn(`[documentSourceService] storage_provider read failed; keeping "${_configured}": ${err && err.message}`);
+    console.warn(t
+      ? `[documentSourceService] storage_provider read failed; keeping "${_valueOf(t)}": ${err && err.message}`
+      : `[documentSourceService] storage_provider not read — no tenant could be named for this handle, nothing set: ${err && err.message}`);
     return false;
   }
 }

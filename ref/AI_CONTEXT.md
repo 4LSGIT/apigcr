@@ -5100,7 +5100,9 @@ T5 (12-20): every MySQL named lock is per database (below).
 T7 (12-20): every Cloud Task says whose it is, and a Scheduler tick runs once
 per tenant (below).
 T4a (12-20): the auth path's process-wide caches and throttles answer per
-tenant (below); the data caches are T4b.
+tenant (below). T4b first cut (12-20): so do the write-path data caches and
+the configured storage provider (below); the remaining data caches, in-flight
+slots and route limiters are the second cut.
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5154,7 +5156,7 @@ null — null for a test fake and for a transaction connection.
   what puts `startup/dbReport.js`'s least-privilege / fallback line in the
   BOOT log, a documented deploy check), then the storage-provider read
   (`documentSourceService.refreshConfigured`, moved here from `server.js`; its
-  cache is one value for the process until T4) — both on a maintenance
+  cache is one value per tenant, set for the tenant of the handle) — both on a maintenance
   revision too — then the custom-field reconcile, on `getDb(t)`. A throw or a
   rejection for one tenant does not stop the next; it is logged with the
   tenant and raises `boot_step_failed` on the platform sink (`warning` for a
@@ -5372,7 +5374,10 @@ name — or skipped with nothing connected; it drops only what it created).
   `TENANT_MISMATCH`. With none — a transaction connection or a test's fake db
   outside any `tenant.run` — the registry's only tenant while it holds one
   (counted in the no-ambient tally under `tenantFor:<what>`; the site logged
-  is the cache's own function), `NO_TENANT` once it holds two. `strict` never
+  is the code that called the cache: a cache passes its own public function
+  as `caller`, or its file as `from` when several public functions reach the
+  call — every frame of that file is then skipped), `NO_TENANT` once it
+  holds two. `strict` never
   takes the one-tenant answer (`reportService.execute`, unchanged). A cache
   calls it BEFORE its first await and never inside a single-flight loader.
   Callers are an exact list (`tests/tenantCaches.sweep.test.js`).
@@ -5403,6 +5408,31 @@ name — or skipped with nothing connected; it drops only what it created).
   invalidates every tenant's. Nothing nameable with two tenants is a throw,
   the caller's failure: an event is never stored with headers stripped by
   another tenant's list.
+- **The write-path data caches (T4b, first cut).** All four ask `tenantFor`
+  before their first await. `update_db` / `insert_db`
+  (`lib/internal_functions/db.js`): the write-schema whitelist is cached by
+  (tenant, table); its reader holds a TRANSACTION connection, which names no
+  tenant, so the tenant is resolved from the handle the function was given,
+  before the transaction opens. `fieldDefService`: defs and writable columns
+  by (tenant, entity), with a generation per tenant: `bump()` clears every
+  tenant's (the def mutations call it), `bump(tenant)` one tenant's (the list
+  query's self-heal bumps only its own).
+  `calendarTypeService`: one state per tenant — registry, options and the
+  fail-soft last good copy (a failed load serves THAT tenant's last good
+  registry, or an empty one); a loader returns the index it wrote, never a
+  module variable read after the await; `invalidate()` drops the states, so a
+  load that was out when an admin write landed is not cached (before T4b it
+  was put back for the TTL); `_primeCache(rows, tenant)` /
+  `_primeOptions(rows, tenant)` prime one tenant (named, else the ambient,
+  else the only one). `documentSourceService.configured()` stays sync and
+  no-arg: the ambient tenant's value, else the only tenant's; two tenants and
+  no ambient is `NO_TENANT`. `refreshConfigured(db)` sets the value of the
+  handle's tenant (boot passes `getDb(t)`) and no other; a failed or refused
+  read keeps that tenant's current value (its last good one, else the
+  default `dropbox`). None of `configured()`'s 16 readers runs in a stream or
+  upload callback: each has the ambient exactly when its entry point does.
+  `lib/apiKeys` `touched` is bounded (5000 entries; lapsed ones go first).
+  `tests/tenantCaches.data.test.js`.
 - A reset / invalidate seam clears EVERY tenant; a call that names no tenant
   under jest resolves through `tokenTenant.ofHolder` (the one jest allowance)
   or `tenantFor`'s one-tenant answer — a test that registers a second tenant
