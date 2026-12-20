@@ -10,18 +10,39 @@
 const { redact, isBearerKey, isHeaderMap, isSecretHeader, MIN, MAX_PATTERN, MAX_PATTERNS, MAX_PATTERN_CHARS, REDACTED, WITHHELD } = require('../lib/caseyRedact');
 
 test('keys: the trailing word decides, whatever the separator or case; cursors and look-alikes survive', () => {
-  for (const k of ['action_token', 'contact_token', 'refresh_token', 'token', 'clientSecret', 'client_secret', 'secret_key', 'secretKey', 'x-api-key', 'api_key', 'apiKey', 'apikey', 'access_key', 'accessKey', 'private_key', 'private-key',
+  for (const k of ['action_token', 'refresh_token', 'token', 'clientSecret', 'client_secret', 'secret_key', 'secretKey', 'x-api-key', 'api_key', 'apiKey', 'apikey', 'access_key', 'accessKey', 'private_key', 'private-key',
     'authorization', 'Authorization', 'authorization_code', 'cookie', 'jwt', 'bearer', 'password', 'passwd', 'passcode', 'otp', 'refresh.token', 'TOKEN', 'X-Auth-Token',
     'sync_secret', 'previous_password', 'prev_api_key', 'next_secret', 'page_secret', 'resume_password', 'page_access_token']) {   // the cursor exemption is for `token` alone
     expect([k, isBearerKey(k)]).toEqual([k, true]);
   }
   for (const k of ['report_key', 'idempotency_key', 'key', 'case_key', 'hook_key', 'tokens', 'token_count', 'input_tokens', 'token_type', 'secrets', 'passwords', 'cookies', 'jwt_id', 'tokenizer', 'password_set', 'id', 'name', 'mytoken', 'fortunecookie',
     'nextPageToken', 'next_page_token', 'page_token', 'pageToken', 'sync_token', 'syncToken', 'continuation_token', 'cursor_token', 'next_token', 'prev_token', 'resume_token',   // a cursor is useless without the credential, and the model pages with it
-    'session_id', 'upload_session_id', 'telephony_session_id']) {   // ordinary ids
+    'session_id', 'upload_session_id', 'telephony_session_id',   // ordinary ids
+    'appt_manage_token', 'contact_token', 'apptManageToken', 'contactToken', 'Contact-Token']) {   // the client's own links (Fred, 2026-12-21): data, not bearers
+
     expect([k, isBearerKey(k)]).toEqual([k, false]);
   }
   for (const k of ['headers', 'Headers', 'set-cookie', 'Set-Cookie', 'set_cookie', 'request_headers', 'responseHeaders']) expect([k, isHeaderMap(k)]).toEqual([k, true]);
   for (const k of ['header', 'body', 'cookies']) expect([k, isHeaderMap(k)]).toEqual([k, false]);
+});
+
+test('the client\'s own links: only the two exact keys are exempt — every neighbour is still a bearer', () => {
+  const { CLIENT_LINK_KEYS } = require('../lib/caseyRedact');
+  expect([...CLIENT_LINK_KEYS]).toEqual(['appt_manage_token', 'contact_token']);
+  for (const k of ['manage_token', 'token', 'action_token', 'task_action_token', 'old_contact_token', 'contact_token_secret', 'appt_manage_token_password', 'contact_access_token', 'portal_token', 'reset_token']) {
+    expect([k, isBearerKey(k)]).toEqual([k, true]);
+  }
+  // An appointment as GET /api/appts/:id answers it, beside a task's one-click bearer.
+  const manage = 'a'.repeat(32); const booking = 'b'.repeat(32); const action = 'c'.repeat(22);
+  const r = redact({ appt: { appt_id: 7, appt_manage_token: manage }, contact: { contact_id: 3, contact_token: booking },
+    task: { action_token: action, action_url: `https://4lsg.com/t/${action}` },
+    note: `manage https://4lsg.com/m/${manage} book https://4lsg.com/book/x?c=${booking}` });
+  expect(r.value).toEqual({ appt: { appt_id: 7, appt_manage_token: manage }, contact: { contact_id: 3, contact_token: booking },
+    task: { action_token: REDACTED, action_url: `https://4lsg.com/t/${REDACTED}` },
+    note: `manage https://4lsg.com/m/${manage} book https://4lsg.com/book/x?c=${booking}` });   // not collected, so not scrubbed from other strings either
+  expect(r.count).toBe(1);
+  // Inside a header map the header rule still decides: a header NAMED like a credential is one.
+  expect(redact({ headers: { contact_token: 'zzzzzzzzzzzz' } }).value).toEqual({ headers: { contact_token: REDACTED } });
 });
 
 test('values: strings and numbers under a bearer key are replaced whatever their length (an OTP too), arrays of them likewise; booleans / null / other keys untouched; only MIN+ strings join the scrub set; the input is not mutated', () => {

@@ -683,7 +683,7 @@ body. Governing migrations in `ref/migrations/`.*
   logs each search query as `[server_tool_use web_search "…"]` in the
   ai_calls response. The side call's row: `prompt_key casey_web_lookup`,
   `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Prompt
-  v2.8. Not offered to MCP keys.
+  v2.9. Not offered to MCP keys.
 - **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
   12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
   `names` to every step of the OWNER's card read (`cards.presentFor` — never the
@@ -969,10 +969,13 @@ body. Governing migrations in `ref/migrations/`.*
 - **Casey v2 S3b-2 — bearers never reach the model (11-23):**
   `lib/caseyRedact.js` `redact(value)` — values under a bearer-shaped key
   (…token, …secret, password, api_key, authorization, cookie, jwt, otp;
-  paging cursors like `nextPageToken` exempt), credential-named entries of a
+  paging cursors like `nextPageToken` exempt, and the two exact keys
+  `appt_manage_token` / `contact_token` — the client's own manage and booking
+  links, not secrets by Fred's ruling of 2026-12-21, so Casey reads them and
+  may give them to staff), credential-named entries of a
   `headers` map (`x-hook-key`, `Authorization`; `Content-Type` stays) and
   `{name|key, value}` pairs inside one become `[redacted]`; each redacted
-  string of 8–512 chars is scrubbed from every other string (a token inside
+  string of 8–2048 chars is scrubbed from every other string (a token inside
   a URL) by an Aho–Corasick pass — linear whatever the values share; > 4,000
   bearers in one answer fail closed to a `withheld` marker. Applied to `api_get`'s answer (+ `redacted: n`
   before the body) and in `cards.storedResult` at settle — after the claim

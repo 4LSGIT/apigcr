@@ -14,8 +14,17 @@ const loop = require('../services/casey/loop');
 const aiService = require('../services/aiService');
 
 test('version pinned; the text is built once and byte-identical; the schema context and the rules are in it', () => {
-  expect(prompt.VERSION).toBe('v2.8');   // S9: web_lookup; S7b: when to message IT; general knowledge
+  expect(prompt.VERSION).toBe('v2.9');   // the client's own links are not secrets; S9: web_lookup; S7b: when to message IT; general knowledge
   const a = prompt.systemText();
+  // Fred, 2026-12-21: a manage link and a booking link may be given to staff — the prompt must not forbid what
+  // lib/caseyRedact.js now lets through (CLIENT_LINK_KEYS), and names both fields the redactor exempts.
+  expect([...require('../lib/caseyRedact').CLIENT_LINK_KEYS]).toEqual(['appt_manage_token', 'contact_token']);
+  expect(a).toMatch(/the appointment's appt_manage_token after \/m\/ on the public address/);
+  expect(a).toMatch(/then \?c= and the contact's contact_token\)/);
+  expect(a).toMatch(/the brand's public address when the appointment has a brand, else the firm's/);
+  expect(a).toMatch(/Two things are NOT secrets and you may give them to staff/);
+  expect(a).toMatch(/never put one in a web lookup/);
+  expect(a).toMatch(/Never print, request or infer a Social Security number, a date of birth, a password, a token or a credential/);   // the rule itself stands
   const b = prompt.systemText();
   expect(a).toBe(b);
   expect(a.endsWith(manifest.toPromptContext() + '\n')).toBe(true);
@@ -57,7 +66,7 @@ test('generic: Casey\'s own text names no firm or person (the manifest\'s exampl
 test('signature(tools): stable across calls, changes with the tool definitions or the text', () => {
   const defs = tools.definitions();
   const s1 = prompt.signature(defs);
-  expect(s1).toMatch(/^v2\.8-[0-9a-f]{8}$/);
+  expect(s1).toMatch(/^v2\.9-[0-9a-f]{8}$/);
   expect(prompt.signature(tools.definitions())).toBe(s1);
   const altered = defs.map((d, i) => (i === 0 ? { ...d, description: d.description + ' ' } : d));
   expect(prompt.signature(altered)).not.toBe(s1);

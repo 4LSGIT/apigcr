@@ -31,8 +31,11 @@
 // an elevation can buy nothing here; S3's api_write forwards it for cards.
 // Timeout 20 s (AbortController). Loopback target: http://127.0.0.1:${ctx.port}.
 // The answer is passed through lib/caseyRedact (S3b-2): bearer-shaped values —
-// a task's action_token, a contact_token — never reach the model; the data
+// a task's action_token, a bare `token` — never reach the model; the data
 // carries `redacted: n` when any were, so the model knows a field was withheld.
+// An appointment's appt_manage_token and a contact's contact_token are NOT
+// withheld (Fred, 2026-12-21: the client's own manage and booking links are
+// not secrets; Casey may give them to staff) — caseyRedact CLIENT_LINK_KEYS.
 'use strict';
 
 const catalog = require('../../../lib/routeCatalog');
@@ -92,7 +95,7 @@ async function readCapped(res, cap, route) {
 
 module.exports = {
   name: 'api_get',
-  description: 'Call a GET route of this app as the current user (their own session, their own permissions; the route\'s own 403 tells you what was missing). Only staff GET routes marked auto-runnable are allowed: superuser routes, credential/key reads and non-JSON responses are refused with the reason. Give the concrete path (e.g. /api/contacts/123) and query parameters as an object. Returns { status, body, redacted? } — token-, secret- and password-shaped values in the answer read "[redacted]" and `redacted` is how many values were withheld; never ask for them another way (paging cursors such as nextPageToken are left intact). Find routes with lookup_routes; read the handler with read_source.',
+  description: 'Call a GET route of this app as the current user (their own session, their own permissions; the route\'s own 403 tells you what was missing). Only staff GET routes marked auto-runnable are allowed: superuser routes, credential/key reads and non-JSON responses are refused with the reason. Give the concrete path (e.g. /api/contacts/123) and query parameters as an object. Returns { status, body, redacted? } — token-, secret- and password-shaped values in the answer read "[redacted]" and `redacted` is how many values were withheld; never ask for them another way (paging cursors such as nextPageToken are left intact). Two fields are not withheld, because they are the client\'s own links and staff may have them: an appointment\'s appt_manage_token (the client\'s manage link is the public address + /m/ + that value; for an appointment with a brand, that brand\'s public address) and a contact\'s contact_token (their booking link is a booking page\'s address + ?c= + that value). Find routes with lookup_routes; read the handler with read_source.',
   input_schema: {
     type: 'object',
     properties: {
