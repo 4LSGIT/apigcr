@@ -140,7 +140,7 @@ Shared file lanes: `routes/api.bookingViews.js`, `public/bookingviewsmanager.htm
 
 ## Interim in place
 
-- None on virtualmediationcenter.com: nine path routes (`/b/*`, `/book/*`, `/api/book/*`, `/m`, `/m/*`, `/api/m/*`, `/api/manage-config`, `/api/readonly/front-door*`, `/u/*`) send the app's paths to the front-door Worker `yc-front-door`, which rewrites nothing and passes the visitor's own address, so the per-IP limits (reads 30/min, bookings 5/10 min) count per visitor; every other path is VMC's own site (`ref/FRONT_DOOR_RUNBOOK.md`, "A brand's public host on someone else's site"). The earlier Worker `vmc-booking-proxy` holds no route.
+- None on virtualmediationcenter.com: 26 path routes — every path the app serves on a public host but `/favicon.ico` (booking, manage, unsubscribe, `/c/` `/t/` `/d/` `/r/` `/v/` `/p/` `/f/` links, the form renderer and the static files a rendered page loads; the list is `PUBLIC_ROUTE_PATHS` in `scripts/front-door/lib.js`) — send the app's paths to the front-door Worker `yc-front-door`, which rewrites nothing and passes the visitor's own address, so the per-IP limits (reads 30/min, bookings 5/10 min) count per visitor; every other path is VMC's own site (`ref/FRONT_DOOR_RUNBOOK.md`, "A brand's public host on someone else's site"). The earlier Worker `vmc-booking-proxy` holds no route.
 
 ## Prerequisites outside the code
 
