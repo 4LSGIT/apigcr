@@ -38,6 +38,8 @@ exactly as before brands existed.**
 | The **text after the client cancels or reschedules** on the manage page | The appointment's | The brand's own message (else the firm's), from the brand's line. |
 | The **booking page** itself | The view's | The logo and where it links, when the view has none of its own: the brand's logo and website. A view's own logo wins. The browser-tab icon, when the brand has one. |
 | The **manage page** opened from a link (`/m/<token>`) | The appointment's | The phone number in "call us", the logo and where it links, the fallback button, and the browser-tab icon. A booking view's own logo still wins over the brand's. |
+| A **video page** (`/v/…`) | The brand whose address the link is on; else the brand of the case the view is about (the case `?ca=` names, or the one open case of the contact `?ct=` names); else the firm | The logo and where it links, the browser-tab icon, and the address a share preview shows. Only what the brand has: no logo = the brand's name as text; no icon = none. |
+| The **"link unavailable" page** of a short link (`/r/…`) | The brand whose address the link is on | The brand's logo, phone and email. Neither phone nor email = no "Questions?" line. |
 | **Sequence steps** — reminders, follow-ups | The appointment the sequence was started for | Nothing by itself: a step sends from whatever its *From* says. Use the placeholders below to make one template serve every brand. |
 
 Each detail falls back **on its own**: a brand with a phone line but no email

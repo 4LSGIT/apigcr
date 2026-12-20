@@ -1157,6 +1157,41 @@ describe('a brand\'s hosts are their own group', () => {
       });
     });
 
+    // page-brand slice (2026-12-21): the /p routes' OWN dead ends (a missing or unpublished page, a bad slug, bare
+    // /p) pass the middleware as allowed paths and used to answer deadPage(res) with no brand: the firm's site.
+    test('a missing page under /p on a brand\'s host: the brand\'s site too (GET, HEAD 302; POST 303) — and the firm\'s on the firm\'s host', async () => {
+      await withSite({ site_url: BRAND_SITE }, async () => {
+        for (const p of ['/p', '/p/', '/p/no-such-page', '/p/Bad_Slug!', '/p/no-such-page?x=1']) {
+          const res = await go(p);
+          expect([p, res.status, res.headers.get('location'), res.headers.get('cache-control')]).toEqual([p, 302, BRAND_SITE, 'no-store']);
+          const head = await go(p, { method: 'HEAD' });
+          expect([p, head.status, head.headers.get('location')]).toEqual([p, 302, BRAND_SITE]);
+          const firm = await landing(p);
+          expect([p, firm.status, firm.headers.get('location')]).toEqual([p, 302, FIRM]);
+        }
+        for (const p of ['/p', '/p/', '/p/no-such-page']) {
+          const post = await go(p, { method: 'POST', body: 'a=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+          expect([p, post.status, post.headers.get('location')]).toEqual([p, 303, BRAND_SITE]);
+          const firm = await landing(p, { method: 'POST', body: 'a=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+          expect([p, firm.status, firm.headers.get('location')]).toEqual([p, 303, FIRM]);
+        }
+        const live = await go('/p/mypage');                      // a live page is still served in place
+        expect(live.status).toBe(200);
+      });
+    });
+
+    test('a missing page under /p, the brand without a usable site or unreadable: the firm\'s site, never an error', async () => {
+      await withSite({ site_url: 'javascript:alert(1)' }, async () => {
+        const res = await go('/p/no-such-page');
+        expect([res.status, res.headers.get('location')]).toEqual([302, FIRM]);
+      });
+      await withSite({ site_url: BRAND_SITE }, async () => {
+        BRANDS.fail = true;
+        const res = await go('/p/no-such-page');
+        expect([res.status, res.headers.get('location')]).toEqual([302, FIRM]);
+      });
+    });
+
     test('a RETIRED brand\'s host still goes to that brand\'s site', async () => {
       await withSite({ site_url: BRAND_SITE, active: 0 }, async () => {
         expect((await go('/login')).headers.get('location')).toBe(BRAND_SITE);

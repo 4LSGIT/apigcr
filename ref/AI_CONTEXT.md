@@ -81,7 +81,7 @@ body. Governing migrations in `ref/migrations/`.*
   rows are in `portalHosts()` / `isPortal(host)` and nowhere else — never a landing host, never an
   app host, no link minted on one; `brandOfHost(host)` is the brand of a public OR a portal row
   (`brandOf` stays public-only), and `lib/hostBrand.js` `hostBrand(req)` → `{ brand_id }` | null
-  (never throws) is the one function a route asks whose host a request came for; any other role
+  (never throws) is the one function a route asks whose host a request came for (a public PAGE with no brand of its own asks `lib/pageBrand.js` `pageBrand(req, db, { stamped, caseId })` instead — stamp, then host, then the case's brand, then the firm — and prints `identity(brand)`, never a firm value where the brand has none (a brand that cannot be read at all is the firm's page): the video page and the `/r/` dead-link page); any other role
   is ignored (S4d). No editor: rows change in the SU db
   console (other instances converge within 60 s). `landing_redirect` stays a setting.
   Seed + retire: `scripts/hostsS3aMigrate.js` (`--apply` before the backend,

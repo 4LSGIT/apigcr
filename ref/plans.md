@@ -3456,6 +3456,21 @@ with the other two tabs".
   of a callback request (it does not say which portal asked). Nothing in
   `public/portal/` reads the branding answer's `site_url` or `phone`.
 
+## From the brands arc — pages that are still the firm's on every host (2026-12-21)
+
+`lib/pageBrand.js` is the rule; the video page and the `/r/` dead-link page ask it. Not yet:
+
+- **The document-request page** (`/docReq`) — the firm's logo, name and phone as literals; it knows its case, so the case's brand is there to read.
+- **A form's page** (`/forms/render.html`) — no logo or icon; the firm's accent colour. `?case_id` names a case. The static files it loads stay the same for every host (the front door's `prove` reads them).
+- **The `/c/` and `/d/` page shells** show the product's name, not the firm's or a brand's.
+- **A brand with no `favicon_url`** keeps the firm's three built-in icons on its booking and manage pages.
+- **The unsubscribe page** has no logo or icon for anyone.
+- **The portal's titles** are fixed text.
+- **A brand has no colour.** Every brand's page is neutral grey; a colour is a column (a migration).
+- **Content is not scoped.** A firm video, landing page, form or short link opens on a brand's address under the brand's logo. Refusing it there needs a brand on each of those records.
+- The two fallback phone literals disagree: `(248) 559-2400` in `routes/api.redirects.js`, `248-417-9800` in `public/docReq.html`.
+- The video page and the dead-link page are outside the mobile survey; a layout change needs its own look at phone widths.
+
 ## From the brands arc — at its close (2026-12-20)
 
 - **The client portal and the unsubscribe page are outside the mobile survey**

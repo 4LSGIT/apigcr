@@ -134,6 +134,7 @@ lib/logWriteAlert.js
 lib/maintenance.js
 lib/multipartBody.js
 lib/noteLimits.js
+lib/pageBrand.js
 lib/parseName.js
 lib/platformDb.js
 lib/portalBrand.js
@@ -2183,6 +2184,7 @@ tests/optout.routes.test.js
 tests/optoutAck.test.js
 tests/optoutContactColumnsDrop.test.js
 tests/orphanAdoptDialog.opts.test.js
+tests/pageBrand.test.js
 tests/pageLanding.coldStart.test.js
 tests/pageLanding.landingAssets.test.js
 tests/pageLanding.originsep.test.js

@@ -70,6 +70,10 @@ If a redirect is inactive, deleted, or never existed, the visitor sees a clean
 "link unavailable" page with the firm's logo, phone, and email — not a broken
 error. So an old or mistyped link still looks professional.
 
+Opened on a brand's own address (see [Brands](18-brands.md)), the page shows
+that brand's logo, phone and email instead — and only what the brand has: a
+brand with no phone and no email shows no "Questions?" line, never the firm's.
+
 ### Slugs must be unique
 
 Two redirects can't share a slug. If you try to reuse one, the system tells you

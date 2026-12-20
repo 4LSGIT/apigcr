@@ -325,23 +325,40 @@ async function handleSubmit(req, res, page) {
 // /p/:slug routes
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * The dead end of a /p request: the site of the brand whose host served it
+ * (brandDeadUrl), else the firm's — the same answer the host middleware's own
+ * dead end gives, so a missing page on a brand's address never sends the
+ * visitor to the firm. Never throws (brandDeadUrl answers undefined).
+ */
+async function deadEnd(req, res, { post = false } = {}) {
+  const to = await brandDeadUrl(req.db, effectiveHost(req), req.path);
+  // After an await no caller's try sees a throw: answer here, never hang.
+  try {
+    return deadPage(res, { post, to });
+  } catch (err) {
+    console.error('[pageLanding] dead end failed:', err && err.message);
+    if (!res.headersSent) res.status(404).type('text').send('Not found');
+  }
+}
+
 // Bare /p or /p/ (no slug) — same dead-page treatment as a bad slug.
-router.get(['/p', '/p/'], (req, res) => deadPage(res));
-router.post(['/p', '/p/'], (req, res) => deadPage(res, { post: true }));
+router.get(['/p', '/p/'], (req, res) => deadEnd(req, res));
+router.post(['/p', '/p/'], (req, res) => deadEnd(req, res, { post: true }));
 
 router.get('/p/:slug', async (req, res) => {
   try {
     if (!pageService.SLUG_RE.test(String(req.params.slug || '').toLowerCase())) {
-      return deadPage(res);
+      return deadEnd(req, res);
     }
     const page = await pageService.getPageBySlug(req.db, req.params.slug);
     if (!page || page.status !== 'live') {
-      return deadPage(res);
+      return deadEnd(req, res);
     }
     return servePage(res, page);
   } catch (err) {
     console.error('GET /p/:slug error:', err);
-    return deadPage(res);
+    return deadEnd(req, res);
   }
 });
 
@@ -349,12 +366,12 @@ router.post('/p/:slug', async (req, res) => {
   try {
     const page = await pageService.getPageBySlug(req.db, req.params.slug);
     if (!page || page.status !== 'live') {
-      return deadPage(res, { post: true });
+      return deadEnd(req, res, { post: true });
     }
     return await handleSubmit(req, res, page);
   } catch (err) {
     console.error('POST /p/:slug error:', err);
-    return deadPage(res, { post: true });
+    return deadEnd(req, res, { post: true });
   }
 });
 

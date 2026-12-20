@@ -157,6 +157,10 @@ If you start editing a video and then click **+ New Video** or another row in th
 
 The link previews properly on iMessage, Slack, WhatsApp, and Outlook. The page loads on mobile, on desktop, with or without a contact ID. There's nothing special about the Insert Video button — it just produces a snippet that uses the same public URL anyone could reach.
 
+### Whose logo the page shows
+
+A video belongs to no brand, so one video serves the firm and every brand (see [Brands](18-brands.md)). The page shows the logo, browser-tab icon and website link of the brand whose address the link is on — `https://virtualmediationcenter.com/v/<slug>` is that brand's page. On the firm's address it shows the brand of the case the view is about — the case a `?ca=` names, or the one open case of the contact a `?ct=` names — and otherwise the firm's, as always. So to send a brand's client a video, put the link on the brand's address. In a template, `{{firm.public_url}}/v/<slug>` does that whenever the send knows its brand (an appointment of the brand, or a case with the brand); a send about a contact alone gives the firm's address. The **Copy** buttons and **Insert Video** always write the firm's address — change the host by hand for a brand. A brand with no logo shows its name instead, and a brand with no icon shows none. If a brand's details cannot be read at that moment, the page falls back to the firm's rather than fail.
+
 ### View tracking is per-page-open
 
 If a contact opens the same video twice, that's two views. If they open it once, play it three times during that session, that's still one view (the play and progress events update the same view row).

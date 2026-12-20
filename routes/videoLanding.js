@@ -43,6 +43,54 @@ const path         = require('path');
 const videoService = require('../services/videoService');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { PUBLIC_TOKEN_RE } = require('../lib/token');
+const { pageBrand, identity } = require('../lib/pageBrand');
+
+// ── Whose page (lib/pageBrand) ───────────────────────────────────────────────
+// A video has no brand of its own. The page is the brand's whose address
+// served it, else the brand of the case the view is about (?ca=, or the
+// contact's one case), else the firm's. The firm's head icons and header are
+// the two blocks views/v.html always carried, byte for byte (pinned by hash in
+// tests/pageBrand.test.js); a brand's are
+// built from its row — its favicon (none when it has none: never the firm's
+// icon on a brand's page), its logo linking to its site (its name as text when
+// it has no logo; no link when it has no site). A brand's two CSS rules ride
+// in its head block, so the firm's page carries not one byte for brands.
+// The logo gets a DEFINITE height: an SVG with a viewBox and no width/height
+// has no size of its own and renders 0x0 under width:auto + height:auto
+// (the first brand's logo did, in Chromium, 2026-12-21).
+const BRAND_STYLE = `    <style>
+      .vid-header img.brand-logo { height: 88px; width: auto; max-width: 200px; object-fit: contain; }
+      .vid-header .brand-name { font-size: 1.25rem; font-weight: 600; line-height: 1.3; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+    </style>`;
+const FIRM_HEAD_ICONS = `    <link rel="icon" type="image/png" sizes="32x32" href="https://legalsolutions.group/assets/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="https://legalsolutions.group/assets/favicon-192.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="https://legalsolutions.group/assets/favicon-180.png">`;
+const FIRM_HEADER_HTML = `    <a href="https://legalsolutions.group/" target="_blank" rel="noopener">
+      <img src="https://legalsolutions.group/assets/lsg-logo.webp"
+           alt="Legal Solutions Group" width="200" height="88">
+    </a>`;
+
+function headIconsFor(brand) {
+  if (!brand) return FIRM_HEAD_ICONS;
+  const b = identity(brand);
+  return (b.favicon_url ? `    <link rel="icon" href="${htmlEscape(b.favicon_url)}">\n` : '') + BRAND_STYLE;
+}
+function headerFor(brand) {
+  if (!brand) return FIRM_HEADER_HTML;
+  const b = identity(brand);
+  const link = (inner, cls = '') => (b.site_url
+    ? `<a${cls} href="${htmlEscape(b.site_url)}" target="_blank" rel="noopener">${inner}</a>`
+    : (cls ? `<span${cls}>${inner}</span>` : inner));
+  return '    ' + (b.logo_url
+    ? link(`<img class="brand-logo" src="${htmlEscape(b.logo_url)}" alt="${htmlEscape(b.name)}">`)
+    : link(htmlEscape(b.name), ' class="brand-name"'));
+}
+/** The address og:url and the canonical name: the brand's public address (its own, else its primary public host), else the firm's. */
+function landingBaseFor(brand) {
+  const fc = require('../lib/firmConfig');
+  if (!brand) return fc.publicUrl();
+  return identity(brand).public_url || fc.publicUrlFor(brand.id);
+}
 
 // lib/caseId.js: base32 today, base64url for legacy ids. The lookup decides.
 const CASE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
@@ -363,7 +411,8 @@ router.get('/v/:slug', async (req, res) => {
     // router 302s secondary landing hosts to the apex before routing).
     // {{LANDING_URL}} feeds ONLY the og:url meta; the tracker URLs in
     // views/v.html are relative and follow whichever host served the page.
-    const landingUrl = require('../lib/firmConfig').publicUrl() + '/v/' + video.slug;
+    const brand = await pageBrand(req, req.db, { caseId: viewCase.certain ? viewCase.caseId : null });
+    const landingUrl = landingBaseFor(brand) + '/v/' + video.slug;
 
     // Single-line, escaped — for meta-tag content="" attributes.
     const descMeta = htmlEscape(description.replace(/\s*\n+\s*/g, ' '));
@@ -384,6 +433,8 @@ router.get('/v/:slug', async (req, res) => {
       '{{TRACK_TOKEN}}':      htmlEscape(trackToken),
       '{{CANONICAL_SLUG}}':   htmlEscape(video.slug),
       '{{RELATED_HTML}}':     relatedHtml,
+      '{{HEAD_ICONS}}':       headIconsFor(brand),
+      '{{HEADER_HTML}}':      headerFor(brand),
     };
 
     let html = getTemplate();

@@ -83,7 +83,13 @@ function esc(str) {
 // Branded dead-link page, generated fresh per request from firmConfig
 // (fe-firm_logo_url / fe-firm_phone / firm_email settings, env fallback).
 // Falls back to literals so it never renders broken if all are unset.
-function deadLinkPage() {
+// A short link has no brand of its own, so the page is the brand's whose
+// address served it (lib/pageBrand), else the firm's as above: `brand` is that
+// brand's row. A brand's page prints only the brand's values — its logo (its
+// name as text without one), its phone and its email; with neither, no
+// "Questions?" line at all. Never the firm's number under a brand's name.
+function deadLinkPage(brand = null) {
+  if (brand) return brandDeadLinkPage(brand);
   const { cfg } = require('../lib/firmConfig');
   const logo    = cfg('fe-firm_logo_url') || 'https://iili.io/Jy2nXHv.md.png';
     const formatPhone = p => {
@@ -130,8 +136,66 @@ function deadLinkPage() {
   ].join('\n');
 }
 
-function sendDeadLink(res) {
-  return res.status(404).type('html').send(deadLinkPage());
+function brandDeadLinkPage(brand) {
+  const b = require('../lib/pageBrand').identity(brand);
+  const digits = b.phone.replace(/\D/g, '');
+  const phone = digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}` : b.phone;
+  const contact = [
+    phone ? 'Call our office at <a href="tel:' + esc(phone.replace(/[^0-9+]/g, '')) + '">' + esc(phone) + '</a>' : '',
+    b.email ? 'email <a href="mailto:' + esc(b.email) + '">' + esc(b.email) + '</a>' : '',
+  ].filter(Boolean);
+  const questions = contact.length
+    ? ['      <p class="footer-note">', '        Questions? ' + contact.join(' or ').replace(/^email/, 'Email') + '.', '      </p>']
+    : [];
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '  <meta charset="UTF-8">',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+    '  <title>Link Unavailable</title>',
+    ...(b.favicon_url ? ['  <link rel="icon" href="' + esc(b.favicon_url) + '">'] : []),
+    '  <style>',
+    '    * { box-sizing: border-box; margin: 0; padding: 0; }',
+    '    body { font-family: Arial, Helvetica, sans-serif; background: #f5f5f5; color: #333; padding: 20px; }',
+    '    .container { max-width: 520px; margin: 60px auto 0; text-align: center; }',
+    '    .logo { display: block; margin: 0 auto 28px; max-width: 220px; max-height: 120px; }',
+    '    .brand-name { margin: 0 auto 28px; font-size: 20px; font-weight: bold; color: #333; overflow-wrap: anywhere; }',
+    '    .card { background: #fff; border-radius: 6px; border: 1px solid #ddd; padding: 36px 24px; }',
+    '    h1 { font-size: 22px; color: #333; margin-bottom: 12px; }',
+    '    p { font-size: 15px; color: #555; line-height: 1.6; }',
+    '    .footer-note { font-size: 13px; color: #777; margin-top: 22px; overflow-wrap: anywhere; }',
+    '    a { color: inherit; }',
+    '  </style>',
+    '</head>',
+    '<body>',
+    '  <div class="container">',
+    b.logo_url
+      ? '    <img class="logo" src="' + esc(b.logo_url) + '" alt="' + esc(b.name) + '">'
+      : '    <div class="brand-name">' + esc(b.name) + '</div>',
+    '    <div class="card">',
+    '      <h1>This link is no longer available</h1>',
+    '      <p>The link you followed may have expired or been removed.</p>',
+    ...questions,
+    '    </div>',
+    '  </div>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+/** The dead-link page for this request: the serving host's brand's, else the firm's. Never throws (lib/pageBrand). */
+async function sendDeadLink(req, res) {
+  const brand = await require('../lib/pageBrand').pageBrand(req, req.db);
+  // After an await nothing upstream catches a throw (the rate limiter calls its
+  // handler un-awaited): answer here rather than leave the request hanging.
+  try {
+    // The body depends on the host it was asked on: never a shared cache's to keep.
+    return res.status(404).set('Cache-Control', 'no-store').type('html').send(deadLinkPage(brand));
+  } catch (err) {
+    console.error('[redirects] dead-link page failed:', err && err.message);
+    if (!res.headersSent) res.status(404).type('text').send('Not found');
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -307,14 +371,14 @@ const redirectRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   // Show the same branded page to a human who trips the limit.
-  handler: (req, res) => sendDeadLink(res),
+  handler: (req, res) => sendDeadLink(req, res),
 });
 
 router.get('/r/:slug', redirectRateLimit, async (req, res) => {
   const { slug } = req.params;
 
   // Cheap shape guard — avoids a pointless query on obviously bad input.
-  if (!SLUG_RE.test(slug)) return sendDeadLink(res);
+  if (!SLUG_RE.test(slug)) return sendDeadLink(req, res);
 
   try {
     // Case-insensitive match via column collation (utf8mb4_general_ci).
@@ -326,10 +390,10 @@ router.get('/r/:slug', redirectRateLimit, async (req, res) => {
       [slug]
     );
 
-    if (!row) return sendDeadLink(res);
-    if (!row.active) return sendDeadLink(res);
+    if (!row) return sendDeadLink(req, res);
+    if (!row.active) return sendDeadLink(req, res);
     if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
-      return sendDeadLink(res);
+      return sendDeadLink(req, res);
     }
 
     // Respond first (302), then bump the counter fire-and-forget.
@@ -341,7 +405,7 @@ router.get('/r/:slug', redirectRateLimit, async (req, res) => {
     ).catch(err => console.error('[redirects] hit_count bump failed:', err.message));
   } catch (err) {
     console.error('GET /r/:slug error:', err);
-    return sendDeadLink(res);
+    return sendDeadLink(req, res);
   }
 });
 
