@@ -16,6 +16,7 @@ cloudflare/front-door/wrangler.toml
 docs_review_2_2026-09-25.patch
 jest.config.js
 lib/actionDispatchers.js
+lib/actionShell.js
 lib/aiPrompts/commsSummary.js
 lib/aiPrompts/courtExtract.js
 lib/aiPrompts/echo.js
@@ -1444,6 +1445,7 @@ startup/dbReport.js
 startup/init.js
 tests/accessA2SuRole.test.js
 tests/accessA2bCollapse.test.js
+tests/actionShell.test.js
 tests/adminUsersRoles.test.js
 tests/adminapikeys.k2.test.js
 tests/aiMatchTypes.registry.test.js

@@ -630,6 +630,13 @@ function tooMany(res, json) {
 // GET /c/:token — landing page (all options) | JSON descriptor
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The shell's two lines name the firm, or the brand whose address the link is on,
+// in place of the product (lib/actionShell): the exact pieces pageWrap writes.
+router.use('/c', require('../lib/actionShell').shellName({
+  head: 'text-transform:uppercase">YisraCase — Action</span>',
+  foot: '            YisraCase action link.\n',
+}));
+
 router.get(`/c/${TOKEN_PATTERN}`, async (req, res) => {
   baseHeaders(res);
   const json = wantsJson(req);

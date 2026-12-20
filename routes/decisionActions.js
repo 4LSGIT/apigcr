@@ -271,6 +271,13 @@ async function logDecisionOutcome(db, row, { outcome, value = null, label = null
 // GET /d/:token — landing page (all options)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The shell's two lines name the firm, or the brand whose address the link is on,
+// in place of the product (lib/actionShell): the exact pieces pageWrap writes.
+router.use('/d', require('../lib/actionShell').shellName({
+  head: 'text-transform:uppercase">YisraCase — Decision</span>',
+  foot: '            YisraCase workflow decision page.\n',
+}));
+
 router.get(`/d/${TOKEN_PATTERN}`, async (req, res) => {
   if (readLimited(getClientIp(req))) {
     return res.status(429).type('text/plain').send('Too many requests');

@@ -3463,7 +3463,7 @@ with the other two tabs".
 - **The document-request page before its list answers** has the firm's title and icons in its static head (a link preview keeps them), shows the firm's logo when the list cannot be loaded, and shows no logo at all while a stalled request is pending. A neutral static head would fix the first for brands and change the firm's preview.
 - **The text and email that carry the document-request link** (`routes/api.sending.js`) name `DOCS@4LSG.COM` and the app host for every case; the page they open is the case's brand's since 2026-12-21.
 - **A form's page** (`/forms/render.html`) — no logo or icon; the firm's accent colour. `?case_id` names a case. The static files it loads stay the same for every host (the front door's `prove` reads them).
-- **The `/c/` and `/d/` page shells** show the product's name, not the firm's or a brand's.
+- **The email that carries a CTA link** (`lib/ctaLinks.js`) is headed "YisraCase — Action Requested"; the page it opens names the firm or the host's brand since 2026-12-21. A CTA or decision link has no brand of its own, so a brand's name appears only on the brand's address.
 - **A brand with no `favicon_url`** keeps the firm's three built-in icons on its booking and manage pages.
 - **The unsubscribe page** has no logo or icon for the firm (a brand's shows the brand's since 2026-12-21).
 - **The portal's titles** are fixed text.
