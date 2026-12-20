@@ -1329,12 +1329,16 @@ async function markUnknown(db, campaignId, contactId, prevMeta, note, error = nu
  */
 const FOOTER_SLOT = '<!-- yc:footer-slot -->';
 /**
- * The test send's unsubscribe token: a DEAD placeholder. It fails
- * lib/token.PUBLIC_TOKEN_RE (the '.'), so /u/<it> answers the neutral
- * unknown-token page and a one-click on it records nothing — a test send
- * writes no comm_unsub_tokens row.
+ * The test send's unsubscribe token: a DEAD placeholder — a test send writes
+ * no comm_unsub_tokens row. It is token-SHAPED (lib/token.PUBLIC_TOKEN_RE), so
+ * /u/<it> reaches the unsubscribe routes on every host and answers the neutral
+ * unknown-token page, and a one-click on it records nothing. It can never be a
+ * real token: lib/token.generateToken draws from base62, which has no '_'.
+ * (Until 2026-12-20 it was 'test.send.no-token'; the '.' is not token-shaped,
+ * so a public host's path gate — routes/pageLanding.js landingAllowed — sent
+ * the link to the site's home page instead of the page.)
  */
-const TEST_SEND_TOKEN = 'test.send.no-token';
+const TEST_SEND_TOKEN = 'TEST_SEND_NO_TOKEN';
 /** lib/complianceFooter's block marker — the post-render assert looks for it in the final html. */
 const FOOTER_MARKER = 'data-yc-compliance-footer="1"';
 /** The snapshot's template copy names the token by this placeholder (the per-recipient token is minted at send). */

@@ -1956,8 +1956,9 @@ unchanged. `marketing_send_enabled` stays `'0'` until gate G1.
   `renderMarketing` for that contact with the LIVE firm values, `[TEST] `
   before the subject, the same transport, headers and Reply-To, to the
   caller's own `users.email`. The unsubscribe URL uses the dead placeholder
-  token `test.send.no-token` (it fails `PUBLIC_TOKEN_RE`, so `/u/` answers
-  the neutral page and a one-click records nothing) — no token row, no
+  token `TEST_SEND_NO_TOKEN` (token-shaped, so `/u/` serves it on every host
+  and answers the neutral page, and a one-click records nothing; the `_` is
+  outside `generateToken`'s base62, so it is never a real token) — no token row, no
   campaign or result row, no tags, the body logged (not a broadcast). Needs
   `campaigns.bulk` (403) and a staff login with an email (400); refused on a
   held transport (422). Works while `marketing_send_enabled` is off: it is

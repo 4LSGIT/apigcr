@@ -187,6 +187,17 @@ describe('GET /u/:token — the page', () => {
     expect(html).not.toContain('Unsubscribe from');
   });
 
+  test('the campaign test send\'s placeholder link is the neutral page — byte for byte an unknown token\'s — and writes nothing', async () => {
+    const { TEST_SEND_TOKEN } = require('../services/campaignService');
+    const res = await get(`/u/${TEST_SEND_TOKEN}`);
+    expect(res.status).toBe(200);                                         // not Express's bare 404: the route matched
+    expectHeaders(res);
+    const html = await res.text();
+    expect(html).toContain("This link isn't valid");
+    expect(html).toBe(await (await get(`/u/${OTHER}`)).text());
+    expect(W.writes()).toEqual([]);
+  });
+
   test('the token is case-sensitive: one letter flipped is the neutral page', async () => {
     const flipped = TOK.slice(0, -1) + TOK.slice(-1).toUpperCase();
     expect(flipped).not.toBe(TOK);
@@ -289,6 +300,15 @@ describe('POST /u/:token — RFC 8058 one-click', () => {
 
   test('NO ORACLE: an unknown token is 200 empty and writes nothing', async () => {
     const res = await post(`/u/${OTHER}`, RFC_BODY);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('');
+    expectHeaders(res);
+    expect(W.writes()).toEqual([]);
+  });
+
+  test('a one-click on the campaign test send\'s placeholder: 200 empty, nothing written', async () => {
+    const { TEST_SEND_TOKEN } = require('../services/campaignService');
+    const res = await post(`/u/${TEST_SEND_TOKEN}`, RFC_BODY);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('');
     expectHeaders(res);
@@ -537,6 +557,20 @@ describe('limiters', () => {
     expectHeaders(res);
     expect(W.log.length).toBe(before);
     expect(stateOf('marketing')).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('the campaign test send\'s placeholder token', () => {
+  const { TEST_SEND_TOKEN } = require('../services/campaignService');
+  const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
+  test('token-shaped: the unsubscribe routes and every public host\'s path gate serve it', () => {
+    expect(TEST_SEND_TOKEN).toMatch(PUBLIC_TOKEN_RE);
+    expect(TEST_SEND_TOKEN).toMatch(/^[A-Za-z0-9_-]{10,40}$/);            // TOKEN_PATTERN here, U_ROUTE_RE in routes/pageLanding.js
+  });
+  test('never a real token: it holds a character no minted token has', () => {
+    expect(TEST_SEND_TOKEN).toMatch(/[^0-9A-Za-z]/);
+    for (let i = 0; i < 500; i++) expect(generateToken()).toMatch(/^[0-9A-Za-z]{22}$/);
   });
 });
 

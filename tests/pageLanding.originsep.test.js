@@ -1639,6 +1639,11 @@ describe('email unsubscribe (/u/) on the landing host', () => {
     expect(allowed(`/u/${TOK}`, 'DELETE')).toBe(false);
     expect(allowed(`/u/${TOK}/other`, 'POST')).toBe(false);
     expect(allowed('/u/short', 'GET')).toBe(false);
+    // The campaign test send's placeholder is token-shaped so that its link is
+    // served here (a '.' in it used to end at the dead page, 2026-12-20).
+    const { TEST_SEND_TOKEN } = require('../services/campaignService');
+    expect(allowed(`/u/${TEST_SEND_TOKEN}`, 'GET')).toBe(true);
+    expect(allowed(`/u/${TEST_SEND_TOKEN}`, 'POST')).toBe(true);
     expect(allowed('/u', 'GET')).toBe(false);
   });
 

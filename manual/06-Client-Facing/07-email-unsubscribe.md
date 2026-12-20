@@ -16,7 +16,7 @@ email.
 > mints one link per marketing email — but marketing campaigns stay switched
 > off until the compliance checklist passes, so for now the page is reached
 > only by test links. (A campaign **test send** carries a placeholder link that
-> opens the page's "link not recognized" view and changes nothing.)
+> opens the page saying "This link isn't valid" and changes nothing.)
 
 **Case and appointment email is never affected.** An unsubscribe here stops
 marketing email to that address — nothing else. Reminders, document
