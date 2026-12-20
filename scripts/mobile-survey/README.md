@@ -346,6 +346,9 @@ survey a surface with real-shaped data, add a fixture at the endpoint's path.
   and errors fail the run only with `--fail-on-errors`.
 - The current user is a superuser, so Admin panels open. Role-gated
   rendering is not covered.
+- Only the staff shell is opened. The client-facing pages — the client
+  portal (`public/portal/`), the unsubscribe page (`/u/`), booking and manage
+  pages — are not surveyed.
 - The builder editors under Automations, YisraCase Config and Portal Manager
   are surveyed for overflow, but they are desktop editors by decision; their
   screenshots on a phone are expected to be cramped.

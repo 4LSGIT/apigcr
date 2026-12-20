@@ -3382,6 +3382,20 @@ with the other two tabs".
   of a callback request (it does not say which portal asked). Nothing in
   `public/portal/` reads the branding answer's `site_url` or `phone`.
 
+## From the brands arc — at its close (2026-12-20)
+
+- **Staff cannot set the brand of an appointment they make by hand.**
+  `appts.brand_id` is stamped by the booking widget (its view's brand) and
+  carried by a reschedule; `apptService.createAppt` takes `brand_id`, but the
+  New Appointment dialog sends none, so an appointment staff create for a
+  brand's client is the firm's — its reminders and confirmations go out as the
+  firm. A brand pick-list on that dialog (shown once the firm has an active
+  brand, defaulting from the case's brand) closes it.
+- **The client portal and the unsubscribe page are outside the mobile survey**
+  (`scripts/mobile-survey/README.md`, "Limits"). A layout change
+  to `public/portal/` or to `routes/unsubActions.js`'s page needs its own look
+  at phone widths.
+
 ## From the brands arc — BR7 (2026-12-09)
 
 - **`campaigns.send_snapshot`'s column COMMENT does not name the brand keys.**
