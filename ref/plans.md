@@ -363,7 +363,31 @@ time-limited), never a bypass account.
   `api_get`, report posts on 127.0.0.1) send no tenant host, so a relayed
   token of another tenant would be refused; `tenant.implicit()` must stay
   4LSG under id 1 when the registry is read from `yc_master` — that id is
-  inside live tokens. Still ONE value per process and to be keyed
+  inside live tokens. Doorbells and ticks know their tenant (P0-8): a Cloud
+  Task is named for its tenant and carries `x-yc-task-tenant`, the four task
+  handlers refuse another tenant's task before they read a handle
+  (`lib/doorbellTenant.js`), and `/process-jobs` and `/mailbox-ingest` run
+  once per registry tenant when the tick arrives on the platform's host from
+  the internal key or a machine key holding `tick.fanout`
+  (`lib/tickFanOut.js`). Before a second tenant: the two Cloud Scheduler
+  keys are re-scoped with the PAIR (`route:/process-jobs` + `tick.fanout`,
+  `route:/mailbox-ingest` + `tick.fanout` — `ref/INFRA_GCP.md`), or only the
+  implicit tenant runs and `tick_no_fanout` is raised every tick; the
+  Admin → API keys scope dialog (`public/apikeys.html`) drops `tick.fanout`
+  on save, because it rebuilds the list from the boxes it knows — it must
+  carry unknown scopes through; `tick.fanout` should be refused on a key
+  minted off the implicit tenant (inert until the `lib/apiKeys.js` cache is
+  keyed by tenant, then not); the Scheduler posts to the `run.app` host,
+  which the `yc_master` resolver must map to the implicit tenant or no tick
+  fans out; `task_tenant_mismatch` and `tick_no_fanout` write an alert row
+  per event with no storm cap (a misrouted queue is two writes per task).
+  The fan-out is one awaited loop: past two tenants it needs one Cloud Task
+  per tenant or a real deadline inside the job pass, and the mailbox tick's
+  worst case at two tenants is 160 s against its 120 s cadence (the next
+  tick then meets the ingest lock and skips). The process log is the
+  platform's and holds every tenant's error text and, for a refused spooled
+  hook event, its payload. `hookSpool.warmup()` still reads config outside
+  the per-tenant boot loop. Still ONE value per process and to be keyed
   by tenant with the caches: `fieldDefReconciler`'s coalescing slot
   (`_inFlight` / `_followUp` — with three tenants at boot the middle one's
   reconcile is dropped, and a follow-up runs in the first tenant's ambient),
@@ -392,7 +416,9 @@ time-limited), never a bypass account.
   the Scheduler ticks loop over tenants inside the request (open decision 7,
   Fred 2026-12-19 — one Cloud Task per tenant when the count outgrows one
   request); `CLOUD_TASKS_TARGET_URL` is not set on the service (open decision
-  8, read 2026-12-19), so tasks dispatch to `app_url`.
+  8, read 2026-12-19), so a task dispatches to its own tenant's `app_url` —
+  and must stay unset: set, every task reaches one host and every other
+  tenant's is refused there.
 - **Isolation completion — prerequisite for any usable tenant 2.** Per-tenant
   integration credentials (the audit's ~27 CRITICAL flush items: Dropbox
   credential 8 + 4 folder paths, Google credential 11 + `'primary'` calendars
@@ -817,8 +843,7 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     case-sensitive with no trailing slash (`/process-jobs/` is refused).
   - **Callers that reach the service directly and are NOT known from the
     repo** (each would get 403 under `enforce` unless it goes through the front
-    door or joins `DIRECT_PATHS`): whether `CLOUD_TASKS_TARGET_URL` is set on
-    the service (the task paths are exempt either way); which host every
+    door or joins `DIRECT_PATHS`): which host every
     webhook sender is configured with in its own console (`/hooks/:slug` —
     RingCentral, Jotform, Calendly, SES and the rest; `/webhooks/*` e-sign;
     `/api/email/ingest` — `ref/gas.js` posts to `app.4lsg.com`; Pabbly; OAuth

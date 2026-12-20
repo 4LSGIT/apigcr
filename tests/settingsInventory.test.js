@@ -255,7 +255,7 @@ function tokenize(src) {
 
 const KEY_SHAPE = /^(?:fe-[a-z][a-z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+)$/;
 const isKeyShaped = (s) => typeof s === 'string' && KEY_SHAPE.test(s);
-const READERS = new Set(['getSetting', '_getSetting', 'getSettings', 'cfg', 'cfgJson', 'cfgList', 'platformCfg']);   // platformCfg: lib/firmConfig's reader of the platform keys (tenancy T3)
+const READERS = new Set(['getSetting', '_getSetting', 'getSettings', 'cfg', 'cfgJson', 'cfgList', 'platformCfg', 'cfgFor']);   // platformCfg: lib/firmConfig's reader of the platform keys (tenancy T3); cfgFor(tenant, key): its named-tenant reader (T7)
 const CONST_NAME = /^(?=[A-Z])[A-Z0-9_]*(?:KEY|SETTING)[A-Z0-9_]*$/;
 
 /** Index of the token closing the bracket opened at toks[i] (( [ {), or -1. */

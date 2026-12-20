@@ -96,7 +96,7 @@ POST /hooks/:slug
   INSERT hook_executions (status='received', claimed_at NULL)  ── queued
         │
         ▼
-  ring the Cloud Tasks doorbell (he-{id}) ─► answer 200 {"status":"received"}
+  ring the Cloud Tasks doorbell (he-t{firm}-{id}) ─► answer 200 {"status":"received"}
         ┆
         ┆  POST /process-hook-execution/:id (or the 60 s /process-jobs sweep)
         ▼

@@ -1,0 +1,382 @@
+// tests/tickFanOut.test.js
+//
+/**
+ * Tenancy T7 — lib/tickFanOut.js: a Scheduler tick runs for every tenant.
+ *
+ *  1. plan(): who fans out. One tenant → null and nothing else is looked at
+ *     (not the request's tenant, not its auth). Two tenants: only the
+ *     implicit tenant's host, only an API-key caller that is the internal key
+ *     or a machine key holding `tick.fanout`. A staff token never. A machine
+ *     key without the scope — NULL-scope included — does not, and that raises
+ *     ONE grouped alert per tick name (tick_no_fanout); a staff token raises
+ *     none.
+ *  2. runAll(): registry order, one at a time, each inside its own tenant's
+ *     ambient on the handle the LOOP got for it; a throw, a handle that cannot
+ *     be had and a pass that outlasts its wait are each caught and alerted
+ *     (tick_tenant_failed, grouped by tick and tenant) and do not stop the
+ *     next; every timer it starts is cleared; it never rejects.
+ *  3. summary(): an error is a code, never a message.
+ *  4. The scope: lib/capabilities MACHINE_KEY_SCOPES — explicit, machine keys
+ *     only, never a child's.
+ *
+ * Every wait is bounded by fake timers or by a pass the test itself releases.
+ * No pool, no Google: lib/alerting and lib/platformDb are mocks.
+ *
+ * Run: npx jest tests/tickFanOut.test.js
+ */
+'use strict';
+
+const mockAlerts = [];
+const mockSink = { name: 'platform-sink' };
+jest.mock('../lib/alerting', () => ({ alert: jest.fn((db, o) => { mockAlerts.push({ db, o }); }) }));
+jest.mock('../lib/platformDb', () => ({ platformDb: jest.fn(() => mockSink) }));
+
+const tenant = require('../lib/tenant');
+const tickFanOut = require('../lib/tickFanOut');
+const caps = require('../lib/capabilities');
+
+const A = tenant.implicit();
+const INTERNAL = { type: 'api_key', key_label: 'internal' };
+const SCOPED = { type: 'api_key', key_id: 7, key_label: 'scheduler process-jobs', scopes: ['route:/process-jobs', 'tick.fanout'] };
+const UNSCOPED_NULL = { type: 'api_key', key_id: 8, key_label: 'scheduler process-jobs', scopes: null };
+const ROUTE_ONLY = { type: 'api_key', key_id: 9, key_label: 'scheduler', scopes: ['route:/process-jobs'] };
+const STAFF = { type: 'jwt', userId: 6, username: 'it' };
+
+let errSpy;
+beforeEach(() => { mockAlerts.length = 0; tickFanOut._test({ resetFailures: true }); errSpy = jest.spyOn(console, 'error').mockImplementation(() => {}); });
+afterEach(() => { errSpy.mockRestore(); jest.useRealTimers(); });
+
+describe('one tenant in the registry', () => {
+  test('plan() is null for every caller and reads NOTHING of the request', () => {
+    expect(tenant.all()).toEqual([A]);
+    const trap = new Proxy({}, { get(_t, prop) { throw new Error(`plan() read req.${String(prop)} with one tenant`); } });
+    expect(tickFanOut.plan(trap, 'process-jobs')).toBeNull();
+    for (const auth of [INTERNAL, SCOPED, UNSCOPED_NULL, STAFF]) expect(tickFanOut.plan({ tenant: A, auth }, 'process-jobs')).toBeNull();
+    expect(mockAlerts).toEqual([]);
+  });
+});
+
+describe('two tenants in the registry', () => {
+  let B;
+  beforeAll(() => { B = tenant._test({ add: { id: 2, slug: 'tenant-two' } }); });
+
+  describe('plan() — who fans out', () => {
+    test.each([
+      ['the internal key', INTERNAL],
+      ['a machine key holding tick.fanout', SCOPED],
+    ])('%s, on the implicit tenant → every registry tenant, in order; no alert', (_l, auth) => {
+      expect(tickFanOut.plan({ tenant: A, auth }, 'process-jobs')).toEqual([A, B]);
+      expect(tickFanOut.mayFanOut({ tenant: A, auth })).toBe(true);
+      expect(mockAlerts).toEqual([]);
+    });
+
+    test.each([
+      ['the internal key', INTERNAL],
+      ['a machine key holding tick.fanout', SCOPED],
+      ['a staff token', STAFF],
+      ['an unscoped machine key', UNSCOPED_NULL],
+    ])('%s, on tenant TWO\'s host → null (its own tenant only), and no alert', (_l, auth) => {
+      expect(tickFanOut.plan({ tenant: B, auth }, 'process-jobs')).toBeNull();
+      expect(tickFanOut.mayFanOut({ tenant: B, auth })).toBe(false);
+      expect(mockAlerts).toEqual([]);
+    });
+
+    test('a staff token on the implicit tenant → null, and NO alert (Refresh is not the Scheduler)', () => {
+      expect(tickFanOut.plan({ tenant: A, auth: STAFF }, 'mailbox-ingest')).toBeNull();
+      expect(tickFanOut.mayFanOut({ tenant: A, auth: STAFF })).toBe(false);
+      expect(mockAlerts).toEqual([]);
+    });
+
+    test.each([
+      ['a NULL-scope (legacy) machine key', UNSCOPED_NULL],
+      ['a machine key scoped to the route only', ROUTE_ONLY],
+      ['a machine key with a malformed scopes value', { type: 'api_key', key_id: 3, key_label: 'x', scopes: 'tick.fanout' }],
+      ['a key LABELLED internal that has a key id', { type: 'api_key', key_id: 4, key_label: 'internal', scopes: null }],
+    ])('%s on the implicit tenant → null, and ONE tick_no_fanout alert grouped by the tick', (_l, auth) => {
+      expect(tickFanOut.plan({ tenant: A, auth }, 'process-jobs')).toBeNull();
+      expect(tickFanOut.mayFanOut({ tenant: A, auth })).toBe(false);
+      expect(mockAlerts).toHaveLength(1);
+      expect(mockAlerts[0].db).toBe(mockSink);
+      expect(mockAlerts[0].o).toEqual(expect.objectContaining({
+        source: 'app', kind: 'tick_no_fanout', group_key: 'tick_no_fanout:process-jobs', severity: 'error',
+        context: { tick: 'process-jobs', tenants: 2, key_id: auth.key_id },
+      }));
+    });
+
+    test('the alert groups per TICK, not per call: every minute folds into one', () => {
+      for (let i = 0; i < 3; i++) tickFanOut.plan({ tenant: A, auth: UNSCOPED_NULL }, 'process-jobs');
+      tickFanOut.plan({ tenant: A, auth: UNSCOPED_NULL }, 'mailbox-ingest');
+      expect(mockAlerts.map((a) => a.o.group_key)).toEqual([
+        'tick_no_fanout:process-jobs', 'tick_no_fanout:process-jobs', 'tick_no_fanout:process-jobs', 'tick_no_fanout:mailbox-ingest',
+      ]);
+    });
+
+    test('no auth at all, or a request with no tenant → null, no alert, no throw', () => {
+      expect(tickFanOut.plan({ tenant: A }, 'process-jobs')).toBeNull();
+      expect(tickFanOut.plan({ auth: INTERNAL }, 'process-jobs')).toBeNull();     // two tenants: no jest allowance
+      expect(tickFanOut.mayFanOut(undefined)).toBe(false);
+      expect(mockAlerts).toEqual([]);
+    });
+
+    test('an alert that cannot be raised does not change the answer', () => {
+      require('../lib/platformDb').platformDb.mockImplementationOnce(() => { throw new Error('no sink'); });
+      expect(tickFanOut.plan({ tenant: A, auth: UNSCOPED_NULL }, 'process-jobs')).toBeNull();
+      expect(errSpy.mock.calls.join(' ')).toContain('could not raise the no-fan-out alert');
+    });
+  });
+
+  describe('runAll()', () => {
+    const handles = () => { const m = new Map([[A, { name: 'db-A' }], [B, { name: 'db-B' }]]); return { m, getDb: (t) => m.get(t) }; };
+
+    test('registry order, ONE AT A TIME, each in its own ambient on the handle the loop got for it', async () => {
+      const { m, getDb } = handles();
+      const seen = [];
+      let running = 0;
+      const pass = async (t, db) => {
+        running++;
+        seen.push({ t, db, ambientAtStart: tenant.current(), overlapped: running > 1 });
+        await new Promise((r) => setImmediate(r));
+        seen[seen.length - 1].ambientAfterAwait = tenant.current();
+        running--;
+        return { processed: t.id * 10 };
+      };
+      const out = await tickFanOut.runAll('process-jobs', [A, B], pass, 5000, { getDb });
+      expect(seen.map((s) => s.t)).toEqual([A, B]);
+      expect(seen.map((s) => s.db)).toEqual([m.get(A), m.get(B)]);
+      expect(seen.map((s) => s.ambientAtStart)).toEqual([A, B]);
+      expect(seen.map((s) => s.ambientAfterAwait)).toEqual([A, B]);
+      expect(seen.map((s) => s.overlapped)).toEqual([false, false]);
+      expect(out).toEqual([{ of: A, ok: true, value: { processed: 10 } }, { of: B, ok: true, value: { processed: 20 } }]);
+      expect(tenant.current()).toBeNull();
+      expect(mockAlerts).toEqual([]);
+    });
+
+    test('tenant ONE throws → caught, alerted by tick and tenant, and tenant two still runs', async () => {
+      const { getDb } = handles();
+      const ran = [];
+      const boom = Object.assign(new Error('Deadlock found — row 41 of firm one'), { code: 'ER_LOCK_DEADLOCK' });
+      const out = await tickFanOut.runAll('process-jobs', [A, B], async (t) => { ran.push(t); if (t === A) throw boom; return { processed: 3 }; }, 5000, { getDb });
+      expect(ran).toEqual([A, B]);
+      expect(out).toEqual([{ of: A, ok: false, error: boom }, { of: B, ok: true, value: { processed: 3 } }]);
+      expect(mockAlerts).toHaveLength(1);
+      expect(mockAlerts[0].db).toBe(mockSink);
+      expect(mockAlerts[0].o).toEqual(expect.objectContaining({
+        source: 'app', kind: 'tick_tenant_failed', group_key: 'tick_tenant_failed:process-jobs:1', severity: 'error',
+        context: { tick: 'process-jobs', tenant_id: 1, code: 'ER_LOCK_DEADLOCK', timed_out: false, transient: false, consecutive: 1 },
+      }));
+      // The implicit tenant's own database IS the platform sink: ONE row, with the full text, as before.
+      expect(mockAlerts[0].o.message).toContain('Deadlock found — row 41 of firm one');
+    });
+
+    test('a transient failure is a warning; a synchronous throw from the pass is caught like any other', async () => {
+      const { getDb } = handles();
+      const lost = Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
+      const out = await tickFanOut.runAll('mailbox-ingest', [A, B], (t) => { if (t === B) throw lost; return Promise.resolve({}); }, 5000, { getDb });
+      expect(out[1]).toEqual({ of: B, ok: false, error: lost });
+      expect(mockAlerts).toHaveLength(2);                    // the platform's (a code) and tenant two's own (the text)
+      expect(mockAlerts[0].o).toEqual(expect.objectContaining({ severity: 'warning', group_key: 'tick_tenant_failed:mailbox-ingest:2' }));
+      expect(mockAlerts[0].o.context.transient).toBe(true);
+    });
+
+    test('ANOTHER tenant\'s failure: the platform sink gets a code, the tenant id and the tick — never the text; the text goes to that tenant\'s own database', async () => {
+      const { getDb, m } = handles();
+      const boom = Object.assign(new Error('Duplicate entry \'jane@example.test\' for key contacts.email'), { code: 'ER_DUP_ENTRY' });
+      await tickFanOut.runAll('process-jobs', [A, B], async (t) => { if (t === B) throw boom; return {}; }, 5000, { getDb });
+      expect(mockAlerts.map((a) => a.db)).toEqual([mockSink, m.get(B)]);
+      const [platform, own] = mockAlerts.map((a) => a.o);
+      expect(platform).toEqual({
+        source: 'app', kind: 'tick_tenant_failed', group_key: 'tick_tenant_failed:process-jobs:2', severity: 'error',
+        title: 'The process-jobs tick failed for tenant 2',
+        message: 'ER_DUP_ENTRY. The text of the failure is in tenant 2\'s own alerts, not here.',
+        context: { tick: 'process-jobs', tenant_id: 2, code: 'ER_DUP_ENTRY', timed_out: false, transient: false, consecutive: 1 },
+      });
+      expect(JSON.stringify(platform)).not.toMatch(/jane|Duplicate|contacts|tenant-two/);
+      expect(own.message).toContain('Duplicate entry \'jane@example.test\'');
+      expect(own).toEqual(expect.objectContaining({ kind: 'tick_tenant_failed', group_key: platform.group_key, severity: 'error', context: platform.context }));
+    });
+
+    test('that tenant\'s own alert is best effort: its handle missing, or its write failing, leaves the platform\'s alert and the loop alone', async () => {
+      const boom = Object.assign(new Error('x'), { code: 'ER_X' });
+      const noDb = Object.assign(new Error('no pool for tenant 2'), { code: 'TENANT_DB_UNAVAILABLE' });
+      const out = await tickFanOut.runAll('process-jobs', [B, A], async (t) => { if (t === B) throw boom; return 1; }, 5000, { getDb: (t) => { if (t === B) throw noDb; return {}; } });
+      expect(out.map((o) => o.ok)).toEqual([false, true]);
+      expect(mockAlerts.map((a) => [a.db, a.o.context.code])).toEqual([[mockSink, 'TENANT_DB_UNAVAILABLE']]);
+      expect(errSpy.mock.calls.map((c) => c.join(' ')).join('\n')).toContain('tenant 2\'s own alert for process-jobs could not be written: TENANT_DB_UNAVAILABLE');
+      // …and a write that REJECTS is swallowed with a line (alert() is not awaited)
+      mockAlerts.length = 0;
+      const { alert } = require('../lib/alerting');
+      const { getDb, m } = handles();
+      alert.mockImplementationOnce((db, o) => { mockAlerts.push({ db, o }); })
+        .mockImplementationOnce((db, o) => { mockAlerts.push({ db, o }); return Promise.reject(Object.assign(new Error('gone'), { code: 'ECONNREFUSED' })); });
+      const unhandled = jest.fn();
+      process.once('unhandledRejection', unhandled);
+      const again = await tickFanOut.runAll('process-jobs', [B, A], async (t) => { if (t === B) throw boom; return 1; }, 5000, { getDb });
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      process.removeListener('unhandledRejection', unhandled);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(again.map((o) => o.ok)).toEqual([false, true]);
+      expect(mockAlerts.map((a) => a.db)).toEqual([mockSink, m.get(B)]);
+      expect(errSpy.mock.calls.map((c) => c.join(' ')).join('\n')).toContain('tenant 2\'s own alert for process-jobs failed: ECONNREFUSED');
+    });
+
+    test('transient AND first → warning; the second in a row → error; a success in between starts over; counted per tick and per tenant', async () => {
+      const { getDb } = handles();
+      const lost = Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
+      const failing = new Set([A]);
+      const tick = (name = 'process-jobs') => tickFanOut.runAll(name, [A, B], async (t) => { if (failing.has(t)) throw lost; return {}; }, 5000, { getDb });
+      const seen = () => mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.group_key, a.o.severity, a.o.context.consecutive]);
+      await tick(); await tick(); await tick();
+      expect(seen()).toEqual([
+        ['tick_tenant_failed:process-jobs:1', 'warning', 1],
+        ['tick_tenant_failed:process-jobs:1', 'error', 2],
+        ['tick_tenant_failed:process-jobs:1', 'error', 3],
+      ]);
+      mockAlerts.length = 0;
+      await tick('mailbox-ingest');                           // another tick: its own count
+      failing.add(B); await tick();                           // another tenant: its own count; A is at 4
+      expect(seen()).toEqual([
+        ['tick_tenant_failed:mailbox-ingest:1', 'warning', 1],
+        ['tick_tenant_failed:process-jobs:1', 'error', 4],
+        ['tick_tenant_failed:process-jobs:2', 'warning', 1],
+      ]);
+      mockAlerts.length = 0;
+      failing.clear(); await tick();                          // both succeed
+      failing.add(A); await tick();
+      expect(seen()).toEqual([['tick_tenant_failed:process-jobs:1', 'warning', 1]]);
+    });
+
+    test('a timeout follows the same rule: the first is a warning, the second in a row an error', async () => {
+      jest.useFakeTimers();
+      const { getDb } = handles();
+      const hang = (t) => (t === A ? new Promise(() => {}) : Promise.resolve({}));
+      for (let i = 0; i < 2; i += 1) {
+        const p = tickFanOut.runAll('process-jobs', [A, B], hang, 1000, { getDb });
+        await jest.advanceTimersByTimeAsync(1000);
+        await p;
+      }
+      expect(mockAlerts.map((a) => [a.o.severity, a.o.context.code, a.o.context.consecutive])).toEqual([['warning', 'timeout', 1], ['error', 'timeout', 2]]);
+    });
+
+    test('a tenant whose HANDLE cannot be had fails alone; the pass is never called for it', async () => {
+      const called = [];
+      const noDb = Object.assign(new Error('no pool for tenant 2'), { code: 'TENANT_DB_UNAVAILABLE' });
+      const getDb = (t) => { if (t === A) throw noDb; return { name: 'db-B' }; };
+      const out = await tickFanOut.runAll('process-jobs', [A, B], async (t) => { called.push(t); return { processed: 0 }; }, 5000, { getDb });
+      expect(called).toEqual([B]);
+      expect(out[0]).toEqual({ of: A, ok: false, error: noDb });
+      expect(out[1].ok).toBe(true);
+    });
+
+    test('tenant ONE hangs past its wait → the loop stops waiting, alerts (a warning), runs tenant two; the hung pass is left running and its late rejection is swallowed', async () => {
+      jest.useFakeTimers();
+      const { getDb } = handles();
+      let rejectA;
+      const ran = [];
+      const pass = (t) => {
+        ran.push(t);
+        if (t === A) return new Promise((_r, reject) => { rejectA = reject; });
+        return Promise.resolve({ processed: 5 });
+      };
+      const p = tickFanOut.runAll('process-jobs', [A, B], pass, 240000, { getDb });
+      await jest.advanceTimersByTimeAsync(239999);
+      expect(ran).toEqual([A]);                              // still waiting, one ms short
+      await jest.advanceTimersByTimeAsync(1);
+      const out = await p;
+      expect(ran).toEqual([A, B]);
+      expect(out).toEqual([{ of: A, ok: false, timedOut: true }, { of: B, ok: true, value: { processed: 5 } }]);
+      expect(mockAlerts).toHaveLength(1);
+      expect(mockAlerts[0].o).toEqual(expect.objectContaining({
+        kind: 'tick_tenant_failed', group_key: 'tick_tenant_failed:process-jobs:1', severity: 'warning',
+        context: { tick: 'process-jobs', tenant_id: 1, code: 'timeout', timed_out: true, transient: true, consecutive: 1 },
+      }));
+      expect(jest.getTimerCount()).toBe(0);                  // nothing left ticking
+      const unhandled = jest.fn();
+      process.once('unhandledRejection', unhandled);
+      rejectA(new Error('late failure of the abandoned pass'));
+      jest.useRealTimers();
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      process.removeListener('unhandledRejection', unhandled);
+      expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    test('a pass that finishes in time leaves no timer behind', async () => {
+      jest.useFakeTimers();
+      const { getDb } = handles();
+      const out = await tickFanOut.runAll('process-jobs', [A, B], async () => ({ processed: 0 }), 240000, { getDb });
+      expect(out.every((o) => o.ok)).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('refuses a budget that is not a positive number (a wait with no bound)', async () => {
+      for (const bad of [0, -1, NaN, Infinity, undefined, '1000']) {
+        await expect(tickFanOut.runAll('process-jobs', [A], async () => 1, bad, { getDb: () => ({}) })).rejects.toThrow(TypeError);
+      }
+    });
+
+    test('an alert that cannot be raised does not stop the loop', async () => {
+      const { getDb } = handles();
+      require('../lib/platformDb').platformDb.mockImplementationOnce(() => { throw new Error('no sink'); });
+      const out = await tickFanOut.runAll('process-jobs', [A, B], async (t) => { if (t === A) throw new Error('x'); return 1; }, 5000, { getDb });
+      expect(out.map((o) => o.ok)).toEqual([false, true]);
+    });
+  });
+
+  describe('summary() and own()', () => {
+    test('one small entry per tenant; an error is a CODE — never a message or a row', () => {
+      const secret = Object.assign(new Error('Duplicate entry \'jane@example.test\' for key contacts.email'), { code: 'ER_DUP_ENTRY' });
+      const outcomes = [
+        { of: A, ok: true, value: { processed: 4, results: [{ id: 41, name: 'private' }] } },
+        { of: B, ok: false, error: secret },
+      ];
+      const s = tickFanOut.summary(outcomes, (v) => ({ processed: v.processed }));
+      expect(s).toEqual([{ id: 1, ok: true, processed: 4 }, { id: 2, ok: false, error: 'ER_DUP_ENTRY' }]);
+      expect(JSON.stringify(s)).not.toMatch(/jane|private|Duplicate/);
+      expect(tickFanOut.summary([{ of: B, ok: false, timedOut: true }], () => ({}))).toEqual([{ id: 2, ok: false, error: 'timeout' }]);
+      expect(tickFanOut.summary([{ of: B, ok: false, error: new Error('a message with data') }], () => ({}))).toEqual([{ id: 2, ok: false, error: 'error' }]);
+      expect(tickFanOut.summary([{ of: B, ok: false, error: { code: 'X'.repeat(200) } }], () => ({}))[0].error).toHaveLength(60);
+      expect(tickFanOut.own(outcomes)).toBe(outcomes[0]);
+      expect(tickFanOut.own([outcomes[1]])).toBeNull();
+    });
+  });
+});
+
+describe('the tick.fanout scope (lib/capabilities MACHINE_KEY_SCOPES)', () => {
+  test('a third family: well-formed, not a session-surface scope, not a capability, not a child scope', () => {
+    expect(Object.keys(caps.MACHINE_KEY_SCOPES)).toEqual(['tick.fanout']);
+    expect(tickFanOut.FANOUT_SCOPE).toBe('tick.fanout');
+    expect(caps.isKeyScope('tick.fanout')).toBe(true);
+    expect(Object.keys(caps.KEY_SCOPES)).not.toContain('tick.fanout');
+    expect(Object.keys(caps.CAPABILITIES)).not.toContain('tick.fanout');
+    expect(caps.CHILD_SCOPES).toEqual(['sql.ro', 'scratch', 'alert']);
+  });
+  test('keyAllows: only a list that holds it — a NULL-scope (legacy) key does NOT', () => {
+    expect(caps.keyAllows({ scopes: ['route:/process-jobs', 'tick.fanout'] }, 'tick.fanout')).toBe(true);
+    expect(caps.keyAllows({ scopes: null }, 'tick.fanout')).toBe(false);
+    expect(caps.keyAllows({}, 'tick.fanout')).toBe(false);
+    expect(caps.keyAllows({ scopes: ['route:/process-jobs'] }, 'tick.fanout')).toBe(false);
+    expect(caps.keyAllows({ scopes: 'tick.fanout' }, 'tick.fanout')).toBe(false);
+    expect(caps.keyAllows(null, 'tick.fanout')).toBe(false);
+    expect(caps.keyAllows({ scopes: null }, 'sql.ro')).toBe(true);          // the legacy surface is otherwise as it was
+    expect(caps.keyAllows({ scopes: null }, 'keys.mint')).toBe(false);
+  });
+  test('it cannot ride through delegation: a child never holds it, whatever its row or its parent say', () => {
+    expect(caps.childEffectiveScopes('["tick.fanout","sql.ro"]', '["sql.ro","tick.fanout"]')).toEqual(['sql.ro']);
+    expect(caps.childEffectiveScopes('["tick.fanout"]', null)).toEqual([]);
+  });
+  test('it grants NO route: alone, a scoped key reaches neither tick; with the route scope it reaches that one', () => {
+    expect(caps.routeAllowed({ scopes: ['tick.fanout'] }, '/process-jobs')).toBe(false);
+    expect(caps.routeAllowed({ scopes: ['tick.fanout'] }, '/mailbox-ingest')).toBe(false);
+    expect(caps.routeAllowed({ scopes: ['route:/process-jobs', 'tick.fanout'] }, '/process-jobs')).toBe(true);
+    expect(caps.routeAllowed({ scopes: ['route:/process-jobs', 'tick.fanout'] }, '/mailbox-ingest')).toBe(false);
+  });
+  test('a machine key may hold it; the mint validator keeps it and still refuses a session-surface scope', () => {
+    const apiKeys = require('../lib/apiKeys');
+    const machineKeyScopes = apiKeys.machineKeyScopes || apiKeys._machineKeyScopes;
+    expect(typeof machineKeyScopes).toBe('function');
+    expect(machineKeyScopes(['route:/process-jobs', 'tick.fanout'])).toEqual(['route:/process-jobs', 'tick.fanout']);
+    expect(() => machineKeyScopes(['sql.ro', 'tick.fanout'])).toThrow(/session-key scope/);
+    expect(machineKeyScopes(undefined)).toBeNull();
+  });
+});

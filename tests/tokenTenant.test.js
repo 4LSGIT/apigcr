@@ -42,7 +42,7 @@ const NOT_TENANTS = [undefined, null, 1, '1', {}, { id: 1, slug: '4lsg' }, { ...
 describe('the surface', () => {
   test('exactly these functions, frozen, and no test seam', () => {
     expect(Object.keys(tokenTenant).sort()).toEqual(
-      ['check', 'checkRequest', 'forVerify', 'legacyAllowed', 'macInput', 'ofArgument', 'ofRequest', 'stamp']);
+      ['check', 'checkRequest', 'forVerify', 'legacyAllowed', 'macInput', 'ofArgument', 'ofHolder', 'ofRequest', 'stamp']);
     expect(Object.isFrozen(tokenTenant)).toBe(true);
     expect(tokenTenant._test).toBeUndefined();
   });
@@ -213,6 +213,13 @@ describe('with TWO registry tenants', () => {
         '[auth] no registry tenant at a token check (unknown) — refused',
       ]);
       expect(logged().join('\n')).not.toMatch(/SECRET/);
+    });
+
+    test('ofHolder answers what forVerify answers, and says nothing', () => {
+      for (const h of [{ method: 'GET', originalUrl: '/x' }, { via: 'casey' }, undefined, null, {}, { tenant: { id: 1, slug: '4lsg' } }]) expect(tokenTenant.ofHolder(h)).toBeNull();
+      expect(tokenTenant.ofHolder({ tenant: A })).toBe(A);
+      expect(tokenTenant.ofHolder({ tenant: B })).toBe(B);
+      expect(logged()).toEqual([]);
     });
 
     test('a named tenant resolves to itself', () => {

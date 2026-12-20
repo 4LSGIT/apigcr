@@ -32,7 +32,9 @@
  * so a 2xx here means "this event is finished with", nothing less.
  *   200  executed, or already executed, or dropped because no hook can take it
  *        (retrying cannot fix a missing hook: the payload is written to the
- *        log and alerted instead)
+ *        log and alerted instead); or REFUSED because the task is another
+ *        tenant's (tenancy T7, lib/doorbellTenant.js) — same rule: the
+ *        payload goes to the log before the answer, and an alert names it
  *   400  malformed body. Never produced by hookSpool.put(); a hand-made task
  *        would sit in the queue retrying until someone deletes it.
  *   401  unknown key (from jwtOrApiKey) / 403 a valid credential that is not
@@ -54,6 +56,7 @@ const router = express.Router();
 const jwtOrApiKey = require('../../lib/auth.jwtOrApiKey');
 const hookService = require('../../services/hookService');
 const hookSpool = require('../../lib/hookSpool');
+const doorbellTenant = require('../../lib/doorbellTenant');
 const { alert } = require('../../lib/alerting');
 
 // Same reserved slug the live receiver falls back to (routes/api.hooks.js).
@@ -67,6 +70,11 @@ router.post(hookSpool.REPLAY_PATH, jwtOrApiKey, async (req, res) => {
   if (!isInternalKey(req.auth)) {
     return res.status(403).json({ status: 'error', message: 'internal key required' });
   }
+  // Whose spooled event is it (tenancy T7)? Another tenant's is answered 200
+  // and touches nothing here. The 200 deletes the task, which is the event's
+  // only copy, so refused() writes the payload to the log first
+  // (lib/doorbellTenant.js keepSpoolPayload).
+  if (doorbellTenant.refused(req, res, 'hook_spool')) return;
 
   const body = req.body || {};
   const { slug, input } = body;

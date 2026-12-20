@@ -86,7 +86,7 @@ const express = require("express");
 const router  = express.Router();
 const { superuserOnlyFor, auditAdminAction } = require("../lib/auth.superuser");
 const { readonlyApiKeyAuth, requireKeyScope, hashKey } = require("../lib/auth.readonly");
-const { normalizeKeyScopes, KEY_SCOPES, CHILD_SCOPES, keyAllows, scopesFromColumn } = require("../lib/capabilities");
+const { normalizeKeyScopes, KEY_SCOPES, MACHINE_KEY_SCOPES, CHILD_SCOPES, keyAllows, scopesFromColumn } = require("../lib/capabilities");
 const { randomBase62, KEY_BODY_LEN } = require("../lib/apiKeys");
 const { withTransaction } = require("../lib/withTransaction");
 
@@ -149,6 +149,11 @@ function sessionScopes(list) {
   let scopes;
   try { scopes = normalizeKeyScopes(list); }
   catch (err) { throw new Refusal(400, { error: err.message }); }
+  // Machine-key scopes (tick.fanout) are for yck_ keys: no session-key route reads one.
+  const machine = scopes.filter((s) => Object.prototype.hasOwnProperty.call(MACHINE_KEY_SCOPES, s));
+  if (machine.length) {
+    throw new Refusal(400, { error: `machine-key scope(s) on a session key: ${machine.join(", ")} — they belong on a yck_ key (Admin → API keys)` });
+  }
   if (scopes.includes(SENSITIVE_SCOPE) && !scopes.includes("sql.ro")) {
     throw new Refusal(400, { error: `${SENSITIVE_SCOPE} needs sql.ro too — it widens the SQL surface, it does not grant it` });
   }

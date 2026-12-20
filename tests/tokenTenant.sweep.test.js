@@ -70,6 +70,40 @@ describe('the sweep reads what it thinks it reads', () => {
   });
 });
 
+describe('who asks whether jest is running (lib/, routes/, services/, startup/, server.js)', () => {
+  // The EXACT list, each with why. A new file here is a new branch production
+  // code takes only under test: it fails this until it is named, with a reason.
+  // The request-tenant allowance has ONE home (lib/tokenTenant.js ofHolder);
+  // lib/doorbellTenant.js held a second copy of it until the T7 review.
+  const ASKERS = {
+    'lib/appBuild.js': 'never lazy-open the platform pool under jest (refreshMinBuild)',
+    'lib/firmConfig.js': 'never lazy-open a pool under jest (refresh)',
+    'lib/processAlertMeta.js': 'NODE_ENV as the environment LABEL on an alert; no branch',
+    'lib/publicHosts.js': 'never lazy-open a pool under jest (refresh)',
+    'lib/tenant.js': 'the no-ambient tally stays off under jest; the _test seam exists only under jest',
+    'lib/tokenTenant.js': 'the one request-tenant allowance (ofHolder)',
+    'routes/test_wf_advance.js': "NODE_ENV === 'development' adds a stack to a 500 body; not a jest branch",
+  };
+  const WIDE = [...FILES, ...walk('startup'), 'server.js'].sort();
+
+  test('exactly these files spell JEST_WORKER_ID or NODE_ENV in code', () => {
+    expect(WIDE).toEqual(expect.arrayContaining(['server.js', 'startup/init.js']));
+    const askers = WIDE.filter((f) => /JEST_WORKER_ID|NODE_ENV/.test(code(f)));
+    expect(askers).toEqual(Object.keys(ASKERS).sort());
+    for (const why of Object.values(ASKERS)) expect(why.length).toBeGreaterThan(10);
+  });
+
+  test('none of them detects jest another way', () => {
+    const other = WIDE.filter((f) => /typeof jest\b|global\.jest\b|globalThis\.jest\b|process\.env\.JEST_(?!WORKER_ID)/.test(code(f)));
+    expect(other).toEqual([]);
+  });
+
+  test('the allowance "no tenant → the implicit one" is written in one file', () => {
+    const copies = WIDE.filter((f) => /\.all\(\)\.length === 1\) return \w+\.implicit\(\)/.test(code(f)));
+    expect(copies).toEqual([MODULE]);
+  });
+});
+
 describe('the claim has one owner', () => {
   test('no file but lib/tokenTenant.js spells the claim', () => {
     const offenders = FILES.filter((f) => f !== MODULE)
@@ -88,21 +122,25 @@ describe('the claim has one owner', () => {
     const src = SRC.get(MODULE);
     expect(src.match(/JEST_WORKER_ID/g)).toHaveLength(1);
     expect(src.match(/NODE_ENV/g)).toHaveLength(1);
-    expect(src.match(/\bUNDER_JEST\b/g)).toHaveLength(2);                       // its definition, and resolve()
-    const resolve = src.slice(src.indexOf('function resolve('), src.indexOf('function ofArgument('));
+    expect(src.match(/\bUNDER_JEST\b/g)).toHaveLength(2);                       // its definition, and ofHolder()
+    const resolve = src.slice(src.indexOf('function ofHolder('), src.indexOf('function ofArgument('));
     expect(resolve).toMatch(/if \(UNDER_JEST && tenants\.all\(\)\.length === 1\) return tenants\.implicit\(\);/);
     for (const fn of ['ofArgument', 'ofRequest', 'forVerify']) {
       const body = src.slice(src.indexOf(`function ${fn}(`)).split('\n}\n')[0];
-      expect([fn, /const t = resolve\(/.test(body)]).toEqual([fn, true]);
+      expect([fn, /const t = ofHolder\(/.test(body)]).toEqual([fn, true]);
     }
-    expect(calls(src, 'resolve')).toHaveLength(4);                              // the definition + those three
+    expect(calls(src, 'ofHolder')).toHaveLength(4);                             // the definition + those three
+    const holder = src.slice(src.indexOf('function ofHolder(')).split('\n}\n')[0];
+    expect(holder).not.toMatch(/console\./);                                    // the exported resolver says nothing
     expect(src).not.toMatch(/_test|Date\.now|new Date/);                         // no seam, no clock, no cutoff
   });
 
   test('exactly these files use the module', () => {
     const users = FILES.filter((f) => f !== MODULE && /tokenTenant/.test(SRC.get(f)));
     expect(users).toEqual([
-      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'lib/uploadTicket.js',
+      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js',
+      'lib/doorbellTenant.js',     // T7: ofHolder only — a request's tenant where no token is judged
+      'lib/uploadTicket.js',
       'routes/api.documents.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js', 'services/portalAuthService.js',
     ]);
   });

@@ -103,10 +103,10 @@ describe('put — task shape', () => {
     expect(c.createTask).toHaveBeenCalledTimes(1);
     const [{ parent, task }, callOpts] = c.createTask.mock.calls[0];
     expect(parent).toBe('projects/test-proj/locations/us-east1/queues/yc-hook-spool');
-    expect(task.name).toBe(`projects/test-proj/locations/us-east1/queues/yc-hook-spool/tasks/hs-${e.spoolId}`);
+    expect(task.name).toBe(`projects/test-proj/locations/us-east1/queues/yc-hook-spool/tasks/hs-t1-${e.spoolId}`);
     expect(task.httpRequest.httpMethod).toBe('POST');
     expect(task.httpRequest.url).toBe('https://app.example.test/internal/hook-replay'); // trailing slash trimmed
-    expect(task.httpRequest.headers).toEqual({ 'x-api-key': 'yci_test_key', 'content-type': 'application/json' });
+    expect(task.httpRequest.headers).toEqual({ 'x-api-key': 'yci_test_key', 'content-type': 'application/json', 'x-yc-task-tenant': '1' });   // T7: the tenant's header
     // Paused queue: resume is the trigger. A scheduleTime would add nothing.
     expect(task).not.toHaveProperty('scheduleTime');
     expect(callOpts.timeout).toBeGreaterThan(0);

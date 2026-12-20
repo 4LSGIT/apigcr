@@ -96,7 +96,7 @@ describe('lib/taskQueue.enqueueJobDispatch', () => {
 
     const [{ parent, task }, callOpts] = c.createTask.mock.calls[0];
     expect(parent).toBe('projects/test-proj/locations/us-central1/queues/yc-jobs');
-    expect(task.name).toBe(`projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/d-42-${Math.floor(due)}`);
+    expect(task.name).toBe(`projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/d-t1-42-${Math.floor(due)}`);
     // Trailing slash on APP_URL must not produce a double slash.
     expect(task.httpRequest.url).toBe('https://app.example.test/process-job/42');
     expect(task.httpRequest.httpMethod).toBe('POST');
@@ -125,8 +125,8 @@ describe('lib/taskQueue.enqueueJobDispatch', () => {
 
     const names = c.createTask.mock.calls.map(([{ task }]) => task.name);
     expect(names[0]).not.toBe(names[1]);
-    expect(names[0]).toContain(`d-42-${Math.floor(t1)}`);
-    expect(names[1]).toContain(`d-42-${Math.floor(t2)}`);
+    expect(names[0]).toContain(`d-t1-42-${Math.floor(t1)}`);
+    expect(names[1]).toContain(`d-t1-42-${Math.floor(t2)}`);
   });
 
   test('CLOUD_TASKS_TARGET_URL overrides app_url; CLOUD_TASKS_QUEUE overrides queue name', async () => {
@@ -178,7 +178,7 @@ describe('lib/taskQueue.enqueueJobDispatch', () => {
     const [{ task }] = c.createTask.mock.calls[0];
     expect(Number.isFinite(task.scheduleTime.seconds)).toBe(true);
     // ...and the task NAME stays valid too (no 'd-9-NaN').
-    expect(task.name).toMatch(/tasks\/d-9-\d+$/);
+    expect(task.name).toMatch(/tasks\/d-t1-9-\d+$/);
     expect(task.scheduleTime.seconds * 1000).toBeGreaterThanOrEqual(before + taskQueue.DISPATCH_BUFFER_MS - 1000);
   });
 
@@ -286,7 +286,7 @@ describe('lib/taskQueue.warmup (boot-time, startup/init.js)', () => {
 
 describe('lib/taskQueue.enqueueHookExecutionDispatch (ack-first webhook receiver)', () => {
 
-  test('targets /process-hook-execution/:id with a bare he-{id} task name, same auth, a SHORT deadline', async () => {
+  test('targets /process-hook-execution/:id with an he-t{tenant}-{id} task name, same auth, a SHORT deadline', async () => {
     armEnv();
     const c = fakeClient();
     taskQueue._test({ client: c });
@@ -305,9 +305,9 @@ describe('lib/taskQueue.enqueueHookExecutionDispatch (ack-first webhook receiver
     expect(taskQueue.HOOK_DOORBELL_DEADLINE_MS).toBe(1500);
     expect(taskQueue.HOOK_DOORBELL_DEADLINE_MS).toBeLessThanOrEqual(3000 / 2); // half of RC's 3 s window
     // One ring per row (a BUSY re-queue rides the cron, it never rings again)
-    // and ids are never reused, so the bare name cannot collide with the
+    // and ids are never reused, so a name with no due time cannot collide with the
     // ~1h completed-name retention.
-    expect(task.name).toBe('projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/he-34748');
+    expect(task.name).toBe('projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/he-t1-34748');
     // Due now (+ the dispatch buffer), never scheduled out.
     expect(task.scheduleTime.seconds * 1000).toBeLessThanOrEqual(Date.now() + taskQueue.DISPATCH_BUFFER_MS + 1000);
   });
@@ -338,7 +338,7 @@ describe('lib/taskQueue.enqueueHookExecutionDispatch (ack-first webhook receiver
 
 describe('lib/taskQueue.enqueueDomainEventDispatch', () => {
 
-  test('targets /process-domain-event/:id with a bare de-{id} task name', async () => {
+  test('targets /process-domain-event/:id with a de-t{tenant}-{id} task name', async () => {
     armEnv();
     const c = fakeClient();
     taskQueue._test({ client: c });
@@ -357,7 +357,7 @@ describe('lib/taskQueue.enqueueDomainEventDispatch', () => {
     // nothing ever reschedules a domain_event_queue row in place, and ids are
     // never reused, so the ~1h completed-name retention cannot swallow a
     // legitimate second doorbell.
-    expect(task.name).toBe('projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/de-77');
+    expect(task.name).toBe('projects/test-proj/locations/us-central1/queues/yc-jobs/tasks/de-t1-77');
   });
 
   test('kill switch off → no task, no client work (row rides the cron)', async () => {

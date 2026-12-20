@@ -48,6 +48,7 @@ reaches only those:
 |---|---|
 | `route:/process-jobs` | call `/process-jobs` and any path below it (`/process-jobs/…`) — never a look-alike such as `/process-jobs-evil` |
 | a capability name, e.g. `firm.settings` | pass that capability's gate (here: editing firm settings) — and only that one |
+| `tick.fanout` | make a scheduler tick (`/process-jobs`, `/mailbox-ingest`) called with this key on the platform's own address run for **every** firm on the deployment, not just the first. For the two Cloud Scheduler keys only. It opens no route by itself — the key still needs its `route:` scope — and the picker does not offer it: it is set through the API (`ref/INFRA_GCP.md`, Scheduler setup). Saving a key's scopes from the dialog drops it |
 
 A key needs a `route:` scope for ordinary routes and the capability name for
 capability-gated ones; one doesn't stand in for the other. A scoped key that

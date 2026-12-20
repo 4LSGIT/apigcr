@@ -65,6 +65,7 @@ lib/dbTransientRetry.js
 lib/deepLinks.js
 lib/domainEventDrain.js
 lib/domainEvents.js
+lib/doorbellTenant.js
 lib/emailDesignRules.js
 lib/errorMiddleware.js
 lib/escapeLike.js
@@ -163,6 +164,7 @@ lib/storageDefaults.js
 lib/taskQueue.js
 lib/tenant.js
 lib/tenantDb.js
+lib/tickFanOut.js
 lib/token.js
 lib/tokenTenant.js
 lib/trackingDomainCheck.js
@@ -1752,6 +1754,8 @@ tests/documentsUi.syncPanel.test.js
 tests/documentsUi.upload.test.js
 tests/documentsUpload.routes.test.js
 tests/domainEventQueue.test.js
+tests/doorbellTenant.sweep.test.js
+tests/doorbellTenant.test.js
 tests/dropboxService.normalizePath.test.js
 tests/dropboxService.retry.test.js
 tests/emailAttachments.mysql.test.js
@@ -2337,6 +2341,8 @@ tests/tenantChain.test.js
 tests/tenantConfigCaches.test.js
 tests/tenantDb.test.js
 tests/tenantSpine.sweep.test.js
+tests/tenantTicks.chain.test.js
+tests/tenantTicks.oneTenant.test.js
 tests/test-credential-crypto.js
 tests/test-cron.js
 tests/test-oauthService.js
@@ -2344,6 +2350,7 @@ tests/test-timing-extensions.js
 tests/test_classifier.js
 tests/test_report_author.sh
 tests/themePrefsS5d.test.js
+tests/tickFanOut.test.js
 tests/token.test.js
 tests/tokenTenant.chain.test.js
 tests/tokenTenant.sites.test.js

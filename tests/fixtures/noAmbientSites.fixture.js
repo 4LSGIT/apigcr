@@ -41,9 +41,27 @@ function whoAsksForTheItEmail() {
 }
 whoAsksForTheItEmail();
 
-out.poolIsFake = require(poolPath) === fakePool;
-out.poolQueries = poolQueries;
-out.lines = lines.filter((l) => l.startsWith('[tenant] no ambient'));
-out.tally = tenant.noAmbientSites();
-realLog(JSON.stringify(out));
-process.exit(0);
+// T7's entry, ambientOrSoleOrNull: called directly, and through the two
+// modules that are its only callers — the site is THEIR caller. Both read
+// the tenant synchronously, before anything awaits; what they do next (no
+// config: no task) does not matter here.
+function ringsWithoutATenant() { return tenant.ambientOrSoleOrNull('taskQueue:job'); }
+ringsWithoutATenant();
+const taskQueue = require(path.join(__dirname, '..', '..', 'lib', 'taskQueue'));
+const hookSpool = require(path.join(__dirname, '..', '..', 'lib', 'hookSpool'));
+const realWarn = console.warn;
+console.warn = () => {};
+function whoEnqueuesADomainEvent() { return taskQueue.enqueueDomainEventDispatch(41).then((ok) => { out.enqueued = ok; }, (e) => { out.enqueueRejected = e.message; }); }
+const spoolId = hookSpool.newSpoolId();
+function whoSpoolsAnEvent() { return hookSpool.put({ slug: 'x', input: { meta: { spool_id: spoolId } }, spoolId }).then(() => { out.spooled = true; }, () => { out.spooled = false; }); }
+const settled = Promise.all([whoEnqueuesADomainEvent(), whoSpoolsAnEvent()]);
+
+settled.then(() => {
+  console.warn = realWarn;
+  out.poolIsFake = require(poolPath) === fakePool;
+  out.poolQueries = poolQueries;
+  out.lines = lines.filter((l) => l.startsWith('[tenant] no ambient'));
+  out.tally = tenant.noAmbientSites();
+  realLog(JSON.stringify(out));
+  process.exit(0);
+});

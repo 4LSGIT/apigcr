@@ -50,6 +50,14 @@
  *    startup/init) either names every lookup in the call or mocks the pool
  *    modules that default could create. See the limits at the test.
  *
+ * 6. T7 (doorbells and ticks): lib/taskQueue.js and lib/hookSpool.js require
+ *    lib/tenant for ONE call, tenant.ambientOrSoleOrNull() — whose task it is;
+ *    lib/doorbellTenant.js asks lib/tokenTenant.js (ofHolder) for the request's
+ *    tenant behind every task check and both ticks, and raises on the platform sink; lib/tickFanOut.js
+ *    runs a tick per registry tenant (tenant.all / run, tenantDb.getDb) and
+ *    raises there too. Who calls what, and the handlers' list, is
+ *    tests/doorbellTenant.sweep.test.js.
+ *
  * Mutation-checked by jest exit code (T1 and T2 reports).
  *
  * Run: npx jest tests/tenantSpine.sweep.test.js
@@ -68,9 +76,9 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/firmConfig.js', 'lib/frontDoor.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tenantDb.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
-  tenantDb: ['lib/firmConfig.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
-  platformDb: ['lib/appBuild.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'server.js', 'startup/init.js'],
+  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  tenantDb: ['lib/firmConfig.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/reportService.js', 'startup/init.js'],
+  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the three pool modules, any spelling of the path.

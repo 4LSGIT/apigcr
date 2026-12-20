@@ -2506,7 +2506,7 @@ is a DB row describing auth → filter → transform → ordered delivery
 targets. **Ack first, work after (10-27):** the receiver writes the
 `hook_executions` row (status `received`, `claimed_at` NULL — QUEUED), awaits
 a Cloud Tasks doorbell (`taskQueue.enqueueHookExecutionDispatch`, task
-`he-{id}` → `POST /process-hook-execution/:id`) and answers
+`he-t{tenant}-{id}` → `POST /process-hook-execution/:id`, §40) and answers
 `{status:'received', slug}` in ~50–150 ms (the doorbell RPC is capped at
 1.5 s, `taskQueue.HOOK_DOORBELL_DEADLINE_MS` — a slow Cloud Tasks costs
 latency the cron repays, never an answer past RC's 3 s; every other doorbell
@@ -5052,6 +5052,8 @@ BY TENANT, and `server.js` holds no pool. T3 (12-19): the two config caches
 answer for a tenant (below), and no file but `lib/tenantDb.js` requires a pool
 module. T6 (12-20): every app-minted token and MAC belongs to a tenant (below).
 T5 (12-20): every MySQL named lock is per database (below).
+T7 (12-20): every Cloud Task says whose it is, and a Scheduler tick runs once
+per tenant (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5257,6 +5259,62 @@ share every lock. Real engine: `tests/dbLock.mysql.test.js`
 (`YC_T5_LOCK_MYSQL_URL`, judged at module scope by
 `tests/helpers/twinUrl.js` — explicit non-3306 port, no socket, a `*_test`
 name — or skipped with nothing connected; it drops only what it created).
+
+**Doorbells and ticks know their tenant (T7)** — `lib/doorbellTenant.js`,
+`lib/tickFanOut.js` (their headers are the contracts).
+- **A task says whose it is.** Task ids collide across tenant databases, so a
+  Cloud Task is NAMED for its tenant (`d-t<tenant>-<job>-<due>`,
+  `de-t<tenant>-<id>`, `he-t<tenant>-<id>`, the spool's
+  `hs-t<tenant>-<spool id>`) and carries `x-yc-task-tenant: <tenant id>`.
+  `lib/taskQueue.js` `_enqueue` and `lib/hookSpool.js` `put` read the ambient
+  tenant once, at the top (`tenant.ambientOrSoleOrNull` — their only
+  callers), and take the URL and the key from THAT tenant's rows by name
+  (`firmConfig.cfgFor(t, key)`). No ambient: one tenant → that tenant,
+  counted; two → no task (the row rides the cron), and `put` rejects.
+  `CLOUD_TASKS_TARGET_URL` is NOT set: a task goes to its tenant's `app_url`.
+  Set, every task would reach one host and all but that host's tenant's
+  would be refused.
+- **The handler checks; the host still selects.** The four task handlers
+  (`/process-job/:id`, `/process-domain-event/:id`,
+  `/process-hook-execution/:id`, `/internal/hook-replay`) call
+  `doorbellTenant.refused(req, res, kind)` before they read a handle. Another
+  tenant's task: no row touched, **200** (a retry could never succeed) with
+  `refused: 'task_tenant_mismatch'`, one alert on the platform sink grouped
+  by kind. A refused SPOOL task was the only copy of its event: its payload
+  is written to the log first (`REFUSED spooled event <id>`), as the
+  dropped-no-hook line is. NO header (a task from before T7): accepted on the
+  implicit tenant only, with no end date — the paused spool queue can hold
+  one for 31 days.
+  A new task handler joins that list and `tests/doorbellTenant.sweep.test.js`
+  in the same slice.
+- **One Scheduler tick, every tenant.** `/process-jobs` and `/mailbox-ingest`
+  ask `tickFanOut.plan(req, tick)`: with two or more registry tenants, on the
+  implicit tenant's host, from the internal key or a machine key holding the
+  `tick.fanout` scope (`lib/capabilities` `MACHINE_KEY_SCOPES` — yck_ keys
+  only, explicit, never a session key's or a child's), the pass runs once per
+  tenant, in registry order, awaited, each inside `tenant.run(t, …)` on
+  `tenantDb.getDb(t)` — never on `req.db`. A staff token never fans out; a
+  key without the scope runs the implicit tenant only and raises
+  `tick_no_fanout` (grouped per tick). A tenant's throw or timeout is caught
+  and alerted (`tick_tenant_failed`, grouped by tick and tenant; a warning
+  for a first transient failure or timeout, an error for a second in a row)
+  and does not stop the next. The platform sink gets a CODE and the tenant's
+  id; the failure's text is written to that tenant's own database — one row,
+  not two, for the implicit tenant. The answer's top level is the implicit tenant's own result,
+  and a 500 still means ITS claim failed; `tenants: [{id, ok, …}]` is the one
+  new key, only when more than one ran, errors as codes. With one tenant
+  `plan()` is null before it looks at the request: one pass on `req.db`, no
+  timer.
+- **A timeout is a wait, not a stop.** Per-tenant wait: `/process-jobs`
+  min(240 s, 840 s / N) against the job's 900 s deadline; `/mailbox-ingest`
+  a run budget of max(20 s, `MAILBOX_INGEST_BUDGET_MS` / N) plus 30 s. `runJobPass` cannot be
+  cancelled: past its wait the loop moves on and the pass keeps running, so
+  two tenants' passes can overlap in one process; its unfinished rows come
+  back through the 15-minute recoveries. `ref/plans.md` holds the real fixes.
+- Nothing a tick or a doorbell runs may depend on the ambient being the
+  REQUEST's: a chore takes its handle from the loop. The mailbox Refresh
+  throttle is one bucket per tenant; `taskQueue`'s one-shot "off" warning is
+  per tenant, its "no tenant" warning once per kind of task.
 
 **`server.js`**: directly after the front door, `req.tenant =
 tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is

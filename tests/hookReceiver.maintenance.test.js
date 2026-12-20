@@ -155,7 +155,7 @@ describe('maintenance ON — capture, never execute', () => {
     expect(payload.input.meta).toMatchObject({ source: 'http', slug: 'test-hook', spooled: true });
     expect(payload.input.meta.spool_id).toBe(payload.spool_id);
     expect(payload.spool_id).toMatch(/^[a-f0-9]{32}$/);
-    expect(task.name).toMatch(new RegExp(`/tasks/hs-${payload.spool_id}$`));
+    expect(task.name).toMatch(new RegExp(`/tasks/hs-t1-${payload.spool_id}$`));
     // received_at is the moment of receipt, preserved for the replay.
     expect(Number.isNaN(Date.parse(payload.input.meta.received_at))).toBe(false);
   });

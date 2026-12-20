@@ -1947,6 +1947,7 @@ async function previewEmission(db, mailboxId, messageRowId) {
 
 module.exports = {
   runIngest,
+  resolveBudgetMs,   // routes/mailboxIngest.js shares it out among tenants (T7)
   loadConnectionRow,
   previewEmission,
   snapshotLabels,

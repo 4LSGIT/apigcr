@@ -38,8 +38,22 @@
  * it adds to a failing folder's streak, but alerts and quarantines need a
  * span of time as well as runs, so extra runs page no sooner.
  *
- * YC3 (tenancy invariant 6): like /process-jobs, this entry will need explicit
- * tenant identity — it rides P0-8, not a special case here.
+ * TENANCY (T7). The Scheduler's tick serves every tenant, by the rules of
+ * lib/tickFanOut.js: on the platform's host, from the Scheduler's kind of key,
+ * with two or more tenants in the registry, the run happens once per tenant,
+ * in order, each on that tenant's handle. Each tenant's run then gets a
+ * smaller budget — the run budget above (MAILBOX_INGEST_BUDGET_MS, 100 s by
+ * default) shared out, never under 20 s — and the tick waits that plus 30 s
+ * for it (runIngest stops itself at its budget; the extra wait is for a run
+ * that does not). The whole tick therefore ends within the budget plus 30 s
+ * per tenant: 100 s as today when every run stops itself, 160 s at worst with
+ * two tenants — past the 2-minute cadence, where the next tick's runs meet
+ * the ingest lock and skip. That worst case needs a run that ignores its own
+ * budget. The answer's top level is the implicit
+ * tenant's summary as today; `tenants` (new, only when more than one ran)
+ * holds one small entry each. A STAFF caller never fans out: Refresh runs the
+ * caller's own tenant, and the staff throttle is kept per tenant. With one
+ * tenant none of this is evaluated.
  */
 
 'use strict';
@@ -48,7 +62,9 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { makeLimiter } = require('../lib/rateLimiter');
-const { runIngest } = require('../services/mailbox/mailboxIngestService');
+const { runIngest, resolveBudgetMs } = require('../services/mailbox/mailboxIngestService');
+const tickFanOut = require('../lib/tickFanOut');
+const doorbellTenant = require('../lib/doorbellTenant');
 const { isSuperuser } = require('../services/mailboxService');
 
 const STAFF_RUN_WINDOW_MS = 30_000;
@@ -59,10 +75,29 @@ const STAFF_SUMMARY_KEYS = Object.freeze([
 ]);
 let staffRunLimited = makeLimiter(STAFF_RUN_WINDOW_MS, STAFF_RUN_MAX);
 
+// The fanned-out tick (TENANCY above): one tenant's share of the run budget,
+// and how much longer the tick waits for a run that has not stopped itself.
+const FANOUT_BUDGET_MIN_MS = 20_000;
+const FANOUT_GRACE_MS = 30_000;
+function tenantBudgetMs(count) {
+  return Math.max(FANOUT_BUDGET_MIN_MS, Math.floor(resolveBudgetMs() / count));
+}
+
 router.all('/mailbox-ingest', jwtOrApiKey, async function runMailboxIngest(req, res) {
   const staff = !!(req.auth && req.auth.type === 'jwt');
-  if (staff && staffRunLimited('staff')) {
+  // One bucket per tenant: one firm's Refresh must not spend another's.
+  const mine = doorbellTenant.hostTenant(req);
+  if (staff && staffRunLimited('staff:' + (mine ? mine.id : 'none'))) {
     return res.json({ skipped: true, throttled: true, reason: 'a staff-triggered check ran moments ago' });
+  }
+  const fanOut = staff ? null : tickFanOut.plan(req, 'mailbox-ingest');
+  if (fanOut) {
+    const budgetMs = tenantBudgetMs(fanOut.length);
+    const outcomes = await tickFanOut.runAll('mailbox-ingest', fanOut, (t, db) => runIngest(db, { budgetMs }), budgetMs + FANOUT_GRACE_MS);
+    const own = tickFanOut.own(outcomes);
+    if (own && !own.ok && !own.timedOut) return runFailed(res, own.error);
+    const top = own && own.ok ? own.value : { skipped: true, reason: 'the run outlasted its wait' };
+    return res.json({ ...top, tenants: tickFanOut.summary(outcomes, (v) => ({ skipped: !!(v && v.skipped), stored: (v && v.stored) || 0 })) });
   }
   try {
     const out = await runIngest(req.db);
@@ -73,15 +108,19 @@ router.all('/mailbox-ingest', jwtOrApiKey, async function runMailboxIngest(req, 
     }
     res.json(out);
   } catch (err) {
-    // code + message only: a mysql2 error object carries the formatted SQL.
-    console.error('[mailbox-ingest] run failed:', err && err.code ? err.code : '', err && err.message);
-    res.status(500).json({
-      error: 'Mailbox ingest run failed',
-      code: (err && (err.code || err.errno)) || null,
-      detail: String((err && err.message) || '').slice(0, 300),
-    });
+    runFailed(res, err);
   }
 });
+
+function runFailed(res, err) {
+  // code + message only: a mysql2 error object carries the formatted SQL.
+  console.error('[mailbox-ingest] run failed:', err && err.code ? err.code : '', err && err.message);
+  res.status(500).json({
+    error: 'Mailbox ingest run failed',
+    code: (err && (err.code || err.errno)) || null,
+    detail: String((err && err.message) || '').slice(0, 300),
+  });
+}
 
 // Test hook (the api.mail.js _resetSendRateLimit precedent).
 router._resetStaffThrottle = () => { staffRunLimited = makeLimiter(STAFF_RUN_WINDOW_MS, STAFF_RUN_MAX); };

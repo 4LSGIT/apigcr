@@ -9,6 +9,8 @@ const { executeStep }     = require("../lib/sequenceEngine");
 const domainEventDrain    = require("../lib/domainEventDrain");
 const hookDrain           = require("../lib/hookDrain");
 const clientUploadBatches = require("../services/clientUploadBatchService");
+const doorbellTenant      = require("../lib/doorbellTenant");
+const tickFanOut          = require("../lib/tickFanOut");
 
 
 /**
@@ -768,19 +770,57 @@ async function runJobPass(db, { jobId = null, batchSize = 10 } = {}) {
 // Routes — two thin wrappers over runJobPass
 // ─────────────────────────────────────────────────────────────
 
-// Cron batch — externally unchanged: same auth, same response shape, same
-// 500 shape on claim failure.
+/**
+ * How long the fanned-out tick waits for ONE tenant's pass (tenancy T7):
+ * the Scheduler job's attempt deadline is 900 s (ref/INFRA_GCP.md); 60 s of
+ * it is kept back, the rest is shared, and no tenant gets more than 240 s.
+ * Not a limit on the pass — see lib/tickFanOut.js, WHAT "TIMEOUT" MEANS.
+ */
+const TICK_DEADLINE_MS = 900_000;
+const TICK_MARGIN_MS = 60_000;
+const TICK_TENANT_MAX_MS = 240_000;
+function tenantWaitMs(count) {
+  return Math.min(TICK_TENANT_MAX_MS, Math.floor((TICK_DEADLINE_MS - TICK_MARGIN_MS) / count));
+}
+
+function claimFailed(res, err) {
+  console.error("[PROCESS-JOBS] Claim failed:", err);
+  return res.status(500).json({
+    error: "Failed to claim jobs",
+    code: err.code || err.errno || null,
+    detail: String(err.message || "").slice(0, 300),
+  });
+}
+
+// Cron batch — externally unchanged for one tenant: same auth, same response
+// shape, same 500 shape on claim failure.
+//
+// TENANCY (T7). The Scheduler's one tick serves every tenant: when
+// lib/tickFanOut.plan() answers a list (two or more registry tenants, the
+// platform's host, the Scheduler's kind of key), the pass runs once per
+// tenant, in order, each in that tenant's ambient on that tenant's handle —
+// never on this request's. The answer's top level is the IMPLICIT tenant's
+// own result, exactly what a one-tenant tick answers, and a 500 still means
+// what it meant: the implicit tenant's claim failed (the Scheduler then
+// retries the tick; claims are idempotent). Another tenant's failure or
+// timeout is an alert and an entry under `tenants` — the one new key, present
+// only when more than one tenant ran. With one tenant, on another tenant's
+// host, or for any other caller, plan() is null and this is the code below
+// it: one pass on req.db, no timer, nothing else evaluated.
 router.all("/process-jobs", jwtOrApiKey, async (req, res) => {
+  const fanOut = tickFanOut.plan(req, 'process-jobs');
+  if (fanOut) {
+    const outcomes = await tickFanOut.runAll('process-jobs', fanOut, (t, db) => runJobPass(db), tenantWaitMs(fanOut.length));
+    const own = tickFanOut.own(outcomes);
+    if (own && !own.ok && !own.timedOut) return claimFailed(res, own.error);
+    const top = own && own.ok ? own.value : { processed: 0, results: [] };
+    return res.json({ ...top, tenants: tickFanOut.summary(outcomes, (v) => ({ processed: v.processed })) });
+  }
   try {
     const out = await runJobPass(req.db);
     res.json(out);
   } catch (err) {
-    console.error("[PROCESS-JOBS] Claim failed:", err);
-    return res.status(500).json({
-      error: "Failed to claim jobs",
-      code: err.code || err.errno || null,
-      detail: String(err.message || "").slice(0, 300),
-    });
+    return claimFailed(res, err);
   }
 });
 
@@ -794,6 +834,7 @@ router.post("/process-job/:id", jwtOrApiKey, async (req, res) => {
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: "invalid job id" });
   }
+  if (doorbellTenant.refused(req, res, 'job')) return;
   try {
     const out = await runJobPass(req.db, { jobId: id });
     res.json(out);
@@ -827,6 +868,7 @@ router.post("/process-domain-event/:id", jwtOrApiKey, async (req, res) => {
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: "invalid domain event id" });
   }
+  if (doorbellTenant.refused(req, res, 'domain_event')) return;
   try {
     const out = await domainEventDrain.drainOne(req.db, id);
     res.json(out);
@@ -851,6 +893,7 @@ router.post("/process-hook-execution/:id", jwtOrApiKey, async (req, res) => {
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: "invalid hook execution id" });
   }
+  if (doorbellTenant.refused(req, res, 'hook_execution')) return;
   try {
     const out = await hookDrain.drainOne(req.db, id);
     res.json(out);
