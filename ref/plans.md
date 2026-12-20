@@ -820,16 +820,11 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   `routes --host <host> --apply` is run BEFORE the deploy that serves the
   new file name, or the forms on brand hosts lose that file; the old name's
   route is deleted by hand after the deploy (the runbook's "When a vendored
-  file gets a new version"; the test's failure says the same). THAT HOST
-  STILL HAS ITS NINE:
-  until its Cache Rule holds the new expression and `routes --host
-  virtualmediationcenter.com --apply` has run, `check --host` names the
-  missing routes (GO to the routes stage, never to `prove`), and a `/c/`,
-  `/t/`, `/d/`, `/r/`, `/v/`, `/p/` or `/f/` link minted on it reaches the
-  brand's own site. The stage's one write is UNVERIFIED against the real API
-  (whether the create call accepts the failure mode; the list does report
-  it): the first real `--apply` settles it, and the runbook says what to
-  read in the dashboard meanwhile. Not routable by paths at all: a page at
+  file gets a new version"; the test's failure says the same). The first
+  brand host (`virtualmediationcenter.com`) has the whole list: its Cache
+  Rule holds the full expression and the stage created the missing routes;
+  `check` and `prove` read GO there. Still owed by hand: one real link of
+  each kind the brand uses, opened on that host. Not routable by paths at all: a page at
   the root of the hostname and a Host-routes address — a link subdomain
   handed whole to the app is the way for those.
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):

@@ -722,10 +722,11 @@ name ("When a vendored file gets a new version", above).
 - NO-GO "Cloudflare refused the API token": the token is not live or lacks
   "Workers Routes: Edit" on the zone. Nothing of the token is printed.
 
-UNVERIFIED until the first real `--apply`: that Cloudflare's create call
-accepts the failure mode in its body. The route list does report it (the
-read-only run on the first brand host, 2026-12-20: every route it then had
-was stated, none failing open). The call
+The route list reports the failure mode, and every route the stage created
+on its first real run (the first brand host, 2026-12-20) read back fail
+closed. UNVERIFIED still: whether that is the create call honouring the
+field in its body or Cloudflare's own default for a new route — the read
+back cannot tell the two apart. The call
 and its answer are documented (developers.cloudflare.com, changelog
 "Fixed and documented Workers Routes and Secrets API", 2025-04-15, read
 2026-12-20: a route's result carries `request_limit_fail_open`); whether the
