@@ -77,10 +77,15 @@ first message on — its confirmation leaves from the brand's line, its reminder
 follow the brand wherever a step uses the idiom below, and its manage page shows
 the brand. The suggested confirmation text then links to
 `{{firm.public_url}}/m/…`, which is the brand's public address (the firm's when
-the brand has none). A retired brand is not offered. Opened from a **case that
-has an active brand**, Schedule Appointment starts on that brand — check it, and change
-it if this appointment is not the brand's. Anywhere else nothing picks the brand
-for you: a mediation entered by hand is the firm's unless you choose the brand.
+the brand has none). A retired brand is not offered. In Schedule Appointment the
+box **follows the case**: opened from a case that has an active brand it starts
+on that brand, and when you choose a case in the dialog itself (from a contact
+page, the Appointments tab or the calendar) it moves to that case's brand, or
+back to *The firm (no brand)* for a case without one. Check it, and change it
+if this appointment is not the brand's — once you change the box yourself it
+stays where you put it, whatever case you choose after. With no case chosen,
+and in the new-client dialog, nothing picks the brand for you: a mediation
+entered by hand is the firm's unless you choose the brand.
 
 **Cancelling or rescheduling a branded appointment yourself.** The suggested
 confirmation follows the appointment's brand. In **Cancel**, the suggestion is
@@ -99,8 +104,8 @@ A case can carry a brand of its own: on the case page's **Overview** tab, the
 when the case already has a brand). It
 starts on *The firm (no brand)*. A retired brand is not offered, but a case
 that already has one keeps it, marked *(retired)*, until you change it. Setting
-a case's brand does two things, and only these: Schedule Appointment opened
-from that case starts on the brand, and messages about the case follow it. A sequence message that is about a case
+a case's brand does two things, and only these: Schedule Appointment's Brand
+box goes to the brand when that case is the appointment's case, and messages about the case follow it. A sequence message that is about a case
 and has no appointment uses the case's brand for `{{firm.*}}` and
 `{{brand.*}}`. Write the step's sender as `{{firm.sms_from}}` (or
 `{{brand.sms_from|default:…}}`) so the text also leaves from the brand's line —

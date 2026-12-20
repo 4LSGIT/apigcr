@@ -1136,7 +1136,8 @@ function newAppt() {
     case_id:          cs.case_id,
     case_number:      cs.case_number,
     case_number_full: cs.case_number_full,
-    case_type:        cs.case_type
+    case_type:        cs.case_type,
+    brand_id:         cs.brand_id          // the Brand box follows the chosen case
   }));
   newApptDialog({
     contactFixed: { id: ct.contact_id, label: ct.contact_name || ('Contact ' + ct.contact_id) },

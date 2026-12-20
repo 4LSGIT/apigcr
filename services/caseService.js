@@ -1322,6 +1322,7 @@ async function searchCases(db, { q = '', limit = 20 } = {}) {
        c.case_subtype,
        c.case_chapter,
        c.case_stage,
+       c.brand_id,
        pc.contact_id   AS primary_contact_id,
        pc.contact_name AS primary_contact_name
      FROM cases c

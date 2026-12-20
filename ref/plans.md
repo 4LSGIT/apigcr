@@ -3384,16 +3384,6 @@ with the other two tabs".
 
 ## From the brands arc — at its close (2026-12-20)
 
-- **The Brand box of the New Appointment dialog follows the case only when the
-  dialog is opened on a case.** Staff pick an appointment's brand since BR3a
-  (`ycBrandPick` in `public/scripts.js`, both appointment dialogs;
-  `POST /api/appts` checks it with `brandService.stampable`). Opened from a
-  case page the box starts on that case's brand (`opts.caseFixed.brand_id`).
-  Opened anywhere else (a contact page, the Appointments tab, the calendar) it
-  starts on "The firm (no brand)" and stays there when a brand's case is
-  chosen, so the brand has to be set by hand. Closing it: the case list rows
-  and `caseService.searchCases` return `brand_id`, and choosing a case moves
-  the box unless staff already changed it.
 - **The client portal and the unsubscribe page are outside the mobile survey**
   (`scripts/mobile-survey/README.md`, "Limits"). A layout change
   to `public/portal/` or to `routes/unsubActions.js`'s page needs its own look

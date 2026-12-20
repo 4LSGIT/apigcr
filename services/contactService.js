@@ -2288,6 +2288,7 @@ async function getContact(db, contactId, include = '', { logLimit = DEFAULT_LOG_
       `SELECT
        ca.case_id, ca.case_number, ca.case_number_full,
        ca.case_type, ca.case_subtype, ca.case_stage, ca.case_status,
+       ca.brand_id,
        cr.case_relate_type AS relate_type,
        IFNULL(DATE_FORMAT(ca.case_open_date,  '%b. %e, %Y'), '') AS open,
        IFNULL(DATE_FORMAT(ca.case_file_date,  '%b. %e, %Y'), '') AS file,

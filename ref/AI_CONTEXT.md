@@ -423,7 +423,10 @@ body. Governing migrations in `ref/migrations/`.*
   `cases.brand_id` (BR5b) is a case's brand, set through `caseService` only: `createCase` /
   `updateCase` take NULL or an ACTIVE brand (`stampable`; `updateCase` keeps the value the case
   already holds, retired or not). The case page's Brand box writes it (BR5c), and
-  `newApptDialog` opened from a case starts on it. Not in the report manifest yet.
+  `newApptDialog`'s Brand box follows the case chosen in it (`followCaseBrand`:
+  `caseFixed.brand_id`, the case-list rows, the picker's rows —
+  `contactService.getContact` 'cases' and `caseService.searchCases` return
+  `brand_id`) until staff change the box by hand. Not in the report manifest yet.
   `{{staff.*}}` (BR6b) is the person a message is from — `lib/staffRef.js` alone decides:
   `refs.staff_user`, `appts.appt_with`, `cases.staff_user`, the send's brand's
   `brands.staff_user`, setting `firm_default_staff`, the first ACTIVE user (never user 0). The

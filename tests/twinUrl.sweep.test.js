@@ -251,6 +251,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
 
   test('the twins on checkTwinUrl, exactly', () => {
     expect(GATED).toEqual([
+      'apptBrandFollowsCase.mysql.test.js',
       'bookingSrcTag.mysql.test.js', 'dbLock.mysql.test.js', 'keyTasks.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js',
       'mailboxS2L.mysql.test.js', 'mcpAudit.mysql.test.js', 'phoneConsent.mysql.test.js', 'phoneDelivery.mysql.test.js',
       'sequences.enrollHardening.mysql.test.js',

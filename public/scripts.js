@@ -2366,10 +2366,10 @@ function CasePicker(hostEl, options = {}) {
    shows that brand. A booking page stamps its own; here staff pick it. The
    row stays hidden until GET /api/brands returns at least one ACTIVE brand —
    a firm with no brand, and a failed load, show nothing and send no brand_id
-   (the firm). fill(id, preselect) starts the box on an active brand — the
-   brand of the case the dialog was opened on (cases.brand_id); staff can
-   still change it. ycBrandPick.manageLink() is the link the confirmation
-   auto-fill uses: the firm's literal address with no brand picked (the text
+   (the firm). fill(id) lists the active brands and leaves the box on the
+   firm; in newApptDialog the box then follows the case chosen in the dialog
+   (cases.brand_id — followCaseBrand there) until staff change it.
+   ycBrandPick.manageLink() is the link the confirmation auto-fill uses: the firm's literal address with no brand picked (the text
    it always had), {{firm.public_url}} with one (the resolver fills in the
    brand's public address, else the firm's).
    ────────────────────────────────────────────────────────────────────────── */
@@ -2378,7 +2378,7 @@ const ycBrandPick = {
     return `<span id="${id}Row" style="display:none"><label class="yc-flabel" for="${id}">Brand</label>
       <select id="${id}" style="width:${width}px"><option value="">The firm (no brand)</option></select><br></span>`;
   },
-  async fill(id, preselect) {
+  async fill(id) {
     let brands = [];
     try {
       const r = await P.apiSend('/api/brands', 'GET');
@@ -2395,14 +2395,6 @@ const ycBrandPick = {
       sel.appendChild(o);
     }
     row.style.display = '';
-    // `preselect` (the case's brand, when the dialog is opened on a case): the
-    // box starts on it when it is one of the ACTIVE brands just listed — a
-    // retired or unknown id leaves the firm. The change event lets the form
-    // rewrite what depends on the brand (the confirmation's link).
-    if (preselect != null && brands.some(b => String(b.id) === String(preselect))) {
-      sel.value = String(preselect);
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    }
   },
   value(id) {
     const v = E(id) ? E(id).value : '';
@@ -3210,13 +3202,18 @@ function newContact(prefill = {}, onSuccess = null) {
 
      CASE side (optional):
        caseFixed: { id, label }      — locked, shown as a line. Its optional
-                                       brand_id (the case's brand) is what the
-                                       Brand box starts on.
-       caseList:  [ {case_id, case_number, case_number_full, case_type}, … ]
+                                       brand_id is the case's brand.
+       caseList:  [ {case_id, case_number, case_number_full, case_type, brand_id}, … ]
          caseRequired: true → no '— none —' option (default false = optional).
        casePick:  true               — typeahead CasePicker.
        (omit all three ⇒ no case attach. legacy: caseId/caseLabel ⇒ caseFixed;
         allowCasePick ⇒ casePick.)
+
+     BRAND: the Brand box follows the case — it shows the brand of the case
+     now chosen (cases.brand_id, carried by caseFixed, the list rows and the
+     picker's rows), the firm for no case, an unbranded case, a retired brand
+     or a row without brand_id. Once staff change the box themselves it stays
+     where they put it, whatever case is chosen after.
 
      CROSS-CONSTRAIN (shell two-sided): when a side is a picker and the OTHER
      side resolves, this side is fetched and collapsed into a <select>:
@@ -3260,6 +3257,7 @@ function newApptDialog(opts = {}) {
     mode:   null,
     fixedId: null, fixedLabel: '',
     caseType: null,          // U2b: case_type of the selected case when known (scopes the type picker)
+    brandId: null,           // cases.brand_id of the selected case when known (the Brand box follows it)
     list:   null,            // [{case_id, case_number, case_number_full, ...}]
     allowEmpty: true,        // a case is optional
     selectedId: null,
@@ -3274,6 +3272,30 @@ function newApptDialog(opts = {}) {
   function naLoadTypes() {
     ycApptTypeOptions('follow_up', caseSide.caseType)
       .then(rows => ycRenderApptTypeSelect(E('naTypeSelect'), rows));
+  }
+
+  // The Brand box follows the case: it is put on the selected case's brand
+  // (the firm when there is none, or when that brand is not offered) until
+  // staff change it by hand — that 'change' listener is added in didOpen; this
+  // function sets the value without an event, so only a person trips it.
+  // A no-op until ycBrandPick.fill has listed the brands (one option = the
+  // row is hidden); didOpen calls it again when the list arrives. A dialog
+  // that has closed does nothing: its brand list may arrive after the next
+  // dialog opened, and #naBrand is then that dialog's box.
+  let brandTouched = false;
+  let dialogClosed = false;
+  function followCaseBrand() {
+    const sel = E('naBrand');
+    if (dialogClosed || !sel || brandTouched || sel.options.length < 2) return;
+    const want = caseSide.brandId == null ? '' : String(caseSide.brandId);
+    const next = Array.from(sel.options).some(o => o.value === want) ? want : '';
+    if (sel.value === next) return;
+    sel.value = next;
+    recompute();             // the confirmation's link depends on the brand
+  }
+  function setCaseBrand(brandId) {
+    caseSide.brandId = brandId == null || brandId === '' ? null : brandId;
+    followCaseBrand();
   }
 
   // Contact side from opts
@@ -3306,6 +3328,7 @@ function newApptDialog(opts = {}) {
     caseSide.fixedLabel = opts.caseFixed.label || ('Case ' + opts.caseFixed.id);
     caseSide.selectedId = opts.caseFixed.id;
     caseSide.caseType = opts.caseFixed.case_type || null;
+    caseSide.brandId = opts.caseFixed.brand_id == null ? null : opts.caseFixed.brand_id;
   } else if (opts.caseId != null) {                          // legacy flat fixed
     caseSide.mode = 'fixed';
     caseSide.fixedId = opts.caseId;
@@ -3441,16 +3464,23 @@ function newApptDialog(opts = {}) {
       sel += `</select>`;
       host.innerHTML = `<label>Case${caseSide.allowEmpty ? ' (optional)' : ''}</label>${sel}${lockNote}`;
       const selEl = E('naCaseSel');
+      const listRow = () => list.find(c => String(c.case_id) === String(caseSide.selectedId));
       const listCaseType = () => {
-        const row = list.find(c => String(c.case_id) === String(caseSide.selectedId));
+        const row = listRow();
         return row ? (row.case_type || null) : null;
+      };
+      const listCaseBrand = () => {
+        const row = listRow();
+        return row ? row.brand_id : null;
       };
       caseSide.selectedId = selEl ? (selEl.value || null) : null;
       caseSide.caseType = listCaseType();
+      setCaseBrand(listCaseBrand());
       naLoadTypes();
       if (selEl) selEl.addEventListener('change', () => {
         caseSide.selectedId = selEl.value || null;
         caseSide.caseType = listCaseType();
+        setCaseBrand(listCaseBrand());
         naLoadTypes();
       });
       const chg = E('naCaseChange');
@@ -3464,6 +3494,7 @@ function newApptDialog(opts = {}) {
         onSelect: (cid, row) => {
           caseSide.selectedId = cid;
           caseSide.caseType = (row && row.case_type) || null;
+          setCaseBrand(row ? row.brand_id : null);
           naLoadTypes();
           caseSide.fixedLabel = caseLabelOf(row || { case_id: cid });
           // Collapse this side to a confirmed line (with a change link) so the
@@ -3496,6 +3527,7 @@ function newApptDialog(opts = {}) {
       caseSide.selectedId = null;
       caseSide.caseType = null;
       caseSide.list = null;
+      setCaseBrand(null);
       renderCaseSide();
       naLoadTypes();
     }
@@ -3709,7 +3741,8 @@ function newApptDialog(opts = {}) {
     didOpen: () => {
       newApptDialog._recompute = recompute;
       if (defaultWith && E('naWith')) E('naWith').value = defaultWith;
-      ycBrandPick.fill('naBrand', opts.caseFixed ? opts.caseFixed.brand_id : null);
+      if (E('naBrand')) E('naBrand').addEventListener('change', () => { brandTouched = true; });
+      ycBrandPick.fill('naBrand').then(followCaseBrand);
       // U2b — registry-fed type picker (fallback list on failure). renderCaseSide
       // above also calls naLoadTypes() for list mode; this covers fixed / pick.
       naLoadTypes();
@@ -3802,6 +3835,7 @@ function newApptDialog(opts = {}) {
       destroyCasePicker();
       clearTimeout(slotState.timer);
       slotState.seq++;                 // invalidate any in-flight fetch
+      dialogClosed = true;             // a late brand list must not move the next dialog's Brand box
       delete newApptDialog._recompute;
     },
 
