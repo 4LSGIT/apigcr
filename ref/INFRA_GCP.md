@@ -1,6 +1,6 @@
 # INFRA_GCP.md — Google Cloud setup for svpcac (app.4lsg.com)
 
-Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2); the uptime check's route and create command added 2026-12-21 (§2 — written from the code and gcloud's help, the check itself not yet created). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
+Captured from live state 2026-09-20; `mailbox-ingest` scheduler job added 2026-10-09; maintenance mode + the `yc-hook-spool` queue (§9) added 2026-10-12; the database moved to Cloud SQL 2026-10-13 (§1, §2, §5–§7; local development §10) and the VPC connector / NAT / static-address chain was removed in 2026-10 (§1); the comms archive bucket, its grants and `COMMS_ARCHIVE_BUCKET` added 2026-10 (§2, §5, §6 step 10a, §7); the 1-year Cloud SQL commitment bought 2026-10-27 (§2); the uptime check's route and create command added 2026-12-21 (§2; the check and its alert policy created in the console 2026-12-21). No open TODOs. Project `lsg-api-425223` (number `618099140949`), region `us-east1`.
 
 **Why this file exists.** The deploy pipeline (`cloudbuild.yaml`) only ever runs
 `gcloud run services update --image=...` — every other piece of the system (env vars,
@@ -101,17 +101,22 @@ answers its own 200 / 503 (§9). Its 503 records no alert — the uptime check i
 `GET /api/version` is NOT a health check: it catches a failed database read and still
 answers 200.
 
-Create the check (flags taken from `gcloud monitoring uptime create --help`, SDK 573;
-**not yet run against the project**):
+The check exists: **`yc-app-healthz`**, created in the console 2026-12-21 (Monitoring →
+Uptime checks) — HTTPS `app.4lsg.com/api/healthz`, every minute, 10 s timeout, 2xx and a
+body containing `"status":"ok"`. Its alert policy, "YisraCase app or database down
+(yc-app-healthz)", fires after 1 minute of failure and notifies the one channel the
+project has, the email channel `4LSG IT`. Google sends that mail itself, so it does not
+need the app; it does land in the firm's mailbox, so a channel outside it (a personal
+address) is worth adding if that mailbox is read through the app. To recreate the check
+from the CLI (flags taken from `gcloud monitoring uptime create --help`, SDK 573; this
+command itself has not been run against the project):
 ```
 gcloud monitoring uptime create yc-app-healthz --project=lsg-api-425223 \
   --resource-type=uptime-url --resource-labels=host=app.4lsg.com,project_id=lsg-api-425223 \
   --protocol=https --path=/api/healthz --period=1 --timeout=10 \
   --matcher-type=contains-string --matcher-content='"status":"ok"'
 ```
-Then the alert, in the console: Monitoring → Uptime checks → `yc-app-healthz` → Create
-alert, with a notification channel that is **not** the firm's own mailbox and **not**
-RingCentral — the check exists for when the app cannot send, and those go quiet with it.
+A check created that way has no alert: add one in the console (the check → Create alert).
 
 ## 3. Build pipeline (source of truth: `cloudbuild.yaml`, `Dockerfile`, `Dockerfile.base`)
 
