@@ -5051,6 +5051,7 @@ database handle a request, a boot step or a process guard uses is asked for
 BY TENANT, and `server.js` holds no pool. T3 (12-19): the two config caches
 answer for a tenant (below), and no file but `lib/tenantDb.js` requires a pool
 module. T6 (12-20): every app-minted token and MAC belongs to a tenant (below).
+T5 (12-20): every MySQL named lock is per database (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5111,7 +5112,8 @@ null — null for a test fake and for a transaction connection.
   dead-socket error, else `error`).
   KNOWN LIMIT for more than two tenants: `fieldDefReconciler.scheduleReconcile`
   coalesces into ONE process-wide follow-up slot, so a third tenant's boot
-  reconcile would replace the second's (T4/T5 key it).
+  reconcile would replace the second's (still to be keyed; T5 made only the
+  reconcile's LOCK per database).
 - A request whose tenant has no database (cannot happen before T8) fails
   closed AT THE `req.db` MIDDLEWARE: `getDb` throws, no later middleware or
   handler runs, the answer is the error middleware's 500 `internal error`, and
@@ -5217,6 +5219,44 @@ spells the claim; `tests/tokenTenant.sweep.test.js` holds the exact lists.
   (or passes `tenant`) itself.
 - The implicit tenant's id (1) is now inside live tokens: `yc_master` (T8)
   must register 4LSG under id 1.
+
+**Named locks are per database (T5) — `lib/dbLock.js`** (its header is the
+contract). `GET_LOCK` names are global to the MySQL SERVER, so every lock the
+app takes is `<base>:<schema>`, the schema being `DATABASE()` evaluated in SQL
+on the connection that takes the lock — never a tenant object, the ambient or
+config. A name over 64 characters becomes `#` + 63 hex of SHA-256 over the
+whole name, schema included (a base may not start with `#`, so a hashed name
+never equals a plain one); no default schema → a NULL name → `GET_LOCK`
+refuses. A single-take site sends `getLockSql` with `nameParams(base)` and
+releases with `releaseName`; a double-take site calls `acquire` / `release` on
+ONE connection. A RELEASE_LOCK answering anything but 1 (0: another session
+holds it; NULL: nobody does) is a FAILED release (`DB_LOCK_NOT_RELEASED`), and
+the site's release-failure policy applies: enrollment, OAuth, booking, manage
+and the reconcile destroy the connection; pipeline and key tasks swallow it. The two older expression takers stay —
+`commsArchiveCommon.acquireLock` and `mailboxIngestService.acquireLock` — and
+every expression handed to them names `DATABASE()`: the sweeps' (and
+`commsArchiveAdmin`'s copies), which hash a schema over 32 characters, and
+`mailbox_ingest` / `sms_consent_sync` / `phone_outbound_sync`, which are
+`dbLock.literalExpr` (byte-identical to their old `CONCAT` wherever that fit
+in 64; an over-long one, an error before, is hashed). Exact lists:
+`tests/dbLock.sweep.test.js`. ROLLOUT (deleted in the next slice):
+`dbLock.ROLLOUT_ALSO_BARE` — enrollment (`seq_enroll_…`), booking and manage
+(`book:<provider>`), pipeline advance (`pipeline_case_<id>`) and the OAuth
+refresh (`oauth_refresh_<id>`) also take the BARE pre-T5 name: suffixed first,
+bare second, released in reverse; a refused bare name releases the suffixed
+one at once and the site answers its usual busy answer — so a deploy's old
+revision still excludes them. Key tasks, the custom-field reconcile and the
+dead `ringcentralService` take the suffixed name only. `oauthService` takes its
+lock pair on a pinned connection since T5 (before, through the pool, the
+RELEASE could land on another session and leave the lock on an idle one); a
+failed release destroys that connection, and every provider POST (refresh,
+code exchange, revoke) is bounded by `PROVIDER_POST_TIMEOUT_MS` (30 s, headers
+and body; a timeout fails as a network error does). MySQL folds lock names to lower case
+(8.4, measured): two schemas whose names differ only in letter case would
+share every lock. Real engine: `tests/dbLock.mysql.test.js`
+(`YC_T5_LOCK_MYSQL_URL`, judged at module scope by
+`tests/helpers/twinUrl.js` — explicit non-3306 port, no socket, a `*_test`
+name — or skipped with nothing connected; it drops only what it created).
 
 **`server.js`**: directly after the front door, `req.tenant =
 tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is

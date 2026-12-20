@@ -47,11 +47,12 @@
  * all need them. advanceStage's forwardOnly guard reads the same axis.
  *
  * Concurrency (advanceStage): per-case MySQL named lock
- * (GET_LOCK('pipeline_case_<id>', 5)) acquired INSIDE the withTransaction
+ * ('pipeline_case_<id>:<DATABASE()>', 5s — lib/dbLock, per database since
+ * Tenancy T5) acquired INSIDE the withTransaction
  * callback on the transaction's own connection — named locks are
- * per-connection, so acquire and release MUST run on the same conn (the
- * pool-level GET_LOCK in oauthService works because that flow never mixes
- * lock and transaction; here they must share a connection). The named lock
+ * per-connection, so acquire and release MUST run on the same conn (here
+ * the transaction's; oauthService pins a connection of its own for its lock
+ * pair, which never mixes with a transaction). The named lock
  * is the mutex; the latest-log read is a plain SELECT — no FOR UPDATE
  * (deliberate: gap/next-key locking on an append-only log under
  * ORDER BY … LIMIT 1 is the design this replaces). ROLLBACK does NOT
@@ -80,6 +81,7 @@
 'use strict';
 
 const { withTransaction } = require('../lib/withTransaction');
+const dbLock = require('../lib/dbLock');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONSTANTS / HELPERS
@@ -867,12 +869,12 @@ async function advanceStage(db, caseId, target, {
     // Per-case cross-instance mutex. MUST be on the transaction's connection
     // (named locks are per-connection) and released in finally — ROLLBACK
     // does not release named locks.
+    // Per database (lib/dbLock, Tenancy T5): 'pipeline_case_<id>:<DATABASE()>',
+    // and for the T5 rollout the bare name too.
     const lockKey = `pipeline_case_${caseId}`;
-    const [[lockRes]] = await conn.query(
-      `SELECT GET_LOCK(?, ?) AS lockAcquired`,
-      [lockKey, LOCK_TIMEOUT_SECONDS]
-    );
-    if (!lockRes || lockRes.lockAcquired !== 1) {
+    const lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
+      { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+    if (!lock.granted) {
       throw httpError(409, `Pipeline advance already in progress for case ${caseId} — retry`);
     }
 
@@ -1125,7 +1127,7 @@ async function advanceStage(db, caseId, target, {
     } finally {
       // Guarded: a dead connection releases its named locks on close, and an
       // unguarded throw here would mask the real error from the try block.
-      try { await conn.query(`SELECT RELEASE_LOCK(?)`, [lockKey]); }
+      try { await dbLock.release(conn, lock); }
       catch (_) { /* see comment above */ }
     }
   });

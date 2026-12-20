@@ -74,7 +74,9 @@ const ASSIGNEE_KEY = 'consent_task_user_id';   // owned by P3 (email unsubscribe
 
 const DEFAULT_LIVENESS_HOURS = 72;              // spans a weekend; Quo averages ~5 inbound/day
 const LIVENESS_REPEAT_WINDOW_HOURS = 36;        // a nightly run's previous alert counts as "repeat"
-const LOCK_EXPR = "CONCAT('sms_consent_sync:', DATABASE())";
+// lib/dbLock's 'sms_consent_sync:<DATABASE()>' — byte-identical to the pre-T5
+// CONCAT wherever that fit in 64 characters; only an over-long one is hashed.
+const LOCK_EXPR = require('../lib/dbLock').literalExpr('sms_consent_sync');
 const RC_MAX_PAGES = 20;                        // × 1000 records per page
 const RC_PER_PAGE = 1000;
 

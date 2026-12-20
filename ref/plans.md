@@ -322,7 +322,26 @@ time-limited), never a bypass account.
   catches turn a thrown error into "served" and must not meet `NO_TENANT`:
   `lib/frontDoor.js` `failed()` in off / accept, its `stateOf` (the last mode
   stands), and the page-host catch in `routes/pageLanding.js` (which now lets
-  `NO_TENANT` through as a 500). Tokens belong to a tenant (P0-7, bar
+  `NO_TENANT` through as a 500). Named locks are per database (P0-6):
+  `lib/dbLock.js` builds every `GET_LOCK` name as `<base>:<DATABASE()>` in SQL,
+  on the connection that takes it, at all seven sites (the audit listed
+  five). During the rollout an old revision still takes the bare name, so
+  the sites where a two-minute loss of exclusion matters take BOTH, suffixed
+  then bare (`dbLock.ROLLOUT_ALSO_BARE`). A follow-up slice deletes that
+  constant and every `alsoBare` option — only once every serving revision is
+  this one or newer, with no base string changed in the same slice, and
+  before a second tenant exists (the bare name is the one thing two tenants
+  would still share). The registry (`yc_master`) must refuse a schema name
+  that is not lower-case ASCII, that holds a `:`, or that differs from
+  another only by case: lock names fold case and the suffix is the schema
+  name. Left as they are: `oauthService.inFlightRefreshes` is keyed by
+  credential id alone (a cache-slice item); `routes/api.keyTasks.js` and
+  `services/pipelineService.js` swallow a failed release and return the
+  connection to the pool, where it may still hold its lock until the
+  connection is recycled (booking, manage, enrollment, OAuth refresh and the
+  reconciler destroy it); five older `*.mysql.test.js` twins gate on a
+  `_test` database name but not on the port, so a URL without one dials 3306
+  (`tests/helpers/twinUrl.js` is the gate to move them to). Tokens belong to a tenant (P0-7, bar
   `JWT_VERSION`): one shared `JWT_SECRET`, a `tn` claim stamped by every mint
   and checked at every verify, and the tenant inside the signed bytes of the
   upload ticket and the booking signature — all through `lib/tokenTenant.js`,

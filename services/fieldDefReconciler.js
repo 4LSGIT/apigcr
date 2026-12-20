@@ -45,7 +45,9 @@
  *
  * ── GUARDS ──────────────────────────────────────────────────────────────────
  * - ONE dedicated connection, never a transaction (DDL commits implicitly).
- * - GET_LOCK('field_defs_reconcile', 0) serializes instances (Cloud Run runs up
+ * - GET_LOCK on 'field_defs_reconcile:<DATABASE()>' (lib/dbLock — per database
+ *   since Tenancy T5, so one tenant's reconcile never waits on another's),
+ *   wait 0, serializes instances (Cloud Run runs up
  *   to 6) and overlapping triggers. Busy → one retry after timing.lockRetryMs
  *   (jittered ±50%, so instances that collided don't collide again on the
  *   retry), then log + alert — 'warning' when the loser was a boot backstop
@@ -84,6 +86,7 @@
 'use strict';
 
 const fieldDefs = require('./fieldDefService');
+const dbLock = require('../lib/dbLock');
 
 const LOCK_NAME = 'field_defs_reconcile';
 const LOCK_WAIT_TIMEOUT_S = 5;
@@ -343,7 +346,7 @@ async function _audit(db, actor, trigger, result, durationMs) {
 async function _acquire(db) {
   const conn = await db.getConnection();
   try {
-    const [[r]] = await conn.query('SELECT GET_LOCK(?, 0) AS got', [LOCK_NAME]);
+    const [[r]] = await conn.query(dbLock.getLockSql('got'), [...dbLock.nameParams(LOCK_NAME), 0]);
     if (r && Number(r.got) === 1) return conn;
   } catch (err) {
     conn.release();
@@ -373,7 +376,7 @@ async function _acquireWithRetry(db) {
 async function _finish(conn) {
   let clean = true;
   try { await conn.query('SET SESSION lock_wait_timeout = @@GLOBAL.lock_wait_timeout'); } catch (_) { clean = false; }
-  try { await conn.query('SELECT RELEASE_LOCK(?)', [LOCK_NAME]); } catch (_) { clean = false; }
+  try { await dbLock.releaseName(conn, LOCK_NAME); } catch (_) { clean = false; }   // an answer other than 1 throws too
   if (clean) conn.release();
   else { try { conn.destroy(); } catch (_) { /* closing the socket releases the lock anyway */ } }
 }

@@ -123,6 +123,7 @@ const { resolve: resolveTemplate } = require('../services/resolverService');
 const { getSettings } = require('../services/settingsService');
 const { FIRM_TZ }     = require('../services/timezoneService');
 const { alert }       = require('../lib/alerting');
+const dbLock          = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { PUBLIC_TOKEN_RE } = require('../lib/token');
 
@@ -792,20 +793,25 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     //    held on a DEDICATED connection (named locks are session-scoped;
     //    pool-level query() could acquire and "release" on different
     //    sessions and leak the lock — see booking.js bookUnderLock). ──
+    //    Per database (lib/dbLock, Tenancy T5), and for the T5 rollout the
+    //    bare name too, exactly as booking.js takes it.
     const providerId = Number(appt.appt_with);
     const lockKey = `book:${providerId}`;
     const conn = await req.db.getConnection();
-    let locked = false;
+    let lock = null;
     let result = null;
+    let discard = false;
     try {
-      const [[lockRes]] = await conn.query(
-        'SELECT GET_LOCK(?, ?) AS lockAcquired',
-        [lockKey, LOCK_TIMEOUT_SECONDS]
-      );
-      if (lockRes?.lockAcquired !== 1) {
+      try {
+        lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
+          { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+      } catch (err) {
+        if (err && err.dbLockMayBeHeld) discard = true;
+        throw err;
+      }
+      if (!lock.granted) {
         throw new Error(`Could not acquire booking lock for provider ${providerId}`);
       }
-      locked = true;
 
       // Status re-read on the locked session decides the branch —
       // rescheduleAppt itself does NOT guard status, and calling it on a
@@ -882,11 +888,15 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
         }).catch(e => console.error('[manage] rebook log failed:', e.message));
       }
     } finally {
-      if (locked) {
-        await conn.query('SELECT RELEASE_LOCK(?)', [lockKey])
-          .catch(e => console.error('[manage] RELEASE_LOCK failed:', e.message));
+      if (lock && lock.held.length) {
+        try { await dbLock.release(conn, lock); }
+        catch (e) {
+          discard = true;
+          console.error('[manage] RELEASE_LOCK failed — discarding the connection:', e.message);
+        }
       }
-      conn.release();
+      // As booking.js: a session that may still hold the lock is destroyed.
+      if (discard) conn.destroy(); else conn.release();
     }
 
     // New appt's manage token (createAppt mints one on every insert).

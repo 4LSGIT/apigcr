@@ -61,6 +61,9 @@ const { alert } = require('../lib/alerting');
 const logService = require('../services/logService');
 const fieldDefs = require('../services/fieldDefService');
 const reconciler = require('../services/fieldDefReconciler');
+const dbLock = require('../lib/dbLock');
+// The reconcile lock as lib/dbLock sends it (T5): 'field_defs_reconcile:<DATABASE()>'.
+const LOCK_GET = dbLock.getLockSql('got');
 const caseService = require('../services/caseService');
 
 reconciler.timing.lockRetryMs = 0;
@@ -157,11 +160,16 @@ function engine({ defs = [], columns = [], indexes = [], lockHeldBy = null, fail
       for (const f of fail) {
         if (f.re.test(s) && f.times > 0) { f.times--; throw Object.assign(new Error(f.message || 'boom'), { errno: f.errno, code: f.code }); }
       }
-      if (/^SELECT GET_LOCK\(\?, 0\) AS got$/.test(s)) {
+      // T5: the per-database name (lib/dbLock), wait 0 bound as the last param.
+      if (s === LOCK_GET && params.length === 4 && params[3] === 0) {
         if (state.lockHeldBy == null || state.lockHeldBy === id) { state.lockHeldBy = id; return [[{ got: 1 }]]; }
         return [[{ got: 0 }]];
       }
-      if (/^SELECT RELEASE_LOCK\(\?\)$/.test(s)) { if (state.lockHeldBy === id) state.lockHeldBy = null; return [[{ r: 1 }]]; }
+      // RELEASE_LOCK answers as MySQL does: 1 for the holder, 0 when another session holds it, NULL when free.
+      if (s === dbLock.RELEASE_SQL) {
+        if (state.lockHeldBy === id) { state.lockHeldBy = null; return [[{ r: 1 }]]; }
+        return [[{ r: state.lockHeldBy == null ? null : 0 }]];
+      }
       if (/^SET SESSION lock_wait_timeout = \?$/.test(s)) { state.session[id] = params[0]; return [{}]; }
       if (/^SET SESSION lock_wait_timeout = @@GLOBAL\.lock_wait_timeout$/.test(s)) {
         if (restoreFails) throw new Error('connection lost');
@@ -385,9 +393,10 @@ describe('reconcile — idempotent against an engine that applies the DDL', () =
     await reconciler.reconcile(db, {});
     const conn = db.state.ddlConn;
     const mine = db.state.log.filter(q => q.conn === conn).map(q => q.s);
-    expect(mine[0]).toBe('SELECT GET_LOCK(?, 0) AS got');
+    expect(mine[0]).toBe(LOCK_GET);
+    expect(db.state.log.find(q => q.conn === conn).params).toEqual(['field_defs_reconcile', 'field_defs_reconcile', 'field_defs_reconcile', 0]);
     expect(mine[1]).toBe('SET SESSION lock_wait_timeout = ?');
-    expect(mine.slice(-2)).toEqual(['SET SESSION lock_wait_timeout = @@GLOBAL.lock_wait_timeout', 'SELECT RELEASE_LOCK(?)']);
+    expect(mine.slice(-2)).toEqual(['SET SESSION lock_wait_timeout = @@GLOBAL.lock_wait_timeout', dbLock.RELEASE_SQL]);
     expect(db.state.session[conn]).toBe('global');
     expect(db.state.lockHeldBy).toBeNull();
     expect(db.state.released).toBe(1);
@@ -525,6 +534,23 @@ describe('reconcile — guards', () => {
     expect(r.status).toBe('ok');
     expect(db.state.destroyed).toBe(1);
     expect(db.state.released).toBe(0);
+  });
+
+  test.each([['another session (0)', 99], ['nobody (NULL)', null]])('the lock lost mid-run to %s → RELEASE_LOCK not 1 is a failed release: destroyed (T5 review)', async (_l, to) => {
+    const db = engine({ defs: [def('case', 'cf_al', 'text')] });
+    const getConnection = db.getConnection;
+    db.getConnection = async () => {
+      const c = await getConnection();
+      const q = c.query;
+      c.query = async (sql, p) => {
+        if (/GLOBAL\.lock_wait_timeout/.test(sql)) db.state.lockHeldBy = to;   // lost just before the release
+        return q(sql, p);
+      };
+      return c;
+    };
+    const r = await reconciler.reconcile(db, {});
+    expect(r.status).toBe('ok');
+    expect([db.state.destroyed, db.state.released]).toEqual([1, 0]);
   });
 
   test('a read failing under the lock → failed + alert, still unlocked and released; reconcile never throws', async () => {

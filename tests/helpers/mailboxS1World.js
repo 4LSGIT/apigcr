@@ -45,7 +45,8 @@ const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const ci = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
-const LOCK = "CONCAT('mailbox_ingest:', DATABASE())";
+// The worker's LOCK_EXPR (lib/dbLock, T5): names 'mailbox_ingest:<DATABASE()>'.
+const LOCK = require('../../lib/dbLock').literalExpr('mailbox_ingest');
 
 function dupErr() {
   return Object.assign(new Error("Duplicate entry for key 'uq_mail_messages_folder_uid'"), { code: 'ER_DUP_ENTRY', errno: 1062 });

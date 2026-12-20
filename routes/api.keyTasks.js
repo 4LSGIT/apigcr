@@ -58,6 +58,7 @@ const express = require('express');
 const router = express.Router();
 const { readonlyApiKeyAuth, requireKeyScope } = require('../lib/auth.readonly');
 const taskService = require('../services/taskService');
+const dbLock = require('../lib/dbLock');
 
 const CREATE_LIMIT = 20;   // per rolling hour per root key — Fred-approved, 2026-10-15
 // The tasks.task_link_type enum MINUS 'email' (comms-polish-2 C2): an email link
@@ -172,13 +173,14 @@ router.post('/api/key-tasks', ...gate, async (req, res) => {
   }
 
   // Rate limit, exact: one named lock per root key serialises its creates, so
-  // the DB count and the INSERT cannot interleave across instances.
+  // the DB count and the INSERT cannot interleave across instances. Per
+  // database (lib/dbLock, Tenancy T5): 'yc_key_tasks_<root>:<DATABASE()>'.
   const root = req.auth.rootKeyId ?? req.auth.keyId;
   const lock = `yc_key_tasks_${root}`;
   let conn;
   try {
     conn = await req.db.getConnection();
-    const [[{ got }]] = await conn.query('SELECT GET_LOCK(?, 5) AS got', [lock]);
+    const [[{ got }]] = await conn.query(dbLock.getLockSql('got'), [...dbLock.nameParams(lock), 5]);
     if (Number(got) !== 1) return fail(res, 503, 'Busy creating another task for this key — retry');
     try {
       const n = await taskService.countRecentSessionKeyTasks(conn, root);
@@ -195,7 +197,7 @@ router.post('/api/key-tasks', ...gate, async (req, res) => {
       const task = await taskService.getTask(req.db, created.task_id);
       res.json({ status: 'success', task_id: created.task_id, data: keyView(task) });
     } finally {
-      await conn.query('SELECT RELEASE_LOCK(?)', [lock]).catch(() => {});
+      await dbLock.releaseName(conn, lock).catch(() => {});
     }
   } catch (err) {
     console.error('POST /api/key-tasks error:', err);

@@ -166,7 +166,7 @@ describe('POST /api/book/:slug — body.src reaches createAppt as the composed a
       query: async (sql) => {
         const f = flat(sql);
         if (/GET_LOCK/.test(f)) return [[{ lockAcquired: 1 }]];
-        if (/RELEASE_LOCK/.test(f)) return [[{}]];
+        if (/RELEASE_LOCK/.test(f)) return [[{ released: 1 }]];   // lib/dbLock checks the answer (T5)
         unmatched.push(f); return [[]];
       },
       release: () => {},

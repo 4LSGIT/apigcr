@@ -234,7 +234,10 @@ const SOURCE_NAME = 'mailbox-imap';
 const ID_KINDS = Object.freeze(['rfc', 'provider']);
 const ADAPTER_VERSION = 'yc-imap-1';
 // The ONE spelling of the lock name. Every GET/IS_USED/RELEASE uses it.
-const LOCK_EXPR = "CONCAT('mailbox_ingest:', DATABASE())";
+// lib/dbLock's 'mailbox_ingest:<DATABASE()>' — byte-identical to the pre-T5
+// CONCAT('mailbox_ingest:', DATABASE()) wherever that fit in 64 characters;
+// only a name that did not (an error then) is now hashed.
+const LOCK_EXPR = require('../../lib/dbLock').literalExpr('mailbox_ingest');
 const DEFAULT_FOLDERS = Object.freeze({ INBOX: Object.freeze({ emit_to_rules: true }) });
 
 /** Knobs, read at call time (tests shrink them). Env overrides are platform knobs. */

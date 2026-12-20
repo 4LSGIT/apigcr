@@ -12,10 +12,13 @@
 // which is single-tenant); credentials here are multi-tenant.
 //
 // Concurrency model — TWO layers:
-//   1. Cross-instance: MySQL GET_LOCK('oauth_refresh_<id>', 10) — Cloud Run runs
-//      multiple instances, without this you get thundering-herd refreshes that
-//      race on refresh-token rotation and cause the provider to invalidate all
-//      but one. Pattern lifted from services/ringcentralService.js.
+//   1. Cross-instance: MySQL GET_LOCK on 'oauth_refresh_<id>:<DATABASE()>'
+//      (lib/dbLock — per database, Tenancy T5), 10s wait, taken and released
+//      on ONE pinned connection — Cloud Run runs multiple instances, without
+//      this you get thundering-herd refreshes that race on refresh-token
+//      rotation and cause the provider to invalidate all but one. (Before T5
+//      the pair ran through the pool and could land on two sessions, leaving
+//      the lock on an idle connection — tests/oauthService.lock.test.js.)
 //   2. In-process: Map<credentialId, Promise> — within a single instance,
 //      multiple concurrent getValidAccessToken() calls share one refresh attempt
 //      rather than serializing on the SQL lock.
@@ -37,6 +40,7 @@
 const crypto = require('crypto');
 const { encrypt, decrypt } = require('../lib/credentialCrypto');
 const { alert } = require('../lib/alerting');
+const dbLock = require('../lib/dbLock');
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -46,6 +50,14 @@ const REFRESH_WINDOW_SECONDS = 120;     // refresh if expiry within this window
 const SECONDARY_OK_SECONDS   = 60;      // post-lock recheck threshold
 const LOCK_TIMEOUT_SECONDS   = 10;      // GET_LOCK wait
 const ALERT_THRESHOLD        = 2;       // consecutive failures → alert + status flip
+// Every provider POST (token: refresh + code exchange; revoke), headers AND
+// body. A pooled refresh pins one of the pool's connections for the lock
+// (lib/dbLock, T5) for the length of this POST; unbounded, fetch's defaults
+// (300 s for headers, 300 s of body inactivity) could hold it for minutes.
+const PROVIDER_POST_TIMEOUT_MS = 30000;
+
+// Test seam (via _internals): a test shortens the bound instead of waiting 30 s.
+const timing = { providerPostMs: PROVIDER_POST_TIMEOUT_MS };
 
 // In-process dedup of in-flight refresh promises. Cleared on settle.
 const inFlightRefreshes = new Map();
@@ -155,6 +167,30 @@ function buildTokenRequest(config, clientSecret, params) {
 }
 
 /**
+ * POST to a provider endpoint and read the whole body, bounded end to end by
+ * timing.providerPostMs. A timeout throws an ordinary Error (code ETIMEDOUT,
+ * the abort as its cause) that the caller handles exactly as it handles a
+ * network error today — one more refresh failure on the count, the provider
+ * error of a revoke. Never includes the request body in the error.
+ */
+async function providerPost(url, headers, body, what) {
+  const ms = timing.providerPostMs;
+  try {
+    const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(ms) });
+    const text = await res.text();
+    return { res, text };
+  } catch (err) {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      const timeout = new Error(`${what} did not answer within ${ms} ms`);
+      timeout.code = 'ETIMEDOUT';
+      timeout.cause = err;
+      throw timeout;
+    }
+    throw err;
+  }
+}
+
+/**
  * POST to token endpoint and parse response. Throws on non-2xx with HTTP
  * status + truncated body in the message. Never includes the request body
  * in errors (would leak code/refresh_token/secret).
@@ -163,8 +199,7 @@ async function postToken(config, clientSecret, params, verbose) {
   const { headers, body } = buildTokenRequest(config, clientSecret, params);
   vlog(verbose, `POST ${config.token_url} grant_type=${params.grant_type} auth_method=${config.client_auth_method || 'basic'}`);
 
-  const res = await fetch(config.token_url, { method: 'POST', headers, body });
-  const text = await res.text();
+  const { res, text } = await providerPost(config.token_url, headers, body, 'Token endpoint');
   let json;
   try { json = JSON.parse(text); } catch { json = null; }
 
@@ -435,20 +470,30 @@ async function exchangeCodeForTokens(db, state, code, redirectUri) {
  */
 async function _refreshUnderLock(db, credentialId) {
   const lockKey = `oauth_refresh_${credentialId}`;
-  const [[lockRes]] = await db.query(
-    `SELECT GET_LOCK(?, ?) AS lockAcquired`,
-    [lockKey, LOCK_TIMEOUT_SECONDS]
-  );
-
-  if (lockRes?.lockAcquired !== 1) {
-    // Another instance held the lock for the full timeout. Re-check the row;
-    // they may have finished a successful refresh in that window.
-    const fresh = await loadCredentialRow(db, credentialId);
-    if (fresh && expiresInMoreThan(fresh, SECONDARY_OK_SECONDS)) return;
-    throw new Error(`Could not acquire refresh lock for credential ${credentialId}`);
-  }
-
+  // The lock statements run on ONE session (named locks are session-scoped):
+  // a pool is asked for a pinned connection, used for nothing else; a single
+  // connection is used as is. Everything between them stays on `db`.
+  const pooled = typeof db.getConnection === 'function';
+  const lockConn = pooled ? await db.getConnection() : db;
+  let lock = null;
+  let discard = false;
   try {
+    try {
+      lock = await dbLock.acquire(lockConn, lockKey, LOCK_TIMEOUT_SECONDS,
+        { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+    } catch (err) {
+      if (err && err.dbLockMayBeHeld) discard = true;
+      throw err;
+    }
+
+    if (!lock.granted) {
+      // Another instance held the lock for the full timeout. Re-check the row;
+      // they may have finished a successful refresh in that window.
+      const fresh = await loadCredentialRow(db, credentialId);
+      if (fresh && expiresInMoreThan(fresh, SECONDARY_OK_SECONDS)) return;
+      throw new Error(`Could not acquire refresh lock for credential ${credentialId}`);
+    }
+
     // Re-load AFTER lock acquired — another instance may have refreshed
     // between our initial check and our lock acquisition. If they did, bail.
     const cred = await loadCredentialRow(db, credentialId);
@@ -486,8 +531,19 @@ async function _refreshUnderLock(db, credentialId) {
       throw err;
     }
   } finally {
-    // ALWAYS release lock, even on error — never skip.
-    await db.query(`SELECT RELEASE_LOCK(?)`, [lockKey]);
+    // ALWAYS release, even on error — but a release that fails never masks
+    // the body's error: the pinned session is destroyed instead (closing it
+    // is what frees a user lock), never handed back to the pool holding one.
+    if (lock && lock.held.length) {
+      try { await dbLock.release(lockConn, lock); }
+      catch (err) {
+        discard = true;
+        console.error(`[oauth] RELEASE_LOCK(${lockKey}) failed — discarding the connection:`, err.message);
+      }
+    }
+    if (pooled) {
+      if (discard) lockConn.destroy(); else lockConn.release();
+    }
   }
 }
 
@@ -541,12 +597,11 @@ async function revokeTokens(db, credentialId) {
       const accessToken = decrypt(cred.access_token);
       const { headers, body } = buildTokenRequest(config, clientSecret, { token: accessToken });
       vlog(cred.verbose, `POST ${config.revoke_url} (revoke)`);
-      const res = await fetch(config.revoke_url, { method: 'POST', headers, body });
+      const { res, text } = await providerPost(config.revoke_url, headers, body, 'Revoke endpoint');
       vlog(cred.verbose, `← revoke status=${res.status}`);
       if (res.ok) {
         revokedAtProvider = true;
       } else {
-        const text = await res.text();
         providerError = `Revoke endpoint returned ${res.status}: ${text.slice(0, 500)}`;
       }
     } catch (err) {
@@ -617,6 +672,8 @@ const _internals = {
   inFlightRefreshes,
   ALERT_THRESHOLD,
   REFRESH_WINDOW_SECONDS,
+  PROVIDER_POST_TIMEOUT_MS,
+  timing,
 };
 
 module.exports = {

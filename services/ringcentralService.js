@@ -8,6 +8,9 @@ const Bottleneck = require("bottleneck");
 const path = require("path");
 const crypto = require("crypto");
 const { Storage } = require("@google-cloud/storage"); // For internal GCS upload
+const dbLock = require("../lib/dbLock");
+
+const RC_LOCK = "rc_token_refresh";
 
 const ALERT_URL =
   "https://connect.pabbly.com/workflow/sendwebhookdata/IjU3NjYwNTZhMDYzMTA0M2Q1MjY5NTUzNjUxMzUi_pc";
@@ -84,7 +87,8 @@ async function refreshAccessToken(db) {
   refreshPromise = (async () => {
     try {
       // Acquire lock (timeout 10s; adjust as needed)
-      const [[{ lockAcquired }]] = await db.query("SELECT GET_LOCK('rc_token_refresh', 10) AS lockAcquired");
+      // Per database (lib/dbLock, Tenancy T5): 'rc_token_refresh:<DATABASE()>'.
+      const [[{ lockAcquired }]] = await db.query(dbLock.getLockSql('lockAcquired'), [...dbLock.nameParams(RC_LOCK), 10]);
       if (lockAcquired !== 1) {
         throw new Error(`Could not acquire refresh lock; another instance may be refreshing\nEnvironment: ${process.env.ENVIRONMENT || "unknown"}`);
       }
@@ -152,7 +156,7 @@ async function refreshAccessToken(db) {
       sendAlert("token_refresh_failed", err.message);
     } finally {
       // Always release lock
-      await db.query("SELECT RELEASE_LOCK('rc_token_refresh')");
+      await db.query(dbLock.RELEASE_SQL, dbLock.nameParams(RC_LOCK));
       isRefreshing = false;
     }
   })();

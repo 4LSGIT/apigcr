@@ -59,6 +59,7 @@ lib/credentialInjection.js
 lib/ctaLinks.js
 lib/customCodeHarden.js
 lib/customCodeRunner.js
+lib/dbLock.js
 lib/dbTarget.js
 lib/dbTransientRetry.js
 lib/deepLinks.js
@@ -1721,6 +1722,10 @@ tests/customFields.s6.test.js
 tests/customView.rowExpand.test.js
 tests/darkButtonStates.test.js
 tests/dbConsoleSplitSql.test.js
+tests/dbLock.mysql.test.js
+tests/dbLock.sites.test.js
+tests/dbLock.sweep.test.js
+tests/dbLock.test.js
 tests/dbPoolIdleRecycling.test.js
 tests/dbPoolRetry.behaviour.test.js
 tests/dbReportPool.test.js
@@ -1959,6 +1964,7 @@ tests/helpers/homeLayoutBrowser.js
 tests/helpers/hubPages.js
 tests/helpers/imapWire.js
 tests/helpers/ingestNativeSequence.js
+tests/helpers/lockSessions.js
 tests/helpers/mailRenderBrowser.js
 tests/helpers/mailboxS1World.js
 tests/helpers/mailboxS2World.js
@@ -1976,6 +1982,7 @@ tests/helpers/sharedValuesEngine.js
 tests/helpers/shellHtml.js
 tests/helpers/storageReplayWorld.js
 tests/helpers/toolShell.js
+tests/helpers/twinUrl.js
 tests/helpers/u6aEventsDb.js
 tests/helpers/uiConfigStore.js
 tests/helpers/unsubWorld.js
@@ -2155,6 +2162,7 @@ tests/mySettings.test.js
 tests/nameKeyOrgKind.test.js
 tests/newCaseNewClient.test.js
 tests/newContactExistingCheck.test.js
+tests/oauthService.lock.test.js
 tests/optout.mysql.test.js
 tests/optout.routes.test.js
 tests/optoutAck.test.js
@@ -2351,6 +2359,7 @@ tests/triggerService.test.js
 tests/trusteeMatch.test.js
 tests/trusteeRoster.test.js
 tests/trusteesRoute.test.js
+tests/twinUrl.test.js
 tests/typeKeyVocabulary.test.js
 tests/uiConfig.mysql.test.js
 tests/uiConfigS31.test.js

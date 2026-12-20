@@ -273,7 +273,8 @@ read only from a request that carries the front-door secret, and only once
 
 ### Concurrency
 
-A per-provider MySQL named lock `book:<provider>`, held on a **dedicated pool
+A per-provider MySQL named lock `book:<provider>` — per database, so the name
+the server sees is `book:<provider>:<database>` (`lib/dbLock.js`) — held on a **dedicated pool
 connection** — `GET_LOCK`, critical section and `RELEASE_LOCK` all on the same
 session. Named locks are session-scoped, so a pool-level `db.query()` can
 acquire on one session and "release" on another, leaking the lock. Inside the

@@ -62,7 +62,8 @@
  *   handed every request its own bucket. See lib/rateLimiter.js.
  *
  * ── Concurrency ──────────────────────────────────────────────
- * Per-provider MySQL named lock `book:<provider>` held on a DEDICATED pool
+ * Per-provider MySQL named lock `book:<provider>:<DATABASE()>` (lib/dbLock —
+ * per database since Tenancy T5; shared with routes/manage.js) held on a DEDICATED pool
  * connection (GET_LOCK / critical section / RELEASE_LOCK all on the same
  * session — named locks are session-scoped, so pool-level db.query() can
  * acquire and "release" on different sessions and leak the lock). Inside
@@ -123,6 +124,7 @@ const phoneService     = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
 const { FIRM_TZ }      = require('../services/timezoneService');
 const { alert }        = require('../lib/alerting');
+const dbLock           = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
 const { generateToken, PUBLIC_TOKEN_RE } = require('../lib/token');
 
@@ -809,18 +811,23 @@ async function anyAutoCandidates(db, view, dateStr, start, perProvider) {
  * and throws on infrastructure errors.
  */
 async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource) {
+  // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>',
+  // and for the T5 rollout the bare name too (a lost fence double-books).
   const lockKey = `book:${providerId}`;
   const conn = await db.getConnection();
-  let locked = false;
+  let lock = null;
+  let discard = false;
   try {
-    const [[lockRes]] = await conn.query(
-      'SELECT GET_LOCK(?, ?) AS lockAcquired',
-      [lockKey, LOCK_TIMEOUT_SECONDS]
-    );
-    if (lockRes?.lockAcquired !== 1) {
+    try {
+      lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
+        { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+    } catch (err) {
+      if (err && err.dbLockMayBeHeld) discard = true;
+      throw err;
+    }
+    if (!lock.granted) {
       throw new Error(`Could not acquire booking lock for provider ${providerId}`);
     }
-    locked = true;
 
     // Authoritative re-check on the locked session's view of the world.
     // (getSlots reads through `conn` — a PoolConnection supports .query the
@@ -864,11 +871,16 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
     });
     return { apptId: result.appt_id };
   } finally {
-    if (locked) {
-      await conn.query('SELECT RELEASE_LOCK(?)', [lockKey])
-        .catch(e => console.error('[booking] RELEASE_LOCK failed:', e.message));
+    if (lock && lock.held.length) {
+      try { await dbLock.release(conn, lock); }
+      catch (e) {
+        discard = true;
+        console.error('[booking] RELEASE_LOCK failed — discarding the connection:', e.message);
+      }
     }
-    conn.release();
+    // A session that may still hold the lock is destroyed, never pooled: the
+    // next borrower would hold this provider's booking lock without knowing.
+    if (discard) conn.destroy(); else conn.release();
   }
 }
 
@@ -1106,4 +1118,4 @@ router.post('/api/contacts/:id/booking-link', jwtOrApiKey, async (req, res) => {
 module.exports = router;
 // Test-only surface (tests/optout.mysql.test.js): the post-create side effects
 // (the confirmation's opted-out skip). Rides along on the router export.
-module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs };
+module.exports._test = { fireSideEffects, successBody, normalizeSrcTag, composeApptSource, signTs, bookUnderLock };

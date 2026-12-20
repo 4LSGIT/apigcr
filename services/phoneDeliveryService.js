@@ -65,7 +65,9 @@ const { alert, acquireLock } = require('./commsArchiveCommon');
 
 const ENABLED_KEY = 'phone_delivery_sync_enabled';
 const FAILED_WF_KEY = 'phone_delivery_failed_workflow_id';
-const LOCK_EXPR = "CONCAT('phone_outbound_sync:', DATABASE())";
+// lib/dbLock's 'phone_outbound_sync:<DATABASE()>' — byte-identical to the
+// pre-T5 CONCAT wherever that fit in 64 characters; only an over-long one is hashed.
+const LOCK_EXPR = require('../lib/dbLock').literalExpr('phone_outbound_sync');
 const WINDOW_HOURS = 48;
 const MAX_PAGES = 10;          // per group per run; a backfill passes its own
 const PER_PAGE = 100;

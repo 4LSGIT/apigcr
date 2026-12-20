@@ -412,7 +412,7 @@ describe('budget and lock', () => {
     expect(W.lock.holder).toBeNull();
     // Static: no other spelling anywhere in the worker.
     const src = fs.readFileSync(path.join(__dirname, '../services/mailbox/mailboxIngestService.js'), 'utf8');
-    expect(src).toContain(`const LOCK_EXPR = "CONCAT('mailbox_ingest:', DATABASE())";`);
+    expect(src).toContain("const LOCK_EXPR = require('../../lib/dbLock').literalExpr('mailbox_ingest');");
     // Every *_LOCK( call site — code or comment — names the lock in full.
     const re = /(GET_LOCK|RELEASE_LOCK|IS_USED_LOCK)\(/g;
     let m; let sites = 0;
