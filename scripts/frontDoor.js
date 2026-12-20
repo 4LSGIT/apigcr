@@ -203,6 +203,10 @@ const SERVICE = { name: 'svpcac', region: 'us-east1', project: 'lsg-api-425223' 
 const DIAG = '/api/readonly/front-door';
 const CMD = 'node scripts/frontDoor.js';
 const PUBLIC_RUNBOOK = 'runbook, "A brand\'s public host on someone else\'s site"';
+// the unsubscribe page asked with a token that does not exist [src routes/unsubActions.js: an unknown token is the neutral page, 200;
+// routes/pageLanding.js: on a public host a credentialed path carries X-Robots-Tag noindex] — all upper case: no real token is
+const PUBLIC_UNSUB_DEAD = '/u/AAAAAAAAAAAAAAAAAAAAAA';
+const PUBLIC_UNSUB_MARK = 'Email preferences';   // [src routes/unsubActions.js neutralPage: its title and its heading]
 const PORTAL_RUNBOOK = 'runbook, "A portal host"';
 // What `prove` asks of a portal host besides the diagnostic route — each is the app's own answer there
 // (routes/pageLanding.js portalAllowed / servePortalHost): a page and a script of public/portal, the one
@@ -2997,14 +3001,16 @@ async function crossHostCacheProof(ctx, { host, via, pin, app, appHosts, pass, f
 async function cacheTwice(ctx, via, path, opts) {
   const seen = [];
   const statuses = [];
+  const all = [];
   let first = null;
   for (let i = 0; i < 2; i++) {
     const r = await ctx.req(via + path, opts);
     seen.push(String(r.headers['cf-cache-status'] || 'absent').toUpperCase());
     statuses.push(r.status);
     if (i === 0) first = r;
+    all.push(r);
   }
-  return { seen, statuses, first, ok: seen.every((s) => ['ABSENT', 'BYPASS', 'DYNAMIC'].includes(s)) };
+  return { seen, statuses, first, all, ok: seen.every((s) => ['ABSENT', 'BYPASS', 'DYNAMIC'].includes(s)) };
 }
 
 /**
@@ -3125,7 +3131,7 @@ async function stageProve(ctx) {
   const viaAsk = firm && redirect ? postAsk() : {};
   // a public host: only the routed paths reach the Worker; every other path is the brand's own site
   const pub = kind === 'public' && !firm;
-  if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG} and /api/manage-config, nothing else`);
+  if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG}, /api/manage-config and ${PUBLIC_UNSUB_DEAD} (a token that does not exist), nothing else`);
   // a portal host: the whole hostname is ours and serves the client portal only — the proofs ask paths that exist there
   const portal = kind === 'portal';
   if (portal) out(`  · ${host} is a PORTAL host (${brand == null ? "the firm's" : `brand ${brand}`}): the app serves the client portal there and nothing else — the proofs ask ${DIAG}, ${PORTAL_PAGE}, ${PORTAL_ASSET}, ${PORTAL_BRANDING} and paths that must be 404`);
@@ -3301,6 +3307,20 @@ async function stageProve(ctx) {
       if (c.statuses.every((s) => s === 200)) pass('/api/manage-config answered 200 both times');
       else fail('manage-config', `/api/manage-config answered ${c.statuses.join(', ')}, not 200 twice — the route ${host}/api/manage-config is missing or names another Worker, or the app did not answer it for this host`);
     } catch (e) { fail('cache', e.message); }
+    // the unsubscribe page: its own route, and a page per token — the brand's own site answers this path when the route is
+    // missing, and Cloudflare stores that answer unless the Cache Rule names /u/
+    try {
+      const c = await cacheTwice(ctx, via, PUBLIC_UNSUB_DEAD);
+      // each of the two answers by itself: the status, the two headers, and the page's own heading in the body
+      const own = (r) => r.status === 200 && /noindex/i.test(String(r.headers['x-robots-tag'] || '')) && /no-store/i.test(String(r.headers['cache-control'] || '')) && String(r.body || '').includes(PUBLIC_UNSUB_MARK);
+      const odd = c.all.find((r) => !own(r)) || c.first;
+      const robots = String(odd.headers['x-robots-tag'] || '');
+      const cc = String(odd.headers['cache-control'] || '');
+      if (c.all.every(own)) pass(`${PUBLIC_UNSUB_DEAD} (no such token) twice: 200, X-Robots-Tag noindex, Cache-Control no-store, the page "${PUBLIC_UNSUB_MARK}" — the app's own page: the route ${host}/u/* reaches the app`);
+      else fail('unsubscribe', `${PUBLIC_UNSUB_DEAD} (no such token) answered ${c.statuses.join(', ')}, X-Robots-Tag "${robots.slice(0, 40)}", Cache-Control "${cc.slice(0, 40)}", the page "${PUBLIC_UNSUB_MARK}" ${String(odd.body || '').includes(PUBLIC_UNSUB_MARK) ? 'there' : 'not there'} — not the app's page for an unknown token both times (200, noindex, no-store, that heading): the route ${host}/u/* is missing or names another Worker, and the brand's own site answered (${PUBLIC_RUNBOOK})`);
+      if (c.ok) pass(`${PUBLIC_UNSUB_DEAD} twice: cf-cache-status ${c.seen.join(', ')} — not served from Cloudflare's cache`);
+      else fail('unsubscribe cache', `${PUBLIC_UNSUB_DEAD} twice: cf-cache-status ${c.seen.join(', ')} — Cloudflare's cache is in the path of the unsubscribe page (the Cache Rule for ${host} does not name /u/: ${PUBLIC_RUNBOOK})`);
+    } catch (e) { fail('unsubscribe', e.message); }
   } else if (portal) {
     out('  · NOT applicable on a portal host: /scripts.js (twice, and against the direct answer) — the staff app\'s script is a 404 there (above). The same proof is made on the portal\'s own script.');
     try {
@@ -3870,7 +3890,7 @@ async function main(argv, deps = {}) {
   return { ok: result.ok, line };
 }
 
-module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, groupPrimary, redirectsToPrimary, dnsAsk, zoneRecords, FIRM_DEAD_ENDS, FIRM_OPEN, FIRM_ASSET, CROSS_HOST_PATH, FIRM_RUNBOOK, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, ZONE_TOKEN_VAR, ALL_TOKEN_VARS, DCV_METHODS, directRoad, proveTarget, stubDns, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, groupPrimary, redirectsToPrimary, dnsAsk, zoneRecords, FIRM_DEAD_ENDS, PUBLIC_UNSUB_DEAD, FIRM_OPEN, FIRM_ASSET, CROSS_HOST_PATH, FIRM_RUNBOOK, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, ZONE_TOKEN_VAR, ALL_TOKEN_VARS, DCV_METHODS, directRoad, proveTarget, stubDns, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
 
 if (require.main === module) {
   for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));

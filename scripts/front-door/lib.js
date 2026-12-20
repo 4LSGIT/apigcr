@@ -547,11 +547,14 @@ function routeMightTake(pattern, host, path) {
  * The paths of a brand's public host that are routed to the Worker — every
  * one the app serves there and no other (routes/pageLanding.js: the booking
  * shell and its API, the manage shell and its API, the manage page's config,
- * and the diagnostic route `prove` asks). `/m` and `/m/*`, never `/m*`: that
- * one would take /media… and /mediation… of the brand's own site.
+ * the email unsubscribe page with its two POSTs (`/u/<token>`,
+ * `/u/<token>/prefs` — one route, a route matches every method), and the
+ * diagnostic route `prove` asks). `/m` and `/m/*`, never `/m*`: that one
+ * would take /media… and /mediation… of the brand's own site; `/u/*` takes
+ * only paths under `/u/`, never `/uploads…`.
  * `check` requires a route `<host><path>` naming the Worker for each.
  */
-const PUBLIC_ROUTE_PATHS = Object.freeze(['/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/api/readonly/front-door*']);
+const PUBLIC_ROUTE_PATHS = Object.freeze(['/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/u/*', '/api/readonly/front-door*']);
 
 /** Is `pattern` exactly one of the expected routes of public host `host`? → its path, or null. */
 function expectedPublicRoute(pattern, host) {
@@ -680,6 +683,11 @@ class Stop extends Error {}
 
 const KEY_CUR = 'front_door_secret';
 const KEY_PREV = 'front_door_secret_prev';
+// Both named locks of this file (this one and ACTIVATION_LOCK) are taken by BARE name ON PURPOSE: a MySQL named lock is
+// server-wide, and the secret (one Worker, one secret) and the client hostnames (one Cloudflare zone, a name unique across
+// it) are the PLATFORM's, not a tenant's — a run for one tenant's database must exclude a run for another's. Never move
+// them to a per-database name (lib/dbLock.js). What a bare name does not give: it excludes only runs on the SAME MySQL
+// instance, so once the platform has a database of its own both locks are taken on a connection to that one.
 const LOCK_NAME = 'yc_front_door_secret';
 /**
  * One lib/firmConfig TTL (60 s) plus a margin — the wait between storing a

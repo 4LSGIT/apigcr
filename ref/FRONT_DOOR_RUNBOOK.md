@@ -490,7 +490,7 @@ elsewhere, every Worker route is inert and all requests go straight to the
 brand's own server. `check` and `prove` cannot read the record; `prove`
 only infers it from the `cf-ray` header of an answer.
 
-The eight routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
+The nine routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
 `scripts/front-door/lib.js`), and `check` requires every one of them:
 
 | Route pattern | What it carries |
@@ -502,6 +502,7 @@ The eight routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
 | `<host>/m/*` | manage pages |
 | `<host>/api/m/*` | the manage pages' own calls |
 | `<host>/api/manage-config` | the booking and manage pages' configuration |
+| `<host>/u/*` | the email unsubscribe page, the one-click unsubscribe POST of a mail client and the page's own form POST |
 | `<host>/api/readonly/front-door*` | the diagnostic route — for `prove` |
 
 How Cloudflare reads a pattern (its Routes page, read 2026-12-09): the only
@@ -557,13 +558,21 @@ In the BRAND's zone: Caching → **Cache Rules** → **Create rule**, rule name
 intent; UNVERIFIED in the dashboard):
 
 ```
-(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/api/readonly/front-door")))
+(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/u/") or starts_with(http.request.uri.path, "/api/readonly/front-door")))
 ```
 
 then Cache eligibility → **Bypass cache** → **Deploy**. The hostname AND the
 routed paths, not the hostname alone as in step 6: a hostname-wide rule
 would switch Cloudflare's cache off for the brand's own pages too, which are
-not ours to slow down. `prove` judges the rule on `/api/manage-config` only.
+not ours to slow down. `prove` judges the rule on `/api/manage-config`. It
+also asks the unsubscribe page of a token that does not exist, but that does
+NOT prove the `/u/` clause: once the route exists the app answers `no-store`,
+which Cloudflare is not expected to store with or without the clause
+(UNVERIFIED), so read the saved expression back in the dashboard. The `/u/`
+clause is not optional: without the route the brand's own site answers `/u/<token>` and
+Cloudflare stores that answer (seen on a brand's host 2026-12-19: `404`,
+`cf-cache-status: HIT`), so a rule that leaves `/u/` out can serve a stored
+page in place of a person's own unsubscribe page.
 
 - Undo: delete the rule.
 
@@ -571,8 +580,12 @@ not ours to slow down. `prove` judges the rule on `/api/manage-config` only.
 
 Cloudflare dashboard → **Workers & Pages** → `yc-front-door` → **Settings** →
 **Domains & Routes** → **Add** → **Route** → zone: the brand's zone; one
-route for each of the eight patterns above, Worker `yc-front-door`, failure
-mode fail closed (the dashboard's wording for the choice is UNVERIFIED).
+route for each of the nine patterns above, Worker `yc-front-door`, failure
+mode fail closed. The same dialog is on the zone's own **Workers Routes**
+page (**Add route**): Route, Worker, and a folded **Request limit failure
+mode** with "Fail closed (block)" and "Fail open (proceed)" — "Fail closed
+(block)" was the one already chosen when the ninth route was added
+(2026-12-19); unfold it and read it before **Save**.
 
 Why fail closed, and what the script cannot see: Cloudflare's Workers limits
 page (read 2026-12-09) gives a Free-plan account "a daily request limit of
@@ -591,14 +604,14 @@ daily limit.
 Routes, never a Custom Domain, and never `<host>/*`: either hands the whole
 hostname — the brand's own site — to the Worker and so to the app. `check`
 marks both ✗, and any other route of the hostname that names `yc-front-door`
-and is not one of the eight.
+and is not one of the nine.
 
 When an older Worker already holds routes for these paths:
 
-- a route whose pattern is one of the eight: do not delete and re-add — edit
+- a route whose pattern is one of the nine: do not delete and re-add — edit
   it in place (the zone → Workers Routes → the route → Edit; wording by
   intent) and change its Worker to `yc-front-door`;
-- an older `<host>/m*` is not one of the eight: DELETE it and add
+- an older `<host>/m*` is not one of the nine: DELETE it and add
   `<host>/m` and `<host>/m/*`. Until it is deleted `check` shows it as a
   `!` "route overlapping an expected path";
 - add what the older Worker never had (the diagnostic route).
@@ -607,7 +620,7 @@ Between the first and the last edit `check --host <host>` ends NO-GO with a
 ✗ "route covering `<host>`" line that lists the expected routes still naming
 the older Worker; that is expected, and it clears when the last one is
 repointed. Routes of the hostname that are neither `yc-front-door`'s nor one
-of the eight are the brand's own and are listed without a mark.
+of the nine are the brand's own and are listed without a mark.
 
 - Undo: for each route, change its Worker back to the older one in the same
   dialog (and put its `/m*` back in place of `/m` and `/m/*`) — or delete
@@ -621,14 +634,14 @@ node scripts/frontDoor.js check --host <host>
 
 For a public row `check` says itself whether the routes are right:
 
-- ✓ "expected routes of `<host>`: all 8 name yc-front-door", and GO
-  "all 8 of its expected routes name the Worker" → (e).
-- GO "N of its 8 expected routes do not exist: …" names exactly the missing
+- ✓ "expected routes of `<host>`: all 9 name yc-front-door", and GO
+  "all 9 of its expected routes name the Worker" → (e).
+- GO "N of its 9 expected routes do not exist: …" names exactly the missing
   ones → (c), then `check` again. It never points at `prove` while one is
   missing.
 - NO-GO with a ✗: expected routes still naming another Worker (repoint);
   a route or a Custom Domain that sends more of the hostname to
-  `yc-front-door` than the eight (delete it); the routes or the Custom
+  `yc-front-door` than the nine (delete it); the routes or the Custom
   Domains "NOT READ" — for a public host an answer that was not read could
   hide the whole hostname going to a Worker, so it is a NO-GO, not a `!`.
 
@@ -688,7 +701,11 @@ Then it requires what step 8 requires of an app host, with these
 differences: the origin must call the host `public`; the cache is judged on
 `/api/manage-config` asked twice (`cf-cache-status` absent, `BYPASS` or
 `DYNAMIC`, and `200` both times), with no comparison against the direct
-path; the redirect check (`/p`) and the `/scripts.js` checks are not run —
+path; the unsubscribe page is asked twice without a key for a token that
+does not exist (`/u/` and 22 letters `A`) and must be the app's own page
+both times — `200`, `X-Robots-Tag` with `noindex`, `Cache-Control` with
+`no-store`, the page's own heading "Email preferences" — and not from
+Cloudflare's cache; the redirect check (`/p`) and the `/scripts.js` checks are not run —
 one "NOT tested" line each says so; of the path forms it prints, the four
 that are not the diagnostic path as written (`//…`, `/a/../`, `/%2e%2e/`,
 `%66`) are "not sent".
@@ -702,14 +719,22 @@ that are not the diagnostic path as written (`//…`, `/a/../`, `/%2e%2e/`,
   (a route seconds old, the Worker without its secret, a row under a minute
   old). Put that right; nothing was disclosed.
 - NO-GO `host_kind`: the app does not know the host as public yet (the row,
-  (a)). `cache`: (b). `manage-config`: that route. `from_front_door`: step
+  (a)). `cache`: (b). `manage-config`: that route. `unsubscribe`: the route
+  `<host>/u/*` (the brand's own site answered). `unsubscribe cache`: an answer for `/u/` came
+  from Cloudflare's cache — (b), the `/u/` clause, and the route. `from_front_door`: step
   3. `path %2F` "must end in *": the diagnostic route lacks its `*`. On
   any NO-GO that is not this machine's network, put the routes back ((c)'s
   undo) before finding out why.
 
 What `prove` does not test there: the six routes it never asks (`/b/*`,
 `/book/*`, `/api/book/*`, `/m`, `/m/*`, `/api/m/*` — `check` shows they
-exist, not that they work); a booking or a manage page as a browser shows
+exist, not that they work); a POST to `/u/<token>` — whether the
+brand's zone (its WAF, Bot Fight Mode) passes a mail client's one-click
+unsubscribe POST untouched: send one POST to a token that does not exist
+and require the app's empty `200`, not a challenge page, before any
+unsubscribe link is minted on the host (done by hand on the first routed
+brand host, 2026-12-19, from one machine: `200`, empty, the app's headers;
+a mail provider's own servers were not the sender); a booking or a manage page as a browser shows
 it; a redirect; anything of the brand's own site.
 
 **(f) (by hand) A booking link and a manage link**
@@ -718,7 +743,7 @@ Open one booking link and one manage link of the brand on `https://<host>`
 in a browser, and book or change nothing that is not a test. That is the
 proof of the six routes `prove` does not ask.
 
-The diagnostic route stays: it is one of the eight `check` requires. What
+The diagnostic route stays: it is one of the nine `check` requires. What
 it exposes: any request the front door passes on for that path gets the app's key gate — `401`
 without a key; a session key holding `sql.ro` unlocks the answer. If it is deleted, `check --host <host>` reports it missing
 and `prove --host <host>` refuses before the session key is sent anywhere.
@@ -818,6 +843,12 @@ Until the hostname is routed the row changes nothing a client sees.
 Step 6 as written, in the zone of `<host>`, with the hostname `<host>`: the
 whole hostname is ours, so the rule is hostname-wide.
 
+While the hostname has no DNS record yet (a Custom Domain makes it in (c))
+the dashboard answers **Deploy** with a dialog, "This rule may not apply to
+your traffic": choose **Ignore and deploy rule anyway** there. Leaving the
+dialog any other way saves nothing — read the rule back in the list, Active,
+before (c) (first run, 2026-12-19).
+
 - Verify: `prove` reads `cf-cache-status` on `/portal/portal.js` — a `.js`
   file is what Cloudflare caches unasked.
 - Undo: delete the rule.
@@ -841,6 +872,17 @@ the whole hostname:
 
 - Undo: the same page → the Custom Domain or the route → delete. Do this
   BEFORE switching the row off.
+
+The Custom Domain as the dashboard had it on the first run (2026-12-19):
+**Add** → **Custom Domain** opens a dialog that takes the whole hostname in
+one field and closes without a message when Cloudflare accepts it. Do not
+look the name up (`dig`, `curl`, `check`) BEFORE the Custom Domain exists: a
+resolver that was told "no such name" keeps that answer for the zone's
+negative TTL (30 minutes on a Cloudflare zone), and for that long `check`
+prints a `!` "no answer" and `prove` ends NO-GO "did not answer … ENOTFOUND",
+sending nothing with the key, from that machine only. `dig @1.1.1.1 <host>`
+shows whether the name exists; `prove` runs once this machine's own resolver
+answers it.
 
 **(d) `check --host <host>`**
 
@@ -2172,7 +2214,7 @@ at the commit this section was written on:
 | Rotation order: the row, the wait, then the Worker | DONE — the `rotate` stage |
 | A rotation without a refused request: one awaited re-read on a mismatch | MISSING. `secretMatches` compares against the cached settings and never re-reads |
 | The Scheduler job URLs exact | DONE in code (`DIRECT_PATHS` is exact and anchored); the two jobs' URLs live in their own config and are not checked by anything |
-| Direct callers not known from the repository | OPEN — an inventory in other consoles (whether `CLOUD_TASKS_TARGET_URL` is set, each webhook sender's host, uptime checks). No code can close it |
+| Direct callers not known from the repository | OPEN — an inventory in other consoles (each webhook sender's host, uptime checks). No code can close it. Known: `CLOUD_TASKS_TARGET_URL` is not set on the service (read 2026-12-19), so Cloud Tasks call the `app_url` host |
 | `enforce` off by gcloud, rehearsed once | NOT DONE (no record of a rehearsal). The command is in `ref/plans.md` |
 | A health path | NOTHING TO DO while the startup probe is TCP; a configured HTTP probe needs a `DIRECT_PATHS` entry first |
 | The global body parsers ahead of the key gate on the diagnostic route | LEFT — a server-wide cleanup, not this arc's |
@@ -2236,7 +2278,7 @@ What it is: the two names go behind the Worker as WHOLE hostnames, each by
 ONE route — `4lsg.com/*` and `www.4lsg.com/*` — while their DNS records
 keep naming Google and are switched to **Proxied**.
 
-- Whole-hostname routes, not the eight path routes of a brand's host: the
+- Whole-hostname routes, not the nine path routes of a brand's host: the
   app answers every path of these names, and a path left unrouted would
   reach the app without the secret.
 - A ROUTE, not a Custom Domain: a route runs in front of the record that is

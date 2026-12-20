@@ -385,6 +385,12 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     }
     if (p === '/api/readonly/front-door') return { status: 401, body: { error: 'Invalid readonly API key' }, raw: true, headers: { 'cache-control': 'no-store, no-transform' } };
     // [src routes/manage.js: GET /api/manage-config is public and token-less; its body is not read by the script]
+    // [src routes/unsubActions.js: GET /u/<unknown token> is the neutral page, 200; routes/pageLanding.js: noindex on a credentialed path;
+    //  unsubActions baseHeaders: no-store]. app.on.unsub = 'site' → the brand's own site answers (no route), 'HIT' → Cloudflare's cache
+    if (/^\/u\/[A-Za-z0-9_-]{10,40}$/.test(p) && method === 'GET' && app.on) {
+      if (app.on.unsub === 'site') return { status: 404, body: 'Page Not Found', raw: true, headers: { 'cf-cache-status': 'HIT' } };
+      return { status: 200, body: '<html>Email preferences</html>', raw: true, headers: { 'x-robots-tag': 'noindex, nofollow', 'cache-control': 'no-store', ...(app.on.unsub ? { 'cf-cache-status': app.on.unsub } : {}) } };
+    }
     if (p === '/api/manage-config' && method === 'GET' && app.on) return { status: 200, body: {}, raw: true, headers: app.on.cache ? { 'cf-cache-status': app.on.cache } : {} };
     if (!p.startsWith('/client/v4')) return { status: 404, body: { error: 'not found' }, raw: true };
     const api = p.slice('/client/v4'.length);

@@ -378,13 +378,13 @@ function runStage(args, env, script = SCRIPT) {
       && /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/m\* → older-worker/.test(r.out) && /marked ✗/.test(r.last));
     // the cutover: repoint five, delete /m*, add /m, /m/* and the diagnostic route
     zone.routes.forEach((x) => { if (x.pattern !== `${PUB}/m*`) x.script = 'yc-front-door'; });
-    r = await stage('check --host <public host>: five repointed; /m, /m/* and the diagnostic route not there yet', ['check', '--host', PUB], true);
-    check('GO naming exactly the three missing routes, and step (c) — not prove', r.last.includes(`3 of its 8 expected routes do not exist: ${PUB}/m, ${PUB}/m/*, ${PUB}/api/readonly/front-door*.`) && /step \(c\)/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    r = await stage('check --host <public host>: five repointed; /m, /m/*, /u/* and the diagnostic route not there yet', ['check', '--host', PUB], true);
+    check('GO naming exactly the four missing routes, and step (c) — not prove', r.last.includes(`4 of its 9 expected routes do not exist: ${PUB}/m, ${PUB}/m/*, ${PUB}/u/*, ${PUB}/api/readonly/front-door*.`) && /step \(c\)/.test(r.last) && !/prove --host/.test(r.last), r.last);
     zone.routes.splice(zone.routes.findIndex((x) => x.pattern === `${PUB}/m*`), 1);
-    ['/m', '/m/*', '/api/readonly/front-door*'].forEach((p) => zone.routes.push(route(p, 'yc-front-door')));
-    r = await stage('check --host <public host>: all eight expected routes name yc-front-door', ['check', '--host', PUB], true);
-    check('routed; next is prove', /brand-site\.test is a public host and all 8 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host brand-site\.test$/.test(r.last), r.last);
-    check('all eight routes are listed, and the ✓ row says so', L.PUBLIC_ROUTE_PATHS.every((p) => r.out.includes(`${PUB}${p} → yc-front-door`)) && /✓ expected routes of brand-site\.test\s+all 8 name yc-front-door/.test(r.out));
+    ['/m', '/m/*', '/u/*', '/api/readonly/front-door*'].forEach((p) => zone.routes.push(route(p, 'yc-front-door')));
+    r = await stage('check --host <public host>: all nine expected routes name yc-front-door', ['check', '--host', PUB], true);
+    check('routed; next is prove', /brand-site\.test is a public host and all 9 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host brand-site\.test$/.test(r.last), r.last);
+    check('all nine routes are listed, and the ✓ row says so', L.PUBLIC_ROUTE_PATHS.every((p) => r.out.includes(`${PUB}${p} → yc-front-door`)) && /✓ expected routes of brand-site\.test\s+all 9 name yc-front-door/.test(r.out));
     check('check sent no changing request, and asked for the routes of the brand\'s zone', mutating(r.reqs).length === 0 && r.reqs.some((q) => q.method === 'GET' && q.url.endsWith(`/zones/${zone.id}/workers/routes`)));
 
     // the whole hostname must never go to the Worker
@@ -402,7 +402,7 @@ function runStage(args, env, script = SCRIPT) {
     zone.routes.pop();
     const keep = zone.routes.splice(0);
     r = await stage('check --host <public host>: no route at all', ['check', '--host', PUB], true);
-    check('next is the runbook section (the Cache Rule, then the path routes)', /is a public host; none of its 8 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site"/.test(r.last), r.last);
+    check('next is the runbook section (the Cache Rule, then the path routes)', /is a public host; none of its 9 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site"/.test(r.last), r.last);
     zone.routes.push(...keep);
 
     // prove: the stand-in answers as the app does for a request the front door sent to a public host
@@ -424,7 +424,7 @@ function runStage(args, env, script = SCRIPT) {
     for (const [what, script] of [['no Worker', null], ['the older Worker', 'older-worker']]) {
       zone.routes.push({ ...route('/api/readonly/front-door/*', script), script });
       r = await stage(`check --host <public host>: a more specific route under the diagnostic path names ${what}`, ['check', '--host', PUB], true);
-      check('check reads it as an overlap (a !), all eight still ours', /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.out) && /all 8 of its expected routes name the Worker/.test(r.last), r.last);
+      check('check reads it as an overlap (a !), all nine still ours', /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.out) && /all 9 of its expected routes name the Worker/.test(r.last), r.last);
       r = await proveStage(`prove --host <public host>: a more specific route under the diagnostic path names ${what}`, false);
       check('refused, naming the route; NO request carried the session key', /that does not name yc-front-door might take requests for brand-site\.test\/api\/readonly\/front-door: brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
       check('and nothing at all was asked of the host', !r.reqs.some((q) => new URL(q.url, 'http://x').pathname.startsWith('/api/readonly/front-door')));
@@ -446,10 +446,14 @@ function runStage(args, env, script = SCRIPT) {
     check('the key went only to the diagnostic path as written (with or without a query); the four other forms were not sent', keyed(r.reqs).length > 0 && keyed(r.reqs).every((q) => /^\/api\/readonly\/front-door(\?.*)?$/.test(q.url)) && (r.out.match(/→ {2}not sent: on a public host the session key goes only to \/api\/readonly\/front-door as written/g) || []).length === 4, [...new Set(keyed(r.reqs).map((q) => q.url))].join(' '));
     const asked = (reqs, p) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && new URL(q.url, 'http://x').pathname === p);
     check('GO for a public host, and what is left by hand: a booking link and a manage link', /every proof passed through the public host brand-site\.test\. Next: Fred: open a booking link and a manage link on brand-site\.test by hand/.test(r.last), r.last);
-    check('the public proofs passed: host_kind public, both uploads whole, /api/manage-config twice', /✓ the host is a public host/.test(r.out) && (r.out.match(/✓ upload /g) || []).length === 2 && /✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ \/api\/manage-config answered 200 both times/.test(r.out));
+    check('the public proofs passed: host_kind public, both uploads whole, /api/manage-config twice, the unsubscribe page twice', (r.out.match(/✓ \/u\/A+ /g) || []).length === 2 && /✓ the host is a public host/.test(r.out) && (r.out.match(/✓ upload /g) || []).length === 2 && /✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ \/api\/manage-config answered 200 both times/.test(r.out));
     check('/api/manage-config was asked through the host exactly twice; /p and /scripts.js were asked of nobody', asked(r.reqs, '/api/manage-config').length === 2 && !r.reqs.some((q) => ['/p', '/scripts.js'].includes(new URL(q.url, 'http://x').pathname)));
     check('one "NOT tested" line each for the redirect and /scripts.js', (r.out.match(/NOT tested on a public host: that a redirect passes unfollowed/g) || []).length === 1 && (r.out.match(/NOT tested on a public host: \/scripts\.js/g) || []).length === 1);
     check('the session key was sent, and is nowhere in the output', r.reqs.some((q) => q.headers['x-readonly-api-key'] === SESSION_KEY) && !r.out.includes(SESSION_KEY));
+    stub.app.on.unsub = 'site';
+    r = await proveStage('prove --host <public host>: the brand\'s own site answers the unsubscribe path', false);
+    check('NO-GO naming the unsubscribe proof, the route and the Cache Rule', /2 proof\(s\) failed through brand-site\.test: unsubscribe, unsubscribe cache\./.test(r.last) && /✗ unsubscribe: \/u\/A+ \(no such token\) answered 404, 404, .*the route brand-site\.test\/u\/\* is missing/.test(r.out) && /✗ unsubscribe cache: \/u\/A+ twice: cf-cache-status HIT, HIT .*does not name \/u\//.test(r.out), r.last);
+    stub.app.on.unsub = null;
     stub.app.on.cache = 'HIT';
     r = await proveStage('prove --host <public host>: Cloudflare\'s cache answers /api/manage-config', false);
     check('NO-GO naming the cache proof and the Cache Rule', /1 proof\(s\) failed through brand-site\.test: cache\./.test(r.last) && /✗ cache: \/api\/manage-config twice: cf-cache-status HIT, HIT .*Cache Rule/.test(r.out), r.last);
@@ -895,7 +899,7 @@ function runStage(args, env, script = SCRIPT) {
     const DIAG_PATH = '/api/readonly/front-door';
 
     r = await st14('check --host <firm public host>: nothing routed', ['check', '--host', FIRM_PUB], true);
-    check('next is the runbook section "The firm\'s own hosts", not prove, and not the brand section\'s eight routes', /is a public host of the firm; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "The firm's own hosts \(4lsg\.com, www\)"/.test(r.last) && !/prove --host|someone else's site|expected routes/.test(r.last), r.last);
+    check('next is the runbook section "The firm\'s own hosts", not prove, and not the brand section\'s nine routes', /is a public host of the firm; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "The firm's own hosts \(4lsg\.com, www\)"/.test(r.last) && !/prove --host|someone else's site|expected routes/.test(r.last), r.last);
     check('the undo is a line of its own: in a rehearsal gcloud is not asked, and the line says so with a !', /! Cloud Run domain mapping of firm-site\.test \(the undo\)\s+not read: a rehearsal asks gcloud nothing/.test(r.out));
     fz.routes.push(...['/b/*', '/api/book/*', '/api/readonly/front-door*'].map((p) => fRoute(FIRM_PUB, p, 'yc-front-door')));
     r = await st14('check --host <firm public host>: only path routes go to the Worker', ['check', '--host', FIRM_PUB], true);

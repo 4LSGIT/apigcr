@@ -742,7 +742,13 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   1's primary public row; the eight path routes name `yc-front-door`;
   `check` and `prove` GO; a booking link and a dead manage link opened by
   hand). The earlier `vmc-booking-proxy` Worker holds no route and can be
-  deleted.
+  deleted. The unsubscribe page joined the expected routes (`<host>/u/*`,
+  nine in all): that host's ninth route and the `/u/` clause of its Cache
+  Rule were added 2026-12-19, and an unknown token answers there as the
+  app's own page; `/c/`,
+  `/t/`, `/d/`, `/v/`, `/p/`, `/f/` and `/r/` are still not routed on a
+  brand's host on someone else's site — a link of those kinds minted on such
+  a host reaches the brand's own site.
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):
   - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
     Worker every limiter keys on Cloudflare's egress address — one bucket for
