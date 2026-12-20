@@ -1662,7 +1662,10 @@ async function stageRoutes(ctx) {
   const wide = (s) => s.pr.extraOurs.filter((r) => !stale(s).includes(r));
   /** What this stage will not work beside: each is somebody's hands to undo, and `check --host` marks it ✗. → text | null */
   const refusal = (s) => {
-    if (s.ws.domain || s.ws.otherDomains.length) return `${host} is a Custom Domain of ${s.ws.domain ? WORKER : 'another Worker'}: the WHOLE hostname has that Worker for its origin, and path routes mean nothing beside it. Remove the Custom Domain by hand first (${CMD} check --host ${host})`;
+    // only OUR Worker as the hostname's origin is refused. A Custom Domain of ANOTHER Worker is the brand's own site, served
+    // by a Worker: a route takes precedence over a Custom Domain on the same hostname (Cloudflare, Workers → Routes), so the
+    // expected paths go to ours and every other path stays the site's — the first brand host is built exactly so
+    if (s.ws.domain) return `${host} is a Custom Domain of ${WORKER}: the WHOLE hostname has that Worker for its origin — every page of the brand's own site would go to the app. Remove the Custom Domain by hand first (${CMD} check --host ${host})`;
     if (wide(s).length) return `a route sends more of ${host} to ${WORKER} than the expected paths: ${show(wide(s))} — pages of the brand's own site go to the app. Delete it by hand first; this stage deletes nothing (${CMD} check --host ${host})`;
     if (s.pr.foreign.length) return `an expected route of ${host} names another Worker or none: ${show(s.pr.foreign)}. Repoint each to ${WORKER} in place, by hand (${PUBLIC_RUNBOOK}, step (c)); this stage edits no route`;
     return null;
@@ -1673,6 +1676,7 @@ async function stageRoutes(ctx) {
   if (no) throw new Stop(`${no}. ${tail}`);
   const absent = s0.pr.missing.slice();
   out(`  · zone ${s0.trig.zone.name}: in the configured account`);
+  if (s0.ws.otherDomains.length) out(`  · ${host} is a Custom Domain of another Worker (${s0.ws.otherDomains.map((d) => `${d.hostname} → ${d.service || '(no Worker)'}`).join('; ')}): the brand's own site. A route runs before a Custom Domain, so only the expected paths leave it; this stage leaves it as it is`);
   out(`  ${s0.pr.ours.length === all ? '✓' : '·'} expected routes of ${host} that name ${WORKER}: ${s0.pr.ours.length} of ${all}${s0.pr.ours.length ? ` — ${s0.pr.ours.map((r) => r.pattern).join('  ')}` : ''}`);
   if (s0.pr.overlap.length) out(`  ! route overlapping an expected path of ${host}: ${show(s0.pr.overlap)} — not ${WORKER}'s and not an expected pattern; this stage leaves it as it is (${CMD} check --host ${host})`);
   if (stale(s0).length) out(`  ! route of ${WORKER} for a vendored file the list no longer names: ${show(stale(s0))} — left as it is (a version bump's old file name). Delete it by hand once the deploy serving the new name is live; until then ${CMD} check --host ${host} marks it ✗`);

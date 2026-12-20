@@ -693,7 +693,8 @@ own hostname. And from Cloudflare's lists: a zone that is not in the
 configured account (the answer's own account id is compared, not the
 request's filter), a list of routes or of Custom Domains that says it holds
 more than it returned (a part of a list is not read as the list — `check`
-and `prove` treat it the same way), a hostname that is a Custom Domain, a
+and `prove` treat it the same way), a hostname that is a Custom Domain of
+`yc-front-door`, a
 route that sends more of the hostname to `yc-front-door` than the list, and
 an expected pattern that names another Worker or none — each is put right by
 hand first (`check --host <host>` marks them ✗). One extra route of ours is
@@ -721,8 +722,10 @@ name ("When a vendored file gets a new version", above).
 - NO-GO "Cloudflare refused the API token": the token is not live or lacks
   "Workers Routes: Edit" on the zone. Nothing of the token is printed.
 
-UNVERIFIED until the first real run: that Cloudflare's create call accepts
-the failure mode in its body, and that its route list reports it. The call
+UNVERIFIED until the first real `--apply`: that Cloudflare's create call
+accepts the failure mode in its body. The route list does report it (the
+read-only run on the first brand host, 2026-12-20: every route it then had
+was stated, none failing open). The call
 and its answer are documented (developers.cloudflare.com, changelog
 "Fixed and documented Workers Routes and Secrets API", 2025-04-15, read
 2026-12-20: a route's result carries `request_limit_fail_open`); whether the
@@ -753,11 +756,19 @@ account past its limit, `prove`'s requests carrying the session key would go
 to the brand's site. Do not run `prove` on a day the account is near its
 daily limit.
 
-Routes, never a Custom Domain, and never `<host>/*`: either hands the whole
+Routes, never a Custom Domain of `yc-front-door`, and never `<host>/*`:
+either hands the whole
 hostname — the brand's own site — to the Worker and so to the app. `check`
 marks both ✗, and any other route of the hostname that names `yc-front-door`
 and is not in the list; `routes` refuses to work beside them (a vendored
-file's old exact route aside).
+file's old exact route aside). A Custom Domain of ANOTHER Worker is not
+one of them: it is the brand's own site, served by a Worker (the first
+brand host is built so). A route takes precedence over a Custom Domain on
+the same hostname (Cloudflare's Workers → Routes page says so, and the
+first brand host has run that way since its first route), so the listed
+paths go to `yc-front-door` and every other path stays the site's; `check`
+prints it without a mark and `routes` names it on a `·` line and works
+beside it.
 
 When an older Worker already holds routes for these paths (these edits are
 by hand; `routes` refuses while an EXPECTED pattern names the older Worker,
@@ -1191,9 +1202,11 @@ see that client's cases of this portal only.
   itself refuses or rewrites it, `prove` ends NO-GO naming that path with
   the status it got — that answer is Cloudflare's, not a leak, and the
   proof is to be changed, not the host.
-- That route precedence between a Custom Domain and a zone route is as the
-  script assumes is UNVERIFIED: with both on one hostname, `prove` refuses
-  whenever either names another Worker.
+- Route precedence between a Custom Domain and a zone route: the route
+  runs first (Cloudflare's Workers → Routes page; seen on the first brand
+  host, whose own site is a Worker's Custom Domain). On a portal or app
+  host `prove` still refuses whenever either names another Worker — the
+  whole hostname must be ours there.
 
 Whatever the kind, route only hosts that are a public row, an app row, a
 portal row or the `app_url` host — in `accept` the app refuses any other

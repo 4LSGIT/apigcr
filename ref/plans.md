@@ -788,8 +788,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   missing routes (GO to the routes stage, never to `prove`), and a `/c/`,
   `/t/`, `/d/`, `/r/`, `/v/`, `/p/` or `/f/` link minted on it reaches the
   brand's own site. The stage's one write is UNVERIFIED against the real API
-  (whether the create call accepts the failure mode, whether the list
-  reports it): the first real run settles both, and the runbook says what to
+  (whether the create call accepts the failure mode; the list does report
+  it): the first real `--apply` settles it, and the runbook says what to
   read in the dashboard meanwhile. Not routable by paths at all: a page at
   the root of the hostname and a Host-routes address — a link subdomain
   handed whole to the app is the way for those.

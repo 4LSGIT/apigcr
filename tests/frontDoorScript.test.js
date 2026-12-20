@@ -7806,7 +7806,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
 
   test.each([
     ['the host is a Custom Domain of the Worker', { domains: [{ hostname: H, service: 'yc-front-door' }] }, /is a Custom Domain of yc-front-door: the WHOLE hostname has that Worker for its origin/],
-    ['the host is a Custom Domain of another Worker', { domains: [{ hostname: H, service: 'brand-site' }] }, /is a Custom Domain of another Worker/],
+    ['the host is a Custom Domain of the Worker and of another', { domains: [{ hostname: H, service: 'brand-site' }, { hostname: H, service: 'yc-front-door' }] }, /is a Custom Domain of yc-front-door: the WHOLE hostname/],
     ['a route sends the whole hostname to the Worker', { routes: [...ours(), { pattern: `${H}/*`, script: 'yc-front-door' }] }, /a route sends more of shop\.example-platform\.test to yc-front-door than the expected paths: shop\.example-platform\.test\/\* → yc-front-door — pages of the brand's own site go to the app\. Delete it by hand first; this stage deletes nothing/],
     ['a wildcard-hostname route sends the whole hostname to the Worker', { routes: [{ pattern: '*.example-platform.test/*', script: 'yc-front-door' }] }, /a route sends more of .* than the expected paths: \*\.example-platform\.test\/\* → yc-front-door/],
     ['a wider path route of ours (/m*)', { routes: [{ pattern: `${H}/m*`, script: 'yc-front-door' }] }, /than the expected paths: shop\.example-platform\.test\/m\* → yc-front-door/],
@@ -7820,6 +7820,21 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
       expect(r.verdicts[0]).toMatch(/Nothing was written$/);
       expect(changing(r.st)).toEqual([]);
     }
+  });
+
+  test('the brand\'s own site is a Worker holding the hostname as a Custom Domain (the first brand host): no refusal — a route runs before a Custom Domain — one line naming it, and the missing routes are created', async () => {
+    const domains = [{ hostname: H, service: 'brand-site' }, { hostname: 'x' + H, service: 'yc-front-door' }];
+    const ro = await world({ domains }).run();
+    expectOneVerdict(ro, true);
+    expect(ro.verdicts[0]).toContain(`--apply will create ${NP} route(s) to yc-front-door`);
+    expect(ro.lines.filter((l) => l.includes('is a Custom Domain of another Worker'))).toEqual([`  · ${H} is a Custom Domain of another Worker (${H} → brand-site): the brand's own site. A route runs before a Custom Domain, so only the expected paths leave it; this stage leaves it as it is`]);
+    expect(changing(ro.st)).toEqual([]);
+    const r = await world({ domains }).run(APPLY);
+    expectOneVerdict(r, true);
+    expect(r.st.posts).toHaveLength(NP);
+    expect(changing(r.st).every((c) => c.method === 'POST')).toBe(true);
+    const none = await world().run();
+    expect(none.text).not.toContain('is a Custom Domain of another Worker');
   });
 
   test('a route of the brand\'s own, or one that only overlaps an expected path, is left alone: a ! for the overlap, and the missing routes are still created', async () => {
