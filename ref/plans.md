@@ -3465,7 +3465,7 @@ with the other two tabs".
 - **A form's page** (`/forms/render.html`) — no logo or icon; the firm's accent colour. `?case_id` names a case. The static files it loads stay the same for every host (the front door's `prove` reads them).
 - **The `/c/` and `/d/` page shells** show the product's name, not the firm's or a brand's.
 - **A brand with no `favicon_url`** keeps the firm's three built-in icons on its booking and manage pages.
-- **The unsubscribe page** has no logo or icon for anyone.
+- **The unsubscribe page** has no logo or icon for the firm (a brand's shows the brand's since 2026-12-21).
 - **The portal's titles** are fixed text.
 - **A brand has no colour.** Every brand's page is neutral grey; a colour is a column (a migration).
 - **Content is not scoped.** A firm video, landing page, form or short link opens on a brand's address under the brand's logo. Refusing it there needs a brand on each of those records.

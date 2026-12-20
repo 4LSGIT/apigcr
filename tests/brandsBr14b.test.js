@@ -198,7 +198,7 @@ describe('B: /u/ names the brand the email was sent as', () => {
     });
   });
   const headers = (host) => ({ 'x-forwarded-for': `10.9.${Math.floor(++ipSeq / 250)}.${ipSeq % 250}`, ...(host ? { 'x-original-host': host } : {}) });
-  const page = async (p, host) => { const r = await fetch(base + p, { headers: headers(host) }); return { status: r.status, html: await r.text() }; };
+  const page = async (p, host) => { const r = await fetch(base + p, { headers: headers(host) }); return { status: r.status, html: await r.text(), referrer: r.headers.get('referrer-policy') }; };
   const has = (html, list) => list.map((s) => html.includes(s));
 
   test('a brand\'s token: its name, address and phone — and none of the firm\'s — on any host', async () => {
@@ -210,6 +210,48 @@ describe('B: /u/ names the brand the email was sent as', () => {
       expect(r.html).not.toContain('Mediation <Brand>');   // escaped
       expect(r.html).toContain('Unsubscribe from Newsletter');
     }
+  });
+
+  test('a brand\'s page carries its logo and tab icon; the firm\'s page has neither, as before', async () => {
+    const LOGO = '<img src="https://brand.test/logo.svg?a=1&amp;b=2" alt="Mediation &lt;Brand&gt;" style="display:block;width:220px;height:64px;object-fit:contain;margin:0 auto">';
+    const ICON = '<link rel="icon" href="https://brand.test/icon.png">';
+    brands[BRAND] = { ...BRAND_ROW, logo_url: ' https://brand.test/logo.svg?a=1&b=2 ', favicon_url: 'https://brand.test/icon.png' };
+    for (const p of [`/u/${TOK_BRAND}`, '/u/DEADTOKENAAAAAAAAAAAAA']) {
+      const r = await page(p, 'brand.test');
+      expect(has(r.html, [LOGO, ICON])).toEqual([true, true]);
+      // the page's address holds the token: the brand's image host must never be told it
+      expect(r.referrer).toBe('no-referrer');
+      expect(r.html.indexOf('<meta name="referrer" content="no-referrer">')).toBeGreaterThan(-1);
+      expect(r.html.indexOf('<meta name="referrer" content="no-referrer">')).toBeLessThan(r.html.indexOf(ICON));
+      expect(r.html.indexOf(LOGO)).toBeLessThan(r.html.indexOf('letter-spacing:2px'));   // the band sits above the header
+    }
+    expect(has((await page(`/u/${TOK_BRAND}`, 'firm.test')).html, [LOGO, ICON])).toEqual([true, true]);   // the token's brand, on any host
+    for (const [p, host] of [[`/u/${TOK_FIRM}`, 'firm.test'], [`/u/${TOK_FIRM}`, 'brand.test'], ['/u/DEADTOKENAAAAAAAAAAAAA', 'firm.test'], [`/u/${TOK_GONE}`, 'firm.test']]) {
+      const r = await page(p, host);
+      expect([p, host, /<img|rel="icon"|brand\.test\/(logo|icon)/.test(r.html)]).toEqual([p, host, false]);
+    }
+    // only what the brand has, and only an http(s) URL
+    brands[BRAND] = { ...BRAND_ROW, logo_url: 'javascript:alert(1)', favicon_url: null };
+    require('../services/brandService').invalidate();
+    const none = await page(`/u/${TOK_BRAND}`, 'brand.test');
+    expect(/<img|rel="icon"|javascript:/.test(none.html)).toBe(false);
+    expect(has(none.html, BRANDED)).toEqual([true, true, true]);
+    brands[BRAND] = { ...BRAND_ROW, logo_url: 'https://brand.test/l.png', favicon_url: '' };
+    require('../services/brandService').invalidate();
+    const logoOnly = await page(`/u/${TOK_BRAND}`, 'brand.test');
+    expect([logoOnly.html.includes('<img src="https://brand.test/l.png"'), logoOnly.html.includes('rel="icon"')]).toEqual([true, false]);
+    brands[BRAND] = { ...BRAND_ROW };
+    require('../services/brandService').invalidate();
+  });
+
+  test('the firm\'s page is the bytes it was: the shell differs from a brand\'s only where the brand\'s values go', async () => {
+    brands[BRAND] = { ...BRAND_ROW };   // a brand with no logo and no icon
+    const firm = (await page('/u/DEADTOKENAAAAAAAAAAAAA', 'firm.test')).html;
+    const brand = (await page('/u/DEADTOKENAAAAAAAAAAAAA', 'brand.test')).html;
+    let swapped = firm;
+    FIRM.forEach((v, i) => { swapped = swapped.split(v).join(BRANDED[i]); });
+    expect(swapped).toBe(brand);
+    expect(require('crypto').createHash('sha256').update(firm).digest('hex')).toBe('48f050603d25383bb9880c892537c92d2728907bd1482de86b5b14ac118cdbd2');   // the same page from routes/unsubActions.js before the logo band
   });
 
   test('the firm\'s token is the firm\'s page, on the brand\'s host too', async () => {
@@ -242,11 +284,13 @@ describe('B: /u/ names the brand the email was sent as', () => {
 
   test('a brand that cannot be read, or has no row, renders the firm\'s block — the page still works', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
+    brands[BRAND] = { ...BRAND_ROW, logo_url: 'https://brand.test/l.png', favicon_url: 'https://brand.test/i.png' };
     brandsDown = true;
     const down = await page(`/u/${TOK_BRAND}`, 'firm.test');
     expect(down.status).toBe(200);
     expect(down.html).toContain('Unsubscribe from Newsletter');
     expect(has(down.html, FIRM)).toEqual([true, true, true]);
+    expect(/<img|rel="icon"/.test(down.html)).toBe(false);
     brandsDown = false;
     expect(console.error).toHaveBeenCalledWith('[unsub] brand values unavailable:', 'brands down');
     console.error.mockRestore();

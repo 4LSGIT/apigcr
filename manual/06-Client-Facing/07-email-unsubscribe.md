@@ -68,7 +68,8 @@ instantly and never asks the client anything.
 
 The page a brand's marketing email links to names **the brand**, not the
 firm: its name, mailing address and phone, exactly as the email's own footer
-states them (a detail the brand leaves blank is the firm's). The link
+states them (a detail the brand leaves blank is the firm's), and shows the
+brand's logo and browser-tab icon when the brand has them. The link
 remembers which brand the email was sent as, so this holds whichever site
 address the link is on. A note left in **Anything else?** becomes a task
 that says which brand the email was sent as.

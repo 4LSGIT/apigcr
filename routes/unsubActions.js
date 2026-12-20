@@ -48,7 +48,11 @@
  * WHO THE PAGE SPEAKS FOR (BR14b): the brand the email was sent as — the
  * token's stamped brand_id (comm_unsub_tokens) — else the firm; with no token
  * known, the brand whose public host served the request. Only the name,
- * address and phone change: consent is not per brand (an opt-out is global).
+ * address and phone change — consent is not per brand (an opt-out is global).
+ * A brand's page also carries the brand's logo (a white band above the
+ * header) and tab icon when it has them; the firm's page has neither. That
+ * image is the one thing the page loads from elsewhere, and the page's
+ * address holds the token: no-referrer (header and meta) keeps it from that host.
  *
  * Self-contained (the taskActions / ctaActions convention): its own escaper
  * and page shell — the two public surfaces stay independent.
@@ -131,7 +135,10 @@ async function senderInfo(req, tokenBrand) {
     const brand = await brandService.getCached(req.db, brandId);
     const { firm } = brandService.marketingValues(brand);   // no such brand → the firm's values
     const { formatPhone } = require('../lib/complianceFooter');
-    return { name: firm.name, address: firm.postal_address, phone: formatPhone(firm.phone) };
+    // The brand's own logo and tab icon (lib/pageBrand.identity: http(s) only, '' without one).
+    // The firm's page has neither, as before brands; a brand that names no row is the firm's page.
+    const { logo_url, favicon_url } = brand ? require('../lib/pageBrand').identity(brand) : {};
+    return { name: firm.name, address: firm.postal_address, phone: formatPhone(firm.phone), logo_url: logo_url || '', favicon_url: favicon_url || '' };
   } catch (err) {
     console.error('[unsub] brand values unavailable:', err.message);
     return f;
@@ -162,7 +169,8 @@ function pageWrap(title, bodyHtml, f) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
-<title>${htmlEscape(title)}</title>
+<title>${htmlEscape(title)}</title>${f.favicon_url ? `
+<link rel="icon" href="${htmlEscape(f.favicon_url)}">` : ''}
 <style>
 .u-topic{display:flex;align-items:flex-start;gap:10px;margin:0 0 8px;padding:10px 12px;border:1px solid #c7d2fe;
   border-radius:6px;background:#fff;font-size:15px;line-height:1.4;color:#111827;cursor:pointer}
@@ -178,7 +186,12 @@ function pageWrap(title, bodyHtml, f) {
   <tr><td align="center">
     <table width="600" cellpadding="0" cellspacing="0"
            style="max-width:600px;width:94%;border-radius:10px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.1)">
-      <tr>
+${f.logo_url ? /* a fixed box: in this table an SVG with no size of its own collapsed to 0 wide at 320px under width:auto */ `      <tr>
+        <td align="center" style="background:#ffffff;padding:18px 32px 14px">
+          <img src="${htmlEscape(f.logo_url)}" alt="${htmlEscape(f.name || '')}" style="display:block;width:220px;height:64px;object-fit:contain;margin:0 auto">
+        </td>
+      </tr>
+` : ''}      <tr>
         <td style="background:${INDIGO};padding:22px 32px 18px">
           <span style="color:#c7d2fe;font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase">${htmlEscape(f.name || 'Email preferences')}</span>
         </td>
