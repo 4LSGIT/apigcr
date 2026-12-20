@@ -32,6 +32,12 @@
  *   - the git tree check (--allow-unlanded) — tests/frontDoorScript.test.js;
  *   - the two waits at their real length (75 s after a new secret, 30 s
  *     before a rotation): FRONT_DOOR_STUB_WAIT_MS cuts both to 0.3 s;
+ *   - the `routes` stage's write (step 10): the stand-in's POST of a zone
+ *     route is modelled on a changelog page read 2026-12-20
+ *     (stubCloudflareApi.js routePost names what that page does not say). It
+ *     shows which routes the script creates, with which token and body, and
+ *     that it reads the list again — not that Cloudflare accepts the body or
+ *     honours `request_limit_fail_open` in it;
  *   - `prove` against a Worker: in step 10 the stand-in answers as the APP
  *     would for a request the front door sent (the shape is the route's own,
  *     routes/api.readonly.js). It shows which proofs the script asks of a
@@ -376,15 +382,99 @@ function runStage(args, env, script = SCRIPT) {
     check('the expected routes naming another Worker are a ✗ with the repoint; its /m* is a ! (not an expected pattern); NO-GO',
       /✗ route covering brand-site\.test\s+.*→ older-worker.*Repoint each one to yc-front-door in place/.test(r.out) && (r.out.split('\n').find((l) => /✗ route covering/.test(l)).match(/→ older-worker/g) || []).length === 5
       && /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/m\* → older-worker/.test(r.out) && /marked ✗/.test(r.last));
-    // the cutover: repoint five, delete /m*, add /m, /m/* and the diagnostic route
+    // the `routes` stage beside an older Worker's routes: it edits none of them, so it refuses and writes nothing
+    const N = L.PUBLIC_ROUTE_PATHS.length;
+    zone.routePost = { token: API_TOKEN };
+    const envRoutes = { ...env, FRONT_DOOR_CF_API_TOKEN: API_TOKEN };
+    const routesStage = (title, more, expectOk, runEnv = envRoutes, h = PUB) => stage(title, ['routes', '--host', h, ...more], expectOk, cfg, runEnv);
+    const APPLY = ['--apply', '--allow-unlanded'];
+    const routePosts = (reqs) => reqs.filter((q) => q.method === 'POST' && q.url.endsWith(`/zones/${zone.id}/workers/routes`));
+    const snapshot = () => JSON.stringify(zone.routes);
+    // the routes repointed by hand above carry no failure mode in the list, and no create answer of any run named them: the
+    // stage says so on every run after them, whoever created the rest
+    const unstated = () => zone.routes.filter((x) => x.script === 'yc-front-door' && typeof x.request_limit_fail_open !== 'boolean').map((x) => x.pattern);
+    const darkTail = () => (unstated().length ? ` — the failure mode of ${unstated().length} route(s) was not stated by Cloudflare: read it in the dashboard (the ! line above)` : '');
+    let was = snapshot();
+    r = await routesStage('routes --apply: an older Worker still holds expected routes', APPLY, false);
+    check('refused: an expected route names another Worker, to repoint by hand; nothing was sent or changed', /an expected route of brand-site\.test names another Worker or none: .*→ older-worker.*this stage edits no route\. Nothing was written$/.test(r.last) && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    // the cutover, by hand: repoint five, delete /m*
     zone.routes.forEach((x) => { if (x.pattern !== `${PUB}/m*`) x.script = 'yc-front-door'; });
-    r = await stage('check --host <public host>: five repointed; /m, /m/*, /u/* and the diagnostic route not there yet', ['check', '--host', PUB], true);
-    check('GO naming exactly the four missing routes, and step (c) — not prove', r.last.includes(`4 of its 9 expected routes do not exist: ${PUB}/m, ${PUB}/m/*, ${PUB}/u/*, ${PUB}/api/readonly/front-door*.`) && /step \(c\)/.test(r.last) && !/prove --host/.test(r.last), r.last);
+    const lacking = L.PUBLIC_ROUTE_PATHS.filter((p) => !OLD_PATHS.includes(p));
+    r = await stage('check --host <public host>: five repointed; every other expected route not there yet', ['check', '--host', PUB], true);
+    check('GO naming exactly the lacking routes, and the routes stage — not prove', r.last.includes(`${lacking.length} of its ${N} expected routes do not exist: ${lacking.map((p) => PUB + p).join(', ')}.`) && r.last.includes(`Next: node scripts/frontDoor.js routes --host ${PUB} `) && !/prove --host/.test(r.last), r.last);
     zone.routes.splice(zone.routes.findIndex((x) => x.pattern === `${PUB}/m*`), 1);
-    ['/m', '/m/*', '/u/*', '/api/readonly/front-door*'].forEach((p) => zone.routes.push(route(p, 'yc-front-door')));
-    r = await stage('check --host <public host>: all nine expected routes name yc-front-door', ['check', '--host', PUB], true);
-    check('routed; next is prove', /brand-site\.test is a public host and all 9 of its expected routes name the Worker\. Next: node scripts\/frontDoor\.js prove --host brand-site\.test$/.test(r.last), r.last);
-    check('all nine routes are listed, and the ✓ row says so', L.PUBLIC_ROUTE_PATHS.every((p) => r.out.includes(`${PUB}${p} → yc-front-door`)) && /✓ expected routes of brand-site\.test\s+all 9 name yc-front-door/.test(r.out));
+    const held = zone.routes.map((x) => ({ ...x }));
+
+    // routes, read-only: what is there, what is missing, and the whole Cache Rule expression — nothing sent that changes anything
+    was = snapshot();
+    r = await routesStage('routes (read-only)', [], true);
+    check('names the routes there and exactly the lacking ones', r.out.includes(`expected routes of ${PUB} that name yc-front-door: ${held.length} of ${N}`) && r.out.includes(`! expected routes of ${PUB} that do not exist: ${lacking.map((p) => PUB + p).join('  ')}`), r.out.slice(0, 400));
+    check('prints the whole Cache Rule expression of the same list, on a line of its own', r.out.split('\n').some((l) => l.trim() === L.publicCacheRuleExpression(PUB)) && L.PUBLIC_ROUTE_PATHS.every((p) => L.publicCacheRuleExpression(PUB).includes(`"${p.replace(/\*$/, '')}"`)));
+    check('GO naming --apply, and the Cache Rule first; no changing request; no route changed', r.last.includes(`--apply will create ${lacking.length} route(s) to yc-front-door, fail closed`) && /Save the Cache Rule expression above in the zone FIRST, by hand\. Next: node scripts\/frontDoor\.js routes --host brand-site\.test --apply$/.test(r.last) && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    check('the read-only run needs no API token and reads none', !JSON.stringify(r.reqs.map((q) => q.headers)).includes(API_TOKEN));
+
+    // --apply without the API token: wrangler's login is never used to write
+    r = await routesStage('routes --apply with no API token', APPLY, false, env);
+    check('refused naming both variables; nothing was sent that changes anything', /FRONT_DOOR_CF_API_TOKEN/.test(r.last) && /CF_FULL_ACCESS_TOKEN/.test(r.last) && /Workers Routes: Edit/.test(r.last) && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    // …and a token Cloudflare refuses
+    r = await routesStage('routes --apply with a token Cloudflare does not know', APPLY, false, { ...env, FRONT_DOOR_CF_API_TOKEN: 'stub-api-token-' + 'X'.repeat(30) });
+    check('NO-GO: says the API token and its permission, prints no part of it; one POST, no route made', /Cloudflare refused the API token/.test(r.out) && /Workers Routes: Edit/.test(r.out) && !r.out.includes('X'.repeat(30)) && routePosts(r.reqs).length === 1 && snapshot() === was && r.last.includes(`${lacking.length} of the ${N} expected routes of ${PUB} still do not exist`), r.last);
+
+    // --apply, and Cloudflare fails the third call: two are made, the rest named, "run again"
+    zone.routePost.n = 0;
+    zone.routePost.refuse = 3;
+    r = await routesStage('routes --apply: Cloudflare fails the third route', APPLY, false);
+    check('NO-GO: two created, the writing stopped at the failure, the rest named, run again', routePosts(r.reqs).length === 3 && zone.routes.length === held.length + 2 && r.last.includes('2 route(s) were created') && r.last.includes(`${lacking.length - 2} of the ${N} expected routes of ${PUB} still do not exist: ${lacking.slice(2).map((p) => PUB + p).join(', ')}.`) && /routes --host brand-site\.test --apply again: it creates only what is missing\. The same reason twice in a row means the API refuses the request itself: create the routes in the dashboard \(.*step \(c\)\)\.$/.test(r.last), r.last);
+    // the same command again, and the first answer is LOST: the route was made all the same — the list says so, not the answer
+    zone.routePost.n = 0;
+    zone.routePost.refuse = null;
+    zone.routePost.lost = 1;
+    r = await routesStage('routes --apply again: the first answer is lost', APPLY, false);
+    check('NO-GO: one POST, and the route it made is counted from the list read again', routePosts(r.reqs).length === 1 && zone.routes.length === held.length + 3 && r.last.includes(`1 route(s) were created (${PUB}${lacking[2]}), then a call failed`) && r.last.includes(`${lacking.length - 3} of the ${N} expected routes of ${PUB} still do not exist`), r.last);
+    // …and again: only what is still missing
+    zone.routePost.n = 0;
+    zone.routePost.lost = null;
+    r = await routesStage('routes --apply a third time', APPLY, true);
+    const rPosts = routePosts(r.reqs);
+    const rBodies = rPosts.map((q) => JSON.parse(q.body.toString()));
+    check('one POST for each route still missing, in the list\'s order — and for no other', JSON.stringify(rBodies.map((x) => x.pattern)) === JSON.stringify(lacking.slice(3).map((p) => PUB + p)), rBodies.map((x) => x.pattern).join(' '));
+    check('each names the Worker and asks for fail closed', rBodies.every((x) => x.script === 'yc-front-door' && x.request_limit_fail_open === false && Object.keys(x).sort().join() === 'pattern,request_limit_fail_open,script'));
+    check('each carried the API token — never wrangler\'s login token', rPosts.every((q) => q.headers.authorization === `Bearer ${API_TOKEN}`) && !rPosts.some((q) => q.headers.authorization.includes(TOKEN)));
+    check('nothing but POSTs to the zone\'s routes changed anything: no PUT, PATCH or DELETE anywhere', mutating(r.reqs).length === rPosts.length);
+    check('the routes that were there are as they were (ids, patterns, Workers)', held.every((h) => zone.routes.some((x) => JSON.stringify(x) === JSON.stringify(h))));
+    check(`GO: all ${N} name the Worker, read again; next is check`, r.last === `GO — ${rPosts.length} route(s) created; all ${N} expected routes of ${PUB} name yc-front-door${darkTail()}. Next: node scripts/frontDoor.js check --host ${PUB}` && unstated().length > 0 && r.out.includes(`! Cloudflare did not state the failure mode of ${unstated().length} route(s) of ${PUB} naming yc-front-door: ${unstated().join('  ')} — read each once in the dashboard`) && r.out.includes(`✓ read again: all ${N} expected routes of ${PUB} name yc-front-door`) && zone.routes.length === N && zone.routes.every((x) => x.script === 'yc-front-door'), r.last);
+    check('neither the API token, a route id nor the zone id is in the output', !r.out.includes(API_TOKEN) && !r.out.includes(zone.id) && !zone.routes.some((x) => r.out.includes(x.id)));
+    // a third time: nothing to do, nothing sent
+    was = snapshot();
+    r = await routesStage('routes --apply once more', APPLY, true);
+    check('GO, nothing written: no changing request, the routes unchanged', r.last === `GO — all ${N} expected routes of ${PUB} name yc-front-door; nothing was written${darkTail()}. Next: node scripts/frontDoor.js check --host ${PUB}` && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    // a route Cloudflare reports as failing OPEN is a NO-GO — read from the list, whatever was sent
+    const fo = zone.routes.find((x) => x.pattern === `${PUB}/c/*`);
+    fo.request_limit_fail_open = true;
+    r = await routesStage('routes (read-only): Cloudflare reports one of ours as failing open', [], false);
+    check('NO-GO naming the route and the dashboard; nothing sent', r.last.includes(`1 route(s) of ${PUB} naming yc-front-door FAIL OPEN`) && r.last.includes(`${PUB}/c/*`) && mutating(r.reqs).length === 0, r.last);
+    fo.request_limit_fail_open = false;
+    // a route list whose own result_info says there is more than it returned is NOT the list: nothing is judged on a part
+    zone.routesCut = 3;
+    r = await routesStage('routes --apply: the route list says it holds more than it returned', APPLY, false);
+    check('NO-GO: the routes were not read, nothing sent', /could not be read \(routes of brand-site\.test unread \(the answer holds \d+ of \d+ — a part of a list is not the list\)\)/.test(r.last) && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    r = await stage('check --host <public host>: the same cut list', ['check', '--host', PUB], false);
+    check('check marks the routes NOT READ (✗), does not call the host routed, and does not point at prove', /routes of brand-site\.test unread \(the answer holds/.test(r.out) && /✗ Worker routes for brand-site\.test\s+NOT READ/.test(r.out) && !/all \d+ name yc-front-door/.test(r.out) && !/prove --host/.test(r.last), r.last);
+    zone.routesCut = 0;
+    // what the stage is not for: an app host, the firm's own names, a name with no row
+    for (const [what, h, re] of [['an app host', HOST, /is an app host, not a brand's public host: the WHOLE hostname/], ['a name with no row', 'nobody.' + PUB, /has no hosts row/]]) {
+      r = await routesStage(`routes --apply for ${what}`, APPLY, false, envRoutes, h);
+      check('refused before anything was asked of Cloudflare; nothing written', re.test(r.last) && /Nothing was written$/.test(r.last) && r.reqs.filter((q) => q.url.startsWith('/client/v4')).length === 0, r.last);
+    }
+    // more of the hostname than the expected paths: refused, and nothing deleted
+    zone.routes.push(route('/*', 'yc-front-door'));
+    was = snapshot();
+    r = await routesStage('routes --apply: someone added <host>/* → yc-front-door', APPLY, false);
+    check('refused: this stage deletes nothing; no changing request', /a route sends more of brand-site\.test to yc-front-door than the expected paths: brand-site\.test\/\* → yc-front-door.*this stage deletes nothing/.test(r.last) && mutating(r.reqs).length === 0 && snapshot() === was, r.last);
+    zone.routes.pop();
+    r = await stage('check --host <public host>: every expected route names yc-front-door', ['check', '--host', PUB], true);
+    check('routed; next is prove', r.last.endsWith(`${PUB} is a public host and all ${N} of its expected routes name the Worker. Next: node scripts/frontDoor.js prove --host ${PUB}`), r.last);
+    check('every expected route is listed, and the ✓ row says so', L.PUBLIC_ROUTE_PATHS.every((p) => r.out.includes(`${PUB}${p} → yc-front-door`)) && new RegExp(`✓ expected routes of brand-site\\.test\\s+all ${N} name yc-front-door`).test(r.out));
     check('check sent no changing request, and asked for the routes of the brand\'s zone', mutating(r.reqs).length === 0 && r.reqs.some((q) => q.method === 'GET' && q.url.endsWith(`/zones/${zone.id}/workers/routes`)));
 
     // the whole hostname must never go to the Worker
@@ -402,7 +492,7 @@ function runStage(args, env, script = SCRIPT) {
     zone.routes.pop();
     const keep = zone.routes.splice(0);
     r = await stage('check --host <public host>: no route at all', ['check', '--host', PUB], true);
-    check('next is the runbook section (the Cache Rule, then the path routes)', /is a public host; none of its 9 expected routes exists\. Next: Fred: runbook, "A brand's public host on someone else's site"/.test(r.last), r.last);
+    check('next is the routes stage, which prints the Cache Rule to set first', r.last.includes(`is a public host; none of its ${N} expected routes exists. Next: node scripts/frontDoor.js routes --host ${PUB} (it prints the Cache Rule to set first, by hand`) && /runbook, "A brand's public host on someone else's site"/.test(r.last), r.last);
     zone.routes.push(...keep);
 
     // prove: the stand-in answers as the app does for a request the front door sent to a public host
@@ -424,7 +514,7 @@ function runStage(args, env, script = SCRIPT) {
     for (const [what, script] of [['no Worker', null], ['the older Worker', 'older-worker']]) {
       zone.routes.push({ ...route('/api/readonly/front-door/*', script), script });
       r = await stage(`check --host <public host>: a more specific route under the diagnostic path names ${what}`, ['check', '--host', PUB], true);
-      check('check reads it as an overlap (a !), all nine still ours', /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.out) && /all 9 of its expected routes name the Worker/.test(r.last), r.last);
+      check('check reads it as an overlap (a !), every expected route still ours', /! route overlapping an expected path of brand-site\.test\s+brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.out) && r.last.includes(`all ${N} of its expected routes name the Worker`), r.last);
       r = await proveStage(`prove --host <public host>: a more specific route under the diagnostic path names ${what}`, false);
       check('refused, naming the route; NO request carried the session key', /that does not name yc-front-door might take requests for brand-site\.test\/api\/readonly\/front-door: brand-site\.test\/api\/readonly\/front-door\/\* → /.test(r.last) && /No request carrying the session key was sent\.$/.test(r.last) && keyed(r.reqs).length === 0, `${keyed(r.reqs).length} keyed request(s)`);
       check('and nothing at all was asked of the host', !r.reqs.some((q) => new URL(q.url, 'http://x').pathname.startsWith('/api/readonly/front-door')));
@@ -445,7 +535,9 @@ function runStage(args, env, script = SCRIPT) {
     check('the keyless question was asked before the key went out, and per family', /without a key the path answers 401 \(the app's key gate, through Cloudflare\) over IPv4( and IPv6)?: the session key may go there, over IPv4( and IPv6)? only/.test(r.out) && r.reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && q.url === '/api/readonly/front-door' && q.method === 'GET' && !q.headers['x-readonly-api-key']).length >= 2, r.last);
     check('the key went only to the diagnostic path as written (with or without a query); the four other forms were not sent', keyed(r.reqs).length > 0 && keyed(r.reqs).every((q) => /^\/api\/readonly\/front-door(\?.*)?$/.test(q.url)) && (r.out.match(/→ {2}not sent: on a public host the session key goes only to \/api\/readonly\/front-door as written/g) || []).length === 4, [...new Set(keyed(r.reqs).map((q) => q.url))].join(' '));
     const asked = (reqs, p) => reqs.filter((q) => q.headers.host === `127.0.0.1:${port}` && new URL(q.url, 'http://x').pathname === p);
-    check('GO for a public host, and what is left by hand: a booking link and a manage link', /every proof passed through the public host brand-site\.test\. Next: Fred: open a booking link and a manage link on brand-site\.test by hand/.test(r.last), r.last);
+    check('GO for a public host, and what is left by hand: a link of each kind', /every proof passed through the public host brand-site\.test\. Next: Fred: open a booking link, a manage link and one link of each other kind the brand uses on brand-site\.test by hand/.test(r.last), r.last);
+    check('the routed static file was asked through the host exactly twice, without the key: 200 text/css, not from the cache', asked(r.reqs, '/theme.css').length === 2 && asked(r.reqs, '/theme.css').every((q) => !q.headers['x-readonly-api-key']) && /✓ \/theme\.css twice: 200, text\/css — the route brand-site\.test\/theme\.css reaches the app's file/.test(r.out) && /✓ \/theme\.css twice: cf-cache-status ABSENT, ABSENT/.test(r.out));
+    check('the "NOT tested" line names the routed kinds prove never asks, from the list', L.PUBLIC_ROUTE_PATHS.filter((p) => !['/api/manage-config', '/u/*', '/theme.css', '/api/readonly/front-door*'].includes(p)).every((p) => r.out.split('\n').find((l) => /NOT tested here: \d+ of the \d+ routed kinds are never asked/.test(l)).includes(p)) && r.out.includes(`NOT tested here: ${N - 4} of the ${N} routed kinds are never asked`));
     check('the public proofs passed: host_kind public, both uploads whole, /api/manage-config twice, the unsubscribe page twice', (r.out.match(/✓ \/u\/A+ /g) || []).length === 2 && /✓ the host is a public host/.test(r.out) && (r.out.match(/✓ upload /g) || []).length === 2 && /✓ \/api\/manage-config twice: cf-cache-status ABSENT, ABSENT/.test(r.out) && /✓ \/api\/manage-config answered 200 both times/.test(r.out));
     check('/api/manage-config was asked through the host exactly twice; /p and /scripts.js were asked of nobody', asked(r.reqs, '/api/manage-config').length === 2 && !r.reqs.some((q) => ['/p', '/scripts.js'].includes(new URL(q.url, 'http://x').pathname)));
     check('one "NOT tested" line each for the redirect and /scripts.js', (r.out.match(/NOT tested on a public host: that a redirect passes unfollowed/g) || []).length === 1 && (r.out.match(/NOT tested on a public host: \/scripts\.js/g) || []).length === 1);
@@ -454,6 +546,13 @@ function runStage(args, env, script = SCRIPT) {
     r = await proveStage('prove --host <public host>: the brand\'s own site answers the unsubscribe path', false);
     check('NO-GO naming the unsubscribe proof, the route and the Cache Rule', /2 proof\(s\) failed through brand-site\.test: unsubscribe, unsubscribe cache\./.test(r.last) && /✗ unsubscribe: \/u\/A+ \(no such token\) answered 404, 404, .*the route brand-site\.test\/u\/\* is missing/.test(r.out) && /✗ unsubscribe cache: \/u\/A+ twice: cf-cache-status HIT, HIT .*does not name \/u\//.test(r.out), r.last);
     stub.app.on.unsub = null;
+    stub.app.on.asset = 'site';
+    r = await proveStage('prove --host <public host>: the brand\'s own site answers /theme.css', false);
+    check('NO-GO naming the static file proof and its cache proof, and the routes stage', /2 proof\(s\) failed through brand-site\.test: static file, static file cache\./.test(r.last) && /✗ static file: \/theme\.css answered 404, 404, content-type "text\/html.*the route brand-site\.test\/theme\.css is missing/.test(r.out) && /✗ static file cache: \/theme\.css twice: cf-cache-status HIT, HIT .*the route brand-site\.test\/theme\.css is missing, or an answer of the brand's own site stored before the route is still served .*routes --host brand-site\.test prints/.test(r.out), r.last);
+    stub.app.on.asset = 'MISS';
+    r = await proveStage('prove --host <public host>: the Cache Rule does not name the static file (MISS)', false);
+    check('NO-GO naming the static file cache proof alone', /1 proof\(s\) failed through brand-site\.test: static file cache\./.test(r.last), r.last);
+    stub.app.on.asset = null;
     stub.app.on.cache = 'HIT';
     r = await proveStage('prove --host <public host>: Cloudflare\'s cache answers /api/manage-config', false);
     check('NO-GO naming the cache proof and the Cache Rule', /1 proof\(s\) failed through brand-site\.test: cache\./.test(r.last) && /✗ cache: \/api\/manage-config twice: cf-cache-status HIT, HIT .*Cache Rule/.test(r.out), r.last);
@@ -899,7 +998,7 @@ function runStage(args, env, script = SCRIPT) {
     const DIAG_PATH = '/api/readonly/front-door';
 
     r = await st14('check --host <firm public host>: nothing routed', ['check', '--host', FIRM_PUB], true);
-    check('next is the runbook section "The firm\'s own hosts", not prove, and not the brand section\'s nine routes', /is a public host of the firm; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "The firm's own hosts \(4lsg\.com, www\)"/.test(r.last) && !/prove --host|someone else's site|expected routes/.test(r.last), r.last);
+    check('next is the runbook section "The firm\'s own hosts", not prove, and not the brand section\'s path routes', /is a public host of the firm; the whole hostname does not go to the Worker yet .*Next: Fred: runbook, "The firm's own hosts \(4lsg\.com, www\)"/.test(r.last) && !/prove --host|someone else's site|expected routes/.test(r.last), r.last);
     check('the undo is a line of its own: in a rehearsal gcloud is not asked, and the line says so with a !', /! Cloud Run domain mapping of firm-site\.test \(the undo\)\s+not read: a rehearsal asks gcloud nothing/.test(r.out));
     fz.routes.push(...['/b/*', '/api/book/*', '/api/readonly/front-door*'].map((p) => fRoute(FIRM_PUB, p, 'yc-front-door')));
     r = await st14('check --host <firm public host>: only path routes go to the Worker', ['check', '--host', FIRM_PUB], true);
@@ -1104,7 +1203,7 @@ function runStage(args, env, script = SCRIPT) {
     check('the script printed no session key', !out.includes(SESSION_KEY));
     check('the script printed no account id, token or origin URL', !out.includes(ACCOUNT) && !out.includes(OTHER) && !out.includes(TOKEN) && !out.includes(origin) && !out.includes(`127.0.0.1:${port}`));
     check('the script printed no API token, nor a part of one', !out.includes(API_TOKEN) && !out.includes('QQQQ') && !out.includes('WWWW'));
-    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — and, in steps 13 and 15, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
+    check('the changing requests were only: script upload, version upload, deployment, script-settings, subdomain, secrets — in step 10 a zone route created (POST only) — and, in steps 13 and 15, a custom hostname created or deleted', mutating(all).every((q) => /\/workers\/scripts\/yc-front-door(\?|\/versions\?|\/deployments|\/script-settings|\/subdomain|\/secrets)/.test(q.url) || (q.method === 'POST' && /^\/client\/v4\/zones\/[0-9a-f]{32}\/workers\/routes$/.test(q.url)) || /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames(\/[0-9a-f-]{36})?$/.test(q.url)), [...new Set(mutating(all).map((q) => q.method + ' ' + q.url.replace(/\?.*/, '')))].join(' ; '));
     check('a shell WRANGLER_OUTPUT_FILE_PATH never reached wrangler (it wrote no such file)', !fs.existsSync(path.join(tmp, 'wrangler-output.json')));
     check('the stand-in knew every request wrangler made', stub.unmodelled.length === 0, [...new Set(stub.unmodelled)].join(' ; '));
     say('    requests by kind: ' + Object.entries(all.reduce((a, q) => { const k = q.method + ' ' + q.url.replace('/client/v4', '').replace(ACCOUNT, ':account').replace(stub.zoneId, ':zone').replace(/\?.*/, '').replace(/versions\/[0-9a-f-]{36}/, 'versions/:id'); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k} ×${n}`).join('; '));

@@ -3,8 +3,9 @@
 /**
  * A local stand-in for the part of Cloudflare's API that wrangler 4.168.0
  * calls for `whoami`, `deploy`, `secret put`, `secret list` and
- * `auth token`, plus the three GETs scripts/frontDoor.js makes itself, and —
- * for `prove` — the two paths of the APP a public host's proofs ask, and the
+ * `auth token`, plus the three GETs scripts/frontDoor.js makes itself, the
+ * one POST of its `routes` stage (a zone's Workers route: routePost below),
+ * and — for `prove` — the paths of the APP a public host's proofs ask, and the
  * app's answers on a PORTAL host (portalHostAnswer below, a copy of the
  * allowlist in routes/pageLanding.js), and on a CLIENT's own hostname — a
  * landing host (landingHostAnswer below, a copy of that file's dead end) —
@@ -268,6 +269,36 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     return null;
   }
 
+  /**
+   * POST /zones/{zone_id}/workers/routes — the `routes` stage's one write.
+   * [docs 2026-12-20: developers.cloudflare.com/changelog/post/2025-04-15-workers-api-fixes/ — the Workers "Create
+   *  Route" call on that URL takes { pattern, script } and its result is { id, pattern, script,
+   *  request_limit_fail_open }.]
+   * UNVERIFIED, each chosen so that the script must not lean on it:
+   *   - whether the create call TAKES request_limit_fail_open: here it does, and `ignoresMode` makes a route that
+   *     fails OPEN whatever was asked — the script must believe what it reads back, not what it sent;
+   *   - whether the route LIST carries the field: here it does, and `silent` leaves it out of the answer and the list;
+   *   - the status and code of a pattern that exists already (409, 10020 here): the script never posts one.
+   * What a rehearsal bends, on zone.routePost:
+   *   token        only this bearer may write (wrangler's login token is refused, as a token without the permission)
+   *   refuse: n    the nth POST from now creates nothing and answers 500
+   *   lost: n      the nth POST from now creates the route and answers 500 (the answer was lost, the write was not)
+   */
+  function routePost(z, bodyBuf, headers) {
+    const B = z.routePost || (z.routePost = {});
+    if (B.token && headers.authorization !== 'Bearer ' + B.token) return err(403, 10000, 'Authentication error');
+    let b = null;
+    try { b = JSON.parse(bodyBuf.toString('utf8')); } catch (_) { /* below */ }
+    if (!b || typeof b.pattern !== 'string' || !b.pattern || typeof b.script !== 'string' || !b.script) return err(400, 10022, 'stand-in: a route needs a pattern and a script');
+    if (z.routes.some((r) => r.pattern === b.pattern)) return err(409, 10020, 'stand-in: a route with the same pattern already exists');
+    B.n = (B.n || 0) + 1;
+    if (B.refuse === B.n) return err(500, 10001, 'stand-in: the route was not created');
+    const r = { id: crypto.createHash('md5').update(z.id + ' ' + b.pattern).digest('hex'), pattern: b.pattern, script: b.script, ...(B.silent ? {} : { request_limit_fail_open: B.ignoresMode ? true : b.request_limit_fail_open === true }) };
+    z.routes.push(r);
+    if (B.lost === B.n) return err(500, 10001, 'stand-in: the answer was lost');
+    return ok({ ...r });
+  }
+
   function handle(method, url, bodyBuf, headers) {
     const u = new URL(url, 'http://stub');
     const p = u.pathname;
@@ -391,6 +422,12 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
       if (app.on.unsub === 'site') return { status: 404, body: 'Page Not Found', raw: true, headers: { 'cf-cache-status': 'HIT' } };
       return { status: 200, body: '<html>Email preferences</html>', raw: true, headers: { 'x-robots-tag': 'noindex, nofollow', 'cache-control': 'no-store', ...(app.on.unsub ? { 'cf-cache-status': app.on.unsub } : {}) } };
     }
+    // [src public/theme.css by express.static: text/css] a routed static file of a brand's public host. app.on.asset =
+    //  'site' → the brand's own site answers (no route: its HTML 404, from the cache), 'HIT' / 'MISS' → that cf-cache-status
+    if (p === '/theme.css' && method === 'GET' && app.on && headers.host === app.on.throughHost) {
+      if (app.on.asset === 'site') return { status: 404, text: '<html>Page Not Found</html>', headers: { 'content-type': 'text/html; charset=utf-8', 'cf-cache-status': 'HIT' } };
+      return { status: 200, text: THEME_CSS, headers: { 'content-type': 'text/css; charset=utf-8', ...(app.on.asset ? { 'cf-cache-status': app.on.asset } : {}) } };
+    }
     if (p === '/api/manage-config' && method === 'GET' && app.on) return { status: 200, body: {}, raw: true, headers: app.on.cache ? { 'cf-cache-status': app.on.cache } : {} };
     if (!p.startsWith('/client/v4')) return { status: 404, body: { error: 'not found' }, raw: true };
     const api = p.slice('/client/v4'.length);
@@ -415,7 +452,10 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
     }
     if (method === 'GET' && api === `/zones/${zoneId}/workers/routes`) return ok(routes.map((r) => ({ ...r })));
     for (const z of zones.values()) {
-      if (method === 'GET' && api === `/zones/${z.id}/workers/routes`) return ok(z.routes.map((r) => ({ ...r })));
+      // z.routesCut: n = the list says it holds n more routes than it returns (a result_info whose total_count is above
+      // the rows) — UNVERIFIED that Cloudflare ever pages this list; the script must not take a part of it for the list
+      if (method === 'GET' && api === `/zones/${z.id}/workers/routes`) return ok(z.routes.map((r) => ({ ...r })), z.routesCut ? { result_info: { page: 1, per_page: z.routes.length, count: z.routes.length, total_count: z.routes.length + z.routesCut, total_pages: 2 } } : undefined);
+      if (method === 'POST' && api === `/zones/${z.id}/workers/routes`) return routePost(z, bodyBuf, headers);
     }
     for (const z of zones.values()) {
       if (!z.saas || !api.startsWith(`/zones/${z.id}/custom_hostnames`)) continue;

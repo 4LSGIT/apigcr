@@ -490,8 +490,13 @@ elsewhere, every Worker route is inert and all requests go straight to the
 brand's own server. `check` and `prove` cannot read the record; `prove`
 only infers it from the `cf-ray` header of an answer.
 
-The nine routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
-`scripts/front-door/lib.js`), and `check` requires every one of them:
+The routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
+`scripts/front-door/lib.js`), `check` requires every one of them, and
+`routes --host <host>` creates the ones that are missing ((c)). The list is
+every path the app serves on a public host (`landingAllowed` in
+`routes/pageLanding.js`) except `/favicon.ico`, which stays the brand's own
+site's; a test holds the two together, so a path added to the app without a
+route here fails the suite.
 
 | Route pattern | What it carries |
 |---|---|
@@ -503,18 +508,91 @@ The nine routes — the script holds the same list (`PUBLIC_ROUTE_PATHS` in
 | `<host>/api/m/*` | the manage pages' own calls |
 | `<host>/api/manage-config` | the booking and manage pages' configuration |
 | `<host>/u/*` | the email unsubscribe page, the one-click unsubscribe POST of a mail client and the page's own form POST |
+| `<host>/c/*` | action links (CTA) and their answers |
+| `<host>/t/*` | task links, their status badge and their two POSTs |
+| `<host>/d/*` | decision links and their answers |
+| `<host>/r/*` | short links |
+| `<host>/v/*` | video pages |
+| `<host>/api/v/*` | the video pages' own two calls |
+| `<host>/p` | the page address with no slug |
+| `<host>/p/*` | pages |
+| `<host>/f/*` | form links (each answers with a redirect to the form page) |
+| `<host>/forms/render.html*` | the form page — always asked with a query string |
+| `<host>/forms/hooks/*` | the form page's per-form scripts |
+| `<host>/api/ext/*` | the form page's own calls |
+| `<host>/theme.css` | the pages' stylesheet |
+| `<host>/css/yc-forms.css` | the form page's stylesheet |
+| `<host>/js/yc-forms.js` | the form page's script |
+| `<host>/css/vendor/bootstrap-5.3.3.min.css` | the form page's vendored stylesheet — this one file, by its full name |
+| `<host>/js/vendor/sweetalert2-11.26.25.all.min.js` | the form page's vendored script — this one file, by its full name |
 | `<host>/api/readonly/front-door*` | the diagnostic route — for `prove` |
 
 How Cloudflare reads a pattern (its Routes page, read 2026-12-09): the only
 operator is `*`, at the start of the hostname or the end of the path; the
 path is case sensitive; and a pattern is matched against the WHOLE URL, the
-query string included. So `<host>/m` and `<host>/api/manage-config` cover
-those exact URLs only — the same path with a `?query` is the brand's own
-site's (the pages do not ask them that way) — and the diagnostic route ends
-in `*` because `prove` asks it with a query string.
+query string included. So an exact pattern — `<host>/m`, `<host>/p`,
+`<host>/api/manage-config`, `<host>/theme.css`, `<host>/css/yc-forms.css`,
+`<host>/js/yc-forms.js`, the two vendored files — covers that exact URL only; the same path with a
+`?query` is the brand's own site's (the pages do not ask them that way: no
+page of the app names one of those files with a query string). The form page
+is the opposite case: `/f/<key>` redirects to `/forms/render.html?form_key=…`,
+never to the bare path, so its route ends in `*`; and the diagnostic route
+ends in `*` because `prove` asks it with a query string. The two vendored
+files are routed each by its FULL NAME, never as a folder: `<host>/js/vendor/*`
+would hand every file a tenant's own site keeps under `/js/vendor/` to the
+app, which answers them with a redirect, the moment the route is saved.
 
-Never `<host>/m*`: it takes every path that begins with `/m` — `/media…`,
-`/mediation…` — away from the brand's own site.
+**When a vendored file gets a new version (a new file name)** the list
+changes, and the order matters: the new name's route and Cache Rule clause
+must exist on EVERY brand host BEFORE the deploy that serves the new name,
+or the forms on brand hosts lose that file.
+
+1. The slice that renames the file adds the new exact route to
+   `PUBLIC_ROUTE_PATHS` (the test that holds the list to the allowlist fails
+   until it does, and says this).
+2. Before that slice deploys, for each brand host on path routes: save the
+   zone's new Cache Rule expression (b), then
+   `node scripts/frontDoor.js routes --host <host> --apply`. The stage works
+   beside the old name's route (a `!` line "for a vendored file the list no
+   longer names") and creates the new one.
+3. Deploy. Pages already open still ask for the old name; its route is
+   still there.
+4. Afterwards delete the old name's route by hand (dashboard, the zone →
+   Workers Routes) and take its clause out of the Cache Rule by saving the
+   printed expression. Between 2 and 4 `check --host <host>` ends NO-GO with
+   a ✗ "route sending more of `<host>` to the Worker … hands pages of the
+   brand's own site to the app. Delete it" naming the old route: expected,
+   and it clears with the delete. `prove` does not read that line.
+
+Never a bare letter with a `*`: `<host>/m*` takes every path that begins with
+`/m` — `/media…`, `/mediation…` — away from the brand's own site, `<host>/p*`
+takes `/pricing…`, `<host>/c*` takes `/contact`. Every prefix in the list is
+a folder (`/m/`, `/p/`, `/c/` …).
+
+**What this takes from the brand's own site, and what cannot work there**
+
+- Routed means TAKEN: on `<host>` the brand's own site no longer answers
+  anything under `/b/`, `/book/`, `/m/`, `/u/`, `/c/`, `/t/`, `/d/`, `/r/`,
+  `/v/`, `/p/`, `/f/`, `/forms/hooks/`,
+  `/api/book/`, `/api/m/`, `/api/v/`, `/api/ext/`, nor the exact paths `/m`,
+  `/p`, `/api/manage-config`, `/theme.css`, `/css/yc-forms.css`,
+  `/js/yc-forms.js`, `/css/vendor/bootstrap-5.3.3.min.css`,
+  `/js/vendor/sweetalert2-11.26.25.all.min.js`, nor anything that begins with `/forms/render.html` or
+  `/api/readonly/front-door`. A site that has a page or a file of its own at
+  one of those addresses (a WordPress theme at `/theme.css`, a section named
+  `/p/…` or `/c/…`) loses it the moment the route is saved. Look at the
+  brand's site for each before (c), not after.
+- A page at the ROOT of the hostname cannot work. A page of the app with a
+  root slug (`<host>/<slug>`) and an address bound in Host routes
+  (`host_routes`) are answered by the app only where the app has the whole
+  hostname. On a path-routed host those addresses belong to the brand's own
+  site and never reach the app; such a page is reachable as `<host>/p/<slug>`.
+- The alternative for a tenant whose site we do not control, or whose site
+  already uses one of the addresses above: a hostname of its own for the
+  links (`links.<the brand's domain>`, `go.<the brand's domain>`), handed WHOLE to the app — "The
+  firm's own hosts" shape (one route `<host>/*`) or "A client's own hostname
+  (Cloudflare for SaaS)" when the zone is not in our account. Nothing of the
+  brand's site is taken, and root slugs and Host routes work there.
 
 **(a) The row — `host --public --brand`**
 
@@ -553,78 +631,168 @@ that host already work (an older Worker serves these paths) or just before
 
 **(b) (by hand) The Cache Rule — before the routes**
 
-In the BRAND's zone: Caching → **Cache Rules** → **Create rule**, rule name
-`front door: bypass`, **Edit expression**, and this expression (written by
-intent; UNVERIFIED in the dashboard):
+In the BRAND's zone: Caching → **Cache Rules** → **Create rule** (or the
+existing rule → **Edit**), rule name `front door: bypass`, **Edit
+expression**, and this expression. It is generated from the route list —
+`node scripts/frontDoor.js routes --host <host>` prints it with the hostname
+filled in, on a line of its own, and a test holds this copy to it:
 
 ```
-(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/u/") or starts_with(http.request.uri.path, "/api/readonly/front-door")))
+(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/u/") or starts_with(http.request.uri.path, "/c/") or starts_with(http.request.uri.path, "/t/") or starts_with(http.request.uri.path, "/d/") or starts_with(http.request.uri.path, "/r/") or starts_with(http.request.uri.path, "/v/") or starts_with(http.request.uri.path, "/api/v/") or http.request.uri.path eq "/p" or starts_with(http.request.uri.path, "/p/") or starts_with(http.request.uri.path, "/f/") or starts_with(http.request.uri.path, "/forms/render.html") or starts_with(http.request.uri.path, "/forms/hooks/") or starts_with(http.request.uri.path, "/api/ext/") or http.request.uri.path eq "/theme.css" or http.request.uri.path eq "/css/yc-forms.css" or http.request.uri.path eq "/js/yc-forms.js" or http.request.uri.path eq "/css/vendor/bootstrap-5.3.3.min.css" or http.request.uri.path eq "/js/vendor/sweetalert2-11.26.25.all.min.js" or starts_with(http.request.uri.path, "/api/readonly/front-door")))
 ```
 
-then Cache eligibility → **Bypass cache** → **Deploy**. The hostname AND the
-routed paths, not the hostname alone as in step 6: a hostname-wide rule
-would switch Cloudflare's cache off for the brand's own pages too, which are
-not ours to slow down. `prove` judges the rule on `/api/manage-config`. It
-also asks the unsubscribe page of a token that does not exist, but that does
-NOT prove the `/u/` clause: once the route exists the app answers `no-store`,
-which Cloudflare is not expected to store with or without the clause
-(UNVERIFIED), so read the saved expression back in the dashboard. The `/u/`
-clause is not optional: without the route the brand's own site answers `/u/<token>` and
-Cloudflare stores that answer (seen on a brand's host 2026-12-19: `404`,
-`cf-cache-status: HIT`), so a rule that leaves `/u/` out can serve a stored
-page in place of a person's own unsubscribe page.
+then Cache eligibility → **Bypass cache** → **Deploy** (**Save** on an
+existing rule). The WHOLE expression replaces the old one: a rule saved from
+an earlier, shorter list leaves the newer paths to Cloudflare's cache. The
+hostname AND the routed paths, not the hostname alone as in step 6: a
+hostname-wide rule would switch Cloudflare's cache off for the brand's own
+pages too, which are not ours to slow down. The clause of an exact route
+(`eq`) is on the path without its query string, so it is a little wider than
+the route, never narrower.
 
-- Undo: delete the rule.
+What `prove` shows of the rule: very little. It asks `/api/manage-config`
+twice, `/theme.css` twice and the unsubscribe page of a token that does not
+exist twice, and a `cf-cache-status` of `HIT` on any of them is a NO-GO —
+but that catches a MISSING ROUTE with the brand's own answer in Cloudflare's
+cache, not a missing clause. `prove` does NOT show that the saved rule holds
+the static-file clauses or the `/u/` clause: once a route exists the Worker
+fetches the app with `cache: 'no-store'` (`cloudflare/front-door/src/handler.js`),
+so `cf-cache-status` reads the same with the clause and without it. The only
+proof of the rule is the saved expression: read it back in the dashboard
+against the block above (`routes --host <host>` prints the one to compare
+with), every clause. No clause is optional:
+without its route the brand's own site answers the path and Cloudflare stores
+that answer (seen on a brand's host 2026-12-19 for `/u/<token>`: `404`,
+`cf-cache-status: HIT`), so a rule that leaves a path out can serve a stored
+page in place of the app's.
 
-**(c) (by hand) The routes**
+- Undo: delete the rule (or save the earlier expression back).
 
-Cloudflare dashboard → **Workers & Pages** → `yc-front-door` → **Settings** →
-**Domains & Routes** → **Add** → **Route** → zone: the brand's zone; one
-route for each of the nine patterns above, Worker `yc-front-door`, failure
-mode fail closed. The same dialog is on the zone's own **Workers Routes**
-page (**Add route**): Route, Worker, and a folded **Request limit failure
-mode** with "Fail closed (block)" and "Fail open (proceed)" — "Fail closed
-(block)" was the one already chosen when the ninth route was added
-(2026-12-19); unfold it and read it before **Save**.
+**(c) The routes — `routes --host`**
 
-Why fail closed, and what the script cannot see: Cloudflare's Workers limits
-page (read 2026-12-09) gives a Free-plan account "a daily request limit of
-100,000 requests, resetting at midnight UTC", and two things a route can do
-past it — fail open, "Bypasses the Worker. Requests behave as if no Worker
-is configured.", or fail closed, "Returns a Cloudflare `1027` error page.
-Use this for security-critical Workers." — set per route ("You can configure
-the fail mode by toggling the corresponding route"). The page does not say
-which one a new route gets. On a public host "as if no Worker is configured"
-means the brand's own site answers the path. `check` and `prove` cannot
-read a route's failure mode: with a fail-open diagnostic route and the
-account past its limit, `prove`'s requests carrying the session key would
-go to the brand's site. Do not run `prove` on a day the account is near its
+```
+node scripts/frontDoor.js routes --host <host>
+node scripts/frontDoor.js routes --host <host> --apply
+```
+
+The read-only run needs the wrangler login and the database, as `check`
+does. It prints the expected routes that already name `yc-front-door`, the
+ones that do not exist, and the whole Cache Rule expression of (b); it sends
+nothing that changes anything. `--apply` needs the API token besides
+(`FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN`; "Workers Routes:
+Edit" on the brand's zone) and a clean checkout of a landed commit. It
+creates the MISSING routes, one call each, each to `yc-front-door` and asked
+for fail closed, reads the zone's routes again and judges what it reads. It
+never edits a route and never deletes one, and it does not touch the Cache
+Rule — save (b) first.
+
+It refuses, before anything is asked of Cloudflare, a name that is not an
+active public row of a brand: no row, a row that is off, an app host, a
+portal host, the firm's own public host (one route `<host>/*`), a client's
+own hostname. And from Cloudflare's lists: a zone that is not in the
+configured account (the answer's own account id is compared, not the
+request's filter), a list of routes or of Custom Domains that says it holds
+more than it returned (a part of a list is not read as the list — `check`
+and `prove` treat it the same way), a hostname that is a Custom Domain, a
+route that sends more of the hostname to `yc-front-door` than the list, and
+an expected pattern that names another Worker or none — each is put right by
+hand first (`check --host <host>` marks them ✗). One extra route of ours is
+worked beside, with a `!` line: the exact route of a vendored file's old
+name ("When a vendored file gets a new version", above).
+
+- GO "CHECK passed, nothing written. --apply will create N route(s) …" →
+  save the Cache Rule expression, then the `--apply` line it names.
+- GO "N route(s) created; all … expected routes of `<host>` name
+  yc-front-door" → (d).
+- A `!` line "Cloudflare did not state the failure mode of N route(s) …", on
+  any run and above a GO or a NO-GO alike: for those routes of ours the list
+  read last carries no failure mode, and no create answer of this run said
+  `fail closed` — routes of an earlier run and one whose answer was lost
+  included. Open each once in the dashboard (below) and read it.
+- GO "… nothing to create" / "nothing was written": every route is there.
+  Run again at any time; it writes only what is missing.
+- NO-GO "… of the … expected routes of `<host>` still do not exist … Run …
+  again": a call failed part-way (the line says which and why). What was
+  created stays; the same command creates the rest. The same reason twice in
+  a row means the API refuses the request itself, not a passing fault: stop
+  and create the routes in the dashboard (below).
+- NO-GO "… FAIL OPEN": Cloudflare reports a route of ours as failing open.
+  Set it to "Fail closed (block)" in the dashboard; the stage edits no route.
+- NO-GO "Cloudflare refused the API token": the token is not live or lacks
+  "Workers Routes: Edit" on the zone. Nothing of the token is printed.
+
+UNVERIFIED until the first real run: that Cloudflare's create call accepts
+the failure mode in its body, and that its route list reports it. The call
+and its answer are documented (developers.cloudflare.com, changelog
+"Fixed and documented Workers Routes and Secrets API", 2025-04-15, read
+2026-12-20: a route's result carries `request_limit_fail_open`); whether the
+field can be SET there is not said. That is why the stage believes only what
+it reads back, and says so with the `!` line when Cloudflare does not tell.
+
+By hand, when the stage cannot be used (no API token, a zone the token does
+not hold): Cloudflare dashboard → **Workers & Pages** → `yc-front-door` →
+**Settings** → **Domains & Routes** → **Add** → **Route** → zone: the
+brand's zone; one route for each pattern of the table above, Worker
+`yc-front-door`, failure mode fail closed. The same dialog is on the zone's
+own **Workers Routes** page (**Add route**): Route, Worker, and a folded
+**Request limit failure mode** with "Fail closed (block)" and "Fail open
+(proceed)" — "Fail closed (block)" was the one already chosen when a route
+was added by hand (2026-12-19); unfold it and read it before **Save**.
+
+Why fail closed, and what `check` and `prove` cannot see: Cloudflare's
+Workers limits page (read 2026-12-09) gives a Free-plan account "a daily
+request limit of 100,000 requests, resetting at midnight UTC", and two things
+a route can do past it — fail open, "Bypasses the Worker. Requests behave as
+if no Worker is configured.", or fail closed, "Returns a Cloudflare `1027`
+error page. Use this for security-critical Workers." — set per route ("You
+can configure the fail mode by toggling the corresponding route"). The page
+does not say which one a new route gets. On a public host "as if no Worker is
+configured" means the brand's own site answers the path. `check` and `prove`
+do not read a route's failure mode: with a fail-open diagnostic route and the
+account past its limit, `prove`'s requests carrying the session key would go
+to the brand's site. Do not run `prove` on a day the account is near its
 daily limit.
 
 Routes, never a Custom Domain, and never `<host>/*`: either hands the whole
 hostname — the brand's own site — to the Worker and so to the app. `check`
 marks both ✗, and any other route of the hostname that names `yc-front-door`
-and is not one of the nine.
+and is not in the list; `routes` refuses to work beside them (a vendored
+file's old exact route aside).
 
-When an older Worker already holds routes for these paths:
+When an older Worker already holds routes for these paths (these edits are
+by hand; `routes` refuses while an EXPECTED pattern names the older Worker,
+and only then — an older `<host>/m*` gets a `!` line and the stage goes on):
 
-- a route whose pattern is one of the nine: do not delete and re-add — edit
+- a route whose pattern is in the list: do not delete and re-add — edit
   it in place (the zone → Workers Routes → the route → Edit; wording by
   intent) and change its Worker to `yc-front-door`;
-- an older `<host>/m*` is not one of the nine: DELETE it and add
-  `<host>/m` and `<host>/m/*`. Until it is deleted `check` shows it as a
+- an older `<host>/m*` is not in the list: DELETE it; `routes --apply` then
+  adds `<host>/m` and `<host>/m/*`. Until it is deleted `check` shows it as a
   `!` "route overlapping an expected path";
-- add what the older Worker never had (the diagnostic route).
+- everything the older Worker never had is created by `routes --apply`.
 
 Between the first and the last edit `check --host <host>` ends NO-GO with a
 ✗ "route covering `<host>`" line that lists the expected routes still naming
 the older Worker; that is expected, and it clears when the last one is
-repointed. Routes of the hostname that are neither `yc-front-door`'s nor one
-of the nine are the brand's own and are listed without a mark.
+repointed. Routes of the hostname that are neither `yc-front-door`'s nor in
+the list are the brand's own and are listed without a mark.
 
-- Undo: for each route, change its Worker back to the older one in the same
-  dialog (and put its `/m*` back in place of `/m` and `/m/*`) — or delete
-  the route, after which the brand's own site answers that path.
+- Undo: by hand, in the dashboard — the stage deletes nothing. For each
+  route, change its Worker back to the older one in the same dialog (and put
+  its `/m*` back in place of `/m` and `/m/*`) — or delete the route, after
+  which the brand's own site answers that path.
+  DELETING A ROUTE KILLS EVERY LINK OF THAT KIND ALREADY SENT ON THE HOST:
+  the link in a client's mailbox or text message still names `<host>`, and
+  from then on the brand's own site answers it — a 404 at best. The links
+  are not minted again.
+  `<host>/u/*` above all: while the brand's "Unsubscribe links" switch is on
+  (Config → Brands; `brands.unsub_own_host`), the brand's marketing
+  unsubscribe links are minted on its own host (since BR14b), so deleting
+  that route kills every unsubscribe link in the brand's sent mail. Switch
+  it OFF FIRST — new mail then carries the firm's host — and only then
+  touch the route. The switch is also the immediate remedy whenever `/u/`
+  on the host stops reaching the app for any reason: it stops new dead
+  links at once; the ones already sent stay dead until the route is back.
 
 **(d) `check --host <host>`**
 
@@ -632,16 +800,17 @@ of the nine are the brand's own and are listed without a mark.
 node scripts/frontDoor.js check --host <host>
 ```
 
-For a public row `check` says itself whether the routes are right:
+For a public row `check` says itself whether the routes are right (N is the
+length of the list above):
 
-- ✓ "expected routes of `<host>`: all 9 name yc-front-door", and GO
-  "all 9 of its expected routes name the Worker" → (e).
-- GO "N of its 9 expected routes do not exist: …" names exactly the missing
-  ones → (c), then `check` again. It never points at `prove` while one is
-  missing.
+- ✓ "expected routes of `<host>`: all N name yc-front-door", and GO
+  "all N of its expected routes name the Worker" → (e).
+- GO "K of its N expected routes do not exist: …" names exactly the missing
+  ones and `routes --host <host>` as the next command → (c), then `check`
+  again. It never points at `prove` while one is missing.
 - NO-GO with a ✗: expected routes still naming another Worker (repoint);
   a route or a Custom Domain that sends more of the hostname to
-  `yc-front-door` than the nine (delete it); the routes or the Custom
+  `yc-front-door` than the list (delete it); the routes or the Custom
   Domains "NOT READ" — for a public host an answer that was not read could
   hide the whole hostname going to a Worker, so it is a NO-GO, not a `!`.
 
@@ -705,7 +874,10 @@ path; the unsubscribe page is asked twice without a key for a token that
 does not exist (`/u/` and 22 letters `A`) and must be the app's own page
 both times — `200`, `X-Robots-Tag` with `noindex`, `Cache-Control` with
 `no-store`, the page's own heading "Email preferences" — and not from
-Cloudflare's cache; the redirect check (`/p`) and the `/scripts.js` checks are not run —
+Cloudflare's cache; `/theme.css` is asked twice without a key and must be
+`200` with `Content-Type` `text/css` both times, and not from Cloudflare's
+cache (it is not compared byte for byte with the app's own copy); the
+redirect check (`/p`) and the `/scripts.js` checks are not run —
 one "NOT tested" line each says so; of the path forms it prints, the four
 that are not the diagnostic path as written (`//…`, `/a/../`, `/%2e%2e/`,
 `%66`) are "not sent".
@@ -721,29 +893,51 @@ that are not the diagnostic path as written (`//…`, `/a/../`, `/%2e%2e/`,
 - NO-GO `host_kind`: the app does not know the host as public yet (the row,
   (a)). `cache`: (b). `manage-config`: that route. `unsubscribe`: the route
   `<host>/u/*` (the brand's own site answered). `unsubscribe cache`: an answer for `/u/` came
-  from Cloudflare's cache — (b), the `/u/` clause, and the route. `from_front_door`: step
+  from Cloudflare's cache — (b), the `/u/` clause, and the route. `static file`:
+  `/theme.css` was not `200` `text/css` twice — the route `<host>/theme.css`
+  is missing and the brand's own site answered ((c)). `static file cache`: an
+  answer for `/theme.css` came from Cloudflare's cache — the route is
+  missing, or an answer of the brand's own site stored before the route is
+  still served: `check --host <host>` for the route, then the saved rule
+  against the expression of (b). `from_front_door`: step
   3. `path %2F` "must end in *": the diagnostic route lacks its `*`. On
   any NO-GO that is not this machine's network, put the routes back ((c)'s
   undo) before finding out why.
 
-What `prove` does not test there: the six routes it never asks (`/b/*`,
-`/book/*`, `/api/book/*`, `/m`, `/m/*`, `/api/m/*` — `check` shows they
-exist, not that they work); a POST to `/u/<token>` — whether the
+The `/theme.css` proof is weaker than it looks, twice over. A brand's site
+that has a `/theme.css` of its own answering `200` `text/css` passes it with
+the route MISSING — `check --host <host>`, which reads the routes, is what
+shows the route. And it says nothing of the Cache Rule's static-file clauses
+((b), "What `prove` shows of the rule").
+
+What `prove` does not test there: it asks four paths — the diagnostic
+route, `/api/manage-config`, `/u/<a token that does not exist>` and
+`/theme.css` — and every other route of the list is never asked; its last
+"NOT tested here" line names them, from the list. `check` shows those routes
+exist, not that they work: booking and manage pages and their calls, the
+link pages (`/c/`, `/t/`, `/d/`, `/r/`, `/v/` and `/api/v/`), pages and
+forms (`/p`, `/f/`, the form page, its scripts and `/api/ext/`), and the
+other static files. Also untested: a POST to `/u/<token>` — whether the
 brand's zone (its WAF, Bot Fight Mode) passes a mail client's one-click
 unsubscribe POST untouched: send one POST to a token that does not exist
 and require the app's empty `200`, not a challenge page, before any
 unsubscribe link is minted on the host (done by hand on the first routed
 brand host, 2026-12-19, from one machine: `200`, empty, the app's headers;
-a mail provider's own servers were not the sender); a booking or a manage page as a browser shows
-it; a redirect; anything of the brand's own site.
+a mail provider's own servers were not the sender) — and the same question
+for every other POST the pages make (a form's submit to `/api/ext/`, a
+booking, a `/c/` or `/d/` answer); a page as a browser shows it; a
+redirect; anything of the brand's own site.
 
-**(f) (by hand) A booking link and a manage link**
+**(f) (by hand) One link of each kind**
 
 Open one booking link and one manage link of the brand on `https://<host>`
-in a browser, and book or change nothing that is not a test. That is the
-proof of the six routes `prove` does not ask.
+in a browser, and one link of each other kind the brand sends — a form
+(`/f/<key>`: the page must be styled, which shows the five static routes),
+a page (`/p/<slug>`), a short link, an action or decision link, a video
+page — and book, submit or change nothing that is not a test. That is the
+proof of the routes `prove` does not ask.
 
-The diagnostic route stays: it is one of the nine `check` requires. What
+The diagnostic route stays: it is in the list `check` requires. What
 it exposes: any request the front door passes on for that path gets the app's key gate — `401`
 without a key; a session key holding `sql.ro` unlocks the answer. If it is deleted, `check --host <host>` reports it missing
 and `prove --host <host>` refuses before the session key is sent anywhere.
@@ -2278,7 +2472,7 @@ What it is: the two names go behind the Worker as WHOLE hostnames, each by
 ONE route — `4lsg.com/*` and `www.4lsg.com/*` — while their DNS records
 keep naming Google and are switched to **Proxied**.
 
-- Whole-hostname routes, not the nine path routes of a brand's host: the
+- Whole-hostname routes, not the path routes of a brand's host: the
   app answers every path of these names, and a path left unrouted would
   reach the app without the secret.
 - A ROUTE, not a Custom Domain: a route runs in front of the record that is

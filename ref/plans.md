@@ -769,10 +769,30 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   deleted. The unsubscribe page joined the expected routes (`<host>/u/*`,
   nine in all): that host's ninth route and the `/u/` clause of its Cache
   Rule were added 2026-12-19, and an unknown token answers there as the
-  app's own page; `/c/`,
-  `/t/`, `/d/`, `/v/`, `/p/`, `/f/` and `/r/` are still not routed on a
-  brand's host on someone else's site — a link of those kinds minted on such
-  a host reaches the brand's own site.
+  app's own page. Since S5h the expected routes of a brand's host on someone
+  else's site are every path the app's landing allowlist serves but
+  `/favicon.ico` (`PUBLIC_ROUTE_PATHS`, held to `landingAllowed` by a test),
+  and `node scripts/frontDoor.js routes --host <host>` prints the Cache Rule
+  expression and creates the missing routes. The two vendored files of the
+  form page are routed each by its full name (a folder route would take a
+  tenant's own `/js/vendor/…` files), so A VERSION BUMP OF A VENDORED FILE
+  CHANGES THE LIST: the new exact route goes into `PUBLIC_ROUTE_PATHS`, and
+  on every brand host the new Cache Rule expression is saved and
+  `routes --host <host> --apply` is run BEFORE the deploy that serves the
+  new file name, or the forms on brand hosts lose that file; the old name's
+  route is deleted by hand after the deploy (the runbook's "When a vendored
+  file gets a new version"; the test's failure says the same). THAT HOST
+  STILL HAS ITS NINE:
+  until its Cache Rule holds the new expression and `routes --host
+  virtualmediationcenter.com --apply` has run, `check --host` names the
+  missing routes (GO to the routes stage, never to `prove`), and a `/c/`,
+  `/t/`, `/d/`, `/r/`, `/v/`, `/p/` or `/f/` link minted on it reaches the
+  brand's own site. The stage's one write is UNVERIFIED against the real API
+  (whether the create call accepts the failure mode, whether the list
+  reports it): the first real run settles both, and the runbook says what to
+  read in the dashboard meanwhile. Not routable by paths at all: a page at
+  the root of the hostname and a Host-routes address — a link subdomain
+  handed whole to the app is the way for those.
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):
   - **Set `accept` (by env) BEFORE the first route.** In `off` behind the
     Worker every limiter keys on Cloudflare's egress address — one bucket for

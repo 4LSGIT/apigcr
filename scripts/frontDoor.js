@@ -16,6 +16,10 @@
  *   node scripts/frontDoor.js host    --portal [--brand N] --apply --host H
  *                                                         the hosts row (role portal) for H: the client portal of brand N,
  *                                                         or the firm's own without --brand
+ *   node scripts/frontDoor.js routes  --host H [--apply]  a brand's public host on someone else's site: its path
+ *                                                         routes — the missing ones, the ones there, and the whole
+ *                                                         Cache Rule expression; --apply creates the MISSING routes
+ *                                                         (the API token) and never edits or deletes one
  *   node scripts/frontDoor.js prove   --host H            read-only: what the origin sees through H
  *   node scripts/frontDoor.js prove   --direct            read-only: what the origin sees with no Worker
  *   node scripts/frontDoor.js platform                    read-only: is the platform zone ready for client hostnames
@@ -61,8 +65,10 @@
  * is what the numbered runbook steps are for. A BRAND'S PUBLIC host whose
  * website lives elsewhere has only some PATHS routed to the Worker (zone
  * routes with path patterns): `host --public --brand N` writes its row,
- * `check --host` counts it as routed when a route of that hostname names the
- * Worker, and `prove --host` picks its proofs by the ROLE of the host's active
+ * `routes --host` creates the path routes that are missing (the list is lib
+ * PUBLIC_ROUTE_PATHS; the Cache Rule stays by hand, its expression printed),
+ * `check --host` counts it as routed when every expected route of that
+ * hostname names the Worker, and `prove --host` picks its proofs by the ROLE of the host's active
  * row — for a public row it asks only paths that are routed (runbook, "A
  * brand's public host on someone else's site"). A FIRM's public host (a public
  * row with no brand and no custom hostname id) is the app on every path: the
@@ -207,6 +213,9 @@ const PUBLIC_RUNBOOK = 'runbook, "A brand\'s public host on someone else\'s site
 // routes/pageLanding.js: on a public host a credentialed path carries X-Robots-Tag noindex] — all upper case: no real token is
 const PUBLIC_UNSUB_DEAD = '/u/AAAAAAAAAAAAAAAAAAAAAA';
 const PUBLIC_UNSUB_MARK = 'Email preferences';   // [src routes/unsubActions.js neutralPage: its title and its heading]
+// a routed static file of a public host: asked by prove to catch a MISSING ROUTE (the brand's own answer, or one in
+// Cloudflare's cache). It does not show the Cache Rule: behind a route the Worker fetches the app with no-store.
+const PUBLIC_ASSET = '/theme.css';
 const PORTAL_RUNBOOK = 'runbook, "A portal host"';
 // What `prove` asks of a portal host besides the diagnostic route — each is the app's own answer there
 // (routes/pageLanding.js portalAllowed / servePortalHost): a page and a script of public/portal, the one
@@ -247,7 +256,7 @@ const ALL_TOKEN_VARS = Object.freeze([ZONE_TOKEN_VAR, ...API_TOKEN_VARS]);
 const HOSTNAME_ACTIONS = ['add', 'status', 'remove', 'release'];
 const DCV_METHODS = Object.freeze(['http', 'txt']);
 const ZONE_ACCOUNTS = Object.freeze(['platform', 'other']);
-const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'prove', 'platform', 'hostname', 'zone'];
+const STAGES = ['check', 'status', 'deploy', 'secret', 'rotate', 'host', 'routes', 'prove', 'platform', 'hostname', 'zone'];
 const UPLOAD_BYTES = 20 * 1024 * 1024;
 const LOG_LIMIT = 1000;
 // Not application/octet-stream: a pathless express.raw for that type, mounted by
@@ -329,6 +338,11 @@ function parseArgs(argv) {
   if (a.brand != null && !a.public && !a.portal && !adds) throw new Stop('--brand goes with --public (a brand\'s public host) or --portal (a brand\'s client portal); an app host belongs to the firm and takes no brand');
   if (a.host != null && !L.isHostname(a.host)) throw new Stop('--host is not a lower-case DNS host name (no scheme, port, path or capitals)');
   if (a.stage === 'host' && !a.host) throw new Stop('host needs --host <hostname>');
+  // `routes`: the path routes of ONE host — a brand's public host on someone else's site; the row says which brand
+  if (a.stage === 'routes') {
+    if (!a.host) throw new Stop(`routes needs --host <a brand's public host>: ${CMD} routes --host <hostname>`);
+    if (a.allowOtherZone || a.appUrl != null) throw new Stop('routes takes --host and --apply: it reads the host\'s row and its zone\'s routes, and writes nothing to the database');
+  }
   if (a.stage === 'prove' && !a.host && !a.direct) throw new Stop('prove needs --host <hostname> or --direct');
   if (a.stage === 'prove' && a.host && a.direct) throw new Stop('prove takes --host or --direct, not both');
   return a;
@@ -812,6 +826,21 @@ async function workerState(ctx) {
 }
 
 /**
+ * A list answer whose own `result_info` says there is more than it returned
+ * (total_count above the rows, or more than one page): NOT the whole list, so
+ * not a list that was read — a route or a Custom Domain on the part not
+ * returned would be judged absent. → why (text) | ''
+ */
+function listCutShort(body) {
+  const info = body && body.result_info;
+  if (!info || typeof info !== 'object') return '';
+  const n = body.result.length;
+  if (Number(info.total_count) > n) return `the answer holds ${n} of ${Number(info.total_count)} — a part of a list is not the list`;
+  if (Number(info.total_pages) > 1) return `the answer is page 1 of ${Number(info.total_pages)} — a part of a list is not the list`;
+  return '';
+}
+
+/**
  * Routes of the zone, the Custom Domains of `host` (or of the zone when no
  * host is asked about), and the Worker's workers.dev switch — by API GET.
  * A Custom Domain makes the Worker the origin of the whole hostname; it is the
@@ -831,15 +860,21 @@ async function cloudflareTriggers(ctx, host) {
   // [docs 2026-12-10, List Zones: result[].name, result[].status = initializing | pending | active | moved]
   const zr = z.body.result.find((x) => x && x.name === zoneName);
   if (!zr) { res.notes.push(`zone ${zoneName} unread (Cloudflare answered with another zone's name)`); return res; }
+  // the answer's own account, as accountZone compares it: the `account.id` filter of the request is not proof
+  if (String((zr.account || {}).id || '').toLowerCase() !== cfg.account) { res.notes.push(`zone ${zoneName} is not in the configured account (Cloudflare lists it under another account, or under none)`); return res; }
   if (zr.status !== 'active') { res.notes.push(`zone ${zoneName} is "${String(zr.status).slice(0, 20)}" at Cloudflare, not active — its routes do nothing, so nothing of it counts as read`); return res; }
   res.zone = { name: zoneName, id: zr.id, plan: (zr.plan || {}).name || null };
   // [docs 2026-12-09: GET /accounts/:id/workers/domains, filters hostname / zone_id; result[].hostname / .service]
   const dm = await ctx.cfGet(`/accounts/${cfg.account}/workers/domains?${host ? `hostname=${encodeURIComponent(host)}` : `zone_id=${res.zone.id}`}`);
   if (dm.error || !dm.body || !dm.body.success || !Array.isArray(dm.body.result)) res.notes.push(`custom domains of ${zoneName} unread (${dm.error || 'HTTP ' + dm.status})`);
+  else if (listCutShort(dm.body)) res.notes.push(`custom domains of ${zoneName} unread (${listCutShort(dm.body)})`);
   else res.domains = dm.body.result.map((x) => ({ hostname: String(x.hostname || '').toLowerCase(), service: x.service || null }));
   const r = await ctx.cfGet(`/zones/${res.zone.id}/workers/routes`);
   if (r.error || !r.body || !r.body.success || !Array.isArray(r.body.result)) { res.notes.push(`routes of ${zoneName} unread (${r.error || 'HTTP ' + r.status})`); return res; }
-  res.routes = r.body.result.map((x) => ({ pattern: x.pattern, script: x.script || null }));
+  if (listCutShort(r.body)) { res.notes.push(`routes of ${zoneName} unread (${listCutShort(r.body)})`); return res; }
+  // failOpen only when the answer carries it as a boolean [docs 2026-12-20, changelog 2025-04-15: a route's result holds
+  // request_limit_fail_open]; UNVERIFIED that the LIST carries it — a route without it is "not said", never "closed"
+  res.routes = r.body.result.map((x) => ({ pattern: x.pattern, script: x.script || null, ...(x && typeof x.request_limit_fail_open === 'boolean' ? { failOpen: x.request_limit_fail_open } : {}) }));
   return res;
 }
 
@@ -971,8 +1006,8 @@ function nextStep(st) {
     // st.missing: the expected path routes (lib PUBLIC_ROUTE_PATHS) that do not name the Worker; not a list = the routes were not read
     const all = L.PUBLIC_ROUTE_PATHS.length;
     if (!Array.isArray(st.missing)) return go(`mode ${st.mode}, ${hostArg} is a public host; its routes were not read (the ! line above).`, `put that right, then ${CMD} check --host ${hostArg}`);
-    if (st.missing.length === all) return go(`mode ${st.mode}, ${hostArg} is a public host; none of its ${all} expected routes exists.`, `Fred: ${PUBLIC_RUNBOOK} (the Cache Rule, then the path routes), then ${CMD} check --host ${hostArg}`);
-    if (st.missing.length) return go(`mode ${st.mode}, ${hostArg} is a public host; ${st.missing.length} of its ${all} expected routes do not exist: ${st.missing.map((p) => hostArg + p).join(', ')}.`, `Fred: ${PUBLIC_RUNBOOK}, step (c) — add them, each to ${WORKER}, then ${CMD} check --host ${hostArg}`);
+    if (st.missing.length === all) return go(`mode ${st.mode}, ${hostArg} is a public host; none of its ${all} expected routes exists.`, `${CMD} routes --host ${hostArg} (it prints the Cache Rule to set first, by hand, and --apply creates the routes: ${PUBLIC_RUNBOOK})`);
+    if (st.missing.length) return go(`mode ${st.mode}, ${hostArg} is a public host; ${st.missing.length} of its ${all} expected routes do not exist: ${st.missing.map((p) => hostArg + p).join(', ')}.`, `${CMD} routes --host ${hostArg} (it prints the Cache Rule expression to save first, by hand, and --apply creates the missing routes: ${PUBLIC_RUNBOOK}, steps (b) and (c))`);
     return go(`mode ${st.mode}, ${hostArg} is a public host and all ${all} of its expected routes name the Worker.`, `${CMD} prove --host ${hostArg}`);
   }
   if (st.unread === true) return go(`mode ${st.mode}, ${hostArg} is an app host; its routes or its Custom Domains were not read (the ! line above).`, `put that right, then ${CMD} check --host ${hostArg}`);
@@ -1550,6 +1585,143 @@ async function hostPublic(ctx, conn, host) {
   const isPrimary = Number(r.row.is_primary) === 1;
   out(`  ✓ inserted ${host} as a public host of ${L.brandLabel(r.brand)}, ${primary(isPrimary ? 1 : 0)} (id ${r.row.id})`);
   return go(`${host} is a public host of ${L.brandLabel(r.brand)} (id ${r.row.id})${isPrimary ? ', and its primary: the brand\'s client links are minted on it unless brands.public_url names another base' : ''}. Every instance reads the host list again within 60 s — wait a minute before routing.`, next);
+}
+
+/** Why a Workers Routes call is not a success, safe to print: a 401 / 403 names the permission THIS call needs. */
+function routeWhy(r) {
+  if (r && !r.error && (r.status === 401 || r.status === 403)) return `HTTP ${r.status}: Cloudflare refused the API token — it is not a live token, or it lacks "Workers Routes: Edit" on the brand's zone (the token comes from ${API_TOKEN_VARS.join(', else ')})`;
+  return cfWhy(r);
+}
+
+/**
+ * `routes --host H`: the PATH ROUTES of a brand's public host on someone
+ * else's site (lib PUBLIC_ROUTE_PATHS — every path the app's landing
+ * allowlist serves, `/favicon.ico` aside).
+ *
+ * Read-only: the expected routes that name the Worker, the ones that do not
+ * exist, and the WHOLE expression of the Cache Rule that goes with them
+ * (lib publicCacheRuleExpression — the rule itself stays by hand: this stage
+ * neither reads nor writes it).
+ *
+ * --apply creates the MISSING routes and nothing else: one POST each to
+ * `/zones/<zone>/workers/routes` with the API token, `{ pattern, script,
+ * request_limit_fail_open: false }` [docs 2026-12-20: Workers "Create Route"
+ * takes pattern and script; a route's result carries request_limit_fail_open
+ * — UNVERIFIED that the create call accepts the field, so the answer and the
+ * list read afterwards are what is believed, and a route Cloudflare reports
+ * as failing OPEN is a NO-GO]. It never edits and never deletes a route.
+ *
+ * REFUSED, before anything is asked of Cloudflare: a name that is not an
+ * ACTIVE PUBLIC row of a BRAND — no row, a row that is off, an app host, a
+ * portal host, the firm's own public host (the app on every path: one route
+ * `<host>/*`), a client's own hostname (its zone is not ours). And, from
+ * Cloudflare's lists: a hostname that is a Custom Domain or has a route
+ * sending the whole of it (or more of it than the expected paths) to the
+ * Worker, and an expected pattern that names another Worker or none — the
+ * hands that put those there take them away (check --host says which).
+ *
+ * Run again it writes nothing: only what the list read at the start lacks is
+ * created, and the list is read again after the last write and judged.
+ */
+async function stageRoutes(ctx) {
+  const { out, args } = ctx;
+  const host = args.host;
+  const tail = 'Nothing was written';
+  const all = L.PUBLIC_ROUTE_PATHS.length;
+  const conn = await ctx.db();
+  await L.assertHostsShape(conn);
+  const rows = await L.readHosts(conn);
+  const clientIds = await L.clientHostIds(conn);
+  if (clientIds.has(host)) throw new Stop(`${host} is a client's own hostname (its row carries a custom hostname id): its zone is not ours and the whole hostname reaches the Worker through the platform zone — it has no path routes (${CMD} hostname status --host ${host}). ${tail}`);
+  const any = rows.filter((r) => r.hostname === host);
+  const row = any.find((r) => r.status === 'active');
+  if (!any.length) throw new Stop(`${host} has no hosts row — path routes are for a brand's public host: ${CMD} host --public --brand <id> --host ${host} --allow-other-zone first (${PUBLIC_RUNBOOK}, step (a)). ${tail}`);
+  if (!row) throw new Stop(`the hosts row of ${host} is '${String(any[0].status).slice(0, 20)}', not active — the app does not serve the host, and a routed host without an active row is refused (421). ${tail}`);
+  const role = L.roleOf(row);
+  if (role !== 'public') throw new Stop(`${host} is ${role === 'app' ? 'an app' : role === 'portal' ? 'a portal' : `a '${String(row.role).slice(0, 40)}'`} host, not a brand's public host: ${role === 'app' || role === 'portal' ? `the WHOLE hostname goes to the Worker (a Custom Domain or the route ${host}/*), never path routes` : 'this stage will not guess what it is'}. ${tail}`);
+  if (row.brand_id == null) throw new Stop(`${host} is a public host of the FIRM (its row carries no brand): the app answers every path of it, so it takes the one route ${host}/* (${FIRM_RUNBOOK}), never path routes. ${tail}`);
+  out(`  ✓ ${ctx.dbLabel || 'the database'}: ${host} is an active public host of brand ${row.brand_id} (id ${row.id})`);
+  if (args.apply) {
+    await assertLandedTree(ctx, 'routes');
+    await assertAccountZone(ctx);
+  }
+  const show = (list) => list.map((r) => `${r.pattern} → ${r.script || '(no Worker)'}`).join('; ');
+  /** The zone's lists, read and sorted → { trig, ws, pr } | { why } */
+  const read = async () => {
+    const trig = await cloudflareTriggers(ctx, host);
+    if (!trig.zone || !trig.routes || !trig.domains) return { why: trig.notes.join('; ') || 'no answer' };
+    return { trig, ws: wholeHostState(trig.routes, trig.domains, host), pr: publicRouteState(trig.routes, host) };
+  };
+  /**
+   * A route of ours for ONE vendored file that is no longer expected: what a version bump leaves behind (the list names
+   * each vendored file exactly, and this stage deletes nothing). The stage works beside it — the new name's route must
+   * exist before the deploy that serves it, while pages already open still ask for the old one. Every other extra route
+   * of ours is refused.
+   */
+  const stale = (s) => s.pr.extraOurs.filter((r) => { const x = L.routeSplit(r.pattern); return x.scheme === '' && x.host === host && /^\/(?:css|js)\/vendor\/[^*/]+$/.test(x.path); });
+  const wide = (s) => s.pr.extraOurs.filter((r) => !stale(s).includes(r));
+  /** What this stage will not work beside: each is somebody's hands to undo, and `check --host` marks it ✗. → text | null */
+  const refusal = (s) => {
+    if (s.ws.domain || s.ws.otherDomains.length) return `${host} is a Custom Domain of ${s.ws.domain ? WORKER : 'another Worker'}: the WHOLE hostname has that Worker for its origin, and path routes mean nothing beside it. Remove the Custom Domain by hand first (${CMD} check --host ${host})`;
+    if (wide(s).length) return `a route sends more of ${host} to ${WORKER} than the expected paths: ${show(wide(s))} — pages of the brand's own site go to the app. Delete it by hand first; this stage deletes nothing (${CMD} check --host ${host})`;
+    if (s.pr.foreign.length) return `an expected route of ${host} names another Worker or none: ${show(s.pr.foreign)}. Repoint each to ${WORKER} in place, by hand (${PUBLIC_RUNBOOK}, step (c)); this stage edits no route`;
+    return null;
+  };
+  const s0 = await read();
+  if (s0.why) throw new Stop(`the zone of ${host}, its routes or its Custom Domains could not be read (${s0.why}) — the zone must be a zone of the configured account, found by the host's last two labels (${PUBLIC_RUNBOOK}). ${tail}`);
+  const no = refusal(s0);
+  if (no) throw new Stop(`${no}. ${tail}`);
+  const absent = s0.pr.missing.slice();
+  out(`  · zone ${s0.trig.zone.name}: in the configured account`);
+  out(`  ${s0.pr.ours.length === all ? '✓' : '·'} expected routes of ${host} that name ${WORKER}: ${s0.pr.ours.length} of ${all}${s0.pr.ours.length ? ` — ${s0.pr.ours.map((r) => r.pattern).join('  ')}` : ''}`);
+  if (s0.pr.overlap.length) out(`  ! route overlapping an expected path of ${host}: ${show(s0.pr.overlap)} — not ${WORKER}'s and not an expected pattern; this stage leaves it as it is (${CMD} check --host ${host})`);
+  if (stale(s0).length) out(`  ! route of ${WORKER} for a vendored file the list no longer names: ${show(stale(s0))} — left as it is (a version bump's old file name). Delete it by hand once the deploy serving the new name is live; until then ${CMD} check --host ${host} marks it ✗`);
+  out(`  ${absent.length ? '!' : '✓'} expected routes of ${host} that do not exist: ${absent.length ? absent.map((p) => host + p).join('  ') : 'none'}`);
+  out(`  · the Cache Rule of the zone (Bypass cache) is set BY HAND and BEFORE the routes — this stage neither reads nor writes it (${PUBLIC_RUNBOOK}, step (b)). Its whole expression for ${host}:`);
+  out(`      ${L.publicCacheRuleExpression(host)}`);
+  const openNow = (s) => s.pr.ours.filter((r) => r.failOpen === true);
+  const openText = (list) => `${list.length} route(s) of ${host} naming ${WORKER} FAIL OPEN (past the account's daily request limit the brand's own site would answer them): ${list.map((r) => r.pattern).join(', ')} — set each to "Fail closed (block)" by hand (${PUBLIC_RUNBOOK}, step (c)); this stage edits no route`;
+
+  // every expected route of ours whose failure mode nobody stated: the list does not carry it, and no create answer of this run said `false`
+  const saidClosed = new Set();
+  const darkOf = (s) => s.pr.ours.filter((r) => typeof r.failOpen !== 'boolean' && !saidClosed.has(r.pattern)).map((r) => r.pattern);
+  const sayDark = (s) => { const d = darkOf(s); if (d.length) out(`  ! Cloudflare did not state the failure mode of ${d.length} route(s) of ${host} naming ${WORKER}: ${d.join('  ')} — read each once in the dashboard: "Fail closed (block)" (${PUBLIC_RUNBOOK}, step (c))`); return d; };
+
+  if (!args.apply) {
+    sayDark(s0);
+    if (openNow(s0).length) return noGo(`${openText(openNow(s0))}. ${tail}.`);
+    if (!absent.length) return go(`all ${all} expected routes of ${host} name ${WORKER}; nothing to create.`, `${CMD} check --host ${host}`);
+    return go(`CHECK passed, nothing written. --apply will create ${absent.length} route(s) to ${WORKER}, fail closed: ${absent.map((p) => host + p).join(', ')}. Save the Cache Rule expression above in the zone FIRST, by hand.`, `${CMD} routes --host ${host} --apply`);
+  }
+
+  // --apply: only what the list read above lacks, in the list's order; the first call that is not a success ends the writing
+  const made = [];
+  let stopped = null;
+  let stoppedOnToken = false;   // a 401 / 403: the token, said in the reason itself — not a request the API refuses as such
+  if (absent.length) ctx.apiToken('Cloudflare\'s Workers Routes API', 'a token with "Workers Routes: Edit" on the brand\'s zone');
+  for (const p of absent) {
+    const pattern = host + p;
+    out(`  → POST the route ${pattern} → ${WORKER} (fail closed)`);
+    const r = await ctx.cfApi('POST', `/zones/${s0.trig.zone.id}/workers/routes`, { pattern, script: WORKER, request_limit_fail_open: false });
+    if (!cfOk(r)) { stoppedOnToken = !!r && !r.error && (r.status === 401 || r.status === 403); stopped = `${pattern}: ${routeWhy(r)}`; out(`  ✗ ${stopped}`); break; }
+    made.push(pattern);
+    const said = r.body.result && typeof r.body.result === 'object' ? r.body.result.request_limit_fail_open : undefined;
+    if (said === false) saidClosed.add(pattern);
+  }
+  if (!absent.length) out('  · nothing to create: no request that changes anything was sent');
+  // the end state, read again and judged — never taken from the answers of the calls above
+  const s1 = absent.length ? await read() : s0;
+  if (s1.why) return noGo(`${made.length} call(s) answered that a route was created${made.length ? ` (${made.join(', ')})` : ''}${stopped ? `, then a call failed (${stopped})` : ''}, and the zone's routes could not be read again (${s1.why}) — what stands now is not shown. Run ${CMD} routes --host ${host} --apply again: it creates only what is missing.`);
+  // what this run created is read from the list, not from the answers: a call whose answer was lost may have written
+  const created = absent.filter((p) => s1.pr.ours.some((r) => r.path === p)).map((p) => host + p);
+  const wrote = created.length ? `${created.length} route(s) were created (${created.join(', ')})` : 'no route was created';
+  const dark = sayDark(s1);   // judged on the list read again, over every route of ours — said on the NO-GO paths below too
+  const no1 = refusal(s1);
+  if (no1) return noGo(`${wrote}; read again, ${no1}.`);
+  if (s1.pr.missing.length) return noGo(`${wrote}${stopped ? `, then a call failed (${stopped})` : ''}; ${s1.pr.missing.length} of the ${all} expected routes of ${host} still do not exist: ${s1.pr.missing.map((p) => host + p).join(', ')}. Run ${CMD} routes --host ${host} --apply again: it creates only what is missing.${stopped && !stoppedOnToken ? ` The same reason twice in a row means the API refuses the request itself: create the routes in the dashboard (${PUBLIC_RUNBOOK}, step (c)).` : ''}`);
+  if (openNow(s1).length) return noGo(`${wrote}; ${openText(openNow(s1))}.`);
+  if (created.length) out(`  ✓ read again: all ${all} expected routes of ${host} name ${WORKER}`);
+  return go(`${created.length ? `${created.length} route(s) created; ` : ''}all ${all} expected routes of ${host} name ${WORKER}${created.length ? '' : '; nothing was written'}${dark.length ? ` — the failure mode of ${dark.length} route(s) was not stated by Cloudflare: read it in the dashboard (the ! line above)` : ''}.`, `${CMD} check --host ${host}`);
 }
 
 /**
@@ -3131,7 +3303,7 @@ async function stageProve(ctx) {
   const viaAsk = firm && redirect ? postAsk() : {};
   // a public host: only the routed paths reach the Worker; every other path is the brand's own site
   const pub = kind === 'public' && !firm;
-  if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG}, /api/manage-config and ${PUBLIC_UNSUB_DEAD} (a token that does not exist), nothing else`);
+  if (pub) out(`  · ${host} is a PUBLIC host: only its routed paths reach the Worker and the app — the proofs ask ${DIAG}, /api/manage-config, ${PUBLIC_UNSUB_DEAD} (a token that does not exist) and ${PUBLIC_ASSET}, nothing else`);
   // a portal host: the whole hostname is ours and serves the client portal only — the proofs ask paths that exist there
   const portal = kind === 'portal';
   if (portal) out(`  · ${host} is a PORTAL host (${brand == null ? "the firm's" : `brand ${brand}`}): the app serves the client portal there and nothing else — the proofs ask ${DIAG}, ${PORTAL_PAGE}, ${PORTAL_ASSET}, ${PORTAL_BRANDING} and paths that must be 404`);
@@ -3267,8 +3439,8 @@ async function stageProve(ctx) {
     if (i === 0 && a !== `200 ${p}`) fail('path %2F', `the origin saw "${a}" for ${p}`);
   }
 
-  // 5. a redirect passes unfollowed — /p is not a routed path of a public host
-  if (pub) out('  · NOT tested on a public host: that a redirect passes unfollowed (GET /p) — /p is not routed here; the brand\'s own site would answer it.');
+  // 5. a redirect passes unfollowed — on a public host /p is routed, and what it answers is the brand's own page list: not asked
+  if (pub) out('  · NOT tested on a public host: that a redirect passes unfollowed (GET /p) — /p is routed here, and what the app answers for it depends on the brand\'s own pages; no page of the brand is asked.');
   else if (firm) out('  · NOT asked again: that a redirect passes unfollowed — the 302s of the landing boundary above arrived as 302s.');
   else if (portal) {
     // on a portal host /p is not the app host's page list: the app sends it to the public host (or answers 404 when
@@ -3321,6 +3493,20 @@ async function stageProve(ctx) {
       if (c.ok) pass(`${PUBLIC_UNSUB_DEAD} twice: cf-cache-status ${c.seen.join(', ')} — not served from Cloudflare's cache`);
       else fail('unsubscribe cache', `${PUBLIC_UNSUB_DEAD} twice: cf-cache-status ${c.seen.join(', ')} — Cloudflare's cache is in the path of the unsubscribe page (the Cache Rule for ${host} does not name /u/: ${PUBLIC_RUNBOOK})`);
     } catch (e) { fail('unsubscribe', e.message); }
+    // a routed static file: by its type, that a route reaches a stylesheet and not a page of the brand's site; by its
+    // cache status, that no answer stored BEFORE the route (the brand's own) is served. NOT a proof of the Cache Rule's
+    // static clauses — behind the route the Worker fetches with cache 'no-store' [src cloudflare/front-door/src/handler.js],
+    // so the status reads the same with the clause and without — and a brand site with a /theme.css of its own that
+    // answers 200 text/css passes with the route missing: `check` is what shows the route.
+    try {
+      const c = await cacheTwice(ctx, via, PUBLIC_ASSET);
+      const css = (r) => r.status === 200 && /^text\/css\b/i.test(String(r.headers['content-type'] || '').trim());
+      const odd = c.all.find((r) => !css(r)) || c.first;
+      if (c.all.every(css)) pass(`${PUBLIC_ASSET} twice: 200, text/css — the route ${host}${PUBLIC_ASSET} reaches the app's file`);
+      else fail('static file', `${PUBLIC_ASSET} answered ${c.statuses.join(', ')}, content-type "${String(odd.headers['content-type'] || '').slice(0, 40)}" — not 200 text/css both times: the route ${host}${PUBLIC_ASSET} is missing or names another Worker, and the brand's own site answered (${CMD} routes --host ${host})`);
+      if (c.ok) pass(`${PUBLIC_ASSET} twice: cf-cache-status ${c.seen.join(', ')} — not served from Cloudflare's cache`);
+      else fail('static file cache', `${PUBLIC_ASSET} twice: cf-cache-status ${c.seen.join(', ')} — an answer for a routed static file came from Cloudflare's cache: the route ${host}${PUBLIC_ASSET} is missing, or an answer of the brand's own site stored before the route is still served (${CMD} check --host ${host} shows the route; then read the saved Cache Rule against the expression ${CMD} routes --host ${host} prints — ${PUBLIC_RUNBOOK}, step (b))`);
+    } catch (e) { fail('static file', e.message); }
   } else if (portal) {
     out('  · NOT applicable on a portal host: /scripts.js (twice, and against the direct answer) — the staff app\'s script is a 404 there (above). The same proof is made on the portal\'s own script.');
     try {
@@ -3372,7 +3558,12 @@ async function stageProve(ctx) {
     if (d.j) socketLines(ctx, 'direct (no Worker)', d.j);
   } catch (_) { /* reported by prove --direct */ }
   if (firm) out(`  · NOT tested here: a booking page, a form and a manage page in a browser, and an address or a short link of the firm's own on ${host} — open one of each by hand (${FIRM_RUNBOOK}).`);
-  else if (pub) out(`  · Only the paths the zone's routes name reach the app on ${host}; every other path is answered by the brand's own site and was not asked. NOT tested here: a booking and a manage page in a browser — open one of each on the host by hand.`);
+  else if (pub) {
+    // from the list itself: the expected routes none of the four paths asked above falls under
+    const asked = [DIAG, '/api/manage-config', PUBLIC_UNSUB_DEAD, PUBLIC_ASSET];
+    const unasked = L.PUBLIC_ROUTE_PATHS.filter((p) => !asked.some((a) => L.routeCoversUrl(host + p, host, a)));
+    out(`  · Only the paths the zone's routes name reach the app on ${host}; every other path is answered by the brand's own site and was not asked. NOT tested here: ${unasked.length} of the ${L.PUBLIC_ROUTE_PATHS.length} routed kinds are never asked (${unasked.join('  ')}) — check shows those routes exist, not that they work: booking and manage pages, link pages (/c/, /t/, /d/, /r/, /v/), pages and forms (/p, /f/, the form page and its files). Open one of each kind the brand uses on the host by hand.`);
+  }
   else if (portal) out(`  · NOT tested here: the portal in a browser (the brand's logo, a login code), a short link or a migrated public path (302 to the public host), and a request that reaches an instance before its first load of the host list — ${PORTAL_RUNBOOK}, "What prove cannot see".`);
   else out('  · NOT tested here: a login through the host (Set-Cookie) — sign in at the host by hand (runbook step 8).');
 
@@ -3382,7 +3573,7 @@ async function stageProve(ctx) {
   if (fails.length) return noGo(`${fails.length} proof(s) failed through ${host}: ${[...new Set(fails)].join(', ')}.${local}`);
   if (portal) return go(`every proof passed through the portal host ${host}.`, `Fred: open https://${host}${PORTAL_PAGE} by hand — the ${brand == null ? "firm's" : "brand's"} logo, then request a code (${PORTAL_RUNBOOK})`);
   if (firm) return go(`every proof passed through the firm's public host ${host}${crossHost ? '' : ' — EXCEPT the cross-host cache proof, which was not made (the ! line above)'}.`, `Fred: open a booking link, a form and a manage link on ${host} by hand (${FIRM_RUNBOOK})`);
-  if (pub) return go(`every proof passed through the public host ${host}.`, `Fred: open a booking link and a manage link on ${host} by hand (${PUBLIC_RUNBOOK})`);
+  if (pub) return go(`every proof passed through the public host ${host}.`, `Fred: open a booking link, a manage link and one link of each other kind the brand uses on ${host} by hand (${PUBLIC_RUNBOOK})`);
   return go(`every proof passed through ${host}.`, 'Fred: sign in at the host by hand (runbook step 8)');
 }
 
@@ -3872,7 +4063,7 @@ async function main(argv, deps = {}) {
     ctx.out(`front door — ${args.stage}${args.action ? ' ' + args.action : ''}${args.apply ? ' --apply' : ' (read-only)'}${args.host ? ` — ${args.host}` : ''}${ctx.stub ? '   [REHEARSAL: stand-in Cloudflare API, scratch database]' : ''}`);
     const cfg = await ctx.loadConfig();
     ctx.out(`  · config: ${ctx.configPath}; account ${ctx.masker.mask(cfg.account)}`);
-    const fn = { check: stageCheck, deploy: stageDeploy, secret: (c) => stageSecret(c, { rotate: false }), rotate: (c) => stageSecret(c, { rotate: true }), host: stageHost, prove: stageProve, platform: stagePlatform, hostname: stageHostname, zone: stageZone }[args.stage];
+    const fn = { check: stageCheck, deploy: stageDeploy, secret: (c) => stageSecret(c, { rotate: false }), rotate: (c) => stageSecret(c, { rotate: true }), host: stageHost, routes: stageRoutes, prove: stageProve, platform: stagePlatform, hostname: stageHostname, zone: stageZone }[args.stage];
     result = await fn(ctx);
   } catch (err) {
     const safe = ctx ? ctx.masker.mask(err && err.message) : L.makeMasker().mask(err && err.message);
@@ -3890,7 +4081,7 @@ async function main(argv, deps = {}) {
   return { ok: result.ok, line };
 }
 
-module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, groupPrimary, redirectsToPrimary, dnsAsk, zoneRecords, FIRM_DEAD_ENDS, PUBLIC_UNSUB_DEAD, FIRM_OPEN, FIRM_ASSET, CROSS_HOST_PATH, FIRM_RUNBOOK, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, ZONE_TOKEN_VAR, ALL_TOKEN_VARS, DCV_METHODS, directRoad, proveTarget, stubDns, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
+module.exports = { main, parseArgs, request, makeContext, interrupt, nextStep, routesFor, wholeHostState, groupPrimary, redirectsToPrimary, dnsAsk, zoneRecords, FIRM_DEAD_ENDS, PUBLIC_UNSUB_DEAD, PUBLIC_ASSET, STAGES, FIRM_OPEN, FIRM_ASSET, CROSS_HOST_PATH, FIRM_RUNBOOK, publicRouteState, platformRouteState, cfWhy, keyedSender, CLIENT_DEAD_ENDS, CLIENT_OPEN, API_TOKEN_VARS, ZONE_TOKEN_VAR, ALL_TOKEN_VARS, DCV_METHODS, directRoad, proveTarget, stubDns, HOSTNAME_ACTIONS, PUBLIC_KEY_PATH, PORTAL_404, PORTAL_PAGE, PORTAL_ASSET, PORTAL_BRANDING, notOurKeyGate, notOurMisdirect, modeRefusal, APP_UNKNOWN_HOST_STATUS, APP_UNKNOWN_HOST_BODY, APP_REFUSAL_HEADER, APP_REFUSAL_UNKNOWN_HOST, APP_NO_KEY_ERROR, APP_DIAG_CACHE_CONTROL, SIGNALS, WORKER, DIAG, STAGES, UPLOAD_BYTES, PROOF_TYPE };
 
 if (require.main === module) {
   for (const sig of SIGNALS) process.on(sig, () => interrupt(sig));

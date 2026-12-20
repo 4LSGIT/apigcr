@@ -545,16 +545,65 @@ function routeMightTake(pattern, host, path) {
 
 /**
  * The paths of a brand's public host that are routed to the Worker — every
- * one the app serves there and no other (routes/pageLanding.js: the booking
- * shell and its API, the manage shell and its API, the manage page's config,
- * the email unsubscribe page with its two POSTs (`/u/<token>`,
- * `/u/<token>/prefs` — one route, a route matches every method), and the
- * diagnostic route `prove` asks). `/m` and `/m/*`, never `/m*`: that one
- * would take /media… and /mediation… of the brand's own site; `/u/*` takes
- * only paths under `/u/`, never `/uploads…`.
- * `check` requires a route `<host><path>` naming the Worker for each.
+ * one the app's landing allowlist serves there (routes/pageLanding.js
+ * landingAllowed) but `/favicon.ico`, which stays the brand's own site's.
+ * tests/frontDoorScript.test.js holds the two together: a sample request for
+ * every line of the allowlist must be covered by a route here, and the count
+ * of the allowlist's lines is pinned, so a path added there without a route
+ * here fails the suite.
+ *
+ * A route pattern is matched against the WHOLE URL, query string included,
+ * and one route takes every method. So:
+ *   - a prefix is a FOLDER, never a bare letter: `/m` and `/m/*`, never `/m*`
+ *     (it would take /media… and /mediation… of the brand's own site); `/p`
+ *     and `/p/*`, never `/p*` (/pricing…); `/u/*` never /uploads…; `/c/*`
+ *     never /contact; `/t/*` never /tag/…; `/f/*` never /faq; `/d/*`, `/r/*`
+ *     and `/v/*` alike. `/m?…` and `/p?…` stay the brand's own site's: the
+ *     app's pages never ask them that way;
+ *   - `/forms/render.html*` ends in `*` because that page is only ever asked
+ *     WITH a query string [src routes/f.js: 302 /forms/render.html?form_key=…];
+ *     `/forms/hooks/*` is that page's per-form scripts. `/forms` itself and
+ *     every other path under it stay the brand's;
+ *   - the three files the pages name with no query string are EXACT routes:
+ *     `/theme.css`, `/css/yc-forms.css`, `/js/yc-forms.js` [src
+ *     public/forms/render.html, pinned by the test]. With a query string they
+ *     would be the brand's own site's; a cache-buster added to one of those
+ *     tags needs its route to gain a `*`;
+ *   - the two vendored files are EXACT routes too, each by its full name —
+ *     never a folder route: `/js/vendor/*` would hand a tenant's own
+ *     /js/vendor/… files to the app the moment the route is saved. So a
+ *     VERSION BUMP of a vendored file CHANGES THIS LIST: the new name's route
+ *     (and Cache Rule clause) must exist on every brand host BEFORE the
+ *     deploy that serves the new name, or forms there lose the file; the old
+ *     name's route is deleted by hand afterwards (the drift guard in
+ *     tests/frontDoorScript.test.js says so when it fails);
+ *   - the diagnostic route `prove` asks stays LAST, and ends in `*` because
+ *     it is asked with a query string.
+ * `check` requires a route `<host><path>` naming the Worker for each; the
+ * `routes` stage creates the missing ones; publicCacheRuleExpression is the
+ * Cache Rule of the same list.
  */
-const PUBLIC_ROUTE_PATHS = Object.freeze(['/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/u/*', '/api/readonly/front-door*']);
+const PUBLIC_ROUTE_PATHS = Object.freeze([
+  '/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/u/*',
+  '/c/*', '/t/*', '/d/*', '/r/*', '/v/*', '/api/v/*', '/p', '/p/*', '/f/*',
+  '/forms/render.html*', '/forms/hooks/*', '/api/ext/*',
+  '/theme.css', '/css/yc-forms.css', '/js/yc-forms.js', '/css/vendor/bootstrap-5.3.3.min.css', '/js/vendor/sweetalert2-11.26.25.all.min.js',
+  '/api/readonly/front-door*',
+]);
+
+/**
+ * The expression of the Cache Rule ("Bypass cache") that goes with the path
+ * routes of public host `host`, from the same list: an exact route is
+ * `http.request.uri.path eq`, a route ending in `*` is `starts_with` on what
+ * stands before the `*`. `http.request.uri.path` carries no query string, so
+ * an exact clause also covers the path asked with one — wider than its route,
+ * never narrower. The runbook prints the same text (pinned by the test).
+ */
+function publicCacheRuleExpression(host) {
+  if (!isHostname(host)) throw new Error('publicCacheRuleExpression: not a host name');
+  const clause = (p) => (p.endsWith('*') ? `starts_with(http.request.uri.path, "${p.slice(0, -1)}")` : `http.request.uri.path eq "${p}"`);
+  return `(http.host eq "${host}" and (${PUBLIC_ROUTE_PATHS.map(clause).join(' or ')}))`;
+}
 
 /** Is `pattern` exactly one of the expected routes of public host `host`? → its path, or null. */
 function expectedPublicRoute(pattern, host) {
@@ -1557,7 +1606,7 @@ module.exports = {
   WRANGLER_ENV_PASS, wranglerEnv, assertWorkerDir,
   parseEnvFile, loadConfig, judgeConfig, judgePlatform, clientHostnameRefusal, RE_CUSTOM_HOSTNAME_ID, CUSTOM_HOSTNAME_GONE, CUSTOM_HOSTNAME_SERVING, ACTIVATION_LOCK, ACTIVATION_LOCK_WAIT_S, customHostnameState,
   isHostname, isUnderZone, routeCoversHost, routeParts, exactRouteOutranks,
-  routeSplit, routeCoversUrl, routeCoversWholeHost, routeMightTake, PUBLIC_ROUTE_PATHS, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
+  routeSplit, routeCoversUrl, routeCoversWholeHost, routeMightTake, PUBLIC_ROUTE_PATHS, publicCacheRuleExpression, expectedPublicRoute, routePathsOverlap, inCidr, classifyIp, describeIp,
   go, noGo, Stop,
   KEY_CUR, KEY_PREV, LOCK_NAME, SETTINGS_WAIT_S, WORKER_SPREAD_WAIT_S, ROTATE_MIN_AGE_S, TEST_DB,
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,

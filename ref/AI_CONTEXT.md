@@ -210,14 +210,22 @@ body. Governing migrations in `ref/migrations/`.*
   rests on it). The contract is pinned key by key in `tests/frontDoorEcho.test.js`.
   **Rollout tooling — `scripts/frontDoor.js` + `ref/FRONT_DOOR_RUNBOOK.md` (S4b2b; run for
   `4lsg.yisracase.com` 2026-12-08, the app in `accept`):** the only way the Worker is deployed and the secret set. Stages `check` | `deploy` |
-  `secret` | `rotate` | `host` | `prove` | `platform` | `hostname` | `zone`, each read-only without `--apply`, no prompt, a time
+  `secret` | `rotate` | `host` | `routes` | `prove` | `platform` | `hostname` | `zone`, each read-only without `--apply`, no prompt, a time
   limit on every external call, ONE `GO` / `NO-GO` last line, every line (the children's too)
-  through one masker; the Cloud Run env var, the Worker route (or Custom Domain) and the zone
+  through one masker; the Cloud Run env var, the Worker route (or Custom Domain) of a whole hostname and every zone
   Cache Rule are by hand, from the runbook. A host reaches the Worker by a zone route OR by a
   Custom Domain of the Worker (the first host's way); `check` reads both and no route list
   shows the second. A BRAND's public host whose site is hosted elsewhere is routed by PATH
   (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
-  row's role); for `prove` the diagnostic route is on the public-host allowlist, exact path,
+  row's role). Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every
+  path `landingAllowed` serves but `/favicon.ico`, and `tests/frontDoorScript.test.js` fails on
+  a line added to that allowlist without a route (or a named exemption) — a new kind of public
+  link adds its route, its runbook table row and its test row in the same slice. `routes --host`
+  prints the Cache Rule expression of that list (`publicCacheRuleExpression`; the rule stays by
+  hand) and with `--apply` creates the MISSING routes with the API token, never editing or
+  deleting one; the two vendored files are EXACT routes, so a vendored-file version bump adds a
+  route that must be created on every brand host (`routes --host <host> --apply`, and the new
+  Cache Rule expression) BEFORE the deploy that serves the new name; a root page slug and a `host_routes` address cannot work on a path-routed host; for `prove` the diagnostic route is on the public-host allowlist, exact path,
   GET / HEAD / POST, ONLY for a request the front door sent (`landingAllowed`) — its siblings
   stay dead ends on every public host. A PORTAL host (`host --portal [--brand <id>]`; no brand = the firm's own) is the
   whole hostname or nothing, because whatever answers any path of that origin can read the
