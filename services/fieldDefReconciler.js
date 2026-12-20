@@ -527,28 +527,38 @@ async function reconcile(db, { trigger = 'manual', actor = null, dryRun = false 
   return result;
 }
 
-let _inFlight = false;
-let _followUp = null;   // { db, opts } — the latest trigger that arrived mid-run
+// One slot PER TENANT (T4): a tenant's run never swallows another tenant's
+// trigger, and a follow-up runs for the tenant whose trigger it carries.
+const _slots = new Map();   // tenant id → { inFlight, followUp: { db, opts } | null — the latest trigger that arrived mid-run }
 
 /**
  * Fire-and-forget: boot and every def mutation that can change the column
  * surface. Never throws, never awaited — reconcile() surfaces its own
- * failures through the alert path. Coalesced per process: while a scheduled
- * run is in flight, further calls collapse into one follow-up run carrying
- * the LATEST call's trigger + actor (the mutation routes audit each call
- * themselves, so no attribution is lost).
+ * failures through the alert path. Coalesced per process AND PER TENANT:
+ * while a tenant's scheduled run is in flight, further calls for that tenant
+ * collapse into one follow-up run carrying the LATEST call's trigger + actor
+ * (the mutation routes audit each call themselves, so no attribution is
+ * lost). Whose: the tenant of the db handed in, else the ambient
+ * (lib/tenantDb.tenantFor). The follow-up runs after the caller has gone, so
+ * it re-enters that tenant's ambient and uses the handle its trigger brought.
+ * A call that can name no tenant is logged and not scheduled.
  */
 function scheduleReconcile(db, opts = {}) {
-  if (_inFlight) { _followUp = { db, opts }; return; }
-  _inFlight = true;
+  let t;
+  try { t = require('../lib/tenantDb').tenantFor(db, 'fieldDefReconciler.scheduleReconcile'); }
+  catch (err) { console.error(`[fieldDefReconciler] ${opts.trigger || 'manual'}: not scheduled — ${err.message}`); return; }
+  let slot = _slots.get(t.id);
+  if (!slot) { slot = { inFlight: false, followUp: null }; _slots.set(t.id, slot); }
+  if (slot.inFlight) { slot.followUp = { db, opts }; return; }
+  slot.inFlight = true;
   module.exports.reconcile(db, opts) // via exports so a test can observe the runs
     .catch(err => { console.error(`[fieldDefReconciler] ${opts.trigger || 'manual'}: unexpected error:`, err); })
     .finally(() => {
-      _inFlight = false;
-      if (_followUp) {
-        const next = _followUp;
-        _followUp = null;
-        scheduleReconcile(next.db, next.opts);
+      slot.inFlight = false;
+      if (slot.followUp) {
+        const next = slot.followUp;
+        slot.followUp = null;
+        require('../lib/tenant').run(t, () => scheduleReconcile(next.db, next.opts));
       }
     });
 }

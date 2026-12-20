@@ -47,7 +47,7 @@ const { isSuperuser } = require("../lib/auth.superuser");
 const svc = require("../services/reportService");
 const authorSvc = require("../services/reportAuthorService");
 const manifest = require("../lib/reportSchema/manifest");
-const { makeLimiter } = require("../lib/rateLimiter");
+const { makeLimiter, tenantKey } = require("../lib/rateLimiter");
 const { idempotentRequest, sendIdempotencyError } = require("../lib/requestIdempotency");
 
 function fail(res, tag, e) {
@@ -108,7 +108,7 @@ const draftLimited = makeLimiter(HOUR_MS, 30);
 const previewLimited = makeLimiter(HOUR_MS, 60);
 
 function limitDraft(req, res, next) {
-  if (draftLimited(String(req.auth.userId))) {
+  if (draftLimited(tenantKey(req, String(req.auth.userId)))) {
     return res.status(429).json({
       status: "error",
       message: "You've asked the AI for a lot of drafts in the past hour.",
@@ -119,7 +119,7 @@ function limitDraft(req, res, next) {
 }
 
 function limitPreview(req, res, next) {
-  if (previewLimited(String(req.auth.userId))) {
+  if (previewLimited(tenantKey(req, String(req.auth.userId)))) {
     return res.status(429).json({
       status: "error",
       message: "You've previewed a lot of unsaved SQL in the past hour.",

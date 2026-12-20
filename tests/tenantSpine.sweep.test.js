@@ -78,8 +78,8 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/api.assets.js', 'server.js', 'startup/init.js'],
-  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/calendarTypeService.js', 'services/documentSourceService.js', 'services/fieldDefService.js', 'services/reportService.js', 'startup/init.js'],
+  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
@@ -135,6 +135,7 @@ const PROP_READERS = {
   'routes/admin.apiKeys.js': [
     'const out = await apiKeys.createKey(req.db, label, req.auth.userId, req.body?.scopes, req.body?.ttlMinutes, req.tenant);',
     'const { before, after } = await apply(req.db, id, req.body || {}, req.tenant);',
+    'const { hadPrevious } = await rotateInternal(req.db, req.tenant);',
   ],
   'routes/api.hooks.js': [
     'headers: stripSensitiveHeaders(req.headers, hook, await configuredHeaderNames(db, req.tenant)),',

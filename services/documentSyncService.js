@@ -1988,10 +1988,12 @@ function _nameKey(lfm, kind) {
   return { required: [...new Set(required)], all, surname };
 }
 
-let _inventoryCache = null;   // { at, inv }
+// PER TENANT (T4): the inventory is one tenant's registered files. Whose: the
+// tenant of the db handed in, else the ambient (lib/tenantDb.tenantFor).
+const _inventoryCache = new Map();   // tenant id → { at, inv }
 
-/** Test seam. The TTL is per-process, so a suite must be able to drop it. */
-function _clearInventoryCache() { _inventoryCache = null; }
+/** Test seam. The TTL is per-process, so a suite must be able to drop it (every tenant's). */
+function _clearInventoryCache() { _inventoryCache.clear(); }
 
 /**
  * Every directory that holds registered files, with TRANSITIVE counts.
@@ -2006,9 +2008,11 @@ function _clearInventoryCache() { _inventoryCache = null; }
  */
 async function _buildFolderInventory(db, opts = {}) {
   const now = Date.now();
-  if (!opts.noCache && _inventoryCache &&
-      (now - _inventoryCache.at) < RELINK_INVENTORY_TTL_MS) {
-    return _inventoryCache.inv;
+  const tid = require('../lib/tenantDb').tenantFor(db, 'documentSync.folderInventory').id;   // before the first await
+  const hit = _inventoryCache.get(tid);
+  if (!opts.noCache && hit &&
+      (now - hit.at) < RELINK_INVENTORY_TTL_MS) {
+    return hit.inv;
   }
 
   // MySQL does the collapse; see the section header for why this shape is fine
@@ -2039,7 +2043,7 @@ async function _buildFolderInventory(db, opts = {}) {
   }
 
   const inv = { files, newest, dirs: [...files.keys()], leaf_dirs: rows.length, built_at: now };
-  _inventoryCache = { at: now, inv };
+  _inventoryCache.set(tid, { at: now, inv });
   return inv;
 }
 

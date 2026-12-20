@@ -1,0 +1,150 @@
+// tests/tenantState.sweep.test.js
+//
+/**
+ * Tenancy T4b — NEW process-wide state is a decision, not an accident.
+ *
+ * A source sweep over lib/, routes/, services/, startup/ and server.js for
+ * mutable state declared at module scope, in the two shapes every cache T4
+ * converted had:
+ *   - an EMPTY collection:  const|let|var x = new Map() | Set() | WeakMap() | WeakSet()
+ *   - a reassignable:       let x …
+ * The list below is EXACT. A slice that adds one of these fails here until it
+ * adds its row and says what the state is:
+ *   T — tenant data, held by tenant (key, slot or state per tenant id), or a
+ *       limiter whose every key goes through lib/rateLimiter.tenantKey
+ *   P — the process's own: a client, a test seam, a memo of code or files, a
+ *       log-dedup set, a generation counter, a platform (pre-tenant) value,
+ *       a bucket keyed by client IP
+ *   O — OPEN: holds or throttles by something a tenant owns and is NOT keyed
+ *       by tenant. Each O row is named in ref/plans.md, Where P0 stands;
+ *       adding one needs the same.
+ *
+ * WHAT THIS IS NOT. It cannot tell whether a new Map holds database rows: it
+ * makes the author classify it, which is the point where the question gets
+ * asked. And it does not see state in other shapes — an object literal used
+ * as a cache (`const cache = {}`), a collection built with initial entries,
+ * state hung on a function or on module.exports, state inside a factory
+ * (lib/rateLimiter.makeLimiter's buckets: tests/tenantCaches.sweep.test.js
+ * pins how every limiter is keyed), or a class instance. The T rows are the
+ * ones T4's suites prove with two tenants; P rows were classified by reading
+ * the declaration and its uses, not by a two-tenant test.
+ *
+ * Run: npx jest tests/tenantState.sweep.test.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+function walk(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) out.push(...walk(rel));
+    else if (e.name.endsWith('.js')) out.push(rel);
+  }
+  return out;
+}
+const FILES = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'server.js'].sort();
+const DECL = /^(?:const|let|var) ([A-Za-z_$][\w$]*)\s*=\s*new (?:Map|Set|WeakMap|WeakSet)\(\s*\)|^let ([A-Za-z_$][\w$]*)\s*(?:=|;)/gm;
+
+const STATE = {
+  'lib/alertLastResort.js': { lastSentAt: 'P', unsetLogged: 'P' },
+  'lib/apiKeys.js': { cache: 'T', touched: 'T' },
+  'lib/appBuild.js': { mtime: 'P', minCache: 'P', minInflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
+  'lib/auth.jwtOrApiKey.js': { lastForcedRefreshAt: 'T' },
+  'lib/auth.superuser.js': { hits: 'T', limitCache: 'P' },
+  'lib/bookShell.js': { cached: 'P' },
+  'lib/caseyPrompt.js': { built: 'P' },
+  'lib/caseyWebLookup.js': { defaultsCompiled: 'P' },
+  'lib/errorMiddleware.js': { stormState: 'O' },
+  'lib/firmConfig.js': { states: 'T', viaTenantDb: 'P' },
+  'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P' },
+  'lib/guestCode.js': { activeTotal: 'P', alertDb: 'O' },
+  'lib/hookCredentialHeaders.js': { unions: 'T' },
+  'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
+  'lib/internal_functions/db.js': { _schemaCache: 'T' },
+  'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
+  'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
+  'lib/routeCatalog.js': { cache: 'P' },
+  'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
+  'lib/tenant.js': { made: 'P', byIdMap: 'P', counting: 'P' },
+  'lib/tenantDb.js': { handedOut: 'P' },
+  'lib/tickFanOut.js': { failures: 'T' },
+  'routes/admin.apiTester.js': { schemaReady: 'T' },
+  'routes/admin.dbConsole.js': { schemaReady: 'T' },
+  'routes/api.alertIt.js': { hits: 'T' },
+  'routes/api.commsArchive.js': { purgeLimited: 'T', mintLimited: 'T', searchLimited: 'T', resummarizeLimited: 'T', redoLimited: 'T', failedPw: 'T' },
+  'routes/api.mail.js': { sendLimited: 'T' },
+  'routes/api.phoneComms.js': { sendLimited: 'T' },
+  'routes/badge-ask-route.js': { lastWav: 'O' },
+  'routes/logs.js': { _domainsRaw: 'O', _domainsParsed: 'O' },
+  'routes/mailboxIngest.js': { staffRunLimited: 'T' },   // its key IS the request's tenant id: 'staff:' + doorbellTenant.hostTenant(req).id
+  'routes/manuals.js': { searchIndexCache: 'P' },
+  'routes/pageLanding.js': { rlBuckets: 'P' },
+  'routes/ringcentral.js': { lastAlertAt: 'P' },
+  'routes/videoLanding.js': { TEMPLATE_CACHE: 'P' },
+  'services/availabilityService.js': { _freeBusyCache: 'T' },
+  'services/brandService.js': { cache: 'T', generation: 'P' },
+  'services/calendarTypeService.js': { _states: 'T', _warnedUnmapped: 'P', _warnedCollisions: 'P' },
+  'services/casey/knowledge.js': { cache: 'P' },
+  'services/casey/notes.js': { cache: 'T' },
+  'services/commsArchiveService.js': { _storageOverride: 'P' },
+  'services/ctaService.js': { patternCache: 'P' },
+  'services/documentSourceService.js': { providers: 'P', _configuredBy: 'T' },
+  'services/documentSyncService.js': { _inventoryCache: 'T' },
+  'services/emailIngestService.js': { _domainsRaw: 'O', _domainsSet: 'O' },
+  'services/entitlementService.js': { registryKeys: 'P' },
+  'services/esignInlineImageService.js': { _fetch: 'P', _lookup: 'P' },
+  'services/esignService.js': { _suffixGenerator: 'P', _logHook: 'P' },
+  'services/eventService.js': { _lastGcalAlertAt: 'T' },
+  'services/fieldDefReconciler.js': { _slots: 'T' },
+  'services/fieldDefService.js': { _genAll: 'P', _gens: 'T', _cache: 'T', _colCache: 'T', _cfColumnWarned: 'P' },
+  'services/formPdfService.js': { _logoCache: 'P' },
+  'services/hostRouteService.js': { states: 'T', generation: 'P', noTenantLogged: 'P' },
+  'services/oauthService.js': { inFlightRefreshes: 'T' },
+  'services/pdfRenderService.js': { _puppeteer: 'P', _browser: 'P', _launching: 'P', _idleTimer: 'P', _queue: 'P', _resolvedPath: 'P' },
+  'services/phoneIngestService.js': { _firmNumberCache: 'T' },
+  'services/videoService.js': { _jsonOverlapsSupported: 'O', eventLookupFailing: 'T' },
+};
+
+function found() {
+  const out = {};
+  for (const f of FILES) {
+    const names = [...fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(DECL)].map((m) => m[1] || m[2]);
+    if (names.length) out[f] = names;
+  }
+  return out;
+}
+
+test('the sweep reads real files and sees both shapes', () => {
+  expect(FILES.length).toBeGreaterThan(300);
+  const probe = 'const a = new Map();\nlet b = null;\nlet c;\n  let inner = 1;\nconst d = new Set([1]);\nconst e = {};\nconst f = new WeakMap( );\n';
+  expect([...probe.matchAll(DECL)].map((m) => m[1] || m[2])).toEqual(['a', 'b', 'c', 'f']);
+});
+
+test('every mutable module-scope declaration is in the list, in order — a new one is classified in the same commit', () => {
+  const got = found();
+  const want = Object.fromEntries(Object.entries(STATE).map(([f, o]) => [f, Object.keys(o)]));
+  expect(got).toEqual(want);
+});
+
+test('every row is T, P or O', () => {
+  for (const [f, o] of Object.entries(STATE)) for (const [n, c] of Object.entries(o)) expect([f, n, ['T', 'P', 'O'].includes(c)]).toEqual([f, n, true]);
+});
+
+test('the OPEN rows are exactly these — one more is a report, one fewer is a conversion', () => {
+  const open = [];
+  for (const [f, o] of Object.entries(STATE)) for (const [n, c] of Object.entries(o)) if (c === 'O') open.push(`${f}:${n}`);
+  expect(open.sort()).toEqual([
+    'lib/errorMiddleware.js:stormState',                 // 5xx storm counters by route, all tenants together (T4 spec: not in T4b)
+    'lib/guestCode.js:alertDb',                          // set once at boot to platformDb(): every tenant's sandbox alerts land in the implicit tenant's system_alerts
+    'routes/badge-ask-route.js:lastWav',                 // the last capture, served back to whoever asks
+    'routes/logs.js:_domainsParsed',                     // compared with the raw value on every call, so never another tenant's value; open for its literal: a tenant with no row reaches ["@4lsg.com"]
+    'routes/logs.js:_domainsRaw',
+    'services/emailIngestService.js:_domainsRaw',        // as routes/logs.js: re-read per call; open for the literal ['4lsg.com'] a tenant with no row reaches
+    'services/emailIngestService.js:_domainsSet',
+    'services/videoService.js:_jsonOverlapsSupported',   // a fact about ONE database's engine, asked once per process (T4 spec: not in T4b)
+  ]);
+});

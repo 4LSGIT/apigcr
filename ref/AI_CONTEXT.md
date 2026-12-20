@@ -5100,9 +5100,8 @@ T5 (12-20): every MySQL named lock is per database (below).
 T7 (12-20): every Cloud Task says whose it is, and a Scheduler tick runs once
 per tenant (below).
 T4a (12-20): the auth path's process-wide caches and throttles answer per
-tenant (below). T4b first cut (12-20): so do the write-path data caches and
-the configured storage provider (below); the remaining data caches, in-flight
-slots and route limiters are the second cut.
+tenant (below). T4b (12-20): so do the data caches, the in-flight slots and
+the id-keyed route limiters (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5388,7 +5387,12 @@ name — or skipped with nothing connected; it drops only what it created).
   `/mcp`, the comms archive's five limiters and its wrong-password lockout,
   and the internal key's refresh-on-miss throttle (which primes the
   request's tenant by name, `prime(req.tenant)`). A client-IP bucket needs
-  none. The routes' other id-keyed limiters are T4b.
+  none. T4b keyed the rest: Casey's turn limit, the mail and phone send
+  limits, the report draft / preview limits, issue reports, the public
+  form's per-case limits, and the three webhook receivers' limiters (hooks:
+  slug + IP; email ingest and e-sign: the vendor's IP). Every `makeLimiter`
+  limiter is called with a client IP or through `tenantKey` — an exact
+  exception list in `tests/tenantCaches.sweep.test.js`.
 - **Machine keys.** `apiKeys.lookup(db, rawKey, tenant)` caches by
   (tenant, key hash) and throttles `last_used_at` by (tenant, row id); both
   callers pass `req.tenant`; no registry tenant → null, nothing read.
@@ -5433,6 +5437,32 @@ name — or skipped with nothing connected; it drops only what it created).
   upload callback: each has the ambient exactly when its entry point does.
   `lib/apiKeys` `touched` is bounded (5000 entries; lapsed ones go first).
   `tests/tenantCaches.data.test.js`.
+- **The other data caches and slots (T4b, second cut)**, same rule (the
+  handle's tenant, else the ambient, asked before the first await):
+  `brandService.getCached` keys `<tenant id>:<brand id>`;
+  `hostRouteService.lookup` holds one state per tenant (Map, TTL, in-flight
+  load, last good Map) and, never throwing, answers null — logged once per
+  process per reason — when no tenant can be named; Casey's notes, the
+  document relink inventory, the firm's phone numbers and the GCal free/busy
+  results are per tenant; `fieldDefReconciler.scheduleReconcile` has a slot
+  per tenant and its follow-up re-enters `tenant.run(t)` on the handle its
+  trigger brought; `oauthService.refreshTokens` is in flight by (tenant,
+  credential id); the GCal alert throttle, the portal card refusal gate, the
+  video event-lost flag and the two admin `schemaReady` promises are per
+  tenant. `firmConfig`'s ENV fallback applies to the implicit tenant only:
+  another tenant without the row gets null. That fails closed where it is
+  read by name: `lib/taskQueue.js` `resolveConfig` has no `apiKey` for such
+  a tenant (and no `targetBase` unless `CLOUD_TASKS_TARGET_URL` is set), so
+  no task is created and the row rides the 60 s cron; `lib/hookSpool.js`'s
+  read gets null; `routes/admin.apiKeys.js` `rotateInternal` displaces the
+  env key into the previous slot for the implicit tenant only.
+  `tests/tenantCaches.data2.test.js`, `tests/tenantCaches.freebusy.test.js`.
+- **New process-wide state is classified** (`tests/tenantState.sweep.test.js`):
+  an exact list of every module-scope empty `new Map()/Set()/WeakMap()` and
+  every module-scope `let` under lib/ routes/ services/ startup/, each marked
+  T (held by tenant), P (the process's own) or O (open — tenant-owned and not
+  keyed; the list is exact). A new one fails until its row is added. It does
+  not see object-literal caches, factories or state on exports.
 - A reset / invalidate seam clears EVERY tenant; a call that names no tenant
   under jest resolves through `tokenTenant.ofHolder` (the one jest allowance)
   or `tenantFor`'s one-tenant answer — a test that registers a second tenant

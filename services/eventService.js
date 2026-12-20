@@ -91,8 +91,12 @@ const _lastGcalAlertAt = new Map();
  */
 function alertGcalFailure(db, kind, detail) {
   const now = Date.now();
-  if ((now - (_lastGcalAlertAt.get(kind) || 0)) < GCAL_ALERT_THROTTLE_MS) return;
-  _lastGcalAlertAt.set(kind, now);
+  // (tenant, kind): one tenant's failure never silences another's alert (T4).
+  let slot;
+  try { slot = `${require('../lib/tenantDb').tenantFor(db, 'eventService.alertGcalFailure').id}:${kind}`; }
+  catch (err) { console.error(`[EVENT SERVICE] gcal alert (${kind}) skipped — ${err.message}`); return; }
+  if ((now - (_lastGcalAlertAt.get(slot) || 0)) < GCAL_ALERT_THROTTLE_MS) return;
+  _lastGcalAlertAt.set(slot, now);
 
   const to   = cfg('email_it');
   const from = cfg('email_automations');

@@ -131,6 +131,7 @@ function notViewAs(res, auth) {
 // like every makeLimiter): the firm's monthly cap is one cap, so one
 // runaway client must not be able to spend it. Checked in the handler, not as
 // a gate name.
+const { tenantKey } = require('../lib/rateLimiter');
 const turnLimited = require('../lib/rateLimiter').makeLimiter(60 * 60 * 1000, 60);
 const staff = [jwtOrApiKey, staffOnly];
 const SETTLE_RESULT_MAX = 256 * 1024;   // bytes of a settle's `result` (the page trims a route's answer to this before posting)
@@ -222,7 +223,7 @@ router.get('/api/casey/boot', ...staff, (req, res) => {
 /** Validate the shared turn body and stream one turn (POST /turn and /turn/resume). `extra` adds to the loop's options after validation. */
 async function streamTurn(req, res, { resume = false } = {}) {
   if (notViewAs(res, req.auth)) return;
-  if (turnLimited(`u${req.auth.userId}`)) {
+  if (turnLimited(tenantKey(req, `u${req.auth.userId}`))) {
     return res.status(429).json({ status: 'error', message: 'You have asked Casey a lot of questions this hour. Try again later.' });
   }
   const loop = require('../services/casey/loop');   // lazy require (convention)

@@ -237,27 +237,31 @@ async function remove(db, id) {
 // ─────────────────────────────────────────────────────────────
 
 const TTL_MS = 60 * 1000;
-let cache = null;        // Map<"host\npath", row> | null
-let refreshAfter = 0;    // epoch ms; 0 = refresh on the next lookup
+// One state PER TENANT (T4): each tenant has its own host_routes. Whose: the
+// tenant of the db handed in, else the ambient (lib/tenantDb.tenantFor).
+//   cache        Map<"host\npath", row> | null
+//   refreshAfter epoch ms; 0 = refresh on the next lookup
+//   loading      in-flight refresh — concurrent callers of that tenant share it
+const states = new Map();   // tenant id → { cache, refreshAfter, loading }
 let generation = 0;      // bumped by every invalidate()
-let loading = null;      // in-flight refresh — concurrent callers share it
+const noTenantLogged = new Set();   // reasons already logged — once per process each
 
 const keyOf = (host, path) => String(host).toLowerCase() + '\n' + String(path).toLowerCase();
 
 function invalidate() {
   generation += 1;
-  refreshAfter = 0;
+  for (const st of states.values()) st.refreshAfter = 0;   // every tenant's
 }
 
-async function load(db) {
+async function load(db, st) {
   const gen = generation;
   const [rows] = await db.query(`SELECT ${COLS} FROM host_routes WHERE active = 1`);
   const next = new Map();
   for (const r of rows) next.set(keyOf(r.host, r.path), shape(r));
-  cache = next;
+  st.cache = next;
   // A write that landed while the query was out may not be in these rows:
   // keep them for this request, but leave the cache due for a refresh.
-  if (gen === generation) refreshAfter = Date.now() + TTL_MS;
+  if (gen === generation) st.refreshAfter = Date.now() + TTL_MS;
 }
 
 /**
@@ -265,21 +269,36 @@ async function load(db) {
  * cost while the cache is fresh; one shared query when it is stale. Never
  * throws: a failed refresh keeps the last Map (logged), and with no Map yet
  * the answer is null — the request falls through to what it got before.
+ * A lookup that can name no tenant (two tenants, a handle the registry does
+ * not know, no ambient) also answers null, logged once per process per
+ * reason: it never serves another tenant's pin.
  */
 async function lookup(db, host, path) {
-  if (Date.now() >= refreshAfter) {
-    if (!loading) {
-      loading = load(db)
+  let t;
+  try { t = require('../lib/tenantDb').tenantFor(db, 'hostRouteService.lookup'); }   // before the first await
+  catch (err) {
+    const reason = err.code || 'error';
+    if (!noTenantLogged.has(reason)) {
+      noTenantLogged.add(reason);
+      console.error(`[host_routes] lookup without a tenant (${reason}) — no pin served: ${err.message}`);
+    }
+    return null;
+  }
+  let st = states.get(t.id);
+  if (!st) { st = { cache: null, refreshAfter: 0, loading: null }; states.set(t.id, st); }
+  if (Date.now() >= st.refreshAfter) {
+    if (!st.loading) {
+      st.loading = load(db, st)
         .catch((err) => {
           console.error('[host_routes] cache refresh failed:', err.message);
-          refreshAfter = Date.now() + 5000;   // retry in 5 s, not on every request
+          st.refreshAfter = Date.now() + 5000;   // retry in 5 s, not on every request
         })
-        .finally(() => { loading = null; });
+        .finally(() => { st.loading = null; });
     }
-    await loading;
+    await st.loading;
   }
-  if (!cache) return null;
-  return cache.get(keyOf(host, path)) || null;
+  if (!st.cache) return null;
+  return st.cache.get(keyOf(host, path)) || null;
 }
 
 /** The canonical public path of a row's target: /p/<slug>, /b/<slug>, … */
@@ -303,7 +322,7 @@ function isServable(row) {
 }
 
 /** Test seam. */
-function _reset() { cache = null; refreshAfter = 0; loading = null; generation = 0; }
+function _reset() { states.clear(); noTenantLogged.clear(); generation = 0; }
 
 module.exports = {
   list, get, create, update, remove,

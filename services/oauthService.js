@@ -563,12 +563,14 @@ async function _refreshUnderLock(db, credentialId) {
  * @returns {Promise<void>}
  */
 async function refreshTokens(db, credentialId) {
-  if (inFlightRefreshes.has(credentialId)) {
-    return inFlightRefreshes.get(credentialId);
+  // (tenant, credential id): a credential id is a row id of one tenant's table (T4).
+  const slot = `${require('../lib/tenantDb').tenantFor(db, 'oauthService.refreshTokens').id}:${credentialId}`;
+  if (inFlightRefreshes.has(slot)) {
+    return inFlightRefreshes.get(slot);
   }
   const promise = _refreshUnderLock(db, credentialId)
-    .finally(() => { inFlightRefreshes.delete(credentialId); });
-  inFlightRefreshes.set(credentialId, promise);
+    .finally(() => { inFlightRefreshes.delete(slot); });
+  inFlightRefreshes.set(slot, promise);
   return promise;
 }
 

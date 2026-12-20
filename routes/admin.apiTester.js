@@ -158,10 +158,12 @@ function parseHeadersColumn(v) {
 // ── lazy schema ensure ──────────────────────────────────────────────────────
 // Belt-and-suspenders: production runs the migrations; this protects fresh
 // dev environments where someone hits the API tester before /admin/db/*.
-let schemaReady = null;
+// One promise PER TENANT (T4): each tenant's database gets its own tables.
+const schemaReady = new Map();   // tenant id → Promise
 function ensureSchema(db) {
-  if (schemaReady) return schemaReady;
-  schemaReady = (async () => {
+  const tid = require('../lib/tenantDb').tenantFor(db, 'admin.apiTester.ensureSchema').id;
+  if (schemaReady.has(tid)) return schemaReady.get(tid);
+  const ready = (async () => {
     await db.query(`
       CREATE TABLE IF NOT EXISTS admin_audit_log (
         id            BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -200,8 +202,9 @@ function ensureSchema(db) {
         INDEX idx_api_saved_requests_sort (sort_order, name)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
     `);
-  })().catch(err => { schemaReady = null; throw err; });
-  return schemaReady;
+  })().catch(err => { schemaReady.delete(tid); throw err; });
+  schemaReady.set(tid, ready);
+  return ready;
 }
 
 // Run the schema check on every /admin/api-tester/* request, before SU gate.

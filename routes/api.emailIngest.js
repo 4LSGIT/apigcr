@@ -32,7 +32,7 @@
 const express   = require('express');
 const router    = express.Router();
 const rateLimit = require('express-rate-limit');
-const { getClientIp } = require('../lib/rateLimiter');
+const { getClientIp, tenantKey } = require('../lib/rateLimiter');
 const emailIngestService = require('../services/emailIngestService');
 
 // ── Management API (Phase 3 Slice 3.1) deps.
@@ -116,7 +116,7 @@ function stripSensitiveHeaders(headers) {
 const receiveLimiter = rateLimit({
   windowMs:        60 * 1000,
   max:             60,
-  keyGenerator:    (req) => getClientIp(req),   // behind the front door: the sender, not Cloudflare
+  keyGenerator:    (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the sender, not Cloudflare; a vendor's address serves every tenant, so per tenant
   standardHeaders: true,
   legacyHeaders:   false,
   message: { status: 'error', message: 'Too many requests' },

@@ -94,6 +94,9 @@ const who = () => { const t = tenant.current(); return t === null ? 'none' : t =
 beforeAll((done) => {
   process.env.GCS_BUCKET = 'a-test-bucket';
   firmConfig._test({ resetCache: true });
+  // T4b: the env fallback is the implicit tenant's only — tenant two has its own row
+  firmConfig._test({ tenant: B, db: { query: async () => [[{ key: 'gcs_bucket', value: 'a-test-bucket' }]] } });
+  const primed = firmConfig.prime(B).catch(() => {});
   const app = express();
   // server.js: resolve + enter, the parsers, enter again
   app.use((req, _res, next) => {
@@ -144,12 +147,14 @@ beforeAll((done) => {
     req.pipe(bb);
   });
   app.use(require('../routes/api.assets'));      // the REAL router
-  srv = http.createServer(app).listen(0, '127.0.0.1', () => { port = srv.address().port; done(); });
+  srv = http.createServer(app).listen(0, '127.0.0.1', () => { port = srv.address().port; primed.then(() => done()); });
 });
 
 afterAll((done) => {
   delete process.env.GCS_BUCKET;
   firmConfig._test({ resetCache: true });
+  firmConfig._test({ tenant: B, db: null });
+  firmConfig._test({ tenant: B, resetCache: true });
   if (srv.closeAllConnections) srv.closeAllConnections();
   srv.close(() => done());
 });

@@ -868,9 +868,13 @@ function rendersAsButton(action) {
  * lookup loses this event for good. It alerts rather than failing the page's
  * beacon: a blip is a warning, a repeat or anything else is an error.
  */
-let eventLookupFailing = false;
+// PER TENANT (T4): "repeated" means repeated for this tenant's database. A
+// call that can name no tenant shares slot 0 — the flag only picks a severity.
+const eventLookupFailing = new Set();   // tenant ids whose last lookup failed
 
 async function viewEventPayload(db, viewId, earlier, earlierParams = []) {
+  let tid = 0;
+  try { tid = require('../lib/tenantDb').tenantFor(db, 'videoService.viewEventPayload').id; } catch (_) { /* slot 0 */ }
   try {
     const [rows] = await db.query(
       `SELECT vv.id, vv.video_id, vv.contact_id, vv.case_id, vv.watch_seconds, vv.completion_pct,
@@ -893,7 +897,7 @@ async function viewEventPayload(db, viewId, earlier, earlierParams = []) {
           AND vv.excluded_at IS NULL`,
       [...earlierParams, ...earlierParams, viewId]
     );
-    eventLookupFailing = false;
+    eventLookupFailing.delete(tid);
     if (!rows.length) return null;
     const r = rows[0];
     return {
@@ -916,8 +920,8 @@ async function viewEventPayload(db, viewId, earlier, earlierParams = []) {
     };
   } catch (err) {
     console.error(`[videoService] event lookup failed for view ${viewId}:`, err.message);
-    const severity = isTransient(err) && !eventLookupFailing ? 'warning' : 'error';
-    eventLookupFailing = true;
+    const severity = isTransient(err) && !eventLookupFailing.has(tid) ? 'warning' : 'error';
+    eventLookupFailing.add(tid);
     await require('../lib/alerting').alert(db, {
       source: 'app', kind: 'video_event_lost', severity, group_key: 'video_events',
       title: `A video event was lost on view ${viewId}`,

@@ -476,7 +476,8 @@ function computeProviderDaySlots({
 //     burst of slot fetches collapses to one Google call.
 //   - HARD timeout (~5s) + FAIL-OPEN. On timeout/error the engine proceeds
 //     WITHOUT the freeBusy blocks (availability just misses the extra
-//     blocking). fetchGcalBusy NEVER throws and NEVER hangs getSlots.
+//     blocking). fetchGcalBusy NEVER hangs getSlots and, with one tenant,
+//     NEVER throws (its docstring: the one two-tenant rejection).
 //   - CREDENTIAL-PARAMETERIZED. The "which credential reads freebusy" question
 //     resolves through gcalService._resolveTarget — i.e. app_settings
 //     'gcal_credential_id' with the gcalService hard-default fallback. No
@@ -504,9 +505,11 @@ const ALLDAY_MS           = 24 * 60 * 60 * 1000;
 // next fetch rather than sticking an empty result for 90s).
 const _freeBusyCache = new Map();
 
-function _freeBusyCacheKey(providerId, calendarIds, fromMs, toMs) {
+// The key leads with the tenant (T4): a provider id is a row id of one
+// tenant's users table, and collides across tenants.
+function _freeBusyCacheKey(tenantId, providerId, calendarIds, fromMs, toMs) {
   const cals = [...calendarIds].map(String).sort().join(',');
-  return `${providerId}|${cals}|${fromMs}|${toMs}`;
+  return `t${tenantId}|${providerId}|${cals}|${fromMs}|${toMs}`;
 }
 
 /**
@@ -633,8 +636,12 @@ function _alertFreeBusyFailure(db, providerId, detail) {
  *
  * ONE batched POST covering all the provider's calendars. Returns kept busy
  * intervals as { start, end } epoch ms (all-day spans dropped). Short-cached.
- * FAIL-OPEN: any timeout/error → alert (fire-and-forget) + return []. Never
- * throws; never hangs longer than FREEBUSY_TIMEOUT_MS.
+ * FAIL-OPEN: any timeout/error of the lookup → alert (fire-and-forget) +
+ * return []; never hangs longer than FREEBUSY_TIMEOUT_MS. ONE rejection: the
+ * cache slot is the tenant's (lib/tenantDb.tenantFor, named before the first
+ * await and outside the fail-open), so with two tenants a call whose handle
+ * and ambient name none rejects NO_TENANT (and TENANT_MISMATCH when they
+ * disagree). With one tenant it never throws.
  *
  * @param {object} db — mysql2 pool
  * @param {object} o
@@ -657,7 +664,7 @@ async function fetchGcalBusy(db, {
   )];
   if (!cals.length) return []; // feature off for this provider — no call
 
-  const cacheKey = _freeBusyCacheKey(providerId, cals, from, to);
+  const cacheKey = _freeBusyCacheKey(require('../lib/tenantDb').tenantFor(db, 'availability.fetchGcalBusy').id, providerId, cals, from, to);   // before the first await
   const cached = _freeBusyCache.get(cacheKey);
   if (cached && (Date.now() - cached.at) < FREEBUSY_CACHE_MS) {
     return cached.intervals;

@@ -2,9 +2,12 @@
 //
 // The four throttles that used to key on `req.ip` and now key on
 // lib/rateLimiter.getClientIp (hosts-routes S4b1):
-//   routes/api.hooks.js        express-rate-limit keyGenerator  `<slug>:<ip>`
-//   routes/api.esign.js        express-rate-limit keyGenerator  `esign:<ip>`
-//   routes/api.emailIngest.js  express-rate-limit keyGenerator  `<ip>`
+//   routes/api.hooks.js        express-rate-limit keyGenerator  `t<tenant id>:<slug>:<ip>`
+//   routes/api.esign.js        express-rate-limit keyGenerator  `t<tenant id>:esign:<ip>`
+//   routes/api.emailIngest.js  express-rate-limit keyGenerator  `t<tenant id>:<ip>`
+//   (tenancy T4b: the three lead with the request's tenant through
+//   lib/rateLimiter.tenantKey; with one tenant that is a constant `t1:` on
+//   every key, so the buckets are the ones they were)
 //   routes/ringcentral.js      alertOnce's hourly throttle      `<kind>|<ip>|<ua>`
 //
 // Two claims:
@@ -205,9 +208,9 @@ describe.each([
     expect(r.reqIp).toBe(expected);
     expect(r.clientIp).toBe(r.reqIp);
     // the keys as they were when they were written with req.ip
-    expect(r.hooks).toBe(`my-slug:${r.reqIp}`);
-    expect(r.esign).toBe(`esign:${r.reqIp}`);
-    expect(r.ingest).toBe(r.reqIp);
+    expect(r.hooks).toBe(`t1:my-slug:${r.reqIp}`);
+    expect(r.esign).toBe(`t1:esign:${r.reqIp}`);
+    expect(r.ingest).toBe(`t1:${r.reqIp}`);
   });
 
   // Not reachable behind Google's front end, which appends ", <peer address>"
@@ -220,7 +223,7 @@ describe.each([
     const r = (await call('/keys/my-slug', { headers: { 'x-forwarded-for': xff } })).json;
     expect(r.reqIp).toBe(reqIp);
     expect(r.clientIp).toBe('7.7.7.7');
-    expect(r.hooks).toBe('my-slug:7.7.7.7');
+    expect(r.hooks).toBe('t1:my-slug:7.7.7.7');
   });
 });
 
@@ -235,20 +238,20 @@ describe.each(['accept', 'enforce'])('from the front door — mode %s', (mode) =
     const a = (await call('/keys/my-slug', { headers: { ...door, 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.60' } })).json;
     expect(a).toMatchObject({
       fromDoor: true, reqIp: '7.7.7.7', clientIp: '203.0.113.60',
-      hooks: 'my-slug:203.0.113.60', esign: 'esign:203.0.113.60', ingest: '203.0.113.60',
+      hooks: 't1:my-slug:203.0.113.60', esign: 't1:esign:203.0.113.60', ingest: 't1:203.0.113.60',
     });
     // Cloudflare's egress address changes, the visitor does not: the same bucket
     const b = (await call('/keys/my-slug', { headers: { ...door, 'x-forwarded-for': '6.6.6.6, 8.8.8.8', [CIP]: '203.0.113.60' } })).json;
     expect([b.hooks, b.esign, b.ingest]).toEqual([a.hooks, a.esign, a.ingest]);
     // one egress address, two visitors: two buckets
     const c = (await call('/keys/my-slug', { headers: { ...door, 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.61' } })).json;
-    expect(c).toMatchObject({ hooks: 'my-slug:203.0.113.61', esign: 'esign:203.0.113.61', ingest: '203.0.113.61' });
+    expect(c).toMatchObject({ hooks: 't1:my-slug:203.0.113.61', esign: 't1:esign:203.0.113.61', ingest: 't1:203.0.113.61' });
   });
 
   test('the hook key still separates slugs', async () => {
     const h = { ...door, 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.60' };
-    expect((await call('/keys/one', { headers: h })).json.hooks).toBe('one:203.0.113.60');
-    expect((await call('/keys/two', { headers: h })).json.hooks).toBe('two:203.0.113.60');
+    expect((await call('/keys/one', { headers: h })).json.hooks).toBe('t1:one:203.0.113.60');
+    expect((await call('/keys/two', { headers: h })).json.hooks).toBe('t1:two:203.0.113.60');
   });
 });
 
@@ -256,7 +259,7 @@ describe('accept: x-yc-client-ip without the secret', () => {
   beforeEach(() => settings({ front_door_mode: 'accept', front_door_secret: SECRET }));
   test.each([[{}], [{ [H]: 'test-front-door-secret-AAAB' }]])('buys nothing (%j)', async (extra) => {
     const r = (await call('/keys/my-slug', { headers: { ...extra, 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.60' } })).json;
-    expect(r).toMatchObject({ fromDoor: false, hooks: 'my-slug:7.7.7.7', esign: 'esign:7.7.7.7', ingest: '7.7.7.7' });
+    expect(r).toMatchObject({ fromDoor: false, hooks: 't1:my-slug:7.7.7.7', esign: 't1:esign:7.7.7.7', ingest: 't1:7.7.7.7' });
   });
 });
 
@@ -299,5 +302,26 @@ describe('routes/ringcentral.js: one alert an hour per (route, client IP, user a
 
   test('no X-Forwarded-For and no socket address would read "unknown" (getClientIp\'s last word, as `req.ip || "unknown"` was)', () => {
     expect(rateLimiter.getClientIp({ headers: {}, ip: undefined, socket: undefined })).toBe('unknown');
+  });
+});
+
+// Tenancy T4b: the three keyGenerators lead with the REQUEST's tenant. Last in
+// the file on purpose — it registers a second tenant, which cannot be undone.
+describe('a second tenant\'s request', () => {
+  test('the same slug and address under tenant two is another bucket (t2:), under tenant one the bucket it was (t1:)', async () => {
+    const tenant = require('../lib/tenant');
+    const B = tenant._test({ add: { id: 2, slug: 'tenant-two' } });
+    firmConfig._test({ tenant: B, db: { query: async () => [[]] } });
+    await firmConfig.prime(B);
+    const reqOf = (t) => ({ tenant: t, params: { slug: 'my-slug' }, headers: { 'x-forwarded-for': '198.51.100.7' }, ip: '198.51.100.7', socket: { remoteAddress: '198.51.100.7' } });
+    const keysOf = (t) => tenant.run(t, () => ({
+      hooks: hooks.made[0].keyGenerator(reqOf(t)),
+      esign: esign.made[0].keyGenerator(reqOf(t)),
+      ingest: ingest.made[0].keyGenerator(reqOf(t)),
+    }));
+    try {
+      expect(keysOf(B)).toEqual({ hooks: 't2:my-slug:198.51.100.7', esign: 't2:esign:198.51.100.7', ingest: 't2:198.51.100.7' });
+      expect(keysOf(tenant.implicit())).toEqual({ hooks: 't1:my-slug:198.51.100.7', esign: 't1:esign:198.51.100.7', ingest: 't1:198.51.100.7' });
+    } finally { firmConfig._test({ tenant: B, db: null }); }
   });
 });

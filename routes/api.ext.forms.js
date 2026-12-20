@@ -45,7 +45,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
+const { makeLimiter, getClientIp, tenantKey } = require('../lib/rateLimiter');
 const extSvc = require('../services/extFormService');
 const formService = require('../services/formService');
 
@@ -306,7 +306,7 @@ router.post('/api/ext/forms/:form_key/submit', async (req, res) => {
     //     cap un-abusable by a link holder — five VALID submissions still
     //     exhaust it — but that is inherent to per-case capping, and the
     //     remaining case is indistinguishable from a real client submitting.
-    if (linkId && perCaseLimited(linkId)) return tooMany(res);
+    if (linkId && perCaseLimited(tenantKey(req, linkId))) return tooMany(res);
 
     // 4. Record the submission. submitted_by NULL = external (§5.3.4).
     //    NOTE what is absent here (§5.3.5, test-locked): no apiColumn PATCH,
@@ -540,7 +540,7 @@ router.post('/api/ext/forms/:form_key/draft', async (req, res) => {
     // lesson from the submit path above, which applies with more force here:
     // an autosave loop that spent a token per malformed attempt would lock a
     // client out of their own draft over a transient client bug.
-    if (perCaseDraftLimited(caseId)) return tooMany(res);
+    if (perCaseDraftLimited(tenantKey(req, caseId))) return tooMany(res);
 
     // submitted_by NULL = external, the same convention submit writes.
     let out;

@@ -48,7 +48,7 @@ const router       = express.Router();
 const jwtOrApiKey  = require('../lib/auth.jwtOrApiKey');
 const { isSuperuser } = require('../lib/auth.superuser');
 const { cfg }      = require('../lib/firmConfig');
-const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
+const { makeLimiter, getClientIp, tenantKey } = require('../lib/rateLimiter');
 const emailService = require('../services/emailService');
 const { escapeLike } = require('../lib/escapeLike');
 const issueReportService = require('../services/issueReportService');
@@ -301,7 +301,7 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
     // S7: Casey's own messages (from_casey) count on their own key, so a chatty Casey never
     // locks the user out of the Help & Support button, nor the user Casey (the tool is once per turn anyway).
     const rlKey = Number.isInteger(uid) ? `${kind === 'from_casey' ? 'c' : 'u'}:${uid}` : `ip:${getClientIp(req)}`;
-    if (limited(rlKey)) {
+    if (limited(tenantKey(req, rlKey))) {
       return res.status(429).json({ error: 'Too many reports in a short window — give it a few minutes.' });
     }
 

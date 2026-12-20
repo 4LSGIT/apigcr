@@ -31,7 +31,7 @@
 const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
-const { getClientIp } = require('../lib/rateLimiter');
+const { getClientIp, tenantKey } = require('../lib/rateLimiter');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const requireAuth = require('../lib/auth.requireAuth');
 const { can } = require('../lib/capabilities');
@@ -53,7 +53,7 @@ const taskQueue = require('../lib/taskQueue');
 const hookReceiveLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,
-  keyGenerator: (req) => `${req.params.slug}:${getClientIp(req)}`,
+  keyGenerator: (req) => tenantKey(req, `${req.params.slug}:${getClientIp(req)}`),   // a slug is one tenant's row
   standardHeaders: true,
   legacyHeaders: false,
   message: { status: 'error', message: 'Too many requests' },

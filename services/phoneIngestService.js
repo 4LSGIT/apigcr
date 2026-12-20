@@ -127,9 +127,12 @@ function _normalizeProviderRef(v) {
  *
  * (Moved verbatim from lib/internal_functions.js.)
  */
-let _firmNumberCache = null;
+// PER TENANT (T4): a tenant's own phone_lines. Whose: the tenant of the db
+// handed in, else the ambient (lib/tenantDb.tenantFor).
+const _firmNumberCache = new Map();   // tenant id → Set
 async function _getFirmNumbers(db) {
-  if (_firmNumberCache) return _firmNumberCache;
+  const tid = require('../lib/tenantDb').tenantFor(db, 'phoneIngest.firmNumbers').id;   // before the first await
+  if (_firmNumberCache.has(tid)) return _firmNumberCache.get(tid);
   const [rows] = await db.query(
     `SELECT phone_number FROM phone_lines WHERE active = 1`
   );
@@ -138,10 +141,10 @@ async function _getFirmNumbers(db) {
     const n = _phoneLogNorm10(r.phone_number);
     if (n) set.add(n);
   }
-  _firmNumberCache = set;
+  _firmNumberCache.set(tid, set);
   return set;
 }
-function resetFirmNumberCache() { _firmNumberCache = null; }
+function resetFirmNumberCache() { _firmNumberCache.clear(); }   // every tenant's
 
 
 // ─────────────────────────────────────────────────────────────

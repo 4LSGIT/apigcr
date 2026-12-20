@@ -305,11 +305,16 @@ time-limited), never a bypass account.
   `publicHosts.forTenant(implicit)`; `cfg('front_door_*')` throws): until
   `yc_master` the gate knows the implicit tenant's hosts only, so another
   tenant's host is refused. `min_client_build` is a platform value read from
-  the platform sink. Before a second tenant: `firmConfig`'s ENV FALLBACK
-  applies to every tenant, so one with no row inherits this deployment's
-  `INTERNAL_API_KEY`, `gcs_bucket`, `app_url`, `email_automations` (and
-  `publicUrl()` falls back to a literal app URL) — the fallback must become
-  the implicit tenant's only; a platform key saved from another tenant's
+  the platform sink. `firmConfig`'s env fallback is the implicit
+  tenant's only: another tenant with no row gets null (so no Cloud Task for
+  it — its rows ride the cron — and the hook spool reads null), and the
+  internal-key rotation falls back to the env key on the implicit tenant
+  alone. Before a second tenant: about forty readers still default a missing
+  value to one of 4LSG's own (`cfg(...) || '<literal>'` — the app URL, the IT
+  and automations addresses, in `deepLinks`, `job_executor`, several internal
+  functions, `api.issueReports`, `api.keyRenewalRequests`; `publicUrl()`'s
+  literal app URL; the email-domain default `4lsg.com` in the log and
+  ingest matchers), which a tenant with no row now reaches; a platform key saved from another tenant's
   request would not invalidate the cache `platformCfg` reads. Readers that run
   with no ambient or the WRONG one, not fixed: the error-alert sweep cron →
   `sendAlertEmail` → `cfg('email_automations')`; the process guards'
@@ -402,7 +407,30 @@ time-limited), never a bypass account.
   (`tests/tenantChain.test.js` pins that); timers and listeners of shared
   singletons (the PDF browser's idle timer, the code-runner children, pool
   listeners, the RingCentral limiter) run in the tenant that created them.
-  The remaining caches and the in-flight slots are the last part of P0-5. Doorbells and ticks know their tenant (P0-8): a Cloud
+  The remaining module-scope state followed (P0-5 done bar the rows below):
+  the caches of `brandService` and `hostRouteService`, Casey's notes, the
+  document-sync inventory, the phone-ingest firm numbers, the free/busy
+  cache, the OAuth in-flight refreshes, the alert gates, the two admin
+  schema-ready flags, `fieldDefReconciler`'s coalescing slot (one per
+  tenant; a follow-up runs under the tenant that queued it) and every
+  id-keyed limiter (`rateLimiter.tenantKey`). `tests/tenantState.sweep.test.js`
+  holds the inventory: a new module-scope collection in `lib/ routes/
+  services/` fails it until it is classified. Still one value per process
+  (its OPEN rows): `guestCode`'s alert sink (another tenant's sandbox alerts
+  land in the implicit tenant's `system_alerts`), `badge-ask-route`'s
+  `lastWav`, the 5xx `stormState`, `_jsonOverlapsSupported`, and the
+  email-domain memos (correct per call; their literal default is the
+  exposure). The sweep does not see a non-empty constructor — the
+  RingCentral `Bottleneck` is one SMS throttle for every tenant's account —
+  nor a second declarator, nor a limiter built by another factory. An
+  invalidate in `hostRouteService`, `brandService`, Casey's notes or the
+  firm-number cache clears every tenant's: one tenant's write costs another
+  a query, never a value. For `yc_master`: six `brandService.getCached`
+  callers catch every error (booking, portal branding, the landing page,
+  unsubscribe, form PDF, portal auth) and would turn a `NO_TENANT` into
+  firm defaults; `hostRouteService.lookup` answers null with no tenant
+  (both unreachable today — every path runs in a request or a fanned-out
+  tick). Doorbells and ticks know their tenant (P0-8): a Cloud
   Task is named for its tenant and carries `x-yc-task-tenant`, the four task
   handlers refuse another tenant's task before they read a handle
   (`lib/doorbellTenant.js`), and `/process-jobs` and `/mailbox-ingest` run
@@ -427,11 +455,7 @@ time-limited), never a bypass account.
   tick then meets the ingest lock and skips). The process log is the
   platform's and holds every tenant's error text and, for a refused spooled
   hook event, its payload. `hookSpool.warmup()` still reads config outside
-  the per-tenant boot loop. Still ONE value per process and to be keyed
-  by tenant with the caches: `fieldDefReconciler`'s coalescing slot
-  (`_inFlight` / `_followUp` — with three tenants at boot the middle one's
-  reconcile is dropped, and a follow-up runs in the first tenant's ambient),
-  and the caches of `hostRouteService` and `brandService`. For the
+  the per-tenant boot loop. For the
   async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
   per route, not per tenant; another tenant's 5xx alert (response body, path,
   stack) lands in the platform sink, which is 4LSG's database until

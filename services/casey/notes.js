@@ -73,7 +73,9 @@ function normalize(body) {
 
 // ---- reads ----------------------------------------------------------------
 
-let cache = null;   // { at, doc }
+// PER TENANT (T4): each tenant has its own casey_notes. Whose: the tenant of
+// the db handed in, else the ambient (lib/tenantDb.tenantFor).
+const cache = new Map();   // tenant id → { at, doc }
 
 const CURRENT_SQL = `SELECT n.scope, n.version, n.body FROM casey_notes n
   JOIN (SELECT scope, MAX(version) AS version FROM casey_notes GROUP BY scope) m ON m.scope = n.scope AND m.version = n.version`;
@@ -83,7 +85,9 @@ const CURRENT_SQL = `SELECT n.scope, n.version, n.body FROM casey_notes n
  * Blank bodies are omitted from `families` and read as '' for global. Cached per process for CACHE_MS unless `fresh`.
  */
 async function current(db, { fresh = false } = {}) {
-  if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.doc;
+  const tid = require('../../lib/tenantDb').tenantFor(db, 'caseyNotes.current').id;   // before the first await
+  const hit = cache.get(tid);
+  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.doc;
   const [rows] = await db.query(CURRENT_SQL);
   const doc = { global: '', families: {}, versions: {} };
   for (const r of rows) {
@@ -93,10 +97,10 @@ async function current(db, { fresh = false } = {}) {
     else if (body) doc.families[r.scope] = body;
   }
   Object.freeze(doc.families); Object.freeze(doc.versions); Object.freeze(doc);
-  cache = { at: Date.now(), doc };
+  cache.set(tid, { at: Date.now(), doc });
   return doc;
 }
-function clearCache() { cache = null; }
+function clearCache() { cache.clear(); }   // every tenant's
 
 /** The current row of every scope that has one (the editor's list), newest save first. */
 async function currentRows(db) {

@@ -102,13 +102,19 @@ function reqMeta(req) {
  * Reads the current slot from the DB directly (not cfg — the cache may be up
  * to 60s stale and rotation must chain exactly), falling back to the env var
  * for the first-ever rotation. Single atomic UPDATE writes both slots.
+ * The env var is the IMPLICIT tenant's key only (lib/firmConfig.js): another
+ * tenant with a blank row displaces nothing — the deployment's key must never
+ * be written into a slot that tenant then accepts. The tenant is the one
+ * named, else the handle's, else the ambient (lib/tenantDb.tenantFor).
  * @returns {{ hadPrevious: boolean }}
  */
-async function rotateInternal(db) {
+async function rotateInternal(db, forTenant) {
+  const t = require('../lib/tenantDb').tenantFor(db, 'admin.apiKeys.rotateInternal', { tenant: forTenant });   // before the first await
+  const envKey = t === require('../lib/tenant').implicit() ? process.env.INTERNAL_API_KEY : null;
   const [[row]] = await db.query(
     "SELECT `value` FROM app_settings WHERE `key` = 'internal_api_key'"
   );
-  const displaced = (row && row.value) || process.env.INTERNAL_API_KEY || null;
+  const displaced = (row && row.value) || envKey || null;
   const next = apiKeys.generateKey('yci_');
 
   const [res] = await db.query(
@@ -123,7 +129,7 @@ async function rotateInternal(db) {
       'internal_api_key settings rows missing — run the K1 api_keys migration SQL first'
     );
   }
-  firmConfig.invalidate();
+  firmConfig.invalidate(t);   // the tenant whose slots were written, not whichever ambient this runs in
   return { hadPrevious: displaced != null };
 }
 
@@ -325,7 +331,7 @@ router.post('/api/api-keys/:id/expiry', ...superuserOnlyFor(TOOL),
 // ── POST rotate internal ─────────────────────────────────────────────────────
 router.post('/api/api-keys/rotate-internal', ...superuserOnlyFor(TOOL), async (req, res) => {
   try {
-    const { hadPrevious } = await rotateInternal(req.db);
+    const { hadPrevious } = await rotateInternal(req.db, req.tenant);
     await auditAdminAction(req.db, {
       ...reqMeta(req),
       status: 'rotated_internal',

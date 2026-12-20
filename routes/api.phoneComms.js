@@ -104,7 +104,7 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { auditAdminAction, verifyElevationToken, stepupEnabled } = require('../lib/auth.superuser');
-const { makeLimiter } = require('../lib/rateLimiter');
+const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 const mbx = require('../services/mailboxService');
 const phone = require('../services/phoneCommsService');
 const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
@@ -538,7 +538,7 @@ router.post('/api/phone-lines/:id/sms', jwtOrApiKey, requireJwt, async (req, res
       return res.status(gate.refusal.status).json(gate.refusal.body);
     }
     // Counted only once the caller may send (an SU's prompt-and-retry is one send).
-    if (sendLimited(`u${uid}`)) {
+    if (sendLimited(tenantKey(req, `u${uid}`))) {
       return res.status(429).json({ status: 'error', message: 'Too many texts from you in a few minutes — wait a little and try again.' });
     }
     const { value: out, replayed } = await idempotentRequest(req, 'phone_lines.sms_send',

@@ -141,7 +141,7 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { auditAdminAction, verifyElevationToken, stepupEnabled } = require('../lib/auth.superuser');
-const { makeLimiter } = require('../lib/rateLimiter');
+const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 const svc = require('../services/mailbox/mailReadService');
 const filingComms = require('../services/emailAttachmentCommsService');
 const send = require('../services/mailbox/mailboxSendService');
@@ -440,7 +440,7 @@ router.post('/api/mail/send', ...guard, async function sendMail(req, res) {
     }
     // Counted only once the caller may send: an SU's elevation prompt-and-retry
     // is one send, not two against the window.
-    if (sendLimited(`u${uid}`)) {
+    if (sendLimited(tenantKey(req, `u${uid}`))) {
       return res.status(429).json({ status: 'error', message: 'Too many sends from you in a few minutes — wait a little and try again.' });
     }
     const { value: out, replayed } = await idempotentRequest(req, 'mail.send',
@@ -505,7 +505,7 @@ router.post('/api/mail/send/schedule', ...guard, async function scheduleMail(req
       auditSend(req, 'refused_opted_out', meta);
       return res.status(gate.refusal.status).json(gate.refusal.body);
     }
-    if (sendLimited(`u${uid}`)) {
+    if (sendLimited(tenantKey(req, `u${uid}`))) {
       return res.status(429).json({ status: 'error', message: 'Too many sends from you in a few minutes — wait a little and try again.' });
     }
     // A create, not a send: the default release rule (a failed insert wrote nothing — unless the connection was lost after it went out; then the claim is kept, lib/requestIdempotency.js CREATES).

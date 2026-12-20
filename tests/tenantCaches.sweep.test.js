@@ -76,14 +76,28 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(callers(/tenantFor\(/)).toEqual({
       'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant, caller: configuredHeaderNames });"],
       'lib/internal_functions/db.js': ["return require('../tenantDb').tenantFor(db, fnName, { caller });"],
+      'lib/portalCardEngine.js': ["try { slot = `${require('./tenantDb').tenantFor(db, 'portalCardEngine.fireRefusalAlert').id}:${cardKey}`; }"],
       'lib/tenantDb.js': ['function tenantFor(handle, what, opts) {'],
+      'routes/admin.apiKeys.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'admin.apiKeys.rotateInternal', { tenant: forTenant });"],
+      'routes/admin.apiTester.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.apiTester.ensureSchema').id;"],
+      'routes/admin.dbConsole.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'admin.dbConsole.ensureSchema').id;"],
+      'services/availabilityService.js': ["const cacheKey = _freeBusyCacheKey(require('../lib/tenantDb').tenantFor(db, 'availability.fetchGcalBusy').id, providerId, cals, from, to);"],
+      'services/brandService.js': ["const slot = `${require('../lib/tenantDb').tenantFor(db, 'brandService.getCached').id}:${n}`;"],
       'services/calendarTypeService.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'calendarTypeService.' + what, { tenant, from: __filename });"],
+      'services/casey/notes.js': ["const tid = require('../../lib/tenantDb').tenantFor(db, 'caseyNotes.current').id;"],
       'services/documentSourceService.js': ["const _tenantOf = (db, what, opts) => require('../lib/tenantDb').tenantFor(db, 'documentSource.' + what, opts);"],
+      'services/documentSyncService.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'documentSync.folderInventory').id;"],
+      'services/eventService.js': ["try { slot = `${require('../lib/tenantDb').tenantFor(db, 'eventService.alertGcalFailure').id}:${kind}`; }"],
+      'services/fieldDefReconciler.js': ["try { t = require('../lib/tenantDb').tenantFor(db, 'fieldDefReconciler.scheduleReconcile'); }"],
       'services/fieldDefService.js': [
         "const _who = (db, what) => require('../lib/tenantDb').tenantFor(db, 'fieldDefService.' + what, { from: __filename });",
         "const t = require('../lib/tenantDb').tenantFor(null, 'fieldDefService.bump', { tenant });",
       ],
+      'services/hostRouteService.js': ["try { t = require('../lib/tenantDb').tenantFor(db, 'hostRouteService.lookup'); }"],
+      'services/oauthService.js': ["const slot = `${require('../lib/tenantDb').tenantFor(db, 'oauthService.refreshTokens').id}:${credentialId}`;"],
+      'services/phoneIngestService.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'phoneIngest.firmNumbers').id;"],
       'services/reportService.js': ['return tenantDb.tenantFor(db, "reportService.execute", { strict: true });'],
+      'services/videoService.js': ["try { tid = require('../lib/tenantDb').tenantFor(db, 'videoService.viewEventPayload').id; } catch (_) {  }"],
     });
   });
 
@@ -108,6 +122,7 @@ describe('lib/rateLimiter.tenantKey', () => {
       'lib/auth.superuser.js': ['const { ok, limit, retryInMs } = rateLimitCheck(tool, require("./rateLimiter").tenantKey(req, req.auth.userId));'],
       'lib/rateLimiter.js': ['function tenantKey(req, key) {'],
       'routes/api.alertIt.js': ['const rl = rateLimitCheck(tenantKey(req, rootKeyId));'],
+      'routes/api.casey.js': ['if (turnLimited(tenantKey(req, `u${req.auth.userId}`))) {'],
       'routes/api.commsArchive.js': [
         'const slot = pwReserve(tenantKey(req, uid));',
         'if (purgeLimited(tenantKey(req, `u${req.auth.userId}`))) {',
@@ -115,6 +130,23 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (resummarizeLimited(tenantKey(req, `u${req.auth.userId}`))) {',
         'if (details.apply && redoLimited(tenantKey(req, `u${req.auth.userId}`))) {',
         'if (searchLimited(tenantKey(req, `u${req.auth.userId}`))) {',
+      ],
+      'routes/api.emailIngest.js': ['keyGenerator:    (req) => tenantKey(req, getClientIp(req)),'],
+      'routes/api.esign.js': ['keyGenerator: (req) => tenantKey(req, `esign:${getClientIp(req)}`),'],
+      'routes/api.ext.forms.js': [
+        'if (linkId && perCaseLimited(tenantKey(req, linkId))) return tooMany(res);',
+        'if (perCaseDraftLimited(tenantKey(req, caseId))) return tooMany(res);',
+      ],
+      'routes/api.hooks.js': ['keyGenerator: (req) => tenantKey(req, `${req.params.slug}:${getClientIp(req)}`),'],
+      'routes/api.issueReports.js': ['if (limited(tenantKey(req, rlKey))) {'],
+      'routes/api.mail.js': [
+        'if (sendLimited(tenantKey(req, `u${uid}`))) {',
+        'if (sendLimited(tenantKey(req, `u${uid}`))) {',
+      ],
+      'routes/api.phoneComms.js': ['if (sendLimited(tenantKey(req, `u${uid}`))) {'],
+      'routes/api.reports.js': [
+        'if (draftLimited(tenantKey(req, String(req.auth.userId)))) {',
+        'if (previewLimited(tenantKey(req, String(req.auth.userId)))) {',
       ],
       'routes/mcp.js': ["if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });"],
     });
@@ -340,5 +372,107 @@ describe('T4b: the write-path data caches hold nothing outside a tenant\'s slot'
       'services/documentSourceService.js': ['async function refreshConfigured(db) {'],
       'startup/init.js': ["require('../services/documentSourceService').refreshConfigured(getDb(t)));"],
     });
+  });
+});
+
+// ─── T4b, second cut ───
+// Behaviour is tests/tenantCaches.data2.test.js; what cannot be driven from a
+// test without a provider or an unexported function is pinned here on source.
+describe('T4b: the remaining caches, slots and limiters', () => {
+  test('every limiter built by makeLimiter is called with a client IP or through tenantKey — the exceptions are listed', () => {
+    const bare = {};
+    for (const f of SERVER_FILES) {
+      const src = codeOf(f);
+      const names = [...src.matchAll(/^(?:const|let) (\w+)\s*=\s*(?:require\([^)]*\)\.)?makeLimiter\(/gm)].map((m) => m[1]);
+      for (const n of names) {
+        const calls = linesWhere(f, new RegExp(`\\b${n}\\(`)).filter((l) => !/makeLimiter\(|_reset\w* = /.test(l));
+        const loose = calls.filter((l) => !new RegExp(`\\b${n}\\((tenantKey\\(req, |getClientIp\\(req\\)\\)|ip\\))`).test(l));
+        if (loose.length) bare[f] = (bare[f] || []).concat(loose);
+      }
+    }
+    expect(bare).toEqual({
+      // keyed by the request's tenant id directly ('staff:' + doorbellTenant.hostTenant(req).id)
+      'routes/mailboxIngest.js': ["if (staff && staffRunLimited('staff:' + (mine ? mine.id : 'none'))) {"],
+    });
+  });
+
+  test('the three express-rate-limit receivers key by tenant too', () => {
+    expect(callers(/keyGenerator:/)).toEqual({
+      'routes/api.emailIngest.js': ['keyGenerator:    (req) => tenantKey(req, getClientIp(req)),'],
+      'routes/api.esign.js': ['keyGenerator: (req) => tenantKey(req, `esign:${getClientIp(req)}`),'],
+      'routes/api.hooks.js': ['keyGenerator: (req) => tenantKey(req, `${req.params.slug}:${getClientIp(req)}`),'],
+    });
+  });
+
+  test('services/availabilityService.js: the free/busy key leads with the tenant, asked before the first await', () => {
+    const f = 'services/availabilityService.js';
+    expect(linesWhere(f, /_freeBusyCache\b/)).toEqual([
+      'const _freeBusyCache = new Map();',
+      'const cached = _freeBusyCache.get(cacheKey);',
+      '_freeBusyCache.set(cacheKey, { at: Date.now(), intervals });',
+    ]);
+    expect(linesWhere(f, /_freeBusyCacheKey\(|return `t\$\{tenantId\}/)).toEqual([
+      'function _freeBusyCacheKey(tenantId, providerId, calendarIds, fromMs, toMs) {',
+      'return `t${tenantId}|${providerId}|${cals}|${fromMs}|${toMs}`;',
+      "const cacheKey = _freeBusyCacheKey(require('../lib/tenantDb').tenantFor(db, 'availability.fetchGcalBusy').id, providerId, cals, from, to);",
+    ]);
+    const src = codeOf(f);
+    const fn = src.slice(src.indexOf('async function fetchGcalBusy(db, {'));
+    expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('await '));
+  });
+
+  test('the alert gates and flags: eventService, portalCardEngine, videoService read and write by the tenant\'s slot', () => {
+    expect(linesWhere('services/eventService.js', /_lastGcalAlertAt\b/)).toEqual([
+      'const _lastGcalAlertAt = new Map();',
+      'if ((now - (_lastGcalAlertAt.get(slot) || 0)) < GCAL_ALERT_THROTTLE_MS) return;',
+      '_lastGcalAlertAt.set(slot, now);',
+    ]);
+    expect(linesWhere('lib/portalCardEngine.js', /_alertedCardKeys\b/)).toEqual([
+      'const _alertedCardKeys = new Set();',
+      'if (_alertedCardKeys.has(slot)) return;',
+      '_alertedCardKeys.add(slot);',
+      'function _resetAlertGate() { _alertedCardKeys.clear(); }',
+    ]);
+    expect(linesWhere('services/videoService.js', /eventLookupFailing\b/)).toEqual([
+      'const eventLookupFailing = new Set();',
+      'eventLookupFailing.delete(tid);',
+      "const severity = isTransient(err) && !eventLookupFailing.has(tid) ? 'warning' : 'error';",
+      'eventLookupFailing.add(tid);',
+    ]);
+  });
+
+  test('routes/admin.dbConsole.js and routes/admin.apiTester.js: one schema promise per tenant', () => {
+    for (const f of ['routes/admin.dbConsole.js', 'routes/admin.apiTester.js']) {
+      const lines = linesWhere(f, /schemaReady\b/);
+      expect([f, lines.filter((l) => !/schemaReady\.(has|get|set|delete)\(tid/.test(l))]).toEqual([f, ['const schemaReady = new Map();']]);
+      expect([f, lines.some((l) => /schemaReady\.set\(tid, ready\)/.test(l)), lines.some((l) => /schemaReady\.delete\(tid\)/.test(l))]).toEqual([f, true, true]);
+    }
+  });
+
+  test('services/brandService.js and services/hostRouteService.js: key / state by tenant, nothing else changed in shape', () => {
+    expect(linesWhere('services/brandService.js', /\bcache\.\w+\(|^let (cache|generation)\b/)).toEqual([
+      'let cache = new Map();',
+      'let generation = 0;',
+      'const hit = cache.get(slot);',
+      'if (gen === generation) cache.set(slot, { row, at: now });',
+    ]);
+    const f = 'services/hostRouteService.js';
+    expect(linesWhere(f, /^(const|let|var) (cache|refreshAfter|loading|states|generation|noTenantLogged)\b/)).toEqual([
+      'const states = new Map();',
+      'let generation = 0;',
+      'const noTenantLogged = new Set();',
+    ]);
+    const src = codeOf(f);
+    const lookup = src.slice(src.indexOf('async function lookup(db, host, path) {'), src.indexOf('function canonicalPath('));
+    expect(lookup.indexOf('tenantFor(')).toBeLessThan(lookup.indexOf('await '));
+    expect(lookup.match(/return [^;]+;/g)).toEqual(['return null;', 'return null;', 'return st.cache.get(keyOf(host, path)) || null;']);
+  });
+
+  test('lib/firmConfig.js: the env fallback sits behind "the implicit tenant only"', () => {
+    const src = codeOf('lib/firmConfig.js');
+    const fn = src.slice(src.indexOf('function valueFor(t, key) {'), src.indexOf('function cfg(key) {'));
+    expect(fn.indexOf('if (t !== tenant.implicit()) return null;')).toBeGreaterThan(-1);
+    expect(fn.indexOf('if (t !== tenant.implicit()) return null;')).toBeLessThan(fn.indexOf('process.env['));
+    expect(linesWhere('lib/firmConfig.js', /process\.env\[/)).toHaveLength(2);
   });
 });

@@ -302,7 +302,10 @@ function validId(id) {
 }
 
 // ── cache (per instance; other Cloud Run instances converge within TTL_MS) ──
-let cache = new Map();   // id → { row, at }
+// Keyed `<tenant id>:<brand id>` (T4): a brand id is a row id of one tenant's
+// table. Whose: the tenant of the db handed in, else the ambient
+// (lib/tenantDb.tenantFor). invalidate() clears every tenant's.
+let cache = new Map();   // `<tenant id>:<brand id>` → { row, at }
 let generation = 0;
 
 function invalidate() { cache = new Map(); generation += 1; }
@@ -324,11 +327,12 @@ async function get(db, id) {
 async function getCached(db, id, now = Date.now()) {
   const n = validId(id);
   if (!n) return null;
-  const hit = cache.get(n);
+  const slot = `${require('../lib/tenantDb').tenantFor(db, 'brandService.getCached').id}:${n}`;   // before the first await
+  const hit = cache.get(slot);
   if (hit && now - hit.at < TTL_MS) return copy(hit.row);
   const gen = generation;
   const row = await get(db, n);
-  if (gen === generation) cache.set(n, { row, at: now });
+  if (gen === generation) cache.set(slot, { row, at: now });
   return copy(row);
 }
 
