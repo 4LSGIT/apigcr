@@ -3391,13 +3391,18 @@ with the other two tabs".
   `scripts/yisramailC2Migrate.js` verifies that comment against its own
   migration file, so the comment, that file and the real-engine suites that
   run the script move together.
-- **A brand's marketing email (BR9, 2026-12-09) — what is still the firm's.**
-  The unsubscribe / preferences page its links open (`routes/unsubActions.js`)
-  names the firm, lists the firm's topics, and its links are minted on the
-  firm's host (BR14 gave the brand its own transport and Reply-To, and a
-  promotional send its brand; the page is the next slice — a token knows its
-  campaign, but a promotional send's token has none, so the brand has to ride
-  on the token); the campaign list does not show the brand. Which footer lines a brand
+- **A brand's marketing email — what is still the firm's.** The unsubscribe
+  page names the brand since BR14b, but it lists the firm's topics, and an
+  opt-out there is firm-wide (the ruling: consent is global). Its links are on
+  the firm's host until the brand's `unsub_own_host` is turned on, by hand,
+  after the brand's site routes `/u/*` to the app — nothing in the app can
+  check that route, so a brand whose site drops it later sends dead
+  unsubscribe links with no alert (a daily probe of each switched-on brand's
+  `/u/` would close that). Dup still opens an HTML-Code body made only of
+  styled paragraphs or inline styles in Rich Text, which strips the styling
+  (`needsHtmlMode` looks for document and layout tags only). Tokens minted
+  for a brand's campaign before BR14b carry no brand and open the firm's
+  page. Which footer lines a brand
   that is not the law firm must carry is Stuart's to set on the brand — the
   code sends what the brand says, and a brand set to "none" on all three sends
   a footer with no attorney, statement or label.
@@ -3421,7 +3426,6 @@ with the other two tabs".
   first-send refusal is recorded under the `footer_missing` reason, which
   misnames it. `brands.marketing_sender` has no UNIQUE key (the app checks,
   and the send gate takes the first claimant).
-- **The campaign list does not show the brand** — only the stats dialog does.
 - **The Compose tab is wider than a phone.** At 320 and 375 px the email
   editor's placeholder select (`#c-placeholder-email`) runs to 409 px and the
   page scrolls sideways — measured in headless Chromium 2026-12-09, with and

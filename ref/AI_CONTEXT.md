@@ -427,7 +427,7 @@ body. Governing migrations in `ref/migrations/`.*
   the attorney, debt-relief and ad-label lines per `brands.marketing_footer` (firm's /
   none / own). `buildComplianceFooter({omit})` drops only a named line; never the sender,
   the address or the unsubscribe links. Frozen in `campaigns.send_snapshot` (`brand_id`,
-  `omit` keys only on a branded one). The `/u/` page stays the firm's.
+  `omit` keys only on a branded one).
 - **Brands BR14 — a marketing transport belongs to one sender (12-19):** the firm's are
   the `bulk_ok` rows no brand claims; a brand's is `brands.marketing_sender`.
   `campaignService.assertTransportFor` refuses any other pairing (`sender_brand_mismatch`,
@@ -438,6 +438,20 @@ body. Governing migrations in `ref/migrations/`.*
   `sendPromotional` derives the brand from the transport's owner (a retired owner →
   `brand_retired`, nothing sent); its default is the firm's only unclaimed bulk row. A new marketing send path asks the rule and uses
   `marketingReplyToFor` — `tests/brandsBr14.test.js` block G pins the sites.
+- **Brands BR14b — the unsubscribe page is the brand's (12-20):**
+  `comm_unsub_tokens.brand_id` is STAMPED at mint (`mintOrReuseUnsubToken({brandId})`: the
+  campaign snapshot's brand, a promotional send's transport owner; a reused token is
+  re-stamped) and `/u/` names that brand — name / address / phone from
+  `brandService.marketingValues` — else the firm; with no token known, the serving host's
+  brand (`routes/unsubActions.js` `senderInfo`). Consent and the topic list are NOT per
+  brand. The link host: `unsubService.urlFor(token, base)`, `base = baseFor(brand)` — the
+  brand's `public_url`, else its primary public host — ONLY while `brands.unsub_own_host`
+  = 1; default the firm's host. The app cannot see which paths a brand's site routes to it
+  (the list is `scripts/front-door` `PUBLIC_ROUTE_PATHS`), so the switch is turned on by
+  hand after that host answers `/u/`. A campaign freezes its base in
+  `send_snapshot.unsub_base` (absent = the firm's); a switch turned OFF mid-campaign
+  moves the remaining sends to the firm's host. A new marketing send path passes both
+  the brand and the base — `tests/brandsBr14b.test.js` block D pins the sites.
 - **Brands BR8 — documents take the case's brand (12-09):** e-sign `firm.*` prefills
   (`esignPrefillService`: the brand row is stashed on the context under the `_BRAND`
   symbol by `buildContext`; brand's own value, else the firm's; `attorney.name` is
@@ -4692,7 +4706,7 @@ the Quo opt-out confirmation (P2, below). Migration:
 `comm_unsub_tokens` row per marketing send (minted by C2's marketing send
 through `services/unsubService.mintOrReuseUnsubToken(conn, …)`), a bearer for ONE address's MARKETING consent only (D18: no control
 stops case mail; recordConsent refuses an email `all`). Three public routes,
-`routes/unsubActions.js`, landing origin, sessionless: `GET /u/:token` (the
+`routes/unsubActions.js`, landing origin (or a brand's own address — §0 BR14b), sessionless: `GET /u/:token` (the
 page — never mutates), `POST /u/:token` (RFC 8058 one-click: any content
 type, body ignored, 200 EMPTY, never a redirect, NO per-IP limiter — a 429
 would drop a mail provider's unsubscribe), `POST /u/:token/prefs` (the form;

@@ -1,22 +1,35 @@
 // tests/helpers/brandsBr14Columns.js
 //
-// brands.marketing_sender / brands.marketing_reply_to (BR14) for a real-engine
-// suite that builds `brands` from ref/database.sql. The dump gains a column
-// only once its migration has run on the live DB, so a twin built from the
-// dump before that has a table the code no longer matches. This adds whichever
-// of the two the table lacks, with the migration script's own statements —
-// and does nothing once the dump carries them.
+// The columns BR14 and BR14b added, for a real-engine suite that builds its
+// tables from ref/database.sql: brands.marketing_sender / marketing_reply_to
+// (BR14), brands.unsub_own_host and comm_unsub_tokens.brand_id (BR14b). The
+// dump gains a column only once its migration has run on the live DB, so a
+// twin built from the dump before that has a table the code no longer
+// matches. Each function adds whichever columns its table lacks, with the
+// migration scripts' own statements — and does nothing once the dump (or the
+// suite's own migration run) carries them.
 
 'use strict';
 
 const { COLUMNS } = require('../../scripts/brandsBr14MarketingSender');
+const BR14B = require('../../scripts/brandsBr14bUnsubBrand').COLUMNS;
 
-async function addBr14Columns(db) {
-  for (const name of Object.keys(COLUMNS)) {
+async function addMissing(db, table, clauses) {
+  for (const [name, clause] of Object.entries(clauses)) {
     const [[{ n }]] = await db.query(
-      "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'brands' AND COLUMN_NAME = ?", [name]);
-    if (Number(n) === 0) await db.query(`ALTER TABLE \`brands\` ${COLUMNS[name]}`);
+      'SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [table, name]);
+    if (Number(n) === 0) await db.query(`ALTER TABLE \`${table}\` ${clause}`);
   }
 }
 
-module.exports = { addBr14Columns };
+/** brands: BR14's two columns and BR14b's switch. */
+async function addBr14Columns(db) {
+  await addMissing(db, 'brands', { ...COLUMNS, unsub_own_host: BR14B.brands.unsub_own_host[0] });
+}
+
+/** comm_unsub_tokens.brand_id (BR14b). */
+async function addUnsubBrandColumn(db) {
+  await addMissing(db, 'comm_unsub_tokens', { brand_id: BR14B.comm_unsub_tokens.brand_id[0] });
+}
+
+module.exports = { addBr14Columns, addUnsubBrandColumn };

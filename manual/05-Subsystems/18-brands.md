@@ -216,7 +216,16 @@ What follows from it:
 - A larger-than-the-cap operational campaign sent from a marketing sender is
   checked at every email: if a brand takes that sender while it runs, the
   remaining recipients are recorded as failed (*transport_refused*).
-- The unsubscribe page a brand's email links to still names the firm.
+- **Unsubscribe links** — where the unsubscribe link in the brand's marketing
+  email points. *On the firm's site* (the default) or *On this brand's own
+  site address*. The unsubscribe page names the brand either way — its name,
+  address and phone. Choose the brand's own address only once that site sends
+  `/u/` links to YisraCase; on a site that does not, every unsubscribe link in
+  the brand's email is dead. A campaign keeps the address it started with;
+  switching back to the firm's site moves the rest of a running campaign
+  there within a minute.
+  Unsubscribing is firm-wide whichever page it happens on — see
+  [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md).
 
 ### Documents for a brand's case
 

@@ -391,6 +391,38 @@ d('C7 triggered promotional sends on real MySQL', () => {
       expect(mockSent[0].from).toMatch(/news@news\.test/);
     });
 
+    test('BR14b: a promotional send as the brand stamps the token; its link is on the brand\'s address only while the switch is on', async () => {
+      const firmConfig = require('../lib/firmConfig');
+      const unsub = require('../services/unsubService');
+      const brandTok = async () => (await q('SELECT token, brand_id FROM comm_unsub_tokens ORDER BY created_at DESC, token'));
+      await seed();
+      await q("UPDATE brands SET public_url = 'https://brand.test' WHERE id = ?", [VMC]);
+      expect(await send({ sender: 'news@brand.test' })).toMatchObject({ sent: true });
+      let rows = await brandTok();
+      expect(rows.map((r) => r.brand_id)).toEqual([VMC]);
+      expect((await unsub.lookupToken(pool, rows[0].token)).brand_id).toBe(VMC);
+      expect(mockSent[0].headers['List-Unsubscribe']).toBe(`<${firmConfig.publicUrl()}/u/${rows[0].token}>`);
+      expect(mockSent[0].html).not.toContain('brand.test/u/');
+
+      await q('DELETE FROM comm_unsub_tokens');
+      mockSent.length = 0;
+      await q('UPDATE brands SET unsub_own_host = 1 WHERE id = ?', [VMC]);   // read fresh: no invalidate
+      expect(await send({ sender: 'news@brand.test' })).toMatchObject({ sent: true });
+      rows = await brandTok();
+      const url = `https://brand.test/u/${rows[0].token}`;
+      expect(mockSent[0].headers['List-Unsubscribe']).toBe(`<${url}>`);
+      expect(mockSent[0].html).toContain(`href="${url}"`);
+      expect(mockSent[0].html).toContain(`href="${url}#prefs"`);
+      expect(mockSent[0].html).not.toContain(`${firmConfig.publicUrl()}/u/`);
+
+      await q('DELETE FROM comm_unsub_tokens');
+      mockSent.length = 0;
+      expect(await send()).toMatchObject({ sent: true });                   // the firm's own: no brand, the firm's host
+      rows = await brandTok();
+      expect(rows.map((r) => r.brand_id)).toEqual([null]);
+      expect(mockSent[0].headers['List-Unsubscribe']).toBe(`<${firmConfig.publicUrl()}/u/${rows[0].token}>`);
+    });
+
     test('every transport claimed: the firm has none', async () => {
       await seed();
       await q("INSERT INTO brands (id, slug, name, active, marketing_sender) VALUES (4, 'other', 'Other', 1, 'news@news.test')");

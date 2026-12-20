@@ -251,7 +251,7 @@
     <div id="class-brand" class="hidden">
       <label for="c-brand" class="text-muted">Send as</label>
       <select id="c-brand" onchange="onSendAsChange()"><option value="">The firm (no brand)</option></select>
-      <span class="text-muted">The firm fields in the message (name, phone, address…) become this brand's, and so does a marketing email's footer. The sender below stays your choice.</span>
+      <span class="text-muted">The firm fields in the message (name, phone, address…) become this brand's, and so does a marketing email's footer. A marketing email goes out from the brand's own marketing sender; for any other message the sender below stays your choice.</span>
     </div>
   </div>
 
@@ -2028,7 +2028,7 @@ function renderCampaignList(campaigns) {
     return `<tr>
       <td>${c.campaign_id}</td>
       <td>${c.type.toUpperCase()}${c.class === 'marketing' ? ' <span class="badge badge-class">marketing</span>' : ''}${c.bulk_confirmed_count != null ? ' <span class="badge badge-class">over cap</span>' : ''}</td>
-      <td>${esc(c.subject || c.sender || '-')}</td>
+      <td>${esc(c.subject || c.sender || '-')}${c.brand_id != null ? `<div class="text-muted" data-brand="${Number(c.brand_id)}">Sent as ${esc(c.brand_name || 'brand #' + Number(c.brand_id))}</div>` : ''}</td>
       <td>${schedDisplay}</td>
       <td><span class="badge badge-${c.status}">${c.status}</span></td>
       <td>${progressHtml}</td>
@@ -2261,6 +2261,11 @@ async function resumeCampaignRow(id) {
   }
 }
 
+/** A body the Rich Text editor would strip: document-level or layout markup it has no format for. */
+function needsHtmlMode(body) {
+  return /<(?:!doctype|html|head|body|style|table|div|center)\b/i.test(String(body || ''));
+}
+
 async function duplicateCampaign(id) {
   try {
     const campaign = await P.apiSend(`/api/campaigns/${id}`, 'GET');
@@ -2294,13 +2299,18 @@ async function duplicateCampaign(id) {
     } else {
       // Email: populate subject + both editors
       if (campaign.subject) document.getElementById('c-subject').value = campaign.subject;
-      quill.root.innerHTML = campaign.body || '';
+      // A body Rich Text cannot hold (a whole HTML document, tables, a style
+      // block) opens in HTML Code and never passes through Quill: Quill keeps
+      // only what it can edit, and its change event copies that remainder over
+      // the HTML box — the copy came up empty.
+      const asHtml = needsHtmlMode(campaign.body);
+      if (!asHtml) quill.root.innerHTML = campaign.body || '';
       document.getElementById('html-editor').value = campaign.body || '';
-      document.getElementById('c-editor-mode').value = 'richtext';
-      document.getElementById('quill-wrap').style.display = '';
-      document.getElementById('html-editor').style.display = 'none';
+      document.getElementById('c-editor-mode').value = asHtml ? 'html' : 'richtext';
+      document.getElementById('quill-wrap').style.display = asHtml ? 'none' : '';
+      document.getElementById('html-editor').style.display = asHtml ? 'block' : 'none';
       document.getElementById('designer-wrap').classList.add('hidden');
-      currentEditorMode = 'richtext';
+      currentEditorMode = asHtml ? 'html' : 'richtext';
       syncCampaignSig();
       // Restore email attachment if present
       if (campaign.attachment_url) {
@@ -2313,7 +2323,15 @@ async function duplicateCampaign(id) {
         try {
           await openDesignById(campaign.design_id, false);
         } catch (err) {
-          Toast.fire({ icon: 'warning', title: `Design #${campaign.design_id} could not be opened — the body was copied to Rich Text` });
+          // Back to the editor that holds the copied body — left in Designer,
+          // the campaign would be composed from an empty design.
+          document.getElementById('c-editor-mode').value = asHtml ? 'html' : 'richtext';
+          document.getElementById('quill-wrap').style.display = asHtml ? 'none' : '';
+          document.getElementById('html-editor').style.display = asHtml ? 'block' : 'none';
+          document.getElementById('designer-wrap').classList.add('hidden');
+          currentEditorMode = asHtml ? 'html' : 'richtext';
+          syncCampaignSig();
+          Toast.fire({ icon: 'warning', title: `Design #${campaign.design_id} could not be opened — the body was copied to ${asHtml ? 'HTML Code' : 'Rich Text'}` });
         }
       }
     }

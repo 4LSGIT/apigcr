@@ -60,14 +60,14 @@ function makeUnsubWorld({ tokens = [], topics = DEFAULT_TOPICS, states = [], ema
       const tp = W.topics.find((x) => x.topic_key === t.topic_key) || null;
       return [[{
         token: t.token, destination: t.destination, topic_key: t.topic_key, campaign_id: t.campaign_id,
-        contact_id: t.contact_id, send_ref: t.send_ref, used_at: t.used_at,
+        contact_id: t.contact_id, send_ref: t.send_ref, used_at: t.used_at, brand_id: t.brand_id == null ? null : t.brand_id,
         topic_label: tp ? tp.label : null, topic_channel: tp ? tp.channel : null, topic_consent_model: tp ? tp.consent_model : null,
       }]];
     }
     if (s === norm(UNSUB_SQL.lock)) {
       const t = tok(p[0]);
       return [t ? [{ token: t.token, destination: t.destination, topic_key: t.topic_key, campaign_id: t.campaign_id,
-        contact_id: t.contact_id, send_ref: t.send_ref, used_at: t.used_at }] : []];
+        contact_id: t.contact_id, send_ref: t.send_ref, used_at: t.used_at, brand_id: t.brand_id == null ? null : t.brand_id }] : []];
     }
     if (s === norm(UNSUB_SQL.used)) {
       const t = tok(p[0]);
@@ -76,12 +76,12 @@ function makeUnsubWorld({ tokens = [], topics = DEFAULT_TOPICS, states = [], ema
       return [{ affectedRows: 1 }];
     }
     if (s === norm(UNSUB_SQL.insert)) {
-      const [token, channel, destination, topic_key, campaign_id, contact_id, send_ref] = p;
+      const [token, channel, destination, topic_key, campaign_id, contact_id, send_ref, brand_id] = p;
       if (tok(token)) {
         const e = new Error(`Duplicate entry '${token}' for key 'comm_unsub_tokens.PRIMARY'`);
         e.code = 'ER_DUP_ENTRY'; e.sqlMessage = e.message; throw e;
       }
-      W.tokens.push({ token, channel, destination, topic_key, campaign_id, contact_id, send_ref, used_at: null, created_at: new Date() });
+      W.tokens.push({ token, channel, destination, topic_key, campaign_id, contact_id, send_ref, brand_id: brand_id == null ? null : brand_id, used_at: null, created_at: new Date() });
       return [{ affectedRows: 1 }];
     }
     if (s === norm(UNSUB_SQL.topics)) {

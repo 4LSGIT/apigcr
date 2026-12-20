@@ -1100,8 +1100,8 @@ async function listCampaigns(db, { status, page = 1, limit = 20 } = {}) {
 
   let query = `
     SELECT c.campaign_id, c.type, c.class, c.topic_key, c.bulk_confirmed_count, c.sender, c.subject, c.status,
-           c.scheduled_time, c.contact_count, c.created, c.created_by,
-           u.user_name AS created_by_name,
+           c.scheduled_time, c.contact_count, c.created, c.created_by, c.brand_id,
+           u.user_name AS created_by_name, b.name AS brand_name,
            (SELECT SUM(status = 'sent')    FROM campaign_results cr WHERE cr.campaign_id = c.campaign_id) AS sent_count,
            (SELECT SUM(status = 'failed')  FROM campaign_results cr WHERE cr.campaign_id = c.campaign_id) AS failed_count,
            (SELECT SUM(status = 'skipped') FROM campaign_results cr WHERE cr.campaign_id = c.campaign_id) AS skipped_count,
@@ -1109,6 +1109,7 @@ async function listCampaigns(db, { status, page = 1, limit = 20 } = {}) {
            (SELECT SUM(status = 'unknown') FROM campaign_results cr WHERE cr.campaign_id = c.campaign_id) AS unknown_count
     FROM campaigns c
     LEFT JOIN users u ON c.created_by = u.user
+    LEFT JOIN brands b ON b.id = c.brand_id
     WHERE 1=1
   `;
   const params = [];
@@ -1715,6 +1716,17 @@ async function marketingSender(db, brandId, { fresh = false } = {}) {
   return brandService.marketingValues(fresh ? await brandService.get(db, brandId) : await brandService.getCached(db, brandId));
 }
 
+/**
+ * The origin a brand's unsubscribe links are built on, or null = the firm's
+ * (unsubService.baseFor — on only for a brand whose unsub_own_host is set).
+ * brandId null → null with no query (brandService reads nothing for a non-id).
+ */
+async function unsubBaseFor(db, brandId, { fresh = false } = {}) {
+  const brandService = require('./brandService'); // lazy require (convention)
+  const brand = fresh ? await brandService.get(db, brandId) : await brandService.getCached(db, brandId);
+  return require('./unsubService').baseFor(brand); // lazy require (convention)
+}
+
 function parseSnapshot(v) {
   if (v == null) return null;
   const o = typeof v === 'object' ? v : (() => { try { return JSON.parse(v); } catch (_) { return null; } })();
@@ -1754,9 +1766,12 @@ async function ensureSendSnapshot(db, campaign) {
     throw err;
   }
   const replyTo = await marketingReplyToFor(db, snapBrand, { fresh: true });
+  // BR14b: the host this campaign's unsubscribe links are built on — the
+  // brand's own only when its switch is on; frozen here like the footer.
+  const unsubBase = await unsubBaseFor(db, snapBrand, { fresh: true });
   let footer;
   try {
-    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl: urlFor(SNAPSHOT_TOKEN), preferencesUrl: preferencesUrlFor(SNAPSHOT_TOKEN), topic, firm, omit });
+    footer = complianceFooter.buildComplianceFooter({ unsubscribeUrl: urlFor(SNAPSHOT_TOKEN, unsubBase), preferencesUrl: preferencesUrlFor(SNAPSHOT_TOKEN, unsubBase), topic, firm, omit });
   } catch (err) {
     return { error: String(err.message || err) };
   }
@@ -1765,6 +1780,7 @@ async function ensureSendSnapshot(db, campaign) {
     taken_at: new Date().toISOString(),
     firm,
     ...(campaign.brand_id == null ? {} : { brand_id: Number(campaign.brand_id), omit }),
+    ...(unsubBase ? { unsub_base: unsubBase } : {}),
     topic,
     reply_to: replyTo,
     list_id: listIdFor(campaign.topic_key, campaign.sender),
@@ -1949,9 +1965,10 @@ async function testSendMarketing(db, { auth = null, sender, subject, body, topic
   const { urlFor, preferencesUrlFor } = require('./unsubService'); // lazy require (convention)
   const t = await topicRow(db, topicKey);
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
-  const unsubscribeUrl = urlFor(TEST_SEND_TOKEN);
+  const testBase = await unsubBaseFor(db, testBrand, { fresh: true });   // BR14b: the test shows the host a real send would use
+  const unsubscribeUrl = urlFor(TEST_SEND_TOKEN, testBase);
   const r = await renderMarketing(db, {
-    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: preferencesUrlFor(TEST_SEND_TOKEN), topic, ...testFrom,
+    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: preferencesUrlFor(TEST_SEND_TOKEN, testBase), topic, ...testFrom,
   });
   if (r.status === 'unresolved') throw new CampaignError(400, 'body_unresolved', r.detail);
   if (r.status !== 'ok') throw new CampaignError(422, 'footer_missing', r.detail);
@@ -2061,13 +2078,14 @@ async function sendPromotional(db, { sender = null, to, subject, body, topicKey,
 
   const unsub = require('./unsubService'); // lazy require (convention)
   const { token } = await unsub.mintOrReuseUnsubToken(db, {
-    destination: dest, topicKey, campaignId: null, contactId: cid, sendRef: null,
+    destination: dest, topicKey, campaignId: null, contactId: cid, sendRef: null, brandId: promoBrand,
   });
-  const unsubscribeUrl = unsub.urlFor(token);
+  const promoBase = await unsubBaseFor(db, promoBrand, { fresh: true });   // BR14b
+  const unsubscribeUrl = unsub.urlFor(token, promoBase);
   const t = await topicRow(db, topicKey);
   const topic = { topic_key: String(t.topic_key), label: String(t.label), consent_model: String(t.consent_model) };
   const r = await renderMarketing(db, {
-    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token),
+    body, subject, contactId: cid, unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token, promoBase),
     topic, ...(await marketingSender(db, promoBrand, { fresh: true })),
   });
   if (r.status === 'unresolved') throw new CampaignError(400, 'body_unresolved', r.detail);
@@ -2471,11 +2489,19 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
         const { token } = await unsub.mintOrReuseUnsubToken(db, {
           destination: contact.contact_email, topicKey: campaign.topic_key,
           campaignId, contactId, sendRef: String(resultId),
+          brandId: snapshot.brand_id == null ? null : snapshot.brand_id,   // BR14b: the page names the brand
         });
-        unsubscribeUrl = unsub.urlFor(token);
+        // The base is frozen at send start (an older snapshot has none = the
+        // firm's host) — with one way out: a brand whose switch has been turned
+        // OFF since sends the rest on the firm's host. That is the operator
+        // stopping dead links on a site that turned out not to route /u/, and
+        // it must not wait for the campaign to end. (Cached read: within 60 s.)
+        let unsubBase = snapshot.unsub_base || null;
+        if (unsubBase && !(await unsubBaseFor(db, snapshot.brand_id == null ? null : snapshot.brand_id))) unsubBase = null;
+        unsubscribeUrl = unsub.urlFor(token, unsubBase);
         mk = await renderMarketing(db, {
           body: campaign.body, subject: campaign.subject, contactId,
-          unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token), topic: sendTopic, firm: snapshot.firm, omit: snapshot.omit,
+          unsubscribeUrl, preferencesUrl: unsub.preferencesUrlFor(token, unsubBase), topic: sendTopic, firm: snapshot.firm, omit: snapshot.omit,
         });
       } catch (err) {
         await clearReservation(db, campaignId, contactId, attemptId);

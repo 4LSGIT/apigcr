@@ -768,6 +768,139 @@ d('C2 marketing send path on real MySQL', () => {
       expect([direct.mock.calls[1][2].from, direct.mock.calls[1][2].reply_to]).toEqual(['news@news.test', 'office@firm.test']);
     });
 
+    // ── BR14b: the unsubscribe link's host and the token's brand ──────────
+    describe('the unsubscribe link of a brand\'s send (BR14b)', () => {
+      const FIRM_URL = () => firmConfig.publicUrl();
+      async function brandCampaign(id, contacts = [2]) {
+        await seedCampaign({ id, sender: 'news@brand.test', contacts });
+        await q('UPDATE campaigns SET brand_id = ? WHERE campaign_id = ?', [VMC, id]);
+      }
+      const own = async (on, url = 'https://brand.test') => { await q('UPDATE brands SET unsub_own_host = ?, public_url = ? WHERE id = ?', [on, url, VMC]); };
+
+      test('switch off (the default): the link stays on the firm\'s host, and the token is stamped with the brand', async () => {
+        await seed();
+        expect((await q('SELECT unsub_own_host u FROM brands WHERE id = ?', [VMC]))[0].u).toBe(0);
+        await q("UPDATE brands SET public_url = 'https://brand.test' WHERE id = ?", [VMC]);   // an address of its own is not the switch
+        await brandCampaign(110);
+        expect(await send(110, 2)).toMatchObject({ sent: true });
+        const [tok] = await tokens(110);
+        expect(tok.brand_id).toBe(VMC);
+        expect((await unsub.lookupToken(pool, tok.token)).brand_id).toBe(VMC);
+        const o = direct.mock.calls[0][2];
+        expect(FIRM_URL()).not.toBe('https://brand.test');
+        expect(o.headers['List-Unsubscribe']).toBe(`<${FIRM_URL()}/u/${tok.token}>`);
+        expect(o.html).toContain(`${FIRM_URL()}/u/${tok.token}`);
+        expect(o.html).not.toContain('brand.test/u/');
+        expect(Object.prototype.hasOwnProperty.call(await snapOf(110), 'unsub_base')).toBe(false);
+      });
+
+      test('switch on: header, footer link, preferences link and text part are on the brand\'s address; frozen in the snapshot', async () => {
+        await seed();
+        await own(1);
+        await brandCampaign(111);
+        expect(await send(111, 2)).toMatchObject({ sent: true });
+        const [tok] = await tokens(111);
+        expect(tok.brand_id).toBe(VMC);
+        const o = direct.mock.calls[0][2];
+        const url = `https://brand.test/u/${tok.token}`;
+        expect(o.headers['List-Unsubscribe']).toBe(`<${url}>`);
+        expect(o.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+        expect(o.html).toContain(`href="${url}"`);
+        expect(o.html).toContain(`href="${url}#prefs"`);
+        expect(o.text).toContain(url);
+        expect(o.html).not.toContain(`${FIRM_URL()}/u/`);
+        expect(o.text).not.toContain(`${FIRM_URL()}/u/`);
+        const snap = await snapOf(111);
+        expect(snap.unsub_base).toBe('https://brand.test');
+        expect(snap.html).toContain('https://brand.test/u/{token}');
+        expect(snap.html).not.toContain(`${FIRM_URL()}/u/`);
+      });
+
+      test('the base is frozen at send start — an address changed or a switch turned ON mid-campaign does not split it; a switch turned OFF does, at once', async () => {
+        await seed();
+        await own(1);
+        await brandCampaign(112, [2, 3, 4]);
+        expect(await send(112, 2)).toMatchObject({ sent: true });
+        await own(1, 'https://moved.test');                     // still on, another address: the campaign keeps its own
+        brandService.invalidate();
+        expect(await send(112, 3)).toMatchObject({ sent: true });
+        const second = direct.mock.calls[1][2];
+        expect(second.headers['List-Unsubscribe']).toMatch(/^<https:\/\/brand\.test\/u\/[A-Za-z0-9]{22}>$/);
+        expect(second.html).not.toContain('moved.test');
+        await own(0);                                           // the operator stops links on a host that does not answer /u/
+        brandService.invalidate();
+        expect(await send(112, 4)).toMatchObject({ sent: true });
+        const third = direct.mock.calls[2][2];
+        expect(third.headers['List-Unsubscribe']).toMatch(new RegExp(`^<${FIRM_URL().replace(/[.]/g, '\\.')}/u/[A-Za-z0-9]{22}>$`));
+        expect(third.html).not.toContain('brand.test/u/');
+        expect(third.html).toContain(`${FIRM_URL()}/u/`);
+        expect((await snapOf(112)).unsub_base).toBe('https://brand.test');   // the record of what the campaign started with
+
+        direct.mockClear();
+        await brandCampaign(113, [2, 3]);                       // started with the switch off
+        expect(await send(113, 2)).toMatchObject({ sent: true });
+        await own(1);
+        brandService.invalidate();
+        expect(await send(113, 3)).toMatchObject({ sent: true });
+        for (const c of direct.mock.calls) expect(c[2].headers['List-Unsubscribe'].startsWith(`<${FIRM_URL()}/u/`)).toBe(true);
+        expect((await tokens(113)).map((t) => t.brand_id)).toEqual([VMC, VMC]);
+      });
+
+      test('the switch is read past the brand cache at send start', async () => {
+        await seed();
+        expect((await brandService.getCached(pool, VMC)).unsub_own_host).toBe(0);
+        await own(1);                                           // another instance's write: no invalidate here
+        await brandCampaign(114);
+        expect(await send(114, 2)).toMatchObject({ sent: true });
+        expect((await snapOf(114)).unsub_base).toBe('https://brand.test');
+      });
+
+      test('the firm\'s own send: firm host, no brand on the token, no base in the snapshot', async () => {
+        await seed();
+        await own(1);
+        await seedCampaign({ id: 115 });
+        expect(await send(115, 2)).toMatchObject({ sent: true });
+        const [tok] = await tokens(115);
+        expect(tok.brand_id).toBeNull();
+        expect(direct.mock.calls[0][2].headers['List-Unsubscribe']).toBe(`<${FIRM_URL()}/u/${tok.token}>`);
+        expect(Object.prototype.hasOwnProperty.call(await snapOf(115), 'unsub_base')).toBe(false);
+      });
+
+      test('a retry re-uses the unused token and keeps it stamped', async () => {
+        await seed();
+        await brandCampaign(116);
+        const first = await unsub.mintOrReuseUnsubToken(pool, { destination: 'sam@example.com', topicKey: 'newsletter', campaignId: 116, contactId: 2, sendRef: '1' });
+        expect((await tokens(116))[0].brand_id).toBeNull();     // an attempt minted with no brand
+        expect(await send(116, 2)).toMatchObject({ sent: true });
+        const rows = await tokens(116);
+        expect(rows).toHaveLength(1);
+        expect([rows[0].token, rows[0].brand_id]).toEqual([first.token, VMC]);
+      });
+
+      test('the test send shows the host a real send would use', async () => {
+        await seed();
+        const t = () => campaignService.testSendMarketing(pool, { auth: ADMIN, sender: 'news@brand.test', brandId: VMC, subject: 'S', body: '<p>Hi</p>', topicKey: 'newsletter', contactId: 2 });
+        expect(await t()).toMatchObject({ sent: true });
+        expect(direct.mock.calls[0][2].html).toContain(`${FIRM_URL()}/u/${campaignService.TEST_SEND_TOKEN}`);
+        await own(1);                                           // read fresh: no invalidate
+        expect(await t()).toMatchObject({ sent: true });
+        expect(direct.mock.calls[1][2].html).toContain(`href="https://brand.test/u/${campaignService.TEST_SEND_TOKEN}"`);
+        expect(direct.mock.calls[1][2].html).toContain(`href="https://brand.test/u/${campaignService.TEST_SEND_TOKEN}#prefs"`);
+        expect(direct.mock.calls[1][2].html).not.toContain(`${FIRM_URL()}/u/`);
+        expect(await q('SELECT COUNT(*) n FROM comm_unsub_tokens')).toEqual([{ n: 0 }]);
+      });
+
+      test('the campaign list names the brand', async () => {
+        await seed();
+        await brandCampaign(117);
+        await seedCampaign({ id: 118 });
+        const { campaigns } = await campaignService.listCampaigns(pool, { limit: 100 });
+        const by = Object.fromEntries(campaigns.map((c) => [c.campaign_id, [c.brand_id, c.brand_name]]));
+        expect([by[117], by[118]]).toEqual([[VMC, 'Mediation Brand'], [null, null]]);
+        expect(campaigns.filter((c) => c.campaign_id === 117)).toHaveLength(1);
+      });
+    });
+
     test('compose options name each transport\'s brand', async () => {
       await seed();
       const o = await campaignService.getComposeOptions(pool, ADMIN);

@@ -103,6 +103,7 @@ d('unsubscribe substrate on real MySQL', () => {
     try {
       const r = await migrate.run(conn, { apply: true, say: () => {} });
       if (!r.ok) throw new Error(r.line);
+      await require('./helpers/brandsBr14Columns').addUnsubBrandColumn(conn);   // BR14b: the table as the service writes it
     } finally { conn.release(); }
     await q("INSERT INTO comm_topics (topic_key, channel, label, consent_model) VALUES ('events', 'email', 'Events', 'opt_out'), ('old_list', 'email', 'Old', 'opt_out'), ('sms_marketing', 'sms', 'Texts', 'opt_in')");
     await q("UPDATE comm_topics SET active = 0 WHERE topic_key = 'old_list'");

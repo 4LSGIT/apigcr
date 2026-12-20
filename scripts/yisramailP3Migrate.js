@@ -55,6 +55,8 @@ const EXPECTED_COLUMNS = Object.freeze({
   created_at:  ['datetime', 'NO', null],
   used_at:     ['datetime', 'YES', null],
 });
+/** Columns a LATER migration added (brand_id: scripts/brandsBr14bUnsubBrand.js) — theirs to verify, not a wrong shape here. */
+const LATER_COLUMNS = Object.freeze(['brand_id']);
 /** index name → its columns in order. */
 const EXPECTED_INDEXES = Object.freeze({
   PRIMARY:     ['token'],
@@ -102,7 +104,7 @@ async function shapeProblems(conn) {
     if (c.nullable !== nullable) problems.push(`${name} IS_NULLABLE ${c.nullable}, expected ${nullable}`);
     if ((c.coll || null) !== coll) problems.push(`${name} collation ${c.coll || 'none'}, expected ${coll || 'none'}`);
   }
-  for (const name of have.keys()) if (!EXPECTED_COLUMNS[name]) problems.push(`unexpected column ${name}`);
+  for (const name of have.keys()) if (!EXPECTED_COLUMNS[name] && !LATER_COLUMNS.includes(name)) problems.push(`unexpected column ${name}`);
   const [idx] = await conn.query(SQL.indexes, [TABLE]);
   const byName = new Map();
   for (const r of idx) {

@@ -366,6 +366,38 @@ describe('the marketing sender (BR14)', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
+describe('unsubscribe links (BR14b)', () => {
+  test('draws off for a brand without the switch, on for one with it; a change saves 1 / 0 and nothing else', async () => {
+    const t = await boot({ brands: [{ ...VMC, unsub_own_host: 0 }, { ...ALPHA, unsub_own_host: 1 }] });
+    await t.open(3);                                      // the one that is on, first: the box's own default is off
+    expect(t.$('#br-unsub_own_host').value).toBe('1');
+    await t.open(1);
+    const sel = t.$('#br-unsub_own_host');
+    expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([['0', "On the firm's site"], ['1', "On this brand's own site address"]]);
+    expect(sel.value).toBe('0');
+    expect(sel.parentElement.querySelector('.yc-hint').textContent).toMatch(/only once that site sends \/u\/ links to YisraCase/);
+    expect(t.$('#br-save').disabled).toBe(true);
+    t.setVal('br-unsub_own_host', '1');
+    expect(t.$('#br-save').disabled).toBe(false);
+    await t.click(t.$('#br-save'));
+    expect(t.writes()).toEqual([['PATCH /api/brands/1', { unsub_own_host: 1 }]]);
+    await t.open(3);
+    expect(t.$('#br-unsub_own_host').value).toBe('1');
+    t.setVal('br-unsub_own_host', '0');
+    await t.click(t.$('#br-save'));
+    expect(t.writes().slice(-1)).toEqual([['PATCH /api/brands/3', { unsub_own_host: 0 }]]);
+  });
+
+  test('a row without the column (an older answer) reads off', async () => {
+    const { unsub_own_host: _gone, ...bare } = { ...VMC, unsub_own_host: 1 };
+    const t = await boot({ brands: [bare, ALPHA] });
+    await t.open(1);
+    expect(t.$('#br-unsub_own_host').value).toBe('0');
+    expect(t.$('#br-save').disabled).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
 describe('create', () => {
   test('New brand → the fields → Save: ONE POST with every field, null for each blank; the new brand is listed and open', async () => {
     const t = await boot();
@@ -385,7 +417,7 @@ describe('create', () => {
       postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
       manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null,
-      marketing_footer: null, marketing_sender: null, marketing_reply_to: null,
+      marketing_footer: null, marketing_sender: null, marketing_reply_to: null, unsub_own_host: 0,
     }]]);
     expect(t.rows()).toEqual([
       ['Alpha Tax', 'alpha', null, false],

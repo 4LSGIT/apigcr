@@ -66,7 +66,7 @@ const FIELDS = Object.freeze([
   'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
   'public_url', 'favicon_url', 'marketing_footer',
-  'marketing_sender', 'marketing_reply_to',
+  'marketing_sender', 'marketing_reply_to', 'unsub_own_host',
 ]);
 const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'marketing_footer']);
 
@@ -137,6 +137,13 @@ function cleanField(field, raw) {
       if (raw === true || raw === 1 || raw === '1') return 1;
       if (raw === false || raw === 0 || raw === '0') return 0;
       throw bad('Active must be true or false.');
+    case 'unsub_own_host':
+      // BR14b: unsubscribe links on the brand's own site address. Absent on a
+      // create = off (the firm's host, which always serves /u/). Refused, never
+      // guessed: a value read as "1" here could mint dead unsubscribe links.
+      if (raw === undefined || raw === null || raw === false || raw === 0 || raw === '0') return 0;
+      if (raw === true || raw === 1 || raw === '1') return 1;
+      throw bad('Unsubscribe links on the brand\'s own site must be true or false.');
     case 'logo_url':    return httpUrl(raw, 'Logo URL', 500);
     case 'site_url':    return httpUrl(raw, 'Site URL', 500);
     case 'favicon_url': return httpUrl(raw, 'Favicon URL', 500);
@@ -283,6 +290,7 @@ function rowOut(row) {
     }
   }
   r.active = Number(r.active) ? 1 : 0;
+  r.unsub_own_host = Number(r.unsub_own_host) ? 1 : 0;
   return r;
 }
 

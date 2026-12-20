@@ -268,6 +268,14 @@
               <input type="text" id="br-marketing_reply_to" data-f="marketing_reply_to" maxlength="255" autocomplete="off" inputmode="email">
               <span class="yc-hint" data-inherit="marketing_reply_to"></span>
             </div>
+            <div class="br-field">
+              <label class="yc-flabel" for="br-unsub_own_host">Unsubscribe links</label>
+              <select id="br-unsub_own_host">
+                <option value="0">On the firm's site</option>
+                <option value="1">On this brand's own site address</option>
+              </select>
+              <span class="yc-hint">The unsubscribe page names this brand either way. Choose the brand's own site address only once that site sends /u/ links to YisraCase — otherwise every unsubscribe link in its email is dead. Switching back moves the rest of a running campaign to the firm's site.</span>
+            </div>
           </div>
         </div>
 
@@ -449,7 +457,7 @@ const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', '
   'marketing_sender', 'marketing_reply_to'];
 const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url', 'marketing_footer',
-  'marketing_sender', 'marketing_reply_to'];
+  'marketing_sender', 'marketing_reply_to', 'unsub_own_host'];
 const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];
 // The marketing footer's three lines (brandService FOOTER_FIELDS) and the firm setting each falls back to.
 const FOOTER_LINES = [
@@ -489,6 +497,7 @@ function normRow(row) {
   const text = fb ? strOrNull(fb.button_text) : null;
   out.manage_fallback_url = url ? (text ? { url, button_text: text } : { url }) : null;
   out.marketing_footer = normFooter(r.marketing_footer);
+  out.unsub_own_host = Number(r.unsub_own_host) === 1 ? 1 : 0;
   return out;
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -642,6 +651,7 @@ const Page = {
     drawSender('email_from', this.base.email_from);
     drawStaff(this.base.staff_user);
     for (const f of TEXT_FIELDS) if (f !== 'sms_from' && f !== 'email_from') E(`br-${f}`).value = this.base[f] || '';
+    E('br-unsub_own_host').value = String(this.base.unsub_own_host);
     E('br-postal_address').value = (this.base.postal_address || []).join('\n');
     E('br-fallback-url').value = this.base.manage_fallback_url ? this.base.manage_fallback_url.url : '';
     E('br-fallback-text').value = this.base.manage_fallback_url ? (this.base.manage_fallback_url.button_text || '') : '';
@@ -682,6 +692,7 @@ const Page = {
   collect() {
     const r = {};
     for (const f of TEXT_FIELDS) r[f] = E(`br-${f}`).value;
+    r.unsub_own_host = E('br-unsub_own_host').value;
     r.postal_address = E('br-postal_address').value.split('\n');
     r.manage_fallback_url = { url: E('br-fallback-url').value, button_text: E('br-fallback-text').value };
     r.marketing_footer = {};

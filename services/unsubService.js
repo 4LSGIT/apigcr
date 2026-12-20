@@ -15,7 +15,8 @@
  *   mintUnsubToken(conn, …)   on the caller's connection
  *   mintOrReuseUnsubToken(conn, …)  C2's: an unused token of the same
  *                             (campaign, contact, destination, topic) first
- *   urlFor(token)             the /u/ URL on the landing origin
+ *   urlFor(token, base)       the /u/ URL: on the landing origin, or on a
+ *                             brand's own host (baseFor(brand), BR14b)
  *   lookupToken(db, token)    the page's read — READ ONLY
  *   oneClick(db, token, …)    RFC 8058 POST: opt_out of the token's topic (D4)
  *   applyPage(db, token, …)   the page's form: unsubscribe | all | prefs
@@ -82,16 +83,16 @@ const TOPIC_RE = /^[a-z0-9_]{1,40}$/;
 // Exported so an in-memory test world can answer them by identity (the
 // optoutService FIND_SQL / WRITE_SQL convention).
 const UNSUB_SQL = Object.freeze({
-  insert: 'INSERT INTO comm_unsub_tokens (token, channel, destination, topic_key, campaign_id, contact_id, send_ref)'
-    + ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+  insert: 'INSERT INTO comm_unsub_tokens (token, channel, destination, topic_key, campaign_id, contact_id, send_ref, brand_id)'
+    + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   // The page's read: the token and its topic's row as it stands now (a topic
   // retired or deleted since the mint still names the send).
-  get: 'SELECT t.token, t.destination, t.topic_key, t.campaign_id, t.contact_id, t.send_ref, t.used_at,'
+  get: 'SELECT t.token, t.destination, t.topic_key, t.campaign_id, t.contact_id, t.send_ref, t.used_at, t.brand_id,'
     + ' tp.label AS topic_label, tp.channel AS topic_channel, tp.consent_model AS topic_consent_model'
     + ' FROM comm_unsub_tokens t LEFT JOIN comm_topics tp ON tp.topic_key = t.topic_key WHERE t.token = ?',
   // The writers' first statement: the token alone (no join — FOR UPDATE on a
   // join would lock the topic row too).
-  lock: 'SELECT token, destination, topic_key, campaign_id, contact_id, send_ref, used_at'
+  lock: 'SELECT token, destination, topic_key, campaign_id, contact_id, send_ref, used_at, brand_id'
     + ' FROM comm_unsub_tokens WHERE token = ? FOR UPDATE',
   used: 'UPDATE comm_unsub_tokens SET used_at = NOW() WHERE token = ? AND used_at IS NULL',
   // C2: a token minted for an earlier attempt of the same send that never
@@ -99,8 +100,10 @@ const UNSUB_SQL = Object.freeze({
   // never POSTed, so it was never seen. Newest first.
   reusable: 'SELECT token FROM comm_unsub_tokens WHERE campaign_id = ? AND contact_id = ? AND destination = ? AND topic_key = ?'
     + ' AND used_at IS NULL ORDER BY created_at DESC, token LIMIT 1',
-  // ...re-pointed at the new attempt's campaign_results id.
-  repoint: 'UPDATE comm_unsub_tokens SET send_ref = ? WHERE token = ? AND used_at IS NULL',
+  // ...re-pointed at the new attempt's campaign_results id, and stamped with
+  // the brand that attempt speaks for (the same one: a campaign's brand is
+  // frozen in its snapshot — the write keeps the row honest regardless).
+  repoint: 'UPDATE comm_unsub_tokens SET send_ref = ?, brand_id = ? WHERE token = ? AND used_at IS NULL',
   // The topics the page offers: active email topics (D18 — marketing scopes only).
   topics: "SELECT topic_key, label, description, consent_model FROM comm_topics WHERE channel = 'email' AND active = 1 ORDER BY topic_key",
   assignee: "SELECT user FROM users WHERE user = ? AND user_auth LIKE 'authorized%'",
@@ -140,8 +143,8 @@ function clip(s, max) {
  * Collision retry on ER_DUP_ENTRY (the token is the only unique key).
  * `generate` is a test seam. → the token string
  */
-/** The mint's checks → { dest, cid, ctid, ref } (throws on any of them). */
-async function mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef }) {
+/** The mint's checks → { dest, cid, ctid, ref, bid } (throws on any of them). */
+async function mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef, brandId }) {
   if (!conn || typeof conn.query !== 'function') throw new Error('mintUnsubToken: needs the caller\'s connection');
   const dest = optout.normalizeDestination(CHANNEL, destination);
   if (!dest) throw new Error(`mintUnsubToken: "${destination}" is not a valid address`);
@@ -155,21 +158,23 @@ async function mintArgs(conn, { destination, topicKey, campaignId, contactId, se
   const ctid = optInt(contactId, 'contactId');
   const ref = sendRef == null || sendRef === '' ? null : String(sendRef);
   if (ref !== null && ref.length > 64) throw new Error('mintUnsubToken: sendRef exceeds 64 characters');
-  return { dest, cid, ctid, ref };
+  // The brand the send speaks for (BR14b) — stamped, so /u/<token> names it. null = the firm.
+  const bid = optInt(brandId, 'brandId');
+  return { dest, cid, ctid, ref, bid };
 }
 
 async function mintUnsubToken(conn, {
-  destination, topicKey, campaignId = null, contactId = null, sendRef = null,
+  destination, topicKey, campaignId = null, contactId = null, sendRef = null, brandId = null,
 } = {}, { generate = generateToken } = {}) {
-  const { dest, cid, ctid, ref } = await mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef });
-  return insertToken(conn, { dest, topicKey, cid, ctid, ref }, generate);
+  const { dest, cid, ctid, ref, bid } = await mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef, brandId });
+  return insertToken(conn, { dest, topicKey, cid, ctid, ref, bid }, generate);
 }
 
-async function insertToken(conn, { dest, topicKey, cid, ctid, ref }, generate) {
+async function insertToken(conn, { dest, topicKey, cid, ctid, ref, bid }, generate) {
   for (let i = 0; i < MINT_ATTEMPTS; i++) {
     const token = generate();
     try {
-      await conn.query(UNSUB_SQL.insert, [token, CHANNEL, dest, topicKey, cid, ctid, ref]);
+      await conn.query(UNSUB_SQL.insert, [token, CHANNEL, dest, topicKey, cid, ctid, ref, bid]);
       return token;
     } catch (err) {
       if (err && err.code === 'ER_DUP_ENTRY') continue;
@@ -191,28 +196,47 @@ async function insertToken(conn, { dest, topicKey, cid, ctid, ref }, generate) {
  * plain mint. → { token, reused }
  */
 async function mintOrReuseUnsubToken(conn, {
-  destination, topicKey, campaignId = null, contactId = null, sendRef = null,
+  destination, topicKey, campaignId = null, contactId = null, sendRef = null, brandId = null,
 } = {}, { generate = generateToken } = {}) {
-  const a = await mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef });
+  const a = await mintArgs(conn, { destination, topicKey, campaignId, contactId, sendRef, brandId });
   if (a.cid != null && a.ctid != null) {
     const [[old]] = await conn.query(UNSUB_SQL.reusable, [a.cid, a.ctid, a.dest, topicKey]);
     if (old) {
-      const [r] = await conn.query(UNSUB_SQL.repoint, [a.ref, old.token]);
+      const [r] = await conn.query(UNSUB_SQL.repoint, [a.ref, a.bid, old.token]);
       if (r && r.affectedRows) return { token: String(old.token), reused: true };
     }
   }
-  return { token: await insertToken(conn, { dest: a.dest, topicKey, cid: a.cid, ctid: a.ctid, ref: a.ref }, generate), reused: false };
+  return { token: await insertToken(conn, { dest: a.dest, topicKey, cid: a.cid, ctid: a.ctid, ref: a.ref, bid: a.bid }, generate), reused: false };
 }
 
-/** The unsubscribe URL on the landing origin (the one place it is built — lib/ctaLinks' convention). */
-function urlFor(token) {
+/**
+ * The origin a BRAND's unsubscribe links are built on (BR14b), or null = the
+ * firm's. Only a brand whose unsub_own_host is on gets its own site address: a brand's site hosted elsewhere routes only listed paths to the app,
+ * the app cannot see that list, and a link on a host that does not route /u/
+ * is a dead unsubscribe link — so the default is the firm's host, which the
+ * app serves whole. `brand` = the brands row (or null).
+ */
+function baseFor(brand) {
+  if (!brand || brand.id == null || Number(brand.unsub_own_host) !== 1) return null;
+  // The address this brand's client links are built on (brandService's rule):
+  // its own public_url, else its primary public host, else the firm's.
+  const own = brand.public_url == null ? '' : String(brand.public_url).trim().replace(/\/+$/, '');
+  return own || require('../lib/firmConfig').publicUrlFor(brand.id);
+}
+
+/**
+ * The unsubscribe URL (the one place it is built — lib/ctaLinks' convention):
+ * on `base` (baseFor's answer, frozen in a campaign's snapshot) when given,
+ * else on the landing origin.
+ */
+function urlFor(token, base = null) {
   const { publicUrl } = require('../lib/firmConfig');
-  return `${publicUrl()}/u/${token}`;
+  return `${base || publicUrl()}/u/${token}`;
 }
 
 /** The preference menu: the same page, scrolled to its form. */
-function preferencesUrlFor(token) {
-  return `${urlFor(token)}#prefs`;
+function preferencesUrlFor(token, base = null) {
+  return `${urlFor(token, base)}#prefs`;
 }
 
 /**
@@ -247,7 +271,7 @@ const uniq = (a) => [...new Set(a)];
  * prefetch every GET. Format gate first: a malformed token never reaches SQL.
  * → null when unknown, else {
  *     token, destination, topic_key, topic_label, topic_exists, topic_consent_model,
- *     campaign_id, contact_id, send_ref, used_at,
+ *     campaign_id, contact_id, send_ref, used_at, brand_id (the brand the send spoke for; null = the firm),
  *     topics:  [{ topic_key, label, description, consent_model }]  (active email topics)
  *     states:  { marketing, <each active topic>, <the token's topic>: 'opted_out'|'opted_in'|null }
  *     receives: { <each active topic>: boolean }, topic_receives: boolean (the token's topic)
@@ -278,6 +302,7 @@ async function lookupToken(db, token) {
     campaign_id: row.campaign_id == null ? null : Number(row.campaign_id),
     contact_id: row.contact_id == null ? null : Number(row.contact_id),
     send_ref: row.send_ref == null ? null : String(row.send_ref),
+    brand_id: row.brand_id == null ? null : Number(row.brand_id),
     used_at: row.used_at || null,
     topics,
     states,
@@ -525,10 +550,19 @@ async function noteFollowUp(db, { t, note, truncated, assignee, changed, eventId
       return null;
     }
     const taskService = require('./taskService'); // lazy require (convention)
+    // The brand the email was sent as (BR14b): whoever follows up should know
+    // which business the client was answering. A read failure costs the line only.
+    let sentAs = null;
+    if (t.brand_id != null) {
+      try {
+        const brand = await require('./brandService').getCached(db, t.brand_id); // lazy require (convention)
+        sentAs = brand && brand.name ? String(brand.name) : `brand #${t.brand_id}`;
+      } catch (_) { sentAs = `brand #${t.brand_id}`; }
+    }
     const details = [
       '',
       `Address: ${dest}`,
-      `From the unsubscribe page of a ${t.topic_key} email${t.campaign_id != null ? ` (campaign #${t.campaign_id})` : ''}.`,
+      `From the unsubscribe page of a ${t.topic_key} email${t.campaign_id != null ? ` (campaign #${t.campaign_id})` : ''}${sentAs ? `, sent as ${clip(sentAs, 150)}` : ''}.`,
       describeChanges(changed),
       ...(t.contact_id != null ? [`Contact #${t.contact_id}.`] : []),
       ...(eventIds.length ? [`Consent ledger event #${eventIds[0]}.`] : []),
@@ -567,6 +601,7 @@ module.exports = {
   UnsubInputError,
   mintUnsubToken,
   mintOrReuseUnsubToken,
+  baseFor,
   urlFor,
   preferencesUrlFor,
   lookupToken,

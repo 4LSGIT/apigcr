@@ -42,8 +42,13 @@
  *
  * No oracle: an unknown or malformed token renders the SAME neutral page
  * (200) a valid one does, minus the controls — "this link isn't valid,
- * contact us" with the firm's address and phone. Everything from the DB
+ * contact us" with the sender's address and phone. Everything from the DB
  * (topic labels / descriptions are staff-authored) is HTML-escaped.
+ *
+ * WHO THE PAGE SPEAKS FOR (BR14b): the brand the email was sent as — the
+ * token's stamped brand_id (comm_unsub_tokens) — else the firm; with no token
+ * known, the brand whose public host served the request. Only the name,
+ * address and phone change: consent is not per brand (an opt-out is global).
  *
  * Self-contained (the taskActions / ctaActions convention): its own escaper
  * and page shell — the two public surfaces stay independent.
@@ -94,6 +99,42 @@ function firmInfo() {
   } catch (err) {
     console.error('[unsub] firm values unavailable:', err.message);
     return { name: null, address: null, phone: null };
+  }
+}
+
+/** The brand whose public host this request came in on, or null (the firm's host, or no host table). */
+function hostBrand(req) {
+  try {
+    const host = require('../lib/frontDoor').hostOf(req);
+    return require('../lib/publicHosts').brandOf(host);
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Who the page speaks for (BR14b): the BRAND the email was sent as — its name,
+ * address and phone as its marketing email states them (brandService.
+ * marketingValues: a field the brand leaves blank is the firm's) — else the
+ * firm. `tokenBrand` = the token's brand_id (null = the firm's send, which
+ * reads the firm whatever host served it); undefined = no token is known (a
+ * dead link, an error), and then the brand is the serving host's, so a dead
+ * link on a brand's own site address does not name another business. Never
+ * throws: a brand that cannot be read renders the firm's block.
+ */
+async function senderInfo(req, tokenBrand) {
+  const f = firmInfo();
+  const brandId = tokenBrand === undefined ? hostBrand(req) : tokenBrand;
+  if (brandId == null) return f;
+  try {
+    const brandService = require('../services/brandService'); // lazy require (convention)
+    const brand = await brandService.getCached(req.db, brandId);
+    const { firm } = brandService.marketingValues(brand);   // no such brand → the firm's values
+    const { formatPhone } = require('../lib/complianceFooter');
+    return { name: firm.name, address: firm.postal_address, phone: formatPhone(firm.phone) };
+  } catch (err) {
+    console.error('[unsub] brand values unavailable:', err.message);
+    return f;
   }
 }
 
@@ -156,8 +197,7 @@ function pageWrap(title, bodyHtml, f) {
 }
 
 /** Unknown / malformed token — the valid page's shape minus every control (no oracle). */
-function neutralPage() {
-  const f = firmInfo();
+function neutralPage(f) {
   return pageWrap('Email preferences', `
       <h2 style="margin:0 0 8px;font-size:22px;color:#111827">Email preferences</h2>
       <p style="margin:0;font-size:14px;color:#374151;line-height:1.6">
@@ -165,8 +205,7 @@ function neutralPage() {
       </p>`, f);
 }
 
-function errorPage() {
-  const f = firmInfo();
+function errorPage(f) {
   return pageWrap('Email preferences', `
       <h2 style="margin:0 0 8px;font-size:22px;color:#111827">Something went wrong</h2>
       <p style="margin:0;font-size:14px;color:#374151;line-height:1.6">
@@ -174,8 +213,7 @@ function errorPage() {
       </p>`, f);
 }
 
-function invalidPage() {
-  const f = firmInfo();
+function invalidPage(f) {
   return pageWrap('Email preferences', `
       <h2 style="margin:0 0 8px;font-size:22px;color:#111827">That request wasn't valid</h2>
       <p style="margin:0;font-size:14px;color:#374151;line-height:1.6">
@@ -191,8 +229,7 @@ function banner(msg, color) {
 }
 
 /** The page for a known token. `notice` = the confirmation line after a POST. */
-function preferencesPage(info, { notice = null } = {}) {
-  const f = firmInfo();
+function preferencesPage(info, f, { notice = null } = {}) {
   const base = `/u/${info.token}`;   // relative: follows the serving host
   const allOut = info.states.marketing === 'opted_out';
   // A token whose topic was deleted after the mint opts out of ALL marketing
@@ -278,11 +315,11 @@ router.get(`/u/${TOKEN_PATTERN}`, async (req, res) => {
   if (readLimited(getClientIp(req))) return tooMany(res);
   try {
     const info = await unsub.lookupToken(req.db, req.params.token);
-    if (!info) return res.status(200).send(neutralPage());
-    return res.status(200).send(preferencesPage(info));
+    if (!info) return res.status(200).send(neutralPage(await senderInfo(req)));
+    return res.status(200).send(preferencesPage(info, await senderInfo(req, info.brand_id)));
   } catch (err) {
     console.error('GET /u/:token error:', err.message);
-    return res.status(500).send(errorPage());
+    return res.status(500).send(errorPage(await senderInfo(req)));
   }
 });
 
@@ -322,16 +359,16 @@ router.post(`/u/${TOKEN_PATTERN}/prefs`, async (req, res) => {
       ip: getClientIp(req),
       userAgent: req.headers['user-agent'] || null,
     });
-    if (!out.ok) return res.status(200).send(neutralPage());
+    if (!out.ok) return res.status(200).send(neutralPage(await senderInfo(req)));
     const info = await unsub.lookupToken(req.db, req.params.token);
-    if (!info) return res.status(200).send(neutralPage());
-    return res.status(200).send(preferencesPage(info, {
+    if (!info) return res.status(200).send(neutralPage(await senderInfo(req)));
+    return res.status(200).send(preferencesPage(info, await senderInfo(req, info.brand_id), {
       notice: noticeFor({ ...out, note_received: !!(note && note.trim()) }, info),
     }));
   } catch (err) {
-    if (err && err.status === 422) return res.status(422).send(invalidPage());
+    if (err && err.status === 422) return res.status(422).send(invalidPage(await senderInfo(req)));
     console.error('POST /u/:token/prefs error:', err.message);
-    return res.status(500).send(errorPage());
+    return res.status(500).send(errorPage(await senderInfo(req)));
   }
 });
 

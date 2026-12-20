@@ -48,6 +48,7 @@ async function build(pool, tables) {
   for (const s of alters) await pool.query(s);
   // brands as the code reads it (BR14's columns reach the dump only after their migration has run live).
   if (tables.includes('brands')) await require('./brandsBr14Columns').addBr14Columns(pool);
+  if (tables.includes('comm_unsub_tokens')) await require('./brandsBr14Columns').addUnsubBrandColumn(pool);
 }
 
 module.exports = { schemaFor, migrationStatements, build };

@@ -27,7 +27,7 @@ a client who only needs to move one appointment should never have to log in:
 | 4 | [04-booking-and-scheduling.md](04-booking-and-scheduling.md) | Public booking pages (`/book/<slug>`), the availability engine and its five busy sources, provider modes, the anti-abuse defences and the double-booking lock. |
 | 5 | [05-document-requests.md](05-document-requests.md) | Asking a client for documents and receiving them back — no attachments, no logins, nothing landing on our servers. |
 | 6 | [06-landing-pages.md](06-landing-pages.md) | Hosted marketing/intake pages, optionally on a custom domain, with form submissions wired into a YisraHook. (More → Landing Pages) |
-| 7 | [07-email-unsubscribe.md](07-email-unsubscribe.md) | The unsubscribe page (`4lsg.com/u/…`) and the mail app's one-click Unsubscribe — what each control records, the "Anything else?" note task, and why case email is never affected. |
+| 7 | [07-email-unsubscribe.md](07-email-unsubscribe.md) | The unsubscribe page (`4lsg.com/u/…`) and the mail app's one-click Unsubscribe — what each control records, the "Anything else?" note task, the page of an email sent as a brand, and why case email is never affected. |
 | 8 | [08-feedback-survey.md](08-feedback-survey.md) | The Client Feedback Survey — sending it from the Sending Form, the client's screens, the Google-review redirect for 4–5 ratings, and the office email (`feedback_notify_to`). |
 
 ---

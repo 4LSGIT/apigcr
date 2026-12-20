@@ -35,8 +35,9 @@ partly hidden, e.g. `p******@example.com`):
 2. **Manage preferences** — one checkbox per marketing topic (ticked = they
    get it), a **Stop all marketing email** button, an optional **Anything
    else?** box, and **Save**.
-3. The firm's name, mailing address and phone, and the line that case and
-   appointment email is not affected.
+3. The sender's name, mailing address and phone — the firm's, or the
+   [brand](../05-Subsystems/18-brands.md)'s when the email was sent as a
+   brand — and the line that case and appointment email is not affected.
 
 After any button the same page comes back with a confirmation line
 ("You're unsubscribed from Newsletter.", "Your preferences are saved."). A
@@ -48,7 +49,8 @@ start receiving it again — that is their own choice at their own address.
 email automatically; only a button press records anything.
 
 **A broken or unknown link** shows the same page without any controls —
-"This link isn't valid" with the firm's contact details. The page never says
+"This link isn't valid" with the firm's contact details (a brand's, when the
+link was opened on that brand's own site address). The page never says
 whether a link once existed.
 
 **Links never expire.** A link from a year-old newsletter still works, and it
@@ -61,6 +63,33 @@ messages that carry the right headers. Pressing it sends a request straight
 to YisraCase (no page opens) and unsubscribes the address from **the topic
 the email came from** — the same as the page's first button. It is answered
 instantly and never asks the client anything.
+
+## An email sent as a brand
+
+The page a brand's marketing email links to names **the brand**, not the
+firm: its name, mailing address and phone, exactly as the email's own footer
+states them (a detail the brand leaves blank is the firm's). The link
+remembers which brand the email was sent as, so this holds whichever site
+address the link is on. A note left in **Anything else?** becomes a task
+that says which brand the email was sent as.
+
+Two things are **not** per brand:
+
+- **Unsubscribing is firm-wide.** Someone who unsubscribes from a topic, or
+  stops all marketing email, on a brand's page stops that email from the firm
+  and from every brand.
+- **The topic list is the firm's.** The page offers every active marketing
+  topic, whichever brand sent the email.
+
+The link itself is on the firm's site (`4lsg.com/u/…`) unless the brand's
+**Unsubscribe links** setting (Config → Brands, Marketing email sender) is
+*On this brand's own site address*. Choose that only after the brand's site
+sends `/u/` links to YisraCase — on a site that does not, every unsubscribe
+link in the brand's email is dead. A campaign keeps the address it started
+with — except that switching back to *On the firm's site* moves the rest of a
+running campaign to the firm's site within a minute, so dead links stop at
+once. Emails already sent keep the link they carry. A retired brand's emails
+still open that brand's page.
 
 ## What each control records
 
@@ -119,7 +148,8 @@ any of name, address or attorney is blank.
 Routes: `GET /u/:token`, `POST /u/:token` (one-click), `POST
 /u/:token/prefs` (the form) — `routes/unsubActions.js`, served on the
 landing host only (`routes/pageLanding.js`). Substrate:
-`services/unsubService.js`; table `comm_unsub_tokens`; design
+`services/unsubService.js`; table `comm_unsub_tokens` (`brand_id` = the brand
+the send spoke for, stamped at mint); design
 `ref/YISRAMAIL_DESIGN.md` §4.5. The one-click POST has no rate limit on
 purpose (mail providers send from a few addresses); the page allows 30
 views and 10 saves per minute per address.
