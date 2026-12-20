@@ -15,6 +15,16 @@
  *   - one database name matching /^[a-z0-9_]+_test$/.
  * The config holds only host, port, user, password, database — what the twin
  * connects with; it never re-reads the URL.
+ *
+ * Two more for the twins whose code needs a URL that is not the one judged:
+ *   - vettedUrl(config): the vetted config written back as a mysql:// URL,
+ *     for a child process (a migration script) that takes its database as a
+ *     URL — the child gets this, never the raw environment value. It throws
+ *     unless the URL it writes is accepted by checkTwinUrl and reads back as
+ *     the same config.
+ *   - httpUrl(raw): new URL(raw) for an http: or https: URL only (a stub's
+ *     request, a link the code under test minted); anything else throws, so
+ *     it cannot be used to read a database URL.
  */
 'use strict';
 
@@ -49,4 +59,21 @@ function checkTwinUrl(raw) {
   };
 }
 
-module.exports = { checkTwinUrl, DB_NAME };
+function vettedUrl(config) {
+  if (!config || typeof config !== 'object') throw new Error('vettedUrl: no vetted config');
+  const { host, port, user, password, database } = config;
+  const auth = encodeURIComponent(String(user || '')) + (password ? ':' + encodeURIComponent(String(password)) : '');
+  const out = `mysql://${auth}@${host}:${port}/${database}`;
+  const back = checkTwinUrl(out);
+  const same = back.ok && ['host', 'port', 'user', 'password', 'database'].every((k) => back.config[k] === (k === 'password' ? String(password || '') : config[k]));
+  if (!same) throw new Error(`vettedUrl: the config does not write back as an accepted URL (${back.ok ? 'it reads back differently' : back.reason})`);
+  return out;
+}
+
+function httpUrl(raw) {
+  const url = new URL(raw);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`httpUrl: ${url.protocol} is not http: or https:`);
+  return url;
+}
+
+module.exports = { checkTwinUrl, vettedUrl, httpUrl, DB_NAME };

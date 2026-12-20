@@ -15,15 +15,23 @@
  *   - the suite gate is that verdict (plus any rule of the twin's own):
  *       const <gate> = TWIN.ok … ? describe : describe.skip;
  *   - the env var is read nowhere else (bar the refusal warning), so no
- *     connection can be built from the raw URL — no `uri:`, no `new URL(`;
- *   - no hook and no describe outside the gated suite, so a refused URL runs
- *     nothing.
+ *     connection can be built from the raw URL — no `uri:` (bar one whose
+ *     value is an http(s) string literal: a provider fixture's field), no
+ *     `new URL(` (a stub that parses an http(s) URL uses the helper's
+ *     httpUrl, which refuses any other protocol);
+ *   - no hook outside the gated suite, and no describe or test outside it
+ *     unless the line directly above it is DB_FREE (below) and its block —
+ *     down to the next `});` at column 0 — names none of DB_TOUCH: no vetted
+ *     config, no connection of its own, no environment, no raw-URL shape. That
+ *     block runs in CI with no URL; a refused URL runs nothing that connects.
  *
  * EXEMPT: the twins not moved yet, each with the gate it has today (its
  * shape is re-derived from the source and must match) and, for a non-module
  * gate, why it was not moved mechanically. Moving one = delete its row;
- * strengthening a gate without moving it = change its row. The classes,
- * weakest first:
+ * strengthening a gate without moving it = change its row. Every row left is
+ * `module`: none of them can dial 3306 or a portless URL. The classes,
+ * weakest first (the hook classes have no rows left; a new twin written in
+ * one of them has to be named here, or moved):
  *   hook-name       a *_test database-name check inside beforeAll, nothing on
  *                   the port: a URL with no port (or :3306) dials production
  *                   if its database name ends in _test.
@@ -72,37 +80,25 @@ function gateClass(s) {
 }
 
 const EXEMPT = {
-  'commsArchive.s1b.mysql.test.js': 'hook-name',   // not moved: its fetch stub parses non-DB URLs with `new URL(`, which the shape refuses
-  'commsArchive.s1c.mysql.test.js': 'hook-name',   // not moved: its fetch stub parses non-DB URLs with `new URL(` and a RingCentral fixture has a `uri:` key
-  'commsArchiveCommon.rowOps.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'commsSummarize.audit.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'commsTranscribe.migration.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'commsTranscribe.mysql.test.js': 'hook-name',   // not moved: its fetch stub parses non-DB URLs with `new URL(` into a `u`
-  'contactSingleNameMigrate.mysql.test.js': 'hook-name-3306',   // not moved: a DB-free test runs outside the gated suite (in CI)
   'ctaTierComments.mysql.test.js': 'module',
   'followupsF3bComments.mysql.test.js': 'module',
   'followupsF3cShownComment.mysql.test.js': 'module',
-  'followupsF3dButtonContext.mysql.test.js': 'hook-script',   // not moved: spawns its migration script with the URL in the environment
   'followupsF4EventComments.mysql.test.js': 'module',
   'followupsF4bEventComments.mysql.test.js': 'module',
   'followupsT5ExpiryComments.mysql.test.js': 'module',
   'frontDoorScript.mysql.test.js': 'module',
-  'hookSpoolReplay.mysql.test.js': 'hook-name',   // not moved: its task-delivery helper parses non-DB URLs with `new URL(`
-  'hostsS3aMigrate.mysql.test.js': 'hook-port',   // not moved: spawns migration scripts with the URL; tests its own URL judge
   'hostsS4dPortalRoleComment.mysql.test.js': 'module',
   'hostsS5bCustomHostname.mysql.test.js': 'module',
   'hostsS5eAdoptedAt.mysql.test.js': 'module',
-  'launcherL5.migration.mysql.test.js': 'hook-name',   // not moved: DB-free describes run outside the gated suite (in CI)
-  'pagesHostPathDrop.mysql.test.js': 'hook-port',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'yisramailC1Migrate.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'yisramailC2Migrate.mysql.test.js': 'hook-name-3306',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'yisramailC3Migrate.mysql.test.js': 'hook-name-3306',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'yisramailT1Migrate.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
-  'yisramailT2Migrate.mysql.test.js': 'hook-name',   // not moved: a DB-free describe runs outside the gated suite (in CI)
 };
 const CLASSES = ['hook-name', 'hook-name-3306', 'hook-port-local', 'hook-port', 'hook-script', 'module'];
 
 const GATED = READERS.filter((f) => !Object.prototype.hasOwnProperty.call(EXEMPT, f));
+
+/** The line directly above a describe / test a twin runs outside its gated suite. */
+const DB_FREE = '// twin: db-free — runs with no URL; it builds no connection';
+/** What such a block may not name: the vetted config, a connection, the environment, a raw-URL shape. */
+const DB_TOUCH = /\bTWIN\.config\b|\bcreate(?:Pool|Connection)\(|\bgetConnection\(|\bprocess\.env\b|\buri\s*:|\bnew URL\(/;
 
 /** The ways a twin on checkTwinUrl breaks the shape; [] when it holds. */
 function shapeProblems(s) {
@@ -121,11 +117,19 @@ function shapeProblems(s) {
   const stray = c.split('\n').filter((l) => l.includes(`process.env.${env}`)
     && !/^const \w+ = checkTwinUrl\(process\.env\.\w+\);$/.test(l) && !warnRe.test(l));
   if (stray.length) problems.push(`reads process.env.${env} outside the gate: ${stray.map((l) => l.trim()).join(' | ')}`);
-  if (/\buri\s*:/.test(c)) problems.push('connects with `uri:` (the raw URL)');
+  if (/\buri\s*:(?!\s*['"`]https?:\/\/)/.test(c)) problems.push('connects with `uri:` (the raw URL)');
   if (/\bnew URL\(/.test(c)) problems.push('parses a URL itself (`new URL(`)');
   if (/\|\|\s*3306\b/.test(c)) problems.push('defaults a port to 3306');
   if (!new RegExp(`\\b${v}\\.config\\b`).test(c)) problems.push(`never builds a connection from ${v}.config`);
-  const top = c.split('\n').filter((l) => /^(describe|test|it|beforeAll|afterAll|beforeEach|afterEach)(\.\w+)?\(/.test(l));
+  const lines = c.split('\n');
+  const top = [];
+  lines.forEach((l, i) => {
+    if (!/^(describe|test|it|beforeAll|afterAll|beforeEach|afterEach)(\.\w+)?\(/.test(l)) return;
+    if (!/^(describe|test|it)\(/.test(l) || lines[i - 1] !== DB_FREE) { top.push(l); return; }
+    let j = i;
+    if (!/\}\);\s*$/.test(l)) { j = i + 1; while (j < lines.length && !/^\}\);\s*$/.test(lines[j])) j++; }
+    if (DB_TOUCH.test(lines.slice(i, j + 1).join('\n'))) problems.push(`a db-free block names the database or the URL: ${l.trim().slice(0, 60)}`);
+  });
   if (top.length) problems.push(`runs outside the gated suite: ${top.map((l) => l.trim().slice(0, 60)).join(' | ')}`);
   if (/YC_[A-Z0-9_]*MYSQL[A-Z0-9_]*=mysql:\/\/[^\s/]*:3306\//.test(c)) problems.push('its header shows a run on port 3306');
   return problems;
@@ -143,11 +147,11 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
 
   test('the twins on checkTwinUrl, exactly', () => {
     expect(GATED).toEqual([
-      'apptBrandFollowsCase.mysql.test.js',
-      'auditLogCredHeaderScrub.mysql.test.js', 'auditShape.mysql.test.js', 'bookingRedirectColumn.mysql.test.js',
-      'bookingSrcTag.mysql.test.js', 'brands.mysql.test.js', 'brandsBr12.mysql.test.js', 'brandsBr13.mysql.test.js',
-      'brandsBr14a.mysql.test.js', 'brandsBr14b.mysql.test.js', 'brandsBr2.mysql.test.js', 'brandsBr5a.mysql.test.js',
-      'brandsBr5b.mysql.test.js', 'brandsBr6a.mysql.test.js', 'brandsBr6b.mysql.test.js', 'brandsBr6d.mysql.test.js',
+      'apptBrandFollowsCase.mysql.test.js', 'auditLogCredHeaderScrub.mysql.test.js', 'auditShape.mysql.test.js',
+      'bookingRedirectColumn.mysql.test.js', 'bookingSrcTag.mysql.test.js', 'brands.mysql.test.js',
+      'brandsBr12.mysql.test.js', 'brandsBr13.mysql.test.js', 'brandsBr14a.mysql.test.js',
+      'brandsBr14b.mysql.test.js', 'brandsBr2.mysql.test.js', 'brandsBr5a.mysql.test.js', 'brandsBr5b.mysql.test.js',
+      'brandsBr6a.mysql.test.js', 'brandsBr6b.mysql.test.js', 'brandsBr6d.mysql.test.js',
       'brandsBr6dEngine.mysql.test.js', 'brandsBr7a.mysql.test.js', 'brandsBr7b.mysql.test.js',
       'brandsBr9a.mysql.test.js', 'brandsBr9c.mysql.test.js', 'campaignC1.mysql.test.js', 'campaignC2.mysql.test.js',
       'campaignC4.mysql.test.js', 'campaignC7.mysql.test.js', 'caseCaption.mysql.test.js',
@@ -155,33 +159,39 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'caseyNotes.mysql.test.js', 'caseyReview.mysql.test.js', 'caseyS6c.mysql.test.js',
       'caseySqlRead.account.mysql.test.js', 'caseySqlRead.mysql.test.js', 'checklistsItemsOrder.mysql.test.js',
       'clientUploadBatchService.mysql.test.js', 'codeBox.mysql.test.js', 'commsArchive.lockNames.mysql.test.js',
-      'commsArchive.registry.mysql.test.js', 'commsArchive.s4.mysql.test.js', 'commsArchive.s6.mysql.test.js',
-      'commsArchive.sweep.mysql.test.js', 'commsEval.mysql.test.js', 'commsNoTranscribe.mysql.test.js',
-      'commsSummarize.mysql.test.js', 'consentCore.mysql.test.js', 'consentGapDeadlock.mysql.test.js',
-      'consentReads.mysql.test.js', 'contactNameLookup.mysql.test.js', 'courtExtract.dedupe.mysql.test.js',
-      'dbLock.mysql.test.js', 'emailAttachments.mysql.test.js', 'emailDesigns.mysql.test.js',
-      'emailIngestSurrogate.mysql.test.js', 'entitlements.mysql.test.js', 'followupActions.mysql.test.js',
-      'followupDigest.mysql.test.js', 'followupDigestButtons.mysql.test.js', 'followupFlag.mysql.test.js',
-      'followupList.mysql.test.js', 'followupSweep.mysql.test.js', 'followupTriage.mysql.test.js',
-      'followupsF0.mysql.test.js', 'followupsF1bSentBy.mysql.test.js', 'formsDraftPrecondition.mysql.test.js',
-      'formsSubmitDraft.mysql.test.js', 'hookExecutionsHeaderScrub.mysql.test.js',
-      'hookTransformFailure.mysql.test.js', 'hostRoutes.mysql.test.js', 'ingestRuleChangeLog.mysql.test.js',
-      'intakeNameReview.mysql.test.js', 'issueReportRespond.mysql.test.js', 'keyDelegation.mysql.test.js',
-      'keyEditRenew.mysql.test.js', 'keyExpiry.mysql.test.js', 'keyRenewalRequests.mysql.test.js',
-      'keyScopes.mysql.test.js', 'keySelfRevoke.mysql.test.js', 'keyTasks.mysql.test.js', 'keyWhoami.mysql.test.js',
-      'launcherC3.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js',
+      'commsArchive.registry.mysql.test.js', 'commsArchive.s1b.mysql.test.js', 'commsArchive.s1c.mysql.test.js',
+      'commsArchive.s4.mysql.test.js', 'commsArchive.s6.mysql.test.js', 'commsArchive.sweep.mysql.test.js',
+      'commsArchiveCommon.rowOps.mysql.test.js', 'commsEval.mysql.test.js', 'commsNoTranscribe.mysql.test.js',
+      'commsSummarize.audit.mysql.test.js', 'commsSummarize.mysql.test.js', 'commsTranscribe.migration.mysql.test.js',
+      'commsTranscribe.mysql.test.js', 'consentCore.mysql.test.js', 'consentGapDeadlock.mysql.test.js',
+      'consentReads.mysql.test.js', 'contactNameLookup.mysql.test.js', 'contactSingleNameMigrate.mysql.test.js',
+      'courtExtract.dedupe.mysql.test.js', 'dbLock.mysql.test.js', 'emailAttachments.mysql.test.js',
+      'emailDesigns.mysql.test.js', 'emailIngestSurrogate.mysql.test.js', 'entitlements.mysql.test.js',
+      'followupActions.mysql.test.js', 'followupDigest.mysql.test.js', 'followupDigestButtons.mysql.test.js',
+      'followupFlag.mysql.test.js', 'followupList.mysql.test.js', 'followupSweep.mysql.test.js',
+      'followupTriage.mysql.test.js', 'followupsF0.mysql.test.js', 'followupsF1bSentBy.mysql.test.js',
+      'followupsF3dButtonContext.mysql.test.js', 'formsDraftPrecondition.mysql.test.js',
+      'formsSubmitDraft.mysql.test.js', 'hookExecutionsHeaderScrub.mysql.test.js', 'hookSpoolReplay.mysql.test.js',
+      'hookTransformFailure.mysql.test.js', 'hostRoutes.mysql.test.js', 'hostsS3aMigrate.mysql.test.js',
+      'ingestRuleChangeLog.mysql.test.js', 'intakeNameReview.mysql.test.js', 'issueReportRespond.mysql.test.js',
+      'keyDelegation.mysql.test.js', 'keyEditRenew.mysql.test.js', 'keyExpiry.mysql.test.js',
+      'keyRenewalRequests.mysql.test.js', 'keyScopes.mysql.test.js', 'keySelfRevoke.mysql.test.js',
+      'keyTasks.mysql.test.js', 'keyWhoami.mysql.test.js', 'launcherC3.mysql.test.js',
+      'launcherL5.migration.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js',
       'leadsService.mysql.test.js', 'listSorting.mysql.test.js', 'logCommDate.mysql.test.js',
       'mailEventIngest.mysql.test.js', 'mailboxContentKey.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js',
       'mailboxS2.mysql.test.js', 'mailboxS2L.mysql.test.js', 'mailboxS2P.mysql.test.js', 'mailboxS3.mysql.test.js',
       'mailboxS3R.mysql.test.js', 'mailboxSendExtras.mysql.test.js', 'mcpAudit.mysql.test.js', 'optout.mysql.test.js',
-      'pageLandingSubmit.mysql.test.js', 'phoneConsent.mysql.test.js', 'phoneDelivery.mysql.test.js',
-      'phoneSPH.mysql.test.js', 'requestIdempotency.mysql.test.js', 'secretsAtRest.mysql.test.js',
-      'sensitiveTier.mysql.test.js', 'sequences.enrollHardening.mysql.test.js',
+      'pageLandingSubmit.mysql.test.js', 'pagesHostPathDrop.mysql.test.js', 'phoneConsent.mysql.test.js',
+      'phoneDelivery.mysql.test.js', 'phoneSPH.mysql.test.js', 'requestIdempotency.mysql.test.js',
+      'secretsAtRest.mysql.test.js', 'sensitiveTier.mysql.test.js', 'sequences.enrollHardening.mysql.test.js',
       'sequences.expectedBase.mysql.test.js', 'sharedValues.mysql.test.js', 'storageReplay.mysql.test.js',
       'storageSeamD1fStorageFunctions.mysql.test.js', 'tasksEmailLink.mysql.test.js', 'uiConfig.mysql.test.js',
       'uiConfigS32.mysql.test.js', 'uiConfigS4a.mysql.test.js', 'uiConfigS5a.mysql.test.js',
       'uiConfigS6c.mysql.test.js', 'uiCustomS5e.mysql.test.js', 'uiCustomS5e3.mysql.test.js',
-      'unsubService.mysql.test.js', 'videoService.mysql.test.js',
+      'unsubService.mysql.test.js', 'videoService.mysql.test.js', 'yisramailC1Migrate.mysql.test.js',
+      'yisramailC2Migrate.mysql.test.js', 'yisramailC3Migrate.mysql.test.js', 'yisramailT1Migrate.mysql.test.js',
+      'yisramailT2Migrate.mysql.test.js',
     ]);
   });
 
@@ -217,7 +227,14 @@ describe('shapeProblems refuses the shapes it exists for (synthetic twins)', () 
     "d('x', () => { beforeAll(async () => { pool = mysql.createPool({ ...TWIN.config, timezone: 'Z' }); }); });",
   ].join('\n');
 
+  const PURE = `${DB_FREE}\ndescribe('pure', () => {\n  test('t', () => { expect(f('https://x')).toBe(1); });\n});`;
   test('the good shape passes', () => expect(shapeProblems(GOOD)).toEqual([]));
+  test('a db-free describe or test under its marker passes, as does an https fixture `uri:`', () => {
+    expect(shapeProblems(`${GOOD}\n${PURE}`)).toEqual([]);
+    expect(shapeProblems(`${PURE}\n${GOOD}`)).toEqual([]);
+    expect(shapeProblems(`${GOOD}\n${DB_FREE}\ntest('one line', () => { expect(1).toBe(1); });`)).toEqual([]);
+    expect(shapeProblems(GOOD.replace("console.warn('refused');", "const fx = { uri: 'https://platform.example/x', b: { uri: `https://m.example/${1}` } };"))).toEqual([]);
+  });
   test.each([
     ['the old gate', GOOD.replace('const d = TWIN.ok ? describe', 'const d = process.env.YC_TEST_MYSQL_URL ? describe')],
     ['a raw uri', GOOD.replace('{ ...TWIN.config,', '{ uri: process.env.YC_TEST_MYSQL_URL,')],
@@ -233,6 +250,16 @@ describe('shapeProblems refuses the shapes it exists for (synthetic twins)', () 
     ['no connection from the config', GOOD.replace('...TWIN.config', 'host: H')],
     ['an ungated suite', GOOD.replace('const d = TWIN.ok ? describe : describe.skip;', 'const d = describe;')],
     ['a verdict not from checkTwinUrl', GOOD.replace('checkTwinUrl(process.env.YC_TEST_MYSQL_URL)', '{ ok: true, config: {} }')],
+    ['a mysql URL as a `uri:` literal', GOOD.replace('{ ...TWIN.config,', "{ uri: 'mysql://root@127.0.0.1:3379/x_test', ...TWIN.config,")],
+    ['a db-free marker with a blank line under it', `${GOOD}\n${DB_FREE}\n\ndescribe('y', () => {});`],
+    ['a db-free marker over a hook', `${GOOD}\n${DB_FREE}\nafterAll(async () => { await pool.end(); });`],
+    ['a db-free marker over describe.each', `${GOOD}\n${DB_FREE}\ndescribe.each([1])('y %s', () => {});`],
+    ['a db-free block on the vetted config', `${GOOD}\n${DB_FREE}\ndescribe('y', () => {\n  test('t', async () => { c = await mysql.createConnection({ ...TWIN.config }); });\n});`],
+    ['a db-free block with a connection of its own', `${GOOD}\n${DB_FREE}\ndescribe('y', () => {\n  beforeAll(() => { p = mysql.createPool({ host: '127.0.0.1' }); });\n});`],
+    ['a db-free block taking a pooled connection', `${GOOD}\n${DB_FREE}\ntest('t', async () => { await p.getConnection(); });`],
+    ['a db-free block reading the environment', `${GOOD}\n${DB_FREE}\ndescribe('y', () => {\n  const u = process.env.OTHER_URL;\n});`],
+    ['a db-free block parsing a URL', `${GOOD}\n${DB_FREE}\ndescribe('y', () => {\n  const u = new URL(x);\n});`],
+    ['a db-free block that never closes (it runs into the suite)', GOOD.replace('const d = TWIN.ok', `${DB_FREE}\ndescribe('y', () => {\nconst d = TWIN.ok`)],
   ])('%s is refused', (_name, src) => {
     expect(shapeProblems(src)).not.toEqual([]);
   });

@@ -347,17 +347,18 @@ time-limited), never a bypass account.
   `services/pipelineService.js` swallow a failed release and return the
   connection to the pool, where it may still hold its lock until the
   connection is recycled (booking, manage, enrollment, OAuth refresh and the
-  reconciler destroy it); 118 of the 145 `*.mysql.test.js` twins are judged
-  by `tests/helpers/twinUrl.js` at module scope. The other 27 are named with
-  their gate (and why they were not moved) in `tests/twinUrl.sweep.test.js`
-  EXEMPT, the list to move them off: ten check their own URL at module scope
-  (class `module`, an equivalent gate), and seventeen still gate inside a hook
-  — fourteen on a `_test` database name alone or with only an explicit 3306
-  refused, so a URL without a port dials 3306. Their shape does not fit the
-  sweep's without a change to test logic: eleven run a DB-free describe in CI
-  outside the gated suite, four have a stub that parses non-DB URLs with
-  `new URL(` (one also a fixture `uri:` key), two spawn a migration script
-  with the URL. Tokens belong to a tenant (P0-7, bar
+  reconciler destroy it); 136 of the 146 `*.mysql.test.js` twins are judged
+  by `tests/helpers/twinUrl.js` at module scope, none of them can dial 3306
+  or a URL without a port, and a twin that hands its database to a migration
+  script's CLI hands it `vettedUrl(TWIN.config)`, never the environment value.
+  A DB-free describe or test may run outside the gated suite in CI only under
+  the sweep's `// twin: db-free` marker, with no vetted config, connection,
+  environment or URL parsing in its block; a stub parses an http(s) URL with
+  the helper's `httpUrl`. The other ten are named in
+  `tests/twinUrl.sweep.test.js` EXEMPT as class `module`: each checks its own
+  URL at module scope (a local `*_test` database, an absent port counted as
+  3306 and refused), so none of them can dial 3306 either; moving them is
+  tidiness, not safety. Tokens belong to a tenant (P0-7, bar
   `JWT_VERSION`): one shared `JWT_SECRET`, a `tn` claim stamped by every mint
   and checked at every verify, and the tenant inside the signed bytes of the
   upload ticket and the booking signature — all through `lib/tokenTenant.js`,

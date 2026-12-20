@@ -33,8 +33,17 @@ process.env.CREDENTIALS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 
-const URL_  = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl, httpUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[commsArchive.s1b.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 // Every table the code under test touches is built HERE, never borrowed from another suite: with
 // voicemail capture on (M3b) the media sweep reads job_results, which only the S1c suite used to
@@ -122,7 +131,7 @@ maybe('comms archive S1b on real MySQL', () => {
         f.calls.push(['get', url]);
         if (!/^https:/.test(url)) throw Object.assign(new Error('not an https URL'), { code: 'BAD_URL' });
         const r = f.urls[url];
-        return typeof r === 'function' ? r() : (r || { status: 404, host: new URL(url).host, body: null });
+        return typeof r === 'function' ? r() : (r || { status: 404, host: httpUrl(url).host, body: null });
       },
     };
     return f;
@@ -130,9 +139,7 @@ maybe('comms archive S1b on real MySQL', () => {
   const runMedia = () => media.runMediaSweep(pool, { rc: rcF, quo: quoF });
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    pool = mysql.createPool({ uri: URL_, connectionLimit: 8, timezone: 'Z' });
+    pool = mysql.createPool({ ...TWIN.config, connectionLimit: 8, timezone: 'Z' });
     pool.on('connection', (c) => { c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`); });
     await schema.build(pool, TABLES);
     for (const f of ['2026-10-14_comms_media.sql', '2026-10-14_comms_s1b.sql', '2026-10-14_comms_s1b.sql']) {

@@ -9,8 +9,8 @@
  * The twin builds every table it touches (app_settings, host_routes and
  * brands from ref/database.sql, keys included; `hosts` by the script itself)
  * and drops them first AND last — tables other twins use — so it runs ONLY in
- * a database named exactly yc_hosts_test (ownDatabase() below refuses any
- * other, before a connection is opened).
+ * a database named exactly yc_hosts_test (ownConfig() below refuses any
+ * other; the suite is skipped before a connection is opened).
  *
  * What a mock cannot show, and this does:
  *   · the CREATE as the engine stores it (types, defaults, keys, collation),
@@ -38,8 +38,19 @@ const mysql = require('mysql2/promise');
 const migrate = require('../scripts/hostsS3aMigrate');
 const publicHosts = require('../lib/publicHosts');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl, vettedUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL, and the scripts'
+// CLIs are handed vettedUrl(TWIN.config), never the environment value. This
+// twin's own rule (its own database, on a local server — ownConfig below) is
+// on the gate too. What is marked db-free runs without it, in CI.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[hostsS3aMigrate.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'hostsS3aMigrate.js');
@@ -72,13 +83,20 @@ function tableAlters(name, atLeast) {
  * that in its own database: local, not port 3306, named exactly OWN_DB.
  */
 const OWN_DB = 'yc_hosts_test';
-function ownDatabase(raw) {
-  const url = new URL(raw);
-  if (url.pathname !== '/' + OWN_DB || !['127.0.0.1', 'localhost'].includes(url.hostname) || Number(url.port || 3306) === 3306) {
+/** The vetted config of a checkTwinUrl verdict naming this twin's own database on a local server; else it throws. */
+function ownConfig(verdict) {
+  if (!verdict.ok || verdict.config.database !== OWN_DB || !['127.0.0.1', 'localhost'].includes(verdict.config.host)) {
     throw new Error(`this twin drops shared tables: it runs only in a local database named ${OWN_DB}, on a port other than 3306`);
   }
-  return url;
+  return verdict.config;
 }
+/** The same rule on a URL (the refusal tests below). */
+function ownDatabase(raw) { return ownConfig(checkTwinUrl(raw)); }
+function isOwn(verdict) { try { ownConfig(verdict); return true; } catch (_) { return false; } }
+if (TWIN.ok && !isOwn(TWIN)) {
+  console.warn(`[hostsS3aMigrate.mysql] database ${TWIN.config.database} on ${TWIN.config.host} is not this twin's own (${OWN_DB}, local) — the suite is skipped, nothing connected`);
+}
+const suite = TWIN.ok && isOwn(TWIN) ? describe : describe.skip;
 const OLD_HOST_COMMENT = 'a registered public host, lower-case, no scheme or port (landing_hosts today); never the app host';
 const HOST_DDL = 'varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL';
 
@@ -91,6 +109,7 @@ function cli(args, url) {
   return { code: r.status, out: String(r.stdout || ''), lastLine: String(r.stdout || '').trim().split('\n').pop() };
 }
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the setting → the host list → the seed', () => {
   test('hostsOfSetting reads the value the way the code read it: split, normalized, blanks and repeats dropped', () => {
     expect(migrate.hostsOfSetting('4lsg.com,www.4lsg.com')).toEqual(['4lsg.com', 'www.4lsg.com']);
@@ -109,6 +128,7 @@ describe('the setting → the host list → the seed', () => {
   });
 });
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the code check: does a firmConfig still read the setting', () => {
   const SRC = fs.readFileSync(path.join(ROOT, 'lib', 'firmConfig.js'), 'utf8');
 
@@ -133,6 +153,7 @@ describe('the code check: does a firmConfig still read the setting', () => {
 
 // The script is the record of its run: it keeps the reader's statement as it
 // was at S3a instead of importing the live one, which S3c changed.
+// twin: db-free — runs with no URL; it builds no connection
 describe('the S3a script reads with its own frozen statement', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'hostsS3aMigrate.js'), 'utf8');
   test('it does not import SELECT_SQL from the live reader, and its own is the S3a one', () => {
@@ -142,6 +163,7 @@ describe('the S3a script reads with its own frozen statement', () => {
   });
 });
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the twin refuses any database but its own', () => {
   test.each([
     ['another twin family\'s database', 'mysql://root@127.0.0.1:3379/yc_hostroutes_test'],
@@ -156,21 +178,23 @@ describe('the twin refuses any database but its own', () => {
   });
 
   test('yc_hosts_test on a local scratch port is accepted', () => {
-    expect(ownDatabase('mysql://root@127.0.0.1:3379/yc_hosts_test').pathname).toBe('/yc_hosts_test');
-    expect(ownDatabase('mysql://root@localhost:3398/yc_hosts_test').port).toBe('3398');
+    expect(ownDatabase('mysql://root@127.0.0.1:3379/yc_hosts_test').database).toBe('yc_hosts_test');
+    expect(ownDatabase('mysql://root@localhost:3398/yc_hosts_test').port).toBe(3398);
   });
 
   test('the gated suite opens its connection only after that check', () => {
     const src = fs.readFileSync(__filename, 'utf8');
+    expect(src).toContain('const suite = ' + 'TWIN.ok && isOwn(TWIN) ? describe : describe.skip;');
     // (lastIndexOf: this test's own text holds the marker too)
     const body = src.slice(src.lastIndexOf('suite(' + "'hosts on the real engine'"));
     const m = /beforeAll\(async \(\) => \{\n\s+(\S[^\n]*)\n\s+(\S[^\n]*)\n/.exec(body);
-    expect(m && m[1]).toBe('ownDatabase(' + 'URL_);');
+    expect(m && m[1]).toBe('ownConfig(' + 'TWIN);');
     expect(m[2]).toMatch(/^conn = await mysql\.createConnection\(/);
     expect(body.match(/createConnection\(/g)).toHaveLength(1);
   });
 });
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the test-database override cannot name production', () => {
   // The rule itself, as a function — no connection is ever attempted here.
   test.each([
@@ -227,8 +251,8 @@ suite('hosts on the real engine', () => {
   const ALL_SETTINGS = ['app_url=https://app.4lsg.com', 'landing_hosts=4lsg.com,www.4lsg.com', 'landing_redirect=1'];
 
   beforeAll(async () => {
-    ownDatabase(URL_);
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    ownConfig(TWIN);
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
   });
   afterAll(async () => {
@@ -741,23 +765,23 @@ suite('hosts on the real engine', () => {
 
   describe('the script as Fred runs it (HOSTS_S3A_TEST_DB_URL → this database)', () => {
     test('CHECK, --apply, CHECK, --retire-setting: each ends on one GO line naming the next command', () => {
-      const chk = cli([], URL_);
+      const chk = cli([], vettedUrl(TWIN.config));
       expect([chk.code, chk.lastLine]).toEqual([0, 'GO — CHECK passed, nothing written. --apply will create hosts and seed: 4lsg.com [active, primary]; www.4lsg.com [active, redirects to the primary]. Next: node scripts/hostsS3aMigrate.js --apply']);
-      const app = cli(['--apply'], URL_);
+      const app = cli(['--apply'], vettedUrl(TWIN.config));
       expect([app.code, app.lastLine]).toEqual([0, 'GO — hosts holds 4lsg.com, www.4lsg.com (primary first), as the setting does; the setting is untouched. Next: land hosts-routes S3a; once it is live: node scripts/hostsS3aMigrate.js --retire-setting']);
-      const chk2 = cli([], URL_);
+      const chk2 = cli([], vettedUrl(TWIN.config));
       expect([chk2.code, chk2.lastLine]).toEqual([0, 'GO — CHECK passed, hosts matches the setting; nothing left for --apply. After hosts-routes S3a is live: node scripts/hostsS3aMigrate.js --retire-setting']);
-      const ret = cli(['--retire-setting'], URL_);
+      const ret = cli(['--retire-setting'], vettedUrl(TWIN.config));
       expect(ret.out).toMatch(/live code: \(test database\) this checkout does not read the setting/);
       expect([ret.code, ret.lastLine]).toEqual([0, 'GO — the landing_hosts setting is retired; hosts is the only source (4lsg.com, www.4lsg.com).']);
       for (const r of [chk, app, chk2, ret]) expect(r.out.match(/^(GO|NO-GO) — /gm)).toHaveLength(1);
     });
 
     test('a refusal ends on one NO-GO line and exit 1; an unknown flag is refused, not read as CHECK', async () => {
-      const both = cli(['--apply', '--retire-setting'], URL_);
+      const both = cli(['--apply', '--retire-setting'], vettedUrl(TWIN.config));
       expect([both.code, both.lastLine]).toEqual([1, 'NO-GO — stopped. A ✓ above is what landed; rerun to resume.']);
       expect(both.out).toMatch(/two stages — run one at a time/);
-      const typo = cli(['--aply'], URL_);
+      const typo = cli(['--aply'], vettedUrl(TWIN.config));
       expect(typo.code).toBe(1);
       expect(typo.out).toMatch(/unknown argument --aply/);
       expect(await hasHosts()).toBe(false);
@@ -907,7 +931,7 @@ suite('hosts on the real engine', () => {
       "SELECT INDEX_NAME AS n, NON_UNIQUE AS nu, SEQ_IN_INDEX AS q, COLUMN_NAME AS c FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hosts' ORDER BY INDEX_NAME, SEQ_IN_INDEX"))[0];
     const noComment = (rows) => rows.map(({ comment, ...rest }) => rest);
     const s4aCli = (args) => {
-      const r = spawnSync(process.execPath, [S4A_SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 20000, env: { ...process.env, HOSTS_S4A_TEST_DB_URL: URL_ } });
+      const r = spawnSync(process.execPath, [S4A_SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 20000, env: { ...process.env, HOSTS_S4A_TEST_DB_URL: vettedUrl(TWIN.config) } });
       return { code: r.status, out: String(r.stdout || ''), lastLine: String(r.stdout || '').trim().split('\n').pop() };
     };
     beforeEach(async () => { await run({ apply: true }); });       // the table as S3a's --apply leaves it

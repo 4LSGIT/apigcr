@@ -23,7 +23,7 @@
  * Setup (same shape as tests/mailboxS2.mysql.test.js):
  *   mysql -uroot -e "CREATE DATABASE yc_spool_test CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
  *   mysql -uroot yc_spool_test < ref/database.sql
- *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3306/yc_spool_test npx jest tests/hookSpoolReplay.mysql.test.js
+ *   YC_TEST_MYSQL_URL=mysql://user:pass@127.0.0.1:3379/yc_spool_test npx jest tests/hookSpoolReplay.mysql.test.js
  *
  * The database name must end in _test: this suite DELETEs from the hook tables.
  * Run 2026-10-12: MySQL 8.0.46, all green. Mutation-checked HERE (the mocked
@@ -39,8 +39,17 @@
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'hook-spool-mysql-secret';
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const maybe = URL_ ? describe : describe.skip;
+const { checkTwinUrl, httpUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[hookSpoolReplay.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const maybe = TWIN.ok ? describe : describe.skip;
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 const INTERNAL_KEY = 'yci_spool_mysql_internal';
@@ -70,20 +79,14 @@ maybe('hook spool: capture → replay on real MySQL', () => {
     },
   });
   // What Cloud Tasks does on resume: POST the stored request as-is.
-  const deliver = (t) => fetch(base + new URL(t.url).pathname, { method: 'POST', headers: t.headers, body: t.body })
+  const deliver = (t) => fetch(base + httpUrl(t.url).pathname, { method: 'POST', headers: t.headers, body: t.body })
     .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
   const fire = (slug, body = { lead: 'Jane' }, headers = {}) =>
     fetch(`${base}/hooks/${slug}?src=web`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const rawInput = (row) => (typeof row.raw_input === 'string' ? JSON.parse(row.raw_input) : row.raw_input);
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    const database = u.pathname.replace(/^\//, '');
-    if (!/_test$/.test(database)) throw new Error(`YC_TEST_MYSQL_URL must name a throwaway *_test database (got "${database}")`);
-    pool = mysql.createPool({
-      host: u.hostname, port: Number(u.port) || 3306, user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password), database, timezone: 'Z', connectionLimit: 4,
-    });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
     // S3 (dedup): a clone cut from a ref/database.sql that predates the S3
     // columns gets exactly what the migration adds (shape only; the script

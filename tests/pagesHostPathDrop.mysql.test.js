@@ -34,8 +34,23 @@ const mysql = require('mysql2/promise');
 const pageService = require('../services/pageService');
 const drop = require('../scripts/pagesHostPathDrop');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const suite = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL. This twin's own
+// rule, a LOCAL server, is on the gate too. What is marked db-free runs
+// without it, in CI.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[pagesHostPathDrop.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const LOCAL = ['127.0.0.1', 'localhost'];
+if (TWIN.ok && !LOCAL.includes(TWIN.config.host)) {
+  console.warn(`[pagesHostPathDrop.mysql] host ${TWIN.config.host} is not local — the suite is skipped, nothing connected`);
+}
+const suite = TWIN.ok && LOCAL.includes(TWIN.config.host) ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 function tableDdl(name) {
@@ -61,6 +76,7 @@ function tableAlters(name) {
   return out;
 }
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the code check: does a pageService still name the columns', () => {
   const SRC = fs.readFileSync(path.join(__dirname, '..', 'services', 'pageService.js'), 'utf8');
 
@@ -94,9 +110,7 @@ suite('dropping pages.host / pages.path on the real engine', () => {
   };
 
   beforeAll(async () => {
-    const url = new URL(URL_);
-    if (!/_test$/.test(url.pathname) || !['127.0.0.1', 'localhost'].includes(url.hostname) || Number(url.port || 3306) === 3306) throw new Error('Own local *_test DB required, on a port other than 3306');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
   });
   afterAll(async () => {

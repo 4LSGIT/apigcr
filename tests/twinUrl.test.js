@@ -17,7 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { checkTwinUrl } = require('./helpers/twinUrl');
+const { checkTwinUrl, vettedUrl, httpUrl } = require('./helpers/twinUrl');
 
 describe('checkTwinUrl — a bad URL is a skip', () => {
   // Each case names the check that refuses it, so no check is carried by another.
@@ -60,6 +60,36 @@ describe('checkTwinUrl — a bad URL is a skip', () => {
     });
     expect(checkTwinUrl('mysql://u%40x:p%3Aw@localhost:13306/a1_test').config)
       .toEqual({ host: 'localhost', port: 13306, user: 'u@x', password: 'p:w', database: 'a1_test' });
+  });
+});
+
+describe('vettedUrl — the vetted config as the URL a child process is handed', () => {
+  test('a vetted config writes back as a URL that checkTwinUrl accepts as the same config', () => {
+    for (const raw of ['mysql://root@127.0.0.1:3379/yc_t5_lock_test', 'mysql://u%40x:p%3Aw@localhost:13306/a1_test']) {
+      const t = checkTwinUrl(raw);
+      expect(vettedUrl(t.config)).toBe(raw);
+      expect(checkTwinUrl(vettedUrl(t.config))).toEqual(t);
+    }
+  });
+
+  test.each([
+    ['no config (a refused verdict has none)', undefined, 'no vetted config'],
+    ['port 3306', { host: '127.0.0.1', port: 3306, user: 'root', password: '', database: 'a_test' }, 'port 3306'],
+    ['no port', { host: '127.0.0.1', user: 'root', password: '', database: 'a_test' }, 'does not write back'],
+    ['a database not *_test', { host: '127.0.0.1', port: 3379, user: 'root', password: '', database: 'app' }, 'does not match'],
+    ['a host carrying a query', { host: '127.0.0.1:3379/a_test?socketPath=/x#', port: 3379, user: 'root', password: '', database: 'a_test' }, 'does not write back'],
+  ])('%s → throws, nothing handed on', (_label, config, reason) => {
+    expect(() => vettedUrl(config)).toThrow(reason);
+  });
+});
+
+describe('httpUrl — a stub may parse an http(s) URL, never a database URL', () => {
+  test('http and https parse', () => {
+    expect(httpUrl('https://api.assemblyai.com/v2/transcript').host).toBe('api.assemblyai.com');
+    expect(httpUrl('http://127.0.0.1:8080/c/x/respond').pathname).toBe('/c/x/respond');
+  });
+  test.each(['mysql://root@127.0.0.1:3379/a_test', 'mysql://root@127.0.0.1/a_test', 'file:///etc/passwd', 'gs://bucket/x'])('%s throws', (raw) => {
+    expect(() => httpUrl(raw)).toThrow(/is not http: or https:/);
   });
 });
 

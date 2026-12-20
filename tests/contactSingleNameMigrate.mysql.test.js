@@ -24,9 +24,20 @@
 const mysql = require('mysql2/promise');
 const mig = require('../scripts/contactSingleNameMigrate');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
 
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+// What is marked db-free runs without it, in CI.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[contactSingleNameMigrate.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
+
+// twin: db-free — runs with no URL; it builds no connection
 test('the migration file parses to both triggers, each changed from the old body', () => {
   const b = mig.fileBodies();
   expect(Object.keys(b).sort()).toEqual(['contact_name_insert', 'contact_name_update']);
@@ -65,10 +76,7 @@ d('contactSingleNameMigrate (real engine)', () => {
   }
 
   beforeAll(async () => {
-    const u = new URL(URL_);
-    if (!/_test$/.test(u.pathname.replace(/^\//, ''))) throw new Error('refusing a non-_test database');
-    if (u.port === '3306' || u.port === '') throw new Error('refusing port 3306');
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
   });
   afterAll(async () => {
     if (!conn) return;

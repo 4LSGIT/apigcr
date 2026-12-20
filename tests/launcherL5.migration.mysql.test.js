@@ -31,6 +31,7 @@ const { run, statements, expectedComment, shapeProblems, BASE_COLUMNS, COLUMN } 
 const col = (over) => ({ name: COLUMN, type: 'json', nullable: 'YES', def: null, comment: expectedComment(), ...over });
 const base = () => BASE_COLUMNS.map((name) => ({ name, type: 'x', nullable: 'NO', def: null, comment: '' }));
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('the migration file', () => {
   test('one statement: an INSTANT ALTER that can never rebuild the table', () => {
     const s = statements();
@@ -47,6 +48,7 @@ describe('the migration file', () => {
   });
 });
 
+// twin: db-free — runs with no URL; it builds no connection
 describe('shapeProblems', () => {
   test('the expected shapes are clean, with and without the column', () => {
     expect(shapeProblems(base())).toEqual([]);
@@ -68,8 +70,18 @@ describe('shapeProblems', () => {
   });
 });
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL.
+// What is marked db-free runs without it, in CI.
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[launcherL5.migration.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok ? describe : describe.skip;
 
 d('on real MySQL', () => {
   let conn;
@@ -98,9 +110,7 @@ d('on real MySQL', () => {
     "SELECT COLUMN_NAME AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tools' ORDER BY ORDINAL_POSITION")).map((r) => r.n);
 
   beforeAll(async () => {
-    const dbName = new URL(URL_).pathname.slice(1);
-    if (!/_test$/.test(dbName)) throw new Error(`refusing to run against "${dbName}"`);
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
   });
   afterAll(async () => { if (conn) await conn.end(); });
   beforeEach(rebuild);
@@ -167,7 +177,7 @@ d('on real MySQL', () => {
   });
 
   test('behind an open transaction the ALTER gives up within seconds', async () => {
-    const other = await mysql.createConnection({ uri: URL_, timezone: 'Z' });
+    const other = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     try {
       await other.beginTransaction();
       await other.query('SELECT id FROM tools LIMIT 1');   // holds the shared metadata lock

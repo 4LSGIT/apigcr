@@ -33,8 +33,24 @@ const { DateTime } = require('luxon');
 const { schemaFor } = require('./helpers/commsArchiveSchema');
 const { withTransaction } = require('../lib/withTransaction');
 
-const URL_ = process.env.YC_TEST_MYSQL_URL;
-const d = URL_ ? describe : describe.skip;
+const { checkTwinUrl, vettedUrl, httpUrl } = require('./helpers/twinUrl');
+
+// The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
+// (an explicit port that is not 3306, no socket path, a *_test database);
+// refused, the suite is skipped — no hook runs, nothing connects. Every
+// connection is built from TWIN.config, never from the URL, and the script's
+// CLI is handed vettedUrl(TWIN.config), never the environment value. The
+// script's own rule, a LOCAL server, is on the gate too (and the script still
+// applies its assertTestUrl, below, before anything is created).
+const TWIN = checkTwinUrl(process.env.YC_TEST_MYSQL_URL);
+if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
+  console.warn(`[followupsF3dButtonContext.mysql] YC_TEST_MYSQL_URL refused (${TWIN.reason}) — the suite is skipped, nothing connected`);
+}
+const LOCAL = ['127.0.0.1', 'localhost'];
+if (TWIN.ok && !LOCAL.includes(TWIN.config.host)) {
+  console.warn(`[followupsF3dButtonContext.mysql] host ${TWIN.config.host} is not local — the suite is skipped, nothing connected`);
+}
+const d = TWIN.ok && LOCAL.includes(TWIN.config.host) ? describe : describe.skip;
 jest.setTimeout(60_000);
 
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'followupsF3dButtonContext.js');
@@ -106,20 +122,18 @@ function req(p, { method = 'GET', form, headers = {} } = {}) {
   if (form) { h['content-type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(form).toString(); }
   return fetch(base + p, { method, headers: h, body, redirect: 'manual' });
 }
-const pathOf = (url) => new URL(url).pathname;
+const pathOf = (url) => httpUrl(url).pathname;
 const tokenOf = (url) => /\/c\/([A-Za-z0-9_-]+)\//.exec(url)[1];
 
 d('followupsF3dButtonContext — real engine', () => {
   beforeAll(async () => {
     script = require('../scripts/followupsF3dButtonContext');
-    script.assertTestUrl(URL_);   // a local *_test DB off 3306 — before anything is created or dropped (3306 is production here)
-    const u = new URL(URL_);
-    const dbName = u.pathname.replace(/^\//, '');
-    const root = await mysql.createConnection({ host: u.hostname, port: Number(u.port || 3306), user: decodeURIComponent(u.username),
-      password: decodeURIComponent(u.password || '') });
+    script.assertTestUrl(vettedUrl(TWIN.config));   // a local *_test DB off 3306 — before anything is created or dropped (3306 is production here)
+    const { database: dbName, ...noDatabase } = TWIN.config;
+    const root = await mysql.createConnection(noDatabase);
     await root.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
     await root.end();
-    pool = mysql.createPool({ uri: URL_, timezone: 'Z', connectionLimit: 10 });
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 10 });
     pool.withTransaction = (fn, opts) => withTransaction(pool, fn, opts);
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of TABLES) await q(`DROP TABLE IF EXISTS \`${t}\``);
@@ -132,7 +146,7 @@ d('followupsF3dButtonContext — real engine', () => {
     svc = require('../services/followupDigestService');
     list = require('../services/followupListService');
     jest.spyOn(require('../services/emailService'), 'sendEmail').mockImplementation(async () => ({ ok: true }));
-    conn = await mysql.createConnection({ uri: URL_, timezone: 'Z' });   // the script's ONE connection
+    conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });   // the script's ONE connection
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
@@ -355,7 +369,7 @@ d('followupsF3dButtonContext — real engine', () => {
   test('the CLI: CHECK and --apply each end on one GO line; an unknown argument is a NO-GO; the test URL must be a local *_test DB off 3306', async () => {
     const a = await item({ want: 'cli' });
     const { links } = await mintFor([a]);
-    const env = { ...process.env, FOLLOWUPS_F3D_TEST_DB_URL: URL_, FIRM_TIMEZONE: FIRM_TZ };
+    const env = { ...process.env, FOLLOWUPS_F3D_TEST_DB_URL: vettedUrl(TWIN.config), FIRM_TIMEZONE: FIRM_TZ };
     const lastLine = (s) => s.trim().split('\n').pop();
     const chk = spawnSync(process.execPath, [SCRIPT], { env, encoding: 'utf8', timeout: 20_000 });
     expect([chk.status, lastLine(chk.stdout)]).toEqual([0, 'GO — CHECK passed, nothing written. --apply fills context_html on 1 link(s). Next: node scripts/followupsF3dButtonContext.js --apply']);
@@ -370,6 +384,6 @@ d('followupsF3dButtonContext — real engine', () => {
     expect([bad.status, lastLine(bad.stdout)]).toEqual([1, 'NO-GO — stopped. Rerun to resume: a filled link is left alone.']);
     for (const t of ['mysql://root@127.0.0.1:3306/x_test', 'mysql://root@db.example.com:3379/x_test', 'mysql://root@127.0.0.1:3379/prod', 'nope'])
       expect(() => script.assertTestUrl(t)).toThrow(/local \*_test database/);
-    expect(() => script.assertTestUrl(URL_)).not.toThrow();
+    expect(() => script.assertTestUrl(vettedUrl(TWIN.config))).not.toThrow();
   });
 });
