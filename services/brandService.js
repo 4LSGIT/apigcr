@@ -62,7 +62,7 @@ const EMAIL_RE = /^[^\s@<>,;"']+@[^\s@<>,;"']+\.[^\s@<>,;"']+$/;
 // Every column a caller may set. `id` and the audit columns are ours.
 const FIELDS = Object.freeze([
   'slug', 'name', 'active',
-  'logo_url', 'phone', 'site_url', 'email', 'postal_address',
+  'logo_url', 'phone', 'site_url', 'email', 'docs_email', 'postal_address',
   'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
   'public_url', 'favicon_url', 'accent_color', 'marketing_footer',
@@ -73,7 +73,7 @@ const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'mar
 // brands.marketing_footer: the three footer lines a brand may set for its
 // marketing email, and the longest own text of each.
 const FOOTER_FIELDS = Object.freeze({ attorney_name: 150, debt_relief_statement: 500, ad_label: 60 });
-const EMAIL_LABELS = Object.freeze({ email: 'Email', email_from: 'Email-from address', marketing_sender: 'Marketing sender', marketing_reply_to: 'Marketing Reply-To' });
+const EMAIL_LABELS = Object.freeze({ email: 'Email', docs_email: 'Documents email', email_from: 'Email-from address', marketing_sender: 'Marketing sender', marketing_reply_to: 'Marketing Reply-To' });
 const FOOTER_LABELS = Object.freeze({ attorney_name: 'Responsible attorney', debt_relief_statement: 'Debt-relief statement', ad_label: 'Advertisement label' });
 
 function bad(message, status = 400) {
@@ -174,6 +174,7 @@ function cleanField(field, raw) {
       return ten;
     }
     case 'email':
+    case 'docs_email':
     case 'email_from':
     case 'marketing_sender':
     case 'marketing_reply_to': {

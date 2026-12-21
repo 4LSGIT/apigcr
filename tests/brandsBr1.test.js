@@ -63,6 +63,11 @@ describe('brandService.cleanField', () => {
     // BR15: the colour is #rrggbb, stored lower case; blank = none; anything else is refused
     expect([cleanField('accent_color', ' #8C52FF '), cleanField('accent_color', ''), cleanField('accent_color', null), cleanField('accent_color', undefined)]).toEqual(['#8c52ff', null, null, null]);
     for (const v of ['8c52ff', '#fff', 'red', '#8c52ff;', '#8c52fg', 'rgb(1,2,3)', '#8c52ff0']) expect([v, refused('accent_color', v)]).toEqual([v, 400]);
+    // BR16: the documents email is an email, stored lower case; blank = none
+    expect(require('../services/brandService').FIELDS).toContain('docs_email');
+    expect([cleanField('docs_email', ' Docs@Brand.Test '), cleanField('docs_email', ' '), cleanField('docs_email', null)]).toEqual(['docs@brand.test', null, null]);
+    for (const v of ['docs', 'a@b', 'a b@c.d', 'x@y.z,q@r.s']) expect([v, refused('docs_email', v)]).toEqual([v, 400]);
+    expect(() => cleanField('docs_email', 'nope')).toThrow('Documents email is not an email address.');
     expect(refused('name', '   ')).toBe(400);
     expect(refused('name', 'x'.repeat(151))).toBe(400);
   });

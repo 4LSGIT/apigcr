@@ -168,6 +168,11 @@
               <span class="yc-hint" data-inherit="email"></span>
             </div>
             <div class="br-field">
+              <label class="yc-flabel" for="br-docs_email">Documents email</label>
+              <input type="text" id="br-docs_email" data-f="docs_email" maxlength="255" autocomplete="off">
+              <span class="yc-hint" data-inherit="docs_email"></span>
+            </div>
+            <div class="br-field">
               <label class="yc-flabel" for="br-logo_url">Logo URL</label>
               <input type="text" id="br-logo_url" data-f="logo_url" maxlength="500" autocomplete="off">
               <span class="yc-hint" data-inherit="logo_url"></span>
@@ -456,12 +461,13 @@ const OVERRIDES = [
   { f: 'favicon_url', plain: "Blank = the pages' built-in icon." },
   { f: 'accent_color', plain: "A # and six hex digits. Used on this brand's document-request page, its short links' unavailable page, and a booking or manage page whose view sets no colour of its own. Buttons on it carry white text, so pick a colour dark enough to read white on. Blank = each page's usual colour." },
   { f: 'marketing_sender', plain: "The address of a sender marked Bulk in Connections, used by this brand only. Blank = none: this brand sends no marketing email." },
+  { f: 'docs_email', plain: "Where this brand's clients are told to email documents, in the document-request message. Blank = this brand's email above; if that is blank too, the message names no address, only the upload link." },
   { f: 'marketing_reply_to', plain: "Blank = this brand's email above; if that is blank too, replies go to the marketing sender." },
 ];
-const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'logo_url', 'site_url', 'sms_from', 'email_from', 'staff_user',
+const TEXT_FIELDS = ['name', 'slug', 'phone', 'email', 'docs_email', 'logo_url', 'site_url', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'public_url', 'favicon_url', 'accent_color',
   'marketing_sender', 'marketing_reply_to'];
-const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
+const SEND_FIELDS = ['name', 'slug', 'logo_url', 'phone', 'site_url', 'email', 'docs_email', 'postal_address', 'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url', 'public_url', 'favicon_url', 'accent_color', 'marketing_footer',
   'marketing_sender', 'marketing_reply_to', 'unsub_own_host'];
 const TEMPLATE_FIELDS = ['manage_cancel_template', 'manage_reschedule_template'];

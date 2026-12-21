@@ -65,6 +65,8 @@ Two items are checked by default: "Photo of government ID" and "Pay stubs."
 
 At the bottom, a radio group controls the instruction paragraph appended to the message: "Send to DOCS@4LSG or portal" (default, includes case-specific portal link), "Send .PDF to DOCS@4LSG", or "Neither."
 
+The address the message actually names is not fixed. For a firm case it is the **Documents email** setting (YisraCase Config → Firm → Identity; blank = the firm email). For a case that belongs to a brand it is that brand's **Documents email** (Config → Brands; blank = the brand's email), and the upload link is on the brand's own address when the brand has one. A brand with no address at all gets a message with the upload link only; "Send .PDF" then has nothing to name, and the form says so in a warning. The preview shows the message as it will be sent.
+
 ### Preview
 The "Preview Message" button calls the compose endpoint and displays the full assembled message. Warnings appear if a doc item was checked but its required sub-selector was left empty (e.g., Tax Returns checked but no years selected). These items are skipped from the message.
 

@@ -402,6 +402,7 @@ opens a blank one.
 | **Slug** | A short key for staff and reports: lower-case letters, numbers and hyphens. Never shown to a client. Required, and unique. | — |
 | **Phone** | The number a client is told to call. A 10-digit US number. | The firm's phone |
 | **Email** | The contact address shown to clients. | The firm's email |
+| **Documents email** | Where this brand's clients are told to email documents, in the document-request message of the sending form. | This brand's email; if that is blank too, the message names no address — only the upload link. Never the firm's. |
 | **Logo URL**, **Website** | Full `http(s)://` addresses. | The firm's logo / website |
 | **Postal address** | One line of the address per line, up to 6. | The firm's address |
 | **Texts come from** | The phone line a branded text is sent from. Pick one of the firm's active lines; the line must have a credential to send with. | The firm's default text line |

@@ -22,11 +22,12 @@ async function addMissing(db, table, clauses) {
   }
 }
 
-/** brands: BR14's two columns, BR14b's switch and BR15's colour. */
+/** brands: BR14's two columns, BR14b's switch, BR15's colour and BR16's documents email. */
 async function addBr14Columns(db) {
   await addMissing(db, 'brands', {
     ...COLUMNS, unsub_own_host: BR14B.brands.unsub_own_host[0],
     accent_color: require('../../scripts/brandsBr15AccentColor').ADD_ACCENT_COLOR,   // BR15: brandService writes it
+    docs_email: require('../../scripts/brandsBr16DocsEmail').ADD_DOCS_EMAIL,           // BR16: likewise
   });
 }
 

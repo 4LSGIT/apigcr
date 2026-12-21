@@ -124,30 +124,40 @@ router.post('/api/compose-docs-message', jwtOrApiKey, async (req, res) => {
       }
     }
 
-    // Build portal link
-    // docReq is served on the app host only (it is not on the public hosts' allowlist).
-    const appUrl = (require('../lib/firmConfig').cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+    // Whose message it is: the firm's, or the brand's of the case it is about
+    // (lib/docsEmail) - the address documents are emailed to, and the host of
+    // the upload link. A brand with no address gets no "send to" address,
+    // never the firm's.
+    const contact = await require('../lib/docsEmail').docsContact(req.db, case_id);   // lazy require (convention)
+    const docsEmail = contact.email;
+    const appUrl = contact.base;
     const portalLink = case_id ? `${appUrl}/docReq?case=${case_id}` : '';
+    const portalText = portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq';
+    if (contact.unread) warnings.push('This case\'s brand could not be read - the message carries the firm\'s documents address and link. Check it before sending');
+    if (!docsEmail && send_docs_to === 'pdf') warnings.push('This case\'s brand has no documents email or email - the message names no address to send the PDFs to');
 
-    // Build SMS text — docs instruction on a separate line
-    const bulletList = items.map(item => `• ${item}`).join('\n');
-    let smsText = `HOMEWORK ASSIGNMENT\nWe need the following documents:\n\n${bulletList}`;
-    if (send_docs_to === 'portal') {
-      smsText += `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq'} . Thanks!`;
-    } else if (send_docs_to === 'pdf') {
-      smsText += '\n\nPlease send the .PDF documents to DOCS@4LSG.COM.';
-    }
-
-    // Build email HTML — instruction as its own paragraph with portal link
+    // The instruction, as plain text (SMS and the email's text part) and as HTML.
+    let sendDocsText = '';
     let sendDocsHtml = '';
     if (send_docs_to === 'portal') {
       const linkHtml = portalLink
         ? `<a href="${portalLink}">secure document upload portal</a>`
         : 'secure document upload portal';
-      sendDocsHtml = `<p><strong>Please send the requested documents to DOCS@4LSG.COM or use our ${linkHtml}. Thanks!</strong></p>`;
-    } else if (send_docs_to === 'pdf') {
-      sendDocsHtml = '<p><strong>Please send the .PDF documents to DOCS@4LSG.COM.</strong></p>';
+      if (docsEmail) {
+        sendDocsText = `\n\nPlease send the requested documents to ${docsEmail} or use our secure document upload portal at ${portalText} . Thanks!`;
+        sendDocsHtml = `<p><strong>Please send the requested documents to ${escapeHtml(docsEmail)} or use our ${linkHtml}. Thanks!</strong></p>`;
+      } else {
+        sendDocsText = `\n\nPlease use our secure document upload portal at ${portalText} to send the requested documents. Thanks!`;
+        sendDocsHtml = `<p><strong>Please use our ${linkHtml} to send the requested documents. Thanks!</strong></p>`;
+      }
+    } else if (send_docs_to === 'pdf' && docsEmail) {
+      sendDocsText = `\n\nPlease send the .PDF documents to ${docsEmail}.`;
+      sendDocsHtml = `<p><strong>Please send the .PDF documents to ${escapeHtml(docsEmail)}.</strong></p>`;
     }
+
+    // Build SMS text — docs instruction on a separate line
+    const bulletList = items.map(item => `• ${item}`).join('\n');
+    const smsText = `HOMEWORK ASSIGNMENT\nWe need the following documents:\n\n${bulletList}` + sendDocsText;
 
     const emailHtml = `<h3>Homework Assignment</h3>
 <p>We need the following documents:</p>
@@ -156,9 +166,7 @@ ${items.map(item => `  <li>${escapeHtml(item)}</li>`).join('\n')}
 </ul>
 ${sendDocsHtml}`;
 
-    const emailText = `Homework Assignment\n\nWe need the following documents:\n\n${bulletList}` +
-      (send_docs_to === 'portal' ? `\n\nPlease send the requested documents to DOCS@4LSG.COM or use our secure document upload portal at ${portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq'} . Thanks!` :
-       send_docs_to === 'pdf' ? '\n\nPlease send the .PDF documents to DOCS@4LSG.COM.' : '');
+    const emailText = `Homework Assignment\n\nWe need the following documents:\n\n${bulletList}` + sendDocsText;
 
     res.json({
       status: 'success',
