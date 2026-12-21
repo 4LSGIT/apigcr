@@ -121,6 +121,9 @@
     <label><input type="checkbox" id="f_allow_sms"> allow SMS</label>
     <label><input type="checkbox" id="f_does_appts"> does appointments</label>
     <label><input type="checkbox" id="f_ringcentral"> RingCentral</label>
+    <!-- users.task_email_mode (lib/taskEmailMode). Edit only: it needs the
+         user's Task Reminder Days, which they set in My Settings. -->
+    <label id="taskModeWrap" title="Tasks from Automations: no email or text when they arrive or fall due; they appear in the user's daily task summary, which goes out only on their Task Reminder Days (My Settings). Tasks a person gives them still email."><input type="checkbox" id="f_task_email_mode"> automated tasks: daily summary only</label>
   </div>
   <div class="row" style="display:flex;gap:8px;">
     <button onclick="saveForm()">Save</button>
@@ -298,6 +301,7 @@
       u ? `Edit user #${u.user} — ${u.user_name}` : "Add user";
     // Password field only in add mode; edits use the Set PW action.
     document.getElementById("pwWrap").style.display = u ? "none" : "";
+    document.getElementById("taskModeWrap").style.display = u ? "" : "none";
 
     F("username").value      = u ? u.username : "";
     F("user_fname").value    = u ? u.user_fname : "";
@@ -330,6 +334,7 @@
     F("allow_sms").checked   = u ? !!u.allow_sms : false;
     F("does_appts").checked  = u ? !!u.does_appts : false;
     F("ringcentral").checked = u ? !!u.ringcentral : false;
+    F("task_email_mode").checked = !!u && u.task_email_mode === "digest";
 
     document.getElementById("formPanel").style.display = "";
     document.getElementById("formPanel").scrollIntoView({ behavior: "smooth" });
@@ -368,6 +373,7 @@
         const data = await P.apiSend("/api/admin/users", "POST", body);
         alert(`User created (id ${data.user}).` + (pw ? "" : " No password set — use Set PW before they can log in."));
       } else {
+        body.task_email_mode = F("task_email_mode").checked ? "digest" : "all";
         await P.apiSend(`/api/admin/users/${EDIT_ID}`, "PATCH", body);
       }
       closeForm();

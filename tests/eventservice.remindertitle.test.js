@@ -71,8 +71,8 @@ function makeDb() {
     if (/INSERT INTO tasks/i.test(s))               return [{ insertId: TASK_ID }];
     if (/INSERT INTO scheduled_jobs/i.test(s))      return [{ insertId: 555 }];
     if (/UPDATE tasks SET task_due_job_id/i.test(s))return [{ affectedRows: 1 }];
-    if (/SELECT email, phone, allow_sms FROM users/i.test(s)) {
-      return [[{ email: 'rena@4lsg.com', phone: null, allow_sms: 0 }]];
+    if (/SELECT email, phone, allow_sms, task_email_mode FROM users/i.test(s)) {
+      return [[{ email: 'rena@4lsg.com', phone: null, allow_sms: 0, task_email_mode: null }]];
     }
     if (/FROM tasks t/i.test(s)) {
       return [[{

@@ -61,15 +61,17 @@ const ALLOWED_AUTH = ['authorized', 'disabled'];
 
 // users.roles SET members (lib/capabilities); writes are normalized to this order.
 const { ROLE_MEMBERS } = require('../lib/capabilities');
+const { cleanMode } = require('../lib/taskEmailMode');
 const DEFAULT_ROLES = 'staff';
 
 // Fields an SU may edit via PATCH. task_remind_freq / freebusy_calendar_ids
-// deliberately excluded (own tools / DB console).
+// deliberately excluded (own tools / DB console). task_email_mode is in, like
+// allow_sms: refused as 'digest' while the user has no Task Reminder Day.
 const PATCH_WHITELIST = [
   'username', 'user_fname', 'user_lname', 'user_name', 'user_real_name',
   'user_initials', 'user_auth', 'user_type', 'email', 'phone',
   'default_phone', 'default_email', 'allow_sms', 'does_appts',
-  'ringcentral', 'user_gcal_id', 'roles',
+  'ringcentral', 'user_gcal_id', 'roles', 'task_email_mode',
 ];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -230,6 +232,14 @@ function validateFields(fields, { partial = false } = {}) {
     }
   }
 
+  // task_email_mode (lib/taskEmailMode) — edit only: the POST insert does not
+  // list it, so a new user starts at NULL (every email).
+  if (has('task_email_mode')) {
+    const m = cleanMode(fields.task_email_mode);
+    if (m.error) errors.push(m.error);
+    else clean.task_email_mode = m.value;
+  }
+
   // Create-mode fallbacks (user_name / user_real_name from fname+lname)
   if (!partial && !errors.length) {
     if (!clean.user_name) {
@@ -274,7 +284,7 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
       `SELECT user, username, user_name, user_real_name, user_fname, user_lname,
               user_initials, user_auth, roles, user_type, email, phone,
               default_phone, default_email, allow_sms, does_appts, ringcentral,
-              user_gcal_id,
+              user_gcal_id, task_email_mode,
               (password IS NOT NULL)      AS has_password,
               (password_hash IS NOT NULL) AS has_hash,
               (reset_token IS NOT NULL AND reset_expires > NOW()) AS reset_pending
@@ -379,9 +389,15 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
 
   try {
     const [[existing]] = await req.db.query(
-      'SELECT user, username, user_auth, roles FROM users WHERE user = ?', [id]
+      'SELECT user, username, user_auth, roles, task_remind_freq FROM users WHERE user = ?', [id]
     );
     if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
+
+    // 'digest' with no Task Reminder Day would leave their automated tasks
+    // unannounced (the summary is the only notice left).
+    if (clean.task_email_mode === 'digest' && !existing.task_remind_freq) {
+      return res.status(400).json({ status: 'error', message: 'Daily summary only needs at least one Task Reminder Day — the user sets them in My Settings' });
+    }
 
     // Guardrail: you can't change your own access level. Compared as login
     // status, so a row still holding the legacy 'authorized - SU' string

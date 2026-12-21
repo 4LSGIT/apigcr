@@ -49,7 +49,7 @@ const { mintElevationToken } = require('../lib/auth.superuser');
 // ─────────────────────────────────────────────────────────────────────────────
 
 const seedUsers = () => new Map([
-  [2, { user: 2, username: 'VS', user_auth: 'authorized', roles: 'staff' }],
+  [2, { user: 2, username: 'VS', user_auth: 'authorized', roles: 'staff', task_remind_freq: 'Monday,Thursday' }],
   [3, { user: 3, username: 'RR', user_auth: 'authorized', roles: 'staff,su' }],
   [6, { user: 6, username: 'IT', user_auth: 'authorized - SU', roles: 'it,admin,form_dev,su' }],
 ]);
@@ -63,7 +63,7 @@ function makeDb() {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       calls.push({ sql: s, params });
       if (/jwt_api_audit_log|admin_audit_log/.test(s)) return [{ affectedRows: 1 }];
-      if (/^SELECT user, username, user_auth, roles FROM users WHERE user = \?/.test(s)) {
+      if (/^SELECT user, username, user_auth, roles, task_remind_freq FROM users WHERE user = \?/.test(s)) {
         const u = users.get(Number(params[0]));
         return [u ? [{ ...u }] : []];
       }
@@ -307,5 +307,43 @@ describe("ALLOWED_AUTH = authorized | disabled (A2b)", () => {
     const r = await call('PATCH', '/api/admin/users/6', { body: { email: 'it@firm.test' } });
     expect(r.status).toBe(200);
     expect(updates(r.db)[0].params).toEqual(['it@firm.test', 6]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// task_email_mode (lib/taskEmailMode) — the real users row: tests/taskEmailMode.mysql.test.js
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('PATCH /api/admin/users/:id { task_email_mode }', () => {
+  test("'digest' → the UPDATE writes digest; 'all' and '' write NULL", async () => {
+    const r = await call('PATCH', '/api/admin/users/2', { body: { task_email_mode: 'digest' } });
+    expect([r.status, r.body.updated]).toEqual([200, ['task_email_mode']]);
+    expect(updates(r.db)[0].sql).toMatch(/SET `task_email_mode` = \?/);
+    expect(updates(r.db)[0].params).toEqual(['digest', 2]);
+    for (const v of ['all', '']) {
+      const a = await call('PATCH', '/api/admin/users/2', { body: { task_email_mode: v } });
+      expect(updates(a.db)[0].params).toEqual([null, 2]);
+    }
+  });
+
+  test("'digest' for a user with no Task Reminder Day → 400, nothing written", async () => {
+    const r = await call('PATCH', '/api/admin/users/3', { body: { task_email_mode: 'digest' } });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/at least one Task Reminder Day/);
+    expect(updates(r.db)).toHaveLength(0);
+    // the same user can still be set to every email
+    expect((await call('PATCH', '/api/admin/users/3', { body: { task_email_mode: 'all' } })).status).toBe(200);
+  });
+
+  test('an unknown value → 400 naming the two values, nothing written', async () => {
+    const r = await call('PATCH', '/api/admin/users/2', { body: { task_email_mode: 'weekly' } });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toBe('task_email_mode must be "all" or "digest"');
+    expect(updates(r.db)).toHaveLength(0);
+  });
+
+  test('the list carries the column', async () => {
+    const r = await call('GET', '/api/admin/users');
+    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/user_gcal_id, task_email_mode,/);
   });
 });

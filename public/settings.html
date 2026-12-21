@@ -192,6 +192,13 @@
         </div>
         <label class="fld">Task Reminder Days</label>
         <div class="checks" id="pDays"></div>
+        <!-- users.task_email_mode (lib/taskEmailMode): NULL/'all' or 'digest' -->
+        <label class="fld">Automated Task Emails</label>
+        <div class="radios" id="pTaskMode">
+          <label><input type="radio" name="pTaskMode" value="all"> Every email</label>
+          <label><input type="radio" name="pTaskMode" value="digest"> Daily summary only</label>
+        </div>
+        <p class="note">For tasks the system gives you (from Automations). <b>Every email</b>: an email when the task arrives and another on its due date (texts too, if SMS reminders are on). <b>Daily summary only</b>: none of those; the task shows up in your daily task summary instead, including on the day it is due. The summary goes out only on the Task Reminder Days you tick above, so tick every day you work. Tasks a person gives you always email you.</p>
         <!-- Follow-ups F3: the daily follow-ups digest (users.followup_digest_*) -->
         <label class="fld">Follow-ups Digest</label>
         <div class="radios" id="pFdOn">
@@ -352,6 +359,8 @@ function renderProfile() {
   E('pDays').innerHTML = DAYS.map(d =>
     `<label><input type="checkbox" value="${d}" ${u.task_remind_freq?.includes(d) ? 'checked' : ''}> ${d}</label>`
   ).join('');
+  const taskMode = u.task_email_mode === 'digest' ? 'digest' : 'all';
+  document.querySelectorAll('input[name=pTaskMode]').forEach(r => r.checked = r.value === taskMode);
   // Follow-ups digest — NULL days / time = the office default (left blank here).
   const fdOn = String(u.followup_digest_on) === '1' ? '1' : '0';
   document.querySelectorAll('input[name=pFdOn]').forEach(r => r.checked = r.value === fdOn);
@@ -469,12 +478,14 @@ async function saveProfile() {
   const phone = E('pPhone').value.replace(/\D/g, '');
   const sms = document.querySelector('input[name=pSms]:checked')?.value === '1' ? 1 : 0;
   const days = [...document.querySelectorAll('#pDays input:checked')].map(c => c.value).join(',');
+  const taskMode = document.querySelector('input[name=pTaskMode]:checked')?.value === 'digest' ? 'digest' : 'all';
   const fdOn = document.querySelector('input[name=pFdOn]:checked')?.value === '1' ? 1 : 0;
   const fdDays = [...document.querySelectorAll('#pFdDays input:checked')].map(c => c.value).join(',');
   const fdTime = E('pFdTime').value;
 
   if (!fname || !lname || !username || !email) return setStatus('profileStatus', 'Please fill all required fields', false);
   if (sms === 1 && !phone) return setStatus('profileStatus', 'Phone required when SMS reminders are on', false);
+  if (taskMode === 'digest' && !days) return setStatus('profileStatus', 'Daily summary only needs at least one Task Reminder Day', false);
   if (phone && phone.length !== 10) return setStatus('profileStatus', 'Phone must be 10 digits', false);
 
   E('profileSave').disabled = true;
@@ -482,6 +493,7 @@ async function saveProfile() {
     const data = await api('/api/auth/update-profile', 'POST', {
       user_fname: fname, user_lname: lname, username, email,
       phone: phone || null, allow_sms: sms, task_remind_freq: days,
+      task_email_mode: taskMode,
       default_email: E('pDefaultEmail').value || null,
       default_phone: E('pDefaultPhone').value || null,
       followup_digest_on: fdOn,

@@ -19,6 +19,7 @@
  *   followup_digest_on    0 | 1                 (Follow-ups F3; written only when present)
  *   followup_digest_days  string | null         comma-separated days, '' = none, null = the firm default
  *   followup_digest_time  "HH:MM" | null        office time, null = the firm default
+ *   task_email_mode       "all" | "digest"       (written only when present; lib/taskEmailMode)
  *
  * TODO: audit-log profile changes (changed fields, acting user) via the
  *       upcoming jwtOrApiKey middleware logging once it lands.
@@ -28,6 +29,7 @@ const express = require("express");
 const router = express.Router();
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const { prefsFromBody } = require("../services/followupDigestService");
+const { cleanMode } = require("../lib/taskEmailMode");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
@@ -115,7 +117,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   try {
     // ── Check username uniqueness (if changed) ──
     const [[currentUser]] = await req.db.query(
-      "SELECT username FROM users WHERE user = ?",
+      "SELECT username, task_email_mode FROM users WHERE user = ?",
       [userId]
     );
 
@@ -146,6 +148,19 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     const digest = prefsFromBody(req.body);
     if (digest.error) {
       return res.status(400).json({ error: digest.error });
+    }
+
+    // ── Task email mode ── written only when present (same back-compat rule).
+    const hasTaskMode = 'task_email_mode' in req.body;
+    const taskMode = hasTaskMode ? cleanMode(req.body.task_email_mode) : null;
+    if (taskMode && taskMode.error) {
+      return res.status(400).json({ error: taskMode.error });
+    }
+    // 'digest' with no summary day would leave automated tasks unannounced —
+    // judged on the mode this save leaves in place, sent or stored.
+    const modeAfter = hasTaskMode ? taskMode.value : currentUser.task_email_mode;
+    if (modeAfter === 'digest' && !freq) {
+      return res.status(400).json({ error: "Daily summary only needs at least one Task Reminder Day" });
     }
 
     // ── Default senders (self-service) ──
@@ -195,6 +210,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     if (hasDefEmail) { sets.push("default_email = ?"); vals.push(defEmail); }
     if (hasDefPhone) { sets.push("default_phone = ?"); vals.push(defPhone); }
     sets.push(...digest.sets); vals.push(...digest.vals);
+    if (hasTaskMode) { sets.push("task_email_mode = ?"); vals.push(taskMode.value); }
     vals.push(userId);
     await req.db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,

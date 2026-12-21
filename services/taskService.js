@@ -91,6 +91,7 @@ const logService   = require('./logService');
 const shellLinks   = require('../lib/shellLinks');
 const { blankDatesToNull } = require('../lib/blankDateToNull');
 const { escapeLike } = require('../lib/escapeLike');
+const taskEmailMode = require('../lib/taskEmailMode');
 
 // ─── lazy-load to avoid circular deps ───────────────────────────────────────
 function emailSvc() { return require('./emailService'); }
@@ -818,10 +819,17 @@ async function getSmsFrom(db) {
 async function notifyAssignment(db, task, verb = 'assigned') {
   try {
     const [[toUser]] = await db.query(
-      'SELECT email, phone, allow_sms FROM users WHERE user = ?',
+      'SELECT email, phone, allow_sms, task_email_mode FROM users WHERE user = ?',
       [task.to.id]
     );
     if (!toUser?.email) return;
+    // users.task_email_mode 'digest' (lib/taskEmailMode): an automation's task
+    // reaches this person in the daily summary only. A transfer is a person's
+    // act and still notifies.
+    if (verb === 'assigned' && taskEmailMode.digestOnly(toUser, task)) {
+      console.log(`[TASK] #${task.id}: assignment email/text left out — user ${task.to.id} takes automated tasks in the digest`);
+      return;
+    }
 
     const from = await getFromEmail(db);
     const html = buildAssignmentEmail(task, verb);

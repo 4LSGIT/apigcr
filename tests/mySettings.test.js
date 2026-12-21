@@ -342,7 +342,7 @@ describe('personal sections still work', () => {
     await t.idle();
     expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/update-profile', payload: {
       user_fname: 'Shosh', user_lname: 'B', username: 'sb', email: 'sb@4lsg.com', phone: '2485550199', allow_sms: 1,
-      task_remind_freq: 'Monday,Wednesday', default_email: 'billing@4lsg.com', default_phone: '2489654574',
+      task_remind_freq: 'Monday,Wednesday', task_email_mode: 'all', default_email: 'billing@4lsg.com', default_phone: '2489654574',
       followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null,
     } }]);
     expect(t.text('#profileStatus')).toBe('Profile updated');
@@ -372,6 +372,32 @@ describe('personal sections still work', () => {
     t.$('#profileSave').click();
     await t.idle();
     expect(t.calls.slice(n)[0].payload).toMatchObject({ followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null });
+  });
+
+  test('My Account: automated task emails (task_email_mode) render the row, post all / digest, refuse digest with no day', async () => {
+    const t = await boot(SB);
+    expect(t.$$('input[name=pTaskMode]').find((r) => r.checked).value).toBe('all');      // NULL = every email
+    expect(t.text('#pTaskMode + p.note')).toMatch(/only on the Task Reminder Days you tick above/);
+    t.w.firmData.currentUser.task_email_mode = 'digest';
+    t.w.renderProfile();
+    expect(t.$$('input[name=pTaskMode]').find((r) => r.checked).value).toBe('digest');
+    let n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)[0].payload).toMatchObject({ task_email_mode: 'digest', task_remind_freq: 'Monday,Wednesday' });
+    // summary only with no day ticked: refused here, nothing posted
+    t.$$('#pDays input').forEach((c) => { c.checked = false; });
+    n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)).toEqual([]);
+    expect(t.text('#profileStatus')).toBe('Daily summary only needs at least one Task Reminder Day');
+    // every email with no day is still fine
+    t.$$('input[name=pTaskMode]').find((r) => r.value === 'all').checked = true;
+    n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)[0].payload).toMatchObject({ task_email_mode: 'all', task_remind_freq: '' });
   });
 
   test('My Account: a missing field never reaches the server; a server refusal shows its text', async () => {

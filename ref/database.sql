@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-21T02:30:13.892Z
+-- Generated: 2026-12-22T00:22:02.905Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:480a17cc3858bf4467b0f75da2dff9f3
+-- Fingerprint: sha256:bccb6eef38b1ba8c52d2c035f17fcb7e
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4524,6 +4524,7 @@ CREATE TABLE `users` (
   `followup_digest_on` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'Follow-ups F3: 1 = this person gets the daily follow-ups digest (My Settings), 0 = not. Default 0: nobody gets it until they turn it on',
   `followup_digest_days` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Follow-ups F3: the office-time weekdays the digest goes out. NULL = app_settings followup_digest_default_days; '''' = no day. A day the office is closed (calendarService) is always skipped',
   `followup_digest_time` time DEFAULT NULL COMMENT 'Follow-ups F3: the office-local (FIRM_TIMEZONE) time of day the digest goes out, on the 5-minute grid, 00:00-23:50 (app-validated: the tick runs every 5 minutes). NULL = app_settings followup_digest_default_time',
+  `task_email_mode` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/taskEmailMode: NULL or ''all'' = every task email and text; ''digest'' = for tasks from Automations (task_from 0) no assignment email/text and no due-day or start-day reminder, only the daily task summary (task_remind_freq days). Tasks a person gives always notify; a transfer email always goes. App-validated; read at send time',
   CONSTRAINT `chk_does_appts_requires_phone` CHECK (((`does_appts` = 0) or (`default_phone` is not null)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

@@ -78,6 +78,7 @@ Each user has a few preference fields that affect how the system contacts them:
 | Phone | User's personal phone number (used for task digest SMS) |
 | Allow SMS | Whether to send the user SMS reminders for task due dates and daily digest |
 | Task Reminder Frequency | Which days of the week to receive the daily task digest (e.g., Mon, Tue, Wed, Thu, Fri) |
+| Automated Task Emails | Every email (default) / Daily summary only: tasks from Automations send no email or text when they arrive or fall due and appear in the daily task digest instead; needs at least one reminder day. Also settable by a superuser on the Users page — see [Automated task emails](05-tasks.md#automated-task-emails-daily-summary-only) |
 | Follow-ups Digest | On / Off (default Off): a daily email of the people waiting on the office, for an authorized login whose role can open the Follow-ups page — staff, attorney, admin, IT (a disabled login, or one without such a role, gets nothing) — see [the follow-ups digest](../05-Subsystems/15-firm-and-system-settings.md#the-follow-ups-digest) |
 | Digest Days, Digest Time | Which days and at what office time it comes (on the 5-minute grid, at the latest 11:50 PM); none chosen / blank = the office's defaults |
 | Default Phone | Which phone line to preselect in the sending form and communicate tab dropdowns |

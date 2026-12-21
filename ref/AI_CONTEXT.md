@@ -2925,7 +2925,23 @@ Transitions cancel/reschedule the `task_due_reminder` job
 (cron 13:00 UTC): ALWAYS refreshes statuses, sends only on workdays, per
 `task_remind_freq`, optional SMS counts. Every event writes a linked log
 row (created/updated/completed/deleted/reopened/transferred). Depth:
-`manual/` task chapter + `TASK_SYSTEM_REFERENCE.md`.
+`manual/` task chapter.
+**Task email mode:** `users.task_email_mode` (`lib/taskEmailMode.js`) — NULL /
+'all' = every notice; 'digest' = for a task with `task_from = 0` (Automations)
+no assignment email/SMS and no due / start reminder, only the digest. Read AT
+SEND TIME from the users row each site already reads — `notifyAssignment`
+(verb 'assigned' only: the transfer email always goes; the transferred
+task keeps `task_from`, so its later reminders follow the new assignee's mode) and the
+`task_due_reminder` / `task_start_reminder` jobs (skip result `assignee takes
+automated tasks in the digest`). A new per-task send site joins the gate in
+the same slice. Outside it BY DESIGN (they are not task emails): the portal
+call-back reminder and its cancel notice (`portal_callback_reminder` — clock
+time, a client is waiting), decision-request email/SMS (`decisions.js` creates
+its task with `send_assignment_email:false`: the decision message IS the
+notice), and workflows' own notification `send_email` steps. The predicate is `getTask`'s `from.id` (= `uf.user`, the
+users join): it needs the users row 0 to exist — absent, every task notifies
+(fails open). Editors: My Settings (profile route) and the SU Users page;
+both refuse 'digest' with an empty `task_remind_freq`.
 **Session-key tasks (D3, §30):** `routes/api.keyTasks.js` — a `tasks.own`
 key creates tasks (owned via `tasks.task_session_key_id`, NEVER
 task_source) and manages only its own (else 404). task_source

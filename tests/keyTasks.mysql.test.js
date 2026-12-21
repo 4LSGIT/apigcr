@@ -134,7 +134,8 @@ d('D3 session-key tasks on real MySQL', () => {
       created_at timestamp NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
     await q(`CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_name varchar(100), username varchar(100),
       user_type tinyint(1) NOT NULL DEFAULT 1, user_auth varchar(20) NOT NULL, roles varchar(100) NOT NULL DEFAULT '',
-      email varchar(255), phone varchar(30), allow_sms tinyint(1) NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
+      email varchar(255), phone varchar(30), allow_sms tinyint(1) NOT NULL DEFAULT 0,
+      task_email_mode varchar(10) DEFAULT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
     await q(`INSERT INTO users (user, user_name, username, user_type, user_auth, roles, email) VALUES
       (0, 'Automation', 'automations', 0, 'authorized', 'automation', 'admin@example.test'),
       (6, 'IT', 'IT', 1, 'authorized', 'su', 'it@example.test'),

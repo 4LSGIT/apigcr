@@ -34,7 +34,7 @@ A task is an action item assigned to a staff member, linked to a contact, case, 
 
 A task can carry a **start date**: "this isn't actionable until then." Until that date arrives the task is **held back from the daily digest entirely**, so filing "call this client when they're eligible next March" no longer means emailing yourself about it every morning for a year. It stays fully visible in the task list the whole time, marked **Scheduled** with a *starts Mar 1* chip and sorted below work that's actually in play.
 
-Three messages go out over a deferred task's life: on assignment, on the start date ("this is now live"), and on the due date. If the start and due dates are the same day, only the due-date message is sent.
+Three messages go out over a deferred task's life: on assignment, on the start date ("this is now live"), and on the due date. If the start and due dates are the same day, only the due-date message is sent. Someone who has chosen **Daily summary only** gets none of the three for a task from Automations (see [Automated task emails](#automated-task-emails-daily-summary-only) below).
 
 The **Timing** filter (All / In play now / Scheduled) and the **Scheduled** preset chip show or hide deferred work. The sidebar and header task badges deliberately ignore it — a scheduled task is neither overdue nor due today. The **My Tasks** button shows in-play work only.
 
@@ -113,7 +113,7 @@ The **My Tasks** header button opens the Tasks tab pre-filtered to your own open
 
 ## Due Date Reminders
 
-If a task has a due date, the system automatically schedules an email reminder to fire at 8:00 AM on the morning of the due date. If your profile has "Allow SMS" enabled, a short SMS is also sent. Reminders are cancelled automatically when the task is completed, deleted, or rescheduled.
+If a task has a due date, the system automatically schedules an email reminder to fire at 8:00 AM on the morning of the due date. If your profile has "Allow SMS" enabled, a short SMS is also sent. Reminders are cancelled automatically when the task is completed, deleted, or rescheduled. A reminder for a task from Automations is skipped when its assignee has chosen **Daily summary only** at the moment it fires.
 
 ---
 
@@ -124,6 +124,28 @@ Every morning at 8:00 AM, the system sends a personalized task digest email to e
 The digest is not sent on Shabbos or Yom Tov. Status refreshes (Pending → Overdue / Due Today) still happen on those days so the Monday-morning digest reflects accurate state.
 
 You can control which days you receive the digest in your user settings (`task_remind_freq`).
+
+---
+
+## Automated task emails: daily summary only
+
+Automations create a lot of tasks — deadline reminders, website-lead escalations, e-sign notices — and each one normally emails (and, with SMS on, texts) its assignee twice: when it arrives and on its due date. In **My Settings → My Account → Automated Task Emails** you can choose instead:
+
+- **Every email** (the default) — as above.
+- **Daily summary only** — a task **from Automations** sends nothing when it arrives, nothing on its start date and nothing on its due date. It appears in your [daily task digest](#the-daily-task-digest) instead, under Due Today on the day it is due.
+
+What still emails you either way:
+
+- a task **a person** gives you (including one a person assigns through an AI session), and
+- the email when a task is **transferred** to you — a transfer is always a person's act. A task from Automations is still one after a transfer, so its start-date and due-date reminders follow your choice.
+
+Some automations send their own message instead of a task email, and those arrive either way: decision requests ("which case do these files belong to?"), portal call-back reminders, and notices a workflow emails directly (for example the client-documents notice).
+
+"From Automations" is the task's **Assigned by** = Automations. A workflow step that creates a task without naming Automations as the assigner makes it look self-assigned, and it keeps its emails; IT fixes such a step by setting its assigner to Automations.
+
+Because the digest is now your only notice, it matters which days it goes out: it is sent only on your **Task Reminder Days**, never on Shabbos or Yom Tov, and only when you have open tasks. The page and the server refuse **Daily summary only** with no Task Reminder Day ticked. A superuser can set the same choice for someone in **Users** (edit the user → *automated tasks: daily summary only*); it is refused there too while that person has no reminder day.
+
+The choice is read when each email would go out, so changing it affects reminders that are already scheduled.
 
 ---
 
