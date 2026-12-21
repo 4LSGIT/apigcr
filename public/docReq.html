@@ -42,7 +42,7 @@
       margin-bottom: 20px;
     }
 
-    h1 { font-size: 22px; color: #07ADEF; margin-bottom: 6px; }
+    h1 { font-size: 22px; color: var(--accent, #07ADEF); margin-bottom: 6px; }
 
     .intro { font-size: 15px; color: #555; margin-bottom: 20px; line-height: 1.5; }
 
@@ -50,7 +50,7 @@
       font-size: 17px;
       margin-bottom: 14px;
       color: #333;
-      border-bottom: 2px solid #07ADEF;
+      border-bottom: 2px solid var(--accent, #07ADEF);
       padding-bottom: 6px;
     }
 
@@ -71,7 +71,7 @@
     .doc-num {
       flex-shrink: 0;
       width: 24px; height: 24px;
-      background: #07ADEF;
+      background: var(--accent, #07ADEF);
       color: white;
       border-radius: 50%;
       font-size: 12px;
@@ -93,7 +93,7 @@
     #upload-form input[type="file"] { padding: 6px; }
 
     #upload-form button {
-      background: #07ADEF;
+      background: var(--accent, #07ADEF);
       color: white;
       border: none;
       padding: 12px;
@@ -285,7 +285,7 @@ uploadForm.addEventListener('submit', async (e) => {
       <div style="margin-bottom:20px;">
         <strong>Overall Progress</strong>
         <div style="height:10px; background:#eee; border-radius:5px; overflow:hidden; margin-top:8px;">
-          <div id="overall-progress-bar" style="width:0%; height:100%; background:#07ADEF; transition:width 0.4s;"></div>
+          <div id="overall-progress-bar" style="width:0%; height:100%; background:var(--accent, #07ADEF); transition:width 0.4s;"></div>
         </div>
         <div id="overall-progress-text" style="font-size:13px; margin-top:6px; color:#555;">0% • Starting...</div>
       </div>
@@ -325,7 +325,7 @@ async function startUpload(files, comment) {
           <span id="percent-${i}" style="color:#666; flex-shrink:0; margin-left:8px;">0%</span>
         </div>
         <div style="height:6px; background:#eee; border-radius:3px; overflow:hidden;">
-          <div id="bar-${i}" style="width:0%; height:100%; background:#07ADEF; transition:width 0.3s;"></div>
+          <div id="bar-${i}" style="width:0%; height:100%; background:var(--accent, #07ADEF); transition:width 0.3s;"></div>
         </div>
       </div>
     `);
@@ -523,6 +523,10 @@ function applyPageBrand(b) {
         head.appendChild(mark);
       }
       document.title = name ? 'Documents Needed | ' + name : 'Documents Needed';
+      // The brand's colour, where the page used the firm's blue (--accent; none = that blue stays).
+      if (typeof b.accent_color === 'string' && /^#[0-9a-f]{6}$/i.test(b.accent_color)) {
+        document.documentElement.style.setProperty('--accent', b.accent_color);
+      }
       document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(l => l.remove());
       if (icon) {
         const l = document.createElement('link');

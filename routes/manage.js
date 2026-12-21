@@ -222,6 +222,9 @@ async function loadManageSettings(db) {
     // The tab icon (BR10). The firm has no setting for it: the pages carry the
     // firm's icons themselves, and null leaves them. Only a brand sets it.
     favicon_url:         null,
+    // The accent colour (BR15): the firm has none of its own here — a view's, else
+    // the appointment's brand's, else the page's default.
+    accent_color:        null,
   };
 }
 
@@ -233,6 +236,9 @@ async function loadManageSettings(db) {
  * No brand (or a brand_id naming no row) → loadManageSettings' result as is.
  * A retired brand still applies: the appointment carries it.
  */
+/** A brand's colour as brandService stores it (cleanField): the only shape a page is handed. */
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+
 async function loadManageSettingsFor(db, appt) {
   const cfg = await loadManageSettings(db);
   if (!appt || appt.brand_id == null) return cfg;
@@ -249,6 +255,7 @@ async function loadManageSettingsFor(db, appt) {
     firm_site_url:       brand.site_url || cfg.firm_site_url,
     firm_phone:          formatDisplayPhone(brand.phone) || cfg.firm_phone,
     favicon_url:         brand.favicon_url || cfg.favicon_url,
+    accent_color:        HEX_COLOUR.test(String(brand.accent_color || '')) ? brand.accent_color : cfg.accent_color,
   };
 }
 
@@ -649,7 +656,7 @@ router.get('/api/m/:token', async (req, res) => {
       // brand-else-firm — loadManageSettingsFor).
       logo_url:      appt.view_logo_url      || cfg.firm_logo_url,
       logo_link_url: appt.view_logo_link_url || cfg.firm_site_url,
-      accent_color:  appt.view_accent_color  || null,   // null → page default
+      accent_color:  appt.view_accent_color  || cfg.accent_color || null,   // the view's, else the appointment's brand's; null → page default
       firm_phone:    cfg.firm_phone,               // null → page omits the number
       favicon_url:   cfg.favicon_url,              // the appointment's brand's; null → built-in icons
     });

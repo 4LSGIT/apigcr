@@ -108,6 +108,26 @@ describe('GET /api/book/:slug/config — favicon_url', () => {
     expect(brandReads(r.sql)).toBe(1);
   });
 
+  test('accent colour (BR15): the view\'s own, else its brand\'s, else null', async () => {
+    const own = await config({ ...VIEW, brand_id: 3, accent_color: '#111111' }, { brand: { ...BRAND, accent_color: '#8c52ff' } });
+    expect(own.body.accent_color).toBe('#111111');
+    brandService.invalidate();
+    const fromBrand = await config({ ...VIEW, brand_id: 3, accent_color: null }, { brand: { ...BRAND, accent_color: '#8c52ff' } });
+    expect(fromBrand.body.accent_color).toBe('#8c52ff');
+    brandService.invalidate();
+    const none = await config({ ...VIEW, brand_id: 3, accent_color: null }, { brand: { ...BRAND, accent_color: null } });
+    expect(none.body.accent_color).toBeNull();
+    brandService.invalidate();
+    brandService.invalidate();
+    const badBrand = await config({ ...VIEW, brand_id: 3, accent_color: null }, { brand: { ...BRAND, accent_color: 'red;}' } });
+    expect(badBrand.body.accent_color).toBeNull();                 // a brand's colour reaches a page only as #rrggbb
+    brandService.invalidate();
+    const firm = await config({ ...VIEW, accent_color: '#222222' });
+    expect(firm.body.accent_color).toBe('#222222');
+    const firmNone = await config({ ...VIEW, accent_color: null });
+    expect(firmNone.body.accent_color).toBeNull();
+  });
+
   test('a brand with no icon, and a brand_id that names no row: null, the page still answers', async () => {
     const a = await config({ ...VIEW, brand_id: 3 }, { brand: { ...BRAND, favicon_url: null } });
     expect([a.status, a.body.favicon_url]).toEqual([200, null]);

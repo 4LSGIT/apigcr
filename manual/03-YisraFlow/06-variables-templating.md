@@ -199,7 +199,7 @@ Two more names that look like tables and are not. They exist where the resolver 
 
 - `{{firm.X}}` — the firm's public identity: `name`, `phone`, `email`, `postal_address`, `logo_url`, `site_url`, `public_url` (the address client links are built on), `sms_from` / `email_from` (the default senders), and `attorney_name`, `debt_relief_statement`, `ad_label`.
 - When the text is about an **appointment that has a [brand](../05-Subsystems/18-brands.md)** — or, with no appointment, about a **case that has one** — `{{firm.X}}` gives the brand's value wherever the brand has one, and the firm's otherwise (`public_url` tries the brand's main public host in between). The last three are always the firm's.
-- `{{brand.X}}` — the brand's own stored value: `name`, `slug`, `phone`, `email`, `postal_address`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from`, `favicon_url`. Empty when the text has no brand or the brand leaves the field blank, so it is used with a default:
+- `{{brand.X}}` — the brand's own stored value: `name`, `slug`, `phone`, `email`, `postal_address`, `logo_url`, `site_url`, `public_url`, `sms_from`, `email_from`, `favicon_url`, `accent_color`. Empty when the text has no brand or the brand leaves the field blank, so it is used with a default:
 
 ```
 {{brand.sms_from|default:{{users.default_phone}}}}     the brand's text line, else the provider's

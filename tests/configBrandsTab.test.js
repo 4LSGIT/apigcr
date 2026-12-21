@@ -62,7 +62,7 @@ const pageHtml = (swal = true) => HTML
 
 // ── Fixtures (synthetic) ───────────────────────────────────────────────────
 const NULLS = { logo_url: null, phone: null, site_url: null, email: null, postal_address: null, sms_from: null, email_from: null, staff_user: null,
-  manage_cancel_template: null, manage_reschedule_template: null, manage_fallback_url: null, public_url: null, favicon_url: null, marketing_footer: null };
+  manage_cancel_template: null, manage_reschedule_template: null, manage_fallback_url: null, public_url: null, favicon_url: null, accent_color: null, marketing_footer: null };
 const VMC = { ...NULLS, id: 1, slug: 'vmc', name: 'Virtual Mediation Center', active: 1,
   phone: '2485550100', site_url: 'https://vmc.example/', email: 'office@vmc.example',
   postal_address: ['1 Main St', 'Troy, MI 48084'], sms_from: '5555550101',
@@ -177,7 +177,7 @@ async function boot(opts = {}) {
 }
 
 const FORM_IDS = ['br-name', 'br-slug', 'br-phone', 'br-email', 'br-logo_url', 'br-site_url', 'br-postal_address', 'br-sms_from', 'br-email_from', 'br-staff_user',
-  'br-manage_cancel_template', 'br-manage_reschedule_template', 'br-fallback-url', 'br-fallback-text', 'br-public_url', 'br-favicon_url'];
+  'br-manage_cancel_template', 'br-manage_reschedule_template', 'br-fallback-url', 'br-fallback-text', 'br-public_url', 'br-favicon_url', 'br-accent_color'];
 const WRITE_IDS = ['br-new', 'br-save', 'br-cancel', 'br-retire'];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -234,7 +234,7 @@ describe('the editor: a brand opens with its values; blank fields say what they 
       'br-sms_from': '5555550101', 'br-email_from': '', 'br-staff_user': '', 'br-manage_cancel_template': '',
       'br-manage_reschedule_template': 'Hi {{contacts.contact_fname}}, moved.',
       'br-fallback-url': 'https://vmc.example/book', 'br-fallback-text': 'Book again',
-      'br-public_url': 'https://vmc.example', 'br-favicon_url': '',
+      'br-public_url': 'https://vmc.example', 'br-favicon_url': '', 'br-accent_color': '',
     });
     expect(t.rows().map((r) => r[3])).toEqual([false, true, false]);
     expect(t.$('#br-status').textContent).toBe('All changes saved');
@@ -410,13 +410,14 @@ describe('create', () => {
     t.setVal('br-phone', '(248) 555-0142');
     t.setVal('br-postal_address', ' 5 Elm St \n\n Royal Oak, MI \n');
     t.setVal('br-fallback-url', 'https://michtax.example/book');
+    t.setVal('br-accent_color', ' #8C52FF ');
     expect(t.$('#br-status').textContent).toBe('Unsaved changes');
     await t.click(t.$('#br-save'));
     expect(t.writes()).toEqual([['POST /api/brands', {
       name: 'Michigan Tax Prep', slug: 'mich-tax', logo_url: null, phone: '(248) 555-0142', site_url: null, email: null,
       postal_address: ['5 Elm St', 'Royal Oak, MI'], sms_from: null, email_from: null, staff_user: null,
       manage_cancel_template: null, manage_reschedule_template: null,
-      manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null,
+      manage_fallback_url: { url: 'https://michtax.example/book' }, public_url: null, favicon_url: null, accent_color: '#8C52FF',
       marketing_footer: null, marketing_sender: null, marketing_reply_to: null, unsub_own_host: 0,
     }]]);
     expect(t.rows()).toEqual([

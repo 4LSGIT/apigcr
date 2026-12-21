@@ -1205,8 +1205,8 @@ async function docsPageBrand(req, caseId) {
     const [[row]] = await req.db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [caseId]);
     const brand = await pageBrand(req, req.db, { stamped: row ? row.brand_id : null });
     if (!brand) return null;
-    const { name, logo_url, site_url, favicon_url, phone, email } = identity(brand);
-    return { name, logo_url, site_url, favicon_url, phone, email };
+    const { name, logo_url, site_url, favicon_url, phone, email, accent_color } = identity(brand);
+    return { name, logo_url, site_url, favicon_url, phone, email, accent_color };
   } catch (_) {
     return null;
   }

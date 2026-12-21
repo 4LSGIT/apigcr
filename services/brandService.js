@@ -65,7 +65,7 @@ const FIELDS = Object.freeze([
   'logo_url', 'phone', 'site_url', 'email', 'postal_address',
   'sms_from', 'email_from', 'staff_user',
   'manage_cancel_template', 'manage_reschedule_template', 'manage_fallback_url',
-  'public_url', 'favicon_url', 'marketing_footer',
+  'public_url', 'favicon_url', 'accent_color', 'marketing_footer',
   'marketing_sender', 'marketing_reply_to', 'unsub_own_host',
 ]);
 const JSON_FIELDS = Object.freeze(['postal_address', 'manage_fallback_url', 'marketing_footer']);
@@ -147,6 +147,14 @@ function cleanField(field, raw) {
     case 'logo_url':    return httpUrl(raw, 'Logo URL', 500);
     case 'site_url':    return httpUrl(raw, 'Site URL', 500);
     case 'favicon_url': return httpUrl(raw, 'Favicon URL', 500);
+    case 'accent_color': {
+      // BR15: the brand's colour on its public pages. One spelling only — it is
+      // written into style attributes and CSS by pages that trust this check.
+      const s = blankToNull(raw);
+      if (s == null) return null;
+      if (!/^#[0-9a-fA-F]{6}$/.test(s)) throw bad('Colour must be a # and six hex digits, like #8c52ff.');
+      return s.toLowerCase();
+    }
     case 'public_url': {
       // The base that client links are minted on: an https origin, nothing after it.
       const s = httpUrl(raw, 'Public URL', 255, { httpsOnly: true });
@@ -428,7 +436,7 @@ function marketingValues(brand) {
 
 /** What {{brand.*}} serves: the brand's OWN stored values, nothing inherited. */
 const RAW_FIELDS = Object.freeze(['name', 'slug', 'phone', 'email', 'logo_url', 'site_url',
-  'sms_from', 'email_from', 'public_url', 'favicon_url']);
+  'sms_from', 'email_from', 'public_url', 'favicon_url', 'accent_color']);
 
 function rawBrandValues(brand) {
   if (!brand) return null;

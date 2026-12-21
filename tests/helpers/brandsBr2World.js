@@ -49,7 +49,7 @@ const BRAND = Object.freeze({
   manage_cancel_template: 'VMC: {{contacts.contact_fname}}, your mediation is canceled.',
   manage_reschedule_template: 'VMC: {{contacts.contact_fname}}, your mediation moved.',
   manage_fallback_url: { url: 'https://vmc.example/book', button_text: 'Book a mediation' },
-  public_url: 'https://vmc.example', favicon_url: 'https://vmc.example/favicon.ico',
+  public_url: 'https://vmc.example', favicon_url: 'https://vmc.example/favicon.ico', accent_color: '#8c52ff',
   created_by: 6, updated_by: 6,
 });
 

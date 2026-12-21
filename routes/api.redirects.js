@@ -162,7 +162,7 @@ function brandDeadLinkPage(brand) {
     '    .logo { display: block; margin: 0 auto 28px; max-width: 220px; max-height: 120px; }',
     '    .brand-name { margin: 0 auto 28px; font-size: 20px; font-weight: bold; color: #333; overflow-wrap: anywhere; }',
     '    .card { background: #fff; border-radius: 6px; border: 1px solid #ddd; padding: 36px 24px; }',
-    '    h1 { font-size: 22px; color: #333; margin-bottom: 12px; }',
+    '    h1 { font-size: 22px; color: ' + (b.accent_color || '#333') + '; margin-bottom: 12px; }',   // identity: #rrggbb or ''
     '    p { font-size: 15px; color: #555; line-height: 1.6; }',
     '    .footer-note { font-size: 13px; color: #777; margin-top: 22px; overflow-wrap: anywhere; }',
     '    a { color: inherit; }',

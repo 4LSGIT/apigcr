@@ -507,7 +507,7 @@ router.get('/api/book/:slug/config', async (req, res) => {
     res.json({
       title:           view.title,
       subtitle:        view.subtitle,
-      accent_color:    view.accent_color,
+      accent_color:    view.accent_color || (brand && /^#[0-9a-f]{6}$/i.test(String(brand.accent_color || '')) ? brand.accent_color : null) || null,   // the view's own, else its brand's (BR15)
       logo_url:        view.logo_url || (brand && brand.logo_url) || null,
       logo_link_url:   view.logo_link_url || (brand && brand.site_url) || null,
       favicon_url:     (brand && brand.favicon_url) || null,   // null → the page's built-in icons

@@ -140,8 +140,22 @@ describe('GET /api/m/:token', () => {
       ...FIRM_RESPONSE(),
       fallback: { kind: 'book', url: 'https://vmc.example/book', button_text: 'Book a mediation' },
       logo_url: 'https://vmc.example/logo.png', logo_link_url: 'https://vmc.example/',
-      firm_phone: '(248) 783-2000', favicon_url: 'https://vmc.example/favicon.ico',
+      firm_phone: '(248) 783-2000', favicon_url: 'https://vmc.example/favicon.ico', accent_color: '#8c52ff',
     });
+  });
+
+  test('accent colour (BR15): the brand\'s when the view sets none; none, or not #rrggbb: the page default', async () => {
+    world({ appt: { brand_id: 3 }, brands: { 3: brandWithout('accent_color') } });
+    expect((await getSummary()).accent_color).toBeNull();
+    require('../services/brandService').invalidate();
+    world({ appt: { brand_id: 3 }, brands: { 3: { ...BRAND, accent_color: 'red;}' } } });
+    expect((await getSummary()).accent_color).toBeNull();
+    require('../services/brandService').invalidate();
+    world({ appt: { brand_id: 3 }, brands: { 3: { ...BRAND, accent_color: '#ABCDEF' } } });
+    expect((await getSummary()).accent_color).toBe('#ABCDEF');
+    require('../services/brandService').invalidate();
+    world({ appt: {} });
+    expect((await getSummary()).accent_color).toBeNull();
   });
 
   test('a brand without a tab icon: null, the page keeps its own', async () => {

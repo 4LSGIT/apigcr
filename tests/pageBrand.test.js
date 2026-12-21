@@ -156,11 +156,14 @@ describe('identity — what a page prints for a brand', () => {
   test('trimmed values; the public address without its trailing slash', () => {
     expect(identity({ ...VMC, name: '  VMC  ', phone: ' 2487832000 ' })).toEqual({
       name: 'VMC', logo_url: VMC.logo_url, site_url: 'https://brand.test/', favicon_url: VMC.favicon_url,
-      phone: '2487832000', email: 'office@brand.test', public_url: 'https://go.brand.test',
+      phone: '2487832000', email: 'office@brand.test', public_url: 'https://go.brand.test', accent_color: '',
     });
+    // the colour: exactly #rrggbb, lower-cased — a page writes it into CSS
+    expect(identity({ accent_color: ' #8C52FF ' }).accent_color).toBe('#8c52ff');
+    for (const bad of ['8c52ff', '#8c52f', '#8c52ff0', 'red', '#8c52fg', '#333;}body{display:none', 'rgb(1,2,3)', null, 7]) expect([bad, identity({ accent_color: bad }).accent_color]).toEqual([bad, '']);
   });
   test('what the brand lacks is the empty string; a URL that is not http(s) is no URL', () => {
-    const blank = { name: '', logo_url: '', site_url: '', favicon_url: '', phone: '', email: '', public_url: '' };
+    const blank = { name: '', logo_url: '', site_url: '', favicon_url: '', phone: '', email: '', public_url: '', accent_color: '' };
     expect(identity(null)).toEqual(blank);
     expect(identity({ name: null, logo_url: 'javascript:alert(1)', site_url: '//evil.example', favicon_url: 'data:image/png;base64,AA', public_url: 'ftp://x' })).toEqual(blank);
   });
@@ -353,6 +356,17 @@ describe('/r/ — the dead-link page', () => {
     expect(html).not.toContain('Questions?');
     expect(html).not.toMatch(/tel:|mailto:|<img|rel="icon"/);
     expect(html).toContain('<div class="brand-name">Virtual &lt;Mediation&gt; Center</div>');
+  });
+
+  test('the heading takes the brand\'s colour when it has one; grey without, and for anything that is not #rrggbb', async () => {
+    expect(await (await on(BRAND_HOST, '/r/gone')).text()).toContain('h1 { font-size: 22px; color: #333; margin-bottom: 12px; }');
+    BRANDS.rows[7].accent_color = '#8C52FF'; brandService.invalidate();
+    expect(await (await on(BRAND_HOST, '/r/gone')).text()).toContain('h1 { font-size: 22px; color: #8c52ff; margin-bottom: 12px; }');
+    BRANDS.rows[7].accent_color = '#333;}</style><script>alert(1)</script>'; brandService.invalidate();
+    const html = await (await on(BRAND_HOST, '/r/gone')).text();
+    expect(html).toContain('h1 { font-size: 22px; color: #333; margin-bottom: 12px; }');
+    expect(html).not.toContain('alert(1)');
+    expect(await (await on(FIRM_HOST, '/r/gone')).text()).toContain('color: #07ADEF');
   });
 
   test('a phone that is not ten digits is printed as typed', async () => {

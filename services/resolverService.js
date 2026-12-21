@@ -49,7 +49,7 @@
 //                                  means "the brand's line, else the provider's".
 //                                  name, slug, phone, email, logo_url, site_url,
 //                                  postal_address, sms_from, email_from,
-//                                  public_url, favicon_url. Never caller-supplied
+//                                  public_url, favicon_url, accent_color. Never caller-supplied
 //                                  (refs.brand is ignored).
 //   The send's brand: refs.brand_id when the caller passes the key (null = the
 //   firm, no lookup); else, only when the text holds a firm.* / brand.*

@@ -3467,7 +3467,7 @@ with the other two tabs".
 - **A brand with no `favicon_url`** keeps the firm's three built-in icons on its booking and manage pages.
 - **The unsubscribe page** has no logo or icon for the firm (a brand's shows the brand's since 2026-12-21).
 - **The portal's titles** are fixed text.
-- **A brand has no colour.** Every brand's page is neutral grey; a colour is a column (a migration).
+- **A brand's colour (`brands.accent_color`) does not reach** the video page, or the unsubscribe and `/c/` `/d/` pages (indigo headers with light text — a brand colour there needs a contrast rule). Where it does reach, nothing checks that white text reads on it; the editor says so.
 - **Content is not scoped.** A firm video, landing page, form or short link opens on a brand's address under the brand's logo. Refusing it there needs a brand on each of those records.
 - The two fallback phone literals disagree: `(248) 559-2400` in `routes/api.redirects.js`, `248-417-9800` in `public/docReq.html`.
 - The video page and the dead-link page are outside the mobile survey; a layout change needs its own look at phone widths.

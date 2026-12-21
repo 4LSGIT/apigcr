@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-20T00:35:42.959Z
+-- Generated: 2026-12-21T00:41:46.083Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:d28913f40fbadefc3485731f3235f6e2
+-- Fingerprint: sha256:2cd5354265d2a3b9504d9e67e0e932ce
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -369,7 +369,8 @@ CREATE TABLE `brands` (
   `marketing_footer` json DEFAULT NULL COMMENT 'what a MARKETING email sent as this brand says in its compliance footer: {attorney_name, debt_relief_statement, ad_label}, each {"mode":"none"} (the line is left out) or {"mode":"own","text":"..."}; a key that is absent = the firm''s value. NULL = the firm''s for all three (lib/complianceFooter.js, brandService.marketingFooterValues)',
   `marketing_sender` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the brand''s MARKETING transport: the email of a bulk_ok email_credentials row, claimed by at most one brand (brandService.assertSenders). A marketing campaign, test send or promotional send as this brand goes out from it and from no other; a send as the firm, or as another brand, is refused it (campaignService.assertTransportFor). NULL = none: marketing as this brand is refused — never sent from the firm''s transport',
   `marketing_reply_to` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Reply-To of a marketing email sent as this brand; NULL = the brand''s email, and when that is NULL too no Reply-To (a reply reaches the transport address). Never the firm setting marketing_reply_to (campaignService.marketingReplyTo)',
-  `unsub_own_host` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = this brand''s unsubscribe links (/u/<token>) are built on its own address — brands.public_url, else its primary public host (unsubService.baseFor); 0 = on the firm''s. Turning it off also moves the rest of a running campaign to the firm''s host. Turn on only after that host routes /u/* to the app: a brand''s site hosted elsewhere sends only listed paths here (scripts/front-door), and the app cannot see that list'
+  `unsub_own_host` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = this brand''s unsubscribe links (/u/<token>) are built on its own address — brands.public_url, else its primary public host (unsubService.baseFor); 0 = on the firm''s. Turning it off also moves the rest of a running campaign to the firm''s host. Turn on only after that host routes /u/* to the app: a brand''s site hosted elsewhere sends only listed paths here (scripts/front-door), and the app cannot see that list',
+  `accent_color` varchar(7) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'the brand''s accent colour on its public pages - the document-request page''s headings, buttons and progress bars, a booking page whose view sets none, a short link''s dead-link page: #rrggbb, lower case, nothing else (brandService cleanField). NULL = no colour of its own: each page keeps the colour it had (lib/pageBrand.identity)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A separately branded public face of the one firm account (ref/BRANDS_DESIGN.md). An override layer: every nullable column inherits the firm setting it names. Not a tenant: brands share data, staff and calendars.';
 
 -- --------------------------------------------------------

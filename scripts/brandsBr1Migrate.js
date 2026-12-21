@@ -61,7 +61,7 @@ const BRAND_COLUMNS = [
 // marketing_footer: scripts/brandsBr9MarketingFooter.js; marketing_sender,
 // marketing_reply_to: scripts/brandsBr14MarketingSender.js; unsub_own_host:
 // scripts/brandsBr14bUnsubBrand.js).
-const LATER_COLUMNS = Object.freeze(['staff_user', 'marketing_footer', 'marketing_sender', 'marketing_reply_to', 'unsub_own_host']);
+const LATER_COLUMNS = Object.freeze(['staff_user', 'marketing_footer', 'marketing_sender', 'marketing_reply_to', 'unsub_own_host', 'accent_color']);
 
 const CREATE_BRANDS = `CREATE TABLE \`brands\` (
   ${BRAND_COLUMNS.map((c) => c[3]).join(',\n  ')},

@@ -265,9 +265,9 @@ describe('resolver: {{firm.*}} is merged, {{brand.*}} is raw', () => {
   });
 
   test('brand.* serves the brand\'s own stored values, and only the listed fields', async () => {
-    const text = '{{brand.name}}|{{brand.slug}}|{{brand.phone}}|{{brand.email}}|{{brand.logo_url}}|{{brand.site_url}}|{{brand.postal_address}}|{{brand.sms_from}}|{{brand.email_from}}|{{brand.public_url}}|{{brand.favicon_url}}';
+    const text = '{{brand.name}}|{{brand.slug}}|{{brand.phone}}|{{brand.email}}|{{brand.logo_url}}|{{brand.site_url}}|{{brand.postal_address}}|{{brand.sms_from}}|{{brand.email_from}}|{{brand.public_url}}|{{brand.favicon_url}}|{{brand.accent_color}}';
     const r = await resolve({ db: world(), text, refs: { appts: { appt_id: 700 } } });
-    expect(r.text).toBe('Mediation Center|vmc|2487832000|hello@vmc.example|https://vmc.example/logo.png|https://vmc.example/|1 Mediation Way, Troy, MI 48084|2487832000|send@vmc.example|https://vmc.example|https://vmc.example/favicon.ico');
+    expect(r.text).toBe('Mediation Center|vmc|2487832000|hello@vmc.example|https://vmc.example/logo.png|https://vmc.example/|1 Mediation Way, Troy, MI 48084|2487832000|send@vmc.example|https://vmc.example|https://vmc.example/favicon.ico|#8c52ff');
     // not a field of the namespace: the row's other columns never resolve
     const no = await resolve({ db: world(), text: '{{brand.manage_cancel_template}}{{brand.manage_fallback_url.url}}{{brand.id}}{{brand.active}}{{brand.attorney_name}}', refs: { brand_id: 3 } });
     expect(no.unresolved).toHaveLength(5);

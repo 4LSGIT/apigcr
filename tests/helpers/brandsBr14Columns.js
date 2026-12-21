@@ -22,9 +22,12 @@ async function addMissing(db, table, clauses) {
   }
 }
 
-/** brands: BR14's two columns and BR14b's switch. */
+/** brands: BR14's two columns, BR14b's switch and BR15's colour. */
 async function addBr14Columns(db) {
-  await addMissing(db, 'brands', { ...COLUMNS, unsub_own_host: BR14B.brands.unsub_own_host[0] });
+  await addMissing(db, 'brands', {
+    ...COLUMNS, unsub_own_host: BR14B.brands.unsub_own_host[0],
+    accent_color: require('../../scripts/brandsBr15AccentColor').ADD_ACCENT_COLOR,   // BR15: brandService writes it
+  });
 }
 
 /** comm_unsub_tokens.brand_id (BR14b). */

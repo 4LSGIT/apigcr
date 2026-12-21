@@ -6,7 +6,7 @@
  *   1. GET /api/public/docs/:caseId (the real route, scripted db; brandService
  *      and lib/pageBrand real) answers `brand`: null for a firm case — on any
  *      host — and for anything that cannot be read; for a branded case, the
- *      six values the page may print ('' where the brand has none, URLs only
+ *      seven values the page may print ('' where the brand has none, URLs only
  *      when http(s)), and nothing else of the row.
  *   2. public/docReq.html, BOOTED in jsdom (the harness of
  *      tests/clientUploadPages.landed.test.js: the page's one inline block
@@ -84,13 +84,17 @@ const get = async (caseId, host = 'app.4lsg.com') => {
 };
 
 describe('GET /api/public/docs/:caseId — brand', () => {
-  test('a branded case: exactly the six printable values, trimmed', async () => {
+  test('a branded case: exactly the seven printable values, trimmed; the colour only as #rrggbb', async () => {
     const { status, body } = await get('BRANDCAS');
     expect(status).toBe(200);
     expect(body).toEqual({
       name: 'Jane', items: ['W2'],
-      brand: { name: 'Virtual <Mediation> Center', logo_url: 'https://brand.test/logo.svg', site_url: 'https://brand.test/', favicon_url: 'https://brand.test/icon.png', phone: '2487832000', email: 'office@brand.test' },
+      brand: { name: 'Virtual <Mediation> Center', logo_url: 'https://brand.test/logo.svg', site_url: 'https://brand.test/', favicon_url: 'https://brand.test/icon.png', phone: '2487832000', email: 'office@brand.test', accent_color: '' },
     });
+    STATE.brand = { ...VMC, accent_color: '#8C52FF' }; brandService.invalidate();
+    expect((await get('BRANDCAS')).body.brand.accent_color).toBe('#8c52ff');
+    STATE.brand = { ...VMC, accent_color: 'red;}' }; brandService.invalidate();
+    expect((await get('BRANDCAS')).body.brand.accent_color).toBe('');
   });
 
   test('a firm case is the firm\'s — also when the request came for a brand\'s host', async () => {
@@ -106,7 +110,7 @@ describe('GET /api/public/docs/:caseId — brand', () => {
 
   test('what the brand lacks is the empty string; a URL that is not http(s) is no URL', async () => {
     STATE.brand = { id: 7, name: 'B', logo_url: 'javascript:alert(1)', site_url: null, favicon_url: 'data:image/png;base64,AA', phone: null, email: '' };
-    expect((await get('BRANDCAS')).body.brand).toEqual({ name: 'B', logo_url: '', site_url: '', favicon_url: '', phone: '', email: '' });
+    expect((await get('BRANDCAS')).body.brand).toEqual({ name: 'B', logo_url: '', site_url: '', favicon_url: '', phone: '', email: '', accent_color: '' });
   });
 
   test('a brand that is gone, an unreadable brand, an unreadable case: the firm\'s page, still 200 with the list', async () => {
@@ -251,6 +255,17 @@ describe('public/docReq.html — whose page', () => {
     expect(dom.doc.getElementById('main').style.display).toBe('block');
     expect(dom.doc.getElementById('error-msg').style.display).not.toBe('block');
     expect(dom.doc.getElementById('brand-head').classList.contains('ready')).toBe(true);
+  });
+
+  test('the brand\'s colour replaces the firm\'s blue, through one variable; none, or not #rrggbb, leaves the blue', async () => {
+    const accent = (doc) => doc.documentElement.style.getPropertyValue('--accent');
+    expect(DOCREQ.split('var(--accent, #07ADEF)').length).toBe(7);                 // every use of the blue reads the variable
+    expect(DOCREQ.split('#07ADEF').length).toBe(7);                                // and there is no other
+    expect(accent((await boot({ answer: { name: 'J', items: [], brand: { ...BRAND, accent_color: '#8c52ff' } } })).doc)).toBe('#8c52ff');
+    for (const c of ['', undefined, 'red', '#fff', '#8c52ff;background:url(x)', 7]) {
+      expect([c, accent((await boot({ answer: { name: 'J', items: [], brand: { ...BRAND, accent_color: c } } })).doc)]).toEqual([c, '']);
+    }
+    expect(accent((await boot({ answer: { name: 'J', items: [], brand: null } })).doc)).toBe('');
   });
 
   test('a brand\'s logo has a definite height (an SVG may have no size of its own)', () => {

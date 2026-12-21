@@ -150,7 +150,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'apptBrandFollowsCase.mysql.test.js', 'auditLogCredHeaderScrub.mysql.test.js', 'auditShape.mysql.test.js',
       'bookingRedirectColumn.mysql.test.js', 'bookingSrcTag.mysql.test.js', 'brands.mysql.test.js',
       'brandsBr12.mysql.test.js', 'brandsBr13.mysql.test.js', 'brandsBr14a.mysql.test.js',
-      'brandsBr14b.mysql.test.js', 'brandsBr2.mysql.test.js', 'brandsBr5a.mysql.test.js', 'brandsBr5b.mysql.test.js',
+      'brandsBr14b.mysql.test.js', 'brandsBr15.mysql.test.js', 'brandsBr2.mysql.test.js', 'brandsBr5a.mysql.test.js', 'brandsBr5b.mysql.test.js',
       'brandsBr6a.mysql.test.js', 'brandsBr6b.mysql.test.js', 'brandsBr6d.mysql.test.js',
       'brandsBr6dEngine.mysql.test.js', 'brandsBr7a.mysql.test.js', 'brandsBr7b.mysql.test.js',
       'brandsBr9a.mysql.test.js', 'brandsBr9c.mysql.test.js', 'campaignC1.mysql.test.js', 'campaignC2.mysql.test.js',

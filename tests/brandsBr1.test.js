@@ -59,6 +59,10 @@ describe('brandService.cleanField', () => {
 
   test('name is required and trimmed', () => {
     expect(cleanField('name', '  VMC ')).toBe('VMC');
+    expect(require('../services/brandService').FIELDS).toContain('accent_color');   // or no write ever names the column
+    // BR15: the colour is #rrggbb, stored lower case; blank = none; anything else is refused
+    expect([cleanField('accent_color', ' #8C52FF '), cleanField('accent_color', ''), cleanField('accent_color', null), cleanField('accent_color', undefined)]).toEqual(['#8c52ff', null, null, null]);
+    for (const v of ['8c52ff', '#fff', 'red', '#8c52ff;', '#8c52fg', 'rgb(1,2,3)', '#8c52ff0']) expect([v, refused('accent_color', v)]).toEqual([v, 400]);
     expect(refused('name', '   ')).toBe(400);
     expect(refused('name', 'x'.repeat(151))).toBe(400);
   });

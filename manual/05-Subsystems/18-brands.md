@@ -331,7 +331,7 @@ sequence steps (see [Variables & templating](../03-YisraFlow/06-variables-templa
 | `public_url` | the address client links are built on, e.g. `{{firm.public_url}}/m/{{appts.appt_manage_token}}` — this one and not `site_url`, which is stored with a closing `/` and would give `//m/…`. The brand's public site address; with none, the brand's main public host (Addresses), else the firm's | the brand's |
 | `sms_from` | the brand's text line, else the firm's default text line | the brand's text line |
 | `email_from` | the brand's sending address, else the firm's default sender | the brand's sending address |
-| `slug`, `favicon_url` | — | the brand's |
+| `slug`, `favicon_url`, `accent_color` | — | the brand's |
 | `attorney_name`, `debt_relief_statement`, `ad_label` | the firm's — except in a marketing campaign sent as a brand, where each is what the brand's **Marketing email footer** sets | — |
 
 **The idiom for a sender.** A reminder that should come from the brand's line
@@ -411,6 +411,7 @@ opens a blank one.
 | **Fallback link** and its **button text** | Where the manage page sends a client when there is nothing to manage. The button text is optional and is only used with a link. | The firm's fallback link; with none there either, the brand's website |
 | **Public site address** | What `{{firm.public_url}}` gives a template for this brand's appointments, like `https://example.com` — `https`, and no path. The site must already serve the booking and manage pages. | The brand's main public host, when the Addresses screen lists one for it; otherwise the firm's own site address |
 | **Browser-tab icon URL** | The small icon a browser shows on the tab of the brand's booking pages and of the manage page of its appointments. One image file serves every size, so use a square PNG of 180 pixels or more (a phone's home-screen icon ignores an `.ico` or SVG), at an `https://` address — the pages are served over https and a browser will not load an `http://` icon on them. | The pages' built-in icon (the firm's) |
+| **Colour** | The brand's colour on its public pages: the headings, button and progress bars of its document-request page, the heading of its short links' "link unavailable" page, and a booking page — and the manage page of its appointments — whose view sets no colour of its own (a view's own colour wins). Buttons in that colour carry white text, so pick one dark enough to read white on. A `#` and six hex digits, like `#8c52ff`. Blank = each page keeps its usual colour. |
 | **Marketing email footer** — responsible attorney, debt-relief statement, Advertisement label | What a marketing email sent as this brand says in each of the three closing lines: the firm's, none, or the brand's own text (up to 150, 500 and 60 characters). See "A brand's marketing emails". | These are not blanks: each line is the firm's until you choose otherwise |
 
 Under each field the tab shows what a blank inherits — *Blank = the firm's:
