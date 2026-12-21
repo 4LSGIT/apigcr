@@ -1193,7 +1193,8 @@ const docsRateLimit = rateLimit({
 /**
  * Whose page the document-request page is: the CASE's brand — the page is
  * about that one case, so its cases.brand_id is the stamp (lib/pageBrand;
- * NULL = the firm, whatever host served the request). null = the firm, and
+ * NULL = the firm; a brand's own host never gets here for a firm case -
+ * caseOnThisHost). null = the firm, and
  * public/docReq.html then shows what it always showed. A brand: what the page
  * may print for it (pageBrand.identity) — '' for what the brand lacks; the
  * page prints nothing there, never the firm's value. Never throws: a case or
@@ -1212,10 +1213,32 @@ async function docsPageBrand(req, caseId) {
   }
 }
 
+/**
+ * May this host answer for this case? A brand's own host (lib/hostBrand: the
+ * request's resolved host row, never a header the client chose or the query)
+ * answers only for that brand's cases; every other host - the app's, the
+ * firm's - answers for every case, as before brands had hosts. All four
+ * public document-request routes ask, the three POSTs included (they take the
+ * case id in the body, so a GET-only check would leave another brand's upload
+ * link mintable through this host). A refusal is each route's own answer for
+ * a case id that does not exist, reached by the same queries. An unreadable
+ * `cases` throws: the route's 500, never an answer for a case not checked.
+ * The HOST list is different: while it is not held (a cold instance, a failed
+ * load) hostBrand answers null and this host is served as the app's, as the
+ * whole host already is in that state - only front-door `enforce` refuses it.
+ */
+async function caseOnThisHost(req, caseId) {
+  const host = require('../lib/hostBrand').hostBrand(req);   // lazy require (convention)
+  if (!host) return true;
+  const [[row]] = await req.db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [String(caseId)]);
+  return !!row && row.brand_id != null && Number(row.brand_id) === Number(host.brand_id);
+}
+
 // GET /api/public/docs/:caseId
 router.get('/api/public/docs/:caseId', docsRateLimit, async (req, res) => {
   try {
     const { caseId } = req.params;
+    const onHost = await caseOnThisHost(req, caseId);
 
     // Get primary client name
     const [[primary]] = await req.db.query(
@@ -1226,7 +1249,7 @@ router.get('/api/public/docs/:caseId', docsRateLimit, async (req, res) => {
        LIMIT 1`,
       [caseId]
     );
-    if (!primary) return res.status(404).json({ status: 'error', message: 'Case not found' });
+    if (!primary || !onHost) return res.status(404).json({ status: 'error', message: 'Case not found' });
 
     // Get incomplete items from Docs Needed checklist
     const [items] = await req.db.query(
@@ -1331,6 +1354,10 @@ router.post('/api/public/get-upload-link', uploadRateLimit, async (req, res) => 
       }
     }
  
+    if (!(await caseOnThisHost(req, case_id))) {
+      return res.status(404).json({ status: 'error', message: 'Case not found' });
+    }
+
     // Upload-target ladder (services/uploadTargetService.js): the case's
     // Dropbox folder → auto-created folder → unsorted client-uploads folder.
     // A client always has a way to upload; the old "No Dropbox folder linked
@@ -1377,8 +1404,9 @@ router.post('/api/public/upload-landed', landedRateLimit, async (req, res) => {
     if (!case_id || !uploadBatches.isBatchKey(batch) || !name.trim()) {
       return res.status(400).json({ status: 'error', message: 'case_id, batch and file.name are required' });
     }
+    const onHost = await caseOnThisHost(req, case_id);
     const [[kase]] = await req.db.query('SELECT case_id FROM cases WHERE case_id = ?', [String(case_id)]);
-    if (!kase) return res.status(404).json({ status: 'error', message: 'Case not found' });
+    if (!kase || !onHost) return res.status(404).json({ status: 'error', message: 'Case not found' });
 
     await uploadBatches.landed(req.db, {
       source:  'docreq',
@@ -1439,6 +1467,9 @@ router.post('/api/public/upload-complete', notifyRateLimit, async (req, res) => 
     // the `docs` case-log row, the unsorted task. Self-catching; a case that
     // vanished is a no-op. No contact_id: this public route does not know
     // WHICH client uploaded (it only knows the case).
+    // Another brand's case through a brand's host: the answer above, and
+    // nothing done - what a case id that does not exist gets.
+    if (!(await caseOnThisHost(req, case_id))) return;
     if (uploadBatches.isBatchKey(batch)) {
       // S3: close the batch row, merge, complete once, stamp notified_at.
       await uploadBatches.finishByClient(req.db, {

@@ -4,8 +4,8 @@
  * The document-request page is the page of its CASE's brand.
  *
  *   1. GET /api/public/docs/:caseId (the real route, scripted db; brandService
- *      and lib/pageBrand real) answers `brand`: null for a firm case — on any
- *      host — and for anything that cannot be read; for a branded case, the
+ *      and lib/pageBrand real) answers `brand`: null for a firm case and for
+ *      anything that cannot be read; for a branded case, the
  *      seven values the page may print ('' where the brand has none, URLs only
  *      when http(s)), and nothing else of the row.
  *   2. public/docReq.html, BOOTED in jsdom (the harness of
@@ -97,8 +97,8 @@ describe('GET /api/public/docs/:caseId — brand', () => {
     expect((await get('BRANDCAS')).body.brand.accent_color).toBe('');
   });
 
-  test('a firm case is the firm\'s — also when the request came for a brand\'s host', async () => {
-    for (const host of ['app.4lsg.com', '4lsg.com', 'go.brand.test']) {
+  test('a firm case is the firm\'s on the app\'s and the firm\'s host (a brand\'s host does not answer for it: tests/docReqHostScope.test.js)', async () => {
+    for (const host of ['app.4lsg.com', '4lsg.com']) {
       const { status, body } = await get('FIRMCASE', host);
       expect([host, status, body]).toEqual([host, 200, { name: 'Jane', items: ['W2'], brand: null }]);
     }
