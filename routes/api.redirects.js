@@ -34,6 +34,7 @@
 const express     = require('express');
 const router      = express.Router();
 const rateLimit   = require('express-rate-limit');
+const { getClientIp, tenantKey } = require('../lib/rateLimiter');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 
 const SELECT_COLS = `id, slug, target_url, label, active, hit_count,
@@ -370,6 +371,8 @@ const redirectRateLimit = rateLimit({
   max: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the visitor, not Cloudflare
+  validate: false,
   // Show the same branded page to a human who trips the limit.
   handler: (req, res) => sendDeadLink(req, res),
 });

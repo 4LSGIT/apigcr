@@ -3345,6 +3345,7 @@ describe('check: what comes next', () => {
         '/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/u/*',
         '/c/*', '/t/*', '/d/*', '/r/*', '/v/*', '/api/v/*', '/p', '/p/*', '/f/*',
         '/forms/render.html*', '/forms/hooks/*', '/api/ext/*',
+        '/docReq*', '/api/public/docs/*', '/api/public/get-upload-link', '/api/public/upload-landed', '/api/public/upload-complete',
         '/theme.css', '/css/yc-forms.css', '/js/yc-forms.js', '/css/vendor/bootstrap-5.3.3.min.css', '/js/vendor/sweetalert2-11.26.25.all.min.js',
         '/api/readonly/front-door*',
       ]);
@@ -3356,18 +3357,18 @@ describe('check: what comes next', () => {
       // every one is a pattern Cloudflare takes: at most one *, at the very end; and none is a bare-letter prefix (`/m*`, `/p*`)
       for (const p of PATHS) {
         expect([p, /^\/[A-Za-z0-9._/-]+\*?$/.test(p)]).toEqual([p, true]);
-        if (p.endsWith('*')) expect([p, /\/\*$|\.html\*$|front-door\*$/.test(p)]).toEqual([p, true]);
+        if (p.endsWith('*')) expect([p, /\/\*$|\.html\*$|\/docReq\*$|front-door\*$/.test(p)]).toEqual([p, true]);
       }
       const covered = (path) => PATHS.some((p) => L.routeCoversUrl(H + p, H, path));
       for (const path of ['/b/slug', '/book/slug', '/b/slug?c=tok', '/api/book/slug/config', '/api/book/slug/slots?date=2026-12-09', '/api/book/slug', '/m', '/m/', '/m/tok', '/api/m/tok', '/api/m/tok/slots?date=x', '/api/m/tok/cancel', '/u/AAAAAAAAAAAAAAAAAAAAAA', '/u/AAAAAAAAAAAAAAAAAAAAAA/prefs', '/api/manage-config', FD.DIAG, FD.DIAG + '?x=%2F',
         '/p', '/p/', '/p/a-page', '/p/a-page?utm=1', '/c/AAAAAAAAAAAA', '/c/AAAAAAAAAAAA/respond', '/t/AAAAAAAAAAAA/status.svg', '/d/AAAAAAAAAAAA/yes', '/r/short', '/v/welcome?ct=T', '/api/v/welcome/track', '/f/intake?c=T',
-        '/forms/render.html?form_key=intake&ext=1', '/forms/render.html', '/forms/hooks/intake.js', '/api/ext/forms/intake', '/theme.css', '/css/yc-forms.css', '/js/yc-forms.js', '/css/vendor/bootstrap-5.3.3.min.css', '/js/vendor/sweetalert2-11.26.25.all.min.js']) expect([path, covered(path)]).toEqual([path, true]);
+        '/forms/render.html?form_key=intake&ext=1', '/forms/render.html', '/docReq?case=AB12CD34', '/docReq', '/api/public/docs/AB12CD34', '/api/public/get-upload-link', '/api/public/upload-landed', '/api/public/upload-complete', '/forms/hooks/intake.js', '/api/ext/forms/intake', '/theme.css', '/css/yc-forms.css', '/js/yc-forms.js', '/css/vendor/bootstrap-5.3.3.min.css', '/js/vendor/sweetalert2-11.26.25.all.min.js']) expect([path, covered(path)]).toEqual([path, true]);
       // …and the brand's own site keeps everything else: the look-alikes of every single-letter prefix, /forms itself, the
       // other files of /css and /js, an exact path asked with a query string, and /favicon.ico
       for (const path of ['/', '/media', '/mediation/about', '/menu', '/b', '/book', '/api/readonly/sql', '/api/version', '/scripts.js', '/m?x=1', '/api/manage-config?x=1', '/u', '/uploads/a.png', '/user/1',
         '/pricing', '/products/a', '/p?x=1', '/contact', '/cart', '/c', '/tag/news', '/team', '/t', '/docs', '/download/a', '/d', '/resources', '/r', '/video', '/v', '/faq', '/features', '/f',
         '/api/vx', '/api/v', '/api/ext', '/api/extra', '/forms', '/forms/', '/forms/contact.html', '/forms/render.htm', '/forms/hooks', '/forms/hook/a.js',
-        '/theme.css?v=2', '/theme.css.map', '/css/yc-forms.css?v=2', '/css/site.css', '/css/', '/css/vendorx/a.css', '/css/vendor/', '/css/vendor/site.css', '/css/vendor/bootstrap-5.3.4.min.css', '/css/vendor/bootstrap-5.3.3.min.css?v=1', '/js/vendor/purify-3.4.16.min.js', '/js/vendor/app.js', '/js/yc-forms.js?v=2', '/js/app.js', '/js/', '/favicon.ico', '/style.css']) expect([path, covered(path)]).toEqual([path, false]);
+        '/theme.css?v=2', '/theme.css.map', '/css/yc-forms.css?v=2', '/css/site.css', '/css/', '/css/vendorx/a.css', '/css/vendor/', '/css/vendor/site.css', '/css/vendor/bootstrap-5.3.4.min.css', '/css/vendor/bootstrap-5.3.3.min.css?v=1', '/js/vendor/purify-3.4.16.min.js', '/js/vendor/app.js', '/js/yc-forms.js?v=2', '/js/app.js', '/js/', '/favicon.ico', '/style.css', '/docreq', '/docs/a', '/doc', '/api/public', '/api/public/docs', '/api/public/other', '/api/public/get-upload-link/x', '/api/publicity']) expect([path, covered(path)]).toEqual([path, false]);
     });
 
     test('every expected route names our Worker: ✓, next is prove; the host is asked for the diagnostic path without a key, not /api/version', async () => {
@@ -7455,6 +7456,12 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
     ['U_PREFS_RE.test(p)', 'POST', `/u/${TOK}/prefs`, ''],
     ['U_ROUTE_RE.test(p)', 'GET', '/u/' + TOK, ''],
     ['U_ROUTE_RE.test(p)', 'POST', '/u/' + TOK, ''],
+    ["p === '/docReq'", 'GET', '/docReq', '?case=AB12CD34'],
+    ["p === '/docReq'", 'GET', '/docReq', ''],
+    ['DOCS_GET_RE.test(p)', 'GET', '/api/public/docs/AB12CD34', ''],
+    ['DOCS_POST_RE.test(p)', 'POST', '/api/public/get-upload-link', ''],
+    ['DOCS_POST_RE.test(p)', 'POST', '/api/public/upload-landed', ''],
+    ['DOCS_POST_RE.test(p)', 'POST', '/api/public/upload-complete', ''],
     ["p === '/theme.css'", 'GET', '/theme.css', ''],
     ["p === '/css/yc-forms.css'", 'GET', '/css/yc-forms.css', ''],
     ["p === '/js/yc-forms.js'", 'GET', '/js/yc-forms.js', ''],
@@ -7493,6 +7500,8 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
     C_VALUE_RE: String.raw`/^\/c\/[A-Za-z0-9_-]{10,40}\/[A-Za-z0-9_-]{1,64}$/`,
     U_PREFS_RE: String.raw`/^\/u\/[A-Za-z0-9_-]{10,40}\/prefs$/`,
     U_ROUTE_RE: String.raw`/^\/u\/[A-Za-z0-9_-]{10,40}$/`,
+    DOCS_GET_RE: String.raw`/^\/api\/public\/docs\/[^/]+$/`,
+    DOCS_POST_RE: String.raw`/^\/api\/public\/(?:get-upload-link|upload-landed|upload-complete)$/`,
   };
   /** The names (ALL_CAPS identifiers) the conditions use, in order of first use. */
   const namesOf = (src) => [...new Set(conditionsOf(src).flatMap((c) => c.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) || []))];
@@ -7522,8 +7531,8 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
   test('the allowlist\'s lines, pinned: a line added to or changed in routes/pageLanding.js landingAllowed fails here, and the message says what to do', () => {
     // the conditions as they stand — a text snapshot, so a NEW line (a new kind of public link) cannot land without its route
     expect(conditionsOf(LANDING_SRC)).toEqual([...new Set(ROWS.map((r) => r[0]))]);
-    expect(conditionsOf(LANDING_SRC)).toHaveLength(33);
-    expect(returnLinesOf(LANDING_SRC)).toHaveLength(34);
+    expect(conditionsOf(LANDING_SRC)).toHaveLength(36);
+    expect(returnLinesOf(LANDING_SRC)).toHaveLength(37);
     expect(drift(LANDING_SRC)).toEqual([]);
     // the guard bites — a line added to a copy of the source, with and without a route that would carry it
     const FAV = "  if (p === '/favicon.ico')            return isRead;";
@@ -7542,7 +7551,7 @@ describe('a brand\'s public host: the route list is the landing allowlist, and t
 
   test('the named regexes behind the lines, pinned: one WIDENED in routes/pageLanding.js fails here with the same "add the route or the exemption" message', () => {
     expect(namesOf(LANDING_SRC)).toEqual(Object.keys(NAMED));
-    expect(Object.keys(NAMED)).toHaveLength(22);
+    expect(Object.keys(NAMED)).toHaveLength(24);
     for (const n of Object.keys(NAMED)) expect([n, declOf(LANDING_SRC, n)]).toEqual([n, NAMED[n]]);
     // the pinned text is the regex the app runs, not a comment beside it
     const live = require('../routes/pageLanding');

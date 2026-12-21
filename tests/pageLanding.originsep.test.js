@@ -164,6 +164,7 @@ beforeAll((done) => {
   // the server.js single-segment /:page static catch-all stand-in
   app.get('/:page', (req, res, next) => {
     if (req.params.page === 'settings') return res.send('SETTINGS_HTML');
+    if (req.params.page === 'docReq') return res.send('DOCREQPAGE');
     next();
   });
   app.use((req, res, next) => { req.db = db; next(); });
@@ -186,6 +187,12 @@ beforeAll((done) => {
   app.get(['/m', '/m/:token'],       (req, res) => res.json({ probe: 'MANAGESHELL' }));
   app.get('/api/manage-config',      (req, res) => res.json({ probe: 'MANAGECONFIG' }));
   app.get('/api/m/:token',           (req, res) => res.json({ probe: 'MGET' }));
+  // the document-request page and its four routes (routes/api.checklists.js)
+  app.get('/api/public/docs/:caseId',        (req, res) => res.json({ probe: 'DOCSGET' }));
+  app.post('/api/public/get-upload-link',    (req, res) => res.json({ probe: 'DOCSLINK' }));
+  app.post('/api/public/upload-landed',      (req, res) => res.json({ probe: 'DOCSLANDED' }));
+  app.post('/api/public/upload-complete',    (req, res) => res.json({ probe: 'DOCSDONE' }));
+  app.all(['/api/public/:other', '/api/public/docs/:a/:b', '/docReq/:x', '/docReq.html'], (req, res) => res.json({ probe: 'LEAK' }));
   app.get('/api/m/:token/slots',     (req, res) => res.json({ probe: 'MSLOTS' }));
   app.post('/api/m/:token/cancel',       (req, res) => res.json({ probe: 'MCANCEL' }));
   app.post('/api/m/:token/reschedule',   (req, res) => res.json({ probe: 'MRESCHED' }));
@@ -1793,5 +1800,43 @@ describe('a public host redirects to the primary only when its row says so', () 
     expect([site.status, site.headers.get('x-robots-tag')]).toEqual([200, null]);
     const offer = await onHost('go.4lsg.com', '/offer');
     expect([offer.status, offer.headers.get('x-robots-tag')]).toEqual([200, 'noindex, nofollow']);
+  });
+});
+
+// ── the document-request page ──────────────────────────────────────────────
+describe('the document-request page on a public host', () => {
+  const post = (p) => landing(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  test('the page and its four routes reach the app, each by its own method, and none is indexed', async () => {
+    const page = await landing('/docReq?case=AB12CD34');
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('DOCREQPAGE');
+    expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const list = await landing('/api/public/docs/AB12CD34');
+    expect((await list.json()).probe).toBe('DOCSGET');
+    expect(list.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    const head = await landing('/docReq?case=AB12CD34', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    for (const [p, probe] of [['/api/public/get-upload-link', 'DOCSLINK'], ['/api/public/upload-landed', 'DOCSLANDED'], ['/api/public/upload-complete', 'DOCSDONE']]) {
+      const res = await post(p);
+      expect([p, res.status]).toEqual([p, 200]);
+      expect((await res.json()).probe).toBe(probe);
+      expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    }
+  });
+
+  test('nothing beside them: the wrong method, a sibling path, the file by its own name — the dead end, never the app', async () => {
+    const dead = [
+      ['POST', '/docReq'], ['GET', '/docReq.html'], ['GET', '/docReq/x'], ['GET', '/docreq'],
+      ['POST', '/api/public/docs/AB12CD34'], ['GET', '/api/public/docs/AB12CD34/x'], ['GET', '/api/public/docs'],
+      ['GET', '/api/public/get-upload-link'], ['GET', '/api/public/upload-landed'], ['GET', '/api/public/upload-complete'],
+      ['POST', '/api/public/other'], ['GET', '/api/public/other'],
+      ['GET', '/docReq/'], ['GET', '/api/public/docs/AB12CD34/'], ['POST', '/api/public/upload-complete/x'], ['POST', '/api/public/get-upload-link/'],
+    ];
+    for (const [m, p] of dead) {
+      const res = m === 'POST' ? await post(p) : await landing(p);
+      expect([m, p, res.status]).toEqual([m, p, m === 'POST' ? 303 : 302]);   // the dead end answers a POST with 303
+      expect(res.headers.get('location')).toBe(FIRM);
+      expect(await res.text()).not.toMatch(/LEAK|DOCS|DOCREQPAGE/);
+    }
   });
 });

@@ -150,7 +150,9 @@ body. Governing migrations in `ref/migrations/`.*
   `cf-connecting-ip || req.ip`). The four throttles that keyed on `req.ip` call `getClientIp`
   too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js`,
   `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`) and `routes/ringcentral.js`
-  (the legacy-route alert throttle). Under `trust proxy 1` `req.ip` IS the last XFF element, so
+  (the legacy-route alert throttle); so do the document-request page's four limiters
+  (`routes/api.checklists.js`) and the short link's (`routes/api.redirects.js`), which a brand's
+  host serves through the front door. Under `trust proxy 1` `req.ip` IS the last XFF element, so
   a request not from the front door keys as before (`tests/frontDoorLimiterKeys.test.js` holds
   the comparison; the one differing input, a tab or a no-break space straight after the last
   comma — `String.trim` strips both, express keeps both — cannot come through Google's front
@@ -1966,7 +1968,11 @@ cannot repaint a later run. Execution remains in the top shell. Operator view: m
   a POST missing from it meets `deadPage`'s 303), `isCredentialedPath`
   (noindex) and `isMigratedPath` (their HTML GETs only — a POST never meets a
   302; `/u/`'s RFC 8058 one-click must not). A new public route joins all
-  three with a `tests/pageLanding.originsep.test.js` block in the same slice.
+  three with a `tests/pageLanding.originsep.test.js` block in the same slice. The
+  document-request page (`/docReq` and its four `/api/public/…` routes) is
+  in the first two only: it is NOT migrated, because links already sent
+  point at the app host, and a redirect goes to the FIRM's public host —
+  the wrong address for a brand's case.
 - *No authored-executable MIME on the app origin:* operator-authored bytes
   never execute on app.4lsg.com. Authored page HTML serves only on
   registered landing hosts — enforced in code: hostRouteService refuses any

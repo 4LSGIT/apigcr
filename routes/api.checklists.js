@@ -74,6 +74,7 @@
 const express      = require('express');
 const router       = express.Router();
 const rateLimit    = require('express-rate-limit');
+const { getClientIp, tenantKey } = require('../lib/rateLimiter');
 const jwtOrApiKey  = require('../lib/auth.jwtOrApiKey');
 const { isSuperuser } = require('../lib/auth.superuser');
 // Shared with services/caseService.js (merge consolidation) — see the lib for
@@ -1187,7 +1188,9 @@ router.post('/checklists/upsert-items', jwtOrApiKey, async (req, res) => {
 const docsRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 10,
-  message: { status: 'error', message: 'Too many requests, please try again shortly.' }
+  message: { status: 'error', message: 'Too many requests, please try again shortly.' },
+  keyGenerator: (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the visitor, not Cloudflare
+  validate: false,
 });
 
 /**
@@ -1280,20 +1283,26 @@ router.get('/api/public/docs/:caseId', docsRateLimit, async (req, res) => {
 const uploadRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 30,   // higher than docs GET — each file needs a link
-  message: { status: 'error', message: 'Too many requests, please try again shortly.' }
+  message: { status: 'error', message: 'Too many requests, please try again shortly.' },
+  keyGenerator: (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the visitor, not Cloudflare
+  validate: false,
 });
  
 const notifyRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 10,
-  message: { status: 'error', message: 'Too many requests, please try again shortly.' }
+  message: { status: 'error', message: 'Too many requests, please try again shortly.' },
+  keyGenerator: (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the visitor, not Cloudflare
+  validate: false,
 });
 
 // One call per landed file — a 50-file run is legitimate.
 const landedRateLimit = rateLimit({
   windowMs: 60 * 1000,
   max: 60,
-  message: { status: 'error', message: 'Too many requests, please try again shortly.' }
+  message: { status: 'error', message: 'Too many requests, please try again shortly.' },
+  keyGenerator: (req) => tenantKey(req, getClientIp(req)),   // behind the front door: the visitor, not Cloudflare
+  validate: false,
 });
  
 /**

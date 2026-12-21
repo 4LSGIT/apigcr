@@ -82,7 +82,7 @@ async function settings(rows) {
   await firmConfig.prime();
 }
 
-let hooks, esign, ingest, ringcentral;
+let hooks, esign, ingest, ringcentral, checklists, redirects;
 let server, port;
 let logSpy, warnSpy, errSpy;
 const savedEnv = {};
@@ -119,6 +119,8 @@ beforeAll(async () => {
   esign = limitersOf('../routes/api.esign');
   ingest = limitersOf('../routes/api.emailIngest');
   ringcentral = require('../routes/ringcentral');
+  checklists = limitersOf('../routes/api.checklists');   // the document-request page's four
+  redirects = limitersOf('../routes/api.redirects');     // /r/<slug>
 
   const app = express();
   app.set('trust proxy', 1);                       // server.js
@@ -130,6 +132,8 @@ beforeAll(async () => {
     hooks: hooks.made[0].keyGenerator(req),
     esign: esign.made[0].keyGenerator(req),
     ingest: ingest.made[0].keyGenerator(req),
+    docs: checklists.made.map((m) => m.keyGenerator(req)),
+    redir: redirects.made[0].keyGenerator(req),
   }));
   app.use(ringcentral);
   server = http.createServer(app);
@@ -302,6 +306,47 @@ describe('routes/ringcentral.js: one alert an hour per (route, client IP, user a
 
   test('no X-Forwarded-For and no socket address would read "unknown" (getClientIp\'s last word, as `req.ip || "unknown"` was)', () => {
     expect(rateLimiter.getClientIp({ headers: {}, ip: undefined, socket: undefined })).toBe('unknown');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// The public pages a brand's host serves through the front door: the
+// document-request page's four limiters (routes/api.checklists.js) and the
+// short link's (routes/api.redirects.js). Keyed on req.ip they would put
+// every visitor of a host behind Cloudflare in ONE bucket.
+// ─────────────────────────────────────────────────────────────────────────
+describe('the document-request page\'s limiters and the short link\'s', () => {
+  const sites = () => [...checklists.made, ...redirects.made];
+  test('five limiters, each with a keyGenerator on getClientIp, none on req.ip, validation off', () => {
+    expect(checklists.made).toHaveLength(4);
+    expect(redirects.made).toHaveLength(1);
+    for (const m of sites()) {
+      expect(typeof m.keyGenerator).toBe('function');
+      expect(String(m.keyGenerator)).toMatch(/getClientIp\(req\)/);
+      expect(String(m.keyGenerator)).not.toMatch(/req\.ip\b/);
+      expect(m.validate).toBe(false);
+    }
+  });
+  test('not from the front door: the key is what req.ip was', async () => {
+    await settings({});
+    const r = (await call('/keys/x', { headers: { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.60' } })).json;
+    expect(r.reqIp).toBe('7.7.7.7');
+    expect(r.docs).toEqual(['t1:7.7.7.7', 't1:7.7.7.7', 't1:7.7.7.7', 't1:7.7.7.7']);
+    expect(r.redir).toBe('t1:7.7.7.7');
+  });
+  test('from the front door: the visitor\'s address — one Cloudflare address, two visitors, two buckets; without the secret the header buys nothing', async () => {
+    await settings({ front_door_mode: 'accept', front_door_secret: SECRET });
+    const door = { [H]: SECRET, 'x-original-host': '4lsg.com', 'x-forwarded-for': '6.6.6.6, 7.7.7.7' };
+    const a = (await call('/keys/x', { headers: { ...door, [CIP]: '203.0.113.60' } })).json;
+    const b = (await call('/keys/x', { headers: { ...door, [CIP]: '203.0.113.61' } })).json;
+    expect(a.reqIp).toBe('7.7.7.7');
+    expect(a.docs).toEqual(Array(4).fill('t1:203.0.113.60'));
+    expect(a.redir).toBe('t1:203.0.113.60');
+    expect(b.docs).toEqual(Array(4).fill('t1:203.0.113.61'));
+    expect(b.redir).toBe('t1:203.0.113.61');
+    const bare = (await call('/keys/x', { headers: { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.60' } })).json;
+    expect(bare.docs).toEqual(Array(4).fill('t1:7.7.7.7'));
+    expect(bare.redir).toBe('t1:7.7.7.7');
   });
 });
 

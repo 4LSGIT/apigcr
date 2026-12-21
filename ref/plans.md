@@ -824,8 +824,12 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   file gets a new version"; the test's failure says the same). The first
   brand host (`virtualmediationcenter.com`) has the whole list: its Cache
   Rule holds the full expression and the stage created the missing routes;
-  `check` and `prove` read GO there. Still owed by hand: one real link of
-  each kind the brand uses, opened on that host. Not routable by paths at all: a page at
+  `check` and `prove` read GO there. The document-request page's five
+  routes (`/docReq*` and its four `/api/public/…` calls) joined the list
+  after that run: until that host's Cache Rule holds the new expression and
+  `routes --host virtualmediationcenter.com --apply` has run again, `check`
+  names them missing and no document-request link may be minted on the
+  brand's address. Not routable by paths at all: a page at
   the root of the hostname and a Host-routes address — a link subdomain
   handed whole to the app is the way for those.
   Held by the script and the runbook (`ref/FRONT_DOOR_RUNBOOK.md`):

@@ -587,6 +587,7 @@ const PUBLIC_ROUTE_PATHS = Object.freeze([
   '/b/*', '/book/*', '/api/book/*', '/m', '/m/*', '/api/m/*', '/api/manage-config', '/u/*',
   '/c/*', '/t/*', '/d/*', '/r/*', '/v/*', '/api/v/*', '/p', '/p/*', '/f/*',
   '/forms/render.html*', '/forms/hooks/*', '/api/ext/*',
+  '/docReq*', '/api/public/docs/*', '/api/public/get-upload-link', '/api/public/upload-landed', '/api/public/upload-complete',
   '/theme.css', '/css/yc-forms.css', '/js/yc-forms.js', '/css/vendor/bootstrap-5.3.3.min.css', '/js/vendor/sweetalert2-11.26.25.all.min.js',
   '/api/readonly/front-door*',
 ]);

@@ -710,6 +710,13 @@ const C_POST_RE       = /^\/c\/[A-Za-z0-9_-]{10,40}\/respond$/;
 // never shadow the form POST.
 const U_ROUTE_RE      = /^\/u\/[A-Za-z0-9_-]{10,40}$/;          // GET page + one-click POST
 const U_PREFS_RE      = /^\/u\/[A-Za-z0-9_-]{10,40}\/prefs$/;   // page form POST
+// The document-request page (public/docReq.html, served as /docReq?case=<id>)
+// and the four routes it calls (routes/api.checklists.js). Repo code; the
+// files themselves go from the browser straight to the storage provider by
+// a temporary link, never through this host. Which cases a host answers for
+// is the routes' own decision (a brand's host: that brand's cases only).
+const DOCS_GET_RE     = /^\/api\/public\/docs\/[^/]+$/;
+const DOCS_POST_RE    = /^\/api\/public\/(?:get-upload-link|upload-landed|upload-complete)$/;
 
 /**
  * Paths that carry a bearer credential — keep them out of indexes.
@@ -766,7 +773,12 @@ function isCredentialedPath(p) {
     C_POST_RE.test(p) ||
     // Email unsubscribe (2026-10-30): bearer token in the path.
     U_ROUTE_RE.test(p) ||
-    U_PREFS_RE.test(p)
+    U_PREFS_RE.test(p) ||
+    // The document-request page: the case id (query on the page, path on its
+    // list route) is the whole key to a client's list and upload.
+    p === '/docReq' ||
+    DOCS_GET_RE.test(p) ||
+    DOCS_POST_RE.test(p)
   );
 }
 
@@ -848,6 +860,10 @@ function landingAllowed(req) {
   // POST share a path; the form POST is tested first (see the block above).
   if (U_PREFS_RE.test(p))              return m === 'POST';   // BEFORE U_ROUTE_RE
   if (U_ROUTE_RE.test(p))              return isRead || m === 'POST';
+  // The document-request page and its four routes (see DOCS_GET_RE).
+  if (p === '/docReq')                 return isRead;
+  if (DOCS_GET_RE.test(p))             return isRead;
+  if (DOCS_POST_RE.test(p))            return m === 'POST';
   // Shared static assets the allowlisted pages load. theme.css is a HARD
   // dependency of yc-forms.css, not a nicety: the density/colour arc
   // tokenised that sheet, so with theme.css missing every var() in it is

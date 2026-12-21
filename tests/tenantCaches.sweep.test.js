@@ -131,6 +131,12 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (details.apply && redoLimited(tenantKey(req, `u${req.auth.userId}`))) {',
         'if (searchLimited(tenantKey(req, `u${req.auth.userId}`))) {',
       ],
+      'routes/api.checklists.js': [
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+      ],
       'routes/api.emailIngest.js': ['keyGenerator:    (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.esign.js': ['keyGenerator: (req) => tenantKey(req, `esign:${getClientIp(req)}`),'],
       'routes/api.ext.forms.js': [
@@ -144,6 +150,7 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
       ],
       'routes/api.phoneComms.js': ['if (sendLimited(tenantKey(req, `u${uid}`))) {'],
+      'routes/api.redirects.js': ['keyGenerator: (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.reports.js': [
         'if (draftLimited(tenantKey(req, String(req.auth.userId)))) {',
         'if (previewLimited(tenantKey(req, String(req.auth.userId)))) {',
@@ -396,8 +403,15 @@ describe('T4b: the remaining caches, slots and limiters', () => {
     });
   });
 
-  test('the three express-rate-limit receivers key by tenant too', () => {
+  test('the express-rate-limit sites key by tenant too: the three receivers, the document-request page\'s four, the short link\'s', () => {
     expect(callers(/keyGenerator:/)).toEqual({
+      'routes/api.checklists.js': [
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+        'keyGenerator: (req) => tenantKey(req, getClientIp(req)),',
+      ],
+      'routes/api.redirects.js': ['keyGenerator: (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.emailIngest.js': ['keyGenerator:    (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.esign.js': ['keyGenerator: (req) => tenantKey(req, `esign:${getClientIp(req)}`),'],
       'routes/api.hooks.js': ['keyGenerator: (req) => tenantKey(req, `${req.params.slug}:${getClientIp(req)}`),'],

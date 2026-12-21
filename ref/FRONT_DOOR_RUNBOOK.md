@@ -520,6 +520,11 @@ route here fails the suite.
 | `<host>/forms/render.html*` | the form page — always asked with a query string |
 | `<host>/forms/hooks/*` | the form page's per-form scripts |
 | `<host>/api/ext/*` | the form page's own calls |
+| `<host>/docReq*` | the document-request page — always asked with a query string |
+| `<host>/api/public/docs/*` | the document-request page's list of what is needed |
+| `<host>/api/public/get-upload-link` | the document-request page asks where to send a file (the file itself goes straight to storage, never through the host) |
+| `<host>/api/public/upload-landed` | the document-request page reports one file sent |
+| `<host>/api/public/upload-complete` | the document-request page reports the upload done |
 | `<host>/theme.css` | the pages' stylesheet |
 | `<host>/css/yc-forms.css` | the form page's stylesheet |
 | `<host>/js/yc-forms.js` | the form page's script |
@@ -574,10 +579,11 @@ a folder (`/m/`, `/p/`, `/c/` …).
 - Routed means TAKEN: on `<host>` the brand's own site no longer answers
   anything under `/b/`, `/book/`, `/m/`, `/u/`, `/c/`, `/t/`, `/d/`, `/r/`,
   `/v/`, `/p/`, `/f/`, `/forms/hooks/`,
-  `/api/book/`, `/api/m/`, `/api/v/`, `/api/ext/`, nor the exact paths `/m`,
-  `/p`, `/api/manage-config`, `/theme.css`, `/css/yc-forms.css`,
+  `/api/book/`, `/api/m/`, `/api/v/`, `/api/ext/`, `/api/public/docs/`, nor the exact paths `/m`,
+  `/p`, `/api/manage-config`, `/api/public/get-upload-link`,
+  `/api/public/upload-landed`, `/api/public/upload-complete`, `/theme.css`, `/css/yc-forms.css`,
   `/js/yc-forms.js`, `/css/vendor/bootstrap-5.3.3.min.css`,
-  `/js/vendor/sweetalert2-11.26.25.all.min.js`, nor anything that begins with `/forms/render.html` or
+  `/js/vendor/sweetalert2-11.26.25.all.min.js`, nor anything that begins with `/forms/render.html`, `/docReq` or
   `/api/readonly/front-door`. A site that has a page or a file of its own at
   one of those addresses (a WordPress theme at `/theme.css`, a section named
   `/p/…` or `/c/…`) loses it the moment the route is saved. Look at the
@@ -638,7 +644,7 @@ expression**, and this expression. It is generated from the route list —
 filled in, on a line of its own, and a test holds this copy to it:
 
 ```
-(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/u/") or starts_with(http.request.uri.path, "/c/") or starts_with(http.request.uri.path, "/t/") or starts_with(http.request.uri.path, "/d/") or starts_with(http.request.uri.path, "/r/") or starts_with(http.request.uri.path, "/v/") or starts_with(http.request.uri.path, "/api/v/") or http.request.uri.path eq "/p" or starts_with(http.request.uri.path, "/p/") or starts_with(http.request.uri.path, "/f/") or starts_with(http.request.uri.path, "/forms/render.html") or starts_with(http.request.uri.path, "/forms/hooks/") or starts_with(http.request.uri.path, "/api/ext/") or http.request.uri.path eq "/theme.css" or http.request.uri.path eq "/css/yc-forms.css" or http.request.uri.path eq "/js/yc-forms.js" or http.request.uri.path eq "/css/vendor/bootstrap-5.3.3.min.css" or http.request.uri.path eq "/js/vendor/sweetalert2-11.26.25.all.min.js" or starts_with(http.request.uri.path, "/api/readonly/front-door")))
+(http.host eq "<host>" and (starts_with(http.request.uri.path, "/b/") or starts_with(http.request.uri.path, "/book/") or starts_with(http.request.uri.path, "/api/book/") or http.request.uri.path eq "/m" or starts_with(http.request.uri.path, "/m/") or starts_with(http.request.uri.path, "/api/m/") or http.request.uri.path eq "/api/manage-config" or starts_with(http.request.uri.path, "/u/") or starts_with(http.request.uri.path, "/c/") or starts_with(http.request.uri.path, "/t/") or starts_with(http.request.uri.path, "/d/") or starts_with(http.request.uri.path, "/r/") or starts_with(http.request.uri.path, "/v/") or starts_with(http.request.uri.path, "/api/v/") or http.request.uri.path eq "/p" or starts_with(http.request.uri.path, "/p/") or starts_with(http.request.uri.path, "/f/") or starts_with(http.request.uri.path, "/forms/render.html") or starts_with(http.request.uri.path, "/forms/hooks/") or starts_with(http.request.uri.path, "/api/ext/") or starts_with(http.request.uri.path, "/docReq") or starts_with(http.request.uri.path, "/api/public/docs/") or http.request.uri.path eq "/api/public/get-upload-link" or http.request.uri.path eq "/api/public/upload-landed" or http.request.uri.path eq "/api/public/upload-complete" or http.request.uri.path eq "/theme.css" or http.request.uri.path eq "/css/yc-forms.css" or http.request.uri.path eq "/js/yc-forms.js" or http.request.uri.path eq "/css/vendor/bootstrap-5.3.3.min.css" or http.request.uri.path eq "/js/vendor/sweetalert2-11.26.25.all.min.js" or starts_with(http.request.uri.path, "/api/readonly/front-door")))
 ```
 
 then Cache eligibility → **Bypass cache** → **Deploy** (**Save** on an
