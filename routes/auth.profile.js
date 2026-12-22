@@ -21,7 +21,7 @@
  *   followup_digest_time  "HH:MM" | null        office time, null = the firm default
  *   task_email_mode       "all" | "digest"       (written only when present; lib/taskEmailMode)
  *   user_title, user_pname  string | null         (each written only when present; lib/staffName)
- *   user_name_style       "first" | "preferred" | "formal"  (ditto)
+ *   user_name_style       "first" | "preferred" | "formal" | "full"  (ditto)
  *
  * TODO: audit-log profile changes (changed fields, acting user) via the
  *       upcoming jwtOrApiKey middleware logging once it lands.
@@ -32,7 +32,7 @@ const router = express.Router();
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const { prefsFromBody } = require("../services/followupDigestService");
 const { cleanMode } = require("../lib/taskEmailMode");
-const { nameFieldsFromBody } = require("../lib/staffName");
+const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
@@ -238,7 +238,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     res.json({
       status: "success",
       message: "Profile updated successfully",
-      user: stripUser(updated)
+      user: { ...stripUser(updated), goes_by: goesBy(updated) }   // the shell's greeting
     });
 
   } catch (err) {

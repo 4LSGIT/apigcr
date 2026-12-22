@@ -2943,7 +2943,8 @@ users join): it needs the users row 0 to exist — absent, every task notifies
 (fails open). Editors: My Settings (profile route) and the SU Users page;
 both refuse 'digest' with an empty `task_remind_freq`.
 **What to call a staff member:** `lib/staffName.js`, never the columns: `goesBy`
-(their `user_name_style`: first / preferred / formal) greets staff in the task
+(their `user_name_style`: first / preferred / formal / full) greets staff in the shell
+header (`currentUser.goes_by`, set as text, never HTML), the task
 digest + its SMS, the follow-ups and events digests, issue replies;
 `formalName` (title + last name, else full name; ignores the style) is
 `{{staff.formal_name}}`. Both fall back and are never blank. A new staff

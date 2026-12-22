@@ -23,6 +23,8 @@ const express     = require('express');
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 
+const { goesBy } = require('../lib/staffName');
+
 // Fields to strip from user responses
 const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires'];
 
@@ -43,7 +45,7 @@ router.get('/api/users/me', jwtOrApiKey, async (req, res) => {
       [userId]
     );
     if (!user) return res.status(404).json({ status: 'error', message: 'User not found' });
-    res.json({ status: 'success', user: stripUser(user) });
+    res.json({ status: 'success', user: { ...stripUser(user), goes_by: goesBy(user) } });
   } catch (err) {
     console.error('GET /api/users/me error:', err);
     res.status(500).json({ status: 'error', message: 'Failed to fetch user' });

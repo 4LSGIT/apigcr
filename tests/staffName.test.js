@@ -20,6 +20,13 @@ describe('goesBy', () => {
     expect(goesBy({ ...SS, user_title: 'Mr.', user_name_style: 'formal' })).toBe('Mr. Sandweiss');
     expect(goesBy({ ...SS, user_pname: ' Stu ', user_name_style: 'preferred' })).toBe('Stu');
   });
+  test('full → first + last as edited, whatever user_real_name says; one missing → the other', () => {
+    const f = { ...SS, user_real_name: 'Old Name', user_title: 'Mr.', user_name_style: 'full' };
+    expect(goesBy(f)).toBe('Stuart Sandweiss');
+    expect(goesBy({ ...f, user_lname: '' })).toBe('Stuart');
+    expect(goesBy({ ...f, user_fname: ' ' })).toBe('Sandweiss');
+    expect(nameFieldsFromBody({ user_name_style: 'full' })).toEqual({ values: { user_name_style: 'full' } });
+  });
   test('the chosen name is not set → first name, never blank', () => {
     for (const b of BLANKS) {
       expect(goesBy({ ...SS, user_title: b, user_name_style: 'formal' })).toBe('Stuart');
@@ -67,4 +74,14 @@ test.each([
   const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   expect(src.split('${NAME_COLS}').length - 1).toBe(n);
   expect(NAME_COLS).toBe('user_title, user_pname, user_name_style');
+});
+
+// The shell's greeting is text a person typed, shown to a superuser in View as.
+test('no page writes #myNameIs as HTML, except to empty it', () => {
+  for (const f of ['public/index.html', 'public/settings.html']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const writes = src.match(/(?:E\("myNameIs"\)|\bmn)\.innerHTML = [^;]+/g) || [];
+    expect(writes.filter((w) => !/= ""$/.test(w))).toEqual([]);
+    expect(src).toMatch(/(?:E\("myNameIs"\)|\bmn)\.textContent = \w+\.goes_by \|\| /);
+  }
 });

@@ -171,7 +171,7 @@
         <div class="grid2">
           <div><label class="fld">First Name *</label><input type="text" id="pFname"></div>
           <div><label class="fld">Last Name *</label><input type="text" id="pLname"></div>
-          <!-- lib/staffName: how the system's own emails and texts greet this person -->
+          <!-- lib/staffName: how the app and the system's own emails and texts greet this person -->
           <div><label class="fld" for="pTitle">Title</label><input type="text" id="pTitle" maxlength="20" placeholder="Mr., Mrs., Ms."></div>
           <div><label class="fld" for="pPname">Preferred Name</label><input type="text" id="pPname" maxlength="50" placeholder="if not your first name"></div>
           <div>
@@ -180,6 +180,7 @@
               <option value="first">First name</option>
               <option value="preferred">Preferred name</option>
               <option value="formal">Title + last name</option>
+              <option value="full">Full name</option>
             </select>
           </div>
           <div><label class="fld">Username *</label><input type="text" id="pUsername"></div>
@@ -357,7 +358,8 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
 function renderProfile() {
   const u = window.top.firmData?.currentUser || window.top.user || {};
-  E('acctHint').textContent = u.user_name ? 'Hello, ' + u.user_name : '';
+  const greet = u.goes_by || u.user_name;
+  E('acctHint').textContent = greet ? 'Hello, ' + greet : '';
   E('pFname').value    = u.user_fname || '';
   E('pLname').value    = u.user_lname || '';
   E('pTitle').value     = u.user_title || '';
@@ -537,7 +539,7 @@ function syncParentUser(u) {
     if (T.firmData) T.firmData.currentUser = Object.assign(T.firmData.currentUser || {}, u);
     if (T.AUTH_STATE) T.AUTH_STATE.username = u.username;
     const mn = T.document.getElementById('myNameIs');
-    if (mn) mn.innerHTML = u.user_name || '';
+    if (mn) mn.textContent = u.goes_by || u.user_name || '';
   } catch (e) { /* cross-frame issues — non-fatal */ }
 }
 

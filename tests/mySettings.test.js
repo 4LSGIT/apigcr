@@ -363,6 +363,21 @@ describe('personal sections still work', () => {
     expect(t.calls.slice(n)[0].payload).toMatchObject({ user_title: 'Mrs.', user_pname: null, user_name_style: 'formal' });
   });
 
+  test('My Account: the greeting follows goes_by, as text; without it, the display name', async () => {
+    const t = await boot(SB);
+    const hdr = t.w.document.createElement('b');
+    hdr.id = 'myNameIs';
+    t.w.document.body.appendChild(hdr);
+    t.w.syncParentUser({ user_name: 'Shoshana B', goes_by: '<img src=x>' });
+    t.w.renderProfile();
+    expect(hdr.textContent).toBe('<img src=x>');
+    expect(hdr.children).toHaveLength(0);
+    expect(t.text('#acctHint')).toBe('Hello, <img src=x>');
+    delete t.w.firmData.currentUser.goes_by;
+    t.w.renderProfile();
+    expect(t.text('#acctHint')).toBe('Hello, Shoshana B');
+  });
+
   test('My Account: the follow-ups digest controls (F3) render the row and post on / days / time; none chosen = null', async () => {
     const t = await boot(SB);
     expect(t.$$('input[name=pFdOn]').find((r) => r.checked).value).toBe('0');           // default off

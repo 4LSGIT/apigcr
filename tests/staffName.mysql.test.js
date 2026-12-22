@@ -40,7 +40,7 @@ maybe('staff names on real MySQL', () => {
     const token = jwt.sign({ sub: String(user), username: 'u' + user, user_auth: 'authorized', roles: user === 6 ? ['it', 'admin', 'su'] : ['staff'], aud: 'staff' }, process.env.JWT_SECRET);
     const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
     if (user === 6) headers['x-su-elevation'] = require('../lib/auth.superuser').mintElevationToken(6);
-    const r = await fetch(base + url, { method, headers, body: JSON.stringify(body) });
+    const r = await fetch(base + url, { method, headers, body: body && JSON.stringify(body) });
     return { status: r.status, body: await r.json() };
   }
 
@@ -64,6 +64,7 @@ maybe('staff names on real MySQL', () => {
     app.use((req, res, next) => { req.db = pool; next(); });
     app.use(require('../routes/auth.profile'));
     app.use(require('../routes/admin.users'));
+    app.use(require('../routes/api.users'));
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${server.address().port}`;
@@ -100,6 +101,10 @@ maybe('staff names on real MySQL', () => {
     expect((await call('POST', '/api/auth/update-profile', 5, { ...profile, user_title: '', user_pname: 'Shosh', user_name_style: 'preferred' })).status).toBe(200);
     expect(await names(5)).toEqual({ user_title: null, user_pname: 'Shosh', user_name_style: 'preferred' });
     expect((await call('POST', '/api/auth/update-profile', 5, { ...profile, user_name_style: 'x' })).status).toBe(400);
+    // what the shell greets by comes back with the save, and on /me
+    const full = await call('POST', '/api/auth/update-profile', 5, { ...profile, user_name_style: 'full' });
+    expect(full.body.user).toMatchObject({ goes_by: 'Shoshana Beitner', user_name_style: 'full' });
+    expect((await call('GET', '/api/users/me', 5)).body.user.goes_by).toBe('Shoshana Beitner');
   });
 
   test('the Users page route writes and lists them', async () => {

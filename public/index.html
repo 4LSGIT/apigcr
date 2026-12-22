@@ -8641,7 +8641,7 @@ async function initAuth() {
 
     async function loadUserContext() {
       // user and users are already set as aliases to firmData by initAuth()
-      E("myNameIs").innerHTML = user.user_name || "";
+      E("myNameIs").textContent = user.goes_by || user.user_name || "";   // typed text (lib/staffName): never innerHTML
       E("hdrUserArea").style.display = "flex";
       // `typeof` keeps the extracted loadUserContext test harnesses (which run
       // this function without the auth-state block) faithful and standalone.
@@ -8676,7 +8676,7 @@ async function initAuth() {
 
       Toast.fire({
         icon: "success",
-        title: `Welcome ${user.user_name}!`,
+        titleText: `Welcome ${user.goes_by || user.user_name}!`,
         timer: 1000
       });
 

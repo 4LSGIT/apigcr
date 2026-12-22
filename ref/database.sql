@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-22T00:22:02.905Z
+-- Generated: 2026-12-22T19:43:41.772Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:bccb6eef38b1ba8c52d2c035f17fcb7e
+-- Fingerprint: sha256:0be8b26f3330f7edac2fadb4ed96077e
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";

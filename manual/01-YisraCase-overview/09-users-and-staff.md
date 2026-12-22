@@ -14,7 +14,7 @@ Users are the firm's staff members — attorneys, paralegals, assistants, and an
 | First / Last name | `user_fname` / `user_lname`, stored separately |
 | Title | `user_title` — Mr., Mrs., Ms., as typed (include the period). Optional |
 | Preferred name | `user_pname`. Optional |
-| Greet as | `user_name_style` — how the system's own emails and texts greet this person: **First name** (default), **Preferred name**, or **Title + last name**. With no preferred name, or no title, it falls back to the first name. It does not change how messages to clients name them: a template chooses that ([`{{staff.X}}`](../03-YisraFlow/06-variables-templating.md#the-person-a-message-is-from--staffx)) |
+| Greet as | `user_name_style` — how the app (*Hi, …!* in the header) and the system's own emails and texts greet this person: **First name** (default), **Preferred name**, **Title + last name**, or **Full name**. With no preferred name, or no title, it falls back to the first name. It does not change how messages to clients name them: a template chooses that ([`{{staff.X}}`](../03-YisraFlow/06-variables-templating.md#the-person-a-message-is-from--staffx)) |
 | Initials | `user_initials` — up to 3 characters. **Also stored and editable**: they are typed in, not derived, so a Robert who signs RJT can have RJT |
 | Email | Login email and contact address |
 | Auth level | `user_auth` — see below |

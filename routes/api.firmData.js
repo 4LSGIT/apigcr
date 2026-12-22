@@ -58,6 +58,7 @@ const { readFor: uiConfigFor } = require('../services/uiConfigService');
 const { publicUrl } = require('../lib/firmConfig');
 
 // Fields to strip from the current user response
+const { goesBy } = require('../lib/staffName');
 const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires'];
 
 function stripUser(row) {
@@ -136,7 +137,7 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       })
     ]);
 
-    const currentUser = meRows[0] ? stripUser(meRows[0]) : null;
+    const currentUser = meRows[0] ? { ...stripUser(meRows[0]), goes_by: goesBy(meRows[0]) } : null;   // goes_by: the shell's greeting
 
     // Build the settings map: strip the 'fe-' prefix and JSON-parse each value
     // (so a row can ship an array/object/number/bool). If a value isn't valid
