@@ -791,6 +791,7 @@ ref/migrations/2026-12-19_brands_br14_marketing_sender.sql
 ref/migrations/2026-12-20_brands_br14b_unsub_brand.sql
 ref/migrations/2026-12-21_brands_br15_accent_color.sql
 ref/migrations/2026-12-21_brands_br16_docs_email.sql
+ref/migrations/2026-12-22_evergreen_certs.console.js
 ref/migrations/2026-12-22_staff_name.sql
 ref/migrations/2026-12-22_task_email_mode.sql
 ref/migrations/2026-12-22_yc_master_create.sql
