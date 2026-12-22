@@ -180,7 +180,7 @@ const setBox = (w, key, on) => {
   w.__save({ orderedKeys: w.__cols.map((c) => c.key), checkedKeys: [...checked] });
 };
 const settle = (w) => new Promise((r) => w.setTimeout(r, 0));
-const STATIC_N = 12;   // the static model: 10 default columns + Judge / Trustee (default_on false)
+const STATIC_N = 13;   // the static model: 10 default columns + Judge / Trustee / Brand (default_on false)
 const DEFAULT_N = 10;  // what shows before anyone turns a column on
 
 describe('the registry append', () => {

@@ -96,6 +96,10 @@ const { captionAddsInfo } = require('../lib/caseCaption');
  * @param {number}  [opts.offset=0]
  * @returns {{ cases: object[], total: number }}
  */
+// The case's brand's name, NULL for the firm's own case. A scalar subquery,
+// not a join: the list groups by case, and its count query must not change.
+const BRAND_NAME_SQL = '(SELECT b.name FROM brands b WHERE b.id = c.brand_id)';
+
 async function listCases(db, {
   query  = '',
   type   = '%',
@@ -225,6 +229,9 @@ async function listCases(db, {
     // The optional Judge / Trustee columns: blanks last both ways, as caption.
     "c.case_judge": "(NULLIF(c.case_judge, '') IS NULL), c.case_judge",
     "c.case_trustee": "(NULLIF(c.case_trustee, '') IS NULL), c.case_trustee",
+    // The optional Brand column: by the brand's name; a case with no name to
+    // show - the firm's own, or a brand_id that names no brand - last both ways.
+    "brand_name": `(${BRAND_NAME_SQL} IS NULL), ${BRAND_NAME_SQL}`,
   };
   const orderDir = sort_dir === "ASC" ? "ASC" : "DESC";
 
@@ -248,6 +255,7 @@ async function listCases(db, {
      c.case_caption,
      c.case_type, c.case_subtype, c.case_stage, c.case_status,
      c.case_judge, c.case_trustee, c.case_chapter,
+     ${BRAND_NAME_SQL} AS brand_name,
      IFNULL(DATE_FORMAT(c.case_open_date,  '%b. %e, %Y'), '') AS open,
      IFNULL(DATE_FORMAT(c.case_file_date,  '%b. %e, %Y'), '') AS file,
      IFNULL(DATE_FORMAT(c.case_close_date, '%b. %e, %Y'), '') AS close,

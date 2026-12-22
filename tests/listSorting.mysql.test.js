@@ -49,7 +49,7 @@ const d = TWIN.ok ? describe : describe.skip;
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['users', 'contacts', 'cases', 'case_relate', 'appts', 'events', 'tasks', 'contact_roles', 'field_defs'];
+const TABLES = ['users', 'brands', 'contacts', 'cases', 'case_relate', 'appts', 'events', 'tasks', 'contact_roles', 'field_defs'];
 
 // createDef/updateDef schedule the S3 reconciler post-commit (fire-and-forget
 // ALTERs); on this twin that would race the tests' own DDL — stub it out.
@@ -277,6 +277,38 @@ d('list sorts on a real engine', () => {
       expect(ids(asc.cases, 'case_id')).toEqual(['CASEAAAA', 'CASEBBBB', 'CASECCCC', 'CASEDDDD']);
       const desc = await caseService.listCases(pool, { sort_by: 'c.case_stage', sort_dir: 'DESC' });
       expect(ids(desc.cases, 'case_id')).toEqual(['CASEDDDD', 'CASECCCC', 'CASEBBBB', 'CASEAAAA']);
+    });
+
+    test('brand_name: every row carries its brand\'s name (NULL for the firm\'s own); the sort is by name, no-brand cases last both ways', async () => {
+      await q(`INSERT INTO brands (id, slug, name) VALUES (2, 'zeta', 'Zeta Mediation'), (5, 'alpha', 'Alpha Tax'), (9, 'gone', 'Retired Brand')`);
+      await q(`UPDATE brands SET active = 0 WHERE id = 9`);
+      await q(`UPDATE cases SET brand_id = 2 WHERE case_id = 'CASEAAAA'`);
+      await q(`UPDATE cases SET brand_id = 5 WHERE case_id = 'CASECCCC'`);
+      await q(`UPDATE cases SET brand_id = 9 WHERE case_id = 'CASEDDDD'`);
+      try {
+        const asc = await caseService.listCases(pool, { sort_by: 'brand_name', sort_dir: 'ASC' });
+        expect(asc.cases.map((c) => [c.case_id, c.brand_name])).toEqual([
+          ['CASECCCC', 'Alpha Tax'], ['CASEDDDD', 'Retired Brand'], ['CASEAAAA', 'Zeta Mediation'], ['CASEBBBB', null]]);
+        expect(asc.total).toBe(4);
+        const desc = await caseService.listCases(pool, { sort_by: 'brand_name', sort_dir: 'DESC' });
+        expect(ids(desc.cases, 'case_id')).toEqual(['CASEAAAA', 'CASEDDDD', 'CASECCCC', 'CASEBBBB']);
+        // one row per case still, with every contact on it
+        const a = asc.cases.find((c) => c.case_id === 'CASEAAAA');
+        expect((typeof a.contacts === 'string' ? JSON.parse(a.contacts) : a.contacts)).toHaveLength(2);
+        // a brand_id that names no brand has no name to show: last both ways too, never an error.
+        // CASECCCC loses its brand so the two blanks order by case_id, in the sort direction.
+        await q(`UPDATE cases SET brand_id = 77 WHERE case_id = 'CASEBBBB'`);
+        await q(`UPDATE cases SET brand_id = NULL WHERE case_id = 'CASECCCC'`);
+        const orphan = await caseService.listCases(pool, { sort_by: 'brand_name', sort_dir: 'ASC' });
+        expect(orphan.cases.map((c) => [c.case_id, c.brand_name])).toEqual([
+          ['CASEDDDD', 'Retired Brand'], ['CASEAAAA', 'Zeta Mediation'], ['CASEBBBB', null], ['CASECCCC', null]]);
+        expect(orphan.total).toBe(4);
+        const orphanDesc = await caseService.listCases(pool, { sort_by: 'brand_name', sort_dir: 'DESC' });
+        expect(ids(orphanDesc.cases, 'case_id')).toEqual(['CASEAAAA', 'CASEDDDD', 'CASECCCC', 'CASEBBBB']);
+      } finally {
+        await q(`UPDATE cases SET brand_id = NULL`);
+        await q(`DELETE FROM brands`);
+      }
     });
 
     test('caption sorts with blanks last, both ways', async () => {

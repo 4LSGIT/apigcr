@@ -122,14 +122,14 @@ const LISTS = {
   cases: {
     endpoint: '/api/cases', rowsKey: 'cases', totalKey: 'total', prefix: 'yisracase-cases',
     header: ['Case ID', 'Case Number', 'Caption', 'Type', 'Subtype', 'Chapter', 'Stage', 'Status',
-      'Judge', 'Trustee', 'Opened', 'Filed', 'Closed', 'Contacts'],
+      'Judge', 'Trustee', 'Brand', 'Opened', 'Filed', 'Closed', 'Contacts'],
     row: { case_id: 'ABCD2345', case_number: '26-12345', case_caption: HOSTILE, case_type: 'bk',
       case_subtype: 'ch7', case_chapter: 7, case_stage: 'Open', case_status: 'Active',
-      open: 'Oct. 1, 2026', file: '', close: '',
+      open: 'Oct. 1, 2026', file: '', close: '', brand_name: '=Virtual Mediation Center',
       // As mysql2 hands JSON_ARRAYAGG over the wire: JSON text.
       contacts: JSON.stringify([{ contact_id: 5, contact_name: 'Pat One', contact_relate: 'Primary' },
         { contact_id: 6, contact_name: 'Sam Two', contact_relate: null }]) },
-    want: { 'Caption': NEUTRAL, 'Chapter': '7', 'Contacts': 'Pat One (Primary); Sam Two' },
+    want: { 'Caption': NEUTRAL, 'Chapter': '7', 'Brand': "'=Virtual Mediation Center", 'Contacts': 'Pat One (Primary); Sam Two' },
   },
   contacts: {
     endpoint: '/api/contacts', rowsKey: 'contacts', totalKey: 'total', prefix: 'yisracase-contacts',
@@ -618,7 +618,7 @@ describe('export view — "As shown on screen" (S3c)', () => {
     const cfg = w.__swalCfg;
     expect(cfg.html).toContain('name="exp_cols"');
     expect(cfg.html).toContain('As shown on screen (10)');
-    expect(cfg.html).toContain('All columns (14)');          // CASE_CSV_COLUMNS
+    expect(cfg.html).toContain('All columns (15)');          // CASE_CSV_COLUMNS
     // Drive the REAL preConfirm against the dialog's own markup.
     const host = w.document.createElement('div');
     host.innerHTML = cfg.html;

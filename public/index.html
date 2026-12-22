@@ -3660,6 +3660,7 @@
         <option value="c.case_status">Case Status</option>
         <option value="c.case_judge">Judge</option>
         <option value="c.case_trustee">Trustee</option>
+        <option value="brand_name">Brand</option>
       </select>
       <select id="tabCasesOrder2" style="width: auto" data-type="sortDi" onchange="sortSelect(this)">
         <option value="ASC">Ascending</option>
@@ -3732,6 +3733,10 @@
         render: (C) => escText(C.case_judge || '') },
       { key: 'case_trustee', label: 'Trustee', sort: 'c.case_trustee', default_on: false,
         render: (C) => escText(C.case_trustee || '') },
+      // The case's brand (2026-12-22): its name, blank for the firm's own
+      // case. Optional like the two above; listCases sends brand_name.
+      { key: 'brand_name', label: 'Brand', sort: 'brand_name', default_on: false,
+        render: (C) => escText(C.brand_name || '') },
     ];
     // Headers from the model, HERE, the statement after the declaration —
     // the table markup sits above this block, and nothing runs between that

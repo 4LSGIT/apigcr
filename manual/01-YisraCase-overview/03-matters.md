@@ -183,8 +183,10 @@ The **Caption** control in the filter bar sets how the table shows captions: **C
 
 **Judge** and **Trustee** are in the dialog as well, **off** until you turn them on (unlike a column a release adds, they don't appear on their own). They show the case's judge and trustee as written on the case and sort alphabetically, with blank ones at the bottom in either direction.
 
+**Brand** is there too, off until you turn it on: the name of the case's brand, blank for the firm's own cases. It sorts by the brand's name, with the cases that have no brand at the bottom in either direction, and it is in the CSV export.
+
 Custom fields can join the picker too: a case field whose definition has **Offer as a list column** ticked (More → YisraCase Config → Fields) appears in the Columns dialog, **off** until you turn it on — the firm's **Court** field ships that way. These columns show the stored value, sort like any other column (multiselects excepted), and ride along in "As shown on screen" exports.
 
-**Export** in the footer asks which columns to export: **All columns** (the full export set — more than the table shows, including subtype, chapter, judge and trustee) or **As shown on screen** (exactly your visible columns, in their on-screen order; the file name carries `-view`).
+**Export** in the footer asks which columns to export: **All columns** (the full export set — more than the table shows, including subtype, chapter, judge, trustee and brand) or **As shown on screen** (exactly your visible columns, in their on-screen order; the file name carries `-view`).
 
 Results sort by open date descending by default.

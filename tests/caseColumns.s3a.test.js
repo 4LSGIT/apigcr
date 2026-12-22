@@ -84,7 +84,7 @@ const ALL_LABELS = ['Lead ID', 'Client Name', 'Caption', 'Case Number', 'Case Ty
   'Case Stage', 'Case Status', 'Open Date', 'File Date', 'Close Date'];
 const ALL_KEYS = ['case_id', 'contacts', 'case_caption', 'case_number', 'case_type',
   'case_stage', 'case_status', 'open', 'file', 'close'];
-const OPTIONAL_KEYS = ['case_judge', 'case_trustee'];   // default_on false (2026-11-16)
+const OPTIONAL_KEYS = ['case_judge', 'case_trustee', 'brand_name'];   // default_on false (2026-11-16; Brand 2026-12-22)
 const hideAllBut = (keep) => ALL_KEYS.filter((k) => k !== keep).join(',');
 const drop = (labels, i) => labels.filter((_, n) => n !== i);
 
@@ -205,7 +205,7 @@ describe('zero visible change — the model renders what the template rendered',
     expect(cols.map((c) => c.key)).toEqual([...ALL_KEYS, ...OPTIONAL_KEYS]);
     expect(cols.filter((c) => c.default_on).map((c) => c.key)).toEqual(ALL_KEYS);
     expect(cols.filter((c) => !c.default_on).map((c) => [c.key, c.label, c.sort]))
-      .toEqual([['case_judge', 'Judge', 'c.case_judge'], ['case_trustee', 'Trustee', 'c.case_trustee']]);
+      .toEqual([['case_judge', 'Judge', 'c.case_judge'], ['case_trustee', 'Trustee', 'c.case_trustee'], ['brand_name', 'Brand', 'brand_name']]);
     for (const c of cols) {
       expect(typeof c.label).toBe('string');
       expect(typeof c.default_on).toBe('boolean');
@@ -610,5 +610,19 @@ describe('the optional Judge / Trustee columns (2026-11-16)', () => {
     setBox(w, 'case_stage', false);
     expect(headTexts(w)).toEqual([...drop(ALL_LABELS, 5), 'Judge', 'Trustee']);
     expect(w.localStorage.getItem('yc.cases.cols_on.6')).toBe('case_judge,case_trustee');
+  });
+
+  test('Brand (2026-12-22): off by default; on, it shows the brand\'s name escaped, blank for the firm\'s own case, sorts by brand_name, never refetches', async () => {
+    const w = page();
+    w.__rows = FROZEN.rows.map((r, i) => ({ ...r, brand_name: i === 0 ? '<i>Virtual</i> Mediation Center' : i === 1 ? null : undefined }));
+    await w.__go(0);
+    expect(headTexts(w)).toEqual(ALL_LABELS);
+    setBox(w, 'brand_name', true);
+    expect(w.fetches).toBe(1);
+    expect(w.localStorage.getItem('yc.cases.cols_on.6')).toBe('brand_name');
+    expect(headTexts(w)).toEqual([...ALL_LABELS, 'Brand']);
+    expect(cells(w).map((r) => r[r.length - 1])).toEqual(['&lt;i&gt;Virtual&lt;/i&gt; Mediation Center', ...FROZEN.rows.slice(1).map(() => '')]);
+    expect(w.document.querySelector('#casesTable th:last-child').getAttribute('onclick')).toBe("sort(this, 'brand_name')");
+    expectAligned(w);
   });
 });

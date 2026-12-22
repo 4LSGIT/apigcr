@@ -45,6 +45,21 @@ test('every row carries case_judge and case_trustee (the columns need no new sel
   expect(listSql(d)).toContain('c.case_judge, c.case_trustee, c.case_chapter');
 });
 
+// The optional Brand column (2026-12-22). The real-engine half — the name
+// read, the firm's cases last both ways — is tests/listSorting.mysql.test.js.
+test.each(['ASC', 'DESC'])('sort_by brand_name %s orders by the brand\'s name, cases with no brand last, ties by case_id', async (dir) => {
+  const d = db();
+  await caseService.listCases(d, { sort_by: 'brand_name', sort_dir: dir });
+  expect(listSql(d)).toContain(`ORDER BY ((SELECT b.name FROM brands b WHERE b.id = c.brand_id) IS NULL), (SELECT b.name FROM brands b WHERE b.id = c.brand_id) ${dir}, c.case_id ${dir}`);
+});
+
+test('every row carries brand_name, and the count query is the one it was', async () => {
+  const d = db();
+  await caseService.listCases(d, {});
+  expect(listSql(d)).toContain('(SELECT b.name FROM brands b WHERE b.id = c.brand_id) AS brand_name,');
+  expect(d.seen.find((s) => /^SELECT COUNT/.test(s))).toBe('SELECT COUNT(*) AS total FROM cases c WHERE c.case_type LIKE ? AND c.case_stage LIKE ? AND c.case_status LIKE ?');
+});
+
 test('an unknown sort key still falls back to the open date', async () => {
   const d = db();
   await caseService.listCases(d, { sort_by: 'c.case_judge; DROP TABLE cases', sort_dir: 'ASC' });

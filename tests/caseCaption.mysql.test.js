@@ -47,7 +47,7 @@ const d = TWIN.ok ? describe : describe.skip;
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['contacts', 'cases', 'case_relate', 'court_ai_log', 'ai_change_log', 'app_settings'];
+const TABLES = ['brands', 'contacts', 'cases', 'case_relate', 'court_ai_log', 'ai_change_log', 'app_settings'];
 
 function dumpBlocks(dumpLines, table) {
   const out = [];

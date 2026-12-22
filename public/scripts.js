@@ -1392,6 +1392,7 @@ const CASE_CSV_COLUMNS = [
   { key: 'case_status',  label: 'Status' },
   { key: 'case_judge',   label: 'Judge' },
   { key: 'case_trustee', label: 'Trustee' },
+  { key: 'brand_name',   label: 'Brand' },
   { key: 'open',         label: 'Opened' },
   { key: 'file',         label: 'Filed' },
   { key: 'close',        label: 'Closed' },
