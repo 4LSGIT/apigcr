@@ -20,6 +20,8 @@
  *   followup_digest_days  string | null         comma-separated days, '' = none, null = the firm default
  *   followup_digest_time  "HH:MM" | null        office time, null = the firm default
  *   task_email_mode       "all" | "digest"       (written only when present; lib/taskEmailMode)
+ *   user_title, user_pname  string | null         (each written only when present; lib/staffName)
+ *   user_name_style       "first" | "preferred" | "formal"  (ditto)
  *
  * TODO: audit-log profile changes (changed fields, acting user) via the
  *       upcoming jwtOrApiKey middleware logging once it lands.
@@ -30,6 +32,7 @@ const router = express.Router();
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const { prefsFromBody } = require("../services/followupDigestService");
 const { cleanMode } = require("../lib/taskEmailMode");
+const { nameFieldsFromBody } = require("../lib/staffName");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
@@ -150,6 +153,12 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
       return res.status(400).json({ error: digest.error });
     }
 
+    // ── Title / preferred name / how to greet me ── same back-compat rule.
+    const names = nameFieldsFromBody(req.body);
+    if (names.error) {
+      return res.status(400).json({ error: names.error });
+    }
+
     // ── Task email mode ── written only when present (same back-compat rule).
     const hasTaskMode = 'task_email_mode' in req.body;
     const taskMode = hasTaskMode ? cleanMode(req.body.task_email_mode) : null;
@@ -211,6 +220,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     if (hasDefPhone) { sets.push("default_phone = ?"); vals.push(defPhone); }
     sets.push(...digest.sets); vals.push(...digest.vals);
     if (hasTaskMode) { sets.push("task_email_mode = ?"); vals.push(taskMode.value); }
+    for (const [col, v] of Object.entries(names.values)) { sets.push(`${col} = ?`); vals.push(v); }
     vals.push(userId);
     await req.db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,

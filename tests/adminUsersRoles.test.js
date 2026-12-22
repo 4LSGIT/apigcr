@@ -344,6 +344,24 @@ describe('PATCH /api/admin/users/:id { task_email_mode }', () => {
 
   test('the list carries the column', async () => {
     const r = await call('GET', '/api/admin/users');
-    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/user_gcal_id, task_email_mode,/);
+    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/user_gcal_id, task_email_mode, user_title, user_pname, user_name_style,/);
+  });
+});
+
+describe('PATCH /api/admin/users/:id { user_title, user_pname, user_name_style } (lib/staffName)', () => {
+  test('written trimmed; blank clears; style first is stored as NULL', async () => {
+    const r = await call('PATCH', '/api/admin/users/2', { body: { user_title: ' Mr. ', user_pname: '', user_name_style: 'formal' } });
+    expect(r.status).toBe(200);
+    expect(updates(r.db)[0].params).toEqual(['Mr.', null, 'formal', 2]);
+    const f = await call('PATCH', '/api/admin/users/2', { body: { user_name_style: 'first' } });
+    expect(updates(f.db)[0].params).toEqual([null, 2]);
+  });
+
+  test('a bad style or an over-long title → 400, nothing written', async () => {
+    for (const body of [{ user_name_style: 'nickname' }, { user_title: 'x'.repeat(21) }, { user_pname: { a: 1 } }]) {
+      const r = await call('PATCH', '/api/admin/users/2', { body });
+      expect(r.status).toBe(400);
+      expect(updates(r.db)).toHaveLength(0);
+    }
   });
 });

@@ -171,6 +171,17 @@
         <div class="grid2">
           <div><label class="fld">First Name *</label><input type="text" id="pFname"></div>
           <div><label class="fld">Last Name *</label><input type="text" id="pLname"></div>
+          <!-- lib/staffName: how the system's own emails and texts greet this person -->
+          <div><label class="fld" for="pTitle">Title</label><input type="text" id="pTitle" maxlength="20" placeholder="Mr., Mrs., Ms."></div>
+          <div><label class="fld" for="pPname">Preferred Name</label><input type="text" id="pPname" maxlength="50" placeholder="if not your first name"></div>
+          <div>
+            <label class="fld" for="pNameStyle">Greet Me As</label>
+            <select id="pNameStyle">
+              <option value="first">First name</option>
+              <option value="preferred">Preferred name</option>
+              <option value="formal">Title + last name</option>
+            </select>
+          </div>
           <div><label class="fld">Username *</label><input type="text" id="pUsername"></div>
           <div><label class="fld">Email *</label><input type="email" id="pEmail"></div>
           <div>
@@ -349,6 +360,9 @@ function renderProfile() {
   E('acctHint').textContent = u.user_name ? 'Hello, ' + u.user_name : '';
   E('pFname').value    = u.user_fname || '';
   E('pLname').value    = u.user_lname || '';
+  E('pTitle').value     = u.user_title || '';
+  E('pPname').value     = u.user_pname || '';
+  E('pNameStyle').value = u.user_name_style || 'first';
   E('pUsername').value = u.username   || '';
   E('pwUser').value    = u.username   || '';   // the password manager's pair (see the Change Password form)
   E('pEmail').value    = u.email      || '';
@@ -494,6 +508,9 @@ async function saveProfile() {
       user_fname: fname, user_lname: lname, username, email,
       phone: phone || null, allow_sms: sms, task_remind_freq: days,
       task_email_mode: taskMode,
+      user_title: E('pTitle').value.trim() || null,
+      user_pname: E('pPname').value.trim() || null,
+      user_name_style: E('pNameStyle').value,
       default_email: E('pDefaultEmail').value || null,
       default_phone: E('pDefaultPhone').value || null,
       followup_digest_on: fdOn,

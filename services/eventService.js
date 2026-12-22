@@ -70,6 +70,7 @@ const domainEvents = require('../lib/domainEvents');
 // calendarTypeService, and never touches this file.
 const { _deriveState } = require('./caseEventService');
 const { escapeLike } = require('../lib/escapeLike');
+const { NAME_COLS, goesBy } = require('../lib/staffName');
 
 // ─────────────────────────────────────────────────────────────
 // GOOGLE CALENDAR INTEGRATION
@@ -2896,11 +2897,11 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
     if (ids.length) {
       const placeholders = ids.map(() => '?').join(',');
       const [urows] = await db.query(
-        `SELECT user_fname, email, phone, allow_sms FROM users WHERE user IN (${placeholders})`,
+        `SELECT user_fname, user_lname, user_name, ${NAME_COLS}, email, phone, allow_sms FROM users WHERE user IN (${placeholders})`,
         ids
       );
       recipients = urows.map(u => ({
-        fname: u.user_fname, email: u.email, phone: u.phone, allow_sms: u.allow_sms,
+        fname: goesBy(u), email: u.email, phone: u.phone, allow_sms: u.allow_sms,
       }));
     }
   }

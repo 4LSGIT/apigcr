@@ -66,6 +66,21 @@ test("edit: the box shows the row's mode; the PATCH carries digest / all", async
   expect(t.calls.slice(n)[0]).toMatchObject({ endpoint: '/api/admin/users/7', method: 'PATCH', payload: { task_email_mode: 'digest' } });
 });
 
+test('edit: title, preferred name and Greet as load from the row and go back in the PATCH (lib/staffName)', async () => {
+  const t = await boot([{ ...row(5, null), user_title: 'Mrs.', user_pname: null, user_name_style: 'formal' }, row(7, null)]);
+  t.w.openForm(5);
+  expect([t.$('#f_user_title').value, t.$('#f_user_pname').value, t.$('#f_user_name_style').value]).toEqual(['Mrs.', '', 'formal']);
+  t.$('#f_user_pname').value = ' Shosh ';
+  t.$('#f_user_name_style').value = 'preferred';
+  const n = t.calls.length;
+  await t.w.saveForm();
+  expect(t.calls.slice(n)[0].payload).toMatchObject({ user_title: 'Mrs.', user_pname: 'Shosh', user_name_style: 'preferred' });
+  t.w.openForm(7);   // nothing carries over from the last person
+  expect([t.$('#f_user_title').value, t.$('#f_user_pname').value, t.$('#f_user_name_style').value]).toEqual(['', '', 'first']);
+  t.w.openForm(null);
+  expect([...t.w.document.querySelectorAll('.nameField')].map((e) => e.style.display)).toEqual(['none', 'none', 'none']);
+});
+
 test('add: the box is hidden and the create POST leaves the field out', async () => {
   const t = await boot([row(5, 'digest')]);
   t.w.openForm(5);
@@ -77,5 +92,5 @@ test('add: the box is hidden and the create POST leaves the field out', async ()
   await t.w.saveForm();
   const post = t.calls.slice(n)[0];
   expect([post.endpoint, post.method]).toEqual(['/api/admin/users', 'POST']);
-  expect(post.payload).not.toHaveProperty('task_email_mode');
+  for (const k of ['task_email_mode', 'user_title', 'user_pname', 'user_name_style']) expect(post.payload).not.toHaveProperty(k);
 });

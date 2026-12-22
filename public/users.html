@@ -97,6 +97,16 @@
     <div><label>Username *</label><input id="f_username" maxlength="50"></div>
     <div><label>First name *</label><input id="f_user_fname" maxlength="20"></div>
     <div><label>Last name *</label><input id="f_user_lname" maxlength="50"></div>
+    <!-- Edit only (lib/staffName): a new user starts greeted by first name. -->
+    <div class="nameField"><label>Title</label><input id="f_user_title" maxlength="20" placeholder="Mr., Mrs., Ms."></div>
+    <div class="nameField"><label>Preferred name</label><input id="f_user_pname" maxlength="50" placeholder="if not the first name"></div>
+    <div class="nameField"><label>Greet as</label>
+      <select id="f_user_name_style">
+        <option value="first">First name</option>
+        <option value="preferred">Preferred name</option>
+        <option value="formal">Title + last name</option>
+      </select>
+    </div>
     <div><label>Initials * (≤3)</label><input id="f_user_initials" maxlength="3" style="text-transform:uppercase;"></div>
     <div><label>Display name (≤20)</label><input id="f_user_name" maxlength="20" placeholder="auto: First Last"></div>
     <div><label>Access</label>
@@ -302,10 +312,14 @@
     // Password field only in add mode; edits use the Set PW action.
     document.getElementById("pwWrap").style.display = u ? "none" : "";
     document.getElementById("taskModeWrap").style.display = u ? "" : "none";
+    document.querySelectorAll(".nameField").forEach(el => { el.style.display = u ? "" : "none"; });
 
     F("username").value      = u ? u.username : "";
     F("user_fname").value    = u ? u.user_fname : "";
     F("user_lname").value    = u ? u.user_lname : "";
+    F("user_title").value      = u ? (u.user_title || "") : "";
+    F("user_pname").value      = u ? (u.user_pname || "") : "";
+    F("user_name_style").value = u ? (u.user_name_style || "first") : "first";
     F("user_initials").value = u ? u.user_initials : "";
     F("user_name").value     = u ? u.user_name : "";
     F("user_auth").value     = u && u.user_auth === "disabled" ? "disabled" : "authorized";
@@ -374,6 +388,9 @@
         alert(`User created (id ${data.user}).` + (pw ? "" : " No password set — use Set PW before they can log in."));
       } else {
         body.task_email_mode = F("task_email_mode").checked ? "digest" : "all";
+        body.user_title      = F("user_title").value.trim();
+        body.user_pname      = F("user_pname").value.trim();
+        body.user_name_style = F("user_name_style").value;
         await P.apiSend(`/api/admin/users/${EDIT_ID}`, "PATCH", body);
       }
       closeForm();

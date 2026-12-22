@@ -185,7 +185,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'pageLandingSubmit.mysql.test.js', 'pagesHostPathDrop.mysql.test.js', 'phoneConsent.mysql.test.js',
       'phoneDelivery.mysql.test.js', 'phoneSPH.mysql.test.js', 'requestIdempotency.mysql.test.js',
       'secretsAtRest.mysql.test.js', 'sensitiveTier.mysql.test.js', 'sequences.enrollHardening.mysql.test.js',
-      'sequences.expectedBase.mysql.test.js', 'sharedValues.mysql.test.js', 'storageReplay.mysql.test.js',
+      'sequences.expectedBase.mysql.test.js', 'sharedValues.mysql.test.js', 'staffName.mysql.test.js', 'storageReplay.mysql.test.js',
       'storageSeamD1fStorageFunctions.mysql.test.js', 'taskEmailMode.mysql.test.js', 'tasksEmailLink.mysql.test.js', 'uiConfig.mysql.test.js',
       'uiConfigS32.mysql.test.js', 'uiConfigS4a.mysql.test.js', 'uiConfigS5a.mysql.test.js',
       'uiConfigS6c.mysql.test.js', 'uiCustomS5e.mysql.test.js', 'uiCustomS5e3.mysql.test.js',

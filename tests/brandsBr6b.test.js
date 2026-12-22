@@ -37,7 +37,7 @@ const USERS = {
 const APPT_WITH = 'SELECT appt_with FROM appts WHERE appt_id = ? LIMIT 1';
 const CASE_STAFF = 'SELECT staff_user FROM cases WHERE case_id = ? LIMIT 1';
 const USER_CHECK = 'SELECT user, user_auth FROM users WHERE user = ? LIMIT 1';
-const USERS_IN = /^SELECT user, user_fname, user_lname, user_real_name, user_initials, email, default_email, phone, default_phone FROM users WHERE user IN \(\?\) AND user_auth LIKE 'authorized%'$/;
+const USERS_IN = /^SELECT user, user_name, user_fname, user_lname, user_real_name, user_initials, email, default_email, phone, default_phone, user_title, user_pname, user_name_style FROM users WHERE user IN \(\?\) AND user_auth LIKE 'authorized%'$/;
 const active = (u) => /^authorized/.test(u.user_auth);
 
 /** One world: appts {id: {appt_with, brand_id}}, cases {id: {staff_user, brand_id}}, brands {id: row}, the firm setting. */
@@ -87,9 +87,18 @@ describe('{{staff.*}} in the resolver', () => {
     const all = '{{staff.id}}|{{staff.fname}}|{{staff.lname}}|{{staff.name}}|{{staff.initials}}|{{staff.email}}|{{staff.phone|default:NOPHONE}}';
     expect(await who(world(), { staff_user: 1 }, all)).toBe('1|Stuart|Sandweiss|Stuart Sandweiss|SS|office@firm.test|2485550002');
     expect(await who(world(), { staff_user: '6' }, all)).toBe('6|Fred|Example|Fred Example|FE|fred@firm.test|NOPHONE');
-    expect(staffRef.FIELDS).toEqual(['id', 'fname', 'lname', 'name', 'initials', 'email', 'phone']);
+    expect(staffRef.FIELDS).toEqual(['id', 'fname', 'lname', 'name', 'initials', 'email', 'phone', 'title', 'pname', 'goes_by', 'formal_name']);
     expect(Object.keys(staffRef.valuesOf(USERS[1]))).toEqual([...staffRef.FIELDS]);
     expect(staffRef.valuesOf({ ...USERS[1], default_email: '', default_phone: null })).toMatchObject({ email: 'stuart@firm.test', phone: '2485550001' });
+  });
+
+  test('goes_by follows the person\'s style, formal_name never does, and neither is ever blank (lib/staffName)', async () => {
+    const all = '{{staff.goes_by}}|{{staff.formal_name}}|{{staff.pname}}|{{staff.title|default:NOTITLE}}';
+    const w = (over) => world({ users: { ...USERS, 1: { ...USERS[1], ...over } } });
+    expect(await who(w({}), { staff_user: 1 }, all)).toBe('Stuart|Stuart Sandweiss|Stuart|NOTITLE');
+    expect(await who(w({ user_title: 'Mr.' }), { staff_user: 1 }, all)).toBe('Stuart|Mr. Sandweiss|Stuart|Mr.');
+    expect(await who(w({ user_title: 'Mr.', user_name_style: 'formal' }), { staff_user: 1 }, all)).toBe('Mr. Sandweiss|Mr. Sandweiss|Stuart|Mr.');
+    expect(await who(w({ user_pname: '', user_name_style: 'preferred' }), { staff_user: 1 }, all)).toBe('Stuart|Stuart Sandweiss|Stuart|NOTITLE');
   });
 
   test('modifiers and escaping apply as to any value; an unknown field is unresolved', async () => {

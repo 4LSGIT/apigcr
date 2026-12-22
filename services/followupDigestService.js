@@ -150,6 +150,7 @@
 'use strict';
 
 const { DateTime } = require('luxon');
+const { NAME_COLS, goesBy } = require('../lib/staffName');
 
 const DAYS = Object.freeze(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
@@ -327,7 +328,7 @@ const retryable = (row) => row.state === 'failed' && Number(row.attempts) < MAX_
  */
 async function dueAt(db, now, cfg, cache = new Map()) {
   const [users] = await db.query(
-    `SELECT user, user_fname, user_name, email, roles, followup_digest_days, DATE_FORMAT(followup_digest_time, '%H:%i:%s') AS followup_digest_time
+    `SELECT user, user_fname, user_lname, user_name, ${NAME_COLS}, email, roles, followup_digest_days, DATE_FORMAT(followup_digest_time, '%H:%i:%s') AS followup_digest_time
        FROM users WHERE followup_digest_on = 1 AND email IS NOT NULL AND email <> '' AND ${STAFF_WHERE}`);
   const nowDt = DateTime.fromJSDate(now, { zone: firmTz() });
   const [rows] = await db.query('SELECT id, user_id, state, attempts, error FROM followup_digests WHERE digest_date = ?', [nowDt.toISODate()]);
@@ -639,7 +640,7 @@ function render(g, { now, user, subject, baseUrl, buttons = null }) {
   const u = g.unknown.count;
   const unk = `${u} unknown caller${u === 1 ? '' : 's'} left no message`;
   const ex = expiredOf(g);
-  const hello = `Hi ${flat(user.user_fname, 40) || 'there'}, ` + (listed
+  const hello = `Hi ${flat(goesBy(user), 80) || 'there'}, ` + (listed
     ? `${listed === 1 ? 'one person is' : `${listed} people are`} waiting on the office${u ? `, and ${unk}` : ''}.`
     : u ? `${unk}.` : 'nobody is waiting on the office.');
 

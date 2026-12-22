@@ -343,10 +343,24 @@ describe('personal sections still work', () => {
     expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/update-profile', payload: {
       user_fname: 'Shosh', user_lname: 'B', username: 'sb', email: 'sb@4lsg.com', phone: '2485550199', allow_sms: 1,
       task_remind_freq: 'Monday,Wednesday', task_email_mode: 'all', default_email: 'billing@4lsg.com', default_phone: '2489654574',
+      user_title: null, user_pname: null, user_name_style: 'first',
       followup_digest_on: 0, followup_digest_days: null, followup_digest_time: null,
     } }]);
     expect(t.text('#profileStatus')).toBe('Profile updated');
     expect(t.w.firmData.currentUser.user_fname).toBe('Shosh');
+  });
+
+  test('My Account: title, preferred name and Greet Me As render the row and post back (lib/staffName)', async () => {
+    const t = await boot(SB);
+    Object.assign(t.w.firmData.currentUser, { user_title: 'Mrs.', user_pname: 'Shosh', user_name_style: 'preferred' });
+    t.w.renderProfile();
+    expect([t.$('#pTitle').value, t.$('#pPname').value, t.$('#pNameStyle').value]).toEqual(['Mrs.', 'Shosh', 'preferred']);
+    t.$('#pPname').value = '  ';
+    t.$('#pNameStyle').value = 'formal';
+    const n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)[0].payload).toMatchObject({ user_title: 'Mrs.', user_pname: null, user_name_style: 'formal' });
   });
 
   test('My Account: the follow-ups digest controls (F3) render the row and post on / days / time; none chosen = null', async () => {

@@ -63,7 +63,8 @@
 //                                  staff, the send's brand's default person, the
 //                                  firm's (setting firm_default_staff) — the first
 //                                  that is an ACTIVE user. id, fname, lname, name,
-//                                  initials, email, phone. Unresolved when there is
+//                                  initials, email, phone, title, pname, goes_by,
+//                                  formal_name. Unresolved when there is
 //                                  nobody. Never caller-supplied (refs.staff is
 //                                  ignored). Looked up only when the text names it;
 //                                  beside a refs.firm snapshot there is no brand, so

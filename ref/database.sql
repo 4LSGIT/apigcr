@@ -4525,6 +4525,9 @@ CREATE TABLE `users` (
   `followup_digest_days` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Follow-ups F3: the office-time weekdays the digest goes out. NULL = app_settings followup_digest_default_days; '''' = no day. A day the office is closed (calendarService) is always skipped',
   `followup_digest_time` time DEFAULT NULL COMMENT 'Follow-ups F3: the office-local (FIRM_TIMEZONE) time of day the digest goes out, on the 5-minute grid, 00:00-23:50 (app-validated: the tick runs every 5 minutes). NULL = app_settings followup_digest_default_time',
   `task_email_mode` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/taskEmailMode: NULL or ''all'' = every task email and text; ''digest'' = for tasks from Automations (task_from 0) no assignment email/text and no due-day or start-day reminder, only the daily task summary (task_remind_freq days). Tasks a person gives always notify; a transfer email always goes. App-validated; read at send time',
+  `user_title` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: Mr., Mrs., Ms., Rabbi… as typed, with its period. NULL = none set',
+  `user_pname` varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: preferred name, used when user_name_style is ''preferred''. NULL = none; read through lib/staffName, which falls back to the first name',
+  `user_name_style` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'lib/staffName: how the system greets this person. NULL or ''first'' = first name; ''preferred'' = user_pname; ''formal'' = title + last name. App-validated',
   CONSTRAINT `chk_does_appts_requires_phone` CHECK (((`does_appts` = 0) or (`default_phone` is not null)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

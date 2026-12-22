@@ -2942,6 +2942,12 @@ notice), and workflows' own notification `send_email` steps. The predicate is `g
 users join): it needs the users row 0 to exist — absent, every task notifies
 (fails open). Editors: My Settings (profile route) and the SU Users page;
 both refuse 'digest' with an empty `task_remind_freq`.
+**What to call a staff member:** `lib/staffName.js`, never the columns: `goesBy`
+(their `user_name_style`: first / preferred / formal) greets staff in the task
+digest + its SMS, the follow-ups and events digests, issue replies;
+`formalName` (title + last name, else full name; ignores the style) is
+`{{staff.formal_name}}`. Both fall back and are never blank. A new staff
+greeting selects `NAME_COLS` and calls `goesBy`.
 **Session-key tasks (D3, §30):** `routes/api.keyTasks.js` — a `tasks.own`
 key creates tasks (owned via `tasks.task_session_key_id`, NEVER
 task_source) and manages only its own (else 404). task_source

@@ -245,7 +245,8 @@ d('the person a message is from, on real MySQL', () => {
     test('staffRef.resolveFor is what the resolver shows', async () => {
       const brand = await brandService.get(pool, BRAND);
       expect(await staffRef.resolveFor(pool, { appts: { appt_id: 70 } }, brand)).toEqual({
-        id: 1, fname: 'Stuart', lname: 'Sandweiss', name: 'Stuart Sandweiss', initials: 'SS', email: 'office@firm.test', phone: '2485550002' });
+        id: 1, fname: 'Stuart', lname: 'Sandweiss', name: 'Stuart Sandweiss', initials: 'SS', email: 'office@firm.test', phone: '2485550002',
+        title: null, pname: 'Stuart', goes_by: 'Stuart', formal_name: 'Stuart Sandweiss' });
       expect(await staffRef.resolveFor(pool, {}, null)).toBeNull();
     });
   });

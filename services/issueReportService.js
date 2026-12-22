@@ -47,6 +47,7 @@
 const { cfg } = require('../lib/firmConfig');
 const emailService = require('./emailService');
 const { FIRM_TZ } = require('./timezoneService');
+const { goesBy } = require('../lib/staffName');
 
 const MESSAGE_MAX = 2000;
 const REPLY_DEBOUNCE_S = 30;
@@ -183,7 +184,8 @@ async function respond(db, { id, outcome: outcomeKey, message, resolve, by, sent
 
   const [[row]] = await db.query(
     `SELECT r.id, r.kind, r.note, r.user_id, r.created_at,
-            u.email AS user_email, u.user_fname AS user_fname
+            u.email AS user_email, u.user_fname, u.user_lname, u.user_name,
+            u.user_title, u.user_pname, u.user_name_style
        FROM issue_reports r
        LEFT JOIN users u ON u.user = r.user_id
       WHERE r.id = ? LIMIT 1`, [rid]);
@@ -217,7 +219,7 @@ async function respond(db, { id, outcome: outcomeKey, message, resolve, by, sent
     [stamp, rid]);
   if (!claim.affectedRows) throw fail(409, 'A reply to this report is being sent, or went out seconds ago — not sending another.');
 
-  const firstName = row.user_fname ? String(row.user_fname).trim().split(/\s+/)[0] : null;
+  const firstName = goesBy(row);
   const mail = buildReplyEmail({
     id: rid, kind: row.kind, note: row.note, createdAt: row.created_at,
     outcome, message: msg, firstName,

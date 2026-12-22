@@ -62,6 +62,7 @@ const ALLOWED_AUTH = ['authorized', 'disabled'];
 // users.roles SET members (lib/capabilities); writes are normalized to this order.
 const { ROLE_MEMBERS } = require('../lib/capabilities');
 const { cleanMode } = require('../lib/taskEmailMode');
+const { nameFieldsFromBody } = require('../lib/staffName');
 const DEFAULT_ROLES = 'staff';
 
 // Fields an SU may edit via PATCH. task_remind_freq / freebusy_calendar_ids
@@ -72,6 +73,7 @@ const PATCH_WHITELIST = [
   'user_initials', 'user_auth', 'user_type', 'email', 'phone',
   'default_phone', 'default_email', 'allow_sms', 'does_appts',
   'ringcentral', 'user_gcal_id', 'roles', 'task_email_mode',
+  'user_title', 'user_pname', 'user_name_style',
 ];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -232,6 +234,12 @@ function validateFields(fields, { partial = false } = {}) {
     }
   }
 
+  // user_title / user_pname / user_name_style (lib/staffName) — edit only, like
+  // task_email_mode below: a new user starts greeted by first name.
+  const names = nameFieldsFromBody(fields);
+  if (names.error) errors.push(names.error);
+  else Object.assign(clean, names.values);
+
   // task_email_mode (lib/taskEmailMode) — edit only: the POST insert does not
   // list it, so a new user starts at NULL (every email).
   if (has('task_email_mode')) {
@@ -284,7 +292,7 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
       `SELECT user, username, user_name, user_real_name, user_fname, user_lname,
               user_initials, user_auth, roles, user_type, email, phone,
               default_phone, default_email, allow_sms, does_appts, ringcentral,
-              user_gcal_id, task_email_mode,
+              user_gcal_id, task_email_mode, user_title, user_pname, user_name_style,
               (password IS NOT NULL)      AS has_password,
               (password_hash IS NOT NULL) AS has_hash,
               (reset_token IS NOT NULL AND reset_expires > NOW()) AS reset_pending

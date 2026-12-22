@@ -802,6 +802,7 @@ Resolve **one** staff user (the `users` table — firm staff, not clients) from 
 | `allow_sms`, `does_appts`, `ringcentral`, `task_remind_freq`, `user_gcal_id`, `freebusy_calendar_ids` | capability / config |
 | `phone_formatted`, `default_phone_formatted` | derived — `(248) 555-0100` |
 | `roles_list` | derived — `roles` csv as an array, so `foreach` can walk it |
+| `goes_by`, `formal_name` | derived — how the system greets them / `Mr. Sandweiss` ([the fallbacks](06-variables-templating.md#the-person-a-message-is-from--staffx)) |
 
 **`email`/`phone` vs `default_email`/`default_phone` are not duplicates.** `email` and `phone` are the staffer's **contact** addresses — what `job_executor.js`, `portalCallbackService.js` and `run_task_digest` notify. `default_email` and `default_phone` are their preferred **sending** identity (the Settings picker default; see `routes/auth.profile.js`). Automation that notifies a user wants the first pair; automation that sends *as* a user wants the second. They are returned separately rather than collapsed into one "best" field, because collapsing them picks the wrong semantic half the time.
 

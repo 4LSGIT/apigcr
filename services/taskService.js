@@ -92,6 +92,7 @@ const shellLinks   = require('../lib/shellLinks');
 const { blankDatesToNull } = require('../lib/blankDateToNull');
 const { escapeLike } = require('../lib/escapeLike');
 const taskEmailMode = require('../lib/taskEmailMode');
+const { goesBy } = require('../lib/staffName');
 
 // ─── lazy-load to avoid circular deps ───────────────────────────────────────
 function emailSvc() { return require('./emailService'); }
@@ -636,7 +637,7 @@ function buildDigestEmail(user, overdue, dueToday, pending, dayName) {
   }
 
   const body = `
-    <h2 style="margin:0 0 2px;font-size:22px;color:#111827">Good morning, ${htmlEscape(user.user_fname || user.user_name)}!</h2>
+    <h2 style="margin:0 0 2px;font-size:22px;color:#111827">Good morning, ${htmlEscape(goesBy(user))}!</h2>
     <p style="margin:0 0 20px;font-size:14px;color:#6b7280">Here's your task summary for ${dayName}, ${today}.</p>
 
     <table cellpadding="0" cellspacing="0" width="100%"
