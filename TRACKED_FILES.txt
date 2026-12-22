@@ -1852,6 +1852,7 @@ tests/extforms.d1drafts.test.js
 tests/extforms.x2.test.js
 tests/f_route.x21.test.js
 tests/featureRegistry.test.js
+tests/featureRequestEmails.test.js
 tests/feedbackSurvey.template.test.js
 tests/fieldDefs.cfg1.test.js
 tests/fieldDefs.s1.test.js

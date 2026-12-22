@@ -18,6 +18,7 @@ const jwtOrApiKey  = require('../lib/auth.jwtOrApiKey');
 const { isSuperuser } = require('../lib/auth.superuser');
 const { cfg }      = require('../lib/firmConfig');
 const emailService = require('../services/emailService');
+const { goesBy }   = require('../lib/staffName');
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
@@ -39,6 +40,10 @@ const STAGE_LABELS = {
 };
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+
+/** Escape for an email's HTML: every name, title, note and comment here is typed. */
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function isAdmin(req) {
   return isSuperuser(req.auth);
@@ -62,17 +67,19 @@ function sendEmail(db, opts) {
 }
 
 /**
- * Fetch a feature request row joined with submitter name + email.
+ * Fetch a feature request row joined with its submitter: submitter_email, and
+ * greet_as — what to call them (lib/staffName goesBy, null without a user).
  */
 async function getRequest(db, id) {
   const [[row]] = await db.query(
-    `SELECT fr.*, u.user_name AS submitter_name, u.email AS submitter_email
+    `SELECT fr.*, u.email AS submitter_email, u.user_name, u.user_fname, u.user_lname,
+            u.user_title, u.user_pname, u.user_name_style
      FROM feature_requests fr
      LEFT JOIN users u ON u.user = fr.submitted_by
      WHERE fr.id = ? LIMIT 1`,
     [id]
   );
-  return row || null;
+  return row ? { ...row, greet_as: goesBy(row) } : null;
 }
 
 // ── LIST ─────────────────────────────────────────────────────────────────────
@@ -142,10 +149,10 @@ router.post('/api/feature-requests', jwtOrApiKey, async (req, res) => {
           to:      ADMIN_EMAIL(),
           subject: `[YisraCase] New ${label}: ${title.trim()}`,
           text:    `${name} submitted a new ${type} request.\n\nTitle: ${title.trim()}\n\n${description.trim()}`,
-          html:    `<p><strong>${name}</strong> submitted a new <strong>${label}</strong>.</p>
-                    <p><strong>Title:</strong> ${title.trim()}</p>
+          html:    `<p><strong>${esc(name)}</strong> submitted a new <strong>${label}</strong>.</p>
+                    <p><strong>Title:</strong> ${esc(title.trim())}</p>
                     <blockquote style="border-left:3px solid #ccc;padding-left:1rem;color:#555">
-                      ${description.trim().replace(/\n/g, '<br>')}
+                      ${esc(description.trim()).replace(/\n/g, '<br>')}
                     </blockquote>`
         });
       } catch(e) {
@@ -249,7 +256,7 @@ router.patch('/api/feature-requests/:id', jwtOrApiKey, requireAdmin, async (req,
             to:      fr.submitter_email,
             subject: `Update on your ${fr.type} request: "${fr.title}"`,
             text: [
-              `Hi ${fr.submitter_name || 'there'},`,
+              `Hi ${fr.greet_as || 'there'},`,
               ``,
               `Your ${fr.type} request "${fr.title}" has been updated.`,
               ``,
@@ -258,20 +265,20 @@ router.patch('/api/feature-requests/:id', jwtOrApiKey, requireAdmin, async (req,
               progressVal > 0 ? `Progress: ${progressVal}%` : null,
             ].filter(l => l !== null).join('\n'),
             html: `
-              <p>Hi <strong>${fr.submitter_name || 'there'}</strong>,</p>
-              <p>Your <strong>${typeLabel}</strong> "<strong>${fr.title}</strong>" has been updated.</p>
+              <p>Hi <strong>${esc(fr.greet_as || 'there')}</strong>,</p>
+              <p>Your <strong>${typeLabel}</strong> "<strong>${esc(fr.title)}</strong>" has been updated.</p>
               <table style="border-collapse:collapse;margin-top:.75rem">
                 <tr>
                   <td style="padding:.3rem .75rem .3rem 0;font-weight:600;color:#555">Stage</td>
-                  <td style="padding:.3rem 0">${stageLabel}</td>
+                  <td style="padding:.3rem 0">${esc(stageLabel)}</td>
                 </tr>
                 ${noteText ? `<tr>
                   <td style="padding:.3rem .75rem .3rem 0;font-weight:600;color:#555">Note</td>
-                  <td style="padding:.3rem 0">${noteText}</td>
+                  <td style="padding:.3rem 0">${esc(noteText)}</td>
                 </tr>` : ''}
                 ${progressVal > 0 ? `<tr>
                   <td style="padding:.3rem .75rem .3rem 0;font-weight:600;color:#555">Progress</td>
-                  <td style="padding:.3rem 0">${progressVal}%</td>
+                  <td style="padding:.3rem 0">${esc(progressVal)}%</td>
                 </tr>` : ''}
               </table>
               <p style="margin-top:1rem;color:#888;font-size:.85rem">
@@ -345,11 +352,11 @@ router.post('/api/feature-requests/:id/comments', jwtOrApiKey, async (req, res) 
             sendEmail(req.db, {
               to:      fr.submitter_email,
               subject: `Staff replied to your request: "${fr.title}"`,
-              text:    `Hi ${fr.submitter_name || 'there'},\n\nA staff member replied to your request "${fr.title}":\n\n"${comment.trim()}"`,
-              html:    `<p>Hi <strong>${fr.submitter_name || 'there'}</strong>,</p>
-                        <p>A staff member left a reply on your request <strong>"${fr.title}"</strong>:</p>
+              text:    `Hi ${fr.greet_as || 'there'},\n\nA staff member replied to your request "${fr.title}":\n\n"${comment.trim()}"`,
+              html:    `<p>Hi <strong>${esc(fr.greet_as || 'there')}</strong>,</p>
+                        <p>A staff member left a reply on your request <strong>"${esc(fr.title)}"</strong>:</p>
                         <blockquote style="border-left:3px solid #f6cc2f;background:#fff8e1;padding:.75rem 1rem;border-radius:4px">
-                          ${comment.trim().replace(/\n/g, '<br>')}
+                          ${esc(comment.trim()).replace(/\n/g, '<br>')}
                         </blockquote>
                         <p style="margin-top:1rem;color:#888;font-size:.85rem">
                           You can view all requests in the YisraCase app under Settings → Feature Requests.
@@ -366,9 +373,9 @@ router.post('/api/feature-requests/:id/comments', jwtOrApiKey, async (req, res) 
             to:      ADMIN_EMAIL(),
             subject: `[YisraCase] New comment on "${fr.title}"`,
             text:    `${name} commented on "${fr.title}":\n\n"${comment.trim()}"`,
-            html:    `<p><strong>${name}</strong> commented on <strong>"${fr.title}"</strong>:</p>
+            html:    `<p><strong>${esc(name)}</strong> commented on <strong>"${esc(fr.title)}"</strong>:</p>
                       <blockquote style="border-left:3px solid #ccc;padding-left:1rem;color:#555">
-                        ${comment.trim().replace(/\n/g, '<br>')}
+                        ${esc(comment.trim()).replace(/\n/g, '<br>')}
                       </blockquote>`
           });
         }
