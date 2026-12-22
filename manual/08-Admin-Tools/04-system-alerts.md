@@ -123,6 +123,7 @@ holds and resolves it by itself when the condition clears:
 | OAuth | a connection's token refresh is failing (critical) | `refresh_failed` |
 | Stuck workflow execution | an execution has not moved for 30 minutes and is either still mid-step or has nothing queued to resume it | `execution_stuck` |
 | Stuck sequence enrollment | an enrollment is `active` with no pending step for 15 minutes — see [Sequences](../03-YisraFlow/03-sequences.md), "When something doesn't fire when you expected" | `enrollment_stuck` |
+| Unfilled placeholder in a sequence step | a step ran with a literal `{{...}}` left in it (the data was blank and the placeholder has no `\|default:`). The message was still sent; the alert names the placeholder, the step and the enrollment | `unresolved_placeholder` |
 | Workflow start latency | more than a quarter of the last hour's workflow starts took over 20 seconds | `start_latency` |
 
 ### Acknowledge / Resolve buttons in the digest
