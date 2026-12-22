@@ -1,0 +1,515 @@
+#!/usr/bin/env node
+// scripts/ycMasterCreate.js
+//
+/**
+ * Create the control-plane database `yc_master` (tenancy T8a) — the registry
+ * lib/tenantRegistry.js reads when env MASTER_DATABASE names it — and write
+ * its day-one rows: tenant 1 and that tenant's hosts.
+ *
+ * ── WHAT IT DOES ─────────────────────────────────────────────────────────────
+ *   1. the schema (name from --database, default `yc_master`);
+ *   2. three tables: `tenants`, `tenant_hosts`, `tenant_credentials` (the DDL
+ *      is below and filed as ref/migrations/2026-12-22_yc_master_create.sql;
+ *      every table and column carries its COMMENT — the comments are the doc);
+ *   3. the day-one rows, READ from the live database this script is pointed
+ *      at, never typed: tenant 1 = (TENANT_SLUG or `4lsg`, the env `database`
+ *      name, `active`), and one `tenant_hosts` row per host THE APP SERVES
+ *      for that database today: the rows of its `hosts` table that
+ *      lib/publicHosts.js's own query selects (its SELECT_SQL, run here
+ *      against that schema — so the column's collation decides, and a row
+ *      typed `Active` or `App ` counts exactly as it does for the app), each
+ *      name and role put in normal form the way that module does (its
+ *      normalize(); role lower-cased, trailing spaces dropped). Any other row
+ *      is NOT copied and is listed. A served name that is not a host name the
+ *      registry accepts (one label, an IP address), or one name under two
+ *      roles, is a NO-GO to read. `verified_at` stays NULL on the copied rows;
+ *      PLUS the host of tenant 1's `app_url` — the address the staff app is
+ *      used on lives in that SETTING, not in `hosts` — as one more role `app`
+ *      row. The value is read the way the app reads it (lib/firmConfig.js):
+ *      the app_settings row when it is not blank, else env APP_URL — and the
+ *      output says which one answered, because env here is THIS machine's,
+ *      not the service's. Blank everywhere, not an http(s) URL, or a host
+ *      already among the copied rows: no row, and the reason is printed;
+ *   4. it PRINTS — never runs — the CREATE USER / GRANT SELECT statements of
+ *      the registry account the app reads the schema with.
+ * `tenant_credentials` is created EMPTY; nothing reads it before T8b.
+ *
+ * `tenant_hosts.kind` (platform | custom) cannot be read from a `hosts` row:
+ * it says whether the name is on the platform's own app zone. The zone comes
+ * from env PLATFORM_APP_ZONE — a host equal to it or under it is `platform`,
+ * any other `custom` — and with host rows to copy and no zone the answer is
+ * NO-GO. The zone is in no committed file (this repository is public).
+ * The service's own run.app address is NOT a row here: how the app answers
+ * on it is the resolver slice's (T8c) to decide, not a host of tenant 1.
+ *
+ * ── USAGE ────────────────────────────────────────────────────────────────────
+ *   PLATFORM_APP_ZONE=<zone> admin_user=root admin_password=<root pw> \
+ *     node scripts/ycMasterCreate.js                 # CHECK — read-only plan
+ *   … node scripts/ycMasterCreate.js --apply         # create + write + verify
+ *   … --database <name>                              # another schema name
+ *
+ * The connection is the `.env` login or the admin_* overrides (admin_host,
+ * admin_port, admin_user, admin_password), the way
+ * scripts/reportGrantUserProvision.js takes them: CREATE DATABASE needs a
+ * privilege the app account does not hold, so --apply runs as root through
+ * the Auth Proxy. MASTER_DB_USER (default `yc_registry`) and MASTER_DB_HOST
+ * (the host half of the ACCOUNT name, default `%`) only shape the printed
+ * statements; no password is read or printed.
+ *
+ * ── CONVENTIONS (CLAUDE.md "A migration that needs a session") ───────────────
+ * ONE connection; read-only CHECK by default; --apply sets lock_wait_timeout
+ * low, asserts the live state, creates only what is missing, and VERIFIES the
+ * end state by reading it again; a failed run is resumed by running it again
+ * (every step is skipped when its result already exists); one GO / NO-GO line
+ * naming the next command. It never alters or drops: a table that exists with
+ * other columns, CHECK constraints, indexes or foreign keys (each read from
+ * information_schema and compared), a tenant-1 row with other values, a host
+ * row it did not expect — each is a NO-GO to read, not a thing to repair.
+ *
+ * THE CHECK CONSTRAINTS are the registry's first gate. lib/tenant.js checks
+ * every row again at each load, but a row it refuses costs a tenant (or, for
+ * tenant 1, every cold start) until someone corrects it; the engine refusing
+ * the INSERT costs nothing. Every pattern is case-sensitive ('c'): the
+ * tables are utf8mb4_general_ci, under which `Active` = `active`.
+ */
+'use strict';
+
+const path = require('path');
+
+const DEFAULT_MASTER = 'yc_master';
+const DEFAULT_SLUG = '4lsg';
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SCHEMA_RE = /^[a-z0-9_]{1,64}$/;
+const DB_NAME_RE = /^[a-z0-9_]{1,32}$/;          // lib/tenant.js DB_NAME_RE + DB_NAME_MAX
+// lib/tenant.js HOST_RE, to the character: at least two labels, the last not
+// all digits (no `localhost`, no IP literal). HOST_CHECK is the same rule as
+// the engine reads it (no (?: ), no backslash; the length is the column's).
+// tests/ycMasterCreate.mysql.test.js pins the three against each other.
+const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?![0-9]+$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const HOST_CHECK = '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+(?![0-9]+$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$';
+// The enumerations of lib/tenant.js (STATUSES, HOST_ROLES, HOST_KINDS, HOST_STATUSES) and the credential roles.
+const STATUSES = ['provisioning', 'active', 'suspended'];
+const ROLES = ['app', 'public', 'portal'];
+const KINDS = ['platform', 'custom'];
+const HOST_STATUSES = ['active', 'pending', 'off'];
+const CREDENTIAL_ROLES = ['app', 'ro', 'report'];
+const oneOf = (list) => `^(${list.join('|')})$`;
+const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
+const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
+
+/** The three tables, in creation order. `m` is the back-quoted schema name. */
+function ddl(m) {
+  return [
+    ['tenants', `CREATE TABLE ${m}.\`tenants\` (
+  \`id\` int unsigned NOT NULL COMMENT 'The tenant''s number, forever, 1 or more (CHECK: lib/tenant.js refuses a whole load that carries id 0). NOT auto-increment: the id is inside every token and task name the app mints, so it is chosen when the tenant is created and never reused or changed. 1 is the first firm (the implicit tenant of lib/tenant.js)',
+  \`slug\` varchar(63) NOT NULL COMMENT 'Short lower-case label, one DNS label: [a-z0-9-], starting with a letter or digit. Used in logs, keys and the tenant''s name on the platform app zone. Never changes for a running process: lib/tenant.js refuses a load in which a known id carries another slug',
+  \`db_name\` varchar(64) NOT NULL COMMENT 'The MySQL schema holding this tenant''s data. Lower-case [a-z0-9_], at most 32 characters, unique whatever the case: every named lock is suffixed with the schema name (lib/dbLock.js), so two names differing only by case, or one carrying a colon, would share or break locks',
+  \`status\` varchar(16) NOT NULL DEFAULT 'provisioning' COMMENT 'provisioning | active | suspended (CHECK, and lib/tenant.js at every load). active and suspended are LIVE: the app knows the tenant. suspended = live but its scheduled jobs do not run. provisioning = being created, not live. NOTE: the first load that sees a SECOND row here, in any status, ends the app''s one-tenant allowance for the life of each process (code that names no tenant then fails instead of answering tenant 1) - within about a minute on every instance',
+  \`credential_ref\` varchar(255) DEFAULT NULL COMMENT 'Reserved: the name of this tenant''s database credentials in a secret store. NULL = not used (credentials are in tenant_credentials, or for tenant 1 in the service''s environment). Read by nothing yet',
+  \`schema_version\` varchar(64) DEFAULT NULL COMMENT 'Reserved for the migration runner: the last migration applied to this tenant''s schema. NULL = not recorded. Read by nothing yet',
+  \`created_at\` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC',
+  \`updated_at\` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT 'UTC',
+  PRIMARY KEY (\`id\`),
+  UNIQUE KEY \`uq_tenants_slug\` (\`slug\`),
+  UNIQUE KEY \`uq_tenants_db_name\` (\`db_name\`),
+  CONSTRAINT \`chk_tenants_id\` CHECK (\`id\` >= 1),
+  CONSTRAINT \`chk_tenants_slug\` CHECK (regexp_like(\`slug\`, '^[a-z0-9][a-z0-9-]{0,62}$', 'c')),
+  CONSTRAINT \`chk_tenants_db_name\` CHECK (regexp_like(\`db_name\`, '^[a-z0-9_]{1,32}$', 'c')),
+  CONSTRAINT \`chk_tenants_status\` CHECK (regexp_like(\`status\`, '${oneOf(STATUSES)}', 'c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='The tenants of this deployment: one row per firm. Control plane only - no business data. Kept NARROW on purpose: billing, plan limits, feature flags and usage each get their OWN table keyed by tenant_id, never a column here. Read by lib/tenantRegistry.js (every 60 s per instance) when the service''s MASTER_DATABASE names this schema.'`],
+    ['tenant_hosts', `CREATE TABLE ${m}.\`tenant_hosts\` (
+  \`hostname\` varchar(253) NOT NULL COMMENT 'A host name in NORMAL FORM: lower-case, no scheme, no port, no path, no trailing dot; at least two labels, the last not all digits (no IP address, no localhost). The primary key - the one authority for which tenant a host name belongs to. Every writer normalizes before it writes; the CHECK refuses anything else',
+  \`tenant_id\` int unsigned NOT NULL COMMENT 'tenants.id this host belongs to',
+  \`role\` varchar(16) NOT NULL COMMENT 'app | public | portal (CHECK): a host of the staff app, of the firm''s client-facing pages, or of the client portal - the roles of a tenant''s own hosts table',
+  \`kind\` varchar(16) NOT NULL COMMENT 'platform | custom (CHECK). platform = a name on the platform''s own app zone; custom = a name on a domain the firm owns',
+  \`status\` varchar(16) NOT NULL DEFAULT 'active' COMMENT 'active | pending | off (CHECK). Only active rows are a tenant''s hosts; the others are kept and ignored',
+  \`verified_at\` datetime DEFAULT NULL COMMENT 'UTC. When the platform last verified that the name reaches this deployment. NULL = not verified by the platform (the day-one rows, copied from tenant 1''s hosts table, carry NULL)',
+  \`created_at\` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC',
+  \`updated_at\` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT 'UTC',
+  PRIMARY KEY (\`hostname\`),
+  KEY \`idx_tenant_hosts_tenant\` (\`tenant_id\`),
+  CONSTRAINT \`fk_tenant_hosts_tenant\` FOREIGN KEY (\`tenant_id\`) REFERENCES ${m}.\`tenants\` (\`id\`),
+  CONSTRAINT \`chk_tenant_hosts_hostname\` CHECK (regexp_like(\`hostname\`, '${HOST_CHECK}', 'c')),
+  CONSTRAINT \`chk_tenant_hosts_role\` CHECK (regexp_like(\`role\`, '${oneOf(ROLES)}', 'c')),
+  CONSTRAINT \`chk_tenant_hosts_kind\` CHECK (regexp_like(\`kind\`, '${oneOf(KINDS)}', 'c')),
+  CONSTRAINT \`chk_tenant_hosts_status\` CHECK (regexp_like(\`status\`, '${oneOf(HOST_STATUSES)}', 'c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Which host names belong to which tenant. Loaded with tenants by lib/tenantRegistry.js. Not yet what routes a request: until the resolver slice a tenant''s own hosts table still decides, and this table is a copy of its active rows.'`],
+    ['tenant_credentials', `CREATE TABLE ${m}.\`tenant_credentials\` (
+  \`tenant_id\` int unsigned NOT NULL COMMENT 'tenants.id',
+  \`role\` varchar(16) NOT NULL COMMENT 'app | ro | report (CHECK): the tenant''s main, read-only and report database accounts',
+  \`username\` varchar(64) NOT NULL COMMENT 'The MySQL account name for this tenant and role; granted on that tenant''s schema only',
+  \`password_enc\` text NOT NULL COMMENT 'The account''s password, ENCRYPTED with the key the service holds in MASTER_CREDENTIALS_KEY. Never plain text',
+  \`created_at\` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC',
+  \`updated_at\` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT 'UTC',
+  PRIMARY KEY (\`tenant_id\`,\`role\`),
+  CONSTRAINT \`fk_tenant_credentials_tenant\` FOREIGN KEY (\`tenant_id\`) REFERENCES ${m}.\`tenants\` (\`id\`),
+  CONSTRAINT \`chk_tenant_credentials_role\` CHECK (regexp_like(\`role\`, '${oneOf(CREDENTIAL_ROLES)}', 'c'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Database credentials per tenant and role, encrypted. Tenant 1 has no row: it keeps the credentials in the service''s environment. Created empty; read by nothing until the pool factory slice.'`],
+  ];
+}
+
+/** Column names each table must have, in order — what "the table already exists" is checked against. */
+const COLUMNS = {
+  tenants: ['id', 'slug', 'db_name', 'status', 'credential_ref', 'schema_version', 'created_at', 'updated_at'],
+  tenant_hosts: ['hostname', 'tenant_id', 'role', 'kind', 'status', 'verified_at', 'created_at', 'updated_at'],
+  tenant_credentials: ['tenant_id', 'role', 'username', 'password_enc', 'created_at', 'updated_at'],
+};
+
+/**
+ * What else each table must carry — read back from information_schema, so
+ * "the table already exists" and "the end state is what was written" mean
+ * the constraints too, not the column names alone.
+ *   checks  : constraint name → [column, pattern]   (regexp_like, 'c', enforced)
+ *   exprs   : constraint name → the CHECK's expression, spelt as information_schema
+ *             hands it back with white space removed  (enforced)
+ *   indexes : index name → [unique?, columns in order]
+ *   fks     : constraint name → [column, referenced table, referenced column]  (in the registry schema)
+ */
+const SHAPE = {
+  tenants: {
+    checks: { chk_tenants_slug: ['slug', '^[a-z0-9][a-z0-9-]{0,62}$'], chk_tenants_db_name: ['db_name', '^[a-z0-9_]{1,32}$'], chk_tenants_status: ['status', oneOf(STATUSES)] },
+    exprs: { chk_tenants_id: '(`id`>=1)' },
+    indexes: { PRIMARY: [true, ['id']], uq_tenants_slug: [true, ['slug']], uq_tenants_db_name: [true, ['db_name']] },
+    fks: {},
+  },
+  tenant_hosts: {
+    checks: { chk_tenant_hosts_hostname: ['hostname', HOST_CHECK], chk_tenant_hosts_role: ['role', oneOf(ROLES)], chk_tenant_hosts_kind: ['kind', oneOf(KINDS)], chk_tenant_hosts_status: ['status', oneOf(HOST_STATUSES)] },
+    indexes: { PRIMARY: [true, ['hostname']], idx_tenant_hosts_tenant: [false, ['tenant_id']] },
+    fks: { fk_tenant_hosts_tenant: ['tenant_id', 'tenants', 'id'] },
+  },
+  tenant_credentials: {
+    checks: { chk_tenant_credentials_role: ['role', oneOf(CREDENTIAL_ROLES)] },
+    indexes: { PRIMARY: [true, ['tenant_id', 'role']] },
+    fks: { fk_tenant_credentials_tenant: ['tenant_id', 'tenants', 'id'] },
+  },
+};
+
+/** information_schema hands a CHECK clause back with its quotes escaped and charset introducers added: undo both. */
+const plainClause = (text) => String(text).replace(/\\'/g, "'").replace(/_utf8mb4/g, '').replace(/\s+/g, '');
+
+/** How an existing table differs from SHAPE[table]: [] when it does not. Read-only. */
+async function shapeFaults(conn, masterDb, table) {
+  const want = SHAPE[table];
+  const out = [];
+  const [checks] = await conn.query(
+    `SELECT tc.CONSTRAINT_NAME AS name, tc.ENFORCED AS enforced, cc.CHECK_CLAUSE AS clause
+       FROM information_schema.TABLE_CONSTRAINTS tc
+       JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+      WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK'`, [masterDb, table]);
+  const haveChecks = new Map(checks.map((r) => [r.name, r]));
+  for (const [name, [column, pattern]] of Object.entries(want.checks)) {
+    const r = haveChecks.get(name);
+    if (!r) { out.push(`CHECK ${name} is missing`); continue; }
+    if (String(r.enforced) !== 'YES') out.push(`CHECK ${name} is not enforced`);
+    if (plainClause(r.clause) !== `regexp_like(\`${column}\`,'${pattern}','c')`) out.push(`CHECK ${name} is another rule`);
+  }
+  const exprs = want.exprs || {};
+  for (const [name, expr] of Object.entries(exprs)) {
+    const r = haveChecks.get(name);
+    if (!r) { out.push(`CHECK ${name} is missing`); continue; }
+    if (String(r.enforced) !== 'YES') out.push(`CHECK ${name} is not enforced`);
+    if (plainClause(r.clause) !== expr) out.push(`CHECK ${name} is another rule`);
+  }
+  for (const name of haveChecks.keys()) if (!want.checks[name] && !exprs[name]) out.push(`CHECK ${name} is not this script's`);
+
+  const [idx] = await conn.query(
+    `SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS col FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX`, [masterDb, table]);
+  const haveIdx = {};
+  for (const r of idx) (haveIdx[r.name] = haveIdx[r.name] || [Number(r.non_unique) === 0, []])[1].push(r.col);
+  const fkNames = Object.keys(want.fks);
+  for (const [name, [unique, cols]] of Object.entries(want.indexes)) {
+    const h = haveIdx[name];
+    if (!h) out.push(`index ${name} is missing`);
+    else if (h[0] !== unique || h[1].join(',') !== cols.join(',')) out.push(`index ${name} is another index`);
+  }
+  // An index InnoDB made for a foreign key carries the key's name: not a difference.
+  for (const name of Object.keys(haveIdx)) if (!want.indexes[name] && !fkNames.includes(name)) out.push(`index ${name} is not this script's`);
+
+  const [fks] = await conn.query(
+    `SELECT CONSTRAINT_NAME AS name, COLUMN_NAME AS col, REFERENCED_TABLE_SCHEMA AS rs, REFERENCED_TABLE_NAME AS rt, REFERENCED_COLUMN_NAME AS rc
+       FROM information_schema.KEY_COLUMN_USAGE
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL`, [masterDb, table]);
+  const haveFk = new Map(fks.map((r) => [r.name, r]));
+  for (const [name, [col, rt, rc]] of Object.entries(want.fks)) {
+    const r = haveFk.get(name);
+    if (!r) out.push(`foreign key ${name} is missing`);
+    else if (r.col !== col || r.rs !== masterDb || r.rt !== rt || r.rc !== rc) out.push(`foreign key ${name} points elsewhere`);
+  }
+  for (const name of haveFk.keys()) if (!want.fks[name]) out.push(`foreign key ${name} is not this script's`);
+  return out;
+}
+
+const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
+
+/**
+ * The host of an app_url value: lower-case, no port. → { host } or { reason }.
+ * Only a whole http(s) URL is read; nothing is guessed from a bare name.
+ */
+function appUrlHost(value) {
+  const raw = value == null ? '' : String(value).trim();
+  if (raw === '') return { reason: 'blank' };
+  if (!/^https?:\/\//i.test(raw)) return { reason: 'not an http(s) URL' };
+  let url;
+  try { url = new URL(raw); } catch (_) { return { reason: 'not a URL' }; }
+  const host = url.hostname.toLowerCase();
+  if (!HOST_RE.test(host)) return { reason: 'its host is not a host name the registry accepts (two labels at least, not an IP address)' };
+  return { host };
+}
+
+/** platform when the host is the zone or under it; custom otherwise. */
+function kindOf(hostname, zone) {
+  return hostname === zone || hostname.endsWith('.' + zone) ? 'platform' : 'custom';
+}
+
+/**
+ * Read everything and say what is wrong and what is missing. Read-only.
+ * → { problems: [text], actions: [{ what, sql, params }], notes: [text], hosts: [rows to hold], skipped: [rows] }
+ */
+async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv }) {
+  const problems = [];
+  const actions = [];
+  const notes = [];
+  const m = q(masterDb);
+
+  if (!SCHEMA_RE.test(masterDb)) problems.push(`the schema name "${masterDb}" is not lower-case [a-z0-9_] (1-64)`);
+  if (!DB_NAME_RE.test(String(sourceDb))) problems.push(`tenant 1's database name "${sourceDb}" is not lower-case [a-z0-9_] of at most 32 characters — the registry would refuse its row`);
+  if (!SLUG_RE.test(String(slug))) problems.push(`the slug "${slug}" is not a slug`);
+  if (masterDb === sourceDb) problems.push('the registry schema and tenant 1\'s database are the same name');
+  if (problems.length) return { problems, actions, notes, hosts: [], skipped: [] };
+
+  // ── the source: tenant 1's hosts, as the app itself selects and reads them ──
+  const { SELECT_SQL, normalize } = require('../lib/publicHosts');   // lazy: opens no pool
+  const FROM = ' FROM hosts ';
+  if (SELECT_SQL.split(FROM).length !== 2) throw new Error('lib/publicHosts.js SELECT_SQL no longer reads "FROM hosts" once — this script must be read again');
+  const [liveRows] = await conn.query(SELECT_SQL.replace(FROM, ` FROM ${q(sourceDb)}.\`hosts\` `));
+  const [allRows] = await conn.query(`SELECT id, hostname, role, status FROM ${q(sourceDb)}.\`hosts\` ORDER BY id`);
+  const liveIds = new Set(liveRows.map((r) => Number(r.id)));
+  const hosts = [];
+  const skipped = allRows.filter((r) => !liveIds.has(Number(r.id)));
+  for (const r of [...liveRows].sort((x, y) => Number(x.id) - Number(y.id))) {
+    const hostname = normalize(r.hostname);
+    const role = String(r.role).toLowerCase().trimEnd();       // lib/publicHosts.js roleOf
+    if (!hostname) { notes.push(`hosts row ${r.id}: its name is blank once normalized — the app ignores it, not copied`); continue; }
+    if (!HOST_RE.test(hostname) || !ROLES.includes(role)) {
+      problems.push(`hosts row ${r.id} is served by the app, and is not a host the registry accepts (lower-case labels, two at least, not an IP address; role app / public / portal) — read the row first; this script does not guess a name`);
+      continue;
+    }
+    const same = hosts.find((h) => h.hostname === hostname);
+    if (same && same.role === role) { notes.push(`hosts row ${r.id}: the same name and role as an earlier row once normalized — one row`); continue; }
+    if (same) { problems.push(`hosts row ${r.id} names a host an earlier row holds under another role (${same.role} / ${role}) — the registry keeps one row per name`); continue; }
+    hosts.push({ hostname, role, kind: platformZone ? kindOf(hostname, platformZone) : null });
+  }
+  // ── the source: tenant 1's app_url (the staff app's own address) ──
+  let appUrl = { source: null, value: null };
+  try {
+    const [rows] = await conn.query(`SELECT \`value\` FROM ${q(sourceDb)}.\`app_settings\` WHERE \`key\` = 'app_url'`);
+    const rowValue = rows.length && rows[0].value != null ? String(rows[0].value).trim() : '';
+    const envValue = appUrlEnv == null ? '' : String(appUrlEnv).trim();
+    if (rowValue !== '') appUrl = { source: 'the app_settings row', value: rowValue };
+    else if (envValue !== '') appUrl = { source: "env APP_URL of THIS machine (the row is blank) — confirm it is the service's value", value: envValue };
+  } catch (err) {
+    if (!err || err.code !== 'ER_NO_SUCH_TABLE') throw err;
+    appUrl = { source: null, value: null, missingTable: true };
+  }
+  if (appUrl.missingTable) notes.push('app_url host: not added — the database has no app_settings table');
+  else if (appUrl.value === null) notes.push('app_url host: not added — the setting is blank (row and env APP_URL)');
+  else {
+    const parsed = appUrlHost(appUrl.value);
+    const same = parsed.host ? hosts.find((h) => h.hostname === parsed.host) : null;
+    if (!parsed.host) notes.push(`app_url host: not added — the value from ${appUrl.source} is ${parsed.reason}`);
+    else if (same) notes.push(`app_url host: ${parsed.host} is already among the copied rows (role ${same.role}) — no second row`);
+    else {
+      notes.push(`app_url host: ${parsed.host}, from ${appUrl.source}`);
+      hosts.push({ hostname: parsed.host, role: 'app', kind: platformZone ? kindOf(parsed.host, platformZone) : null, fromAppUrl: true });
+    }
+  }
+
+  if (hosts.length && !platformZone) {
+    problems.push(`${hosts.length} host row(s) to write and env PLATFORM_APP_ZONE is not set — set PLATFORM_APP_ZONE to the platform's app zone (a host on it is kind 'platform', any other 'custom')`);
+  }
+  if (platformZone && !HOST_RE.test(platformZone)) problems.push('PLATFORM_APP_ZONE is not a host name in normal form');
+
+  // ── the target: what exists ──
+  const [[schema]] = await conn.query('SELECT COUNT(*) AS n FROM information_schema.schemata WHERE schema_name = ?', [masterDb]);
+  const schemaExists = Number(schema.n) === 1;
+  if (!schemaExists) actions.push({ what: `create schema ${masterDb}`, sql: `CREATE DATABASE ${m} DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci` });
+  const have = {};
+  if (schemaExists) {
+    const [cols] = await conn.query(
+      'SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = ? ORDER BY table_name, ordinal_position', [masterDb]);
+    for (const { t, c } of cols) (have[t] = have[t] || []).push(c);
+    for (const t of Object.keys(have)) if (!COLUMNS[t]) notes.push(`the schema holds a table this script does not know: ${t} (left alone)`);
+  }
+  for (const [table, sql] of ddl(m)) {
+    if (!have[table]) { actions.push({ what: `create table ${table}`, sql }); continue; }
+    if (have[table].join(',') !== COLUMNS[table].join(',')) {
+      problems.push(`table ${masterDb}.${table} exists with other columns (${have[table].join(', ')}) — this script never alters a table`);
+      continue;
+    }
+    for (const f of await shapeFaults(conn, masterDb, table)) {
+      problems.push(`table ${masterDb}.${table}: ${f} — this script never alters a table`);
+    }
+  }
+  if (problems.length) return { problems, actions, notes, hosts, skipped };
+
+  // ── the rows ──
+  const want1 = { id: 1, slug, db_name: sourceDb, status: 'active' };
+  let tenantRows = [];
+  if (have.tenants) [tenantRows] = await conn.query(`SELECT id, slug, db_name, status FROM ${m}.\`tenants\` ORDER BY id`);
+  const row1 = tenantRows.find((r) => Number(r.id) === 1);
+  if (!row1) {
+    const clash = tenantRows.find((r) => r.slug === slug || r.db_name === sourceDb);
+    if (clash) problems.push(`tenant ${clash.id} already holds the slug or the database name meant for tenant 1`);
+    else actions.push({ what: `insert tenant 1 (${slug}, ${sourceDb}, active)`, sql: `INSERT INTO ${m}.\`tenants\` (id, slug, db_name, status) VALUES (1, ?, ?, 'active')`, params: [slug, sourceDb] });
+  } else if (row1.slug !== want1.slug || row1.db_name !== want1.db_name || row1.status !== want1.status) {
+    problems.push(`tenant 1 exists with other values (slug ${row1.slug}, db_name ${row1.db_name}, status ${row1.status}); expected (${slug}, ${sourceDb}, active)`);
+  }
+  if (tenantRows.length > (row1 ? 1 : 0)) notes.push(`${tenantRows.length - (row1 ? 1 : 0)} other tenant row(s) exist (left alone)`);
+
+  let hostRows = [];
+  if (have.tenant_hosts) [hostRows] = await conn.query(`SELECT hostname, tenant_id, role, kind, status FROM ${m}.\`tenant_hosts\` ORDER BY hostname`);
+  const byName = new Map(hostRows.map((r) => [r.hostname, r]));
+  for (const h of hosts) {
+    if (h.kind === null) continue;                 // already a problem (no zone)
+    const r = byName.get(h.hostname);
+    if (!r) {
+      actions.push({ what: `insert host ${h.hostname} (${h.role}, ${h.kind})${h.fromAppUrl ? ' — the app_url host' : ''}`, sql: `INSERT INTO ${m}.\`tenant_hosts\` (hostname, tenant_id, role, kind, status) VALUES (?, 1, ?, ?, 'active')`, params: [h.hostname, h.role, h.kind] });
+    } else if (Number(r.tenant_id) !== 1 || r.role !== h.role || r.kind !== h.kind || r.status !== 'active') {
+      problems.push(`host ${h.hostname} exists with other values (tenant ${r.tenant_id}, ${r.role}, ${r.kind}, ${r.status}); expected (tenant 1, ${h.role}, ${h.kind}, active)`);
+    }
+  }
+  const wanted = new Set(hosts.map((h) => h.hostname));
+  for (const r of hostRows) {
+    if (Number(r.tenant_id) === 1 && !wanted.has(r.hostname)) {
+      problems.push(`tenant 1 has a host row the source does not: ${r.hostname} (${r.role}, ${r.status}) — not a day-one state; read it before going on`);
+    }
+  }
+  return { problems, actions, notes, hosts, skipped };
+}
+
+/** The registry account's statements — printed, never run. No password is known here. */
+function accountStatements({ masterDb, userName, userHost }) {
+  if (!ACCOUNT_RE.test(userName)) throw new Error('MASTER_DB_USER must be 1-32 characters of [A-Za-z0-9_]');
+  if (!ACCOUNT_HOST_RE.test(userHost)) throw new Error('MASTER_DB_HOST is not an account host');
+  const account = `'${userName}'@'${userHost}'`;
+  return [
+    `CREATE USER ${account} IDENTIFIED BY '<a new password — the value of MASTER_DB_PASSWORD>';`,
+    `GRANT SELECT ON ${q(masterDb)}.* TO ${account};`,
+  ];
+}
+
+/**
+ * CHECK (default) or --apply. `conn` is ONE mysql2 promise connection.
+ * → { ok, applied: number of statements run, pending: actions left }
+ */
+async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, slug = DEFAULT_SLUG, platformZone = null, appUrlEnv = null, userName = 'yc_registry', userHost = '%', log = console.log } = {}) {
+  const opts = { masterDb, sourceDb, slug, platformZone, appUrlEnv };
+  const rerun = `node scripts/ycMasterCreate.js${masterDb === DEFAULT_MASTER ? '' : ` --database ${masterDb}`}`;
+  log(`yc_master create — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}; tenant 1 = (${slug}, ${sourceDb})`);
+
+  // The account name is checked BEFORE anything is read or written: a bad one
+  // must not surface after --apply has already created the schema.
+  let account;
+  try {
+    account = accountStatements({ masterDb, userName, userHost });
+  } catch (err) {
+    log(`  ✗ ${err.message}`);
+    log(`\nNO-GO — 1 problem(s) above; nothing was changed. Fix them, then: ${rerun}`);
+    return { ok: false, applied: 0, pending: 0 };
+  }
+
+  let state = await inspect(conn, opts);
+  const show = (s) => {
+    for (const r of s.skipped) log(`  not copied: hosts row ${r.id} (role ${r.role}, status ${r.status})`);
+    for (const n of s.notes) log(`  note: ${n}`);
+    for (const p of s.problems) log(`  ✗ ${p}`);
+  };
+  show(state);
+  if (state.problems.length) {
+    log(`\nNO-GO — ${state.problems.length} problem(s) above; nothing was changed. Fix them, then: ${rerun}`);
+    return { ok: false, applied: 0, pending: state.actions.length };
+  }
+  log(`  host rows held for tenant 1: ${state.hosts.length}`);
+  for (const h of state.hosts) log(`    ${h.hostname}  ${h.role}  ${h.kind}${h.fromAppUrl ? '  (app_url)' : ''}`);
+  for (const a of state.actions) log(`  ${apply ? 'will' : 'would'}: ${a.what}`);
+
+  let applied = 0;
+  if (apply && state.actions.length) {
+    await conn.query('SET SESSION lock_wait_timeout = 5');
+    for (const a of state.actions) {
+      await conn.query(a.sql, a.params || []);
+      applied += 1;
+      log(`  ✓ ${a.what}`);
+    }
+    state = await inspect(conn, opts);             // the end state, read again
+    if (state.problems.length || state.actions.length) {
+      show(state);
+      for (const a of state.actions) log(`  ✗ still missing: ${a.what}`);
+      log(`\nNO-GO — the end state is not what was written (${applied} statement(s) ran). Run again to resume: ${rerun} --apply`);
+      return { ok: false, applied, pending: state.actions.length };
+    }
+  }
+
+  log('\nThe registry account (run as root, once; this script does not):');
+  for (const s of account) log(`  ${s}`);
+
+  if (state.actions.length) {
+    log(`\nGO — ${state.actions.length} step(s) to run, nothing changed yet. Next: ${rerun} --apply`);
+    return { ok: true, applied, pending: state.actions.length };
+  }
+  log(`\nGO — ${masterDb} is complete (${applied ? `${applied} statement(s) ran, end state verified` : 'nothing to do'}). Next: create the registry account above, then set MASTER_DATABASE / MASTER_DB_USER / MASTER_DB_PASSWORD on the service.`);
+  return { ok: true, applied, pending: 0 };
+}
+
+if (require.main === module) {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+  const mysql = require('mysql2');
+  const argv = process.argv.slice(2);
+  const apply = argv.includes('--apply');
+  const at = argv.indexOf('--database');
+  const masterDb = at >= 0 ? String(argv[at + 1] || '') : DEFAULT_MASTER;
+
+  const adminHost = process.env.admin_host || process.env.host;
+  const adminPort = process.env.admin_port ? Number(process.env.admin_port) : undefined;
+  const adminUser = process.env.admin_user || process.env.user;
+  const adminPass = process.env.admin_password !== undefined ? process.env.admin_password : process.env.password;
+  const sourceDb = process.env.database;
+  const slug = String(process.env.TENANT_SLUG || '').trim() || DEFAULT_SLUG;
+  const platformZone = String(process.env.PLATFORM_APP_ZONE || '').trim().toLowerCase() || null;
+
+  (async () => {
+    let conn;
+    try {
+      for (const [k, v] of Object.entries({ host: adminHost, user: adminUser, database: sourceDb })) {
+        if (!v) throw new Error(`missing connection env "${k}" (is .env present?)`);
+      }
+      try {
+        const { ensureSqlProxy } = require('./ensure-sql-proxy');
+        const proxy = await ensureSqlProxy();
+        if (proxy && proxy.status === 'failed') throw new Error(`the Cloud SQL proxy is not working: ${proxy.reason}`);
+      } catch (e) {
+        if (/proxy is not working/.test(e.message)) throw e;
+        // ensure-sql-proxy is inert without DEV_SQL_PROXY_INSTANCE — ignore.
+      }
+      conn = mysql
+        .createConnection({
+          host: adminHost, ...(adminPort ? { port: adminPort } : {}), user: adminUser, password: adminPass,
+          database: sourceDb, timezone: 'Z', connectTimeout: 15_000,
+        })
+        .promise();
+      const r = await run(conn, {
+        apply, masterDb, sourceDb, slug, platformZone, appUrlEnv: process.env.APP_URL || null,
+        userName: process.env.MASTER_DB_USER || 'yc_registry', userHost: process.env.MASTER_DB_HOST || '%',
+      });
+      process.exitCode = r.ok ? 0 : 1;
+    } catch (err) {
+      console.log(`\n${err.message}\n\nNO-GO — could not ${conn ? 'finish' : 'start'}. Nothing was changed unless a ✓ line says so. Run again to resume.`);
+      process.exitCode = 1;
+    } finally {
+      if (conn) await conn.end().catch(() => {});
+    }
+  })();
+}
+
+module.exports = { run, inspect, ddl, shapeFaults, accountStatements, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER };

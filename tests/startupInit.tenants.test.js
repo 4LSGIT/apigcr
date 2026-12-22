@@ -219,6 +219,58 @@ test('the REAL lookup: the implicit tenant boots on the pool startup/db exports;
   expect(logged).toMatch(/storage provider read failed for tenant 2 \(second\)/);
 });
 
+describe('T8a: a tenant the registry adds after boot', () => {
+  test('init registers ONE hook; it runs the per-tenant steps for that tenant only, in its ambient', async () => {
+    const hooks = [];
+    await init({ getDb, platformDb: () => SINK, onAdded: (fn) => hooks.push(fn) });
+    await settle();
+    expect(hooks).toHaveLength(1);
+    reconciled.length = 0; refreshed.length = 0; order.length = 0;
+    hooks[0](B);
+    await settle();
+    expect(order).toEqual(['ro:2:2', 'report:2:2', 'refresh:2']);   // pools before the storage read, tenant 2 only
+    expect(refreshed).toEqual([{ db: POOLS.get(B), ambient: B }]);
+    expect(reconciled).toEqual([{ db: POOLS.get(B), opts: { trigger: 'boot' }, ambient: B }]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  test('with the REAL lookups the added tenant has no database: every step is an alert on the platform sink, nothing throws, tenant 1 is not touched', async () => {
+    const hooks = [];
+    await realInit({ platformDb: () => SINK, onAdded: (fn) => hooks.push(fn) });
+    await settle();
+    reconciled.length = 0; refreshed.length = 0; alert.mockClear();
+    expect(() => hooks[0](B)).not.toThrow();
+    await settle();
+    expect(reconciled).toEqual([]);
+    expect(refreshed).toEqual([]);
+    expect(alert.mock.calls.map(([db, o]) => [db, o.kind, o.group_key, o.severity, o.context.tenant.id])).toEqual([
+      [SINK, 'boot_step_failed', 'boot_step_failed:read-only and report pools:2', 'error', 2],
+      [SINK, 'boot_step_failed', 'boot_step_failed:storage provider read:2', 'error', 2],
+      [SINK, 'boot_step_failed', 'boot_step_failed:custom-field reconcile:2', 'error', 2],
+    ]);
+    for (const [, o] of alert.mock.calls) expect(o.message).toMatch(/no database for tenant 2/);
+  });
+
+  test('maintenance: the added tenant gets its pools and storage read, no reconcile', async () => {
+    const hooks = [];
+    await init({ getDb, platformDb: () => SINK, onAdded: (fn) => hooks.push(fn) });
+    await settle();
+    process.env.MAINTENANCE_MODE = '1';
+    reconciled.length = 0; refreshed.length = 0;
+    hooks[0](B);
+    await settle();
+    expect(refreshed).toEqual([{ db: POOLS.get(B), ambient: B }]);
+    expect(reconciled).toEqual([]);
+  });
+
+  test('with no seam the hook is registered with lib/tenantRegistry itself', async () => {
+    const reg = require('../lib/tenantRegistry');
+    const before = reg._test().hooks;
+    await init({ getDb, platformDb: () => SINK });
+    expect(reg._test().hooks).toBe(before + 1);
+  });
+});
+
 test('with no seams at all the sink is lib/platformDb\'s: the implicit tenant\'s main pool', async () => {
   await realInit();
   expect(setAlertSpy).toHaveBeenCalledWith(mockMain);

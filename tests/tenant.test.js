@@ -122,9 +122,10 @@ describe('the test seam', () => {
     expect(fresh({ NODE_ENV: 'production' })._test).toBeUndefined();
     expect(fresh({ NODE_ENV: undefined })._test).toBeUndefined();
     expect(fresh({ JEST_WORKER_ID: undefined })._test).toBeUndefined();
-    // and nothing else on the module can make a tenant
+    // and nothing else on the module can make a tenant — but claimRegistry(), which is the
+    // registry loader's, once (T8a: tests/tenantRecords.test.js, tests/tenantSpine.sweep.test.js)
     expect(Object.keys(fresh({ NODE_ENV: 'production' })).sort())
-      .toEqual(['all', 'ambientOrSoleOrNull', 'byId', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'resolveHost', 'run']);
+      .toEqual(['active', 'all', 'ambientOrSoleOrNull', 'byId', 'claimRegistry', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'record', 'resolveHost', 'run']);
   });
 });
 

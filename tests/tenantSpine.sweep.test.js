@@ -79,20 +79,25 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
   tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
-  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
+  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
-// A require of one of the three pool modules, any spelling of the path.
-const POOL_REQ = /(?:require|import)\s*\(\s*['"`][^'"`]*startup\/(db|dbReadonly|dbReport)(?:\.js)?['"`]\s*\)/g;
+// A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
+// control-plane pool startup/dbMaster.
+const POOL_REQ = /(?:require|import)\s*\(\s*['"`][^'"`]*startup\/(db|dbReadonly|dbReport|dbMaster)(?:\.js)?['"`]\s*\)/g;
 // …and, from inside startup/ itself, the sibling form require('./db').
-const POOL_REQ_SIBLING = /(?:require|import)\s*\(\s*['"`]\.\/(db|dbReadonly|dbReport)(?:\.js)?['"`]\s*\)/g;
+const POOL_REQ_SIBLING = /(?:require|import)\s*\(\s*['"`]\.\/(db|dbReadonly|dbReport|dbMaster)(?:\.js)?['"`]\s*\)/g;
 const POOL_REQUIRERS = {
   // lib/tenantDb.js ALONE (T3 removed lib/firmConfig.js's and lib/publicHosts.js's lazy captures).
   db: ['lib/tenantDb.js'],
   dbReadonly: ['lib/tenantDb.js', 'startup/dbReport.js'],     // dbReport's own fallback to the read-only pool
   dbReport: ['lib/tenantDb.js'],
+  // T8a: the registry's own pool — the loader alone, lazily, and only when MASTER_DATABASE is set.
+  // Not a tenant's pool: lib/tenantDb.js never hands it out.
+  dbMaster: ['lib/tenantRegistry.js'],
 };
 
 // req.tenant readers: file → the exact code lines (trimmed) that name a .tenant property.
@@ -205,7 +210,7 @@ const isCommentLine = (line) => /^\s*(\/\/|\*|\/\*)/.test(line);
 
 function sweep() {
   const files = [...DIRS.flatMap((d) => walk(d, [])), 'server.js'];
-  const found = { tenant: [], tenantDb: [], platformDb: [], prop: {}, pools: { db: [], dbReadonly: [], dbReport: [] } };
+  const found = { tenant: [], tenantDb: [], platformDb: [], prop: {}, pools: { db: [], dbReadonly: [], dbReport: [], dbMaster: [] } };
   for (const rel of files) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     if (rel !== 'server.js') {
@@ -646,4 +651,49 @@ test('no test calls a factory on its default lookup without the pool modules moc
   // not vacuous: every factory is really called from tests
   expect(Object.keys(byFactory).sort()).toEqual(FACTORIES.map((f) => f.mod).sort());
   expect(seen).toBeGreaterThan(20);
+});
+
+// ── T8a: the registry's write side and its records ──────────────────────────
+describe('T8a: who may register a tenant, and who reads a record', () => {
+  const files = [...DIRS.flatMap((d) => walk(d, [])), 'server.js'];
+  const src = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const codeLines = (rel, re) => src(rel).split('\n').map((l) => l.trim()).filter((l) => re.test(l) && !/^(\/\/|\*|\/\*)/.test(l));
+  const where = (re) => Object.fromEntries(files.map((f) => [f, codeLines(f, re)]).filter(([, l]) => l.length));
+
+  test('claimRegistry is called by lib/tenantRegistry.js alone, on one line; nothing else can reach apply()', () => {
+    expect(where(/claimRegistry/)).toEqual({
+      'lib/tenant.js': [
+        'function claimRegistry() {',
+        "if (registryClaimed) throw new Error('tenant.claimRegistry: the registry is already claimed');",
+        'const api = { isTenant, implicit, all, active, byId, record, claimRegistry, resolveHost, run, current, must, currentOrOnly, ambientOrSoleOrNull, countNoAmbient, noAmbientSites };',
+      ],
+      'lib/tenantRegistry.js': ['const port = tenant.claimRegistry();'],
+    });
+    // apply is not exported: the only door is the claim
+    expect(Object.keys(require('../lib/tenant'))).not.toContain('apply');
+    expect(where(/\.apply\(\{/)).toEqual({ 'lib/tenantRegistry.js': ['const res = port.apply({ tenants, hosts });'] });
+  });
+
+  test('NOTHING in production reads tenant.record() yet (T8b\'s pool factory is its first reader)', () => {
+    expect(where(/\b(?:tenant|tenants)\.record\(/)).toEqual({});
+    expect(where(/\brecord\(/)['lib/tenant.js']).toEqual(['function record(t) {']);
+  });
+
+  test('tenant.active() has one caller: the tick fan-out', () => {
+    expect(where(/\b(?:tenant|tenants)\.active\(/)).toEqual({ 'lib/tickFanOut.js': ["if (mayFanOut(req)) return tenants.active();   // a suspended firm's jobs do not run (T8a)"] });
+  });
+
+  test('lib/tenantRegistry is required by server.js and startup/init.js alone; boot() and enabled() are server.js\'s', () => {
+    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/tenantRegistry(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['server.js', 'startup/init.js']);
+    expect(Object.keys(where(/tenantRegistry\.(?:boot|enabled|refresh)\(/))).toEqual(['server.js']);
+    expect(codeLines('server.js', /tenantRegistry\./)).toEqual([
+      'tenantRegistry.onAdded((t) => require("./lib/publicHosts").prime(t));',
+      'if (!tenantRegistry.enabled()) {',
+      'tenantRegistry.boot().then(listen, (err) => {',
+    ]);
+  });
+
+  test('the switch is read in two files: the loader and its pool', () => {
+    expect(Object.keys(where(/MASTER_DATABASE|MASTER_DB_USER|MASTER_DB_PASSWORD/)).sort()).toEqual(['lib/tenantRegistry.js', 'startup/dbMaster.js']);
+  });
 });

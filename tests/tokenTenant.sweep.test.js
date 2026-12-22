@@ -82,6 +82,7 @@ describe('who asks whether jest is running (lib/, routes/, services/, startup/, 
     'lib/processAlertMeta.js': 'NODE_ENV as the environment LABEL on an alert; no branch',
     'lib/publicHosts.js': 'never lazy-open a pool under jest (refresh)',
     'lib/tenant.js': 'the no-ambient tally stays off under jest; the _test seam exists only under jest',
+    'lib/tenantRegistry.js': 'never lazy-open the control-plane pool under jest (a load fails instead)',
     'lib/tokenTenant.js': 'the one request-tenant allowance (ofHolder)',
   };
   const WIDE = [...FILES, ...walk('startup'), 'server.js'].sort();

@@ -5128,19 +5128,132 @@ per tenant (below).
 T4a (12-20): the auth path's process-wide caches and throttles answer per
 tenant (below). T4b (12-20): so do the data caches, the in-flight slots and
 the id-keyed route limiters (below).
+T8a (12-22): the registry can be read from a control-plane database
+(`yc_master`), behind a switch that is off (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
 **`lib/tenant.js`** (its header is the contract). A tenant is a frozen
 `{id, slug}` the registry made; `isTenant(x)` is identity (a WeakSet), never
-shape — a look-alike built from a request is not a tenant. Registry in
-IMPLICIT mode until `yc_master` (T8): one tenant, id 1, slug env `TENANT_SLUG`
-(default `4lsg`; not a slug → the load throws). `all()`, `byId(id)`,
-`implicit()`, `resolveHost(host)` — the implicit tenant for every host today;
-T8 replaces its body (unknown host = throw, invariant 5), callers unchanged,
-synchronous. The ambient is an AsyncLocalStorage: `run(tenant, fn)` (refuses a
-non-registry object), `current()` (or null), `must()` (or throws `NO_TENANT`);
-a run inside a run is allowed, inner wins.
+shape — a look-alike built from a request is not a tenant. The implicit
+tenant is made at load: id 1, slug env `TENANT_SLUG` (default `4lsg`; not a
+slug → the load throws). `all()` and `byId(id)` answer LIVE tenants,
+`active()` the active ones, `implicit()`, `resolveHost(host)` — the implicit
+tenant for every host today; T8c replaces its body (unknown host = refused,
+invariant 5), callers unchanged, synchronous. The ambient is an
+AsyncLocalStorage: `run(tenant, fn)` (refuses a non-registry object),
+`current()` (or null), `must()` (or throws `NO_TENANT`); a run inside a run is
+allowed, inner wins.
+
+**The registry (T8a)** — `lib/tenantRegistry.js` (loader), `startup/dbMaster.js`
+(its pool), `scripts/ycMasterCreate.js` (creates the schema; DDL recorded in
+`ref/migrations/2026-12-22_yc_master_create.sql`; the table and column
+COMMENTs are the schema's documentation).
+- **Two sources, one switch.** Env `MASTER_DATABASE` (+ `MASTER_DB_USER` /
+  `MASTER_DB_PASSWORD`, an account with SELECT on that schema only; same
+  server as the main pool). UNSET — production today — the registry is the
+  one implicit tenant: no pool, no query, no timer, no log line, `listen()`
+  on the same line as before. SET: `server.js` calls `tenantRegistry.boot()`
+  and listens only when a load is installed (3 attempts, then
+  `process.exit(1)`; the boot log carries a code and a tenant id, never a
+  row's text or an env value); the loader then refreshes every 60 s (unref'd
+  timer, one load in flight). What the exit costs depends on why the process
+  started: on a DEPLOY Cloud Run keeps the old revision; on a COLD START of
+  the serving revision (scale from zero, a replaced instance) nothing older
+  exists, so the instance does not come up until the registry loads — a
+  refused load is then an outage. Hence the two guards below: the tables'
+  CHECK constraints, and setting ONE tenant aside instead of refusing.
+  Requiring the loader takes `tenant.claimRegistry()` at module load, switch
+  set or not; its `_test` seam exists only under jest.
+- **Objects vs records.** A tenant object is made once per id and never
+  changes or goes away, so identity (`=== implicit()`, WeakMap keys, `t.id`
+  cache keys) survives every reload. The mutable part is `tenant.record(t)`:
+  a frozen snapshot `{dbName, status, credentialRef, hosts:[{hostname, role,
+  kind}]}`, new per load, null once the row is gone or set aside. Nothing in production
+  reads `record()` yet (sweep-pinned; T8b's pool factory is first). Only the
+  loader can write: `tenant.claimRegistry()` hands `{apply}` to one caller per
+  process.
+- **Live.** `active` and `suspended` rows are live (`all()`, `byId()`);
+  `active()` drops the suspended — the tick fan-out uses it, so a suspended
+  firm's jobs do not run. `provisioning`, a row that is gone, or a row set
+  aside (next bullet) is an object that is not live. Tenant 1 must be
+  `active`: suspended, it would drop out of the fan-out with the platform's
+  own jobs, so the load is refused (`implicit_not_active`).
+- **A load is all or nothing.** Both tables are read on ONE connection inside
+  `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY` (as of one moment;
+  each statement and the whole read bounded; the connection released only
+  after a clean COMMIT, destroyed otherwise), every row checked before
+  anything changes, then installed in one synchronous step or not at all.
+  - **Refused whole** (`TENANT_REGISTRY_REFUSED`, with a `rule` and a tenant
+    id, never a row's text): any fault in tenant 1's own row or hosts (it must
+    be present, `active`, under the implicit slug, in env `database`), an
+    unusable or repeated id, the same slug / `db_name` / host name on two
+    rows, a host naming a tenant the load does not carry, a slug that changed
+    for a known id or a new id under a known object's slug.
+  - **One tenant set aside** (quarantined; the rest of the load is installed):
+    a fault of that tenant's own row or hosts — a slug that is not one or is
+    reserved (`RESERVED_SLUGS` in `lib/tenant.js`), a `db_name` that is not
+    lower-case `[a-z0-9_]` of ≤ 32 characters (lock names are suffixed with
+    the schema — `lib/dbLock.js`), an unknown status, a host of its own not in
+    normal form or of an unknown role / kind / status. It is not live for
+    that load — no record, none of its hosts — exactly like a row that left;
+    one error alert `tenant_registry_tenant_quarantined` with the rule and
+    the id (again only if the rule changes — per process: each instance
+    alerts once, a new instance once at its boot). Its object IS made when its id
+    and slug are usable, so the one-tenant count below moves all the same;
+    with a bad or reserved slug no object is made (a slug is fixed when the
+    object is made).
+  - **A host name** is lower-case labels, at least two, the last not all
+    digits: no port, no trailing dot, no `localhost`, no IP literal. One rule
+    in three places — `lib/tenant.js`, the script, the CHECK on
+    `tenant_hosts.hostname` — pinned against each other in
+    `tests/ycMasterCreate.mysql.test.js`.
+  - **The engine is the first gate**: every enumeration (`tenants.status`,
+    `tenant_hosts.role` / `kind` / `status`, `tenant_credentials.role`) and
+    every name shape is a case-sensitive CHECK — the tables are
+    `utf8mb4_general_ci`, under which `Active` = `active`.
+- **Slugs are per process.** An object's slug is fixed when it is made. A
+  slug renamed, or reused under another id, refuses every load on instances
+  that already know it (they keep their last good registry) while a new
+  instance accepts it — a split fleet. Never rename or reuse a slug; if it
+  happened, restart every instance.
+- **Failure policy.** A refresh that fails or is refused keeps the last good
+  registry and alerts on the platform sink (`tenant_registry_load_failed`: the
+  first transient failure in a row a warning, a repeat or a refusal an error;
+  a code and a tenant id only). A tenant that stops being live is applied and
+  alerted as an error (`tenant_registry_tenant_left`); `active → suspended` is
+  not that. A live tenant that is set aside has left the same way, and its
+  quarantine alert stands for that one.
+- **Added tenants.** `tenantRegistry.onAdded(fn)` runs fn once per tenant, in
+  its ambient, the first time a load finds it live (at boot for the tenants
+  of the first load). The hooks are STARTED before listen, not finished: a
+  hook's promise is not awaited, so the first requests can arrive while a new
+  tenant's host list is still loading. T8c must await a tenant's
+  `publicHosts.prime` before it resolves a host to that tenant.
+  `startup/init.js` registers its per-tenant steps and `server.js` its
+  `publicHosts.prime`; registering after a load is installed throws
+  (`TENANT_REGISTRY_HOOK_LATE`). A hook that throws or rejects is
+  `tenant_added_hook_failed`. Until T8b such a tenant has no database:
+  init's steps each report `boot_step_failed` themselves and the process
+  goes on; `server.js`'s prime does not go through that — it never rejects,
+  and fails as a host list that did not load.
+- **Expected noise if the switch is set with a second live tenant before
+  T8b**: `boot_step_failed` once per init step (three; two under
+  maintenance) for that tenant at every process start, and — while it is
+  `active` — `tick_tenant_failed` each minute. Not a fault to chase; the
+  reason not to do it.
+- **THE COUNT THAT ENDS THE ONE-TENANT ANSWER** (`currentOrOnly`,
+  `ambientOrSoleOrNull`, below) is tenant OBJECTS ever made in the process —
+  not live tenants — and never goes back to one. So inserting a `tenants` row
+  in ANY status, `provisioning` included, is the production switch: within one
+  refresh (≤ 60 s) every instance throws `NO_TENANT` at every no-ambient site.
+  The no-ambient list must be empty, and its log proven to fire, BEFORE the
+  first second row is inserted — not before that tenant is activated.
+  Instances refresh on their own timers, so for up to 60 s they differ.
+- `resolveHost` does not read the host records yet (T8c), `lib/tenantDb.js`
+  still refuses every tenant but the implicit one (T8b), and nothing reads
+  `tenant_credentials`. `lib/platformDb.js` is unchanged: the sink is the
+  implicit tenant's main pool.
 
 **`lib/tenantDb.js`**: `getDb` / `getRoDb` / `getReportDb(tenant)` — refuse
 whatever `isTenant` rejects (invariant 4); for the implicit tenant the SAME

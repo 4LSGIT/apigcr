@@ -239,6 +239,14 @@ Gates beyond Commands & gates below, every model:
   review, 2026-10-28). Before landing one, grep `jest.mock('../lib/<module>'`
   and give those factories the real export via `jest.requireActual`; never make
   the check pass when the export is missing.
+- jest runs a `describe.skip` callback to collect its tests, so a gated twin's
+  describe body must not dereference what the gate withheld (`TWIN.config` when
+  `!TWIN.ok`): the suite fails to RUN exactly where the URL is unset — CI — and is
+  green in every run that sets it (tenancy T8a, caught by the full suite,
+  2026-12-22). Run a new twin three ways: URL unset, a refused URL, the scratch one.
+  And `jest.isolateModules` does not cover a `require` made lazily AFTER its
+  callback returned — the late require resolves in the outer registry; use
+  `jest.resetModules()` and require inside the test instead.
 - A test that lifts a shell function out BY NAME (`fnSrc(SHELL, 'fn')`, run in a
   bare vm) has to supply whatever the function calls, so a new call breaks a suite
   nobody opened. Sweep tests for every changed function's name, not only the

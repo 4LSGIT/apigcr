@@ -111,6 +111,21 @@ describe('two tenants in the registry', () => {
       ]);
     });
 
+    test('T8a: a SUSPENDED tenant is live but not fanned out to — its jobs do not run; active again, it is', () => {
+      tenant._test({ setRecord: [B, { status: 'suspended' }] });
+      try {
+        expect(tenant.all()).toEqual([A, B]);
+        expect(tickFanOut.plan({ tenant: A, auth: INTERNAL }, 'process-jobs')).toEqual([A]);
+        expect(tickFanOut.plan({ tenant: A, auth: SCOPED }, 'process-jobs')).toEqual([A]);
+        // still two live tenants: a key that may not fan out is still the alert
+        expect(tickFanOut.plan({ tenant: A, auth: ROUTE_ONLY }, 'process-jobs')).toBeNull();
+        expect(mockAlerts.map((a) => a.o.context.tenants)).toEqual([2]);
+      } finally {
+        tenant._test({ setRecord: [B, { status: 'active' }] });
+      }
+      expect(tickFanOut.plan({ tenant: A, auth: INTERNAL }, 'process-jobs')).toEqual([A, B]);
+    });
+
     test('no auth at all, or a request with no tenant → null, no alert, no throw', () => {
       expect(tickFanOut.plan({ tenant: A }, 'process-jobs')).toBeNull();
       expect(tickFanOut.plan({ auth: INTERNAL }, 'process-jobs')).toBeNull();     // two tenants: no jest allowance

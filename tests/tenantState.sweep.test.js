@@ -70,8 +70,10 @@ const STATE = {
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
-  'lib/tenant.js': { made: 'P', byIdMap: 'P', counting: 'P' },
+  'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', registryClaimed: 'P', counting: 'P' },
   'lib/tenantDb.js': { handedOut: 'P' },
+  // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
+  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },

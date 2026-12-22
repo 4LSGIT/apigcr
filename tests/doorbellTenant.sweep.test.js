@@ -145,7 +145,7 @@ describe('who names a task\'s tenant', () => {
       'lib/tenant.js': [
         'function ambientOrSoleOrNull(hint) {',
         'try { noteNoAmbient(hint, ambientOrSoleOrNull); } catch (_) {  }',   // the tally is told which entry it came through
-        'const api = { isTenant, implicit, all, byId, resolveHost, run, current, must, currentOrOnly, ambientOrSoleOrNull, countNoAmbient, noAmbientSites };',
+        'const api = { isTenant, implicit, all, active, byId, record, claimRegistry, resolveHost, run, current, must, currentOrOnly, ambientOrSoleOrNull, countNoAmbient, noAmbientSites };',
       ],
     });
   });

@@ -377,7 +377,8 @@ describe('T4b: the write-path data caches hold nothing outside a tenant\'s slot'
     expect(callers(/refreshConfigured\(/)).toEqual({
       'routes/api.appSettings.js': ["if (out.changed && key === 'storage_provider') await require('../services/documentSourceService').refreshConfigured(req.db);"],
       'services/documentSourceService.js': ['async function refreshConfigured(db) {'],
-      'startup/init.js': ["require('../services/documentSourceService').refreshConfigured(getDb(t)));"],
+      // T8a: the first line is the same read for a tenant the registry adds after boot (its hook)
+      'startup/init.js': ["require('../services/documentSourceService').refreshConfigured(getDb(x)), [t]);", "require('../services/documentSourceService').refreshConfigured(getDb(t)));"],
     });
   });
 });

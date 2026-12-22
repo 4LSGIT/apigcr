@@ -196,6 +196,12 @@ app.use(require("./routes/pageLanding").pageHostMiddleware());
 // Not awaited: listen() must not depend on the database. Never rejects.
 // Per registry tenant, each named: there is no ambient at load.
 for (const t of tenant.all()) require("./lib/publicHosts").prime(t);
+// A tenant the registry adds later (lib/tenantRegistry.js — at boot for the
+// tenants of its first load, afterwards on a refresh) is primed the same way:
+// started, not awaited, so listen() can run before that tenant's list is in.
+// With MASTER_DATABASE unset this keeps a function and nothing ever calls it.
+const tenantRegistry = require("./lib/tenantRegistry");
+tenantRegistry.onAdded((t) => require("./lib/publicHosts").prime(t));
 app.use(
   express.static(path.join(__dirname, "public"), {
     setHeaders: (res, path, stat) => {
@@ -318,10 +324,29 @@ console.log("db ready");
 
 // Set port and start the server
 const PORT = process.env.PORT || 8080;
-app.listen(PORT, () => {
-  console.log('Node runtime:', process.version);
-  console.log(`Server is running on port ${PORT}.`);
-  if (process.env.ENVIRONMENT == "development") {
-    console.log(`visit http://localhost:${PORT}/`);
-  }
-});
+function listen() {
+  app.listen(PORT, () => {
+    console.log('Node runtime:', process.version);
+    console.log(`Server is running on port ${PORT}.`);
+    if (process.env.ENVIRONMENT == "development") {
+      console.log(`visit http://localhost:${PORT}/`);
+    }
+  });
+}
+// The tenant registry (lib/tenantRegistry.js). MASTER_DATABASE unset: the one
+// implicit tenant, and listen() runs here and now, as it always did. Set: the
+// registry is read from the control-plane database FIRST and the process
+// listens only once a load is installed — a boot that cannot read it, or whose
+// load is refused, exits non-zero and never serves as one tenant while the
+// registry says otherwise. On a deploy Cloud Run then keeps the old revision;
+// on a cold start of the serving revision there is nothing older to keep, and
+// the instance does not come up until the registry loads. The line below
+// prints codes and a tenant id only (boot() builds the message from them).
+if (!tenantRegistry.enabled()) {
+  listen();
+} else {
+  tenantRegistry.boot().then(listen, (err) => {
+    console.error('[boot] tenant registry not loaded — exiting:', err && err.message);
+    process.exit(1);
+  });
+}

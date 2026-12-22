@@ -69,9 +69,9 @@ function stepFailed(label, t, err, platformDb) {
  * and the loop goes on. A promise the step returns is not awaited (boot must
  * not wait on a database); its rejection is reported the same way.
  */
-function forEachTenant(label, platformDb, step) {
+function forEachTenant(label, platformDb, step, only) {
   const tenant = require('../lib/tenant');
-  for (const t of tenant.all()) {
+  for (const t of only || tenant.all()) {
     try {
       const out = tenant.run(t, () => step(t));
       if (out && typeof out.catch === 'function') {
@@ -83,17 +83,31 @@ function forEachTenant(label, platformDb, step) {
   }
 }
 
-// The four options are test seams (a second registry tenant has no pool
-// before T8, and no test may open a real one). A pool passed the old way is
+// The five options are test seams (a second registry tenant has no pool
+// before T8b, and no test may open a real one). A pool passed the old way is
 // refused rather than ignored.
 module.exports = async function init({
   getDb = require('../lib/tenantDb').getDb,
   getRoDb = require('../lib/tenantDb').getRoDb,
   getReportDb = require('../lib/tenantDb').getReportDb,
   platformDb = require('../lib/platformDb').platformDb,
+  onAdded = require('../lib/tenantRegistry').onAdded,
   query,
 } = {}) {
   if (typeof query === 'function') throw new TypeError('startup/init no longer takes a pool');
+  // A tenant the registry adds AFTER this ran (lib/tenantRegistry.js: at boot
+  // for the tenants of its first load, later on a refresh) gets the same
+  // per-tenant steps, for itself only, each reported like the ones below — a
+  // tenant that has no database yet fails its steps into alerts and the
+  // process goes on. With MASTER_DATABASE unset nothing ever calls this.
+  onAdded((t) => {
+    forEachTenant('read-only and report pools', platformDb, (x) => { getRoDb(x); getReportDb(x); }, [t]);
+    forEachTenant('storage provider read', platformDb, (x) =>
+      require('../services/documentSourceService').refreshConfigured(getDb(x)), [t]);
+    if (require('../lib/maintenance').isOn()) return;
+    forEachTenant('custom-field reconcile', platformDb, (x) =>
+      require('../services/fieldDefReconciler').scheduleReconcile(getDb(x), { trigger: 'boot' }), [t]);
+  });
   // The read-only and report pools are CREATED here, at boot, for every
   // tenant — a require, no I/O. Before T2 routes/api.readonly.js and
   // services/reportService.js required them at load, and startup/dbReport's

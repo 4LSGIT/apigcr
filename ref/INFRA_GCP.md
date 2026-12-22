@@ -213,6 +213,14 @@ export command). Non-secret values inline.
   since `services/dropboxServiceLegacy.js` was deleted (2026-12-19; Dropbox auth is
   a Connections credential) — all five can come off the service.
 - **AI / misc:** `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `BADGE_DEVICE_TOKEN`
+- **Tenant registry (all unset in production — the registry is the one implicit
+  tenant):** `MASTER_DATABASE` is the switch: set, the service reads its tenants from
+  that schema before it listens (`lib/tenantRegistry.js`; three failed loads exit 1) and
+  needs `MASTER_DB_USER` / `MASTER_DB_PASSWORD` (secret), an account with SELECT on that
+  schema only, on the main pool's own target. Set the three together — the switch
+  without its account stops the boot. Rollback = unset the switch. `PLATFORM_APP_ZONE`
+  is read by `scripts/ycMasterCreate.js` alone (the platform's app zone, to tell a
+  platform host from a custom one); the service does not read it.
 - **Alerting:** `ALERT_LAST_RESORT_URL` (secret — the URL is the credential) — the
   last-resort webhook `lib/alertLastResort.js` posts a fixed, content-free JSON to when a
   CRITICAL alert's email and SMS both failed (the database down is the main case). A

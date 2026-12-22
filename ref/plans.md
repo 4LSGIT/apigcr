@@ -229,12 +229,18 @@ MySQL-native).
 
 ### Registry (`yc_master`)
 
-    tenants:      id (immutable), slug, db_name, status, db_cluster_id,
-                  credential_ref, created_at
-    tenant_hosts: hostname (UNIQUE, normalized), tenant_id,
-                  role app|pages, type platform|custom, status, verified_at
+    tenants:      id (immutable), slug, db_name, status, credential_ref
+    tenant_hosts: hostname (PRIMARY KEY, normalized), tenant_id,
+                  role app|public|portal, kind platform|custom, status
+    tenant_credentials: tenant_id, role app|ro|report, username, password_enc
 
-Day-one rows for 4lsg: `app.4lsg.com` (app/custom — unchanged behavior),
+The tables as built are in `ref/migrations/2026-12-22_yc_master_create.sql`
+(`scripts/ycMasterCreate.js` creates them and copies tenant 1's rows: the
+hosts its own `hosts` table serves, plus the `app_url` host as an app host, its kind decided by the platform zone
+like every other row). A
+new concern (billing, flags, usage) is a new table keyed by `tenant_id`. The
+sketch this section started from named these day-one rows for 4lsg:
+`app.4lsg.com` (app/custom — unchanged behavior),
 `4lsg.yisracase.com` (app/platform), `4lsg.yisrapage.com` (pages/platform),
 `4lsg.com` (pages/custom, primary). The public platform domain is a separate
 registrable domain, `yisrapage.com` (ruled 2026-11-29 — amendment 6 below), so
@@ -472,8 +478,23 @@ time-limited), never a bypass account.
   `startup/dbReport.js` exports the read-only pool itself when its account is
   unset); a read-only or report pool module that throws at require is an
   alerted boot step, not a failed boot (only the main pool fails fast).
-  Decided along the way: `yc_master` comes LAST of P0 — until
-  then the registry is that one implicit tenant; `resolveHost` is synchronous,
+  The registry itself is built and DARK (T8a): `lib/tenantRegistry.js` reads
+  `yc_master` only when env `MASTER_DATABASE` is set, which production does
+  not; unset, the registry is the one implicit tenant as before. Two things it
+  fixes for the slices after it: the one-tenant answer of `lib/tenant.js`
+  ends when the process has made a SECOND tenant object, in any status, and
+  never returns — so the first second `tenants` row, `provisioning` included,
+  turns `NO_TENANT` on at every no-ambient site within a minute on every
+  instance (the no-ambient list must be empty, and its log proven to fire,
+  before that row and not before activation); and a row the loader cannot
+  accept sets that one tenant aside with an alert, while a fault in tenant 1's
+  row or one no single tenant owns refuses the whole load — running instances
+  keep the last good registry, a cold start exits. Left for the next slices:
+  the pool factory reading `tenant_credentials` (T8b), the resolver (T8c: it
+  must await a tenant's `prime` before routing to it; the run.app host is its
+  to map, not a registry row), and the registry account `yc_registry`, which
+  Fred creates. Decided along the way: `yc_master` comes LAST of P0 — until
+  it is switched on the registry is that one implicit tenant; `resolveHost` is synchronous,
   so the `yc_master` registry is loaded in the process ahead of requests (the
   `lib/publicHosts.js` pattern), never read per request; an unknown host is
   answered explicitly (the front door's 421), not thrown; a host selects a
