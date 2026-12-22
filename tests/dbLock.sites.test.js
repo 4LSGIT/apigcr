@@ -5,12 +5,13 @@
  * against tests/helpers/lockSessions.js (per-session MySQL lock semantics).
  *
  *   - routes/booking.js bookUnderLock and routes/manage.js reschedule share
- *     'book:<provider>' and DOUBLE-take it for the T5 rollout: the
- *     per-database name first, then the bare one, on the pinned connection;
- *     released in reverse on success, on a slot gone and on a thrown body; a
- *     bare name the old revision holds releases the suffixed one at once and
- *     the route answers what it answers today for a busy lock (a thrown
- *     error → 500), with nothing booked.
+ *     'book:<provider>': ONE take of the per-database name on the pinned
+ *     connection (Tenancy T5b — the bare name of the T5 rollout is gone),
+ *     released on success, on a slot gone and on a thrown body; the name
+ *     held elsewhere is the route's busy answer (a thrown error → 500), with
+ *     nothing booked; a bare name held elsewhere blocks nothing. A
+ *     connection that may still hold the lock — a failed RELEASE, or a
+ *     GET_LOCK that threw — is destroyed, never pooled.
  *   - routes/api.keyTasks.js takes 'yc_key_tasks_<root>' SINGLE: the
  *     per-database name only, 5 s wait — a bare name held elsewhere does not
  *     block it; the suffixed one held is the route's 503.
@@ -53,18 +54,18 @@ const apptService = require('../services/apptService');
 const availability = require('../services/availabilityService');
 const brandService = require('../services/brandService');
 
-const OK_STEPS = (base, s = 'conn#1') => [
-  [s, 'GET', 'suffixed', base], [s, 'GET', 'bare', base],
-  [s, 'RELEASE', 'bare', base], [s, 'RELEASE', 'suffixed', base],
+const OK_STEPS = (base, s = 'conn#1') => [[s, 'GET', 'suffixed', base], [s, 'RELEASE', 'suffixed', base]];
+// The statements themselves, byte for byte, as [sql, params].
+const OK_SQL = (base, wait, alias = 'lockAcquired') => [
+  [dbLock.getLockSql(alias), [base, base, base, wait]],
+  [dbLock.RELEASE_SQL, [base, base, base]],
 ];
-const REFUSED_STEPS = (base, s = 'conn#1') => [
-  [s, 'GET', 'suffixed', base], [s, 'GET', 'bare', base], [s, 'RELEASE', 'suffixed', base],
-];
+const lockSql = (log) => log.filter(([, s]) => /GET_LOCK|RELEASE_LOCK/.test(s)).map(([, sql, params]) => [sql, params]);
 
 // The pinned connection with statements that fail: a lost socket on RELEASE,
-// and/or on the bare GET (with RELEASE also failing, acquire() then throws
-// with dbLockMayBeHeld — the connection may still hold the suffixed name).
-function failingConnections(pool, { releaseThrows = false, bareGetThrows = false } = {}) {
+// or a GET_LOCK that throws (acquire() then throws with dbLockMayBeHeld — the
+// statement may have been applied, the connection may hold the name).
+function failingConnections(pool, { releaseThrows = false, getThrows = false } = {}) {
   const getConnection = pool.getConnection;
   pool.getConnection = async () => {
     const c = await getConnection();
@@ -72,7 +73,7 @@ function failingConnections(pool, { releaseThrows = false, bareGetThrows = false
     c.query = async (sql, p) => {
       const lost = () => { throw Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' }); };
       if (releaseThrows && /RELEASE_LOCK/.test(sql)) lost();
-      if (bareGetThrows && /^SELECT GET_LOCK\(\?, \?\)/.test(sql)) lost();
+      if (getThrows && /GET_LOCK/.test(sql)) lost();
       return q(sql, p);
     };
     return c;
@@ -89,7 +90,7 @@ beforeEach(() => {
 afterEach(() => { console.error.mockRestore(); console.log.mockRestore(); console.warn.mockRestore(); });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('routes/booking.js bookUnderLock — book:<provider>, double take', () => {
+describe('routes/booking.js bookUnderLock — book:<provider>, one take', () => {
   const { bookUnderLock } = require('../routes/booking')._test;
   const VIEW = { id: 7, appt_length: 30, buffer_min: 0, granularity_min: 15, min_notice_min: 0, _page_windows: null,
     appt_type: 'Consultation', type_key: 'consultation', platform: 'telephone', brand_id: null };
@@ -101,34 +102,37 @@ describe('routes/booking.js bookUnderLock — book:<provider>, double take', () 
     return w;
   };
 
-  test('success: suffixed then bare on one pinned connection, released in reverse; the connection goes back', async () => {
+  test('success: one GET and one RELEASE of the per-database name on one pinned connection; the connection goes back', async () => {
     availability.getSlots.mockResolvedValue({ 1: [START] });
     const w = pool();
     await expect(book(w.db)).resolves.toEqual({ apptId: 777 });
     expect(lockSteps(w.log)).toEqual(OK_STEPS('book:1'));
+    expect(lockSql(w.log)).toEqual(OK_SQL('book:1', 10));
     expect(w.held()).toEqual({});
     expect([w.state.pinned, w.state.released, w.state.destroyed]).toEqual([1, 1, 0]);
   });
 
-  test('the bare name held by the old revision → suffixed released at once, the busy error, nothing booked', async () => {
+  test('a BARE book:1 held elsewhere on the server blocks nothing and is not touched: booked', async () => {
+    availability.getSlots.mockResolvedValue({ 1: [START] });
     const w = pool();
     w.holdElsewhere('book:1');
+    await expect(book(w.db)).resolves.toEqual({ apptId: 777 });
+    expect(lockSteps(w.log)).toEqual(OK_STEPS('book:1'));
+    expect(w.held()).toEqual({ 'book:1': 'elsewhere' });
+    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
+  });
+
+  test('the name held (a sibling instance) → the busy error, nothing booked, one statement, the connection goes back', async () => {
+    const w = pool();
+    w.holdElsewhere(w.suffixed('book:1'));
     await expect(book(w.db)).rejects.toThrow('Could not acquire booking lock for provider 1');
     expect(apptService.createAppt).not.toHaveBeenCalled();
     expect(availability.getSlots).not.toHaveBeenCalled();
-    expect(lockSteps(w.log)).toEqual(REFUSED_STEPS('book:1'));
-    expect(w.held()).toEqual({ 'book:1': 'elsewhere' });
-    expect(w.state.released).toBe(1);
-  });
-
-  test('the suffixed name held (a sibling instance) → busy without asking for the bare name', async () => {
-    const w = pool();
-    w.holdElsewhere(w.suffixed('book:1'));
-    await expect(book(w.db)).rejects.toThrow('Could not acquire booking lock');
     expect(lockSteps(w.log)).toEqual([['conn#1', 'GET', 'suffixed', 'book:1']]);
+    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
   });
 
-  test('a slot gone and a thrown body both release bare, then suffixed', async () => {
+  test('a slot gone and a thrown body both release the name', async () => {
     availability.getSlots.mockResolvedValue({ 1: [] });
     const gone = pool();
     await expect(book(gone.db)).resolves.toBeNull();
@@ -145,8 +149,8 @@ describe('routes/booking.js bookUnderLock — book:<provider>, double take', () 
   // T5 review: a connection that may still hold the lock is DESTROYED, never
   // handed back to the pool (the next borrower would hold the booking lock).
   test.each([
-    ['the bare name lost to another session mid-body (RELEASE answers 0)', (w) => w.lose('book:1', 'elsewhere')],
-    ['the suffixed name lost mid-body (RELEASE answers NULL)', (w) => w.lose(w.suffixed('book:1'))],
+    ['the name lost to another session mid-body (RELEASE answers 0)', (w) => w.lose(w.suffixed('book:1'), 'elsewhere')],
+    ['the name lost mid-body (RELEASE answers NULL)', (w) => w.lose(w.suffixed('book:1'))],
   ])('%s → the booking stands, the connection is destroyed', async (_l, lose) => {
     const w = pool();
     availability.getSlots.mockImplementation(async () => { lose(w); return { 1: [START] }; });
@@ -163,34 +167,29 @@ describe('routes/booking.js bookUnderLock — book:<provider>, double take', () 
     expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
   });
 
-  test('acquire throwing with dbLockMayBeHeld (bare GET and the suffixed release both fail) → destroyed, nothing booked', async () => {
+  // T5b: a GET_LOCK that throws may have been applied — the connection is
+  // destroyed, not handed back, and no RELEASE is attempted on it.
+  test('a GET_LOCK that throws (dbLockMayBeHeld) → the connection is destroyed, nothing booked', async () => {
     const w = pool();
-    failingConnections(w.db, { releaseThrows: true, bareGetThrows: true });
+    failingConnections(w.db, { getThrows: true });
     const err = await book(w.db).catch((e) => e);
     expect([err.message, err.dbLockMayBeHeld]).toEqual(['Connection lost', true]);
     expect(apptService.createAppt).not.toHaveBeenCalled();
+    expect(lockSteps(w.log)).toEqual([]);
     expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
-  });
-
-  test('a bare GET that throws with the suffixed release succeeding → nothing held, the connection goes back', async () => {
-    const w = pool();
-    failingConnections(w.db, { bareGetThrows: true });
-    await expect(book(w.db)).rejects.toThrow('Connection lost');
-    expect(w.held()).toEqual({});
-    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
   });
 
   test('booking and manage name the same lock: one provider, one base', () => {
     const src = (f) => require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8');
     for (const f of ['routes/booking.js', 'routes/manage.js']) {
       expect(src(f)).toContain('const lockKey = `book:${providerId}`;');
-      expect(src(f).match(/dbLock\.acquire\(conn, lockKey, LOCK_TIMEOUT_SECONDS,\s+\{ alias: 'lockAcquired', alsoBare: dbLock\.ROLLOUT_ALSO_BARE \}\)/g)).toHaveLength(1);
+      expect(src(f).match(/dbLock\.acquire\(conn, lockKey, LOCK_TIMEOUT_SECONDS,\s+\{ alias: 'lockAcquired' \}\)/g)).toHaveLength(1);
     }
   });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('routes/manage.js reschedule — the same book:<provider>, double take', () => {
+describe('routes/manage.js reschedule — the same book:<provider>, one take', () => {
   const manage = require('../routes/manage');
   const TOKEN = 'b'.repeat(32);
   const TOKEN_SELECT = /FROM appts a .*WHERE a\.appt_manage_token = \?/;
@@ -242,26 +241,37 @@ describe('routes/manage.js reschedule — the same book:<provider>, double take'
     body: JSON.stringify({ start: dayAfter10() }),
   });
 
-  test('success: suffixed then bare, released in reverse, before the response', async () => {
+  test('success: one GET and one RELEASE of the per-database name, before the response', async () => {
     world();
     const res = await reschedule();
     expect(res.status).toBe(200);
     expect(apptService.rescheduleAppt).toHaveBeenCalledTimes(1);
     expect(lockSteps(w.log)).toEqual(OK_STEPS('book:9'));
+    expect(lockSql(w.log)).toEqual(OK_SQL('book:9', 10));
     expect(w.held()).toEqual({});
   });
 
-  test('the bare name held by the old revision (booking or manage) → suffixed released, today\'s busy answer, nothing moved', async () => {
+  test('a BARE book:9 held elsewhere on the server blocks nothing: moved', async () => {
     world();
     w.holdElsewhere('book:9');
     const res = await reschedule();
-    expect(res.status).toBe(500);
-    expect(apptService.rescheduleAppt).not.toHaveBeenCalled();
-    expect(lockSteps(w.log)).toEqual(REFUSED_STEPS('book:9'));
+    expect(res.status).toBe(200);
+    expect(apptService.rescheduleAppt).toHaveBeenCalledTimes(1);
+    expect(lockSteps(w.log)).toEqual(OK_STEPS('book:9'));
     expect(w.held()).toEqual({ 'book:9': 'elsewhere' });
   });
 
-  test('a thrown body releases bare, then suffixed', async () => {
+  test('the name held (booking or manage, a sibling instance) → today\'s busy answer, nothing moved, the connection goes back', async () => {
+    world();
+    w.holdElsewhere(w.suffixed('book:9'));
+    const res = await reschedule();
+    expect(res.status).toBe(500);
+    expect(apptService.rescheduleAppt).not.toHaveBeenCalled();
+    expect(lockSteps(w.log)).toEqual([['conn#1', 'GET', 'suffixed', 'book:9']]);
+    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
+  });
+
+  test('a thrown body releases the name', async () => {
     world();
     apptService.rescheduleAppt.mockRejectedValueOnce(new Error('write failed'));
     const res = await reschedule();
@@ -274,7 +284,7 @@ describe('routes/manage.js reschedule — the same book:<provider>, double take'
   // T5 review: as booking — a connection that may still hold the lock is destroyed.
   test('the lock lost mid-body (RELEASE answers 0) → the reschedule stands, the connection is destroyed', async () => {
     world();
-    apptService.rescheduleAppt.mockImplementationOnce(async () => { w.lose('book:9', 'elsewhere'); return { new_appt_id: 778 }; });
+    apptService.rescheduleAppt.mockImplementationOnce(async () => { w.lose(w.suffixed('book:9'), 'elsewhere'); return { new_appt_id: 778 }; });
     const res = await reschedule();
     expect(res.status).toBe(200);
     expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
@@ -289,21 +299,13 @@ describe('routes/manage.js reschedule — the same book:<provider>, double take'
     expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
   });
 
-  test('acquire throwing with dbLockMayBeHeld → destroyed, nothing moved, the 500', async () => {
+  test('a GET_LOCK that throws (dbLockMayBeHeld) → destroyed, nothing moved, the 500', async () => {
     world();
-    failingConnections(db, { releaseThrows: true, bareGetThrows: true });
+    failingConnections(db, { getThrows: true });
     const res = await reschedule();
     expect(res.status).toBe(500);
     expect(apptService.rescheduleAppt).not.toHaveBeenCalled();
     expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
-  });
-
-  test('a bare GET that throws, the suffixed release succeeding → the connection goes back', async () => {
-    world();
-    failingConnections(db, { bareGetThrows: true });
-    const res = await reschedule();
-    expect(res.status).toBe(500);
-    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
   });
 });
 

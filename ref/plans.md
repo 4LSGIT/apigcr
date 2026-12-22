@@ -331,15 +331,21 @@ time-limited), never a bypass account.
   `lib/dbLock.js` builds every `GET_LOCK` name as `<base>:<DATABASE()>` in SQL,
   on the connection that takes it, at all six sites (the audit listed
   five; a seventh at T5, the dead `services/ringcentralService.js`, is
-  deleted). During the rollout an old revision still takes the bare name, so
-  the sites where a two-minute loss of exclusion matters take BOTH, suffixed
-  then bare (`dbLock.ROLLOUT_ALSO_BARE`). A follow-up slice deletes that
-  constant and every `alsoBare` option (and rewrites
-  `tests/sequences.enrollHardening.mysql.test.js`, which holds and checks the
-  bare `seq_enroll_…` names) — only once every serving revision is
-  this one or newer, with no base string changed in the same slice, and
-  before a second tenant exists (the bare name is the one thing two tenants
-  would still share). The registry (`yc_master`) must refuse a schema name
+  deleted). Each site takes ONE name: the rollout's second,
+  bare take is gone (every serving revision takes the suffixed name), so no
+  lock name is shared between two tenants' databases. A `GET_LOCK` that
+  throws is ambiguous — it may have been applied — so `dbLock.acquire` marks
+  the error `dbLockMayBeHeld`, and booking, manage, and enrollment and the
+  OAuth refresh on a connection they pinned, destroy that connection;
+  `acquire` throws on any option but `alias`. Not acting on a thrown GET:
+  `services/pipelineService.js` (a transaction connection),
+  `routes/api.keyTasks.js` and `fieldDefReconciler` (they send the
+  statement themselves), and enrollment / OAuth handed a single connection
+  by their caller. A trap for later: the pool's retry classes
+  `SELECT GET_LOCK` as a read (`lib/dbTransientRetry.js`), so a lock ever
+  sent through the pool's `query` instead of a pinned connection could be
+  re-run on another connection — no site does. The front-door operator
+  scripts keep two server-wide bare names on purpose. The registry (`yc_master`) must refuse a schema name
   that is not lower-case ASCII, that holds a `:`, or that differs from
   another only by case: lock names fold case and the suffix is the schema
   name. Left as they are: `oauthService.inFlightRefreshes` is keyed by

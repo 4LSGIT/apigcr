@@ -46,10 +46,7 @@ const dbLock = require('../lib/dbLock');
 
 // The lock statements as lib/dbLock sends them (T5), and a label for each.
 const SUFFIXED_GET = `SELECT GET_LOCK(${dbLock.NAME_SQL}, ?) AS got`;
-const BARE_GET = 'SELECT GET_LOCK(?, ?) AS got';
-const BARE_RELEASE = 'SELECT RELEASE_LOCK(?)';
-const label = (s) => ({ [SUFFIXED_GET]: 'GET suffixed', [BARE_GET]: 'GET bare',
-  [dbLock.RELEASE_SQL]: 'RELEASE suffixed', [BARE_RELEASE]: 'RELEASE bare' })[s] || s.slice(0, 32);
+const label = (s) => ({ [SUFFIXED_GET]: 'GET suffixed', [dbLock.RELEASE_SQL]: 'RELEASE suffixed' })[s] || s.slice(0, 32);
 
 const TEMPLATE = { id: 42, name: 'Lead drip', active: 1, current_version: 3, capture_mode: 'off' };
 const DELAY_STEP = { id: 900, template_id: 42, version: 3, step_number: 1, action_type: 'sms',
@@ -61,17 +58,20 @@ const BROKEN_STEP = { ...DELAY_STEP, timing: '{"type":"delay","at":"{{trigger_da
  * Scripted pool. Every statement is recorded as [session, sql, params] where
  * session is 'pool' or 'conn#N'. Unscripted SQL throws.
  */
-function makePool({ template = TEMPLATE, steps = [DELAY_STEP], existing = [], lockGot = 1, bareGot = 1,
+function makePool({ template = TEMPLATE, steps = [DELAY_STEP], existing = [], lockGot = 1, getThrows = false,
   releaseThrows = false, releaseAnswer = 1, cancelThrows = false, cancelledElsewhere = false } = {}) {
   const log = [];
   const state = { enrollments: [], jobs: [], alerts: [], released: 0, destroyed: 0, conns: 0 };
   const run = (session) => async (sql, params = []) => {
     const s = String(sql).replace(/\s+/g, ' ').trim();
     log.push([session, s, params]);
-    // T5: the per-database name (lib/dbLock) and, for the rollout, the bare one.
-    if (s === SUFFIXED_GET) return [[{ got: lockGot }]];
-    if (s === BARE_GET) return [[{ got: bareGot }]];
-    if (s === dbLock.RELEASE_SQL || s === BARE_RELEASE) {
+    // T5: the per-database name (lib/dbLock) and no other. A bare
+    // GET_LOCK(?, ?) / RELEASE_LOCK(?) is unscripted here: it throws.
+    if (s === SUFFIXED_GET) {
+      if (getThrows) throw Object.assign(new Error('Query inactivity timeout'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' });
+      return [[{ got: lockGot }]];
+    }
+    if (s === dbLock.RELEASE_SQL) {
       if (releaseThrows) throw Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
       return [[{ released: releaseAnswer }]];
     }
@@ -131,22 +131,19 @@ describe('the duplicate fence runs on ONE pinned session', () => {
 
     const fence = log.filter(([, s]) => /GET_LOCK|RELEASE_LOCK|FROM sequence_enrollments WHERE contact_id|INSERT INTO sequence_enrollments/.test(s));
     expect(fence.map(([session, s]) => [session, label(s)])).toEqual([
-      ['conn#1', 'GET suffixed'],
-      ['conn#1', 'GET bare'],                     // T5 rollout double take
+      ['conn#1', 'GET suffixed'],                 // ONE take (T5b): the per-database name
       ['conn#1', 'SELECT id FROM sequence_enrollme'],
       ['conn#1', 'INSERT INTO sequence_enrollments'],
-      ['conn#1', 'RELEASE bare'],                 // released in reverse
       ['conn#1', 'RELEASE suffixed'],
     ]);
+    expect(log.filter(([, s]) => /_LOCK\(/.test(s)).map(([, s]) => s)).toEqual([dbLock.getLockSql('got'), dbLock.RELEASE_SQL]);
     // Deterministic, identity-scoped name (per database: lib/dbLock binds the
     // base three times); bounded wait.
     const B = 'seq_enroll_42_1983_77_5';
     expect(fence[0][2]).toEqual([B, B, B, 5]);
-    expect(fence[1][2]).toEqual([B, 5]);
-    expect(fence[4][2]).toEqual([B]);
-    expect(fence[5][2]).toEqual([B, B, B]);
+    expect(fence[3][2]).toEqual([B, B, B]);
     // The duplicate check and the lock agree on the identity.
-    expect(fence[2][2]).toEqual([1983, 42, 77, 5]);
+    expect(fence[1][2]).toEqual([1983, 42, 77, 5]);
     expect([state.conns, state.released, state.destroyed]).toEqual([1, 1, 0]);
     // Scheduling stays on the pool, after the lock is gone.
     expect(sessions(log, /^INSERT INTO scheduled_jobs/)).toEqual(['pool']);
@@ -177,26 +174,19 @@ describe('the duplicate fence runs on ONE pinned session', () => {
     expect([err.code, err.enrollment_id]).toEqual(['ALREADY_ENROLLED', 188]);
     expect(state.enrollments).toEqual([]);
     expect(log.filter(([, s]) => /RELEASE_LOCK/.test(s)).map(([session, s]) => [session, label(s)]))
-      .toEqual([['conn#1', 'RELEASE bare'], ['conn#1', 'RELEASE suffixed']]);   // a thrown body: reverse order
+      .toEqual([['conn#1', 'RELEASE suffixed']]);   // a thrown body still releases
     expect(state.released).toBe(1);
   });
 
-  test.each([[0, 'timed out'], [null, 'NULL (error)']])('T5: the bare name not granted (%s, %s — the old revision holds it) releases the suffixed one and is ENROLL_BUSY', async (got) => {
-    const { db, log, state } = makePool({ bareGot: got });
+  // T5b: a GET_LOCK that THROWS (as opposed to answering 0 / NULL above) may
+  // have been applied on a live session: the pinned connection is destroyed.
+  test('T5b: a GET_LOCK that throws (dbLockMayBeHeld) → the error surfaces, nothing enrolled, no RELEASE, the connection is destroyed', async () => {
+    const { db, log, state } = makePool({ getThrows: true });
     const err = await seq.enrollContactByTemplateId(db, 1983, 42, {}).catch((e) => e);
-    expect(err.code).toBe('ENROLL_BUSY');
+    expect([err.code, err.dbLockMayBeHeld]).toEqual(['PROTOCOL_SEQUENCE_TIMEOUT', true]);
     expect(state.enrollments).toEqual([]);
-    expect(log.filter(([, s]) => /_LOCK\(|FROM sequence_enrollments WHERE contact_id/.test(s)).map(([session, s]) => [session, label(s)]))
-      .toEqual([['conn#1', 'GET suffixed'], ['conn#1', 'GET bare'], ['conn#1', 'RELEASE suffixed']]);
-    expect([state.released, state.destroyed]).toEqual([1, 0]);
-  });
-
-  test('T5: the bare name refused AND the suffixed release failing → the error surfaces and the connection is destroyed', async () => {
-    const { db, state } = makePool({ bareGot: 0, releaseThrows: true });
-    const err = await seq.enrollContactByTemplateId(db, 1983, 42, {}).catch((e) => e);
-    expect(err.code).toBe('PROTOCOL_CONNECTION_LOST');
-    expect(state.enrollments).toEqual([]);
-    expect([state.released, state.destroyed]).toEqual([0, 1]);
+    expect(sessions(log, /FROM sequence_enrollments WHERE contact_id|RELEASE_LOCK/)).toEqual([]);
+    expect([state.conns, state.released, state.destroyed]).toEqual([1, 0, 1]);
   });
 
   test('a connection whose RELEASE_LOCK failed is destroyed, never returned to the pool', async () => {
@@ -218,7 +208,7 @@ describe('the duplicate fence runs on ONE pinned session', () => {
     const single = { query: db.query };
     await seq.enrollContactByTemplateId(single, 1983, 42, {});
     expect(sessions(log, /GET_LOCK|FROM sequence_enrollments WHERE contact_id|INSERT INTO sequence_enrollments|RELEASE_LOCK/))
-      .toEqual(['pool', 'pool', 'pool', 'pool', 'pool', 'pool']);
+      .toEqual(['pool', 'pool', 'pool', 'pool']);   // GET, check, INSERT, RELEASE
   });
 });
 

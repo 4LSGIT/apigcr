@@ -101,11 +101,11 @@ describe('lockName — the length rule, in JS', () => {
 describe('acquire / release on one connection', () => {
   const conn = (w) => w.connection('c#1');
 
-  test('single take: one GET, one RELEASE, the per-database name', async () => {
+  test('one GET, one RELEASE, the per-database name', async () => {
     const w = lockWorld();
     const c = conn(w);
     const lock = await dbLock.acquire(c, 'field_defs_reconcile', 0);
-    expect([lock.granted, lock.value, lock.held]).toEqual([true, 1, ['suffixed']]);
+    expect([lock.granted, lock.value, lock.held, lock.base]).toEqual([true, 1, ['suffixed'], 'field_defs_reconcile']);
     expect(w.held()).toEqual({ 'field_defs_reconcile:yc_app': 'c#1' });
     await dbLock.release(c, lock);
     expect(lockSteps(w.log)).toEqual([
@@ -115,110 +115,129 @@ describe('acquire / release on one connection', () => {
     expect(w.log[0][2]).toEqual(['field_defs_reconcile', 'field_defs_reconcile', 'field_defs_reconcile', 0]);
   });
 
-  test('double take: suffixed then bare; released bare then suffixed', async () => {
+  test('the statements, byte for byte: the alias names the answer column; a second release sends nothing', async () => {
     const w = lockWorld();
     const c = conn(w);
-    const lock = await dbLock.acquire(c, 'book:9', 10, { alias: 'lockAcquired', alsoBare: true });
+    const lock = await dbLock.acquire(c, 'book:9', 10, { alias: 'lockAcquired' });
     expect(lock.granted).toBe(true);
-    expect(w.held()).toEqual({ 'book:9:yc_app': 'c#1', 'book:9': 'c#1' });
     await dbLock.release(c, lock);
-    expect(lockSteps(w.log)).toEqual([
-      ['c#1', 'GET', 'suffixed', 'book:9'], ['c#1', 'GET', 'bare', 'book:9'],
-      ['c#1', 'RELEASE', 'bare', 'book:9'], ['c#1', 'RELEASE', 'suffixed', 'book:9'],
+    expect(w.log.map(([, sql, params]) => [sql, params])).toEqual([
+      [dbLock.getLockSql('lockAcquired'), ['book:9', 'book:9', 'book:9', 10]],
+      [dbLock.RELEASE_SQL, ['book:9', 'book:9', 'book:9']],
     ]);
-    expect(w.log[1][2]).toEqual(['book:9', 10]);
-    expect(w.held()).toEqual({});
-    await dbLock.release(c, lock);                // a second release is a no-op
-    expect(w.log).toHaveLength(4);
+    expect(lock.held).toEqual([]);
+    await dbLock.release(c, lock);
+    expect(w.log).toHaveLength(2);
   });
 
-  test('the suffixed name refused → nothing held, the bare name never asked', async () => {
+  test('the name refused → nothing held, one statement, and release() sends none', async () => {
     const w = lockWorld();
     w.holdElsewhere('book:9:yc_app');
-    const lock = await dbLock.acquire(conn(w), 'book:9', 10, { alsoBare: true });
+    const lock = await dbLock.acquire(conn(w), 'book:9', 10);
     expect([lock.granted, lock.value, lock.held]).toEqual([false, 0, []]);
+    await dbLock.release(conn(w), lock);
     expect(w.log).toHaveLength(1);
   });
 
-  test('the bare name refused → the suffixed one released at once; the answer is the bare one', async () => {
+  // T5b: the bare name is gone. Whoever holds 'book:9' on this server (another
+  // tenant's database would have, before T5) neither refuses this lock nor is
+  // touched by it.
+  test('a BARE name held elsewhere does not refuse the lock, is never asked for and is never released', async () => {
     const w = lockWorld();
     w.holdElsewhere('book:9');
-    const lock = await dbLock.acquire(conn(w), 'book:9', 10, { alsoBare: true });
-    expect([lock.granted, lock.value, lock.held]).toEqual([false, 0, []]);
-    expect(lockSteps(w.log).map(([, k, f]) => `${k} ${f}`)).toEqual(['GET suffixed', 'GET bare', 'RELEASE suffixed']);
+    const c = conn(w);
+    const lock = await dbLock.acquire(c, 'book:9', 10, { alias: 'lockAcquired' });
+    expect([lock.granted, lock.held]).toEqual([true, ['suffixed']]);
+    expect(w.held()).toEqual({ 'book:9': 'elsewhere', 'book:9:yc_app': 'c#1' });
+    await dbLock.release(c, lock);
     expect(w.held()).toEqual({ 'book:9': 'elsewhere' });
+    expect(lockSteps(w.log).map(([, k, f]) => `${k} ${f}`)).toEqual(['GET suffixed', 'RELEASE suffixed']);
+    for (const [, sql] of w.log) expect(sql).toContain('DATABASE()');
   });
 
-  test.each([[0], [null], [undefined], ['2']])('GET_LOCK answering %p is not granted', async (v) => {
+  // An option acquire() does not know is a lock the caller thinks it asked
+  // for: refused loudly, before anything is sent — never silently ignored.
+  test.each([
+    ['the deleted rollout option', { alsoBare: true }, 'alsoBare'],
+    ['an unknown key beside a good alias', { alias: 'lockAcquired', wait: 1 }, 'wait'],
+    ['two unknown keys', { a: 1, b: 2 }, 'a, b'],
+  ])('%s → TypeError naming it, nothing sent, no dbLockMayBeHeld', async (_l, opts, named) => {
+    const c = { query: jest.fn() };
+    const err = await dbLock.acquire(c, 'book:9', 10, opts).catch((e) => e);
+    expect(err).toBeInstanceOf(TypeError);
+    expect(err.message).toBe(`dbLock.acquire: unknown option ${named} (the only option is alias)`);
+    expect('dbLockMayBeHeld' in err).toBe(false);
+    expect(c.query).not.toHaveBeenCalled();
+  });
+
+  test('no options, an empty object and { alias } are all accepted', async () => {
+    for (const opts of [undefined, {}, { alias: 'lockAcquired' }]) {
+      const w = lockWorld();
+      const lock = await dbLock.acquire(conn(w), 'book:9', 10, opts);
+      expect(lock.granted).toBe(true);
+      expect(w.log[0][1]).toBe(dbLock.getLockSql(opts && opts.alias ? opts.alias : 'got'));
+    }
+  });
+
+  test.each([[0], [null], [undefined], ['2']])('GET_LOCK answering %p is not granted — an ANSWER, so nothing may be held and nothing is flagged', async (v) => {
     const c = { query: jest.fn(async () => [[{ got: v }]]) };
     const lock = await dbLock.acquire(c, 'b', 0);
     expect(lock.granted).toBe(false);
     expect(lock.held).toEqual([]);
+    expect('dbLockMayBeHeld' in lock).toBe(false);
   });
 
-  test('a bare GET that throws releases the suffixed one and rethrows', async () => {
-    const calls = [];
-    const c = { query: jest.fn(async (sql) => {
-      calls.push(sql);
-      if (sql.startsWith('SELECT GET_LOCK(?, ?)')) throw new Error('bare boom');
-      return [[{ got: 1 }]];
-    }) };
-    await expect(dbLock.acquire(c, 'b', 0, { alsoBare: true })).rejects.toThrow('bare boom');
-    expect(calls[2]).toBe(dbLock.RELEASE_SQL);
-  });
-
-  test('a refused bare name whose suffixed release fails → the error carries dbLockMayBeHeld', async () => {
-    const c = { query: jest.fn(async (sql) => {
-      if (sql === dbLock.RELEASE_SQL) throw new Error('release boom');
-      if (sql.startsWith('SELECT GET_LOCK(?, ?)')) return [[{ got: 0 }]];
-      return [[{ got: 1 }]];
-    }) };
-    const err = await dbLock.acquire(c, 'b', 0, { alsoBare: true }).catch((e) => e);
-    expect(err.message).toBe('release boom');
+  // T5b: a GET_LOCK that throws may have been applied (a query timeout, a lost
+  // acknowledgement on a live connection). The sites that destroy a connection
+  // on doubt read this flag.
+  test.each([
+    ['rejects', () => { throw Object.assign(new Error('get boom'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }); }],
+    ['answers a shape that cannot be read', () => undefined],
+  ])('a GET_LOCK that %s → the error carries dbLockMayBeHeld, one statement sent, nothing else', async (_l, answer) => {
+    const c = { query: jest.fn(async () => answer()) };
+    const err = await dbLock.acquire(c, 'b', 0).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
     expect(err.dbLockMayBeHeld).toBe(true);
+    expect(c.query).toHaveBeenCalledTimes(1);
   });
 
-  test('release attempts both names even when the first fails, then throws the first error', async () => {
-    const calls = [];
-    const c = { query: jest.fn(async (sql) => {
-      calls.push(sql);
-      if (sql === 'SELECT RELEASE_LOCK(?)') throw new Error('first');
-      if (sql === dbLock.RELEASE_SQL) throw new Error('second');
-      return [[{ got: 1 }]];
-    }) };
-    const lock = await dbLock.acquire(c, 'b', 0, { alsoBare: true });
-    await expect(dbLock.release(c, lock)).rejects.toThrow('first');
-    expect(calls.slice(-2)).toEqual(['SELECT RELEASE_LOCK(?)', dbLock.RELEASE_SQL]);
-    expect(lock.held).toEqual([]);
+  test('a refused base or alias throws BEFORE anything is sent: no flag', async () => {
+    const c = { query: jest.fn() };
+    for (const bad of [() => dbLock.acquire(c, '', 0), () => dbLock.acquire(c, 'b', 0, { alias: 'a b' })]) {
+      const err = await bad().catch((e) => e);
+      expect(err).toBeInstanceOf(TypeError);
+      expect('dbLockMayBeHeld' in err).toBe(false);
+    }
+    expect(c.query).not.toHaveBeenCalled();
   });
 
-  test('ROLLOUT_ALSO_BARE is on for this slice (the next one deletes it)', () => {
-    expect(dbLock.ROLLOUT_ALSO_BARE).toBe(true);
+  test('the module exports exactly this — no rollout constant, no bare statement', () => {
+    expect(Object.keys(dbLock).sort()).toEqual([
+      'HASH_PREFIX', 'MAX_NAME_CHARS', 'NAME_SQL', 'RELEASE_SQL', 'acquire', 'getLockSql', 'literalExpr', 'lockName', 'nameParams', 'release', 'releaseName',
+    ]);
   });
 });
 
 describe('a RELEASE_LOCK answer other than 1 is a failure (T5 review)', () => {
   const conn = (w) => w.connection('c#1');
-  const take = async (w, opts = { alsoBare: true }) => dbLock.acquire(conn(w), 'book:9', 10, opts);
+  const take = async (w) => dbLock.acquire(conn(w), 'book:9', 10);
 
   test.each([
-    ['the suffixed name lost (NULL)', (w) => w.lose('book:9:yc_app'), 'suffixed', null],
-    ['the suffixed name another session\'s (0)', (w) => w.lose('book:9:yc_app', 'elsewhere'), 'suffixed', 0],
-    ['the bare name lost (NULL)', (w) => w.lose('book:9'), 'bare', null],
-    ['the bare name another session\'s (0)', (w) => w.lose('book:9', 'elsewhere'), 'bare', 0],
-  ])('%s → release() throws DB_LOCK_NOT_RELEASED after attempting both names', async (_l, lose, which, answer) => {
+    ['the name lost (NULL)', (w) => w.lose('book:9:yc_app'), null],
+    ['the name another session\'s (0)', (w) => w.lose('book:9:yc_app', 'elsewhere'), 0],
+  ])('%s → release() throws DB_LOCK_NOT_RELEASED after its one RELEASE', async (_l, lose, answer) => {
     const w = lockWorld();
     const lock = await take(w);
     lose(w);
     const err = await dbLock.release(conn(w), lock).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect([err.code, err.dbLockAnswer]).toEqual(['DB_LOCK_NOT_RELEASED', answer]);
-    expect(err.message).toContain(`the ${which} name for book:9`);
-    expect(lockSteps(w.log).slice(-2).map(([, k, f]) => `${k} ${f}`)).toEqual(['RELEASE bare', 'RELEASE suffixed']);
+    expect(err.message).toBe(`dbLock: RELEASE_LOCK of the suffixed name for book:9 answered ${answer}, not 1`);
+    expect(lockSteps(w.log).map(([, k, f]) => `${k} ${f}`)).toEqual(['GET suffixed', 'RELEASE suffixed']);
     expect(lock.held).toEqual([]);
   });
 
-  test.each([[0], [null], [undefined], ['0'], [2]])('a RELEASE answering %p on a single take throws', async (v) => {
+  test.each([[0], [null], [undefined], ['0'], [2]])('a RELEASE answering %p throws', async (v) => {
     const c = { query: jest.fn(async (sql) => (sql === dbLock.RELEASE_SQL ? [[{ r: v }]] : [[{ got: 1 }]])) };
     const lock = await dbLock.acquire(c, 'b', 0);
     await expect(dbLock.release(c, lock)).rejects.toMatchObject({ code: 'DB_LOCK_NOT_RELEASED' });
@@ -233,14 +252,13 @@ describe('a RELEASE_LOCK answer other than 1 is a failure (T5 review)', () => {
     }
   });
 
-  test('the bare name refused and the suffixed release answering 0 → the error carries dbLockMayBeHeld', async () => {
-    const c = { query: jest.fn(async (sql) => {
-      if (sql === dbLock.RELEASE_SQL) return [[{ r: 0 }]];
-      if (sql.startsWith('SELECT GET_LOCK(?, ?)')) return [[{ got: 0 }]];
-      return [[{ got: 1 }]];
-    }) };
-    const err = await dbLock.acquire(c, 'b', 0, { alsoBare: true }).catch((e) => e);
-    expect([err.code, err.dbLockMayBeHeld]).toEqual(['DB_LOCK_NOT_RELEASED', true]);
+  test('a RELEASE that throws: the error leaves release(), and the lock is not released twice', async () => {
+    const c = { query: jest.fn(async (sql) => { if (sql === dbLock.RELEASE_SQL) throw new Error('release boom'); return [[{ got: 1 }]]; }) };
+    const lock = await dbLock.acquire(c, 'b', 0);
+    await expect(dbLock.release(c, lock)).rejects.toThrow('release boom');
+    expect(lock.held).toEqual([]);
+    await expect(dbLock.release(c, lock)).resolves.toBeUndefined();
+    expect(c.query).toHaveBeenCalledTimes(2);
   });
 
   test('a refused GET is never released, so no legitimate release answers 0 or NULL', async () => {

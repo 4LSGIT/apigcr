@@ -17,8 +17,10 @@
  *    names DATABASE(). The three that did not hash a long name
  *    (mailbox_ingest, sms_consent_sync, phone_outbound_sync) are lib/dbLock's
  *    literalExpr now.
- * 3. Who requires lib/dbLock, and which sites take the bare name too for the
- *    T5 rollout (ROLLOUT_ALSO_BARE) — exact.
+ * 3. Who requires lib/dbLock — exact — and that the BARE name is gone
+ *    (Tenancy T5b): no file in those trees names the rollout option or its
+ *    constant, comments included, and lib/dbLock.js itself sends a lock
+ *    function over NAME_SQL only.
  *
  *   npx jest tests/dbLock.sweep.test.js
  */
@@ -124,7 +126,7 @@ describe('the comment stripper', () => {
     const raw = fs.readFileSync(path.join(ROOT, 'lib/internal_functions/consent.js'), 'utf8');
     expect(raw).toMatch(/GET_LOCK\('sms_consent_sync:<db>'\)/);            // in a comment
     expect(CODE['lib/internal_functions/consent.js'].match(LOCK_FN)).toBeNull();
-    expect(CODE['lib/dbLock.js'].match(LOCK_FN).length).toBeGreaterThanOrEqual(4);
+    expect(CODE['lib/dbLock.js'].match(LOCK_FN).length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -214,7 +216,7 @@ describe('2. every expression handed to the two acquireLock functions names DATA
   });
 });
 
-describe('3. who uses lib/dbLock, and who double-takes for the rollout', () => {
+describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
   const REQ = /require\(\s*['"`]((?:\.\.?\/)+(?:lib\/)?dbLock)(?:\.js)?['"`]\s*\)/;
   test('the exact requirers', () => {
     expect(FILES.filter((f) => REQ.test(CODE[f]))).toEqual([
@@ -231,12 +233,29 @@ describe('3. who uses lib/dbLock, and who double-takes for the rollout', () => {
     ]);
   });
 
-  test('the double-take sites, each once — every other site takes the per-database name only', () => {
-    const uses = FILES.flatMap((f) => [...CODE[f].matchAll(/alsoBare: dbLock\.ROLLOUT_ALSO_BARE/g)].map(() => f));
-    expect(uses).toEqual([
-      'lib/sequenceEngine.js', 'routes/booking.js', 'routes/manage.js', 'services/oauthService.js', 'services/pipelineService.js',
+  // The whole file, comments included: a comment that still describes the
+  // double take is as wrong as code that takes it.
+  test('no file names the rollout double take (alsoBare / ROLLOUT_ALSO_BARE)', () => {
+    const RAW = Object.fromEntries(FILES.map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]));
+    expect(FILES.filter((f) => /alsoBare|ROLLOUT_ALSO_BARE/i.test(RAW[f]))).toEqual([]);
+  });
+
+  test('lib/dbLock.js sends a lock function over NAME_SQL only: one GET_LOCK, one RELEASE_LOCK, no bare placeholder', () => {
+    const code = CODE['lib/dbLock.js'];
+    const sites = [...code.matchAll(LOCK_FN)].map((m) => [m[1], code.slice(m.index + m[0].length, m.index + m[0].length + 11)]);
+    expect(sites).toEqual([['GET_LOCK', '${NAME_SQL}'], ['RELEASE_LOCK', '${NAME_SQL}']]);
+    expect(dbLock.getLockSql('got')).toContain('DATABASE()');
+    expect(dbLock.RELEASE_SQL).toContain('DATABASE()');
+  });
+
+  test('the sites that take a lock through acquire(), each once, with nothing but an alias', () => {
+    const calls = FILES.flatMap((f) => [...CODE[f].matchAll(/dbLock\.acquire\(([\s\S]*?)\);/g)].map((m) => [f, m[1].replace(/\s+/g, ' ')]));
+    expect(calls).toEqual([
+      ['lib/sequenceEngine.js', "conn, lockName, ENROLL_LOCK_WAIT_SECONDS, { alias: 'got' }"],
+      ['routes/booking.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
+      ['routes/manage.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
+      ['services/oauthService.js', "lockConn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
+      ['services/pipelineService.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
     ]);
-    expect(FILES.filter((f) => f !== 'lib/dbLock.js' && /ROLLOUT_ALSO_BARE/.test(CODE[f]))).toEqual(uses);
-    expect(FILES.filter((f) => /alsoBare:/.test(CODE[f]) && f !== 'lib/dbLock.js')).toEqual(uses);
   });
 });

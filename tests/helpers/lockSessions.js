@@ -8,13 +8,16 @@
  * the holder taking it again nests (MySQL 8 counts), RELEASE_LOCK answers 1 for
  * the holder, 0 for a lock another session holds, NULL for a free one.
  *
- * Statement shapes understood, as the code sends them:
- *   - lib/dbLock's suffixed forms: SELECT GET_LOCK(<NAME_SQL>, ?) AS <alias>,
- *     SELECT RELEASE_LOCK(<NAME_SQL>) — the name is lib/dbLock.lockName(base,
- *     schema), schema being the session's (the real-engine twin
- *     tests/dbLock.mysql.test.js pins lockName equal to the SQL);
- *   - the bare forms: SELECT GET_LOCK(?, ?) AS <alias>, SELECT RELEASE_LOCK(?).
- * Anything else goes to the test's `handle(session, sql, params)`.
+ * Statement shapes understood, as the code sends them — lib/dbLock's forms
+ * and no other: SELECT GET_LOCK(<NAME_SQL>, ?) AS <alias>, SELECT
+ * RELEASE_LOCK(<NAME_SQL>). The name is lib/dbLock.lockName(base, schema),
+ * schema being the session's (the real-engine twin tests/dbLock.mysql.test.js
+ * pins lockName equal to the SQL).
+ * Anything else goes to the test's `handle(session, sql, params)` — a BARE
+ * GET_LOCK(?, ?) / RELEASE_LOCK(?) included (Tenancy T5b: no code sends one),
+ * so a site that sent one would fail its test as unscripted. A bare NAME can
+ * still be held in the model (holdElsewhere('book:9')): another process on
+ * the server holding it must not block a per-database lock.
  *
  * pool(): `query` hands each statement to the NEXT session in turn, as a
  * busy pool may (it is what makes a pool-level lock pair land on two sessions);
@@ -25,7 +28,6 @@
 const dbLock = require('../../lib/dbLock');
 
 const SUFFIXED_GET = `SELECT GET_LOCK(${dbLock.NAME_SQL}, ?) AS `;
-const BARE_GET = /^SELECT GET_LOCK\(\?, \?\) AS (\w+)$/;
 
 function lockWorld({ schema = 'yc_app', handle = () => { throw new Error('unscripted'); } } = {}) {
   const owners = new Map();   // name → { session, count }
@@ -55,9 +57,6 @@ function lockWorld({ schema = 'yc_app', handle = () => { throw new Error('unscri
         return [[{ [alias]: get(session, dbLock.lockName(params[0], schema)) }]];
       }
       if (s === dbLock.RELEASE_SQL) return [[{ r: rel(session, dbLock.lockName(params[0], schema)) }]];
-      const bare = s.match(BARE_GET);
-      if (bare) return [[{ [bare[1]]: get(session, params[0]) }]];
-      if (s === 'SELECT RELEASE_LOCK(?)') return [[{ r: rel(session, params[0]) }]];
       return handle(session, s, params);
     };
   }
@@ -69,7 +68,7 @@ function lockWorld({ schema = 'yc_app', handle = () => { throw new Error('unscri
     owners,
     /** The names held, as { name: session }. */
     held: () => Object.fromEntries([...owners].map(([n, o]) => [n, o.session])),
-    /** Another session (an old revision, a sibling instance) takes `name` and keeps it. */
+    /** Another session takes `name` and keeps it: a sibling instance (the per-database name), or any other process on the server (a bare name — which must block nothing). */
     holdElsewhere: (name) => get('elsewhere', name),
     /** The holder loses `name` (its RELEASE then answers NULL) — or, with `to`, another session has it (0). */
     lose: (name, to = null) => { if (to) owners.set(name, { session: to, count: 1 }); else owners.delete(name); },
@@ -106,7 +105,7 @@ function lockSteps(log) {
     .filter(([, s]) => /GET_LOCK|RELEASE_LOCK/.test(s))
     .map(([session, s, p]) => {
       const kind = /GET_LOCK/.test(s) ? 'GET' : 'RELEASE';
-      const form = s.includes('DATABASE()') ? 'suffixed' : 'bare';
+      const form = s.includes('DATABASE()') ? 'suffixed' : 'bare';   // 'bare' would be a regression: nothing sends one
       return [session, kind, form, p[0]];
     });
 }

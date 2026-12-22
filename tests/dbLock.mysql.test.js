@@ -26,8 +26,9 @@
  * other schema's; the three literal expressions equal the pre-T5 CONCATs on a
  * schema that fits, and GET_LOCK on a pre-T5 over-long name is refused where
  * the new one is taken; no default schema → NULL name, GET_LOCK refuses;
- * acquire/release with the rollout double take; and what MySQL does with
- * letter case in lock names.
+ * acquire/release take the per-database name and no bare one (Tenancy T5b),
+ * two databases hold one base at once through acquire(); and what MySQL does
+ * with letter case in lock names.
  */
 'use strict';
 
@@ -153,25 +154,60 @@ d('lib/dbLock on real MySQL', () => {
     await expect(none.query(dbLock.getLockSql('got'), [...dbLock.nameParams('book:9'), 0])).rejects.toMatchObject({ errno: ER_USER_LOCK_WRONG_NAME });
   });
 
-  test('acquire / release with the rollout double take, on one real connection', async () => {
+  test('acquire / release on real connections: ONE name, the per-database one — the bare name is never taken, never needed, never released', async () => {
     const a = await open(dbA);
     const other = await open(dbA);
-    const lock = await dbLock.acquire(a, 'pipeline_case_C1', 0, { alias: 'lockAcquired', alsoBare: true });
-    expect(lock.granted).toBe(true);
-    const { me } = await one(a, 'SELECT CONNECTION_ID() AS me');
-    const used = await one(other, `SELECT IS_USED_LOCK(${dbLock.NAME_SQL}) AS s, IS_USED_LOCK(?) AS b`, [...dbLock.nameParams('pipeline_case_C1'), 'pipeline_case_C1']);
-    expect([Number(used.s), Number(used.b)]).toEqual([Number(me), Number(me)]);
-    await dbLock.release(a, lock);
-    const free = await one(other, `SELECT IS_FREE_LOCK(${dbLock.NAME_SQL}) AS s, IS_FREE_LOCK(?) AS b`, [...dbLock.nameParams('pipeline_case_C1'), 'pipeline_case_C1']);
-    expect([Number(free.s), Number(free.b)]).toEqual([1, 1]);
+    const BASE = 'pipeline_case_C1';
+    const P = dbLock.nameParams(BASE);
+    // Another session on the server holds the BARE name (before T5 another
+    // tenant's database would have): it must not block the per-database lock.
+    expect(await one(other, 'SELECT GET_LOCK(?, 0) AS g', [BASE])).toEqual({ g: 1 });
+    const { them } = await one(other, 'SELECT CONNECTION_ID() AS them');
 
-    // The old revision holds the bare name: the new one releases its suffixed name at once.
-    expect(await one(other, 'SELECT GET_LOCK(?, 0) AS g', ['pipeline_case_C1'])).toEqual({ g: 1 });
-    const refused = await dbLock.acquire(a, 'pipeline_case_C1', 0, { alias: 'lockAcquired', alsoBare: true });
+    const lock = await dbLock.acquire(a, BASE, 0, { alias: 'lockAcquired' });
+    expect([lock.granted, Number(lock.value), lock.held]).toEqual([true, 1, ['suffixed']]);
+    const { me } = await one(a, 'SELECT CONNECTION_ID() AS me');
+    const used = await one(other, `SELECT IS_USED_LOCK(${dbLock.NAME_SQL}) AS s, IS_USED_LOCK(?) AS b`, [...P, BASE]);
+    expect([Number(used.s), Number(used.b)]).toEqual([Number(me), Number(them)]);   // ours is the suffixed one only
+
+    // The same database, another connection: refused, holding nothing.
+    const second = await open(dbA);
+    const refused = await dbLock.acquire(second, BASE, 0, { alias: 'lockAcquired' });
     expect([refused.granted, Number(refused.value), refused.held]).toEqual([false, 0, []]);
-    const after = await one(other, `SELECT IS_FREE_LOCK(${dbLock.NAME_SQL}) AS s`, dbLock.nameParams('pipeline_case_C1'));
-    expect(Number(after.s)).toBe(1);
-    await other.query('SELECT RELEASE_LOCK(?)', ['pipeline_case_C1']);
+    await dbLock.release(second, refused);                                          // sends nothing
+
+    await dbLock.release(a, lock);
+    const free = await one(other, `SELECT IS_FREE_LOCK(${dbLock.NAME_SQL}) AS s, IS_USED_LOCK(?) AS b`, [...P, BASE]);
+    expect([Number(free.s), Number(free.b)]).toEqual([1, Number(them)]);           // released; the bare name untouched
+    expect(Object.values(await one(other, 'SELECT RELEASE_LOCK(?)', [BASE]))).toEqual([1]);
+  });
+
+  // The point of the suffix (Tenancy T5), through acquire() itself: two
+  // tenants' databases on ONE server take the same base name at the same time.
+  test('two connections on DIFFERENT databases of the same server hold the same base at once; each release answers 1', async () => {
+    const a = await open(dbA);
+    const b = await open(DB_B);
+    const watcher = await open(null);
+    const BASE = 'book:9';
+    const la = await dbLock.acquire(a, BASE, 0, { alias: 'lockAcquired' });
+    const lb = await dbLock.acquire(b, BASE, 0, { alias: 'lockAcquired' });
+    expect([la.granted, lb.granted]).toEqual([true, true]);
+    const ids = [(await one(a, 'SELECT CONNECTION_ID() AS id')).id, (await one(b, 'SELECT CONNECTION_ID() AS id')).id].map(Number);
+    const held = await one(watcher, 'SELECT IS_USED_LOCK(?) AS a, IS_USED_LOCK(?) AS b, IS_USED_LOCK(?) AS bare',
+      [dbLock.lockName(BASE, dbA), dbLock.lockName(BASE, DB_B), BASE]);
+    expect([Number(held.a), Number(held.b), held.bare]).toEqual([ids[0], ids[1], null]);   // two holders, two names, no bare one
+    await dbLock.release(a, la);
+    const mid = await one(watcher, 'SELECT IS_FREE_LOCK(?) AS a, IS_USED_LOCK(?) AS b', [dbLock.lockName(BASE, dbA), dbLock.lockName(BASE, DB_B)]);
+    expect([Number(mid.a), Number(mid.b)]).toEqual([1, ids[1]]);                           // A's release did not touch B's
+    await dbLock.release(b, lb);
+  });
+
+  // T5b: a GET_LOCK the server REFUSES with an error (no default schema) is a
+  // thrown GET — acquire marks it; nothing is held.
+  test('acquire on a connection with no default schema throws, flagged dbLockMayBeHeld', async () => {
+    const none = await open(null);
+    const err = await dbLock.acquire(none, 'book:9', 0).catch((e) => e);
+    expect([err.errno, err.dbLockMayBeHeld]).toEqual([ER_USER_LOCK_WRONG_NAME, true]);
   });
 
   test('letter case in lock names (recorded for the T5 report)', async () => {

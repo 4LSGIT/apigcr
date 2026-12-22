@@ -800,8 +800,8 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     //    held on a DEDICATED connection (named locks are session-scoped;
     //    pool-level query() could acquire and "release" on different
     //    sessions and leak the lock — see booking.js bookUnderLock). ──
-    //    Per database (lib/dbLock, Tenancy T5), and for the T5 rollout the
-    //    bare name too, exactly as booking.js takes it.
+    //    Per database (lib/dbLock, Tenancy T5), exactly as booking.js
+    //    takes it.
     const providerId = Number(appt.appt_with);
     const lockKey = `book:${providerId}`;
     const conn = await req.db.getConnection();
@@ -811,7 +811,7 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     try {
       try {
         lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
-          { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+          { alias: 'lockAcquired' });
       } catch (err) {
         if (err && err.dbLockMayBeHeld) discard = true;
         throw err;

@@ -415,12 +415,12 @@ describe('advanceStage', () => {
     const stageRow = { id: 22, template_id: 2, stage_key: 'filed', stage_number: 2, internal_label: 'Filed', case_stage: 'Filed', default_rec: 'x', active: 1 };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
         [{ id: 900, template_id: 2, stage_key: 'filed' }],   // latest === target
         ALL_TPLS.slice(),
         [stageRow],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [ // post-tx getPipeline on the pool: case → templates → log → stages
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
@@ -449,14 +449,14 @@ describe('advanceStage', () => {
     const stageRow = { id: 77, template_id: 9, stage_key: 'long', stage_number: 1, internal_label: longLabel, case_stage: 'Pending', default_rec: 'Do the thing', active: 1 };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
         [],                                                  // no latest row (read before resolution)
         [stageRow],                                          // direct id lookup (no template resolve)
         [{ insertId: 1 }],                                   // INSERT
         [{ role: 'case' }],                                  // T8 phase source
         [{ affectedRows: 1 }],                               // UPDATE
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
@@ -524,71 +524,70 @@ describe('advanceStage', () => {
     expect(db.connCalls).toHaveLength(1);                   // only the GET_LOCK
   });
 
-  // ── T5: the lock is per database (lib/dbLock) and, for the rollout, the
-  //    bare name is taken too — suffixed first, released in reverse.
+  // ── T5 / T5b: the lock is per database (lib/dbLock): ONE take of
+  //    'pipeline_case_<id>:<DATABASE()>', one release. The conn script is
+  //    positional, so a second lock statement of any kind would shift every
+  //    answer below and fail the test.
   const T5_GET = dbLock.getLockSql('lockAcquired');
-  const T5_BARE_GET = 'SELECT GET_LOCK(?, ?) AS lockAcquired';
-  const T5_BARE_RELEASE = 'SELECT RELEASE_LOCK(?)';
   const lockCalls = (db) => db.connCalls.filter(c => /_LOCK\(/.test(c.sql)).map(c => [c.sql, c.params]);
 
-  test('T5: the bare name not granted (the old revision holds it) → the suffixed one released, the ordinary 409', async () => {
-    const db = stubTxDb([LOCK_OK, [{ lockAcquired: 0 }], RELEASED], []);
+  test('T5b: the name not granted → the ordinary 409 after ONE statement, nothing released', async () => {
+    const db = stubTxDb([[{ lockAcquired: 0 }]], []);
     await expect(svc.advanceStage(db, 'C1', 'filed', {})).rejects.toMatchObject({ status: 409 });
     const B = 'pipeline_case_C1';
-    expect(lockCalls(db)).toEqual([[T5_GET, [B, B, B, 5]], [T5_BARE_GET, [B, 5]], [dbLock.RELEASE_SQL, [B, B, B]]]);
-    expect(db.connCalls).toHaveLength(3);                   // nothing read under a half-taken lock
+    expect(lockCalls(db)).toEqual([[T5_GET, [B, B, B, 5]]]);
+    expect(db.connCalls).toHaveLength(1);
   });
 
-  test('T5: success and a thrown body both release bare, then suffixed', async () => {
+  test('T5b: success and a thrown body both send exactly one GET and one RELEASE of the per-database name', async () => {
     const stageRow = { id: 22, template_id: 2, stage_key: 'filed', stage_number: 2, internal_label: 'Filed', case_stage: 'Filed', default_rec: 'x', active: 1 };
     const ok = stubTxDb(
-      [LOCK_OK, LOCK_OK,
+      [LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
         [{ id: 900, template_id: 2, stage_key: 'filed' }], ALL_TPLS.slice(), [stageRow],
-        RELEASED, RELEASED],
+        RELEASED],
       [[{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }], ALL_TPLS.slice(),
         [{ stage_id: 22, stage_key: 'filed', case_stage: 'Filed', status_label: 'Filed', entered_at: 't', entered_by: null, source: 'system', note: null }],
         CH7_STAGES.slice()]
     );
     await svc.advanceStage(ok, 'C1', 'filed', { userId: 6, source: 'manual' });
     const B = 'pipeline_case_C1';
-    const reversed = [[T5_BARE_RELEASE, [B]], [dbLock.RELEASE_SQL, [B, B, B]]];
-    expect(lockCalls(ok)).toEqual([[T5_GET, [B, B, B, 5]], [T5_BARE_GET, [B, 5]], ...reversed]);
-    expect(ok.connCalls.slice(-2).map(c => [c.sql, c.params])).toEqual(reversed);
+    expect(lockCalls(ok)).toEqual([[T5_GET, [B, B, B, 5]], [dbLock.RELEASE_SQL, [B, B, B]]]);
+    expect(ok.connCalls.slice(-1).map(c => [c.sql, c.params])).toEqual([[dbLock.RELEASE_SQL, [B, B, B]]]);
 
-    const thrown = stubTxDb([LOCK_OK, LOCK_OK, [], RELEASED, RELEASED], []);
+    const thrown = stubTxDb([LOCK_OK, [], RELEASED], []);
     await expect(svc.advanceStage(thrown, 'NOPE', 'filed', {})).rejects.toMatchObject({ status: 404 });
-    expect(thrown.connCalls.slice(-2).map(c => [c.sql, c.params]))
-      .toEqual([[T5_BARE_RELEASE, ['pipeline_case_NOPE']], [dbLock.RELEASE_SQL, ['pipeline_case_NOPE', 'pipeline_case_NOPE', 'pipeline_case_NOPE']]]);
+    const N = 'pipeline_case_NOPE';
+    expect(lockCalls(thrown)).toEqual([[T5_GET, [N, N, N, 5]], [dbLock.RELEASE_SQL, [N, N, N]]]);
   });
 
-  test('T5 review: a RELEASE answering 0 / NULL is a failed release, swallowed here as every release failure is — the advance stands', async () => {
+  test.each([[0], [null]])('T5 review: a RELEASE answering %p is a failed release, swallowed here as every release failure is — the advance stands', async (answer) => {
     const stageRow = { id: 22, template_id: 2, stage_key: 'filed', stage_number: 2, internal_label: 'Filed', case_stage: 'Filed', default_rec: 'x', active: 1 };
     const release = jest.spyOn(dbLock, 'release');
     const db = stubTxDb(
-      [LOCK_OK, LOCK_OK,
+      [LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
         [{ id: 900, template_id: 2, stage_key: 'filed' }], ALL_TPLS.slice(), [stageRow],
-        [{ 'RELEASE_LOCK(?)': 0 }], [{ 'RELEASE_LOCK(?)': null }]],
+        [{ 'RELEASE_LOCK(?)': answer }]],
       [[{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }], ALL_TPLS.slice(),
         [{ stage_id: 22, stage_key: 'filed', case_stage: 'Filed', status_label: 'Filed', entered_at: 't', entered_by: null, source: 'system', note: null }],
         CH7_STAGES.slice()]
     );
     await expect(svc.advanceStage(db, 'C1', 'filed', { userId: 6, source: 'manual' })).resolves.toMatchObject({ noop: true });
     expect(release).toHaveBeenCalledTimes(1);
-    await expect(release.mock.results[0].value).rejects.toMatchObject({ code: 'DB_LOCK_NOT_RELEASED', dbLockAnswer: 0 });
+    await expect(release.mock.results[0].value).rejects.toMatchObject({ code: 'DB_LOCK_NOT_RELEASED', dbLockAnswer: answer });
     release.mockRestore();
   });
 
   test('unknown stage_key (UNGUARDED) → 400, lock still released', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' }],
         [],                                                 // latest log row (read before resolution)
         ALL_TPLS.slice(),
         [],                                                 // no matching stage
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -597,7 +596,7 @@ describe('advanceStage', () => {
   });
 
   test('unknown case → 404 (inside the lock, lock released)', async () => {
-    const db = stubTxDb([LOCK_OK, LOCK_OK, [], RELEASED, RELEASED], []);
+    const db = stubTxDb([LOCK_OK, [], RELEASED], []);
     await expect(svc.advanceStage(db, 'NOPE', 'filed', {})).rejects.toMatchObject({ status: 404 });
     expect(db.connCalls.some(c => c.sql.includes('RELEASE_LOCK'))).toBe(true);
   });
@@ -635,14 +634,14 @@ describe('advanceStage guards (Slice E1)', () => {
     // query for onlyFrom] → templates → stage → INSERT → UPDATE → RELEASE
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 900, template_id: 2, stage_key: 'retained' }],
         ALL_TPLS.slice(),
         [DOCS_STAGE],
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -657,9 +656,9 @@ describe('advanceStage guards (Slice E1)', () => {
   test('onlyFrom misses → skipped: no INSERT/UPDATE, no resolution, lock released', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 901, template_id: 2, stage_key: 'meeting_341' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [] // NO pool queries — skipped path must not re-read getPipeline
     );
@@ -683,14 +682,14 @@ describe('advanceStage guards (Slice E1)', () => {
   test('onlyFrom [null] on a case with zero log rows → advances', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [],                       // no latest row → null member matches
         ALL_TPLS.slice(),
         [RETAINED_T2],
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -706,9 +705,9 @@ describe('advanceStage guards (Slice E1)', () => {
     // _resolveTarget. Guarded + reordered: clean skip.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 902, template_id: 2, stage_key: 'meeting_341' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -724,10 +723,10 @@ describe('advanceStage guards (Slice E1)', () => {
     // Pre-E1 this was a guaranteed 400 + alert on the most common path.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: '' }],  // → intake template
         [{ id: 903, template_id: 1, stage_key: 'consult_booked' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -742,7 +741,7 @@ describe('advanceStage guards (Slice E1)', () => {
     // through; 'retained' then resolves in the re-resolved t2.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 904, template_id: 1, stage_key: 'contract_sent' }],
         [{ role: 'intake' }],     // role lookup for latest.template_id=1
         ALL_TPLS.slice(),
@@ -750,7 +749,7 @@ describe('advanceStage guards (Slice E1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -770,7 +769,7 @@ describe('advanceStage guards (Slice E1)', () => {
     // being recorded. It must find `retained` on t2 instead.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, LEAD_CH7.slice(),
+        LOCK_OK, LEAD_CH7.slice(),
         [{ id: 905, template_id: 1, stage_key: 'contract_sent' }],
         [{ role: 'intake' }],     // guard: latest log row's template role
         ALL_TPLS.slice(),         // ONE load, serving both axes
@@ -778,7 +777,7 @@ describe('advanceStage guards (Slice E1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],       // entered stage's template role
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -808,14 +807,14 @@ describe('advanceStage guards (Slice E1)', () => {
     const CONSULT = { id: 4, template_id: 1, stage_key: 'consult_held', stage_number: 4, internal_label: 'Consult Held', case_stage: 'Open', default_rec: 'Send contract', active: 1 };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, LEAD_CH7.slice(),
+        LOCK_OK, LEAD_CH7.slice(),
         [],                       // no log rows yet
         ALL_TPLS.slice(),
         [CONSULT],
         [{ insertId: 1 }],
         [{ role: 'intake' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -829,10 +828,10 @@ describe('advanceStage guards (Slice E1)', () => {
     // contract send must NOT yank it back to intake's contract_sent.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 905, template_id: 2, stage_key: 'filed' }],
         [{ role: 'case' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -843,14 +842,14 @@ describe('advanceStage guards (Slice E1)', () => {
   test('onlyFromRole [.., null] with zero log rows → advances', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [],                       // no latest → null member matches, NO role query
         ALL_TPLS.slice(),
         [RETAINED_T2],
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -864,12 +863,12 @@ describe('advanceStage guards (Slice E1)', () => {
     // advances skip here; unguarded still 400 (previous describe block).
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: '' }],  // → intake
         [{ id: 906, template_id: 2, stage_key: 'retained' }],
         ALL_TPLS.slice(),
         [],                       // 'docs' not in intake template
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -890,14 +889,14 @@ describe('advanceStage guards (Slice E1)', () => {
     // `cond ? arr : null` get today's behavior.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [],
         ALL_TPLS.slice(),
         [DOCS_STAGE],
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -956,14 +955,14 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('no latest log row → PASS (and costs no extra query)', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [],                        // no latest
         ALL_TPLS.slice(),
         [RETAINED_T2],
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -977,7 +976,7 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('same template, main → main, forward → PASS', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 900, template_id: 2, stage_key: 'docs' }],
         ALL_TPLS.slice(),
         [FILED],                   // target #3
@@ -985,7 +984,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1000,7 +999,7 @@ describe('advanceStage forwardOnly (R1)', () => {
     // anywhere, and the lane check short-circuits before any number is read.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 901, template_id: 2, stage_key: 'meeting_341' }],
         ALL_TPLS.slice(),
         [{ ...DISMISSED, stage_number: 1 }],   // deliberately BEFORE the latest
@@ -1008,7 +1007,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1022,7 +1021,7 @@ describe('advanceStage forwardOnly (R1)', () => {
     const DEAD_LEAD = { id: 9, template_id: 1, stage_key: 'dead_lead', stage_number: 9, internal_label: 'Dead Lead', case_stage: 'Closed', default_rec: '', lane: 'offramp', active: 1 };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, LEAD_CH7.slice(),
+        LOCK_OK, LEAD_CH7.slice(),
         [{ id: 902, template_id: 1, stage_key: 'no_show' }],
         ALL_TPLS.slice(),
         [DEAD_LEAD],
@@ -1030,7 +1029,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'intake' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [
         LEAD_CH7.slice(), ALL_TPLS.slice(),
@@ -1052,7 +1051,7 @@ describe('advanceStage forwardOnly (R1)', () => {
     // rows come back from ONE IN(?,?) query.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, LEAD_CH7.slice(),
+        LOCK_OK, LEAD_CH7.slice(),
         [{ id: 903, template_id: 1, stage_key: 'contract_sent' }],
         ALL_TPLS.slice(),
         [RETAINED_T2],                              // resolved on the MATTER template
@@ -1061,7 +1060,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1078,7 +1077,7 @@ describe('advanceStage forwardOnly (R1)', () => {
     const CH13_DOCS = { id: 302, template_id: 3, stage_key: 'docs', stage_number: 2, internal_label: 'Docs', case_stage: 'Pending', default_rec: '', lane: 'main', active: 1 };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 13', pipeline_phase: 'case' }],
         [{ id: 904, template_id: 2, stage_key: 'meeting_341' }],   // was on Ch7 #4
         ALL_TPLS.slice(),
@@ -1088,7 +1087,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [
         [{ case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 13', pipeline_phase: 'case' }],
@@ -1107,7 +1106,7 @@ describe('advanceStage forwardOnly (R1)', () => {
     // state from silently blocking an advance if it ever becomes possible.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, LEAD_CH7.slice(),
+        LOCK_OK, LEAD_CH7.slice(),
         [{ id: 905, template_id: 77, stage_key: 'contract_sent' }],
         ALL_TPLS.slice(),
         [RETAINED_T2],
@@ -1116,7 +1115,7 @@ describe('advanceStage forwardOnly (R1)', () => {
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1129,12 +1128,12 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('same template, main → main, BACKWARD → skipped "backward"', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 906, template_id: 2, stage_key: 'meeting_341' }],
         ALL_TPLS.slice(),
         [DOCS],                                  // #2
         [{ stage_number: 4, lane: 'main' }],     // latest #4
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []   // NO pool queries — a skip spends no getPipeline re-read
     );
@@ -1152,12 +1151,12 @@ describe('advanceStage forwardOnly (R1)', () => {
     // Not the same stage (that is the noop above), so not forward either.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 907, template_id: 2, stage_key: 'meeting_341' }],
         ALL_TPLS.slice(),
         [T2('discharge', 4)],
         [{ stage_number: 4, lane: 'main' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1170,12 +1169,12 @@ describe('advanceStage forwardOnly (R1)', () => {
     // unguarded territory, not something a monotonic automation does alone.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 908, template_id: 2, stage_key: 'dismissed' }],
         ALL_TPLS.slice(),
         [T2('closed', 9)],                          // main, and NUMERICALLY HIGHER
         [{ stage_number: 7, lane: 'offramp' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1187,13 +1186,13 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('cross-template case → intake → skipped "backward"', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 909, template_id: 2, stage_key: 'filed' }],
         ALL_TPLS.slice(),
         [CONTRACT_SENT_T1],                              // an INTAKE-template stage
         [{ stage_number: 3, lane: 'main' }],
         [{ id: 1, role: 'intake' }, { id: 2, role: 'case' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1205,12 +1204,12 @@ describe('advanceStage forwardOnly (R1)', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 910, template_id: 2, stage_key: 'gone_key' }],
         ALL_TPLS.slice(),
         [FILED],
         [],                                  // latest's stage row: NOT FOUND
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1232,11 +1231,11 @@ describe('advanceStage forwardOnly (R1)', () => {
     // questions, and callers branch on both.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 911, template_id: 2, stage_key: 'filed' }],   // latest === target
         ALL_TPLS.slice(),
         [FILED],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1252,11 +1251,11 @@ describe('advanceStage forwardOnly (R1)', () => {
     // onlyFrom callers get.
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 912, template_id: 2, stage_key: 'filed' }],
         ALL_TPLS.slice(),
         [],                                  // key does not resolve
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1267,12 +1266,12 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('guards COMBINE: onlyFrom passes but forwardOnly refuses → skipped "backward"', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 913, template_id: 2, stage_key: 'meeting_341' }],
         ALL_TPLS.slice(),
         [DOCS],
         [{ stage_number: 4, lane: 'main' }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       []
     );
@@ -1285,14 +1284,14 @@ describe('advanceStage forwardOnly (R1)', () => {
   test('forwardOnly:false is identical to absent — no extra query, no guarding', async () => {
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK, CASE_CH7.slice(),
+        LOCK_OK, CASE_CH7.slice(),
         [{ id: 914, template_id: 2, stage_key: 'meeting_341' }],
         ALL_TPLS.slice(),
         [DOCS],                              // a BACKWARD move, allowed unguarded
         [{ insertId: 1 }],
         [{ role: 'case' }],
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       POOL_PIPELINE()
     );
@@ -1595,14 +1594,14 @@ describe('movePipeline', () => {
 
   // The advance-by-id conn script shared by the happy paths (no guards).
   const advanceConnScript = (stageRow, caseRow) => ([
-    LOCK_OK, LOCK_OK,
+    LOCK_OK,
     [caseRow],
     [],                                                  // no latest log row
     [stageRow],                                          // direct id lookup
     [{ insertId: 1 }],                                   // INSERT case_stage_log
     [{ role: 'case' }],                                  // T8 phase source
     [{ affectedRows: 1 }],                               // UPDATE cases
-    RELEASED, RELEASED,
+    RELEASED,
   ]);
 
   // Post-commit getPipeline (case-phase resolution → 4 pool reads, no projection).
@@ -1679,14 +1678,14 @@ describe('movePipeline', () => {
     const row = { case_id: 'C1', case_type: 'Bankruptcy', case_subtype: 'Chapter 7', pipeline_phase: 'case' };
     const db = stubTxDb(
       [
-        LOCK_OK, LOCK_OK,
+        LOCK_OK,
         [row],
         [],                                              // no latest log row
         [INTAKE_LEAD_ROW],                               // id lookup
         [{ insertId: 1 }],
         [{ role: 'intake' }],                            // T8 phase source
         [{ affectedRows: 1 }],
-        RELEASED, RELEASED,
+        RELEASED,
       ],
       [
         [{ ...TPL_INTAKE }],

@@ -480,7 +480,7 @@ async function _refreshUnderLock(db, credentialId) {
   try {
     try {
       lock = await dbLock.acquire(lockConn, lockKey, LOCK_TIMEOUT_SECONDS,
-        { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+        { alias: 'lockAcquired' });
     } catch (err) {
       if (err && err.dbLockMayBeHeld) discard = true;
       throw err;

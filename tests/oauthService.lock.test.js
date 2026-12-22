@@ -16,9 +16,10 @@
  * Now: a handle with getConnection gets ONE pinned connection for the lock
  * statements only — the credential reads/writes and the provider POST stay on
  * the handle, as before; a single connection (no getConnection) is used as
- * is. The name is lib/dbLock's `oauth_refresh_<id>:<DATABASE()>`, and for the
- * T5 rollout the bare name too (dbLock.ROLLOUT_ALSO_BARE). A RELEASE that
- * fails destroys the pinned connection and never masks the body's error.
+ * is. The name is lib/dbLock's `oauth_refresh_<id>:<DATABASE()>` and nothing
+ * else (Tenancy T5b: the bare name of the T5 rollout is gone). A RELEASE that
+ * fails destroys the pinned connection and never masks the body's error; so
+ * does a GET_LOCK that throws (it may have been applied).
  *
  * Harness: tests/helpers/lockSessions.js (per-session MySQL lock semantics);
  * fetch is stubbed; alerting mocked.
@@ -31,6 +32,7 @@ jest.mock('../lib/alerting', () => ({ alert: jest.fn(() => Promise.resolve()) })
 
 const { encrypt } = require('../lib/credentialCrypto');
 const oauthService = require('../services/oauthService');
+const dbLock = require('../lib/dbLock');
 const { lockWorld, lockSteps } = require('./helpers/lockSessions');
 
 const http = require('http');
@@ -51,7 +53,7 @@ function credRow(over = {}) {
   };
 }
 
-function world({ row = credRow(), releaseThrows = false } = {}) {
+function world({ row = credRow(), releaseThrows = false, getThrows = false } = {}) {
   const writes = [];
   const w = lockWorld({
     handle(session, s, params) {
@@ -64,14 +66,14 @@ function world({ row = credRow(), releaseThrows = false } = {}) {
       throw new Error(`unscripted ${session}: ${s}`);
     },
   });
-  if (releaseThrows) {
+  if (releaseThrows || getThrows) {
     const pool = w.pool();
     const getConnection = pool.getConnection;
     pool.getConnection = async () => {
       const c = await getConnection();
       const q = c.query;
       c.query = async (sql, p) => {
-        if (/RELEASE_LOCK/.test(sql)) throw Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
+        if ((releaseThrows && /RELEASE_LOCK/.test(sql)) || (getThrows && /GET_LOCK/.test(sql))) throw Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
         return q(sql, p);
       };
       return c;
@@ -116,15 +118,17 @@ describe('REGRESSION — the lock pair runs on one session (the pre-T5 pool-leve
   });
 });
 
-describe('the name and the double take (T5)', () => {
-  test('success: suffixed then bare on the pinned connection, body on the pool, released bare then suffixed; the connection goes back', async () => {
+describe('the name: one take of the per-database name (T5, T5b)', () => {
+  test('success: one GET and one RELEASE on the pinned connection, body on the pool; the connection goes back', async () => {
     const w = world();
     await oauthService.refreshTokens(w.db, ID);
     expect(lockSteps(w.log)).toEqual([
       ['conn#1', 'GET', 'suffixed', BASE],
-      ['conn#1', 'GET', 'bare', BASE],
-      ['conn#1', 'RELEASE', 'bare', BASE],
       ['conn#1', 'RELEASE', 'suffixed', BASE],
+    ]);
+    expect(w.log.filter(([, sql]) => /_LOCK\(/.test(sql)).map(([, sql, params]) => [sql, params])).toEqual([
+      [dbLock.getLockSql('lockAcquired'), [BASE, BASE, BASE, 10]],
+      [dbLock.RELEASE_SQL, [BASE, BASE, BASE]],
     ]);
     // Only the lock statements moved: the reads, the write and the POST stay on the handle.
     expect(w.log.filter(([s]) => s === 'conn#1').every(([, sql]) => /_LOCK\(/.test(sql))).toBe(true);
@@ -132,43 +136,37 @@ describe('the name and the double take (T5)', () => {
     expect([w.state.pinned, w.state.released, w.state.destroyed]).toEqual([1, 1, 0]);
   });
 
-  test('the bare name held by the old revision → the suffixed one is released at once and the ordinary busy answer', async () => {
+  test('a BARE name held elsewhere on the server blocks nothing and is not touched: refreshed', async () => {
     const w = world();
     w.holdElsewhere(BASE);
-    await expect(oauthService.refreshTokens(w.db, ID)).rejects.toThrow(`Could not acquire refresh lock for credential ${ID}`);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(w.held()).toEqual({ [BASE]: 'elsewhere' });      // ours released, theirs untouched
-    expect(lockSteps(w.log)).toEqual([
-      ['conn#1', 'GET', 'suffixed', BASE],
-      ['conn#1', 'GET', 'bare', BASE],
-      ['conn#1', 'RELEASE', 'suffixed', BASE],
-    ]);
-    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
+    await expect(oauthService.refreshTokens(w.db, ID)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(w.held()).toEqual({ [BASE]: 'elsewhere' });
+    expect(lockSteps(w.log)).toEqual([['conn#1', 'GET', 'suffixed', BASE], ['conn#1', 'RELEASE', 'suffixed', BASE]]);
   });
 
   test('busy, but the holder refreshed meanwhile → resolves, as before', async () => {
     const fresh = credRow({ access_token: encrypt('access-x'), access_token_expires_at: new Date(Date.now() + 3600e3) });
     const w = world({ row: fresh });   // refreshTokens reads the row only after the lock answer
-    w.holdElsewhere(BASE);
+    w.holdElsewhere(w.suffixed(BASE));
     await expect(oauthService.refreshTokens(w.db, ID)).resolves.toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  test('the suffixed name held by a sibling → busy, and the bare name is never asked for', async () => {
+  test('the name held by a sibling → the ordinary busy answer, one statement, the connection goes back', async () => {
     const w = world();
     w.holdElsewhere(w.suffixed(BASE));
-    await expect(oauthService.refreshTokens(w.db, ID)).rejects.toThrow('Could not acquire refresh lock');
+    await expect(oauthService.refreshTokens(w.db, ID)).rejects.toThrow(`Could not acquire refresh lock for credential ${ID}`);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(lockSteps(w.log)).toEqual([['conn#1', 'GET', 'suffixed', BASE]]);
+    expect([w.state.released, w.state.destroyed]).toEqual([1, 0]);
   });
 
-  test('a body that throws (provider 400) → both released in reverse, the provider error reaches the caller', async () => {
+  test('a body that throws (provider 400) → released, the provider error reaches the caller', async () => {
     fetchMock.mockImplementation(async () => ({ ok: false, status: 400, text: async () => '{"error":"invalid_grant"}' }));
     const w = world();
     await expect(oauthService.refreshTokens(w.db, ID)).rejects.toThrow('Token endpoint returned 400');
-    expect(lockSteps(w.log).slice(-2)).toEqual([
-      ['conn#1', 'RELEASE', 'bare', BASE],
-      ['conn#1', 'RELEASE', 'suffixed', BASE],
-    ]);
+    expect(lockSteps(w.log).slice(-1)).toEqual([['conn#1', 'RELEASE', 'suffixed', BASE]]);
     expect(w.held()).toEqual({});
   });
 });
@@ -182,12 +180,13 @@ describe('release failure', () => {
     expect(w.held()).toEqual({});                           // closing the session freed its locks
   });
 
-  test('the bare name refused and the suffixed release failing → the busy path, and the connection is destroyed', async () => {
-    const w = world({ releaseThrows: true });
-    w.holdElsewhere(BASE);
-    await expect(oauthService.refreshTokens(w.db, ID)).rejects.toThrow('Connection lost');
+  // T5b: a GET_LOCK that throws may have been applied on a live session.
+  test('a GET_LOCK that throws (dbLockMayBeHeld) → no refresh, the error surfaces, the pinned connection is destroyed', async () => {
+    const w = world({ getThrows: true });
+    const err = await oauthService.refreshTokens(w.db, ID).catch((e) => e);
+    expect([err.message, err.dbLockMayBeHeld]).toEqual(['Connection lost', true]);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect([w.state.released, w.state.destroyed]).toEqual([0, 1]);
+    expect([w.state.pinned, w.state.released, w.state.destroyed]).toEqual([1, 0, 1]);
   });
 
   test('after a successful refresh the refresh still succeeds; the connection is destroyed', async () => {
@@ -200,8 +199,8 @@ describe('release failure', () => {
 
 describe('a RELEASE answering other than 1 (T5 review) — the release-failure policy', () => {
   test.each([
-    ['the bare name another session\'s (0)', (w) => w.lose(BASE, 'elsewhere')],
-    ['the suffixed name gone (NULL)', (w) => w.lose(w.suffixed(BASE))],
+    ['the name another session\'s (0)', (w) => w.lose(w.suffixed(BASE), 'elsewhere')],
+    ['the name gone (NULL)', (w) => w.lose(w.suffixed(BASE))],
   ])('%s → the refresh succeeds, the pinned connection is destroyed', async (_l, lose) => {
     const w = world();
     fetchMock.mockImplementation(async () => {
@@ -290,7 +289,7 @@ describe('a single connection handle (no getConnection)', () => {
     let released = 0;
     conn.release = () => { released++; };
     await oauthService.refreshTokens(conn, ID);
-    expect(lockSteps(w.log).map(([s]) => s)).toEqual(['tx#1', 'tx#1', 'tx#1', 'tx#1']);
+    expect(lockSteps(w.log)).toEqual([['tx#1', 'GET', 'suffixed', BASE], ['tx#1', 'RELEASE', 'suffixed', BASE]]);
     expect(released).toBe(0);
     expect(w.held()).toEqual({});
   });

@@ -811,8 +811,8 @@ async function anyAutoCandidates(db, view, dateStr, start, perProvider) {
  * and throws on infrastructure errors.
  */
 async function bookUnderLock(db, view, providerId, dateStr, start, contactId, note, apptSource) {
-  // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>',
-  // and for the T5 rollout the bare name too (a lost fence double-books).
+  // Per database (lib/dbLock, Tenancy T5): 'book:<provider>:<DATABASE()>'
+  // (a lost fence double-books).
   const lockKey = `book:${providerId}`;
   const conn = await db.getConnection();
   let lock = null;
@@ -820,7 +820,7 @@ async function bookUnderLock(db, view, providerId, dateStr, start, contactId, no
   try {
     try {
       lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
-        { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+        { alias: 'lockAcquired' });
     } catch (err) {
       if (err && err.dbLockMayBeHeld) discard = true;
       throw err;

@@ -869,11 +869,10 @@ async function advanceStage(db, caseId, target, {
     // Per-case cross-instance mutex. MUST be on the transaction's connection
     // (named locks are per-connection) and released in finally — ROLLBACK
     // does not release named locks.
-    // Per database (lib/dbLock, Tenancy T5): 'pipeline_case_<id>:<DATABASE()>',
-    // and for the T5 rollout the bare name too.
+    // Per database (lib/dbLock, Tenancy T5): 'pipeline_case_<id>:<DATABASE()>'.
     const lockKey = `pipeline_case_${caseId}`;
     const lock = await dbLock.acquire(conn, lockKey, LOCK_TIMEOUT_SECONDS,
-      { alias: 'lockAcquired', alsoBare: dbLock.ROLLOUT_ALSO_BARE });
+      { alias: 'lockAcquired' });
     if (!lock.granted) {
       throw httpError(409, `Pipeline advance already in progress for case ${caseId} — retry`);
     }

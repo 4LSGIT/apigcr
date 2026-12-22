@@ -35,6 +35,12 @@
  *   - Different appts for the same contact + template do not block each other.
  *   - A lock held by another session for longer than the wait is ENROLL_BUSY
  *     and inserts nothing; once released, the same enrollment goes through.
+ *     The lock is the PER-DATABASE name lib/dbLock takes (Tenancy T5, T5b):
+ *     the holder takes it with lib/dbLock's own SQL on a connection to this
+ *     twin's database, so the name is derived from this database's
+ *     DATABASE() exactly as the engine derives it — never a copied literal.
+ *   - The BARE pre-T5 name ('seq_enroll_…' with no database) held by another
+ *     session blocks nothing: the engine no longer takes it.
  *   - A first step whose absolute delay.at resolves empty leaves a CANCELLED
  *     row ('scheduling failed: …'), no job, an enrollment_schedule_failed
  *     alert — and does not block the next attempt (it is not ALREADY_ENROLLED).
@@ -51,6 +57,7 @@ jest.mock('../lib/taskQueue', () => ({
 }));
 
 const seq = require('../lib/sequenceEngine');
+const dbLock = require('../lib/dbLock');
 const { checkTwinUrl } = require('./helpers/twinUrl');
 
 // The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
@@ -140,8 +147,14 @@ d('enrollment duplicate fence + scheduling-wedge fix on real MySQL (A18.4a)', ()
     expect(rows).toEqual([{ id, status: 'active', appt_id: 77 }]);
     const jobs = await q('SELECT idempotency_key, status FROM scheduled_jobs WHERE sequence_enrollment_id = ?', [id]);
     expect(jobs).toEqual([{ idempotency_key: `seq-${id}-step-1`, status: 'pending' }]);
-    // Every pinned connection gave its lock back.
-    expect((await q("SELECT IS_USED_LOCK('seq_enroll_1_1983_77_0') AS holder"))[0].holder).toBeNull();
+    // Every pinned connection gave its lock back — the name the engine takes
+    // (lib/dbLock's expression, evaluated on this database), and no bare one.
+    const B = 'seq_enroll_1_1983_77_0';
+    const [names] = await q(`SELECT ${dbLock.NAME_SQL} AS n, DATABASE() AS db`, dbLock.nameParams(B));
+    expect(names.n).toBe(dbLock.lockName(B, names.db));
+    expect(names.n).toBe(`${B}:${TWIN.config.database}`);
+    const [used] = await q(`SELECT IS_USED_LOCK(${dbLock.NAME_SQL}) AS holder, IS_USED_LOCK(?) AS bare`, [...dbLock.nameParams(B), B]);
+    expect([used.holder, used.bare]).toEqual([null, null]);
   });
 
   test('a contact-scoped burst (no appt / signing request) is fenced the same way — NULL <=> NULL', async () => {
@@ -162,17 +175,38 @@ d('enrollment duplicate fence + scheduling-wedge fix on real MySQL (A18.4a)', ()
   test('a lock held past the wait is ENROLL_BUSY and inserts nothing; released, the same enrollment goes through', async () => {
     const holder = await mysql.createConnection({ ...TWIN.config });
     try {
-      const [[got]] = await holder.query("SELECT GET_LOCK('seq_enroll_1_3003_0_0', 0) AS got");
+      // The holder takes the engine's own name: lib/dbLock's SQL on a
+      // connection to THIS database (the suffix is its DATABASE()).
+      const P = dbLock.nameParams('seq_enroll_1_3003_0_0');
+      const [[got]] = await holder.query(dbLock.getLockSql('got'), [...P, 0]);
       expect(got.got).toBe(1);
       const err = await seq.enrollContactByTemplateId(pool, 3003, 1, {}).catch((e) => e);
       expect(err.code).toBe('ENROLL_BUSY');
       expect((await q('SELECT COUNT(*) AS n FROM sequence_enrollments WHERE contact_id = 3003'))[0].n).toBe(0);
-      await holder.query("SELECT RELEASE_LOCK('seq_enroll_1_3003_0_0')");
+      const [[rel]] = await holder.query(dbLock.RELEASE_SQL, P);
+      expect(Object.values(rel)).toEqual([1]);
     } finally {
       await holder.end();
     }
     const ok = await seq.enrollContactByTemplateId(pool, 3003, 1, {});
     expect((await q('SELECT id, status FROM sequence_enrollments WHERE contact_id = 3003'))).toEqual([{ id: ok.enrollmentId, status: 'active' }]);
+  }, 20000);
+
+  test('T5b: the BARE name held by another session blocks nothing — the enrollment goes through, and the bare name is left alone', async () => {
+    const holder = await mysql.createConnection({ ...TWIN.config });
+    const BARE = 'seq_enroll_1_3110_0_0';
+    try {
+      const [[got]] = await holder.query('SELECT GET_LOCK(?, 0) AS got', [BARE]);
+      expect(got.got).toBe(1);
+      const [[{ me }]] = await holder.query('SELECT CONNECTION_ID() AS me');
+      // It SUCCEEDS: an engine that still took the bare name would answer
+      // ENROLL_BUSY after its 5 s lock wait (the jest timeout is the bound).
+      const ok = await seq.enrollContactByTemplateId(pool, 3110, 1, {});
+      expect(await q('SELECT id, status FROM sequence_enrollments WHERE contact_id = 3110')).toEqual([{ id: ok.enrollmentId, status: 'active' }]);
+      expect(Number((await q('SELECT IS_USED_LOCK(?) AS holder', [BARE]))[0].holder)).toBe(Number(me));
+    } finally {
+      await holder.end();
+    }
   }, 20000);
 
   test('an unschedulable first step leaves a CANCELLED row, no job, an alert — and does not block the next attempt', async () => {

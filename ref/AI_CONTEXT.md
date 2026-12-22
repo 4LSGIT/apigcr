@@ -5311,9 +5311,20 @@ on the connection that takes the lock — never a tenant object, the ambient or
 config. A name over 64 characters becomes `#` + 63 hex of SHA-256 over the
 whole name, schema included (a base may not start with `#`, so a hashed name
 never equals a plain one); no default schema → a NULL name → `GET_LOCK`
-refuses. A single-take site sends `getLockSql` with `nameParams(base)` and
-releases with `releaseName`; a double-take site calls `acquire` / `release` on
-ONE connection. A RELEASE_LOCK answering anything but 1 (0: another session
+refuses. Every lock is ONE name: no app site (lib/ routes/ services/
+startup/) takes a bare (unsuffixed) name — the front-door operator scripts
+take server-wide names on purpose — and
+`lib/dbLock.js` cannot send one — a bare name is the lock two tenants'
+databases on one server would share. Key tasks and the custom-field reconcile
+send `getLockSql` with `nameParams(base)` and release with `releaseName`;
+enrollment (`seq_enroll_…`), booking and manage (`book:<provider>`), pipeline
+advance (`pipeline_case_<id>`) and the OAuth refresh (`oauth_refresh_<id>`)
+call `acquire` / `release` on ONE connection. A `GET_LOCK` that THROWS (as
+opposed to answering 0 or NULL, the ordinary busy answer) may have been
+applied on a live connection: `acquire` marks the error `dbLockMayBeHeld`,
+and the connection is destroyed as after a failed release: by booking and
+manage always, by enrollment and OAuth only when it is one THEY pinned from a
+pool (a connection handed in by the caller is left to the caller). A RELEASE_LOCK answering anything but 1 (0: another session
 holds it; NULL: nobody does) is a FAILED release (`DB_LOCK_NOT_RELEASED`), and
 the site's release-failure policy applies: enrollment, OAuth, booking, manage
 and the reconcile destroy the connection; pipeline and key tasks swallow it. The two older expression takers stay —
@@ -5323,15 +5334,9 @@ every expression handed to them names `DATABASE()`: the sweeps' (and
 `mailbox_ingest` / `sms_consent_sync` / `phone_outbound_sync`, which are
 `dbLock.literalExpr` (byte-identical to their old `CONCAT` wherever that fit
 in 64; an over-long one, an error before, is hashed). Exact lists:
-`tests/dbLock.sweep.test.js`. ROLLOUT (deleted in the next slice):
-`dbLock.ROLLOUT_ALSO_BARE` — enrollment (`seq_enroll_…`), booking and manage
-(`book:<provider>`), pipeline advance (`pipeline_case_<id>`) and the OAuth
-refresh (`oauth_refresh_<id>`) also take the BARE pre-T5 name: suffixed first,
-bare second, released in reverse; a refused bare name releases the suffixed
-one at once and the site answers its usual busy answer — so a deploy's old
-revision still excludes them. Key tasks and the custom-field reconcile take
-the suffixed name only. `oauthService` takes its
-lock pair on a pinned connection since T5 (before, through the pool, the
+`tests/dbLock.sweep.test.js` (which also refuses any file naming the T5
+rollout's double take). `oauthService` takes and releases its
+lock on a pinned connection since T5 (before, through the pool, the
 RELEASE could land on another session and leave the lock on an idle one); a
 failed release destroys that connection, and every provider POST (refresh,
 code exchange, revoke) is bounded by `PROVIDER_POST_TIMEOUT_MS` (30 s, headers
