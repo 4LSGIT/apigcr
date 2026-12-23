@@ -1528,6 +1528,8 @@ tests/auditHeaderRedaction.test.js
 tests/auditLogCredHeaderScrub.mysql.test.js
 tests/auditShape.mysql.test.js
 tests/auditShape.test.js
+tests/authResetHardening.mysql.test.js
+tests/authResetHardening.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
 tests/bookShell.test.js

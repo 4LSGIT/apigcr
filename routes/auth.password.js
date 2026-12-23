@@ -29,6 +29,13 @@ const emailService = require("../services/emailService");
 const { cfg } = require("../lib/firmConfig");
 
 const BCRYPT_ROUNDS = 12;
+// Every value below comes from a public JSON body and must be TEXT before it
+// reaches SQL. mysql2 writes an array parameter as a bare list — `[0]` becomes
+// the number 0 — and MySQL then compares the string column as a number, where
+// every token that does not start with a digit 1–9 equals 0. A reset token is
+// also held to its two real shapes (lib/token: 22 base62; legacy 64 hex).
+const isText = (v) => typeof v === "string" && v.length > 0;
+const RESET_TOKEN_RE = /^(?:[A-Za-z0-9]{22}|[0-9a-f]{64})$/;
 const RESET_EXPIRY_MINUTES = 60;
 // Read per call (not module-load consts) so live edits of the
 // email_automations / email_it / app_url settings apply without a redeploy.
@@ -52,7 +59,7 @@ const resetLimiter = rateLimit({
 router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
   const { identifier } = req.body;
 
-  if (!identifier) {
+  if (!isText(identifier) || identifier.length > 255) {
     return res.status(400).json({ error: "Please provide a username or email" });
   }
 
@@ -129,12 +136,17 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
 router.post("/auth/reset-password", resetLimiter, async (req, res) => {
   const { token, new_password } = req.body;
 
-  if (!token || !new_password) {
+  if (!isText(token) || !isText(new_password)) {
     return res.status(400).json({ error: "Token and new password are required" });
   }
 
   if (new_password.length < 4) {
     return res.status(400).json({ error: "Password must be at least 4 characters" });
+  }
+
+  // Not a token's shape: the same answer as an unknown one, and no query.
+  if (!RESET_TOKEN_RE.test(token)) {
+    return res.status(400).json({ error: "Invalid or expired reset link. Please request a new one." });
   }
 
   try {
@@ -179,7 +191,7 @@ router.post("/auth/reset-password", resetLimiter, async (req, res) => {
 router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
   const { current_password, new_password } = req.body;
 
-  if (!current_password || !new_password) {
+  if (!isText(current_password) || !isText(new_password)) {
     return res.status(400).json({ error: "Current and new password are required" });
   }
 

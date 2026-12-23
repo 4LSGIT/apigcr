@@ -27,7 +27,9 @@ Returns:
 router.post("/login", loginLimiter, async (req, res) => {
   const { username, password } = req.body;
 
-  if (!username || !password) {
+  // TEXT only: mysql2 writes an array parameter as a bare list, so `[0]` would
+  // be compared to the username column as the number 0 (routes/auth.password.js).
+  if (typeof username !== "string" || typeof password !== "string" || !username || !password) {
     return res.status(400).json({ error: "Missing credentials" });
   }
 

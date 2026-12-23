@@ -1292,7 +1292,8 @@ async function createTask(db, {
   if (!/^\s*\d{1,10}\s*$/.test(String(to)) || Number(to) <= 0) {
     throw badInput(`createTask: to must be a user id (got ${JSON.stringify(String(to)).slice(0, 60)})`);
   }
-  if (link_type != null && link_type !== '' && !TASK_LINK_TYPES.has(String(link_type))) {
+  // TEXT only: `['email']` is not === 'email' to the route's mailbox check, yet stringifies to it here and in SQL.
+  if (link_type != null && link_type !== '' && (typeof link_type !== 'string' || !TASK_LINK_TYPES.has(link_type))) {
     throw badInput(`createTask: link_type must be one of ${[...TASK_LINK_TYPES].join(', ')}`);
   }
 
@@ -1394,7 +1395,7 @@ async function updateTask(db, taskId, fields, actingUserId = 0, logExtra = {}) {
   const blocked = Object.keys(fields).filter(k => !ALLOWED.has(k));
   if (blocked.length) throw new Error(`updateTask: blocked fields: ${blocked.join(', ')}`);
   // the link type's vocabulary, on update as on create (relaxed sql_mode would store '' for an unknown value)
-  if (fields.task_link_type != null && fields.task_link_type !== '' && !TASK_LINK_TYPES.has(String(fields.task_link_type))) {
+  if (fields.task_link_type != null && fields.task_link_type !== '' && (typeof fields.task_link_type !== 'string' || !TASK_LINK_TYPES.has(fields.task_link_type))) {
     throw Object.assign(new Error(`updateTask: task_link_type must be one of ${[...TASK_LINK_TYPES].join(', ')}`), { status: 400 });
   }
 

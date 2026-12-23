@@ -36,7 +36,7 @@ const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
-const USER_STRIP = ["password", "password_hash", "reset_token", "reset_expires"];
+const USER_STRIP = ["password", "password_hash", "reset_token", "reset_expires", "recovery_email"];
 
 function stripUser(row) {
   if (!row) return row;

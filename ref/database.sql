@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-23T15:04:00.935Z
+-- Generated: 2026-12-23T20:50:58.775Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:263f3a0b9b7c158713df66710ebb477b
+-- Fingerprint: sha256:69b8397a22f2453bed7e8e5d6ee335b5
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4641,6 +4641,7 @@ CREATE TABLE `users` (
   `user_auth` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `user` tinyint NOT NULL,
   `email` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `recovery_email` varchar(254) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Where this person''s forgotten-password link is mailed when set (lib/resetAddress.js); NULL = it goes to email. One plain address, lower-cased, never one YisraCase itself reads (a firm domain or a mailbox domain) - app-validated. Written only by POST /api/auth/recovery-email, with the person''s own password. Not a contact address: nothing else is ever sent here',
   `default_phone` char(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `default_email` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `phone` char(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,

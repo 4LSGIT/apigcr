@@ -59,7 +59,7 @@ const { publicUrl } = require('../lib/firmConfig');
 
 // Fields to strip from the current user response
 const { goesBy } = require('../lib/staffName');
-const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires'];
+const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires', 'recovery_email'];
 
 function stripUser(row) {
   if (!row) return row;
