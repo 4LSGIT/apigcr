@@ -1,0 +1,641 @@
+# MCP OAuth connector — design
+
+Status: **P0 (design). Nothing is built.** Manager: the MCP OAuth arc; state in
+scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
+
+This arc is access-control Phase B's user-bound credential
+(`ref/ACCESS_CONTROL_DESIGN.md` §5) delivered through OAuth, and it is what
+Casey v2 S5b waits for (`ref/CASEY_V2_DESIGN.md` §4.9, §9 S5b).
+
+## 1. Goals and non-goals
+
+Fred's rulings (2026-12-14 to 12-17, and 2026-12-23 where marked):
+
+1. Claude Duet needs a connection to YisraCase.
+2. The connector is more than a session key: it has scopes and levels, it is
+   logged, and it can read **and act**.
+3. It works in ordinary Claude use — claude.ai chats and projects, Claude Code,
+   Duet — without a key per session.
+4. It retires the daily all-scope `ycro_` key.
+5. (12-23) The shelved `mcp-bearer-door.patch` is dropped; its tests inform P1.
+6. (12-23) The whole-schema SQL tool is superuser-only under OAuth (§5).
+7. (12-23) Other AI clients must be connectable, not only Claude: any AI, once
+   a superuser has approved its exact return address; no open
+   self-registration. A refused client is told plainly why and how to fix it
+   (§7.2, §7.4).
+9. (12-23) A grant lasts until revoked and ends after 30 days without use; its
+   user is warned before that happens (§7.3).
+10. (12-23) One developer level, audit logs and Casey chats included, confirmed
+    with the password at sign-in and every 30 days (§5).
+11. (12-23) The developer level is a key in an access cabinet, not a rank: a
+    firm's owner or admin makes someone a developer, and not every firm has
+    one. A firm may have full access to its own database; the YC team enters a
+    firm's account only with the firm's permission (§5).
+8. Standing requirement: a send, a delete, a bulk change or a superuser action
+   never runs on an MCP client's approval prompt alone.
+
+Goals: every grant is one staff user on one tenant; a call can do no more than
+that user can, narrowed by what the grant consented to, narrowed by the action's
+tier; every call is logged; a grant lives for weeks and dies at once when
+revoked or when its user is disabled.
+
+Non-goals: replacing session keys (`ycro_` stays for scripts and delegation);
+portal contacts as OAuth users; YC as an identity provider for other apps
+("sign in with YisraCase"); machine-to-machine grants with no user; MCP prompts
+or resources (tools only, as S5a).
+
+Not to be confused with `routes/api.oauth.js` + `services/oauthService.js`:
+there YC is an OAuth **client** of outside providers (the Connections system).
+Here YC is the **authorization server** and the protected resource.
+
+## 2. Sources verified
+
+| Source | Revision / date read | What it settles |
+|---|---|---|
+| MCP authorization spec, modelcontextprotocol.io `/specification/2026-07-28/basic/authorization` (+ `client-registration`, `authorization-server-discovery`, `security-considerations`) | revision 2026-07-28; read 2026-12-23 | §2.1 |
+| Anthropic, "Authentication for connectors", claude.com/docs/connectors/building/authentication | read 2026-12-23 (cites spec 2025-11-25) | §2.2 |
+| Anthropic support, "Get started with custom connectors using remote MCP" (article 11175166) | "updated this week", read 2026-12-23 | plans, dialog, warnings |
+| Claude Code docs, code.claude.com/docs/en/mcp and `/mcp-quickstart` | read 2026-12-23 | §2.2 |
+| `@modelcontextprotocol/sdk` 1.32.2 as installed | `LATEST_PROTOCOL_VERSION` 2025-11-25 | §2.3 |
+
+### 2.1 What the spec requires of us
+
+- **Resource server (`/mcp`).** Serve Protected Resource Metadata (RFC 9728)
+  with an `authorization_servers` list. Answer a request with no or a bad token
+  with **401** and `WWW-Authenticate: Bearer resource_metadata="…"` (a `scope`
+  parameter is recommended). Insufficient scope is **403** with
+  `error="insufficient_scope"` and the scopes needed. Accept the token only in
+  the `Authorization` header, never in a URL.
+- **Audience.** Clients send `resource=<the MCP server URL>` on the authorize
+  and token requests. The server MUST accept only tokens issued for itself and
+  MUST NOT pass a client's token on to any other service.
+- **Authorization server.** OAuth 2.1; metadata at
+  `/.well-known/oauth-authorization-server` (RFC 8414), `issuer` identical to
+  the URL it was fetched under; `code_challenge_methods_supported` MUST be
+  present (clients refuse otherwise); PKCE S256; exact redirect-URI matching
+  against registered values; redirect URIs are HTTPS or localhost; `iss` in the
+  authorization response is recommended (RFC 9207) and announced with
+  `authorization_response_iss_parameter_supported`.
+- **Client registration.** Three ways, in the client's order of preference:
+  a pre-registered client; a **Client ID Metadata Document** (the client's id
+  is an HTTPS URL serving its name and redirect URIs — SHOULD be supported,
+  announced with `client_id_metadata_document_supported`); **Dynamic Client
+  Registration** (RFC 7591 — deprecated in this revision, kept at least twelve
+  months). A server fetching a metadata document MUST check the document's
+  `client_id` equals the URL and validate redirect URIs against it, SHOULD
+  guard against SSRF, and MUST show the redirect host on the consent screen.
+- **Tokens.** Short-lived access tokens SHOULD be issued; refresh tokens MUST
+  rotate for public clients. `offline_access` is not advertised by the resource.
+
+### 2.2 What Claude's clients do
+
+- **One auth stack** backs claude.ai web, Desktop, mobile, Cowork and Claude
+  Code. A 401 is required to start sign-in. Only the **first**
+  `authorization_servers` entry is used.
+- **Registration.** Claude uses its metadata document only when our metadata
+  advertises both `client_id_metadata_document_supported: true` and `"none"` in
+  `token_endpoint_auth_methods_supported`; otherwise it falls back to dynamic
+  registration. Claude Code's document is
+  `https://claude.ai/oauth/claude-code-client-metadata`. The hosted apps'
+  document URL is not printed in the docs — P1 reads it from the first
+  authorize request.
+- **Redirects.** Hosted apps: exactly `https://claude.ai/api/mcp/auth_callback`.
+  Claude Code: `http://localhost:<port>/callback` and
+  `http://127.0.0.1:<port>/callback`, the port varying per session, so the match
+  ignores the port for those two hosts only.
+- **`resource`** must equal the server URL exactly as the user typed it.
+- **Scopes.** Claude requests the `scope` of our 401 challenge, else the
+  metadata's `scopes_supported`, plus `offline_access` when our authorization
+  server lists it. The consent screen is ours.
+- **Refresh.** Proactively up to five minutes before expiry and on a 401. A dead
+  refresh token must answer `invalid_grant`. The token endpoint takes
+  `application/x-www-form-urlencoded` and has 10 s to answer (30 s for a
+  refresh).
+- **Claude Code** signed in with a claude.ai account receives that account's
+  connectors (this arc's own boot session shows `claude.ai …` connectors that
+  way). A headless run (`claude -p`, Agent SDK) cannot run a sign-in itself. A
+  server added with a static `Authorization` header never falls back to OAuth.
+- **Static credentials.** Only the header names `authorization`, `x-api-key`
+  and `x-auth-token` work without Anthropic's approval. `x-api-key` is YC's
+  machine-key header and is never offered for this.
+- **Plans.** Custom connectors exist on every plan. On Team an owner adds the
+  connector and each member signs in individually. In Research mode Claude calls
+  connector tools with no approval prompt.
+- **Duet.** No Anthropic page names custom connectors for Duet. Fred has Duet
+  (2026-12-23) and its custom-connector dialog offers OAuth or an API key.
+  Whether a grant made in a chat is shared with Duet, and whether background
+  runs can use it, is settled by test (§10).
+
+### 2.3 What that means for the build
+
+- The SDK's bundled authorization router offers dynamic registration and has no
+  metadata-document support; its handlers mount with `router.use`, which
+  `lib/routeCatalog` does not list as routes. The authorization server is
+  written here, as plain routes. The SDK stays for the JSON-RPC transport only.
+- The SDK speaks protocol 2025-11-25. Revision 2026-07-28 removed the
+  `initialize` handshake; a client that tries the new form first is answered
+  with an error and **falls back** to the old handshake. Checked per Claude
+  surface in P1b (§10).
+- The 2026-07-28 transport requires servers to validate `Origin`. `/mcp`
+  refuses a request whose `Origin` header is present and is neither the app's
+  own host nor an approved client origin; server-to-server calls send none.
+
+## 3. Threat model
+
+| Threat | Defence |
+|---|---|
+| A stolen access token | Opaque, stored as a hash, 60 minutes, bound to one host's `/mcp`, revocable at once (no signature to outlive the row). |
+| A stolen refresh token | Rotation on every use; reuse of a spent token outside the grace window revokes the whole grant and emails the user and IT. |
+| A stolen staff login token (24 h) turned into a lasting grant | The developer level needs a live superuser elevation (the password step-up) at consent; a password change, reset or admin set revokes that user's grants; a new grant emails the user and IT. |
+| **Consent phishing**: an attacker adds our server to *their own* Claude account and sends a staff member the authorize link; the staff member approves and the attacker's Claude acts as them | The consent screen leads with the verified return address and says whose data goes where; a new grant emails the user and IT; grants are listed and revocable; `write` and `send` are off unless ticked; nothing above T1 runs on the client's word. What remains — a read grant shows the attacker everything that user can see — is ruling R6, and the two-account test of §10 is a gate before any user other than Fred connects. |
+| A rogue client | R1: a client is authorized only when its exact return address is on the approved list. The name a client gives itself is shown as unverified. No open self-registration. |
+| SSRF through a metadata-document fetch | Fetch only HTTPS, only a host on the approved document-host list, no redirects, 5 s, 64 KB, public addresses only. |
+| Clickjacking the consent pane | The shell sends `Content-Security-Policy: frame-ancestors 'self'` (none exists today), and the consent pane refuses to act unless the shell is the top window. |
+| Prompt injection — client email or form text returned by a read sits next to write tools | Results carry the UNTRUSTED line (S5a); the grant rule (§4.3) refuses T2, T3, credential and automation-writing routes whatever the scopes; such actions queue in YC for a person. |
+| A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
+| Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
+| **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | The defence is the reset, not the readers (ruling R7), in P1b and tested end to end: **a user with a live grant cannot reset their password by email** — a superuser sets it, which also revokes the grants. Second layer, applied where mail is written rather than at each reader: YC's own account mail (reset, new-grant notice, approval notice) is marked when sent; its link is not kept in `email_log`, and ingest does not store its body. |
+| Whole-database SQL turned into a login through the `users` password columns or a stored reset link | Before P1c the `yc_readonly` account stops reading the `users` password and reset columns, and the second layer above keeps reset links out of `email_log`. Cost, stated for P1c: MySQL cannot subtract a column from a database-wide grant, so the account moves to per-table grants — a new table is unreadable until granted, and `SELECT *` on `users` errors. |
+| A disabled, demoted or re-passworded user | The user row is read on every call and every refresh; disabling a user or changing a password revokes the grants in the same request. |
+| Token passthrough | The client's token is used for one lookup and dropped: loopback calls carry a token minted here (§4.2), never the client's. |
+| A forged host header choosing the issuer | Metadata, authorize and token answer only when `lib/frontDoor.kindOfHost(host)` is `'app'` (a host header alone is client-suppliable in the front door's `off` mode); otherwise 404. |
+| Cross-tenant use | Grant, code and token rows live in the tenant's database; the internal token carries the tenant claim (`lib/tokenTenant`). |
+| A credential in a log or URL | Tokens ride headers and form bodies only; `jwt_api_audit_log` already redacts the `authorization` header; the call log stores arguments, never headers; the secret scan learns the two new prefixes. |
+
+## 4. Identity
+
+A **grant** is `{ user, client, levels, host }` in the tenant's database. Tools
+run as that user through the routes' real middleware (CASEY_V2 §4.2).
+
+### 4.1 What the code dictates
+
+- Casey's tools reach routes over loopback with the **user's own login token**
+  (`services/casey/tools/api_get.js` refuses without an `Authorization`
+  header). An OAuth access token is not a staff JWT.
+- A login token bakes `user_auth` and `roles` in for 24 hours
+  (`routes/auth.login.js`).
+- Only `lib/auth.jwtOrApiKey.js` and `lib/auth.requireAuth.js` verify staff
+  JWTs; every route-local gate runs after one of them.
+- Superuser power is not only behind elevation. Five routes are superuser-only
+  with **no** step-up (`requireAdmin` in `routes/api.issueReports.js` and
+  `routes/api.featureRequests.js`), `SU_STEPUP=0` turns the step-up off, and
+  handlers ask `isSuperuser(req.auth)` at two dozen sites (CASEY_V2 §8.3).
+- The mail and phone services read the superuser role from the users **row**,
+  not the token (`mailboxService.isSuperuser(db, userId)`, by design), so a
+  token without `su` does not by itself take that reach away.
+- The session-key tools of `services/mcp/tools.js` call key-only routes over
+  loopback with the key itself, and log into `readonly_query_log`, whose
+  `api_key_id` is NOT NULL. A grant has no key.
+
+### 4.2 The gate, per `/mcp` request
+
+`/mcp` gets its own gate in a new file, stamped with `authMeta`:
+
+- `X-Readonly-Api-Key` present → `readonlyApiKeyAuth`, unchanged.
+  `lib/auth.readonly.js` is not edited (its no-key message is pinned by
+  `tests/frontDoorScript.test.js`). Both that header and a bearer → 400.
+- A bearer → the grant path below.
+- Neither → 401 with the `WWW-Authenticate` challenge.
+- `tests/keyScopes.test.js`'s `/mcp` entries in `UNSCOPED_MOUNTS` change with
+  the gate, in the same slice.
+
+The grant path:
+
+1. Hash the bearer; find the live token row and its grant; check expiry,
+   revocation, and that the row's resource is this request's
+   `https://<host>/mcp`.
+2. Read the user's row **fresh** (`user_auth`, `roles`). A user who is no
+   longer authorized is a 401 `invalid_token` and the grant is revoked.
+3. Work out the grant's live levels: a level whose own expiry has passed, or
+   `dev` when the user no longer holds `su`, is not live (§5).
+4. Mint the **internal staff token** in memory: the login's claims with the
+   **`su` role removed**, the tenant stamp, `aud:"staff"`, a 120-second life
+   (the longest loopback waits 65 s), and one claim naming the grant and its
+   live levels. It is never returned, stored or logged.
+5. Build the tool context with the client's `Authorization` header **replaced**
+   by the internal token, so no tool can forward the client's own.
+6. Set `req.auth` as a staff identity (`type:'jwt'`, the user, the roles
+   without `su`) plus the grant (`mcpGrant: { id, clientId, levels }`), so
+   Casey's tools, which test `auth.type === 'jwt'`, attribute and judge
+   correctly.
+
+Removing `su` closes the superuser routes: `superuserCheck`, `requireAdmin`
+and every handler that asks `isSuperuser(req.auth)` see an ordinary user, with
+or without the step-up. It does **not** reach the checks that read the role
+from the users row (§4.1): P1b passes the request's grant into
+`mailboxService`'s access check, where under a grant the row's `su` counts for
+nothing — a superuser's grant reads the mailboxes and lines they are granted,
+as any user's does. `commsArchiveAdmin` asks the same question directly and
+gets the grant too. The attorney's read-all (`comms.read_all`) is a
+capability of the user and stays under a grant. A test drives a superuser's grant at one route per such
+check. A superuser's own actions reach YC through the approval queue, executed
+by their browser with their real token (§6).
+
+The `it` and `admin` roles stay on the token; what they could reach beyond an
+ordinary user is closed by class, tier or the never-lists of §4.3. A user
+whose only role is `su` would hold no capabilities under a grant (nobody is
+set up that way today).
+
+### 4.3 The grant rule — one function, two callers
+
+`grantMayCall(levels, method, path)` is asked by the tool layer before a call
+and by the staff gate when a token carries the grant claim. Both must agree; a
+test pins that neither can be skipped. For a grant token, **whatever its
+levels**, it refuses:
+
+- every route of catalog class `su`;
+- every row `lib/caseySensitivity` rates T2 or T3;
+- everything in `NEVER_PROPOSABLE` and `SECRET_RETURNING` — which covers
+  `/api/auth/*` (password, profile), `/api/impersonation/*` (View-as would
+  mint a token without the grant claim), `/api/casey/*` (card claims),
+  `/api/readonly-keys`, credentials;
+- every route of this design: `/api/mcp-oauth/*`, the connections page's
+  routes, the approval routes — a grant never consents, widens, or approves;
+- any route that is not `proposable` (multipart, non-staff classes);
+- any non-GET route that is not on P3's allow-list (§6).
+
+Then: a GET needs `read` and must be one Casey may run by itself (`autoGet`);
+any other method needs `write`.
+
+Build notes, pinned by tests: the staff gate requires the catalog lazily
+(`lib/routeCatalog` requires the gate at load); the lookup is on the full path
+without its query; a path that matches no route is refused; HEAD is judged as
+GET. The staff gate
+writes its audit row as `jwt_mcp`, `user [grant#N]`, as View-as rows name
+their actor (`lib/auth.impersonation` `auditIdentity`), following the
+precedent of `rejectReadonlyViewAsWrite`.
+
+### 4.4 Hosts and tenancy
+
+The issuer is `https://<host>` and the resource `https://<host>/mcp`, for app
+hosts only (§3). `4lsg.yisracase.com` and `app.4lsg.com` both serve the app
+(2026-12-23); a grant made on one is refused on the other. Grants live in the
+tenant database, so they are tenant-bound once resolution is per host
+(ACCESS_CONTROL §5.4), like keys.
+
+## 5. Levels
+
+What a call may do = the user's own capabilities ∩ the grant's live levels ∩
+the grant rule.
+
+| Level | Consent screen wording | Opens | Who may tick it |
+|---|---|---|---|
+| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs` | any staff user |
+| `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
+| `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
+| `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — scratch notes, alerts to IT." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_*`, `alert_it`, `casey_review_*` (P1c); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** |
+
+- **The user's ticks decide.** Claude asks only for what our 401 names
+  (`read`), so the consent screen — not the request — sets the levels, and the
+  token response states the granted `scope`. `read` starts ticked; the rest
+  start unticked; the `dev` rows are shown only to a superuser.
+- **`dev` is a grant a person holds, and needs the password at consent.**
+  `readonly_sql` runs as `yc_readonly` over the whole schema, SSNs included.
+  Who may tick it: today a holder of the `su` role, which is the only place
+  that power lives (its equivalents, `POST /api/readonly-keys` and
+  `/api/casey/review`, are `superuserOnlyFor(…)` — role **and** step-up). By
+  Fred's ruling (goal 11) it becomes its own grantable capability before any
+  second firm exists: a firm's owner or admin gives it to a person on the Users
+  page, the grant is audited and emailed like a new connection, and holding
+  `admin` does not by itself include it. Whoever may give it can give it to
+  themselves — that is intended, and visible. The consent pane runs in the
+  shell, so `apiSend` raises the password prompt either way.
+- **The developer level reads; it cannot break anything.** No tool in it writes
+  an app table. What could damage a firm's system is `write` and `send`, which
+  is why those are an allow-list and a queue (§6) whoever holds them.
+- **A level is offered only once its phase has shipped.** A `write` tick made
+  before P3 must not come alive when P3 deploys.
+- **`dev` expires on its own clock**: 30 days after its last password-confirmed
+  tick, with an email a week before. The 24-hour cap of `sql.ro.sensitive` and
+  `casey.review` was made for a static key pasted into sessions and stays on
+  session keys; a grant's token rotates hourly, is tied to one client and is
+  re-checked against the user on every call. Re-ticking is done on the connections
+  page with the step-up; the Claude side does not sign in again. A lapsed level
+  simply stops opening its tools.
+- **`dev` is judged on every call**, not only at consent: the fresh user row
+  no longer holds the developer grant, no `dev`. A key minted under `dev` (P2) is refused at auth under
+  the same conditions.
+- There is no `su` level. A superuser's T3 action is proposed under `send` and
+  approved in the app with the elevation prompt (P4).
+- Narrowing is done from the connections page at any time. Widening `read` /
+  `write` / `send` is a tick there under the consent route's own rules (a real
+  login — no machine key, no View-as, no grant token) and sends the new-grant
+  email again; widening to `dev` needs the step-up.
+- The shared SQL function takes the sensitive permission as an explicit
+  argument — `keyAllows` reads absent
+  scopes as the legacy surface and must not be asked about a grant.
+
+**How the `dev` tools run.** Not over loopback: the routes they wrap accept
+only a session key. P1c moves each route's body (the SQL guard, row cap,
+timeout, pool and log of `routes/api.readonly.js`; scratch; the IT alert) into
+a function the route and the grant tool both call — one code path by sharing
+the function, where S5a shared it by HTTP. `readonly_query_log.api_key_id`
+becomes nullable beside a new `grant_id`. The alert budget (10 an hour) keys on
+the user. Three `dev` tools write without `write`, stated here as the
+exception: `scratch_put` and `scratch_delete` touch only `rw_scratch`, never an
+app table; `alert_it` under a grant sends `info` and `warn` (email to IT) and
+refuses `critical` (the SMS), which stays a session key's.
+
+## 6. Approvals by tier
+
+| Tier | Under a grant |
+|---|---|
+| T0 reads | Run. |
+| T1 ordinary writes | Run on the client's tool approval, with `write` (P3). |
+| T2 sends, deletes, bulk, credentials | Never on the client's word. Queued in YC; the user approves inside the app (P4). |
+| T3 superuser | As T2; the approving browser raises the elevation prompt. |
+
+Why: one connector covers the whole Claude account — every chat, every project,
+Duet — and any of them can be set to "always allow".
+
+**T1 under a grant is an allow-list.** `lib/caseySensitivity` rates T1, and
+proposable, routes no client should run unasked: `POST /api/dropbox/delete`
+and `/move` (only the DELETE verb is caught as T2), document and Dropbox share
+links, appointment and sequence cancels, trigger and ingest rules, workflow and
+sequence steps, scheduled jobs, hooks, mailbox and phone-line grants, portal
+access, contact email and phone writes (they redirect later messages). In Casey
+a person reads each card. P3 therefore ships a short **list of routes a grant
+may write** — notes, tasks, and named edits to a case, a contact or an
+appointment, each with the **fields** it may set (`PATCH /api/contacts/:id`
+also takes the email and phone) — pinned by snapshot; every other write is queued, so a new route
+is closed until someone adds it.
+
+**The queue (P4)** is built from what exists, decided at P4's own design check:
+
+1. **Casey's card ledger** (`casey_cards`, `casey_card_steps`,
+   `services/casey/cards.js`): tiers, the server-rendered exact-content block,
+   names on cards, step claims, and execution by the approver's **browser**
+   through `apiSend` with their own token and elevation. `casey_cards.chat_id`
+   is NOT NULL today, so an MCP proposal needs a per-grant chat or a nullable
+   column.
+2. **The renewal-request pattern** (`routes/api.keyRenewalRequests.js`) for
+   what cards lack: one pending row per subject, a notification email, the
+   denial cool-down.
+
+The notification email's button **opens the app and approves nothing**. A
+`read` grant can read the user's mail, so a link that approved by itself could
+be found and followed by the client it is meant to check.
+
+## 7. Endpoints
+
+All dark until `mcp_oauth_enabled` is set (registered in
+`lib/settingsRegistry.js`, seeded `'0'`; then `'su'` for superusers only, then
+`'1'` for all staff): while off, the metadata routes 404 and `/mcp` behaves
+exactly as today.
+
+### 7.1 Metadata (public; app hosts only)
+
+- `GET /.well-known/oauth-protected-resource` and
+  `/.well-known/oauth-protected-resource/mcp` → `{ resource,
+  authorization_servers:[issuer], scopes_supported:["read"],
+  bearer_methods_supported:["header"] }`.
+- `GET /.well-known/oauth-authorization-server` → issuer, the endpoints below,
+  `response_types_supported:["code"]`,
+  `grant_types_supported:["authorization_code","refresh_token"]`,
+  `code_challenge_methods_supported:["S256"]`,
+  `token_endpoint_auth_methods_supported:["none"]`,
+  `client_id_metadata_document_supported:true`,
+  `authorization_response_iss_parameter_supported:true`,
+  `scopes_supported` (the levels, plus `offline_access`). No
+  `registration_endpoint` (§7.4).
+
+### 7.2 Authorize and consent
+
+- `GET /oauth/authorize` (public, limited per IP): validates `client_id`,
+  `redirect_uri`, `response_type=code`, `code_challenge` + `S256`, `resource`,
+  `scope`, `state`. A bad client or return address is an error **page**, never
+  a redirect to an unverified address. The page says which check failed and
+  how to fix it — for an unapproved return address: the address itself, and
+  that a superuser adds it under Connections → Approved clients. A good request is stored as a pending
+  row — a 22-character random id (`lib/token.js`), single use, 10 minutes —
+  and the browser is sent to the shell's consent pane by deep link (the renewal
+  email's `?open=` pattern).
+- The consent pane runs **inside the shell**, so the staff JWT rides `apiSend`
+  as everywhere else (AI_CONTEXT §3) and the ordinary login applies. It leads
+  with the **verified return address** and the host of the client's id; the
+  name the client gives is shown smaller, marked "unverified". A client whose
+  only return addresses are loopback gets the extra warning the spec
+  recommends: any program on this computer can claim to be it. It shows the
+  signed-in user and the levels.
+- `POST /api/mcp-oauth/consent { request, levels, approve }` — a staff JWT
+  from a real login only: no machine key, no View-as, no grant token (§4.3). A
+  `dev` tick goes to its own route, `POST /api/mcp-oauth/consent-dev`, mounted
+  `superuserOnlyFor('mcpOauth')` (role and step-up) so the catalog sees it as a
+  superuser route; the pending request is spent only after the step-up passes,
+  because `apiSend` replays the call after the password prompt. Consent
+  creates the grant and a single-use code (60 s) and returns the redirect URL
+  (`code`, `state`, `iss`); a decline returns `error=access_denied`.
+- `/api/mcp-oauth/*`, the connections routes and the approval routes join
+  `NEVER_PROPOSABLE` in P1a: as plain staff writes they would otherwise be T1
+  cards Casey could propose.
+- A new grant emails the user and IT: who, which client and return address,
+  which levels, how to revoke.
+
+### 7.3 Token and revoke (public, form-encoded, `Cache-Control: no-store`)
+
+- `POST /oauth/token`, `grant_type=authorization_code`: the code (single use,
+  bound to client, return address, PKCE verifier and resource) → access token,
+  refresh token, and the granted `scope`. A replayed code revokes the grant it
+  made. A refresh token is always issued; `offline_access` is listed so Claude
+  asks for it, and is not required.
+- `grant_type=refresh_token`: rotates, inside one transaction holding the
+  refresh row `FOR UPDATE`, after re-checking the user (still authorized), the
+  client and the resource. The successor pair is kept **encrypted**
+  (`lib/credentialCrypto`) on the spent row for 60 seconds; a repeat of the
+  spent token inside that window is answered with the same pair (a lost
+  response must not look like theft). The pair is stored as one JSON string;
+  the module is required lazily (it throws at load without its key); the next
+  use of the successor, or the first lookup after 60 seconds, clears the
+  ciphertext. A repeat after the successor is itself spent, or after the
+  window, is reuse: the grant is revoked, and that revocation commits even
+  though the request answers an error. A dead token answers
+  `invalid_grant`.
+- `POST /oauth/revoke` (RFC 7009).
+- Access tokens: opaque, 60 minutes. Refresh tokens die after 30 idle days.
+  The grant's user is emailed a week before an unused grant ends, and again
+  when it has ended, with how to reconnect. Each kind has its own prefix so the `/mcp` gate and
+  `scripts/secret-scan.js` recognise it; only SHA-256 hashes are stored, apart
+  from the 60-second ciphertext above.
+- Limits: a valid token is limited per grant; failures are limited per IP and
+  client together, with a high ceiling. Never one bucket per client id —
+  Claude's is public and shared, so junk against it would stop everyone's
+  refresh — and never per IP alone, since Claude's hosted calls share
+  Anthropic's egress addresses.
+- A `JWT_VERSION` bump (the log-everyone-out switch) ends grants too: a grant
+  records the version it was made under and is dead on a mismatch.
+
+### 7.4 Clients
+
+Ruling R1 decides. As designed:
+
+- A client identifies itself by metadata document (its id is an HTTPS URL). It
+  is authorized only when the **exact return address** it presents is both in
+  its own document and on the approved list; two loopback entries (`http://localhost/callback`,
+  `http://127.0.0.1/callback`) match with the port ignored.
+- A second list names the hosts a metadata document may be fetched from.
+- Both lists ship with Claude's entries and are edited by a superuser on the
+  connections page. Adding another AI is two lines there, no code change.
+- No dynamic registration. It would let anyone create a client record under
+  any name; it is added, limited to approved return addresses, only if a client
+  Fred wants cannot use a metadata document (§10) — a code slice, not a
+  setting.
+- The origins of the approved return addresses are the "approved client
+  origins" of the `Origin` check (§2.3).
+
+### 7.5 Connections page
+
+In the shell: each user lists and revokes their own grants (client, return
+address, levels and their expiries, created, last used, host), narrows levels,
+and re-ticks an expired one. A superuser sees everyone's and edits the approved
+lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
+a user's password, and disabling a user, revoke that user's grants in the same
+request.
+
+## 8. Data model
+
+Tenant database; names and COMMENTs per `ref/SCHEMA_CONVENTIONS.md` at P1a.
+
+| Table | Holds |
+|---|---|
+| `mcp_clients` | A fetched client document: `client_id` (the URL), self-declared name, return addresses, fetched-at. |
+| `mcp_auth_requests` | A pending authorize request: random id, client, return address, challenge, resource, requested scope, state, expiry, used-at. |
+| `mcp_grants` | `user_id`, client, return address, host/resource, created, last used, revoked-at and why. |
+| `mcp_grant_levels` | One row per grant and level: granted-at, expires-at (NULL for `read` / `write` / `send`), who ticked it. |
+| `mcp_tokens` | Hash, kind (code / access / refresh), grant, expiry, spent-at, the 60-second encrypted successor. |
+| `mcp_call_log` | One row per tool call: grant, user, client, tool, route, tier, arguments (JSON, cut at 4 KB, never a header or token), outcome, duration, IP, user agent. The row is inserted **before** the call runs and updated after; if the insert fails the call does not run. Refused calls are rows too. |
+
+Lifecycle events — consent, decline, narrow, re-tick, revoke, refresh reuse,
+a failed token request — go to `admin_audit_log` (tool `mcpOauth`), as key
+events do.
+
+P1c makes `readonly_query_log.api_key_id` nullable and adds `grant_id`. P2 adds
+`readonly_api_keys.grant_id`; `authenticateKey`'s SELECT then joins the grant —
+the D1 cascade is key-to-key and does not cover it.
+
+The new tables join `lib/sqlGuard`'s tiers in P1a: `mcp_tokens` and
+`mcp_auth_requests` are never readable by a key; `mcp_call_log`, `mcp_grants`
+and `mcp_grant_levels` are sensitive.
+
+## 9. Phases
+
+Each slice deploys alone and stays dark behind the setting. Each is reviewed by
+an independent session from the spec section and the committed diff before
+Fred lands it.
+
+| Phase | Contents |
+|---|---|
+| P0 | This document. |
+| P1a | Migration (the tables, the setting); metadata, authorize, token, revoke; the consent pane; the connections page; the new-grant email; `frame-ancestors` on the shell; grant revocation on password change and user disable. No `/mcp` change. |
+| P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; no emailed password reset for a user with a live grant, and account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
+| P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
+| P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
+| P3 | `api_write` under `write`, for the allow-listed routes only. |
+| P4 | The pending-actions queue for T2 and T3 under `send`. |
+
+Duet reads at P1b and acts at P3. Staff join after P4 and after the two-account
+test.
+
+## 10. Checks owed before code depends on them
+
+- The hosted apps' metadata-document URL (read from the first authorize
+  request in P1a).
+- Each Claude surface against SDK 1.32.2's handshake (P1b).
+- Whether the Cloudflare front door passes `/.well-known/*` and `/oauth/*` to
+  the origin on both hosts (P1a; today both answer `/mcp` 401 and the
+  well-known path 404).
+- **The two-account test**: does claude.ai's callback refuse a code whose
+  `state` was started by another Claude account? A gate before any user other
+  than Fred connects.
+- Whether staff members' own addresses sit in mailboxes YisraMail ingests, and
+  whether account mail reaches the activity log (how reachable the reset-mail
+  path is today; the defence ships either way).
+- Whether ChatGPT and other clients use metadata documents or need dynamic
+  registration (bears on R1).
+- Whether any pane or outside page legitimately frames the shell (before
+  `frame-ancestors` ships).
+- **Duet**: after P1b, `whoami` from a live Duet chat, then from a scheduled
+  run; the call log shows whether it used the chat's grant or its own.
+
+## 11. Rulings needed
+
+R1 (clients) and R2 (grant life) are ruled — goals 7 and 9. Open within R2: how
+long the developer level lasts, decided with R3.
+
+R3 (the developer level's life) and R8 (who holds it) are ruled — goals 10 and
+11. Left for P1c: the capability's name and where it sits in
+`lib/capabilities.js`.
+
+**R4 — Ordinary writes with no prompt (P3; not needed before then).** Research
+mode and background agents call tools unasked. Recommended: `write` is off
+unless ticked, its consent line says so, and automation, code and access
+writers are treated as T2 (§6). *Cost if wrong:* an injected instruction makes
+an allow-listed edit — a note, a task, a case or contact field — under the
+user's name. It is logged, but not always harmless: an edit can fire an
+automation that sends, so the allow-list is chosen with that in mind. *Alternative:* queue every write whenever the
+client is not known to prompt.
+
+**R5 — May a `dev` grant mint a session key with no approval in the app (P2)?**
+Handing out a credential is exactly what requirement 8 says never to do on the
+client's word. Recommended: allow it as a named exception — the key holds only
+`sql.ro`, `scratch` and `alert`, lasts 24 hours at most and dies with the
+grant; ten an hour; each mint logged. It is slightly more than the grant's own
+tools: it works outside Claude and may send a `critical` alert (an SMS to IT).
+*Cost if wrong:* a key copied out of a Claude transcript reads the whole
+database for up to 24 hours. *Alternative:* each mint waits for a click in
+YisraCase, which brings back a daily chore for long sessions.
+
+**R6 — The phishing remainder (before any staff member other than Fred
+connects).** A staff member tricked into approving a connection that someone
+else started gives that person a view of everything the staff member can see,
+until it is noticed and revoked. Recommended: accept it for `read`, with the
+warning screen, the email to the user and IT, and the two-account test passed
+first. *Cost if wrong:* client data read by an outsider for as long as the
+email goes unread; R7 is what keeps it from becoming a takeover of the account. If the two-account test fails, the alternative
+becomes the rule. *Alternative:* every new connection waits for a superuser's
+approval.
+
+**R7 — Password reset for a user who has a connection.** Recommended: such a
+user cannot reset by emailed link; a superuser sets the password, which ends
+the connections. *Cost if wrong:* a staff member with a connection who forgets
+their password waits for a superuser — and a superuser who forgets their own
+needs the database. *Alternative:* keep emailed reset for everyone and rely on
+keeping reset mail out of everything a connection can read, which is many
+readers to get right.
+
+## 12. As built
+
+Nothing yet.
+
+### Review record
+
+- **P0, independent review (Opus, at `e8127e0`): NO-GO**, five blockers, all
+  folded here: the consent could never grant above `read` (the request, not
+  the ticks, set the ceiling); the `dev` tools could not run on a grant (their
+  routes take only a key, their log needs a key id); `dev` skipped the
+  superuser step-up, and `mint_session_key` handed out a credential on the
+  client's word; "superuser routes are unreachable by construction" was false
+  (five routes and every handler-level check need no step-up) and the staff
+  gate checked only the method; the refresh grace window could not be built
+  from hashes alone. Should-fixes folded: the grant-specific T2 list; `dev`
+  judged per call; the unverified client name; exact return addresses instead
+  of hosts, and no dynamic registration; the phishing remainder as a ruling
+  and a gate; app hosts only; revocation on password change and disable;
+  clickjacking; the call log written before every call; level expiries; the
+  email button that approves nothing; the wrong claim about `lib/caseyRedact`;
+  token-endpoint details.
+- **Round 2 (same reviewer, at `d2322ba`): NO-GO**, two blockers, folded: a
+  `read` grant could become a full login through the public password reset and
+  a mail read; and "deletes never run on the client's word" was not true of
+  the tier table (`POST /api/dropbox/delete` and other T1 routes), so P3 is now
+  an allow-list. Should-fixes folded: the row-read superuser checks; the
+  password columns readable by whole-database SQL; a three-value setting; the
+  limiter keys; the consent routes kept off Casey's cards; the catalog lookup's
+  build notes; levels offered only once shipped; widening under the consent
+  rules; a separate superuser route for `dev` ticks; the return address in the
+  client's own document. The reviewer asked for no third full review once
+  these were in.
+- **Confirmation pass (at `8f0d5c5`): GO once three edits were in**, made
+  here: the reset defence moved from the mail readers (several read paths
+  bypass `mailReadService`) to the reset itself, with the stores as a second
+  layer; the same carried into P1c, R2 and R6; and live findings about
+  credential storage kept out of this document.

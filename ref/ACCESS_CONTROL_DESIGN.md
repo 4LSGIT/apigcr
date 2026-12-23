@@ -380,6 +380,9 @@ pre-commit secret scan; key-format shortening; RO-key scope honesty.
 Supersedes the pre-Phase-A outline. Grounded live 2026-10-14 (RO queries +
 source). Ratified same day; slices B1-B4 may dispatch.
 
+The user-bound credential this phase left open (a key or grant that IS a
+staff user) is designed in `ref/MCP_OAUTH_DESIGN.md` — OAuth grants on `/mcp`.
+
 ### 5.1 Verified key reality
 
 - Three prefixes exist; `ycp_` does not (portal = unprefixed JWT, aud

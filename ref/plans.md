@@ -3764,8 +3764,8 @@ with the other two tabs".
 - **Casey v2 S5b — the MCP staff identity** (2026-11-23): S5a serves session
   keys only. The design's §4.9 server for STAFF (api_get / api_write with the
   client's approval, flag_for_review, message_it, sql_read on the report pool) waits for a
-  user-bound credential — the access arc's user-bound key, or OAuth once the
-  MCP auth spec is checked. Also: `tasks.own` as an MCP tool on request; key
+  user-bound credential — OAuth grants, designed in `ref/MCP_OAUTH_DESIGN.md`
+  (the MCP OAuth arc; nothing built). Also: `tasks.own` as an MCP tool on request; key
   hygiene from the S5a glance (revoke `gpt`, `temp`, `fil2-session`; scope
   `long` and `claude long key`).
 - **Casey prompt wording, after S12 (2026-12-03):** `lib/caseyPrompt.js`'s notes header still reads "kept by its IT in Admin → Casey Notes"; the page is Admin → Casey Admin → Notes since S12. A prompt edit bumps the version and drops every open chat's stored thinking once, so the wording rides the NEXT prompt bump, not its own.

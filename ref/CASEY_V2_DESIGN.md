@@ -169,8 +169,8 @@ Rules:
 ### 4.9 MCP server
 
 - Same tool layer, mounted at `/mcp`.
-- No browser, so `api_write` executes server-side as the user. The MCP client's own tool-approval prompt is the confirmation.
-- The tool result for a T2 write repeats the exact-content block in its description so the approval prompt shows it.
+- No browser, so a T1 `api_write` executes server-side as the user; the MCP client's own tool-approval prompt is the confirmation.
+- A T2 or T3 write never runs on the client's prompt: it is queued and approved in the app (`ref/MCP_OAUTH_DESIGN.md` §6).
 - v1 of MCP excludes T3. SU elevation needs the password round-trip, which stays in the app.
 - Auth: each connection maps to a real staff user. Claude Code can use a user-bound key in a header. The Claude apps need an OAuth flow; the exact requirements must be checked against the current MCP auth spec before this slice starts.
 - Machine keys are not user-bound today. A user-bound key type is a small extension of `lib/apiKeys.js` and belongs to the access-control arc's Phase B.
@@ -430,7 +430,7 @@ Each slice adds a block here when it lands; a block overrides the planning prose
 
 ### S5b — the staff identity (planned)
 
-A user-bound credential (the access arc's user-bound key, or OAuth once the MCP auth spec is checked) → `whoami` as the person, `sql_read` on the report pool, `api_get`, `api_write` executed server-side with the client's approval prompt as the confirmation (T1–T2, the T2 content block in the tool description), `flag_for_review`, `message_it`, the family notes — §4.9 as written. T3 stays excluded until the elevation has an MCP shape.
+A user-bound credential (the access arc's user-bound key, or OAuth once the MCP auth spec is checked) → `whoami` as the person, `sql_read` on the report pool, `api_get`, `api_write` executed server-side with the client's approval prompt as the confirmation (T1–T2, the T2 content block in the tool description), `flag_for_review`, `message_it`, the family notes — §4.9 as written. T3 stays excluded until the elevation has an MCP shape. The credential is designed in `ref/MCP_OAUTH_DESIGN.md` (OAuth grants; the MCP auth spec check §4.9 asks for is its §2). Where that design differs from §4.9 it is the newer: a T2 write is queued for approval in the app, not run on the client's prompt.
 
 ### S6 — v1 retired (2026-11-24)
 
