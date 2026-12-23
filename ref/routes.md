@@ -1,12 +1,20 @@
 # Routes
 
-_Generated 2026-12-20T22:51:43.025Z_  
-_900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_Generated 2026-12-23T15:03:53.161Z_  
+_904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
 1. `query`
 2. `expressInit`
+
+## /.well-known
+
+| Method | Path | Middlewares | Handler |
+|--------|------|-------------|---------|
+| GET | `/.well-known/oauth-authorization-server` | — | — |
+| GET | `/.well-known/oauth-protected-resource` | — | `protectedResource` |
+| GET | `/.well-known/oauth-protected-resource/mcp` | — | `protectedResource` |
 
 ## /_aitest
 
@@ -964,6 +972,12 @@ _900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL:
 |--------|------|-------------|---------|
 | POST | `/nextBusinessDay` | `jwtOrApiKey` | — |
 
+## /oauth
+
+| Method | Path | Middlewares | Handler |
+|--------|------|-------------|---------|
+| GET | `/oauth/authorize` | — | — |
+
 ## /p
 
 | Method | Path | Middlewares | Handler |
@@ -1155,4 +1169,4 @@ _900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL:
 
 ---
 
-_900 routes total — DELETE: 74, GET: 371, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_

@@ -135,6 +135,7 @@ lib/legacyTrap.js
 lib/logMeta.js
 lib/logWriteAlert.js
 lib/maintenance.js
+lib/mcpOauthClients.js
 lib/multipartBody.js
 lib/noteLimits.js
 lib/pageBrand.js
@@ -958,6 +959,7 @@ routes/mailboxIngest.js
 routes/manage.js
 routes/manuals.js
 routes/mcp.js
+routes/mcpOauth.js
 routes/pageLanding.js
 routes/pages.js
 routes/portal.auth.js
@@ -1424,6 +1426,7 @@ services/mailbox/mailboxScheduledSendService.js
 services/mailbox/mailboxSendService.js
 services/mailboxService.js
 services/mcp/tools.js
+services/mcpOauthService.js
 services/oauthService.js
 services/optoutService.js
 services/pabblyService.js
@@ -2209,6 +2212,9 @@ tests/manualsRoute.test.js
 tests/mapperRules.test.js
 tests/mascotSkins.test.js
 tests/mcpAudit.mysql.test.js
+tests/mcpOauthAuthorize.mysql.test.js
+tests/mcpOauthAuthorize.test.js
+tests/mcpOauthClients.test.js
 tests/mcpOauthP1a1Migrate.mysql.test.js
 tests/mcpOauthP1a1Migrate.test.js
 tests/mcpServer.test.js

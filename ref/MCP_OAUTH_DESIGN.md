@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P1a in progress — the tables' migration is written (§12); no route, nothing a user can reach.** Manager: the MCP OAuth arc; state in
+Status: **P1a in progress — the six tables exist; the metadata and `/oauth/authorize` are written and dark (§12). No token is issued and `/mcp` is unchanged.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -379,9 +379,11 @@ be found and followed by the client it is meant to check.
 ## 7. Endpoints
 
 All dark until `mcp_oauth_enabled` is set (registered in
-`lib/settingsRegistry.js`, seeded `'0'`; then `'su'` for superusers only, then
-`'1'` for all staff): while off, the metadata routes 404 and `/mcp` behaves
-exactly as today.
+`lib/settingsRegistry.js`; no row is seeded — an absent row, `'0'` and every
+value but the next two are off; then `'su'` for superusers only, then `'1'`
+for all staff): while off, the metadata and authorize routes 404 and `/mcp`
+behaves exactly as today. The setting and the two approved lists are changed
+from the superuser database console until the connections page ships.
 
 ### 7.1 Metadata (public; app hosts only)
 
@@ -524,7 +526,7 @@ Fred lands it.
 | Phase | Contents |
 |---|---|
 | P0 | This document. |
-| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** the setting `mcp_oauth_enabled`; metadata, authorize, token, revoke; the approved lists. **P1a-3** the consent pane and its routes; the new-grant email; the R7 warning in both places — the consent pane, and the staff email field (Users page and My Settings) with its audit row. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
+| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** the consent pane and its routes; the new-grant email; the R7 warning in both places — the consent pane, and the staff email field (Users page and My Settings) with its audit row; and R7's rule for superusers and `dev` holders (an outside address, checked at each elevation). **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
@@ -537,8 +539,13 @@ test.
 ## 10. Checks owed before code depends on them
 
 - The hosted apps' metadata-document URL (read from the first authorize
-  request in P1a).
+  request's audit row, once the setting is on).
 - Each Claude surface against SDK 1.32.2's handshake (P1b).
+- The limiter key before the setting is turned on: production's front door
+  is `accept` and `app.4lsg.com` reached the origin directly on 2026-12-23
+  (`/api/readonly/front-door`), so each caller is its own address. Were the
+  app host ever put behind the Worker with the door `off`, every caller would
+  share one bucket of 10 a minute.
 - Whether the Cloudflare front door passes `/.well-known/*` and `/oauth/*` to
   the origin on both hosts (P1a; today both answer `/mcp` 401 and the
   well-known path 404).
@@ -606,6 +613,14 @@ person connecting — user B's `read` connection can read user A's reset email
 wherever A's mail lands in something B's reads reach. So keeping account mail
 out of the stores (§3) is the only thing between a `read` connection and
 another person's login, and it ships with P1b's first mail-reaching read.
+**Extended the same day (Fred):** for ordinary staff the warning is all. A
+superuser, and anyone holding the `dev` level, must have an address YisraCase
+does not ingest — refused otherwise, not warned — and the check runs again
+whenever someone is being elevated: made a superuser, or ticked `dev` on a
+connection. Built in P1a-3. A texted reset to a phone would serve the same
+purpose; none exists today (the reset is email only, `users` has no phone
+column), and the firm's own sent texts are stored, so it is a later option
+(`ref/plans.md`), not part of this rule.
 
 ## 12. As built
 
@@ -641,6 +656,76 @@ another person's login, and it ships with P1b's first mail-reaching read.
   deletes either by `expires_at` alone. A request
   refused before a grant is known is audited in `admin_audit_log`, not in
   `mcp_call_log`.
+- **P1a-2a — the setting, the lists, metadata and authorize**
+  (`routes/mcpOauth.js`, `services/mcpOauthService.js`,
+  `lib/mcpOauthClients.js`). As §7.1, §7.2 and §7.4, with these choices:
+  - Three settings, all console-only: `mcp_oauth_enabled`,
+    `mcp_oauth_redirect_uris` and `mcp_oauth_client_hosts` (JSON lists). A
+    blank or absent list is Claude's entries, held in code; a stored list
+    replaces them, `[]` approves nothing, and a list that cannot be read
+    approves nothing rather than falling back.
+  - The four routes are public and carry no middleware: the host check, the
+    setting, the limiter (10 a minute per address on authorize) and the audit
+    row are inside the handlers. Off, or on any host that is not an app host,
+    they answer the same 404 — the setting is read before the limiter, so a
+    dark route never answers 429. The host is believed only when it is already
+    in its normal form and a plain domain name: with the front door off,
+    `lib/frontDoor.hostOf` returns a header as sent.
+  - A return address is matched as a string, never as a parsed URL; the only
+    relaxation is the port of `http://localhost` and `http://127.0.0.1`. An
+    address `new URL` cannot read (a port above 65535) matches nothing. It is
+    checked against the approved list **before** the client's document is
+    fetched, so an unapproved request causes no outbound call.
+  - The client's id must be a plain https URL with a path on an approved host
+    (exact host, no port). Its document is fetched with no redirect followed,
+    5 seconds, 64 KB, public addresses only; it must name the id it was
+    fetched as and be a public client. A fetched document is believed for an
+    hour (`mcp_clients.fetched_at`); after that a failed fetch refuses — the
+    old row is never fallen back on. Fetches are capped at 20 a minute for the
+    firm, per instance, since anyone can name any path on an approved host;
+    with the cap spent, a client seen in the last 24 hours is served from its
+    row unfetched (or junk requests could lock real sign-ins out) and any
+    other is refused. What that leaves: junk from a few addresses can keep the
+    cap spent, so a client never seen, or not seen for a day, cannot start a
+    sign-in while it lasts, and a withdrawn return address can be honoured for
+    up to a day rather than an hour.
+  - Order of answers: an unverified client or return address gets the error
+    page; once both are verified, any other fault goes back to that address as
+    an OAuth error with `state` and `iss`; a good request stores the pending
+    row and redirects to `/?open=tabPanel~mcpConnect~req-<id>` on the same
+    host. `resource` must equal `https://<that host>/mcp` exactly. The
+    requested `scope` is stored as asked; unknown names are not refused,
+    because the ticks decide.
+  - The §12 refusals owed are in, each with a test: client id and return
+    address over 500, `state` over 2048, `resource` and `scope` over 255, a
+    challenge that is not 43 base64url characters, and any of them sent twice.
+    `createAuthRequest` repeats the widths, as the only writer.
+  - Unanswered requests are deleted an hour after they expire, by the next
+    request; answered rows are never touched.
+  - Refusals are audited (`admin_audit_log`, tool `mcpOauth`, statuses
+    `authorize_refused` and `authorize_error`) with the reason, the client id
+    and the return address — never the state or the challenge — at most six
+    rows a minute per address, per instance (many addresses can still write
+    many rows). The audit row of the first hosted-app attempt
+    is where its client-id URL is read (§10).
+  - Checked live 2026-12-23: Claude Code's document answers 200 from an
+    outside address and lists exactly `http://localhost/callback` and
+    `http://127.0.0.1/callback`, `token_endpoint_auth_method` `none`.
+  - **Not in this slice:** `/oauth/token` and `/oauth/revoke` are named in the
+    metadata and do not exist until 2b, and the consent pane `mcpConnect`
+    until P1a-3 — the shell sends an unknown pane to Home. Turning the setting
+    on before those land gives a sign-in that cannot finish, not an unsafe
+    one. The nine `utf8mb4_bin` columns join `tests/schemaCollationBin.test.js`
+    in 2b, once `ref/database.sql` carries the tables. **Owed by P1a-3:** the
+    request id rides the shell's address (and so the `Referer` of its API
+    calls into `jwt_api_audit_log`); it must never be enough on its own — the
+    consent route takes it only with a staff login — and the pane should drop
+    it from the address once read. A 5xx on `/oauth/authorize` is recorded by
+    `lib/responseObserver` with its URL, which carries the `state`.
+    **Owed by 2b:** the protected-resource metadata lists only `read`; a
+    client that takes its scopes from there never asks for `offline_access`,
+    so the refresh token must not depend on that scope (§7.3 already says it
+    is always issued).
 
 ### Review record
 
