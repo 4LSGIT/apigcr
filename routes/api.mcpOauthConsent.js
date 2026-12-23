@@ -181,8 +181,8 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
 
     // A superuser confirms with their password (the SU step-up, 15 minutes,
     // per tab): a borrowed session alone must not make a lasting connection.
-    // (It still can by first moving an unprotected staff address and resetting
-    // the password — closed by P1a-3c, before the setting is ever turned on.)
+    // (Nor can it move the staff address and reset the password first: that
+    // change takes the password too — routes/auth.profile.js, P1a-3c.)
     // The shell's apiSend answers this code with the password dialog and
     // replays the call. After every refusal above, so nobody is asked for a
     // password and then told no.

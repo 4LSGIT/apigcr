@@ -176,6 +176,7 @@ const INVENTORY = {
   'routes/api.phoneComms.js': [{ ...S('sendSms', 'Comms hub composer (phoneCommsService.sendSms)'), n: 4 }],
   'routes/api.phoneLines.js': [S('sendSms', 'SU test SMS: the SU types it')],
   'routes/auth.recovery.js': [A('sendEmail', 'recovery address changed: the staff address, the old reset address, IT (one loop)')],
+  'routes/auth.profile.js': [A('sendEmail', 'staff address changed: the old address, IT (one loop)')],
   'services/mcpOauthNotice.js': [A('sendEmail', 'new AI-app connection: the user'), A('sendEmail', 'new AI-app connection: IT')],
   'routes/auth.password.js': [A('sendEmail', 'password reset'), A('sendEmail', 'IT notice of a reset')],
   'routes/booking.js': [A('sendSms', 'booking confirmation'), A('sendEmail', 'booking confirmation')],
@@ -281,6 +282,7 @@ describe('the caller inventory', () => {
       'routes/api.alertIt.js': ['IT alert: severity === critical ? alert : later', 'IT alert text: alert'],
       'routes/api.emailCredentials.js': ['sender test: canned text (ruled 0): person'],
       'routes/auth.password.js': ['password reset: reply'],
+      'routes/auth.profile.js': ['staff address changed: the old address, IT (one loop): reply'],
       'routes/auth.recovery.js': ['recovery address changed: the staff address, the old reset address, IT (one loop): reply'],
       'routes/booking.js': ['booking confirmation: reply', 'booking confirmation: reply'],
       'routes/manage.js': ['manage-page text: reply'],
@@ -309,9 +311,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 86 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 87 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(86);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(87);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

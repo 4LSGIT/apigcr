@@ -158,7 +158,7 @@ describe('POST /api/auth/update-profile { task_email_mode }', () => {
       query: async (sql, params = []) => {
         const s = String(sql).replace(/\s+/g, ' ').trim();
         calls.push({ sql: s, params });
-        if (/^SELECT username, task_email_mode FROM users WHERE user = \?$/.test(s)) return [[{ username: 'sb', task_email_mode: stored }]];
+        if (/^SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = \?$/.test(s)) return [[{ user: 5, username: 'sb', task_email_mode: stored, user_auth: 'authorized', roles: 'staff', email: 'sb@twin.test', recovery_email: null }]];
         if (/^UPDATE users SET /.test(s)) return [{ affectedRows: 1 }];
         if (/^SELECT \* FROM users WHERE user = \?$/.test(s)) return [[{ user: 5, username: 'sb' }]];
         if (/jwt_api_audit_log/.test(s)) return [{ affectedRows: 1 }];

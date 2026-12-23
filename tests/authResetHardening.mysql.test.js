@@ -106,6 +106,115 @@ suite('the reset route on a real engine', () => {
     expect(await reset(tokenA)).toBe(400);
   });
 
+  // ── forgot-password stores its token only if the reset address is still the
+  // one it read (P1a-3c). `<=>` because recovery_email is NULL for most people:
+  // with `=`, NULL = NULL is not true and nobody without a recovery address
+  // could ever be sent a link. A mocked database shows neither.
+  describe('forgot-password: the token write is conditional on both addresses, NULL-safe', () => {
+    let app2; let srv2; let base2; let mail; let between;
+    const tokenOf = async (u) => (await conn.query('SELECT reset_token AS t FROM users WHERE user = ?', [u]))[0][0].t;
+    const forgot = async (identifier) => {
+      const r = await fetch(base2 + '/auth/forgot-password', { method: 'POST', signal: AbortSignal.timeout(8000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier }) });
+      await new Promise((res) => setTimeout(res, 30));
+      return r.text();
+    };
+    beforeEach(async () => {
+      between = null;
+      mail = jest.spyOn(require('../services/emailService'), 'sendEmail').mockResolvedValue({});
+      // The route's own connection, with one seam: a statement run just before its token write.
+      const db = { query: async (sql, params) => {
+        if (/^\s*UPDATE users SET reset_token = \?/.test(String(sql)) && between) { const b = between; between = null; await conn.query(b[0], b[1]); }
+        return conn.query(sql, params);
+      } };
+      app2 = express();
+      app2.use(express.json());
+      app2.use((req, _res, next) => { req.db = db; next(); });
+      app2.use(require('../routes/auth.password'));
+      await new Promise((r) => { srv2 = http.createServer(app2).listen(0, '127.0.0.1', r); });
+      base2 = `http://127.0.0.1:${srv2.address().port}`;
+    });
+    afterEach(async () => { jest.restoreAllMocks(); await new Promise((r) => srv2.close(r)); });
+    const linkMail = () => mail.mock.calls.filter((c) => c[1].subject === 'Password Reset Request');
+
+    test('no recovery address (NULL on both sides): the token is stored and the link goes to the staff address', async () => {
+      await forgot('idle.person');
+      const t = await tokenOf(8);
+      expect(t).toMatch(/^[A-Za-z0-9]{22}$/);
+      expect(linkMail().map((c) => c[1].to)).toEqual(['idle.person@firm.example.test']);
+      expect(linkMail()[0][1].html).toContain(t);
+    });
+
+    test('a recovery address set: stored, and the link goes there', async () => {
+      await conn.query("UPDATE users SET recovery_email = 'idle@home.example.test' WHERE user = 8");
+      await forgot('idle.person');
+      expect(await tokenOf(8)).toMatch(/^[A-Za-z0-9]{22}$/);
+      expect(linkMail().map((c) => c[1].to)).toEqual(['idle@home.example.test']);
+    });
+
+    test.each([
+      ['a recovery address set in between', "UPDATE users SET recovery_email = 'idle@home.example.test' WHERE user = 8", null],
+      ['the recovery address cleared in between', 'UPDATE users SET recovery_email = NULL WHERE user = 8', "UPDATE users SET recovery_email = 'idle@home.example.test' WHERE user = 8"],
+      ['the staff address changed in between', "UPDATE users SET email = 'moved@home.example.test' WHERE user = 8", null],
+    ])('%s: no token is stored and no link is mailed; the answer is the same as for nobody', async (_n, change, first) => {
+      if (first) await conn.query(first);
+      const quiet = await forgot('nobody.at.all');
+      between = [change, []];
+      const answer = await forgot('idle.person');
+      expect(between).toBe(null);                 // the seam ran: the change really landed before the write
+      expect(answer).toBe(quiet);
+      expect(await tokenOf(8)).toBe(null);
+      expect(linkMail()).toEqual([]);
+    });
+  });
+
+  // ── update-profile: the address judged is the address stored (P1a-3c review).
+  // users.email is varchar(50) and production's SQL mode is relaxed, so the
+  // engine cuts a longer value to fit and says nothing. A fake database cannot
+  // cut anything, which is how a padded address got past the first tests.
+  describe('update-profile: a padded address is not a way to change it without the password', () => {
+    let srv3; let base3;
+    const emailOf = async (u) => (await conn.query('SELECT email AS e FROM users WHERE user = ?', [u]))[0][0].e;
+    const PADDED = ' '.repeat(40) + 'idle.person@firm.example.test';
+    const save = async (email) => {
+      const jwt = require('jsonwebtoken');
+      const token = jwt.sign({ sub: 8, username: 'idle.person', user_type: 1, user_auth: 'authorized', roles: ['staff'], aud: 'staff', ver: 1 }, process.env.JWT_SECRET, { expiresIn: '5m' });
+      const r = await fetch(base3 + '/api/auth/update-profile', { method: 'POST', signal: AbortSignal.timeout(8000),
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+        body: JSON.stringify({ user_fname: 'Idle', user_lname: 'Person', username: 'idle.person', email, phone: '', allow_sms: 0, task_remind_freq: '' }) });
+      return r.status;
+    };
+    beforeEach(async () => {
+      process.env.JWT_SECRET = 'auth-reset-hardening-twin-secret';
+      jest.spyOn(console, 'error').mockImplementation(() => {});      // the request log's table is not built here; its write is best-effort
+      const app3 = express();
+      app3.use(express.json());
+      app3.use((req, _res, next) => { req.db = conn; next(); });
+      app3.use(require('../routes/auth.profile'));
+      await new Promise((r) => { srv3 = http.createServer(app3).listen(0, '127.0.0.1', r); });
+      base3 = `http://127.0.0.1:${srv3.address().port}`;
+    });
+    afterEach(async () => { jest.restoreAllMocks(); await new Promise((r) => srv3.close(r)); });
+
+    test('THE ENGINE: forty leading spaces and the end of the address is cut off — why the route must never hand it one', async () => {
+      await conn.query('UPDATE users SET email = ? WHERE user = 7', [PADDED.replace('idle', 'staf')]);
+      const stored = await emailOf(7);
+      expect(stored).toHaveLength(50);
+      expect(stored.trim()).toBe('staf.perso');
+    });
+
+    test('THE ROUTE: the padded address is the same address — saved with no password, and the row is untouched', async () => {
+      expect(await save(PADDED)).toBe(200);
+      expect(await emailOf(8)).toBe('idle.person@firm.example.test');
+    });
+
+    test('THE ROUTE: a new address with no password, padded or not, long or not, changes nothing', async () => {
+      for (const email of ['other@home.example.test', ' '.repeat(40) + 'other@home.example.test', 'x'.repeat(40) + '@firm.example.test', PADDED.replace('.test', '.testing')]) {
+        expect(await save(email)).toBe(400);
+        expect(await emailOf(8)).toBe('idle.person@firm.example.test');
+      }
+    });
+  });
+
   test('THE ROUTE: an expired token is refused', async () => {
     await conn.query('UPDATE users SET reset_expires = NOW() - INTERVAL 1 MINUTE WHERE user = 7');
     expect(await reset(tokenD)).toBe(400);

@@ -184,7 +184,7 @@
             </select>
           </div>
           <div><label class="fld">Username *</label><input type="text" id="pUsername"></div>
-          <div><label class="fld">Email *</label><input type="email" id="pEmail"></div>
+          <div><label class="fld">Email *</label><input type="email" id="pEmail" maxlength="50"></div>
           <div>
             <label class="fld">SMS Reminders</label>
             <div class="radios">
@@ -222,6 +222,17 @@
         <label class="fld" for="pFdTime">Digest Time</label>
         <input type="time" id="pFdTime" step="300">
         <p class="note">A daily email of the people waiting on the office: your own follow-ups and the ones nobody owns. No days chosen = the office's default days; no time = the office's default time. A day the office is closed is skipped.</p>
+        <!-- Shown only while the Email box differs from the saved address
+             (peSync). The forgotten-password link is mailed to that address
+             unless a recovery address is set, so changing it takes the
+             password, like the recovery address does. Its own real <form>
+             with a hidden username, for the reason given in Change Password. -->
+        <form id="peForm" onsubmit="return false" hidden>
+          <input type="text" id="peUser" autocomplete="username" hidden>
+          <label class="fld" for="pePassword">Current Password</label>
+          <input type="password" id="pePassword" autocomplete="current-password">
+          <p class="note">You are changing your email address. Enter your password to confirm it is you. Your old address and IT are told of the change.</p>
+        </form>
         <div class="btn-row">
           <button class="btn primary" id="profileSave">Save Profile</button>
           <span class="status" id="profileStatus"></span>
@@ -379,6 +390,12 @@ function esc(s) {
 /* ════════════════ MY ACCOUNT ════════════════ */
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
+// The address the server holds, as renderProfile last saw it. The password
+// field for an email change shows only while the Email box differs from it.
+let _savedEmail = '';
+function peChanged() { return E('pEmail').value.trim().toLowerCase() !== _savedEmail; }
+function peSync() { E('peForm').hidden = !peChanged(); }
+
 function renderProfile() {
   const u = window.top.firmData?.currentUser || window.top.user || {};
   const greet = u.goes_by || u.user_name;
@@ -391,7 +408,11 @@ function renderProfile() {
   E('pUsername').value = u.username   || '';
   E('pwUser').value    = u.username   || '';   // the password manager's pair (see the Change Password form)
   E('rcUser').value    = u.username   || '';   // and the Password recovery form's
+  E('peUser').value    = u.username   || '';   // and the email-change confirmation's
   E('pEmail').value    = u.email      || '';
+  _savedEmail = String(u.email || '').trim().toLowerCase();
+  E('pePassword').value = '';
+  peSync();
   E('pPhone').value    = u.phone      || '';
   const sms = String(u.allow_sms) === '1' ? '1' : '0';
   document.querySelectorAll('input[name=pSms]').forEach(r => r.checked = r.value === sms);
@@ -527,11 +548,15 @@ async function saveProfile() {
   if (sms === 1 && !phone) return setStatus('profileStatus', 'Phone required when SMS reminders are on', false);
   if (taskMode === 'digest' && !days) return setStatus('profileStatus', 'Daily summary only needs at least one Task Reminder Day', false);
   if (phone && phone.length !== 10) return setStatus('profileStatus', 'Phone must be 10 digits', false);
+  const emailChange = peChanged();
+  const curPw = E('pePassword').value;
+  if (emailChange && !curPw) { peSync(); return setStatus('profileStatus', 'Enter your current password to change your email address', false); }
 
   E('profileSave').disabled = true;
   try {
     const data = await api('/api/auth/update-profile', 'POST', {
       user_fname: fname, user_lname: lname, username, email,
+      ...(emailChange ? { current_password: curPw } : {}),
       phone: phone || null, allow_sms: sms, task_remind_freq: days,
       task_email_mode: taskMode,
       user_title: E('pTitle').value.trim() || null,
@@ -979,6 +1004,7 @@ function init() {
   renderProfile();
   loadMySignatures(); // self-only, fire-and-forget (same pattern as freebusy)
   E('profileSave').addEventListener('click', saveProfile);
+  E('pEmail').addEventListener('input', peSync);
   E('fbSave').addEventListener('click', saveFreebusyCals);
   loadFreebusyCals(); // self-only booking calendars (fire-and-forget)
   E('pwSave').addEventListener('click', savePassword);

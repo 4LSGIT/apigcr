@@ -139,6 +139,7 @@ lib/maintenance.js
 lib/mcpOauthClients.js
 lib/multipartBody.js
 lib/noteLimits.js
+lib/ownPassword.js
 lib/pageBrand.js
 lib/parseName.js
 lib/platformDb.js
@@ -2255,6 +2256,7 @@ tests/optout.routes.test.js
 tests/optoutAck.test.js
 tests/optoutContactColumnsDrop.test.js
 tests/orphanAdoptDialog.opts.test.js
+tests/ownAccountChanges.test.js
 tests/pageBrand.test.js
 tests/pageLanding.coldStart.test.js
 tests/pageLanding.landingAssets.test.js

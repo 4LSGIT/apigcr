@@ -14,8 +14,8 @@
  * while viewing as someone else, and with their CURRENT PASSWORD in the same
  * request — once a recovery address is set, a borrowed session alone cannot
  * point the reset somewhere new. (Until one is set the reset follows the staff
- * address, which POST /api/auth/update-profile changes with no password: owed
- * by P1a-3c, ref/MCP_OAUTH_DESIGN.md §12.)
+ * address, and changing that takes the password too: routes/auth.profile.js.
+ * Both, and a password change, share one ten-tries budget: lib/ownPassword.js.)
  * There is deliberately no admin write: a superuser who must get someone back
  * in sets their password (Admin → Users).
  *
@@ -28,22 +28,21 @@
  * already sent, and mails the staff address, the address the reset went to
  * before (an old recovery address is told it was changed or removed), and IT. A wrong password is
  * a 403, never a 401: the shell reads any other 401 as an expired sign-in.
+ * The password check and its limit are lib/ownPassword.js.
  */
 'use strict';
 
 const express = require('express');
-const bcrypt = require('bcrypt');
 const router = express.Router();
 
 const requireAuth = require('../lib/auth.requireAuth');
-const { makeLimiter, getClientIp, tenantKey } = require('../lib/rateLimiter');
+const { getClientIp } = require('../lib/rateLimiter');
+const { verifyOwnPassword } = require('../lib/ownPassword');
 const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
 const { cfg } = require('../lib/firmConfig');
 const { norm, resetAddressOf, isOneAddress, landsInside } = require('../lib/resetAddress');
 
 const staff = requireAuth({ audience: 'staff' });
-// The POST is an online check of the caller's password: keep the ceiling low.
-const writeLimited = makeLimiter(15 * 60 * 1000, 10);
 
 function fail(res, status, code, message) {
   return res.status(status).json({ status: 'error', code, message });
@@ -86,11 +85,13 @@ router.post('/api/auth/recovery-email', staff, async (req, res, next) => {
   try {
     const user = await ownRow(req, res);
     if (!user) return;
-    if (writeLimited(tenantKey(req, `recovery-email-${user.user}`))) return fail(res, 429, 'slow_down', 'Too many tries. Wait 15 minutes.');
-
     const b = req.body && typeof req.body === 'object' ? req.body : {};
+    // The password check (lib/ownPassword.js: ten tries per person per fifteen
+    // minutes, shared with the other routes that ask for it), counted first.
+    const pw = await verifyOwnPassword(req, user, b.current_password);
+    if (pw === 'limited') return fail(res, 429, 'slow_down', 'Too many tries. Wait 15 minutes.');
     if (!(b.recovery_email == null || typeof b.recovery_email === 'string')) return fail(res, 400, 'bad_request', 'recovery_email must be text');
-    if (typeof b.current_password !== 'string' || !b.current_password) return fail(res, 400, 'password_required', 'Enter your current password to change this.');
+    if (pw === 'missing') return fail(res, 400, 'password_required', 'Enter your current password to change this.');
     const wanted = norm(b.recovery_email);
     const before = norm(user.recovery_email);
     const beforeTo = resetAddressOf(user);
@@ -104,7 +105,7 @@ router.post('/api/auth/recovery-email', staff, async (req, res, next) => {
     }).catch((err) => console.error('[recovery-email] audit write failed:', err && err.message));
 
     // The password first: nothing below may tell a borrowed session anything.
-    if (!user.password_hash || !(await bcrypt.compare(b.current_password, user.password_hash))) {
+    if (pw !== 'ok') {
       await audit('recovery_email_refused', { reason: 'bad_password' });
       return fail(res, 403, 'bad_password', 'That is not your current password.');
     }

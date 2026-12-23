@@ -469,11 +469,82 @@ describe('personal sections still work', () => {
     expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/change-password', payload: { current_password: 'old1', new_password: 'new12' } }]);
     expect(t.text('#pwStatus')).toBe('Password changed');
     expect(t.$('#pwCurrent').value).toBe('');
-    t.P.fail['POST /api/auth/change-password'] = [401, 'Current password is incorrect'];
+    t.P.fail['POST /api/auth/change-password'] = [403, 'Current password is incorrect'];
     t.$('#pwCurrent').value = 'x'; t.$('#pwNew').value = 'abcd'; t.$('#pwConfirm').value = 'abcd';
     t.$('#pwSave').click();
     await t.idle();
     expect(t.text('#pwStatus')).toBe('Current password is incorrect');
+  });
+
+  // ── A change of staff address takes the current password (routes/auth.profile.js, P1a-3c) ──
+  test('My Account: the password box appears only while the Email differs from the saved one, in its own form', async () => {
+    const t = await boot(SB, { personal: {} });
+    const form = t.$('#peForm');
+    expect(form.hidden).toBe(true);
+    expect(t.w.getComputedStyle(form).display).toBe('none');
+    expect(t.$('#pePassword').closest('form')).toBe(form);
+    expect(t.$('#pePassword').autocomplete).toBe('current-password');
+    expect(t.$('#peUser').closest('form')).toBe(form);
+    expect(t.$('#peUser').hidden).toBe(true);
+    expect(t.$('#peUser').value).toBe('sb');
+    expect(form.querySelectorAll('button, input[type=submit]').length).toBe(0);
+    expect(t.$('#pEmail').closest('form')).toBe(null);
+    t.type(t.$('#pEmail'), 'sb@home.example.test');
+    expect(form.hidden).toBe(false);
+    expect(t.w.getComputedStyle(form).display).not.toBe('none');
+    t.type(t.$('#pEmail'), ' SB@4lsg.com ');          // the same address: case and spaces are not a change
+    expect(form.hidden).toBe(true);
+    // a fill-and-submit does nothing
+    const n = t.calls.length;
+    const ev = new t.w.Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(ev);
+    await t.idle();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(t.calls.length).toBe(n);
+  });
+
+  test('My Account: a new Email is not sent without the password; with it the password rides along once, and never on an ordinary save', async () => {
+    const t = await boot(SB, { personal: {} });
+    t.$('#pePassword').value = 'stale';               // a value in the hidden box is not sent on an ordinary save
+    let n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(Object.keys(t.calls.slice(n)[0].payload)).not.toContain('current_password');
+    expect(t.$('#pePassword').value).toBe('');        // renderProfile clears it
+
+    t.$('#pEmail').value = 'sb@home.example.test';    // set without an input event (a password manager, a paste)
+    n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.length).toBe(n);
+    expect(t.text('#profileStatus')).toBe('Enter your current password to change your email address');
+    expect(t.$('#peForm').hidden).toBe(false);        // …and the box is shown so it can be
+
+    t.$('#pePassword').value = 'my password';
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)).toHaveLength(1);
+    expect(t.calls[n].payload).toMatchObject({ email: 'sb@home.example.test', current_password: 'my password' });
+    expect(t.text('#profileStatus')).toBe('Profile updated');
+    expect(t.$('#pePassword').value).toBe('');
+    expect(t.$('#peForm').hidden).toBe(true);         // the new address is now the saved one
+
+    n = t.calls.length;
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.calls[n].payload.email).toBe('sb@home.example.test');
+    expect(Object.keys(t.calls[n].payload)).not.toContain('current_password');
+  });
+
+  test('My Account: the server\'s refusal of an Email change shows its text and keeps the box open', async () => {
+    const t = await boot(SB, { personal: { fail: { 'POST /api/auth/update-profile': [403, 'That is not your current password.'] } } });
+    t.type(t.$('#pEmail'), 'sb@home.example.test');
+    t.$('#pePassword').value = 'wrong';
+    t.$('#profileSave').click();
+    await t.idle();
+    expect(t.text('#profileStatus')).toBe('That is not your current password.');
+    expect(t.$('#peForm').hidden).toBe(false);
+    expect(t.$('#pEmail').value).toBe('sb@home.example.test');
   });
 
   // ── Password recovery (routes/auth.recovery.js) ──
@@ -563,8 +634,9 @@ describe('personal sections still work', () => {
     expect(form).toBeTruthy();
     expect(t.$('#pwNew').closest('form')).toBe(form);
     expect(t.$('#pwConfirm').closest('form')).toBe(form);
-    const unames = t.$$('input[autocomplete="username"]');
-    expect(unames.map((i) => i.id)).toEqual(['pwUser', 'rcUser']);
+    const all = t.$$('input[autocomplete="username"]');
+    expect(all.map((i) => i.id)).toEqual(['peUser', 'pwUser', 'rcUser']);
+    const unames = all.slice(1);   // #peUser, the email-change confirmation, has its own test below
     // the Password recovery form: the same containment, its own form and pair
     const rc = t.$('#rcPassword').closest('form');
     expect(rc).toBeTruthy();

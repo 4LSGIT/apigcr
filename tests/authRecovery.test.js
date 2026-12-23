@@ -65,7 +65,14 @@ function makeDb() {
         const u = Object.values(d.users).find((x) => x.username === params[0] || x.email === params[1]);
         return [u ? [{ user: u.user, username: u.username, email: u.email, recovery_email: u.recovery_email }] : [], []];
       }
-      if (f === 'UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ?') { d.users[params[2]].reset_token = params[0]; return [{ affectedRows: 1 }, []]; }
+      if (f === 'UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ? AND recovery_email <=> ? AND email <=> ?') {
+        if (d.beforeTokenWrite) d.beforeTokenWrite();          // a change landing between the route's read and this write
+        const u = d.users[params[2]];
+        const same = (a, b) => (a == null && b == null) || (a != null && b != null && String(a).toLowerCase() === String(b).toLowerCase());   // <=> on a _ci column
+        if (!same(u.recovery_email, params[3]) || !same(u.email, params[4])) return [{ affectedRows: 0 }, []];
+        u.reset_token = params[0];
+        return [{ affectedRows: 1 }, []];
+      }
       throw new Error('unexpected SQL: ' + f.slice(0, 100));
     },
   };
@@ -382,6 +389,25 @@ describe('POST /auth/forgot-password follows it', () => {
     expect(a.text).toBe(b.text);
     expect(a.text).toBe(c.text);
     expect(mail.mock.calls.filter((x) => x[1].subject === 'Password Reset Request')).toHaveLength(1);
+  });
+
+  // The route reads the row, then stores the token. A recovery-address or
+  // staff-address change that lands in between NULLs the token and moves the
+  // reset address — a token stored after it would be a live link at the OLD
+  // address. The write is conditional on both addresses being as read.
+  test.each([
+    ['the recovery address is set', (u) => { u.recovery_email = HOME; }],
+    ['the recovery address is cleared', (u) => { u.recovery_email = null; }, HOME],
+    ['the staff address changes', (u) => { u.email = 'moved@outside.example.test'; }],
+  ])('a change in between — %s — and no token is stored, no link is mailed, the answer is the same', async (_n, change, startWith = null) => {
+    db.users[7].recovery_email = startWith;
+    const quiet = await forgot('nobody.at.all');
+    db.beforeTokenWrite = () => change(db.users[7]);
+    const r = await forgot('staff.person');
+    await flush();
+    expect(r.text).toBe(quiet.text);
+    expect(db.users[7].reset_token).toBeUndefined();
+    expect(mail).not.toHaveBeenCalled();
   });
 
   test('no address of either kind: nothing is sent and no token is set', async () => {

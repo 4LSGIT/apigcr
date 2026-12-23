@@ -30,6 +30,7 @@ const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const emailService = require("../services/emailService");
 const { cfg } = require("../lib/firmConfig");
 const { resetAddressOf } = require("../lib/resetAddress");
+const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -92,10 +93,16 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     const token = generateToken(); // 22-char base62 (lib/token); legacy rows 64-hex
     const expires = new Date(Date.now() + RESET_EXPIRY_MINUTES * 60 * 1000);
 
-    await req.db.query(
-      "UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ?",
-      [token, expires, user.user]
+    // Stored only if the reset's home is still the one just read: a recovery
+    // address or staff address changed in between would leave a live link
+    // at the old home. Nothing stored → nothing sent, same generic answer.
+    const [stored] = await req.db.query(
+      "UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ? AND recovery_email <=> ? AND email <=> ?",
+      [token, expires, user.user, user.recovery_email, user.email]
     );
+    if (!stored || stored.affectedRows !== 1) {
+      return res.json(genericOk);
+    }
 
     const resetLink = `${BASE_URL()}/reset-password?token=${token}`;
 
@@ -207,6 +214,11 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
 
   // req.auth.sub is the user PK from the JWT
   const userId = req.auth.userId;
+  // The person's own act: not while someone is viewing as them (that session
+  // would spend THEIR tries, and the audit row would not name who tried).
+  if (req.auth.viewAs || req.auth.impersonator) {
+    return res.status(403).json({ error: "A password can be changed only by its owner, signed in as themselves." });
+  }
   try {
     const [rows] = await req.db.query(
       "SELECT password_hash FROM users WHERE user = ?",
@@ -217,20 +229,31 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
       return res.status(400).json({ error: "Account not found" });
     }
 
-    const ok = await bcrypt.compare(current_password, rows[0].password_hash);
-    if (!ok) {
-      return res.status(401).json({ error: "Current password is incorrect" });
+    // The shared check (lib/ownPassword.js): ten tries per person per fifteen
+    // minutes across every route that asks for the current password. A wrong
+    // one is a 403 — the shell reads a 401 as an expired sign-in — and audited.
+    const me = { user: userId, password_hash: rows[0].password_hash };
+    const pw = await verifyOwnPassword(req, me, current_password);
+    if (pw === "limited") {
+      return res.status(429).json({ error: "Too many tries. Wait 15 minutes." });
+    }
+    if (pw !== "ok") {
+      await auditOwn(req, me, "password_change_refused", { reason: "bad_password" });
+      return res.status(403).json({ error: "Current password is incorrect" });
     }
 
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
-    // TODO: audit-log password changes via the upcoming jwtOrApiKey middleware logging.
 
+    // …and any reset link already sent dies with the old password.
     await req.db.query(
       `UPDATE users
-       SET password_hash = ?
+       SET password_hash = ?,
+           reset_token = NULL,
+           reset_expires = NULL
        WHERE user = ?`,
       [hash, userId]
     );
+    await auditOwn(req, me, "password_changed", {});   // never the value
 
     res.json({ status: "success", message: "Password changed successfully." });
 

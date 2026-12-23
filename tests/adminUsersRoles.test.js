@@ -49,13 +49,19 @@ const { mintElevationToken } = require('../lib/auth.superuser');
 // ─────────────────────────────────────────────────────────────────────────────
 
 const seedUsers = () => new Map([
-  [2, { user: 2, username: 'VS', user_auth: 'authorized', roles: 'staff', task_remind_freq: 'Monday,Thursday' }],
-  [3, { user: 3, username: 'RR', user_auth: 'authorized', roles: 'staff,su' }],
-  [6, { user: 6, username: 'IT', user_auth: 'authorized - SU', roles: 'it,admin,form_dev,su' }],
+  // Staff addresses outside the firm's mail, so the reset-address rule (R7,
+  // its own describe at the foot of this file) never bites a test above it.
+  [2, { user: 2, username: 'VS', user_auth: 'authorized', roles: 'staff', task_remind_freq: 'Monday,Thursday', email: 'vs@home.example.test', recovery_email: null }],
+  [3, { user: 3, username: 'RR', user_auth: 'authorized', roles: 'staff,su', email: 'rr@home.example.test', recovery_email: null }],
+  [6, { user: 6, username: 'IT', user_auth: 'authorized - SU', roles: 'it,admin,form_dev,su', email: 'six@home.example.test', recovery_email: null }],
 ]);
 
-function makeDb() {
+// What the firm hosts in YisraMail, for the reset-address rule's tests.
+const HOSTED = { address: ['desk@hosted.example.test'], domain: ['hosted.example.test'] };
+
+function makeDb(seed) {
   const users = seedUsers();
+  if (seed) seed(users);
   const calls = [];
   return {
     users, calls,
@@ -63,11 +69,15 @@ function makeDb() {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       calls.push({ sql: s, params });
       if (/jwt_api_audit_log|admin_audit_log/.test(s)) return [{ affectedRows: 1 }];
-      if (/^SELECT user, username, user_auth, roles, task_remind_freq FROM users WHERE user = \?/.test(s)) {
+      if (/^SELECT user, username, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
+          /^SELECT user, user_auth, roles, email, recovery_email FROM users WHERE user = \?$/.test(s)) {
         const u = users.get(Number(params[0]));
         return [u ? [{ ...u }] : []];
       }
       if (/^SELECT user FROM users WHERE username = \?/.test(s)) return [[]];
+      // lib/resetAddress.landsInside: a hosted mailbox's address, then its domain.
+      if (/^SELECT 1 FROM mailboxes WHERE address = \? LIMIT 1$/.test(s)) return [HOSTED.address.includes(params[0]) ? [{ 1: 1 }] : []];
+      if (/^SELECT 1 FROM mailboxes WHERE domain = \? LIMIT 1$/.test(s)) return [HOSTED.domain.includes(params[0]) ? [{ 1: 1 }] : []];
       if (/^SELECT user, username, user_name/.test(s)) return [[...users.values()].map(u => ({ ...u }))];
       if (/^UPDATE users SET /.test(s)) return [{ affectedRows: 1 }];
       if (/^INSERT INTO users/.test(s)) return [{ insertId: 30 }];
@@ -76,8 +86,8 @@ function makeDb() {
   };
 }
 
-function call(method, urlPath, { as = 6, roles = ['it', 'admin', 'form_dev', 'su'], body } = {}) {
-  const db = makeDb();
+function call(method, urlPath, { as = 6, roles = ['it', 'admin', 'form_dev', 'su'], body, seed } = {}) {
+  const db = makeDb(seed);
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => { req.db = db; next(); });
@@ -363,5 +373,127 @@ describe('PATCH /api/admin/users/:id { user_title, user_pname, user_name_style }
       expect(r.status).toBe(400);
       expect(updates(r.db)).toHaveLength(0);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The reset-address rule at elevation (MCP OAuth R7, P1a-3c)
+// ─────────────────────────────────────────────────────────────────────────────
+// A superuser's forgotten-password link must be mailed somewhere YisraCase does
+// not itself read — or anyone who can read firm mail can become that superuser.
+// Checked when a row BECOMES a superuser and when a superuser's staff address
+// moves; `4lsg.com` is the default firm domain, HOSTED the firm's mailboxes.
+
+describe('a superuser\'s reset address is checked at elevation and when their staff address moves', () => {
+  const inside = (email, more = {}) => (users) => Object.assign(users.get(2), { email, recovery_email: null }, more);
+  const refused = (r) => {
+    expect([r.status, r.body.code]).toEqual([400, 'reset_address']);
+    expect(r.body.message).toMatch(/My Settings → Password recovery/);
+    expect(updates(r.db)).toHaveLength(0);
+    expect(inserts(r.db)).toHaveLength(0);
+  };
+  const audited = (r, status) => r.db.calls.filter(c => /admin_audit_log/.test(c.sql) && JSON.stringify(c.params).includes(status));
+
+  test.each([
+    ['a firm-domain address', 'vs@4lsg.com'],
+    ['a subdomain of it', 'vs@mail.4lsg.com'],
+    ['a hosted mailbox', 'desk@hosted.example.test'],
+    ['any address on a hosted domain', 'vs@hosted.example.test'],
+    ['no address at all is NOT inside — nothing can be mailed', null, true],
+  ])('giving su to someone whose reset would go to %s', async (_n, email, ok = false) => {
+    const r = await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: inside(email) });
+    if (ok) return expect(r.status).toBe(200);
+    refused(r);
+    await flush();
+    expect(audited(r, 'user_update_refused')).toHaveLength(1);
+  });
+
+  test('an outside recovery address lets the elevation through, whatever the staff address', async () => {
+    const r = await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: inside('vs@4lsg.com', { recovery_email: 'vs@home.example.test' }) });
+    expect(r.status).toBe(200);
+    expect(updates(r.db)[0].params).toEqual(['staff,su', 2]);
+  });
+
+  test('an INSIDE recovery address does not', async () => {
+    refused(await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: inside('vs@home.example.test', { recovery_email: 'vs@hosted.example.test' }) }));
+  });
+
+  test('su and an inside address in the same PATCH: judged on the row as it would be', async () => {
+    refused(await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'], email: 'vs@4lsg.com' } }));
+    const r = await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'], email: 'vs@elsewhere.example.test' }, seed: inside('vs@4lsg.com') });
+    expect(r.status).toBe(200);
+  });
+
+  test('a superuser\'s staff address moved inside is refused; moved outside, or by case only, is not', async () => {
+    refused(await call('PATCH', '/api/admin/users/3', { body: { email: 'rr@4lsg.com' } }));
+    expect((await call('PATCH', '/api/admin/users/3', { body: { email: 'rr@other.example.test' } })).status).toBe(200);
+    const onFirm = (users) => Object.assign(users.get(3), { email: 'rr@4lsg.com' });
+    expect((await call('PATCH', '/api/admin/users/3', { body: { email: 'RR@4lsg.com' }, seed: onFirm })).status).toBe(200);
+  });
+
+  test('a superuser already on firm mail is not refused an unrelated edit, nor having su taken away', async () => {
+    const onFirm = (users) => Object.assign(users.get(3), { email: 'rr@4lsg.com' });
+    expect((await call('PATCH', '/api/admin/users/3', { body: { user_title: 'Mr.' }, seed: onFirm })).status).toBe(200);
+    expect((await call('PATCH', '/api/admin/users/3', { body: { roles: ['staff'], email: 'rr2@4lsg.com' }, seed: onFirm })).status).toBe(200);
+  });
+
+  test('ordinary staff may hold any address', async () => {
+    expect((await call('PATCH', '/api/admin/users/2', { body: { email: 'vs@4lsg.com' } })).status).toBe(200);
+    expect((await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'admin'] }, seed: inside('vs@4lsg.com') })).status).toBe(200);
+  });
+
+  test('a superuser cannot be CREATED on firm mail (a new account has no recovery address); on an outside address, or as staff, they can', async () => {
+    const base = { username: 'nu', user_fname: 'New', user_lname: 'User', user_initials: 'NU', email: 'new@4lsg.com' };
+    const r = await call('POST', '/api/admin/users', { body: { ...base, roles: ['staff', 'su'] } });
+    refused(r);
+    await flush();
+    expect(audited(r, 'user_create_refused')).toHaveLength(1);
+    expect((await call('POST', '/api/admin/users', { body: { ...base, roles: ['staff'] } })).status).toBe(200);
+    expect((await call('POST', '/api/admin/users', { body: { ...base, roles: ['staff', 'su'], email: 'new@home.example.test' } })).status).toBe(200);
+  });
+
+  test('re-enabling someone who holds su is an elevation; re-enabling staff, or a superuser on an outside address, is not stopped', async () => {
+    const off = (id, email) => (users) => Object.assign(users.get(id), { user_auth: 'disabled', email });
+    const r = await call('POST', '/api/admin/users/3/enable', { seed: off(3, 'rr@4lsg.com') });
+    refused(r);
+    await flush();
+    expect(audited(r, 'user_enable_refused')).toHaveLength(1);
+    expect((await call('POST', '/api/admin/users/3/enable', { seed: off(3, 'rr@home.example.test') })).status).toBe(200);
+    expect((await call('POST', '/api/admin/users/2/enable', { seed: off(2, 'vs@4lsg.com') })).status).toBe(200);
+    expect((await call('POST', '/api/admin/users/99/enable')).status).toBe(404);
+  });
+
+  test('…and so is PATCH user_auth: authorized on a disabled row that holds su', async () => {
+    const off = (email) => (users) => Object.assign(users.get(3), { user_auth: 'disabled', email });
+    refused(await call('PATCH', '/api/admin/users/3', { body: { user_auth: 'authorized' }, seed: off('rr@4lsg.com') }));
+    expect((await call('PATCH', '/api/admin/users/3', { body: { user_auth: 'authorized' }, seed: off('rr@home.example.test') })).status).toBe(200);
+  });
+
+  test('the enable refusal says the way round — a disabled person cannot sign in to add an address', async () => {
+    const r = await call('POST', '/api/admin/users/3/enable', { seed: (users) => Object.assign(users.get(3), { user_auth: 'disabled', email: 'rr@4lsg.com' }) });
+    expect(r.body.message).toMatch(/Take the superuser role off, enable them and set them a password, let them add a recovery address/);
+    // the Edit form enables through PATCH (it always sends user_auth): the same words, not "they add one themselves"
+    const off = (users) => Object.assign(users.get(3), { user_auth: 'disabled', email: 'rr@4lsg.com' });
+    const p = await call('PATCH', '/api/admin/users/3', { body: { user_auth: 'authorized' }, seed: off });
+    expect([p.status, p.body.message]).toEqual([400, r.body.message]);
+    // …while someone who CAN sign in is told to add one
+    const live = await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: (users) => Object.assign(users.get(2), { email: 'vs@4lsg.com' }) });
+    expect(live.body.message).toMatch(/They add a recovery address themselves/);
+  });
+
+  test('a changed staff address ends any reset link already mailed to the old one; an edit that leaves it alone does not', async () => {
+    const moved = await call('PATCH', '/api/admin/users/2', { body: { email: 'vs@other.example.test', user_title: 'Mr.' } });
+    expect(updates(moved.db)[0].sql).toMatch(/ = \?, reset_token = NULL, reset_expires = NULL WHERE user = \?$/);
+    expect(updates(moved.db)[0].params).toEqual(['vs@other.example.test', 'Mr.', 2]);
+    for (const body of [{ user_title: 'Mr.' }, { email: 'VS@home.example.test' }, { roles: ['staff', 'admin'] }]) {
+      const r = await call('PATCH', '/api/admin/users/2', { body });
+      expect(r.status).toBe(200);
+      expect(updates(r.db)[0].sql).not.toMatch(/reset_token/);
+    }
+  });
+
+  test('disabled while given su: nothing is elevated yet — the check comes at enable', async () => {
+    const off = (users) => Object.assign(users.get(2), { user_auth: 'disabled', email: 'vs@4lsg.com' });
+    expect((await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: off })).status).toBe(200);
   });
 });

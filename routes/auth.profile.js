@@ -13,6 +13,9 @@
  *   user_lname          string   required
  *   username            string   required
  *   email               string   required
+ *   current_password    string   required ONLY when email changes (see "A change of staff address" below):
+ *                                a staff login as yourself, the shared ten-tries limit (lib/ownPassword.js),
+ *                                an admin_audit_log row, a notice to the old address and IT
  *   phone               string   optional (10-digit, or empty)
  *   allow_sms           0 | 1
  *   task_remind_freq    string   comma-separated days, or empty
@@ -23,8 +26,9 @@
  *   user_title, user_pname  string | null         (each written only when present; lib/staffName)
  *   user_name_style       "first" | "preferred" | "formal" | "full"  (ditto)
  *
- * TODO: audit-log profile changes (changed fields, acting user) via the
- *       upcoming jwtOrApiKey middleware logging once it lands.
+ * Audited: a change of email (tool 'users': email_changed / email_change_refused).
+ * TODO: audit-log the other profile changes via the upcoming jwtOrApiKey
+ *       middleware logging once it lands.
  */
 
 const express = require("express");
@@ -33,6 +37,9 @@ const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const { prefsFromBody } = require("../services/followupDigestService");
 const { cleanMode } = require("../lib/taskEmailMode");
 const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
+const { norm, isOneAddress, superuserResetInside } = require("../lib/resetAddress");
+const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
+const { cfg } = require("../lib/firmConfig");
 
 // Fields that must never leave the server in a user-row response.
 // Mirrors USER_STRIP in routes/api.firmData.js.
@@ -89,7 +96,7 @@ function normalizePhone(raw) {
 router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   const userId = req.auth.userId; // PK from JWT
 
-  const {
+  let {
     user_fname,
     user_lname,
     username,
@@ -104,6 +111,24 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   // ── Validation ──
   if (!user_fname || !user_lname || !username || !email) {
     return res.status(400).json({ error: "First name, last name, username, and email are required" });
+  }
+  // TEXT before SQL (CLAUDE.md): a JSON array would reach the username lookup as a number.
+  if (![user_fname, user_lname, username, email].every((v) => typeof v === "string")) {
+    return res.status(400).json({ error: "First name, last name, username, and email must be text" });
+  }
+  // ONE value is judged, stored, audited and mailed about: trimmed, and no
+  // longer than its column. The SQL mode is relaxed, so MySQL cuts a long
+  // value to fit without a word — an address padded with leading spaces
+  // compared equal to the stored one here and was stored with its END cut
+  // off, a different address (…@firm.com → …@firm.co), with no password
+  // asked (P1a-3c review). Nothing that MySQL would shorten gets that far.
+  username = username.trim();
+  email = email.trim();
+  if (!username || !email) {
+    return res.status(400).json({ error: "First name, last name, username, and email are required" });
+  }
+  for (const [label, v, max] of [["First name", user_fname, 20], ["Last name", user_lname, 50], ["Username", username, 50], ["Email", email, 50]]) {
+    if (v.length > max) return res.status(400).json({ error: `${label} is too long (${max} characters at most)` });
   }
 
   const sms = allow_sms === 1 || allow_sms === "1" ? 1 : 0;
@@ -120,7 +145,7 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
   try {
     // ── Check username uniqueness (if changed) ──
     const [[currentUser]] = await req.db.query(
-      "SELECT username, task_email_mode FROM users WHERE user = ?",
+      "SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?",
       [userId]
     );
 
@@ -208,24 +233,70 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
       }
     }
 
-    // TODO: audit-log this change via the upcoming jwtOrApiKey middleware logging.
+    // ── A change of staff address ── (ref/MCP_OAUTH_DESIGN.md R7)
+    // Until a recovery address is set, the staff address is where a
+    // forgotten-password link is mailed — so whoever may change it may take
+    // the account. It is therefore the person's own act: a staff login (no
+    // machine key, not while viewing as someone else) and their CURRENT
+    // password in the same request, audited, and told to the old address
+    // and IT. A change of letter case alone moves nothing and needs none.
+    // The password is asked after every refusal that does not depend on it,
+    // so a form with some other mistake in it never spends one of the ten
+    // tries; only the superuser rule comes after, so that it is told to
+    // nobody who has not shown the password.
+    const emailChanged = norm(email) !== norm(currentUser.email);
+    if (emailChanged) {
+      const a = req.auth || {};
+      if (a.type !== "jwt" || a.viewAs || a.impersonator) {
+        return res.status(403).json({ error: "Your email address can be changed only by you, signed in as yourself.", code: "login_required" });
+      }
+      // A new address is one plain address: the reset link is mailed to it as stored.
+      if (!isOneAddress(email)) {
+        return res.status(400).json({ error: "Enter one plain email address.", code: "bad_address" });
+      }
+      const pw = await verifyOwnPassword(req, currentUser, req.body.current_password);
+      if (pw === "limited") return res.status(429).json({ error: "Too many tries. Wait 15 minutes.", code: "slow_down" });
+      if (pw === "missing") return res.status(400).json({ error: "Enter your current password to change your email address.", code: "password_required" });
+      if (pw !== "ok") {
+        await auditOwn(req, currentUser, "email_change_refused", { reason: "bad_password" });
+        return res.status(403).json({ error: "That is not your current password.", code: "bad_password" });
+      }
+      // A superuser's reset must stay outside the firm's mail.
+      if (await superuserResetInside(req.db, { ...currentUser, email })) {
+        return res.status(400).json({
+          error: "As a superuser, your forgotten-password link must go somewhere outside the firm's mail. Add a recovery address (My Settings → Password recovery) before changing to this address.",
+          code: "reset_address",
+        });
+      }
+    }
 
     // ── Update ── (defaults only when provided; see back-compat note above)
+    // `email` is written only when it changes: a save that read the row
+    // before someone else's change must not put the old address back.
     const sets = [
       "user_fname = ?", "user_lname = ?", "user_name = ?", "user_initials = ?",
-      "username = ?", "email = ?", "phone = ?", "allow_sms = ?", "task_remind_freq = ?",
+      "username = ?", "phone = ?", "allow_sms = ?", "task_remind_freq = ?",
     ];
-    const vals = [user_fname, user_lname, user_name, user_initials, username, email, normalizedPhone, sms, freq];
+    const vals = [user_fname, user_lname, user_name, user_initials, username, normalizedPhone, sms, freq];
+    if (emailChanged) { sets.push("email = ?"); vals.push(email); }
     if (hasDefEmail) { sets.push("default_email = ?"); vals.push(defEmail); }
     if (hasDefPhone) { sets.push("default_phone = ?"); vals.push(defPhone); }
     sets.push(...digest.sets); vals.push(...digest.vals);
     if (hasTaskMode) { sets.push("task_email_mode = ?"); vals.push(taskMode.value); }
     for (const [col, v] of Object.entries(names.values)) { sets.push(`${col} = ?`); vals.push(v); }
+    // A reset link already mailed to the old address dies with the change.
+    if (emailChanged) sets.push("reset_token = NULL", "reset_expires = NULL");
     vals.push(userId);
     await req.db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,
       vals
     );
+
+    if (emailChanged) {
+      await auditOwn(req, currentUser, "email_changed", { from: currentUser.email || null, to: email });
+      // Post-commit, not awaited: the OLD address and IT are told.
+      try { notifyEmailChanged(req.db, currentUser, email); } catch (err) { console.error("[update-profile] notice failed:", err && err.message); }
+    }
 
     // ── Return updated user row, stripped of credential fields ──
     // (Previously returned SELECT * raw, which leaked password, password_hash,
@@ -246,5 +317,22 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     res.status(500).json({ error: "Failed to update profile" });
   }
 });
+
+function notifyEmailChanged(db, before, email) {
+  const from = cfg("email_automations");
+  if (!from) return;
+  const text = [
+    `The staff email address of the YisraCase account "${before.username}" was changed at ${new Date().toISOString()}.`,
+    `It is now: ${email}`,
+    "",
+    "If this was not you, change your YisraCase password now and tell IT.",
+  ].join("\n");
+  const emailService = require("../services/emailService");   // lazy require (convention)
+  const to = new Set([norm(before.email), norm(cfg("email_it"))].filter(Boolean));
+  for (const addr of to) {
+    emailService.sendEmail(db, { from, to: addr, subject: `Staff email address changed: ${before.username}`, text, sent_by: 0, purpose: 'reply' })   // the answer to the person's own act: sent on a closed day too (services/sendGate.js)
+      .catch((err) => console.error("[update-profile] notice failed:", err && err.message));
+  }
+}
 
 module.exports = router;

@@ -48,6 +48,24 @@ went to before are told whenever it changes. A superuser whose staff address
 is firm mail needs one before connecting an AI app. (YisraCase keeps a copy
 of every email it sends, the reset link included, in its own log.)
 
+**Changing your own email address** (My Account) asks for your current
+password, because until you have a recovery address that is where your reset
+link goes. Your old address and IT are told, and any reset link already sent
+stops working. Changing your password, your email address or your recovery
+address each count against one limit: ten tries at your current password in
+fifteen minutes, then a wait.
+
+**Making someone a superuser** (Admin → Users) is refused while their
+forgotten-password link would be mailed to an address YisraCase itself reads —
+firm mail, or a mailbox the firm hosts. They add a recovery address in their
+own My Settings first; then give them the role. For a new person: create them
+as staff, let them add the address, then make them a superuser. The same
+check runs when a superuser's email address is changed, and when a disabled
+superuser is re-enabled — they cannot sign in to add an address while
+disabled, so take the superuser role off, enable them and set them a password, let them add it, then
+give the role back. Changing anyone's email address here also cancels a reset
+link already sent to the old one.
+
 ## The Firm tab
 
 The Firm tab is a page of sections: the firm's settings first, then the

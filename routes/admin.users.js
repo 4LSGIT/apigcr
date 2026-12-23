@@ -34,6 +34,12 @@
  *   `su` (root) changes only from an SU caller — today every caller is one
  *   (superuserOnlyFor), so that check is the backstop for the day
  *   users.manage is delegated. Nobody removes their own `su`.
+ *   A row may not BECOME a superuser — created as one, given `su`, re-enabled
+ *   while holding it — nor a superuser's staff address change, while their
+ *   forgotten-password link would be mailed somewhere YisraCase itself reads
+ *   (resetRuleRefusal; ref/MCP_OAUTH_DESIGN.md R7). A disabled superuser has
+ *   no password to set a recovery address with: take `su` off, enable, let
+ *   them add one, give `su` back.
  *   Role changes reach the user's JWT at their next login (24h ceiling);
  *   DB-read checks (mailbox/archive SU bypass) see them immediately.
  *
@@ -48,7 +54,8 @@
 const express = require('express');
 const bcrypt  = require('bcrypt');
 const router  = express.Router();
-const { superuserOnlyFor, auditAdminAction, isSuperuser } = require('../lib/auth.superuser');
+const { superuserOnlyFor, auditAdminAction, isSuperuser, rowIsSuperuser } = require('../lib/auth.superuser');
+const { norm, superuserResetInside } = require('../lib/resetAddress');
 
 const TOOL = 'users';
 const BCRYPT_ROUNDS = 12;
@@ -147,6 +154,27 @@ function roleChangeRefusal(auth, targetId, oldCsv, newCsv) {
     return { status: 400, message: 'You cannot remove your own su role' };
   }
   return null;
+}
+
+// R7 (ref/MCP_OAUTH_DESIGN.md §7): a superuser's forgotten-password link must
+// be mailed somewhere YisraCase does not itself read. Checked at each
+// ELEVATION — the row becoming a superuser (created as one, given `su`,
+// re-enabled while holding it) — and whenever a superuser's staff address
+// changes. `before` is the row as stored (null on create), `after` the row as
+// it would be. A superuser already on firm mail is not refused an unrelated
+// edit: the rule bites when something that decides it moves.
+const RESET_RULE = 'A superuser\'s forgotten-password link must go somewhere outside the firm\'s mail. '
+  + 'This person\'s would go to an address YisraCase itself reads. They add a recovery address themselves '
+  + '(My Settings → Password recovery) — then try again.';
+// A disabled person cannot sign in to add one, so the enable refusal says the way round.
+const ENABLE_RULE = 'This person is a superuser, and a superuser\'s forgotten-password link must go somewhere outside the firm\'s mail; '
+  + 'theirs would go to an address YisraCase itself reads. Take the superuser role off, enable them and set them a password, let them add a recovery address '
+  + '(My Settings → Password recovery), then give the role back.';
+async function resetRuleRefusal(db, before, after) {
+  const elevated = !rowIsSuperuser(before) && rowIsSuperuser(after);
+  const moved = rowIsSuperuser(after) && !!before && norm(before.email) !== norm(after.email);
+  if (!elevated && !moved) return null;
+  return (await superuserResetInside(db, after)) ? { status: 400, code: 'reset_address', message: RESET_RULE } : null;
 }
 
 /**
@@ -329,6 +357,15 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
       return res.status(409).json({ status: 'error', message: `Username "${clean.username}" already exists` });
     }
 
+    // A new account has no recovery address yet, so a superuser cannot be
+    // CREATED on a firm address: create them as staff, they add a recovery
+    // address, then they are given `su`.
+    const rule = await resetRuleRefusal(req.db, null, { user_auth: clean.user_auth, roles: clean.roles, email: clean.email, recovery_email: null });
+    if (rule) {
+      audit(req, 'user_create_refused', { reason: rule.code, username: clean.username });
+      return res.status(rule.status).json({ status: 'error', code: rule.code, message: rule.message });
+    }
+
     const hash = password ? await bcrypt.hash(password, BCRYPT_ROUNDS) : null;
 
     // Every NOT NULL column supplied explicitly — the session sql_mode is
@@ -390,7 +427,7 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
 
   try {
     const [[existing]] = await req.db.query(
-      'SELECT user, username, user_auth, roles, task_remind_freq FROM users WHERE user = ?', [id]
+      'SELECT user, username, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = ?', [id]
     );
     if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
 
@@ -420,9 +457,27 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
       }
     }
 
+    const rule = await resetRuleRefusal(req.db, existing, {
+      user_auth: clean.user_auth !== undefined ? clean.user_auth : existing.user_auth,
+      roles: clean.roles !== undefined ? clean.roles : existing.roles,
+      email: clean.email !== undefined ? clean.email : existing.email,
+      recovery_email: existing.recovery_email,
+    });
+    if (rule) {
+      audit(req, 'user_update_refused', { reason: rule.code, target_user_id: id });
+      // The Edit form enables too (it always sends user_auth): same way round.
+      const wasOff = !String(existing.user_auth || '').startsWith('authorized');
+      return res.status(rule.status).json({ status: 'error', code: rule.code, message: wasOff ? ENABLE_RULE : rule.message });
+    }
+
     const keys = Object.keys(clean);
-    const sets = keys.map(k => `\`${k}\` = ?`).join(', ');
+    let sets = keys.map(k => `\`${k}\` = ?`).join(', ');
     const vals = keys.map(k => clean[k]);
+    // A reset link already mailed to the old staff address dies with the
+    // change — moving someone off an address is often WHY it is changed.
+    if (clean.email !== undefined && norm(clean.email) !== norm(existing.email)) {
+      sets += ', reset_token = NULL, reset_expires = NULL';
+    }
     await req.db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
 
     audit(req, 'user_updated', { target_user_id: id, changed: clean });
@@ -500,6 +555,17 @@ router.post('/api/admin/users/:id/enable', ...superuserOnlyFor(TOOL), async (req
   if (id == null) return;
 
   try {
+    // Re-enabling someone who holds `su` makes them a superuser again.
+    const [[existing]] = await req.db.query(
+      'SELECT user, user_auth, roles, email, recovery_email FROM users WHERE user = ?', [id]
+    );
+    if (!existing) return res.status(404).json({ status: 'error', message: 'User not found' });
+    const rule = await resetRuleRefusal(req.db, existing, { ...existing, user_auth: 'authorized' });
+    if (rule) {
+      audit(req, 'user_enable_refused', { reason: rule.code, target_user_id: id });
+      return res.status(rule.status).json({ status: 'error', code: rule.code, message: ENABLE_RULE });
+    }
+
     const [r] = await req.db.query(
       "UPDATE users SET user_auth = 'authorized' WHERE user = ?", [id]
     );
