@@ -799,6 +799,7 @@ ref/migrations/2026-12-23_court_fee_extension.console.js
 ref/migrations/2026-12-23_court_installments.console.js
 ref/migrations/2026-12-23_court_petition_intake.console.js
 ref/migrations/2026-12-23_court_staff_notices.console.js
+ref/migrations/2026-12-23_payment_failed.console.js
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -2016,6 +2017,7 @@ tests/helpers/mailboxS1World.js
 tests/helpers/mailboxS2World.js
 tests/helpers/mailboxS3World.js
 tests/helpers/optoutFake.js
+tests/helpers/paymentFailedScript.js
 tests/helpers/phoneConsentWorld.js
 tests/helpers/phoneSPHWorld.js
 tests/helpers/projectedRow.js
@@ -2231,6 +2233,8 @@ tests/pagesHostPathDrop.mysql.test.js
 tests/paramsMappingBareScalar.test.js
 tests/paramsMappingCsvList.test.js
 tests/passwordAutofill.test.js
+tests/paymentFailed.definition.test.js
+tests/paymentFailed.mysql.test.js
 tests/pdfRender.test.js
 tests/pdfRenderIntegration.test.js
 tests/petitionIntake.mysql.test.js

@@ -45,7 +45,7 @@ nextFriendlyTime(fromDate, offsetMs, options)   // → Date (UTC); "daytime-safe
 
 Each holiday window opens 18:00 local on the eve and closes 22:00 local on the day itself — same shape as Shabbos.
 
-**Sunday** — treated as non-business by `nextBusinessDay()` regardless of religious calendar (the firm doesn't work Sundays).
+**Sunday** — a workday, unless the caller asks `nextBusinessDay()` to skip it with `noSunday: true` (a sequence step's `timing.noSunday`, the `noSunday` param of `business_deadline`).
 
 ### Holiday data source — Hebcal
 

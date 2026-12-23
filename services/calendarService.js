@@ -318,8 +318,12 @@ async function nextBusinessDay(fromDate, options = {}) {
     //                  morning returns 09:20 that same day, because today's
     //                  target is still in the future. In a drip that collapses
     //                  several days of messages into one morning.
+    //   orNow        — return fromDate itself when it is an open moment (not
+    //                  Shabbos / Yom Tov or their eves, nor Sunday under
+    //                  noSunday), whatever timeOfDay says.
     noSunday         = false,
     minDaysAhead     = 0,
+    orNow            = false,
   } = options;
 
   // Anchor everything in the firm timezone. "Have we passed today's target
@@ -351,6 +355,10 @@ async function nextBusinessDay(fromDate, options = {}) {
   const rangeEndStr   = fromDt.plus({ days: maxDaysAhead + 7 }).toFormat('yyyy-LL-dd');
   const events     = await fetchHebcalEvents(moment(rangeStartStr), moment(rangeEndStr));
   const restricted = buildRestrictedSet(moment(rangeStartStr), moment(rangeEndStr), events);
+
+  if (orNow && !(noSunday && fromDt.weekday === 7) && !isSlotRestricted(fromDt, restricted)) {
+    return fromDt.toUTC().toJSDate();
+  }
 
   const [targetHour, targetMin] = timeOfDay.split(':').map(Number);
 

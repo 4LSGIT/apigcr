@@ -435,6 +435,8 @@ Computes a Shabbos/Yom-Tov-aware deadline — at least `days` calendar days ahea
 | `days` | integer | optional (placeholderAllowed), default `2` | Calendar-day floor before the business-day search (0–60). `0` = today if the target time is still ahead. |
 | `time` | string | optional (placeholderAllowed), default `"10:00"` | `HH:mm` 24h, firm timezone. |
 | `from` | string | optional (placeholderAllowed) | Anchor instant (same forms `schedule_resume` accepts). Default now; `duration` is always measured from now. |
+| `noSunday` | boolean | optional, default `false` | Skip Sundays too. The calendar otherwise counts Sunday as a workday. |
+| `orNow` | boolean | optional, default `false` | Return the anchor itself when it is an open moment (not Shabbos, Yom Tov or the evening they begin, nor Sunday with `noSunday`); `days` and `time` apply only when it is not. |
 
 ---
 
