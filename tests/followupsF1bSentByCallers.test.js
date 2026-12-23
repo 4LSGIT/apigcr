@@ -175,6 +175,7 @@ const INVENTORY = {
   'routes/api.keySelfRevoke.js': [A('sendEmail', 'key revoke notice')],
   'routes/api.phoneComms.js': [{ ...S('sendSms', 'Comms hub composer (phoneCommsService.sendSms)'), n: 4 }],
   'routes/api.phoneLines.js': [S('sendSms', 'SU test SMS: the SU types it')],
+  'services/mcpOauthNotice.js': [A('sendEmail', 'new AI-app connection: the user'), A('sendEmail', 'new AI-app connection: IT')],
   'routes/auth.password.js': [A('sendEmail', 'password reset'), A('sendEmail', 'IT notice of a reset')],
   'routes/booking.js': [A('sendSms', 'booking confirmation'), A('sendEmail', 'booking confirmation')],
   'routes/internal/email.js': [S('sendEmail', 'Communicate tab / sending forms')],
@@ -273,7 +274,7 @@ describe('the caller inventory', () => {
 
   test('the scan sees the calls a grep sees (the scanner is not blind): 80 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(80);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(82);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

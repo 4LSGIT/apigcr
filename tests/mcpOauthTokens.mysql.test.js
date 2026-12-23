@@ -94,7 +94,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   const pending = (over = {}) => svc.createAuthRequest(pool, { mcpClientId: clientRow, redirectUri: CB, codeChallenge: CHALLENGE, resource: RESOURCE, scope: 'read', state: 'st-1', host: APP, ip: '198.51.100.4', userAgent: 'jest', ...over });
   async function approved(levels = ['read'], userId = 6) {
     const requestId = await pending();
-    const a = await T.approveRequest(pool, { requestId, userId, levels });
+    const a = await T.approveRequest(pool, { host: APP, requestId, userId, levels });
     expect(a.ok).toBe(true);
     return { ...a, requestId, code: back(a.redirectUrl).searchParams.get('code') };
   }
@@ -110,7 +110,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   // ── consent ───────────────────────────────────────────────────────────────
   test('approve: the grant, its levels, a 60-second code, the request spent; the browser goes back with code, state and iss', async () => {
     const requestId = await pending();
-    const a = await T.approveRequest(pool, { requestId, userId: 6, levels: ['read', 'dev'], resetRiskAck: true });
+    const a = await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read', 'dev'], resetRiskAck: true });
     const u = back(a.redirectUrl);
     expect(u.base).toBe(CB);
     expect([u.searchParams.get('state'), u.searchParams.get('iss'), T.kindOfToken(u.searchParams.get('code'))]).toEqual(['st-1', `https://${APP}`, 'code']);
@@ -139,38 +139,81 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   test('refused, and nothing is made: a second answer, an expired or unknown request, an unauthorized user, bad levels', async () => {
     const count = async () => [(await q('SELECT COUNT(*) AS n FROM mcp_grants'))[0].n, (await q('SELECT COUNT(*) AS n FROM mcp_tokens'))[0].n];
     const requestId = await pending();
-    for (const levels of [[], ['admin'], ['read', 'read'], 'read', undefined]) expect(await T.approveRequest(pool, { requestId, userId: 6, levels })).toEqual({ ok: false, reason: 'levels' });
-    for (const userId of [8, 99]) expect(await T.approveRequest(pool, { requestId, userId, levels: ['read'] })).toEqual({ ok: false, reason: 'user' });
-    expect(await T.approveRequest(pool, { requestId, userId: '6', levels: ['read'] })).toEqual({ ok: false, reason: 'user' });
-    for (const bad of ['A'.repeat(22), 'short', undefined, ['x']]) expect(await T.approveRequest(pool, { requestId: bad, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_unknown' });
+    for (const levels of [[], ['admin'], ['read', 'read'], 'read', undefined]) expect(await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels })).toEqual({ ok: false, reason: 'levels' });
+    for (const userId of [8, 99]) expect(await T.approveRequest(pool, { host: APP, requestId, userId, levels: ['read'] })).toEqual({ ok: false, reason: 'user' });
+    expect(await T.approveRequest(pool, { host: APP, requestId, userId: '6', levels: ['read'] })).toEqual({ ok: false, reason: 'user' });
+    for (const bad of ['A'.repeat(22), 'short', undefined, ['x']]) expect(await T.approveRequest(pool, { host: APP, requestId: bad, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_unknown' });
     expect(await count()).toEqual([0, 0]);
     expect((await q('SELECT used_at FROM mcp_auth_requests'))[0].used_at).toBe(null);   // the refusals did not spend it
 
     await q('UPDATE mcp_auth_requests SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND');
-    expect(await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_expired' });
-    expect(await T.declineRequest(pool, { requestId, userId: 6 })).toEqual({ ok: false, reason: 'request_expired' });
+    expect(await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_expired' });
+    expect(await T.declineRequest(pool, { host: APP, requestId, userId: 6 })).toEqual({ ok: false, reason: 'request_expired' });
     await q('UPDATE mcp_auth_requests SET expires_at = UTC_TIMESTAMP() + INTERVAL 5 MINUTE');
-    expect((await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'] })).ok).toBe(true);
-    expect(await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_used' });
-    expect(await T.declineRequest(pool, { requestId, userId: 6 })).toEqual({ ok: false, reason: 'request_used' });
+    expect((await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'] })).ok).toBe(true);
+    expect(await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'] })).toEqual({ ok: false, reason: 'request_used' });
+    expect(await T.declineRequest(pool, { host: APP, requestId, userId: 6 })).toEqual({ ok: false, reason: 'request_used' });
     expect(await count()).toEqual([1, 1]);
+  });
+
+  test('a request is answered on the app host it was made on: another host, or none, is refused and spends nothing', async () => {
+    const requestId = await pending();
+    for (const host of ['app2.example.test', undefined, '']) {
+      expect(await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'], host })).toEqual({ ok: false, reason: 'host_mismatch' });
+      expect(await T.declineRequest(pool, { requestId, userId: 6, host })).toEqual({ ok: false, reason: 'host_mismatch' });
+    }
+    expect((await q('SELECT COUNT(*) AS n FROM mcp_grants'))[0].n).toBe(0);
+    expect((await q('SELECT used_at FROM mcp_auth_requests'))[0].used_at).toBe(null);
+    expect((await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'], host: APP })).ok).toBe(true);
+  });
+
+  test('decline is for an authorized user too: a disabled or unknown one is refused and the request stays open', async () => {
+    const requestId = await pending();
+    for (const userId of [8, 99]) expect(await T.declineRequest(pool, { requestId, userId, host: APP })).toEqual({ ok: false, reason: 'user' });
+    expect((await q('SELECT used_at FROM mcp_auth_requests'))[0].used_at).toBe(null);
+    expect((await T.declineRequest(pool, { requestId, userId: 7, host: APP })).ok).toBe(true);
+  });
+
+  test('the acknowledgement is recorded only for a real true', async () => {
+    for (const [ack, recorded] of [[true, true], ['true', false], [1, false], [undefined, false]]) {
+      const requestId = await pending();
+      const a = await T.approveRequest(pool, { requestId, userId: 6, levels: ['read'], host: APP, resetRiskAck: ack });
+      expect([ack, (await grantRow(a.grantId)).reset_risk_ack_at !== null]).toEqual([ack, recorded]);
+    }
+  });
+
+  test('readRequest: what the consent pane shows — and it locks and spends nothing', async () => {
+    const requestId = await pending();
+    const r = await T.readRequest(pool, requestId);
+    expect(r).toMatchObject({ host: APP, redirectUri: CB, resource: RESOURCE, scope: 'read', clientId: CLIENT, clientName: 'Example AI', clientRedirectUris: [CB] });
+    expect(r.secondsLeft).toBeGreaterThan(590);
+    expect(r.secondsLeft).toBeLessThanOrEqual(600);
+    expect(JSON.stringify(r)).not.toContain('st-1');                           // the client's state is not the pane's business
+    expect((await q('SELECT used_at FROM mcp_auth_requests'))[0].used_at).toBe(null);
+    for (const bad of ['A'.repeat(22), 'short', undefined, ['x'], requestId + 'x']) expect(await T.readRequest(pool, bad)).toBe(null);
+    await q('UPDATE mcp_auth_requests SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND');
+    expect(await T.readRequest(pool, requestId)).toBe(null);                    // expired
+    const second = await pending();
+    expect((await T.readRequest(pool, second)).host).toBe(APP);
+    await T.declineRequest(pool, { requestId: second, userId: 6, host: APP });
+    expect(await T.readRequest(pool, second)).toBe(null);                       // answered
   });
 
   test('two approvals of one request at once: exactly one grant', async () => {
     const requestId = await pending();
-    const both = await Promise.all([1, 2, 3].map(() => T.approveRequest(pool, { requestId, userId: 6, levels: ['read'] })));
+    const both = await Promise.all([1, 2, 3].map(() => T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'] })));
     expect(both.map((b) => b.ok).sort()).toEqual([false, false, true]);
     expect((await q('SELECT COUNT(*) AS n FROM mcp_grants'))[0].n).toBe(1);
   });
 
   test('decline: the request is spent as declined, nothing else is made, the browser goes back with access_denied', async () => {
     const requestId = await pending();
-    const r = await T.declineRequest(pool, { requestId, userId: 7 });
+    const r = await T.declineRequest(pool, { host: APP, requestId, userId: 7 });
     const u = back(r.redirectUrl);
     expect([u.searchParams.get('error'), u.searchParams.get('state'), u.searchParams.get('iss'), u.searchParams.get('code')]).toEqual(['access_denied', 'st-1', `https://${APP}`, null]);
     expect((await q('SELECT outcome, user_id FROM mcp_auth_requests'))[0]).toEqual({ outcome: 'declined', user_id: 7 });
     expect((await q('SELECT COUNT(*) AS n FROM mcp_grants'))[0].n).toBe(0);
-    expect(await T.approveRequest(pool, { requestId, userId: 7, levels: ['read'] })).toEqual({ ok: false, reason: 'request_used' });
+    expect(await T.approveRequest(pool, { host: APP, requestId, userId: 7, levels: ['read'] })).toEqual({ ok: false, reason: 'request_used' });
   });
 
   // ── the code ──────────────────────────────────────────────────────────────

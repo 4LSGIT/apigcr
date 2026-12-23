@@ -7192,6 +7192,14 @@
     <iframe data-src="/caseyAdmin.html"
             style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
   </div>
+
+  <!-- Connect an AI app: the MCP OAuth connector's consent pane
+       (ref/MCP_OAUTH_DESIGN.md §7.2). Reached by /oauth/authorize's deep link
+       ?open=tabPanel~mcpConnect~req-<id>; its routes enforce who may answer. -->
+  <div id="mcpConnectDiv" style="display:none; margin-top:10px;">
+    <iframe data-src="/mcpConnect.html"
+            style="width:100%; height:80vh; border:1px solid var(--border); border-radius:6px; background:var(--page-bg);"></iframe>
+  </div>
 </div>
 <style>
   /* Drill-in pill strip for big-button tabs */

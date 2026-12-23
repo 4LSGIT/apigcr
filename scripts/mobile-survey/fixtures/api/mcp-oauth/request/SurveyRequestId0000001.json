@@ -1,0 +1,15 @@
+{
+  "status": "ok",
+  "request": {
+    "redirectUri": "http://localhost:53124/callback/a-long-path-segment-with-no-break-anywhere-in-it-at-all-0123456789",
+    "clientHost": "a-very-long-client-host-name.subdomain.example.test",
+    "clientId": "https://a-very-long-client-host-name.subdomain.example.test/oauth/client-metadata-document-with-a-long-unbroken-name.json",
+    "clientName": "An Example Desktop App With A Rather Long Self-Given Name (unbrokenunbrokenunbrokenunbrokenunbroken)",
+    "loopbackOnly": true,
+    "secondsLeft": 540,
+    "appHost": "app.example.test"
+  },
+  "user": { "username": "a.long.staff.username", "email": "a.rather.long.staff.address@a-long-firm-domain.example.test" },
+  "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what you can see." } ],
+  "reset": { "inside": true, "refused": false, "fix": null }
+}

@@ -308,6 +308,73 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
   });
 });
 
+// ── approve / decline on a scripted connection (CI has no MySQL) ────────────
+describe('approveRequest / declineRequest — checks and writes (scripted connection)', () => {
+  const HOST = 'app.example.test';
+  const RID = 'Rq'.repeat(11);
+  function scripted(over = {}) {
+    const st = { request: { id: 9, mcp_client_id: 2, redirect_uri: 'https://ai.example.test/callback', resource: `https://${HOST}/mcp`, host: HOST, state: 'st-1', used_at: null, expired: 0 }, user: { user_auth: 'authorized' }, ...over };
+    const writes = []; const tx = [];
+    const conn = {
+      async beginTransaction() { tx.push('begin'); }, async commit() { tx.push('commit'); }, async rollback() { tx.push('rollback'); }, release() {}, destroy() {},
+      async query(sql, params = []) {
+        const f = String(sql).replace(/\s+/g, ' ').trim();
+        if (f.startsWith('SELECT *, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_auth_requests WHERE request_hash = ? FOR UPDATE')) return [st.request ? [{ ...st.request }] : [], []];
+        if (f.startsWith('SELECT user_auth FROM users')) return [st.user ? [st.user] : [], []];
+        if (/^(INSERT|UPDATE)/.test(f)) { writes.push({ sql: f, params }); return [{ insertId: 31, affectedRows: 1 }, []]; }
+        throw new Error('unscripted SQL: ' + f.slice(0, 90));
+      },
+    };
+    return { db: { getConnection: async () => conn }, writes, tx };
+  }
+  const yes = (s, over = {}) => T.approveRequest(s.db, { requestId: RID, userId: 6, host: HOST, levels: ['read'], ...over });
+  const no = (s, over = {}) => T.declineRequest(s.db, { requestId: RID, userId: 6, host: HOST, ...over });
+
+  test('approve: a grant on the REQUEST\'s host, its level, a code, the request spent — and the address to go back to', async () => {
+    const s = scripted();
+    const r = await yes(s, { resetRiskAck: true });
+    expect(r.ok && r.grantId).toBe(31);
+    expect(r.redirectUrl).toMatch(/^https:\/\/ai\.example\.test\/callback\?code=ycoc_[A-Za-z0-9]{22}&state=st-1&iss=https%3A%2F%2Fapp\.example\.test$/);
+    expect(s.writes.map((w) => w.sql.split(' ').slice(0, 3).join(' '))).toEqual(['INSERT INTO mcp_grants', 'INSERT INTO mcp_grant_levels', 'INSERT INTO mcp_tokens', 'UPDATE mcp_auth_requests SET']);
+    expect(s.writes[0].params.slice(0, 6)).toEqual([6, 2, 9, 'https://ai.example.test/callback', `https://${HOST}/mcp`, HOST]);
+    expect(s.writes[0].sql).toMatch(/VALUES \(\?, \?, \?, \?, \?, \?, \?, UTC_TIMESTAMP\(\)\)$/);
+    expect(JSON.stringify(s.writes)).not.toContain(r.redirectUrl.match(/ycoc_[A-Za-z0-9]{22}/)[0]);
+    expect(s.tx).toEqual(['begin', 'commit']);
+  });
+
+  test('the acknowledgement is recorded only for a real true', async () => {
+    for (const ack of [undefined, false, 'true', 1]) {
+      const s = scripted();
+      await yes(s, { resetRiskAck: ack });
+      expect(s.writes[0].sql).toMatch(/\?, NULL\)$/);
+    }
+  });
+
+  test.each([
+    ['another app host', {}, { host: 'app2.example.test' }, 'host_mismatch'],
+    ['no host', {}, { host: undefined }, 'host_mismatch'],
+    ['a disabled user', { user: { user_auth: 'disabled' } }, {}, 'user'],
+    ['an unknown user', { user: null }, {}, 'user'],
+    ['an answered request', { request: { id: 9, host: HOST, used_at: new Date(), expired: 0 } }, {}, 'request_used'],
+    ['an expired request', { request: { id: 9, host: HOST, used_at: null, expired: 1 } }, {}, 'request_expired'],
+    ['an unknown request', { request: null }, {}, 'request_unknown'],
+  ])('%s: refused for yes AND for no, and nothing is written', async (_n, over, args, reason) => {
+    for (const run of [yes, no]) {
+      const s = scripted(over);
+      expect(await run(s, args)).toEqual({ ok: false, reason });
+      expect(s.writes).toEqual([]);
+    }
+  });
+
+  test('decline: the request spent as declined, nothing else; back with access_denied', async () => {
+    const s = scripted();
+    const r = await no(s);
+    expect(r).toEqual({ ok: true, redirectUrl: 'https://ai.example.test/callback?error=access_denied&state=st-1&iss=https%3A%2F%2Fapp.example.test' });
+    expect(s.writes).toHaveLength(1);
+    expect(s.writes[0].sql).toMatch(/^UPDATE mcp_auth_requests SET used_at = UTC_TIMESTAMP\(\), outcome = 'declined'/);
+  });
+});
+
 // ── the routes ──────────────────────────────────────────────────────────────
 
 const APP = 'app.example.test';

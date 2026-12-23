@@ -412,6 +412,18 @@ window.FEATURE_REGISTRY = {
     hoverAnim: 'fa-shake', styleVars: '--fa-animation-duration:1.5s',
   },
 
+  // The MCP OAuth connector's consent pane (ref/MCP_OAUTH_DESIGN.md §7.2,
+  // P1a-3). /oauth/authorize sends the browser to
+  // ?open=tabPanel~mcpConnect~req-<id>; opened from a tile it only says how
+  // to start. Superusers only while the connector is open to superusers only
+  // (mcp_oauth_enabled = 'su') — the gate is lifted in the slice that opens
+  // it to staff; the routes enforce the setting whatever this says. In no
+  // default layout.
+  mcpConnect: {
+    label: 'Connect an AI app', icon: 'plug', target: 'mcpConnectDiv', group: 'admin',
+    gate: 'su',
+  },
+
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────
   // Launcher items for things the shell already does from fixed chrome, and
   // the Code dialog, which has no chrome of its own. They

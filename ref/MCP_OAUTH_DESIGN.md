@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` are written and dark (§12). Nothing can approve a request yet (the consent pane is P1a-3), so no token is issued, and `/mcp` is unchanged.** Manager: the MCP OAuth arc; state in
+Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` and the consent pane with its routes are written and dark (§12). With the setting on, a person can approve a request and a token is issued — it opens nothing, because `/mcp` is unchanged until P1b.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -419,7 +419,7 @@ from the superuser database console until the connections page ships.
   only return addresses are loopback gets the extra warning the spec
   recommends: any program on this computer can claim to be it. It shows the
   signed-in user and the levels.
-- `POST /api/mcp-oauth/consent { request, levels, approve }` — a staff JWT
+- `POST /api/mcp-oauth/consent { request, levels, approve, resetRiskAck }` — a staff JWT
   from a real login only: no machine key, no View-as, no grant token (§4.3). A
   `dev` tick goes to its own route, `POST /api/mcp-oauth/consent-dev`, mounted
   `superuserOnlyFor('mcpOauth')` (role and step-up) so the catalog sees it as a
@@ -527,7 +527,7 @@ Fred lands it.
 | Phase | Contents |
 |---|---|
 | P0 | This document. |
-| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** the consent pane and its routes; the new-grant email; the R7 warning in both places — the consent pane, and the staff email field (Users page and My Settings) with its audit row; and R7's rule for superusers and `dev` holders (an outside address, checked at each elevation). **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
+| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the R7 warning at the staff email field (Users page and My Settings) with its audit row, and R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships). The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
@@ -792,6 +792,70 @@ account mail is (`ref/plans.md`).
     tokens, the tokens of a revoked grant) — a sweep that keeps the theft
     signal (§12, P1a-1) comes with the connections page. `/mcp` does not take
     these tokens until P1b: a token issued today opens nothing.
+- **P1a-3a — the consent pane** (`public/mcpConnect.html`, registry item
+  `mcpConnect`; `routes/api.mcpOauthConsent.js`: `GET /api/mcp-oauth/request/:id`
+  and `POST /api/mcp-oauth/consent`; `services/mcpOauthNotice.js`). As §7.2,
+  with these choices:
+  - The caller's rules that `approveRequest` leaves to its caller are all in
+    the route file's `consentGate` and handler, each tested by name: the
+    setting (off → 404; `su` → superusers, judged from the `users` row, not
+    the login token); a staff login only — no machine key, no View-as; the
+    user id from the login; only shipped levels; real booleans.
+  - The app host is checked in the SERVICE now: `approveRequest` and
+    `declineRequest` take `host` and refuse `host_mismatch` inside the
+    transaction. `declineRequest` also requires an authorized user.
+    `readRequest` is the pane's read: not locked, nothing spent.
+  - **"An address YisraCase reads"** (`resetLandsInside` in the route file):
+    a firm domain (`email_domains`) or a subdomain of one, or the address of
+    any `mailboxes` row (`emailCaseMatchService.isFirmSender`), or ANY address
+    on a domain that has a mailbox — a catch-all delivers those into a box
+    YisraCase reads. Deliberately the broad reading, and it FAILS CLOSED: a
+    stored value that is not one plain address (two addresses, a display
+    name) reads as inside, because the reset is mailed to it as stored. No
+    address at all reads as outside: no emailed reset can be sent. The cost
+    of the broad reading: a firm that ever polls a mailbox on a public mail
+    domain makes every address on that domain "inside". Ordinary staff with such
+    an address see the warning, must tick it, and the grant records it
+    (`reset_risk_ack_at`); the tick is recorded only when it was required. A
+    superuser with such an address is refused (`reset_address`) and told to
+    change it; declining still works.
+  - The pane: every server value is written as text; no inline handlers; it
+    acts only when the shell is the top window; it reads the request id once
+    and clears it from the address (a reload shows "start again from your AI
+    app"); the only navigation is to an https or loopback address the server
+    returned after the answer. Approve stays off for 1.5 s after the page
+    is drawn or comes back into view, so a click already on its way when the
+    page appeared (a pop-up opened between two clicks) lands on nothing.
+  - The request id is also in `jwt_api_audit_log` (the GET's path, the
+    shell's boot `Referer`). Ten minutes, single use, and never enough
+    without a staff login.
+  - While dark, a signed-in caller gets 404 from both routes. A caller with
+    no login gets the staff gate's 401 whatever the setting.
+  - The registry item is gated `su` while the connector is superusers-only,
+    and sits in no layout. **Owed by the slice that opens it to staff:** lift
+    the gate (and add `mcpConnect` to the shell's undeniable items, or a firm
+    "hide" sends the deep link to Home, silently).
+  - The email to the person and to IT is plain text, sent after the grant
+    commits and never awaited; a stranger's client name is flattened to one
+    line. It holds no code, state or request id.
+  - Answers are JSON (`redirectUrl`), never a redirect and never a 401 of the
+    routes' own — the shell reads any 401 as an expired login.
+  - The mobile survey opens the pane by its deep link with a worst-case
+    fixture (`panel:mcpConnectDiv:request`).
+  - **Not in this slice:** `consent-dev` (P1c, with the level); the staff
+    email-field warning and the elevation check (P1a-3b); the shell's
+    `frame-ancestors` header (P1a-4). The manual chapter is written when the
+    setting is first turned on. While dark, a superuser does see the unplaced
+    "Connect an AI app" item (All, the palette); it says to start from the AI
+    app and calls nothing.
+  - **Owed before the setting is turned on (review, 2026-12-23):** a
+    superuser can set an outside address, connect, and set the inside address
+    back — the rule is checked at consent only. P1a-3b closes it: a superuser
+    (or `dev` holder) with a live grant cannot change to an inside address.
+    And a `read` consent needs no password: a stolen 24-hour login, or script
+    on the app's own origin, can make a lasting grant, with the email as the
+    only defence — whether every consent asks for the password while the mode
+    is `su` is asked of Fred (§11).
 
 ### Review record
 

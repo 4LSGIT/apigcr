@@ -462,4 +462,7 @@ router.post('/oauth/revoke', async (req, res, next) => {
 });
 
 module.exports = router;
+// Shared with the consent routes (routes/api.mcpOauthConsent.js).
+module.exports.appHostOf = appHostOf;
+module.exports.LEVELS_SHIPPED = LEVELS_SHIPPED;
 module.exports._test = { LEVELS_SHIPPED, SCOPE_RE, htmlEscape, DOCUMENT_WHY };

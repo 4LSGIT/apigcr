@@ -952,6 +952,20 @@ async function walk(page, W, record) {
         await record('panel:ctaLinksDiv:defaults', m, await shot('panel_cta_links_defaults'));
       }
     }
+    // Connect an AI app (the MCP OAuth consent pane, P1a-3). It sits in no layout, so no tile
+    // above opens it: it is opened the way /oauth/authorize does, by the deep link's rest
+    // (?open=tabPanel~mcpConnect~req-<id>), fixtures/api/mcp-oauth/request/<id>.json — a long
+    // loopback return address, a long unbroken client id and name, and both warnings showing.
+    // A pane that did not open, or did not draw the request, fails the run.
+    {
+      if (!await page.evaluate(() => wsRestoreDrill('tabPanel', 'mcpConnect~req-SurveyRequestId0000001'))) throw new Error('mcpConnectDiv: the deep link did not open the consent pane');
+      await sleep(2500);
+      const fr = await frameOf(page, `document.querySelector('#mcpConnectDiv iframe')`);
+      const drawn = fr && await fr.evaluate(() => !document.getElementById('ask').hidden && !document.getElementById('resetWarn').hidden && !document.getElementById('loopWarn').hidden
+        && document.getElementById('redirect').textContent.startsWith('http://localhost:53124/callback/'));
+      if (!drawn) throw new Error('mcpConnectDiv: the consent pane did not draw the fixture request');
+      await record('panel:mcpConnectDiv:request', await measure(page, fr), await shot('panel_mcp_connect_request'));
+    }
   }
 
   if (ONLY.has('files')) {

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connect an AI app</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/themeSync.js"></script>
+<script src="/js/ycSubTab.js"></script>
+<!--
+  The consent pane of the MCP OAuth connector (ref/MCP_OAUTH_DESIGN.md §7.2).
+  /oauth/authorize sends the browser to /?open=tabPanel~mcpConnect~req-<id>;
+  the shell hands that last part down, and this page asks the person whether
+  the AI app named there may act as them.
+
+  Rules this page keeps:
+    - it leads with the VERIFIED return address; the app's own name is a
+      stranger's text, shown small and marked unverified;
+    - every value from the server is written with textContent, never as HTML;
+    - no inline handlers (CLAUDE.md: a handler name can be shadowed by a
+      document member) — listeners only;
+    - it acts only when the shell is the top window (not framed by another
+      site), and drops the request id from the address once it has read it;
+    - the only navigation it performs is to the address the server returns
+      after the person's answer, and only to https or a loopback address.
+-->
+<style>
+  body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
+  .card { max-width: 620px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px; box-sizing: border-box; overflow-wrap: anywhere; }   /* a stranger's name or address may hold no break at all */
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+  .addr { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; background: var(--page-bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-all; }
+  .warn { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 12px; margin: 14px 0 0; }
+  .stop { border: 1px solid var(--danger); border-radius: 6px; padding: 10px 12px; margin: 14px 0 0; }
+  .lvl, .ack { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+  .lvl input, .ack input { margin-top: 3px; flex: 0 0 auto; width: auto; }
+  .lvl b { display: block; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .row button { min-height: var(--ctl-h-lg, 40px); padding: 0 18px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
+  .row button.go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .row button:disabled { opacity: .55; cursor: not-allowed; }
+  .status { min-height: 20px; margin-top: 12px; font-size: 14px; }
+  .status.err { color: var(--danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Connect an AI app</h1>
+
+  <div id="idle" hidden>
+    <p>Nothing is waiting for an answer here.</p>
+    <p class="muted">To connect an AI app such as Claude, start from that app: add YisraCase as a connector there, and it will bring you back to this page to approve it.</p>
+  </div>
+
+  <div id="ask" hidden>
+    <p>An AI app is asking to use YisraCase <b>as you</b> (<span id="who"></span>).</p>
+
+    <h2>If you approve, you will be sent to</h2>
+    <div class="addr" id="redirect"></div>
+    <p class="muted">This address has been checked against the firm's approved list. Whoever runs it will be able to use YisraCase as you.</p>
+
+    <h2>The app</h2>
+    <div class="addr" id="clientHost"></div>
+    <p class="muted">It calls itself “<span id="clientName"></span>” — a name it gave itself, <b>unverified</b>.</p>
+
+    <div class="warn" id="loopWarn" hidden>
+      This app runs on your own computer. Any program on this computer could claim to be it — approve only if you just started this yourself.
+    </div>
+
+    <h2>What it may do</h2>
+    <div id="levels"></div>
+
+    <div class="warn" id="resetWarn" hidden>
+      <b>About your password.</b> Your YisraCase password can be reset by an email to <span id="resetEmail"></span>, and YisraCase itself reads that mailbox. A connected AI app that can read mail could one day read such an email.
+      <label class="ack"><input type="checkbox" id="resetAck"> <span>I understand, and I want to connect anyway. (This is recorded.)</span></label>
+    </div>
+
+    <div class="stop" id="resetStop" hidden></div>
+
+    <p class="muted" style="margin-top:14px">Did someone send you a link that led here? Then do not approve: you would be connecting <b>their</b> AI app to <b>your</b> account. You and IT are emailed about every new connection.</p>
+
+    <div class="row">
+      <button type="button" class="go" id="btnApprove">Approve</button>
+      <button type="button" id="btnDecline">Decline</button>
+    </div>
+  </div>
+
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+  const P = window.parent;
+  const TOP = window.top;
+  const E = (id) => document.getElementById(id);
+  let requestId = null;      // the pending request this page is asking about
+  let needsAck = false;      // the password-reset acknowledgement is required
+  let busy = false;
+  // Approve wakes up a moment after the page is drawn or comes back into view: a click that was
+  // already on its way when this page appeared (a pop-up opened between two clicks) lands on nothing.
+  const ARM_MS = 1500;
+  let armedAt = Infinity;
+  let armTimer = null;
+
+  function setStatus(text, cls) {
+    const s = E('status');
+    s.textContent = text || '';
+    s.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function showIdle(message, cls) {
+    requestId = null;
+    E('ask').hidden = true;
+    E('idle').hidden = false;
+    setStatus(message || '', cls);
+  }
+
+  // The only addresses this page will send the browser to.
+  function mayGoTo(url) {
+    return typeof url === 'string' && (/^https:\/\/[^\s\/\\?#@]+[\/?#]/.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?\//.test(url));
+  }
+
+  function arm() {
+    armedAt = Date.now() + ARM_MS;
+    clearTimeout(armTimer);
+    armTimer = setTimeout(refreshButtons, ARM_MS + 20);
+    refreshButtons();
+  }
+
+  function refreshButtons() {
+    const picked = Array.from(document.querySelectorAll('#levels input:checked')).length > 0;
+    const stopped = !E('resetStop').hidden;
+    E('btnApprove').disabled = busy || stopped || !picked || (needsAck && !E('resetAck').checked) || Date.now() < armedAt;
+    E('btnDecline').disabled = busy;
+  }
+
+  function render(d) {
+    const r = d.request;
+    E('who').textContent = d.user.username || 'your account';
+    E('redirect').textContent = r.redirectUri;
+    E('clientHost').textContent = r.clientHost ? r.clientHost + '  (' + r.clientId + ')' : r.clientId;
+    E('clientName').textContent = r.clientName || 'no name given';
+    E('loopWarn').hidden = !r.loopbackOnly;
+
+    const box = E('levels');
+    box.textContent = '';
+    d.levels.forEach(function (l, i) {
+      const label = document.createElement('label');
+      label.className = 'lvl';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = l.id;
+      cb.checked = i === 0;            // `read` starts ticked; anything else starts unticked
+      cb.addEventListener('change', refreshButtons);
+      const span = document.createElement('span');
+      const b = document.createElement('b');
+      b.textContent = l.label;
+      span.appendChild(b);
+      span.appendChild(document.createTextNode(l.text));
+      label.appendChild(cb);
+      label.appendChild(span);
+      box.appendChild(label);
+    });
+
+    needsAck = !!d.reset.inside && !d.reset.refused;
+    E('resetWarn').hidden = !needsAck;
+    E('resetEmail').textContent = d.user.email || 'your staff address';
+    E('resetAck').checked = false;
+    E('resetStop').hidden = !d.reset.refused;
+    E('resetStop').textContent = d.reset.refused ? (d.reset.fix || 'Your account cannot connect an AI app yet.') : '';
+
+    E('idle').hidden = true;
+    E('ask').hidden = false;
+    arm();
+  }
+
+  async function answer(approve) {
+    if (approve && Date.now() < armedAt) return;
+    if (busy || !requestId) return;     // one answer: `busy` is never cleared after a success
+    busy = true;
+    refreshButtons();
+    setStatus(approve ? 'Connecting…' : 'Declining…');
+    try {
+      const body = { request: requestId, approve: approve };
+      if (approve) {
+        body.levels = Array.from(document.querySelectorAll('#levels input:checked')).map(function (c) { return c.value; });
+        body.resetRiskAck = needsAck && E('resetAck').checked === true;
+      }
+      const out = await P.apiSend('/api/mcp-oauth/consent', 'POST', body);
+      if (!out || !mayGoTo(out.redirectUrl)) { showIdle('Answered, but the app gave no address to return to. You can close this page.', 'err'); return; }
+      setStatus(approve ? 'Approved. Sending you back to the app…' : 'Declined. Sending you back to the app…');
+      E('ask').hidden = true;
+      TOP.location.assign(out.redirectUrl);
+    } catch (e) {
+      busy = false;
+      refreshButtons();
+      setStatus((approve ? 'Not connected: ' : 'Not declined: ') + (e && e.message || e), 'err');
+    }
+  }
+
+  async function init() {
+    // Framed by another site, or opened on its own: do nothing at all.
+    if (!P || P === window || P !== TOP) { showIdle('Open this page from inside YisraCase.', 'err'); return; }
+
+    // The shell's rest: ?open=tabPanel~mcpConnect~req-<id> (routes/mcpOauth.js).
+    const held = window.ycSubTab ? ycSubTab.leaf.take() : null;
+    const m = /^req-([A-Za-z0-9]{22})$/.exec(String(held || ''));
+    // Read once, then gone from the address bar: a reload or a copied link carries no request.
+    if (held && window.ycSubTab) { try { ycSubTab.leaf.report(''); } catch (_) { /* the shell decides */ } }
+    if (!m) { showIdle(''); return; }
+    requestId = m[1];
+
+    E('btnApprove').addEventListener('click', function () { answer(true); });
+    E('btnDecline').addEventListener('click', function () { answer(false); });
+    E('resetAck').addEventListener('change', refreshButtons);
+    // not on `focus`: the first click into this frame focuses it, and would put Approve back to sleep
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && !E('ask').hidden) arm(); });
+
+    setStatus('Checking the request…');
+    try {
+      const d = await P.apiSend('/api/mcp-oauth/request/' + requestId, 'GET');
+      if (!d || d.status !== 'ok' || !d.request) throw new Error('The request could not be read.');
+      setStatus('');
+      render(d);
+    } catch (e) {
+      showIdle(String(e && e.message || e), 'err');
+    }
+  }
+
+  // Boot LAST: init() runs synchronously when the shell's apiSend is already
+  // there, so every top-level const / let above must exist first.
+  (function waitForParent() {
+    if (!P || P === window) return init();
+    let ready = false;
+    try { ready = typeof P.apiSend === 'function'; } catch (_) { return; }   // a parent on another origin: do nothing
+    if (ready) return init();
+    setTimeout(waitForParent, 100);
+  })();
+</script>
+</body>
+</html>

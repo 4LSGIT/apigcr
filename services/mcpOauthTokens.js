@@ -313,15 +313,40 @@ async function lockRequest(conn, requestId) {
 }
 
 /**
+ * A pending request as the consent pane shows it — read, not locked, nothing
+ * spent. → null when the id is unknown, answered or expired.
+ */
+async function readRequest(db, requestId) {
+  if (typeof requestId !== 'string' || !/^[A-Za-z0-9]{22}$/.test(requestId)) return null;
+  const [[r]] = await db.query(
+    `SELECT r.host, r.redirect_uri, r.resource, r.scope,
+            TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), r.expires_at) AS seconds_left,
+            c.client_id, c.client_name, c.redirect_uris
+       FROM mcp_auth_requests r JOIN mcp_clients c ON c.id = r.mcp_client_id
+      WHERE r.request_hash = ? AND r.used_at IS NULL AND r.expires_at > UTC_TIMESTAMP()`,
+    [sha256(requestId)]
+  );
+  if (!r) return null;
+  let uris = r.redirect_uris;
+  if (typeof uris === 'string') { try { uris = JSON.parse(uris); } catch (_) { uris = []; } }
+  return {
+    host: r.host, redirectUri: r.redirect_uri, resource: r.resource, scope: r.scope,
+    secondsLeft: Number(r.seconds_left), clientId: r.client_id, clientName: r.client_name || null,
+    clientRedirectUris: Array.isArray(uris) ? uris.filter((u) => typeof u === 'string') : [],
+  };
+}
+
+/**
  * The person said yes. Spends the pending request, makes the grant, its
  * levels and a single-use code, and returns where to send the browser.
  *
  * WHO may approve WHAT is the caller's rule (the setting's 'su', the `dev`
  * step-up, which levels are offered); this function only refuses what can
- * never be right: an unknown, expired or already-answered request, an
- * unauthorized user, no level, an unknown or repeated level.
+ * never be right: an unknown, expired or already-answered request, a request
+ * made on another app host, an unauthorized user, no level, an unknown or
+ * repeated level.
  *
- * p: { requestId, userId, levels: string[], resetRiskAck?: boolean }
+ * p: { requestId, userId, host, levels: string[], resetRiskAck?: boolean }
  * → { ok, grantId, redirectUrl } | { ok:false, reason }
  */
 async function approveRequest(db, p) {
@@ -333,12 +358,13 @@ async function approveRequest(db, p) {
     if (!r) return refuse('request_unknown');
     if (r.used_at) return refuse('request_used');
     if (Number(r.expired)) return refuse('request_expired');
+    if (p.host !== r.host) return refuse('host_mismatch');
     const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [p.userId]);
     if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
 
     const [g] = await conn.query(
       `INSERT INTO mcp_grants (user_id, mcp_client_id, auth_request_id, redirect_uri, resource, host, jwt_version, reset_risk_ack_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ${p.resetRiskAck ? 'UTC_TIMESTAMP()' : 'NULL'})`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ${p.resetRiskAck === true ? 'UTC_TIMESTAMP()' : 'NULL'})`,
       [p.userId, r.mcp_client_id, r.id, r.redirect_uri, r.resource, r.host, currentJwtVersion() ?? 1]
     );
     for (const level of levels) {
@@ -365,6 +391,9 @@ async function declineRequest(db, p) {
     if (!r) return refuse('request_unknown');
     if (r.used_at) return refuse('request_used');
     if (Number(r.expired)) return refuse('request_expired');
+    if (p.host !== r.host) return refuse('host_mismatch');
+    const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [p.userId]);
+    if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
     await conn.query(`UPDATE mcp_auth_requests SET used_at = UTC_TIMESTAMP(), outcome = 'declined', user_id = ? WHERE id = ?`, [p.userId, r.id]);
     return { ok: true, redirectUrl: redirectWith(r.redirect_uri, r.host, { error: 'access_denied', state: r.state }) };
   }, { retries: 1 });
@@ -374,5 +403,5 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
-  exchangeCode, refresh, revokeByToken, revokeGrant, approveRequest, declineRequest,
+  exchangeCode, refresh, revokeByToken, revokeGrant, readRequest, approveRequest, declineRequest,
 };

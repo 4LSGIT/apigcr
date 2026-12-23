@@ -149,6 +149,7 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
       ],
+      'routes/api.mcpOauthConsent.js': ["if (consentLimited(tenantKey(req, `mcp-consent-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }"],
       'routes/api.phoneComms.js': ['if (sendLimited(tenantKey(req, `u${uid}`))) {'],
       'routes/mcpOauth.js': [
         "const client = await svc.resolveClient(req.db, clientId, checked, undefined, () => !fetchLimited(tenantKey(req, 'mcp-oauth-doc')));",
