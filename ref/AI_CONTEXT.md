@@ -4805,7 +4805,9 @@ API is 403 CMN-408 for the connected user). Each is one pure-DB transaction
 in the direct-caller lock order (the active row through
 `phone_active_uniq`, passed on as `rowId`) with one `ER_LOCK_DEADLOCK`
 retry. Post-commit, never thrown: a stranded-client task (a TRANSITION into
-opted out on a contact with an open Primary/Secondary case) and a review
+opted out on a contact with an open Primary/Secondary case; for a text that
+is only CANCEL, `cancelTask` instead — "call: appointment or texts?", open
+case or not, `task_dedupe_key 'consent_cancel:<number>'`) and a review
 task for plain-language revocations (one open per number,
 `task_dedupe_key 'consent_review:<number>'`), both to
 `consent_task_user_id` through P3's `unsubService.resolveAssignee` (an

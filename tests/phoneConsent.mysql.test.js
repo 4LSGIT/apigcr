@@ -54,7 +54,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 }
 const d = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['contacts', 'contact_phones', 'case_relate', 'cases', 'tasks', 'scheduled_jobs', 'app_settings', 'phone_lines', 'phone_event_log', 'system_alerts', 'users'];
+const TABLES = ['contacts', 'contact_phones', 'case_relate', 'cases', 'tasks', 'scheduled_jobs', 'app_settings', 'phone_lines', 'phone_event_log', 'system_alerts', 'users', 'appts'];
 // Tables siblings create that hold an FK into ours (consentCore twin:
 // contact_emails → contacts) or share the DB's id space — dropped first, or
 // re-creating `contacts` fails on the sibling's leftover constraint.
@@ -229,6 +229,25 @@ d('inbound SMS opt-out on real MySQL', () => {
     await inbound({ provider: 'quo', line: LINE_QUO, body: 'REVOKE', from10: SAM, providerRef: 'ACy' });
     const jobs = await q('SELECT id FROM scheduled_jobs');
     expect(jobs).toEqual([]);
+  });
+
+  test('CANCEL: opted out, and one task listing only this contact\'s Scheduled appointments from today on, soonest first', async () => {
+    const { DateTime } = require('luxon');
+    const day = (n, hm) => `${DateTime.now().setZone('America/Detroit').plus({ days: n }).toISODate()} ${hm}:00`;
+    const appt = (id, client, type, status, at) => q(`INSERT INTO appts (appt_id, appt_client_id, appt_type, appt_status, appt_date, appt_length) VALUES (?, ?, ?, ?, ?, 30)`, [id, client, type, status, at]);
+    await appt(1, 1, 'Later', 'Scheduled', day(5, '15:00'));
+    await appt(2, 1, 'Today', 'Scheduled', day(0, '00:05'));
+    await appt(3, 1, 'Yesterday', 'Scheduled', day(-1, '23:55'));
+    await appt(4, 1, 'Dropped', 'Canceled', day(2, '10:00'));
+    await appt(5, 2, 'Someone else', 'Scheduled', day(1, '10:00'));
+    const r = await inbound({ body: 'Cancel.' });
+    expect(r).toMatchObject({ kind: 'opt_out', recorded: true, state: 'opted_out' });
+    expect((await inbound({ body: 'cancel', providerRef: 'm-2' })).task_id).toBe(r.task_id);
+    const tasks = await q('SELECT task_desc, task_dedupe_key FROM tasks');
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].task_dedupe_key).toBe(`consent_cancel:${PAT}`);
+    expect(tasks[0].task_desc).toMatch(/Upcoming: Today, \w{3} \w{3} \d{1,2}, 12:05 AM; Later, \w{3} \w{3} \d{1,2}, 3:00 PM\. No appointment was changed/);
+    expect(await q("SELECT appt_id FROM appts WHERE appt_status = 'Scheduled'")).toHaveLength(4);
   });
 
   test('review: one open task per number on the engine (task_dedupe_key + open statuses)', async () => {

@@ -237,6 +237,76 @@ describe('stranded-client task', () => {
   });
 });
 
+describe('"Cancel" task', () => {
+  const withAppts = (over = {}) => {
+    const W = setup(over);
+    const real = W.pdb.query.bind(W.pdb);
+    W.apptCalls = [];
+    W.pdb.query = async (sql, p) => {
+      if (!/FROM appts/.test(sql)) return real(sql, p);
+      W.apptCalls.push(p);
+      if (over.apptError) throw new Error('appts down');
+      return [p[0] === 1 ? [{ appt_type: 'Strategy Session', at: 'Tue Nov 3, 3:00 PM' }] : []];
+    };
+    return W;
+  };
+  const cancel = (W, over = {}) => inbound(W, { body: 'Cancel', providerRef: 'c1', ...over });
+
+  test('the opt-out is still recorded; the one task asks staff to call, names the appointment, and replaces the stranded-client task', async () => {
+    const W = withAppts();
+    const r = await cancel(W);
+    expect(r).toMatchObject({ kind: 'opt_out', recorded: true, state: 'opted_out', task_id: 7000 });
+    expect(W.events).toHaveLength(1);
+    expect(W.order).toEqual(['begin', 'event:sms_keyword:opt_out', 'commit', 'task']);
+    expect(taskService.createTask).toHaveBeenCalledTimes(1);
+    const [, o] = taskService.createTask.mock.calls[0];
+    expect(o).toMatchObject({ from: 0, to: 22, title: 'Client texted "Cancel" — call: appointment or texts?', source: 'consent', link_type: 'contact', link_id: 1 });
+    expect(o.title.length).toBeLessThanOrEqual(100);
+    expect(o.desc).toMatch(/Pat Client — \(313\) 555-0001 texted "CANCEL" to line \(248\) 559-2400/);
+    expect(o.desc).toMatch(/Upcoming: Strategy Session, Tue Nov 3, 3:00 PM\./);
+    expect(o.desc).toMatch(/text START/);
+    expect(W.tasks[0].task_dedupe_key).toBe(`consent_cancel:${PAT}`);
+  });
+
+  test('no open case is needed; a number no contact holds is unlinked; no appointment says so', async () => {
+    const W = withAppts();
+    await cancel(W, { from10: SAM, providerRef: 'a' });
+    await cancel(W, { from10: GHOST, providerRef: 'b' });
+    expect(taskService.createTask.mock.calls.map(([, o]) => [o.link_type, o.link_id])).toEqual([['contact', 2], [null, null]]);
+    for (const [, o] of taskService.createTask.mock.calls) expect(o.desc).toMatch(/No upcoming appointment is on file/);
+    expect(W.apptCalls).toHaveLength(1);   // no contact, no lookup
+  });
+
+  test('one open task per number; a redelivery opens nothing; a later Cancel after it is done opens a new one', async () => {
+    const W = withAppts();
+    await cancel(W);
+    expect((await cancel(W)).task_id).toBeUndefined();                       // the same message id
+    expect((await cancel(W, { providerRef: 'c2' })).task_id).toBe(7000);     // already opted out, still one task
+    expect(taskService.createTask).toHaveBeenCalledTimes(1);
+    W.tasks[0].task_status = 'Completed';
+    expect((await cancel(W, { providerRef: 'c3' })).task_id).toBe(7001);
+  });
+
+  test('a firm line texting CANCEL, a Cancel older than their START, and any other word: no "Cancel" task', async () => {
+    const W = withAppts();
+    await cancel(W, { from10: SAM, firmToFirm: true, providerRef: 'f' });
+    await inbound(W, { from10: ANN, providerRef: 's0', ts: '2026-10-29T10:00:00Z' });
+    await inbound(W, { from10: ANN, body: 'START', providerRef: 's1', ts: '2026-10-29T12:00:00Z' });
+    await cancel(W, { from10: ANN, providerRef: 's2', ts: '2026-10-29T11:00:00Z' });
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    await inbound(W, { providerRef: 'x', body: 'END' });
+    expect(taskService.createTask.mock.calls.map(([, o]) => o.title)).toEqual(['Client opted out of texts — reach by phone/email']);
+  });
+
+  test('a failed appointment lookup still opens the task and says so', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const W = withAppts({ apptError: true });
+    expect((await cancel(W)).task_id).toBe(7000);
+    expect(taskService.createTask.mock.calls[0][1].desc).toMatch(/could not be looked up/);
+    spy.mockRestore();
+  });
+});
+
 describe('review task', () => {
   test('a plain-language opt-out → one review task due on the 3rd business day; a second while open is absorbed', async () => {
     const W = setup();

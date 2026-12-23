@@ -3,7 +3,7 @@
 When a client texts **STOP** to any firm line, YisraCase records that they
 opted out of **all** texts from the firm — automated reminders included — and
 tells a staff member to reach them another way. This chapter is the staff
-side: what happens on its own, which words count, the two tasks you may get,
+side: what happens on its own, which words count, the three tasks you may get,
 and how a client comes back. The per-number checkbox itself is described in
 [Contacts](02-contacts.md) (phones: **SMS opted out**).
 
@@ -37,9 +37,9 @@ refuses one of our texts because the person opted out, that refusal is
 recorded as an opt-out too. A nightly reconcile against RingCentral's own
 opt-out list can be turned on as well (IT — see below).
 
-## The two tasks you may get
+## The three tasks you may get
 
-Both go to the staff member set as **Consent follow-up assignee** (Config →
+They go to the staff member set as **Consent follow-up assignee** (Config →
 Firm → Marketing email & consent — the same person who gets unsubscribe-page
 notes). If nobody is set, or that person is no longer an active user, no task
 is created — the opt-out itself is still recorded and IT gets an alert once a
@@ -50,6 +50,13 @@ day.
   stopped, so anything that relied on a text reminder needs a call or an
   email. Opened once per opt-out — the same opt-out seen again (the provider's
   refusal of a later text, the nightly list) does not open another.
+- **Client texted "Cancel" — call: appointment or texts?** Opened when the
+  whole message is "Cancel". People often mean their appointment, but the phone
+  companies treat the word as an opt-out and block our texts, so YisraCase
+  records the opt-out too. Call them. The task lists their upcoming
+  appointments; YisraCase never cancels one for you. If they still want texts,
+  ask them to text **START**. It takes the place of the task above, opens even
+  without an open case, and only one is open per number.
 - **Possible text opt-out — review.** Opened for a message that sounds like a
   request to stop but isn't a keyword. Read it. If it is an opt-out, open the
   contact, tick **SMS opted out** on that number, add a note (e.g. "review

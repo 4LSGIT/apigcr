@@ -677,6 +677,13 @@ provider decides "can send".
   `all` on a client (contact with a Primary/Secondary case) opens a staff
   task: "client opted out of texts — reach them by phone/email". The call is
   how re-consent is recorded.
+- **CANCEL may mean the appointment** (Fred, 2026-12-23). It stays an opt-out:
+  both providers block on it and 47 CFR 64.1200(a)(10) names it. A text that is
+  only CANCEL opens `cancelTask` in place of the stranded-client task ("call:
+  appointment or texts?", with the contact's Scheduled appointments from today
+  on); no open case needed, one open per number (`consent_cancel:<number>`),
+  none for a firm line. Reminder texts should not ask for a bare "confirm":
+  that is what invites the word.
 - **Free-text revocation** ("please stop texting me", "remove me", "wrong
   number"): the FCC's "any reasonable means" standard applies until a sender
   designates an exclusive method (allowed from 2026-11-25; D14 says don't),

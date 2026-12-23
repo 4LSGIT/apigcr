@@ -52,8 +52,11 @@
  *     opted out to opted out, on a contact with a Primary/Secondary link to a
  *     case in an open stage → "reach them by phone/email". A re-sighting of
  *     the same opt-out (keyword + 413 + reconcile) opens nothing.
+ *   - "Cancel": a text that is only CANCEL → "call: appointment or texts?" in
+ *     place of the stranded-client task, with the contact's upcoming
+ *     appointments; no open case needed, one open task per number.
  *   - review: one open task per number (tasks.task_dedupe_key).
- *   Both go to consent_task_user_id; unset → no task, one warning alert a day.
+ *   All go to consent_task_user_id; unset → no task, one warning alert a day.
  *
  * CONFIRMATION TEXTS: none from YC. RingCentral and Quo each send their own
  * for every word they act on, and live tests (2026-10-30, 2484179800) showed
@@ -259,6 +262,10 @@ const OPEN_CLIENT_CASE_SQL =
     WHERE cr.case_relate_client_id = ? AND cr.case_relate_type IN ('Primary','Secondary')
       AND k.case_stage IN ('Open','Pending','Filed')
     ORDER BY k.case_id LIMIT 1`;
+const UPCOMING_APPTS_SQL =
+  `SELECT appt_type, DATE_FORMAT(appt_date, '%a %b %e, %l:%i %p') AS at FROM appts
+    WHERE appt_client_id = ? AND appt_status = 'Scheduled' AND appt_date >= ?
+    ORDER BY appt_date, appt_id LIMIT 3`;
 const OPEN_TASK_STATUSES = Object.freeze(['Pending', 'Due Today', 'Overdue']);
 
 /**
@@ -312,6 +319,63 @@ async function strandedTask(db, { result, destination, lineNumber, how }) {
     log_extra: { destination, line: lineNumber || null, how, case_id: open.case_id },
   });
   return t && t.task_id != null ? t.task_id : null;
+}
+
+/**
+ * The contact's Scheduled appointments from the start of today (firm-local —
+ * appt_date is firm-local naive), soonest first, as text for a staff task.
+ */
+async function upcomingAppts(db, contactId, now = new Date()) {
+  if (contactId == null) return [];
+  const { DateTime } = require('luxon');
+  const today = DateTime.fromJSDate(now, { zone: process.env.FIRM_TIMEZONE || 'America/Detroit' }).toISODate();
+  const [rows] = await db.query(UPCOMING_APPTS_SQL, [contactId, today]);
+  return (rows || []).map((r) => `${r.appt_type || 'Appointment'}, ${r.at}`);
+}
+
+/**
+ * The "Cancel" task (Fred, 2026-12-23). CANCEL is an opt-out word — both
+ * providers block on it and 47 CFR 64.1200(a)(10) names it — so the opt-out
+ * stands; but it is also what people answer to an appointment reminder. A
+ * person calls and asks. Nothing here touches the appointment. Replaces the
+ * stranded-client task for this word, needs no open case (a lead has
+ * appointments too), and is one OPEN task per number ('consent_cancel:<number>').
+ * → task_id | null
+ */
+async function cancelTask(db, { result, destination, lineNumber }) {
+  if (!result || !result.recorded || result.state !== 'opted_out') return null;
+  const dkey = `consent_cancel:${destination}`;
+  const [open] = await db.query(
+    'SELECT task_id FROM tasks WHERE task_dedupe_key = ? AND task_status IN (?) ORDER BY task_id DESC LIMIT 1',
+    [dkey, OPEN_TASK_STATUSES]);
+  if (open && open[0]) {
+    await db.query('UPDATE tasks SET task_last_update = NOW() WHERE task_id = ?', [open[0].task_id]);
+    return open[0].task_id;
+  }
+  const to = await taskAssignee(db, '"Cancel" text');
+  if (!to) return null;
+  const cid = result.contact_id;
+  let appts = null;
+  try { appts = await upcomingAppts(db, cid); } catch (err) {   // the call matters more than the list
+    console.error(`[phone_consent] appointment lookup failed for ${destination}: ${err.message}`);
+  }
+  const who = cid != null ? `${await contactName(db, cid)} — ` : '';
+  const desc = clip(
+    `${who}${fmtPhone(destination)} texted "CANCEL"${lineNumber ? ` to line ${fmtPhone(lineNumber)}` : ''}. ` +
+    'They may have meant their appointment, not our texts. Call them and ask. ' +
+    (appts == null ? 'Their appointments could not be looked up: check the contact. '
+      : appts.length ? `Upcoming: ${appts.join('; ')}. ` : 'No upcoming appointment is on file. ') +
+    'No appointment was changed. The number is now opted out of ALL texts, reminders included, because the phone provider ' +
+    'treats that word as an opt-out and blocks it. If they still want texts, ask them to text START to that line.', 1000);
+  const { createTask } = require('./taskService');   // lazy require (convention)
+  const t = await createTask(db, {
+    from: 0, to, title: 'Client texted "Cancel" — call: appointment or texts?', desc,
+    source: 'consent', link_type: cid != null ? 'contact' : null, link_id: cid != null ? cid : null,
+    log_extra: { destination, line: lineNumber || null, how: 'texted "CANCEL"' },
+  });
+  if (!t || t.task_id == null) return null;
+  await db.query('UPDATE tasks SET task_dedupe_key = ? WHERE task_id = ?', [dkey, t.task_id]);   // after creation, as reviewTask does
+  return t.task_id;
 }
 
 /** The firm's business-day calendar (Shabbos/Yom Tov aware) — 3rd business day, firm-local date. Calendar +3 on failure. */
@@ -419,9 +483,11 @@ async function handleInbound(db, { provider, providerRef, line, from10, body, ts
   // Post-commit side effects — never thrown.
   if (detail.kind === 'opt_out' && result.recorded) {
     try {
-      out.task_id = await strandedTask(db, { result, destination, lineNumber, how: `texted "${detail.keyword.toUpperCase()}"` });
+      out.task_id = detail.keyword === 'cancel' && firmToFirm === false
+        ? await cancelTask(db, { result, destination, lineNumber })
+        : await strandedTask(db, { result, destination, lineNumber, how: `texted "${detail.keyword.toUpperCase()}"` });
     } catch (err) {
-      console.error(`[phone_consent] stranded-client task failed for ${destination}: ${err.message}`);
+      console.error(`[phone_consent] opt-out task failed for ${destination}: ${err.message}`);
     }
   }
   return out;
