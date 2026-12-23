@@ -45,7 +45,7 @@ Reference material that lives next to the code. Three tiers:
   live list of people waiting on an answer — design, nothing built), `CHAT_DESIGN.md`
   (design only), `DOCUMENTS_V3_DESIGN.md` (YCv3 storage providers,
   folders and onboarding — ratified 2026-11-17, no arc open), `MCP_OAUTH_DESIGN.md` (the OAuth
-  connector for `/mcp`: staff sign in as themselves — design; the tables exist, the sign-in start is written and dark, no token is issued), and `AUDIT_TENANCY.md` (the tenancy arc's input inventory).
+  connector for `/mcp`: staff sign in as themselves — design; the tables and the public OAuth routes exist, dark; no consent pane yet, so no token is issued), and `AUDIT_TENANCY.md` (the tenancy arc's input inventory).
 - `gas.js` — deployed Apps Script source, kept byte-identical to the live
   script. Cite it by FUNCTION name (`services/emailIngestService.js` cites
   `forwardTestTrigger()`), never by line number — the file is re-pasted from the

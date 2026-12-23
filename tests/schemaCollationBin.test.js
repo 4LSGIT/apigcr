@@ -49,6 +49,18 @@ const BIN_COLUMNS = [
   // case-sensitive. ref/migrations/2026-11-06_mail_attachment_filings.sql.
   ['mail_attachment_filings', 'dropbox_id'],
   ['client_upload_batches','batch_key'],
+  // MCP OAuth (ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql): hashes,
+  // URLs and opaque values compared exactly — a client id or return address
+  // differing only in case is another client, another address.
+  ['mcp_clients',       'client_id'],
+  ['mcp_auth_requests', 'request_hash'],
+  ['mcp_auth_requests', 'redirect_uri'],
+  ['mcp_auth_requests', 'code_challenge'],
+  ['mcp_auth_requests', 'resource'],
+  ['mcp_auth_requests', 'state'],
+  ['mcp_grants',        'redirect_uri'],
+  ['mcp_grants',        'resource'],
+  ['mcp_tokens',        'token_hash'],
 ];
 
 /**

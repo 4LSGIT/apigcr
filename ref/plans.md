@@ -3768,7 +3768,7 @@ with the other two tabs".
   (the MCP OAuth arc; in progress — its §12 says what is built). Also: `tasks.own` as an MCP tool on request; key
   hygiene from the S5a glance (revoke `gpt`, `temp`, `fil2-session`; scope
   `long` and `claude long key`).
-- **A texted password reset** (2026-12-23, MCP OAuth R7): superusers and developer-level holders must have an email address YisraCase does not ingest; a phone for a texted reset would serve as well (Fred asked). Not built: the reset is email only, `users` has no phone column, and the firm's own sent texts are stored — the reset text's copy would have to be kept out of what a connection can read, as account mail is.
+- **A texted password reset** (2026-12-23, MCP OAuth R7): superusers and developer-level holders must have an email address YisraCase does not ingest; a phone for a texted reset would serve as well (Fred asked). Not built: the reset is email only (`routes/auth.password.js`). The phone is there (`users.phone`, `users.allow_sms`); what is missing is the texted reset path, and a check that the text's own copy lands nowhere a connection can read, as for account mail.
 - **Casey prompt wording, after S12 (2026-12-03):** `lib/caseyPrompt.js`'s notes header still reads "kept by its IT in Admin → Casey Notes"; the page is Admin → Casey Admin → Notes since S12. A prompt edit bumps the version and drops every open chat's stored thinking once, so the wording rides the NEXT prompt bump, not its own.
 - **Casey v2 S4b follow-ups** (2026-11-23): (the tile placement is done, and
   S12 folded the page into Admin → Casey Admin — `scripts/caseyS12AdminTile.snippet.js`

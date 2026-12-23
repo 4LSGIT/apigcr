@@ -456,7 +456,7 @@ The rest, in no particular order:
 
 ## Two one-way doors
 
-- Never commit API keys (`yci_`/`ycro_`/`yck_` prefixes — the only three that exist; portal tokens are unprefixed JWTs) or secrets — including unprefixed ones (ingest keys, hook keys, webhook URLs). Enforced since access B4 by a pre-commit scan (`scripts/secret-scan.js`, step 0 of the hook): staged ADDED lines, key prefixes (both body shapes: legacy 64-hex and the B3 22-char base62) + common secret shapes; a deliberate fake in a test rides with a `secret-scan: allow` line marker; `SKIP_SECRET_SCAN=1` skips with a warning. A refusal names file:line and never prints the whole secret.
+- Never commit API keys (`yci_`/`ycro_`/`yck_` prefixes — the only three key prefixes that exist; the MCP OAuth connector's codes and tokens are `ycoc_`/`ycoa_`/`ycor_`; portal tokens are unprefixed JWTs) or secrets — including unprefixed ones (ingest keys, hook keys, webhook URLs). Enforced since access B4 by a pre-commit scan (`scripts/secret-scan.js`, step 0 of the hook): staged ADDED lines, key prefixes (both body shapes: legacy 64-hex and the B3 22-char base62) + common secret shapes; a deliberate fake in a test rides with a `secret-scan: allow` line marker; `SKIP_SECRET_SCAN=1` skips with a warning. A refusal names file:line and never prints the whole secret.
   **Captured PRODUCTION data (SES events, hook bodies, logs) is SCRUBBED before
   it becomes a fixture** — unsubscribe tokens, CTA/booking tokens, client IPs —
   and the sanitization is named in the test header. Most captured secrets have

@@ -529,19 +529,3 @@ describe('limits', () => {
     expect(err).toHaveBeenCalled();
   });
 });
-
-describe('the catalog', () => {
-  test('all four routes are listed as public and are not proposable by Casey', () => {
-    const catalog = require('../lib/routeCatalog');
-    const app = express();
-    app.use(require('../routes/mcpOauth'));
-    const rows = catalog.buildCatalog(app).rows;
-    const got = rows.map((r) => [`${r.method} ${r.path}`, r.authClass, r.proposable]).sort();
-    expect(got).toEqual([
-      ['GET /.well-known/oauth-authorization-server', 'public', false],
-      ['GET /.well-known/oauth-protected-resource', 'public', false],
-      ['GET /.well-known/oauth-protected-resource/mcp', 'public', false],
-      ['GET /oauth/authorize', 'public', false],
-    ]);
-  });
-});

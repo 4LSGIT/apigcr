@@ -55,6 +55,21 @@ describe('real secrets are refused', () => {
     expect(missed).toEqual([]);
   });
 
+  test('MCP OAuth codes and tokens: 500 REAL mints of each kind all trip; fixture words do not', () => {
+    const T = require('../services/mcpOauthTokens');
+    const { generateToken } = require('../lib/token');
+    const missed = [];
+    for (let i = 0; i < 500; i++) {
+      for (const p of Object.values(T.PREFIX)) {
+        const k = p + generateToken();
+        if (T.kindOfToken(k) === null || !rulesHit(`Authorization: Bearer ${k}`).includes('YisraCase connector token')) missed.push(k);
+      }
+    }
+    expect(Object.values(T.PREFIX).sort()).toEqual(['ycoa_', 'ycoc_', 'ycor_']);
+    expect(missed).toEqual([]);
+    for (const w of ['ycoa_not_a_real_token', 'ycor_' + 'A'.repeat(21), 'ycoc_' + 'A'.repeat(23), 'ycox_' + 'A'.repeat(22)]) expect({ w, hits: scanLine(w) }).toEqual({ w, hits: [] });
+  });
+
   test('B3 shape with no class requirement: one-case and digit-less bodies still trip', () => {
     for (const body of ['A'.repeat(22), 'abcdefghijklmnopqrstuv', '0123456789012345678901', 'ABCDEFGHIJabcdefghijKL']) {
       expect(rulesHit(`yck_${body}`)).toEqual(['YisraCase key (base62 body)']);

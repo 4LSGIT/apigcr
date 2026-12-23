@@ -1,0 +1,378 @@
+// services/mcpOauthTokens.js
+//
+// MCP OAuth — grants, codes and tokens (ref/MCP_OAUTH_DESIGN.md §7.2, §7.3,
+// §12). Called by routes/mcpOauth.js (/oauth/token, /oauth/revoke) and, from
+// P1a-3, by the consent routes (approveRequest / declineRequest).
+//
+// WHAT IS STORED: SHA-256 hashes only — of the request id, the code, the
+// access token, the refresh token. The one exception is the pair that
+// replaced a refresh token, kept ENCRYPTED on the spent row so a response lost
+// on the wire can be answered again for 60 seconds. It is USABLE for 60
+// seconds; it is CLEARED when its successor is used, when the grant is
+// revoked, or at the grant's next refresh after the window — so a client that
+// never returns leaves it at rest until the sweep (§12).
+//
+// EVERY revoker of a grant goes through revokeGrant() here (exported): it is
+// what clears that ciphertext.
+//
+// EVERY DECISION IS MADE INSIDE ONE TRANSACTION, holding the grant row FOR
+// UPDATE first and the token row second (always that order — two requests for
+// one grant queue, they never deadlock). A decision that must outlive a
+// refused request — a replayed code or a reused refresh token REVOKES the
+// grant — is RETURNED, never thrown: a throw would roll the revocation back.
+//
+// Times are compared by MySQL (UTC_TIMESTAMP()), never by this process: the
+// flags `expired`, `in_window` come back from the SELECT that locked the row.
+//
+// THE REFRESH CHAIN (§12): a refresh token names the one it replaced
+// (`rotated_from`, unique — one successor). Presented:
+//   unknown                      → invalid_grant; nothing is revoked
+//   unspent, live                → ROTATE: a new pair; this row is spent and
+//                                  keeps the new pair encrypted for 60 s; its
+//                                  own predecessor's ciphertext is cleared
+//   unspent, expired (30 idle d) → invalid_grant
+//   spent, inside its 60 s, ciphertext still there, successor refresh unused
+//                                → the SAME pair again (a lost response)
+//   spent, otherwise             → REUSE: the grant is revoked, committed
+'use strict';
+
+const crypto = require('crypto');
+const { withTransaction } = require('../lib/withTransaction');
+const { generateToken } = require('../lib/token');
+const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
+
+const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
+const CODE_SECONDS = 60;
+const ACCESS_SECONDS = 60 * 60;
+const REFRESH_IDLE_DAYS = 30;
+const GRACE_SECONDS = 60;
+const DEV_DAYS = 30;
+const LEVELS = Object.freeze(['read', 'write', 'send', 'dev']);
+
+const TOKEN_RE = /^yco[car]_[A-Za-z0-9]{22}$/;
+// RFC 7636 §4.1: 43–128 unreserved characters.
+const VERIFIER_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
+
+const mint = (kind) => PREFIX[kind] + generateToken();
+
+/** 'code' | 'access' | 'refresh' | null — by shape alone; says nothing about validity. */
+function kindOfToken(raw) {
+  if (typeof raw !== 'string' || !TOKEN_RE.test(raw)) return null;
+  return raw[3] === 'c' ? 'code' : raw[3] === 'a' ? 'access' : 'refresh';
+}
+
+/** PKCE S256: BASE64URL(SHA-256(verifier)) equals the stored challenge. */
+function pkceOk(verifier, challenge) {
+  if (typeof verifier !== 'string' || !VERIFIER_RE.test(verifier)) return false;
+  if (typeof challenge !== 'string' || !CHALLENGE_RE.test(challenge)) return false;
+  const got = crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url');
+  return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(challenge));
+}
+
+/**
+ * The log-everyone-out switch (env JWT_VERSION), or null when it is unset or
+ * not a whole number. lib/auth.jwtOrApiKey.js checks a staff JWT's version
+ * only when the env var is set; a grant is judged the same way — a deploy
+ * that lost the variable, or carries a typo, must not END every connection
+ * for good. Only two differing whole numbers mean "everyone was logged out".
+ */
+function currentJwtVersion() {
+  const raw = process.env.JWT_VERSION;
+  if (raw === undefined || !/^\d{1,9}$/.test(String(raw).trim())) return null;
+  return parseInt(raw, 10);
+}
+
+/**
+ * What a presented refresh token is, from the flags its locked row gave.
+ * Pure — the whole reuse rule in one place.
+ */
+function decideRefresh({ spent, expired, inWindow, hasCipher, successorUnspent }) {
+  if (!spent) return expired ? 'expired' : 'rotate';
+  return inWindow && hasCipher && successorUnspent ? 'replay' : 'reuse';
+}
+
+// lib/credentialCrypto throws at load without its key — required only when a pair is sealed or opened.
+const seal = (pair) => require('../lib/credentialCrypto').encrypt(JSON.stringify(pair));
+const unseal = (enc) => JSON.parse(require('../lib/credentialCrypto').decrypt(enc));
+
+async function revokeGrant(conn, grantId, reason, by = null) {
+  await conn.query(
+    `UPDATE mcp_grants SET revoked_at = UTC_TIMESTAMP(), revoked_reason = ?, revoked_by = ?
+      WHERE id = ? AND revoked_at IS NULL`,
+    [reason, by, grantId]
+  );
+  // The only token material at rest goes with the grant.
+  await conn.query(`UPDATE mcp_tokens SET successor_enc = NULL WHERE grant_id = ? AND successor_enc IS NOT NULL`, [grantId]);
+}
+
+/** Lock the grant, with its client's id. → row | null */
+async function lockGrant(conn, grantId) {
+  const [[g]] = await conn.query(`SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE`, [grantId]);
+  if (!g) return null;
+  const [[c]] = await conn.query(`SELECT client_id FROM mcp_clients WHERE id = ?`, [g.mcp_client_id]);
+  g.client_url = c ? c.client_id : null;
+  return g;
+}
+
+/**
+ * Is this grant still good for this caller? → null | { reason, revoke? }
+ * Re-checked on EVERY token request: the client, the host, the resource, the
+ * log-everyone-out version, and that the user is still an authorized user.
+ */
+async function grantProblem(conn, g, { clientId, resource, host }) {
+  if (g.revoked_at) return { reason: 'grant_revoked' };
+  if (g.client_url !== clientId) return { reason: 'client_mismatch' };
+  // A grant belongs to the app host it was made on (§4.4) — always, not only when `resource` is sent.
+  if (host !== g.host) return { reason: 'host_mismatch' };
+  if (resource !== undefined && resource !== g.resource) return { reason: 'resource_mismatch' };
+  const ver = currentJwtVersion();
+  if (ver !== null && Number(g.jwt_version) !== ver) return { reason: 'jwt_version', revoke: 'jwt_version' };
+  const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [g.user_id]);
+  if (!u || !String(u.user_auth || '').startsWith('authorized')) return { reason: 'user_not_authorized', revoke: 'user_disabled' };
+  return null;
+}
+
+async function scopeOf(conn, grantId) {
+  const [rows] = await conn.query(
+    `SELECT level FROM mcp_grant_levels
+      WHERE grant_id = ? AND removed_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())
+      ORDER BY id`,
+    [grantId]
+  );
+  return rows.map((r) => r.level).join(' ');
+}
+
+/** A new access + refresh pair for a grant. `rotatedFrom` = the refresh row it replaces, or null. */
+async function issuePair(conn, grantId, rotatedFrom) {
+  const pair = { access_token: mint('access'), refresh_token: mint('refresh') };
+  await conn.query(
+    `INSERT INTO mcp_tokens (token_hash, kind, grant_id, expires_at) VALUES (?, 'access', ?, UTC_TIMESTAMP() + INTERVAL ? SECOND)`,
+    [sha256(pair.access_token), grantId, ACCESS_SECONDS]
+  );
+  await conn.query(
+    `INSERT INTO mcp_tokens (token_hash, kind, grant_id, rotated_from, expires_at) VALUES (?, 'refresh', ?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)`,
+    [sha256(pair.refresh_token), grantId, rotatedFrom, REFRESH_IDLE_DAYS]
+  );
+  await conn.query(`UPDATE mcp_grants SET last_used_at = UTC_TIMESTAMP(), idle_warned_at = NULL WHERE id = ?`, [grantId]);
+  return pair;
+}
+
+const answer = (pair, scope, expiresIn = ACCESS_SECONDS) => ({
+  ok: true,
+  body: { access_token: pair.access_token, token_type: 'Bearer', expires_in: expiresIn, refresh_token: pair.refresh_token, scope },
+});
+const refuse = (reason, extra = {}) => ({ ok: false, reason, ...extra });
+
+/**
+ * grant_type=authorization_code.
+ * p: { code, clientId, host, redirectUri, codeVerifier, resource?, limitGrant? }
+ * → { ok, body, grantId } | { ok:false, reason, grantId?, revoked? }
+ */
+async function exchangeCode(db, p) {
+  if (kindOfToken(p.code) !== 'code') return refuse('code_unknown');
+  return withTransaction(db, async (conn) => {
+    const [[seen]] = await conn.query(`SELECT id, grant_id FROM mcp_tokens WHERE token_hash = ? AND kind = 'code'`, [sha256(p.code)]);
+    if (!seen) return refuse('code_unknown');
+    const g = await lockGrant(conn, seen.grant_id);
+    if (!g) return refuse('code_unknown');
+    const [[t]] = await conn.query(
+      `SELECT id, auth_request_id, spent_at, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_tokens WHERE id = ? FOR UPDATE`,
+      [seen.id]
+    );
+    const out = { grantId: g.id };
+    if (p.limitGrant && p.limitGrant(g.id)) return refuse('slow_down', out);
+
+    // A code is used once. A second use means it was copied: the grant it made is ended.
+    if (t.spent_at) {
+      if (!g.revoked_at) await revokeGrant(conn, g.id, 'code_replay');
+      return refuse('code_replay', { ...out, revoked: !g.revoked_at });
+    }
+    const bad = await grantProblem(conn, g, p);
+    if (bad) {
+      if (bad.revoke) await revokeGrant(conn, g.id, bad.revoke);
+      return refuse(bad.reason, { ...out, revoked: !!bad.revoke });
+    }
+    if (Number(t.expired)) return refuse('code_expired', out);
+
+    const [[rq]] = await conn.query(`SELECT redirect_uri, code_challenge FROM mcp_auth_requests WHERE id = ?`, [t.auth_request_id]);
+    if (!rq) return refuse('code_unknown', out);
+    if (p.redirectUri !== rq.redirect_uri) return refuse('redirect_uri_mismatch', out);
+    if (!pkceOk(p.codeVerifier, rq.code_challenge)) return refuse('pkce_failed', out);
+    // Fail HERE, before a connection is made, if refresh could never work
+    // (the module throws at load without its key) — not an hour later.
+    require('../lib/credentialCrypto');
+
+    await conn.query(`UPDATE mcp_tokens SET spent_at = UTC_TIMESTAMP() WHERE id = ?`, [t.id]);
+    const pair = await issuePair(conn, g.id, null);
+    return { ...answer(pair, await scopeOf(conn, g.id)), ...out };
+  }, { retries: 1 });
+}
+
+/**
+ * grant_type=refresh_token.
+ * p: { refreshToken, clientId, host, resource?, limitGrant? }
+ */
+async function refresh(db, p) {
+  if (kindOfToken(p.refreshToken) !== 'refresh') return refuse('refresh_unknown');
+  return withTransaction(db, async (conn) => {
+    const [[seen]] = await conn.query(`SELECT id, grant_id FROM mcp_tokens WHERE token_hash = ? AND kind = 'refresh'`, [sha256(p.refreshToken)]);
+    if (!seen) return refuse('refresh_unknown');
+    const g = await lockGrant(conn, seen.grant_id);
+    if (!g) return refuse('refresh_unknown');
+    const [[t]] = await conn.query(
+      `SELECT id, rotated_from, spent_at, successor_enc,
+              (expires_at <= UTC_TIMESTAMP()) AS expired,
+              (successor_until IS NOT NULL AND successor_until >= UTC_TIMESTAMP()) AS in_window,
+              TIMESTAMPDIFF(SECOND, spent_at, UTC_TIMESTAMP()) AS since_spent
+         FROM mcp_tokens WHERE id = ? FOR UPDATE`,
+      [seen.id]
+    );
+    const out = { grantId: g.id };
+    if (p.limitGrant && p.limitGrant(g.id)) return refuse('slow_down', out);
+
+    const bad = await grantProblem(conn, g, p);
+    if (bad) {
+      if (bad.revoke) await revokeGrant(conn, g.id, bad.revoke);
+      return refuse(bad.reason, { ...out, revoked: !!bad.revoke });
+    }
+
+    let successorUnspent = false;
+    if (t.spent_at) {
+      const [[next]] = await conn.query(`SELECT spent_at FROM mcp_tokens WHERE rotated_from = ? FOR UPDATE`, [t.id]);
+      successorUnspent = !!next && !next.spent_at;
+    }
+    const what = decideRefresh({
+      spent: !!t.spent_at, expired: !!Number(t.expired), inWindow: !!Number(t.in_window),
+      hasCipher: !!t.successor_enc, successorUnspent,
+    });
+
+    // Any ciphertext of this grant whose 60 seconds are over goes now — after
+    // the decision above, which read this row's own. (One left by a client
+    // that never comes back is the sweep's: §12.)
+    await conn.query(
+      `UPDATE mcp_tokens SET successor_enc = NULL WHERE grant_id = ? AND successor_enc IS NOT NULL AND successor_until < UTC_TIMESTAMP()`,
+      [g.id]
+    );
+    if (what === 'expired') return refuse('refresh_expired', out);
+    if (what === 'reuse') {
+      await revokeGrant(conn, g.id, 'refresh_reuse');
+      return refuse('refresh_reuse', { ...out, revoked: true });
+    }
+    if (what === 'replay') {
+      const pair = unseal(t.successor_enc);
+      return { ...answer(pair, await scopeOf(conn, g.id), Math.max(1, ACCESS_SECONDS - Number(t.since_spent || 0))), ...out, replayed: true };
+    }
+    // rotate
+    const pair = await issuePair(conn, g.id, t.id);
+    const sealed = seal(pair);
+    await conn.query(
+      `UPDATE mcp_tokens SET spent_at = UTC_TIMESTAMP(), successor_enc = ?, successor_until = UTC_TIMESTAMP() + INTERVAL ? SECOND WHERE id = ?`,
+      [sealed, GRACE_SECONDS, t.id]
+    );
+    // The successor of the row before this one has now been used: its window is over.
+    if (t.rotated_from != null) await conn.query(`UPDATE mcp_tokens SET successor_enc = NULL WHERE id = ?`, [t.rotated_from]);
+    return { ...answer(pair, await scopeOf(conn, g.id)), ...out };
+  }, { retries: 1 });
+}
+
+/**
+ * /oauth/revoke (RFC 7009): an access or refresh token of a live grant, from
+ * that grant's own client, ends the grant. Anything else changes nothing —
+ * and the route answers 200 either way.
+ * → { revoked: boolean, grantId? }
+ */
+async function revokeByToken(db, { token, clientId }) {
+  const kind = kindOfToken(token);
+  if (kind !== 'access' && kind !== 'refresh') return { revoked: false };
+  return withTransaction(db, async (conn) => {
+    const [[seen]] = await conn.query(`SELECT grant_id FROM mcp_tokens WHERE token_hash = ? AND kind = ?`, [sha256(token), kind]);
+    if (!seen) return { revoked: false };
+    const g = await lockGrant(conn, seen.grant_id);
+    if (!g || g.revoked_at || g.client_url !== clientId) return { revoked: false, grantId: g ? g.id : undefined };
+    await revokeGrant(conn, g.id, 'client');
+    return { revoked: true, grantId: g.id };
+  }, { retries: 1 });
+}
+
+// ── consent (called by P1a-3's routes) ──────────────────────────────────────
+
+function redirectWith(redirectUri, host, params) {
+  const u = new URL(redirectUri);
+  for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
+  u.searchParams.set('iss', `https://${host}`);
+  return u.href;
+}
+
+async function lockRequest(conn, requestId) {
+  if (typeof requestId !== 'string' || !/^[A-Za-z0-9]{22}$/.test(requestId)) return null;
+  const [[r]] = await conn.query(
+    `SELECT *, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_auth_requests WHERE request_hash = ? FOR UPDATE`,
+    [sha256(requestId)]
+  );
+  return r || null;
+}
+
+/**
+ * The person said yes. Spends the pending request, makes the grant, its
+ * levels and a single-use code, and returns where to send the browser.
+ *
+ * WHO may approve WHAT is the caller's rule (the setting's 'su', the `dev`
+ * step-up, which levels are offered); this function only refuses what can
+ * never be right: an unknown, expired or already-answered request, an
+ * unauthorized user, no level, an unknown or repeated level.
+ *
+ * p: { requestId, userId, levels: string[], resetRiskAck?: boolean }
+ * → { ok, grantId, redirectUrl } | { ok:false, reason }
+ */
+async function approveRequest(db, p) {
+  const levels = Array.isArray(p.levels) ? p.levels : [];
+  if (!levels.length || new Set(levels).size !== levels.length || !levels.every((l) => LEVELS.includes(l))) return refuse('levels');
+  if (!Number.isInteger(p.userId)) return refuse('user');
+  return withTransaction(db, async (conn) => {
+    const r = await lockRequest(conn, p.requestId);
+    if (!r) return refuse('request_unknown');
+    if (r.used_at) return refuse('request_used');
+    if (Number(r.expired)) return refuse('request_expired');
+    const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [p.userId]);
+    if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
+
+    const [g] = await conn.query(
+      `INSERT INTO mcp_grants (user_id, mcp_client_id, auth_request_id, redirect_uri, resource, host, jwt_version, reset_risk_ack_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ${p.resetRiskAck ? 'UTC_TIMESTAMP()' : 'NULL'})`,
+      [p.userId, r.mcp_client_id, r.id, r.redirect_uri, r.resource, r.host, currentJwtVersion() ?? 1]
+    );
+    for (const level of levels) {
+      await conn.query(
+        `INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, ${level === 'dev' ? 'UTC_TIMESTAMP() + INTERVAL ? DAY' : 'NULL'})`,
+        level === 'dev' ? [g.insertId, level, p.userId, DEV_DAYS] : [g.insertId, level, p.userId]
+      );
+    }
+    const code = mint('code');
+    await conn.query(
+      `INSERT INTO mcp_tokens (token_hash, kind, grant_id, auth_request_id, expires_at) VALUES (?, 'code', ?, ?, UTC_TIMESTAMP() + INTERVAL ? SECOND)`,
+      [sha256(code), g.insertId, r.id, CODE_SECONDS]
+    );
+    await conn.query(`UPDATE mcp_auth_requests SET used_at = UTC_TIMESTAMP(), outcome = 'approved', user_id = ? WHERE id = ?`, [p.userId, r.id]);
+    return { ok: true, grantId: g.insertId, redirectUrl: redirectWith(r.redirect_uri, r.host, { code, state: r.state }) };
+  }, { retries: 1 });
+}
+
+/** The person said no. Spends the request; nothing else is made. */
+async function declineRequest(db, p) {
+  if (!Number.isInteger(p.userId)) return refuse('user');
+  return withTransaction(db, async (conn) => {
+    const r = await lockRequest(conn, p.requestId);
+    if (!r) return refuse('request_unknown');
+    if (r.used_at) return refuse('request_used');
+    if (Number(r.expired)) return refuse('request_expired');
+    await conn.query(`UPDATE mcp_auth_requests SET used_at = UTC_TIMESTAMP(), outcome = 'declined', user_id = ? WHERE id = ?`, [p.userId, r.id]);
+    return { ok: true, redirectUrl: redirectWith(r.redirect_uri, r.host, { error: 'access_denied', state: r.state }) };
+  }, { retries: 1 });
+}
+
+module.exports = {
+  PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
+  CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
+  kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
+  exchangeCode, refresh, revokeByToken, revokeGrant, approveRequest, declineRequest,
+};

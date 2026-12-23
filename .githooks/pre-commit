@@ -5,7 +5,8 @@
 # 0. SECRET SCAN (access-control B4, scripts/secret-scan.js) — FIRST, and the
 #    only step that can refuse the commit. Scans the lines the STAGED DIFF adds
 #    (never the tree) for YisraCase keys in their real minted shapes (yci_/
-#    yck_/ycro_ + a long hex or base62 body) and common provider secrets.
+#    yck_/ycro_ + a long hex or base62 body; the connector's ycoc_/ycoa_/ycor_
+#    codes and tokens) and common provider secrets.
 #    Test fixtures are words ('yck_not_a_real_key') and pass; a fixture that
 #    must look real carries "secret-scan: allow" on its line. A refusal names
 #    file:line and the way out. Runs before the regen steps, so a refused

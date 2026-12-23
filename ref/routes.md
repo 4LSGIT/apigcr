@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-23T15:03:53.161Z_  
-_904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_Generated 2026-12-23T15:46:47.348Z_  
+_906 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 350, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -977,6 +977,8 @@ _904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL:
 | Method | Path | Middlewares | Handler |
 |--------|------|-------------|---------|
 | GET | `/oauth/authorize` | — | — |
+| POST | `/oauth/revoke` | — | — |
+| POST | `/oauth/token` | — | — |
 
 ## /p
 
@@ -1169,4 +1171,4 @@ _904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL:
 
 ---
 
-_904 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 348, PUT: 42, _ALL: 3_
+_906 routes total — DELETE: 74, GET: 375, PATCH: 62, POST: 350, PUT: 42, _ALL: 3_

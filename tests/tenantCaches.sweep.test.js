@@ -150,7 +150,11 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
       ],
       'routes/api.phoneComms.js': ['if (sendLimited(tenantKey(req, `u${uid}`))) {'],
-      'routes/mcpOauth.js': ["const client = await svc.resolveClient(req.db, clientId, checked, undefined, () => !fetchLimited(tenantKey(req, 'mcp-oauth-doc')));"],
+      'routes/mcpOauth.js': [
+        "const client = await svc.resolveClient(req.db, clientId, checked, undefined, () => !fetchLimited(tenantKey(req, 'mcp-oauth-doc')));",
+        "if (tokenLimited(tenantKey(req, slot))) { oauthError(res, 429, 'slow_down', 'too many token requests; wait a minute'); return null; }",
+        "const limitGrant = (grantId) => grantLimited(tenantKey(req, `mcp-grant-${grantId}`));",
+      ],
       'routes/api.redirects.js': ['keyGenerator: (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.reports.js': [
         'if (draftLimited(tenantKey(req, String(req.auth.userId)))) {',

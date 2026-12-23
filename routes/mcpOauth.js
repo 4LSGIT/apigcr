@@ -7,9 +7,11 @@
 //   GET /.well-known/oauth-protected-resource/mcp    the same (the path-suffixed form clients try first)
 //   GET /.well-known/oauth-authorization-server      the authorization server's endpoints
 //   GET /oauth/authorize                             a client starts a sign-in
+//   POST /oauth/token                                a code, or a refresh token, for a new pair
+//   POST /oauth/revoke                               a client ends its own connection
 //
 // DARK unless the setting `mcp_oauth_enabled` is exactly 'su' or '1': an
-// absent row, '0' or anything else answers 404 on all four, as though the
+// absent row, '0' or anything else answers 404 on all six, as though the
 // routes did not exist. The setting is read on every request.
 //
 // Deliberately UNAUTHENTICATED: a client reads the metadata and opens
@@ -46,6 +48,7 @@ const publicHosts = require('../lib/publicHosts');
 const { auditAdminAction } = require('../lib/auth.superuser');
 const clients = require('../lib/mcpOauthClients');
 const svc = require('../services/mcpOauthService');
+const tokens = require('../services/mcpOauthTokens');
 
 // Per client IP. Authorize is a person's browser, so its ceiling is low; the
 // metadata is also read by Claude's servers, which share a few addresses.
@@ -342,6 +345,119 @@ router.get('/oauth/authorize', async (req, res, next) => {
     });
     // Relative: the consent must happen on the host the request arrived on.
     return res.redirect(302, `/?open=tabPanel~mcpConnect~req-${id}`);
+  } catch (err) { next(err); }
+});
+
+// ── /oauth/token, /oauth/revoke ─────────────────────────────────────────────
+//
+// Public clients: there is no client secret, so `client_id` only says which
+// client the token must belong to. Form-encoded, as RFC 6749 has it (the
+// global express.urlencoded parser; `extended` means a repeated field arrives
+// as an array — every field is required to be ONE string).
+//
+// Limits (§7.3): every request is counted per client address AND client id
+// together — never per client id alone (Claude's is public and shared: junk
+// against it would stop everyone's refresh), never per address alone (Claude's
+// hosted calls share a few). A grant, once known, has its own allowance.
+const tokenLimited = makeLimiter(60 * 1000, 300);
+const grantLimited = makeLimiter(60 * 1000, 30);
+
+// service reason → what the client is told. Everything about a code or a
+// token that is not good is `invalid_grant` (Claude re-runs sign-in on it).
+const TOKEN_ERRORS = Object.freeze({
+  slow_down: [429, 'slow_down', 'too many token requests for this connection; wait a minute'],
+});
+
+function oauthError(res, status, error, description) {
+  return res.status(status).json({ error, error_description: description });
+}
+
+/** Shared front of both routes. → { host, body, clientId } | null (answered) */
+async function tokenGate(req, res) {
+  baseHeaders(res);
+  res.set('Pragma', 'no-cache');
+  const host = appHostOf(req);
+  if (!host) { notFound(res); return null; }
+  const cfg = await svc.readConfig(req.db);
+  if (cfg.mode === 'off') { notFound(res); return null; }
+  if (!req.is('application/x-www-form-urlencoded')) { oauthError(res, 400, 'invalid_request', 'the body must be application/x-www-form-urlencoded'); return null; }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const clientId = body.client_id;
+  if (typeof clientId !== 'string' || !clientId || clientId.length > clients.MAX_ID_LEN) { oauthError(res, 400, 'invalid_request', 'client_id is required'); return null; }
+  // Counted per address and client HOST, never per client id: any path on an
+  // approved host passes the id check, so a bucket per id would hand a fresh
+  // allowance to whoever invents one. Ids on no approved host share one.
+  const checked = clients.checkClientId(clientId, cfg.clientHosts);
+  const slot = `${getClientIp(req)}|${checked.ok ? checked.host : 'unknown'}`;
+  if (tokenLimited(tenantKey(req, slot))) { oauthError(res, 429, 'slow_down', 'too many token requests; wait a minute'); return null; }
+  return { host, body, clientId };
+}
+
+async function auditToken(req, status, details) {
+  const ip = getClientIp(req);
+  if (auditLimited(ip)) return;
+  try {
+    await auditAdminAction(req.db, {
+      tool: 'mcpOauth', userId: null, username: null, route: req.path, method: req.method, status,
+      ip: String(ip || '').slice(0, 45) || null,
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 255) || null,
+      details,
+    });
+  } catch (err) {
+    console.error('[mcpOauth] audit write failed:', err && err.message);
+  }
+}
+
+router.post('/oauth/token', async (req, res, next) => {
+  try {
+    const gate = await tokenGate(req, res);
+    if (!gate) return;
+    const { host, body, clientId } = gate;
+    const one = (k) => (typeof body[k] === 'string' && body[k] ? body[k] : null);
+
+    // Optional; when sent it must be this host's /mcp, and the grant's own (checked in the service).
+    let resource;
+    if (body.resource !== undefined) {
+      if (body.resource !== resourceOf(host)) return oauthError(res, 400, 'invalid_target', `resource must be ${resourceOf(host)}`);
+      resource = body.resource;
+    }
+    const limitGrant = (grantId) => grantLimited(tenantKey(req, `mcp-grant-${grantId}`));
+
+    let out;
+    if (body.grant_type === 'authorization_code') {
+      const code = one('code'); const redirectUri = one('redirect_uri'); const codeVerifier = one('code_verifier');
+      if (!code || !redirectUri || !codeVerifier) return oauthError(res, 400, 'invalid_request', 'code, redirect_uri and code_verifier are required, once each');
+      out = await tokens.exchangeCode(req.db, { code, clientId, host, redirectUri, codeVerifier, resource, limitGrant });
+    } else if (body.grant_type === 'refresh_token') {
+      const refreshToken = one('refresh_token');
+      if (!refreshToken) return oauthError(res, 400, 'invalid_request', 'refresh_token is required, once');
+      out = await tokens.refresh(req.db, { refreshToken, clientId, host, resource, limitGrant });
+    } else {
+      if (typeof body.grant_type !== 'string' || !body.grant_type) return oauthError(res, 400, 'invalid_request', 'grant_type is required, once');
+      return oauthError(res, 400, 'unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
+    }
+
+    if (out.ok) return res.status(200).json(out.body);
+    // The reason is for the audit row; the client learns only the OAuth error.
+    await auditToken(req, out.revoked ? 'token_refused_grant_revoked' : 'token_refused', {
+      reason: out.reason, grant_type: body.grant_type, client_id: clientId, grant_id: out.grantId || null, host,
+    });
+    const e = TOKEN_ERRORS[out.reason];
+    if (e) return oauthError(res, e[0], e[1], e[2]);
+    return oauthError(res, 400, 'invalid_grant', 'the code or token is not valid; start the connection again');
+  } catch (err) { next(err); }
+});
+
+router.post('/oauth/revoke', async (req, res, next) => {
+  try {
+    const gate = await tokenGate(req, res);
+    if (!gate) return;
+    const { body, clientId, host } = gate;
+    if (typeof body.token !== 'string' || !body.token) return oauthError(res, 400, 'invalid_request', 'token is required, once');
+    const out = await tokens.revokeByToken(req.db, { token: body.token, clientId });
+    if (out.revoked) await auditToken(req, 'grant_revoked_by_client', { grant_id: out.grantId, client_id: clientId, host });
+    // RFC 7009 §2.2: 200 whether or not the token was known.
+    return res.status(200).json({});
   } catch (err) { next(err); }
 });
 

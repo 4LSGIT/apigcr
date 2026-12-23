@@ -1427,6 +1427,7 @@ services/mailbox/mailboxSendService.js
 services/mailboxService.js
 services/mcp/tools.js
 services/mcpOauthService.js
+services/mcpOauthTokens.js
 services/oauthService.js
 services/optoutService.js
 services/pabblyService.js
@@ -2217,6 +2218,8 @@ tests/mcpOauthAuthorize.test.js
 tests/mcpOauthClients.test.js
 tests/mcpOauthP1a1Migrate.mysql.test.js
 tests/mcpOauthP1a1Migrate.test.js
+tests/mcpOauthTokens.mysql.test.js
+tests/mcpOauthTokens.test.js
 tests/mcpServer.test.js
 tests/mobileSurveyRetry.test.js
 tests/moduleLoad.smoke.test.js

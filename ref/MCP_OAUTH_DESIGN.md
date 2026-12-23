@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P1a in progress — the six tables exist; the metadata and `/oauth/authorize` are written and dark (§12). No token is issued and `/mcp` is unchanged.** Manager: the MCP OAuth arc; state in
+Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` are written and dark (§12). Nothing can approve a request yet (the consent pane is P1a-3), so no token is issued, and `/mcp` is unchanged.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -145,7 +145,7 @@ Here YC is the **authorization server** and the protected resource.
 | Threat | Defence |
 |---|---|
 | A stolen access token | Opaque, stored as a hash, 60 minutes, bound to one host's `/mcp`, revocable at once (no signature to outlive the row). |
-| A stolen refresh token | Rotation on every use; reuse of a spent token outside the grace window revokes the whole grant and emails the user and IT. |
+| A stolen refresh token | Rotation on every use; reuse of a spent token outside the grace window revokes the whole grant and emails the user and IT. The grace window has a cost: a thief who repeats a just-spent token within its 60 seconds, before the real client has used the successor, is handed the successor pair and can follow the chain from there. The real client's next refresh then presents a spent token and ends the grant — theft is caught one step later, not prevented. |
 | A stolen staff login token (24 h) turned into a lasting grant | The developer level needs a live superuser elevation (the password step-up) at consent; a password change, reset or admin set revokes that user's grants; a new grant emails the user and IT. |
 | **Consent phishing**: an attacker adds our server to *their own* Claude account and sends a staff member the authorize link; the staff member approves and the attacker's Claude acts as them | The consent screen leads with the verified return address and says whose data goes where; a new grant emails the user and IT; grants are listed and revocable; `write` and `send` are off unless ticked; nothing above T1 runs on the client's word. What remains — a read grant shows the attacker everything that user can see — is ruling R6, and the two-account test of §10 is a gate before any user other than Fred connects. |
 | A rogue client | R1: a client is authorized only when its exact return address is on the approved list. The name a client gives itself is shown as unverified. No open self-registration. |
@@ -446,8 +446,7 @@ from the superuser database console until the connections page ships.
   (`lib/credentialCrypto`) on the spent row for 60 seconds; a repeat of the
   spent token inside that window is answered with the same pair (a lost
   response must not look like theft). The pair is stored as one JSON string;
-  the module is required lazily (it throws at load without its key); the next use of the successor refresh token, or the first lookup after 60 seconds, clears the
-  ciphertext. A repeat after the successor is itself spent, or after the
+  the module is required lazily (it throws at load without its key); the ciphertext is USABLE for 60 seconds and is cleared by the next use of the successor refresh token, by any revocation of the grant, or by the grant's next refresh once its window has passed. A grant never refreshed again keeps it until the dead-row sweep (P1a-4). A repeat after the successor is itself spent, or after the
   window, is reuse: the grant is revoked, and that revocation commits even
   though the request answers an error. A dead token answers
   `invalid_grant`.
@@ -463,7 +462,9 @@ from the superuser database console until the connections page ships.
   refresh — and never per IP alone, since Claude's hosted calls share
   Anthropic's egress addresses.
 - A `JWT_VERSION` bump (the log-everyone-out switch) ends grants too: a grant
-  records the version it was made under and is dead on a mismatch.
+  records the version it was made under and is dead on a mismatch — only when
+  the env value is a whole number. Unset or unreadable, nothing is checked and
+  nothing is revoked (the staff JWT check skips the same way).
 
 ### 7.4 Clients
 
@@ -617,10 +618,11 @@ another person's login, and it ships with P1b's first mail-reaching read.
 superuser, and anyone holding the `dev` level, must have an address YisraCase
 does not ingest — refused otherwise, not warned — and the check runs again
 whenever someone is being elevated: made a superuser, or ticked `dev` on a
-connection. Built in P1a-3. A texted reset to a phone would serve the same
-purpose; none exists today (the reset is email only, `users` has no phone
-column), and the firm's own sent texts are stored, so it is a later option
-(`ref/plans.md`), not part of this rule.
+connection. Built in P1a-3. A texted reset to the person's own phone would
+serve the same purpose. `users.phone` and `users.allow_sms` exist; the reset
+itself is email only (`routes/auth.password.js`), so a texted reset is a new
+path, and its text must be kept out of whatever a connection can read, as
+account mail is (`ref/plans.md`).
 
 ## 12. As built
 
@@ -711,21 +713,85 @@ column), and the firm's own sent texts are stored, so it is a later option
   - Checked live 2026-12-23: Claude Code's document answers 200 from an
     outside address and lists exactly `http://localhost/callback` and
     `http://127.0.0.1/callback`, `token_endpoint_auth_method` `none`.
-  - **Not in this slice:** `/oauth/token` and `/oauth/revoke` are named in the
-    metadata and do not exist until 2b, and the consent pane `mcpConnect`
-    until P1a-3 — the shell sends an unknown pane to Home. Turning the setting
-    on before those land gives a sign-in that cannot finish, not an unsafe
-    one. The nine `utf8mb4_bin` columns join `tests/schemaCollationBin.test.js`
-    in 2b, once `ref/database.sql` carries the tables. **Owed by P1a-3:** the
-    request id rides the shell's address (and so the `Referer` of its API
-    calls into `jwt_api_audit_log`); it must never be enough on its own — the
-    consent route takes it only with a staff login — and the pane should drop
-    it from the address once read. A 5xx on `/oauth/authorize` is recorded by
-    `lib/responseObserver` with its URL, which carries the `state`.
-    **Owed by 2b:** the protected-resource metadata lists only `read`; a
-    client that takes its scopes from there never asks for `offline_access`,
-    so the refresh token must not depend on that scope (§7.3 already says it
-    is always issued).
+  - **Owed by P1a-3:** the request id rides the shell's address (and so the
+    `Referer` of its API calls into `jwt_api_audit_log`); it must never be
+    enough on its own — the consent route takes it only with a staff login —
+    and the pane should drop it from the address once read. The consent pane
+    `mcpConnect` does not exist yet: the shell sends an unknown pane to Home.
+    A 5xx on `/oauth/authorize` is recorded by `lib/responseObserver` with its
+    URL, which carries the `state`.
+- **P1a-2b — token, revoke, and the grant** (`services/mcpOauthTokens.js`;
+  `POST /oauth/token` and `POST /oauth/revoke` in `routes/mcpOauth.js`). As
+  §7.3 and the chain rule above, with these choices:
+  - Codes and tokens are `ycoc_` / `ycoa_` / `ycor_` + 22 base62 characters
+    (`lib/token.js`); `scripts/secret-scan.js` refuses all three. Only their
+    SHA-256 is stored.
+  - Every decision runs in one transaction that locks the **grant row first**
+    and the token row second. Without the grant lock, an old refresh token
+    repeated while its successor rotates deadlocks (each holds one row and
+    wants the other) — shown on a real engine. A revocation that must outlive
+    a refused request is returned by the service, never thrown. Times are
+    compared by MySQL, never by the process.
+  - Every token request re-checks the grant: not revoked, the same client id,
+    the SAME APP HOST the grant was made on (always — `resource` is optional,
+    so it cannot carry this alone), the resource when sent, `JWT_VERSION`
+    unchanged, the user still authorized. The version is compared only when
+    the env value is a whole number: a deploy that drops or mistypes it must
+    not end every connection for good. A grant made while it is unset stores 1. A changed version or a user no longer authorized revokes the
+    grant then (`jwt_version`, `user_disabled`).
+  - A code is bound to its client, return address and PKCE verifier; a failed
+    attempt does not spend it; a second use revokes the grant. `resource` is
+    optional at the token endpoint and exact when sent — the code and the
+    grant already carry it.
+  - The refresh token never depends on `offline_access`: a pair is always
+    issued. `scope` in the answer is the levels the grant holds at that
+    moment (a removed or lapsed level is left out).
+  - A spent refresh token answered again inside its 60 seconds returns the
+    stored pair with `expires_in` reduced by the time passed.
+  - A CODE has no such window: if the answer to a code exchange is lost and
+    the client sends the code again, that is a replay and the grant is
+    revoked — the user connects again. Deliberate (the spec's rule for codes).
+    The code-replay check does not look at the client id: whoever replays it,
+    the grant ends.
+  - `lib/credentialCrypto` is required at the code exchange too, so a server
+    without its key refuses to connect anyone, where it would otherwise make
+    connections that fail at their first refresh.
+  - Every revocation goes through the exported `revokeGrant` (it clears the
+    grant's ciphertext). The P1a-4 revokers — password change, user disable,
+    the connections page — call it; none writes `revoked_at` itself.
+  - The column COMMENT on `mcp_tokens.successor_enc` says the ciphertext is
+    kept "at most 60 s". It is USABLE for 60 s; it can sit longer on a grant
+    that never refreshes again, until the P1a-4 sweep. The comment is
+    corrected with that slice's migration.
+  - `/oauth/revoke`: an access or refresh token, from the grant's own client,
+    ends the whole grant (`client`). Anything else changes nothing; the answer
+    is 200 either way.
+  - A client learns only `invalid_grant`; the reason is in the audit row
+    (`token_refused`, `token_refused_grant_revoked`, `grant_revoked_by_client`),
+    which never holds a code, a token or a verifier.
+  - Limits differ from §7.3 in one way: every token request — not only a
+    failed one — is counted per address and client HOST together, 300 a minute
+    (not per client id: any path on an approved host passes the id check, so
+    a bucket per id could be had fresh by inventing one). Ids on no approved
+    host share one bucket per address. Beyond that,
+    a grant, once identified, has 30 a minute, checked before anything is
+    written. Both are per instance.
+  - `approveRequest` and `declineRequest` are written and tested here and
+    called by nothing until P1a-3: they spend the pending request, and
+    approve makes the grant, its levels (`dev` lapses after 30 days) and a
+    60-second code. Who may approve what is the consent route's rule.
+  - **Owed by P1a-3, because `approveRequest` trusts its caller:** the mode
+    (`su` = superusers only); `userId` taken from the staff login, never the
+    body; the request's host equal to the pending row's `host`; levels limited
+    to those shipped, `dev` only behind the password step-up; `resetRiskAck` a
+    real boolean; the consent call not framable and not forgeable from
+    another site; `declineRequest` only for an authorized user.
+  - The nine `utf8mb4_bin` columns are pinned in
+    `tests/schemaCollationBin.test.js`.
+  - **Not in this slice:** nothing deletes dead rows yet (expired access
+    tokens, the tokens of a revoked grant) — a sweep that keeps the theft
+    signal (§12, P1a-1) comes with the connections page. `/mcp` does not take
+    these tokens until P1b: a token issued today opens nothing.
 
 ### Review record
 

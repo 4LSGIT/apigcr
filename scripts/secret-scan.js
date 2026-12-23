@@ -56,6 +56,8 @@ const SKIP_FILES = [
 const RULES = [
   { name: 'YisraCase key (hex body)', re: /\b(?:yci|yck|ycro)_[0-9a-f]{32,}/ },
   { name: 'YisraCase key (base62 body)', re: /\b(?:yci|yck|ycro)_[A-Za-z0-9]{22}(?![A-Za-z0-9])/ },
+  // MCP OAuth codes and tokens (services/mcpOauthTokens.js PREFIX): ycoc_ / ycoa_ / ycor_ + 22 base62.
+  { name: 'YisraCase connector token', re: /\byco[car]_[A-Za-z0-9]{22}(?![A-Za-z0-9])/ },
   { name: 'private key block', re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/ },
   { name: 'AWS access key id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
   { name: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
