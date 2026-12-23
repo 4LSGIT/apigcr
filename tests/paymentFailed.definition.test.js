@@ -29,31 +29,38 @@ describe('the steps', () => {
   /** Every step reachable from `n`, following jumps; stops at a stop. */
   const nextOf = (s, i) => {
     const p = s.config.params || {};
+    if (p.branches) return [...p.branches.map((b) => b.then), p.else];
     if (s.config.function_name === 'evaluate_condition') return [p.then, p.else];
-    if (s.config.function_name === 'wait_for') return [p.nextStep];
-    if (s.config.function_name === 'set_next') return [];
+    if (['wait_for', 'request_decision'].includes(s.config.function_name)) return [p.nextStep];
+    if (s.config.function_name === 'set_next') return p.value === 'end' ? [] : [p.value];
     return i + 2 <= live.length ? [i + 2] : [];
   };
-  test('every message to the client sits behind a "still pending" answer, with no wait in between', () => {
+  test('every message to the client sits behind "still pending" and "nothing from the client", with no wait in between', () => {
     const clientSends = live.map((s, i) => [s, i + 1]).filter(([s]) => isSend(s) && ['{{phone}}', '{{email}}'].includes(s.config.params.to));
     expect(clientSends).toHaveLength(8);
-    // Walk from the start carrying "checked since the last wait?"
+    // Walk from the start carrying which of the two were answered since the last wait.
     const seen = new Set(); const reached = new Map();
     const walk = (n, checked) => {
       const k = `${n}|${checked}`; if (seen.has(k)) return; seen.add(k);
       const s = live[n - 1];
-      if (isSend(s)) reached.set(n, (reached.get(n) ?? true) && checked);
+      if (isSend(s)) reached.set(n, (reached.get(n) ?? true) && checked === 'both');
       const p = s.config.params || {};
       const isCheck = s.config.function_name === 'evaluate_condition' && p.variable === 'taskStatus';
       if (isCheck) {
         expect(p).toMatchObject({ operator: '==', value: 'pending' });
         expect(live[n - 2].config).toMatchObject({ method: 'GET', url: expect.stringContaining('/tasks/{{clioTaskId}}.json'), set_vars: { taskStatus: '{{this.data.status}}' } });
-        walk(p.then, true); walk(p.else, false); return;
+        walk(p.then, 'paid?'); walk(p.else, ''); return;
       }
-      const after = s.config.function_name === 'wait_for' ? false : checked;
+      if (s.config.function_name === 'evaluate_condition' && p.variable === 'inboundCount') {
+        expect(p).toMatchObject({ operator: '==', value: 0 });
+        expect(live[n - 2].config).toMatchObject({ function_name: 'inbound_since', params: { phone: '{{phone}}', since: '{{inboundMark}}', for_user: 5 }, set_vars: { inboundCount: '{{this.output.count}}' } });
+        walk(p.then, checked === 'paid?' ? 'both' : ''); walk(p.else, ''); return;
+      }
+      const after = ['wait_for', 'request_decision'].includes(s.config.function_name) ? '' : checked;
       for (const m of nextOf(s, n - 1)) walk(m, after);
     };
-    walk(1, false);
+    walk(1, '');
+    expect(seen.size).toBeGreaterThan(live.length - 10);
     for (const [, n] of clientSends) expect([n, reached.get(n)]).toEqual([n, true]);
   });
   test('a Clio answer we did not get stops the run; only sends and the late-fee task may fail and go on', () => {
@@ -66,11 +73,16 @@ describe('the steps', () => {
     const from = live.findIndex((s) => /^Old delinquent: tell/.test(s.label));
     const sends = live.slice(from).filter(isSend);
     expect(sends.map((s) => s.config.params.to)).toEqual(['shoshana@metrodetroitbankruptcylaw.com']);
-    expect(live[from - 1].config).toEqual({ function_name: 'set_next', params: { value: 'end' } });
+    // Nothing but the flag leads there: the step before it only jumps, and only back.
+    const entry = live.map((x, i) => [i + 1, nextOf(x, i)]).filter(([n, to]) => n <= from && to.includes(from + 1)).map(([n]) => live[n - 1].label);
+    expect(entry).toEqual(['Old delinquent?']);
   });
   test('a trial can reach the tester only, is marked, and never waits days', () => {
     expect(trial).toHaveLength(live.length);
     expect(trial.filter(isSend)).toHaveLength(live.filter(isSend).length);
+    const ask = (l) => l.find((s) => s.config.function_name === 'request_decision').config.params;
+    expect(ask(trial)).toMatchObject({ recipient_kind: 'raw', recipient_email: TRIAL.email, timeout: '30m', email_subject: expect.stringMatching(/^\[TRIAL\] /) });
+    expect(ask(live)).toMatchObject({ recipient_kind: 'raw', recipient_email: 'shoshana@metrodetroitbankruptcylaw.com', timeout: '7d', timeout_value: 'no_answer' });
     for (const s of trial.filter(isSend)) {
       expect(s.config.params.to).toBe(s.config.function_name === 'send_sms' ? TRIAL.phone : TRIAL.email);
       expect(s.config.params.subject || s.config.params.message).toMatch(/^\[TRIAL\] /);

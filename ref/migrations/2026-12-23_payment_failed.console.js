@@ -2,7 +2,7 @@
 //
 // Payment failed: the YisraCase copy of Pabbly's "Payment Failed Sequence" and
 // "Payment Failed - Old Delinquents", as they stood 2026-12-23. Temporary, until
-// the billing arc: no new features. Paste into the main YisraCase tab's DevTools
+// the billing arc. Paste into the main YisraCase tab's DevTools
 // console (apiSend).
 //
 // On purpose different from Pabbly:
@@ -17,6 +17,14 @@
 //     (Pabbly stopped without a word).
 //   - TASKMASTER mails come from automations@4lsg.com.
 //   - The `payment_failed` table is not written: nothing reads it.
+//   - A client who called or texted since the failure gets no further message
+//     until Shoshana answers an email that quotes them: continue or stop. No
+//     answer in 7 days = stop. (Fred, 2026-12-23. Emails are not looked at yet:
+//     hers are not logged reliably until her mailbox moves to Migadu.)
+//
+// The first version, without that hold, went live as workflow 60 on 2026-12-23
+// (this file at 26e4722). This one is a workflow of its own; clients who started
+// in 60 finish there. To go back, point the rule's action at 60 again.
 //
 // MODE
 //   'DRY'     proves it on stored emails; writes nothing.
@@ -24,17 +32,16 @@
 //   'TRIAL'   creates a second workflow, "(TRIAL)", where every message goes to
 //             TRIAL.phone / TRIAL.email and every wait is 2 minutes, and starts it
 //             for TRIAL.contact. It creates real Clio tasks on that contact.
-//   'LIVE'    points email rule 21 at the workflow. Switch both Pabbly flows
-//             off for new emails right after.
+//   'LIVE'    moves email rule 21 from workflow 60 to this one, for new failures.
 (async () => {
 const MODE = 'DRY';
 const TRIAL = { phone: '', email: '', contact: '', name: '', oldDelinquent: false };
 
 // ── DEFINITION (tests/paymentFailed*.test.js read between these two lines) ──
-const NAME = 'Payment failed (Clio)';
+const NAME = 'Payment failed (Clio) v2';
 const WF_DESCRIPTION = 'Started by email rule 21 for each payment-plan installment that fails in Clio. Creates the Clio tasks ' +
   '"Payment Failed" and "Late Fee", then texts and emails the client over five workdays until the "Payment Failed" task is ' +
-  'completed in Clio. An "Old Delinquent?" client gets no messages, only a notice to Shoshana. Copied from Pabbly; temporary ' +
+  'completed in Clio. When the client calls or texts, it holds and asks Shoshana by email whether to go on. An "Old Delinquent?" client gets no messages, only a notice to Shoshana. Copied from Pabbly; temporary ' +
   'until billing moves into YisraCase. (ref/migrations/2026-12-23_payment_failed.console.js)';
 
 const CODE = String.raw`// Clio "[Attention] Payment plan installment for X failed" -> flat payload.
@@ -69,6 +76,7 @@ const SS = 'stuart@4lsg.com';
 const AUTO = 'automations@4lsg.com';
 const SB_LINE = '2489654574';
 const SS_LINE = '2485592400';
+const SB_USER = 5; // whose phone lines decide what the hold email may quote
 const CLIO = 'https://app.clio.com/api/v4/';
 
 const TEXTS = {
@@ -95,6 +103,12 @@ const OD_MAIL = '<p><b>This is a test</b></p><p>Hi Mrs. Beitner,</p><p>There was
   '<p>{{firstName}}\'s phone number is {{phone}} and email address is {{email}}.</p>' +
   '<p>Here is a link to their <a href="https://app.clio.com/nc/#/contacts/{{clioContactId}}">Contact.</a></p>' +
   '<p>Do with this information as you please!</p><p></p><p>Team Rosen</p><p>P.S. <a href="https://dafyomireview.com/380">This helps</a></p>';
+
+const ASK = '<p>Hi Mrs. Beitner,</p><p>{{clientName}} got in touch after the failed payment of {{amount}} ({{failedAt}}), so the automatic messages to them are on hold. This is what we have:</p>{{inboundHtml}}' +
+  '<p>If you continue, the next thing out is {{nextUp}}.</p><p>[[options_html]]</p>' +
+  '<p>Stop ends the automatic messages only: the "Payment Failed" task in Clio stays open until you complete it. If the payment is settled, just complete the task.</p>' +
+  '<p>Until you answer, nothing goes out. With no answer by [[expires_at]], the messages stop.</p>' +
+  '<p><a href="https://app.clio.com/nc/#/contacts/{{clioContactId}}">Contact</a> and <a href="https://app.clio.com/nc/#/matters/{{matterId}}/tasks">Task</a> in Clio. Phone: {{phone}}</p>';
 
 // A failure of these stops the run (and alerts IT): never message on a guess.
 const STOP = { strategy: 'retry_then_abort', max_retries: 2, backoff_seconds: 20 };
@@ -140,9 +154,17 @@ function buildSteps(trial) {
     fn(key + '_wait', label + ': wait', 'wait_for', trial ? { duration: '2m', nextStep: '@' + next }
       : Object.assign({ at: '{{sendAt}}', nextStep: '@' + next }, jitter ? { randomizeMinutes: jitter } : {}), null, STOP);
   };
-  const check = (key, next) => {
+  // Before every message: is it still unpaid, and has the client been in touch
+  // since the failure (or since Shoshana last said "continue")? If so, ask her.
+  const sites = [];
+  const check = (key, next, nextUp) => {
     clio(key, 'Clio: is the task still open?', 'GET', 'tasks/{{clioTaskId}}.json?fields=status', { set_vars: { taskStatus: '{{this.data.status}}' } }, STOP);
-    fn(key + '_if', 'Still pending?', 'evaluate_condition', { variable: 'taskStatus', operator: '==', value: 'pending', then: '@' + next, else: '@done' }, null, STOP);
+    fn(key + '_if', 'Still pending?', 'evaluate_condition', { variable: 'taskStatus', operator: '==', value: 'pending', then: '@' + key + '_in', else: '@done' }, null, STOP);
+    fn(key + '_in', 'Has the client called or texted?', 'inbound_since', { phone: '{{phone}}', since: '{{inboundMark}}', for_user: SB_USER },
+      { inboundCount: '{{this.output.count}}', inboundHtml: '{{this.output.html}}' }, STOP);
+    fn(key + '_in_if', 'Nothing from the client?', 'evaluate_condition', { variable: 'inboundCount', operator: '==', value: 0, then: '@' + next, else: '@' + key + '_hold' }, null, STOP);
+    fn(key + '_hold', 'They were in touch: hold the messages', 'set_next', { value: '@ask' }, { heldAt: key, nextUp }, STOP);
+    sites.push(key);
   };
   const task = (name, type) => ({ body: { data: { assignee: { id: 347656009, type: 'User' }, description: tag + 'Payment of {{amount}} failed on {{failedAt}}',
     matter: '{{matter}}', name, task_type: { id: type } } } });
@@ -161,37 +183,55 @@ function buildSteps(trial) {
   clio('task_pf', 'Clio task: Payment Failed', 'POST', 'tasks.json', Object.assign(task('Payment Failed', 1643599), { set_vars: { clioTaskId: '{{this.data.id}}' } }), POST_STOP);
   clio('task_lf', 'Clio task: Late Fee', 'POST', 'tasks.json', task('Late Fee', 1889155), SEND);
 
+  // From here on, any call or text of theirs counts.
+  fn('mark', 'From now on, watch for the client', 'inbound_since', { phone: '{{phone}}' }, { inboundMark: '{{this.output.last_id}}' }, STOP);
+
   fn('d1', 'Day 1: now, or the next workday at 9', 'business_deadline', { days: 0, time: '09:00', noSunday: true, orNow: true }, { sendAt: '{{this.output.deadline_at}}' }, STOP);
   fn('d1_wait', 'Day 1: wait for it', 'wait_for', trial ? { duration: '2m', nextStep: '@d1_pause' } : { at: '{{sendAt}}', nextStep: '@d1_pause' }, null, STOP);
   pause('d1_pause', 'Wait 10 to 20 minutes', '15m', 'c1', 5);
-  check('c1', 'sms1');
+  check('c1', 'sms1', 'the first text, saying the payment did not go through');
   sms('sms1', 'Text 1 (Shoshana)', SB_LINE, TEXTS.sms1);
   pause('p1', 'Wait 42 minutes', '42m', 'c2');
-  check('c2', 'mail1');
+  check('c2', 'mail1', 'the first email, saying the payment did not go through');
   mail('mail1', 'Email 1 (Shoshana)', SB, '{{email}}', 'Please call me ASAP!', TEXTS.mail1, true);
 
   nextDay('d2', 'Day 2', '09:21', 'c3', 5);
-  check('c3', 'remind2');
+  check('c3', 'remind2', 'a reminder to you to call them, and later the second text');
   mail('remind2', 'Reminder to Shoshana', AUTO, SB, 'Please call {{clientName}} re: failed payment', REMIND2);
   pause('p2', 'Wait 6 hours', '6h', 'c4');
-  check('c4', 'sms2');
+  check('c4', 'sms2', 'the second text, saying the payment did not go through');
   sms('sms2', 'Text 2 (Shoshana)', SB_LINE, TEXTS.sms2);
 
   nextDay('d3', 'Day 3', '09:18', 'c5');
-  check('c5', 'mail3');
+  check('c5', 'mail3', 'an email saying we have not heard back from them');
   mail('mail3', 'Email 2 (Shoshana)', SB, '{{email}}', 'Whats going on?', TEXTS.mail3, true);
 
   nextDay('d4', 'Day 4', '09:20', 'c6', 10);
-  check('c6', 'sms4');
+  check('c6', 'sms4', 'a text saying we have not heard back from them, and the $25 late fee email');
   sms('sms4', 'Text 3 (Shoshana)', SB_LINE, TEXTS.sms4);
   mail('mail4', 'Email 3 (Shoshana)', SB, '{{email}}', 'I can waive the late fee ONLY for the next 24 hours!', TEXTS.mail4, true);
 
   nextDay('d5', 'Day 5', '09:25', 'c7', 15);
-  check('c7', 'sms5');
+  check('c7', 'sms5', 'a text and an email from Stuart, asking them to call you');
   sms('sms5', 'Text 4 (Stuart)', SS_LINE, TEXTS.sms5);
   mail('mail5', 'Email 4 (Stuart)', SS, '{{email}}', 'We need to fix this ASAP!', TEXTS.mail5, true);
   mail('remind5', 'Last reminder to Shoshana', AUTO, SB, 'Please call {{clientName}} re: DELINQUENCY!', REMIND5);
   fn('done', 'Done', 'set_next', { value: 'end' });
+
+  fn('ask', 'Ask Shoshana: continue or stop?', 'request_decision', {
+    question: '{{clientName}} has been in touch since the payment failed. Continue the automatic messages?',
+    options: [{ label: 'Continue the messages', value: 'continue' }, { label: 'Stop the messages', value: 'stop' }],
+    result_var: 'sbAnswer', timeout: trial ? '30m' : '7d', timeout_value: 'no_answer', nextStep: '@ask_if',
+    recipient_kind: 'raw', recipient_email: to(SB, 'email'), create_task: false, email_from: AUTO,
+    email_subject: tag + '{{clientName}} got in touch: continue the payment messages?', email_html: ASK, context_html: '{{inboundHtml}}',
+  }, null, STOP);
+  fn('ask_if', 'Continue?', 'evaluate_condition', { variable: 'sbAnswer', operator: '==', value: 'continue', then: '@go_mark', else: '@done' }, null, STOP);
+  // What came in before she answered, she has dealt with.
+  fn('go_mark', 'From her answer on, watch again', 'inbound_since', { phone: '{{phone}}' }, { inboundMark: '{{this.output.last_id}}' }, STOP);
+  // She may answer at night or on Shabbos; the client hears from us in hours.
+  fn('go', 'Continue: now, or the next workday at 9', 'business_deadline', { days: 0, time: '09:00', noSunday: true, orNow: true }, { sendAt: '{{this.output.deadline_at}}' }, STOP);
+  fn('go_wait', 'Continue: wait for it', 'wait_for', trial ? { duration: '2m', nextStep: '@back' } : { at: '{{sendAt}}', nextStep: '@back' }, null, STOP);
+  fn('back', 'Back to the message that was held', 'evaluate_condition', { branches: sites.map((k) => ({ variable: 'heldAt', operator: '==', value: k, then: '@' + k })), else: '@done' }, null, STOP);
 
   mail('od_mail', 'Old delinquent: tell Shoshana', AUTO, SB, 'Old Delinquent Failed Payment - {{clientName}}', OD_MAIL);
   matter('od_matter');
@@ -205,12 +245,13 @@ function buildSteps(trial) {
   };
   return S.map(({ label, type, config, error_policy }) => {
     const c = JSON.parse(JSON.stringify(config));
-    if (c.params) for (const k of ['nextStep', 'then', 'else']) if (k in c.params) c.params[k] = num(c.params[k]);
+    if (c.params) for (const k of ['nextStep', 'then', 'else', 'value']) if (k in c.params) c.params[k] = num(c.params[k]);
+    if (c.params && c.params.branches) for (const b of c.params.branches) b.then = num(b.then);
     return Object.assign({ label, type, config: c }, error_policy ? { error_policy } : {});
   });
 }
 // ── END DEFINITION ──
-const RULE = 21, ACTION = 24, OLD_WF = 37;
+const RULE = 21, ACTION = 24, OLD_WF = 60;
 // Stored events (email_ingest_executions ids): installment failures in both date formats…
 const POS = [37157, 36991, 36931, 36930, 36395, 36293, 36048, 35946, 35657, 35514, 35350, 35017, 34763, 34654, 34506, 34036];
 // …and Clio mail that must start nothing: a bill, two installments that went through.
@@ -333,7 +374,8 @@ for (const id of POS) {
   if (!v.phone) noPhone++;
   if (!v.email) noEmail++;
   console.log(id + ': ' + o.clientName + ', ' + o.amount + ', ' + o.failedDay + ' ' + o.failedAt + (Number(v.oldDelinquent) === 1 ? ', OLD DELINQUENT' : '') + (v.phone ? '' : ', NO PHONE') + (v.email ? '' : ', NO EMAIL'));
-  sample = Object.assign({}, v, { matter: { id: Number(v.matterId) }, clioTaskId: 1, taskStatus: 'pending', sendAt: '2027-01-04T14:00:00.000Z' });
+  sample = Object.assign({}, v, { matter: { id: Number(v.matterId) }, clioTaskId: 1, taskStatus: 'pending', sendAt: '2027-01-04T14:00:00.000Z',
+    inboundMark: 1, inboundCount: 1, inboundHtml: '<ul><li>Text: hello</li></ul>', heldAt: 'c1', nextUp: 'the first text', sbAnswer: 'continue' });
 }
 for (let i = 0; i < STEPS.length; i++) {
   const r = await testStep(STEPS[i], Object.assign({}, sample), true);
@@ -358,15 +400,12 @@ if (wfId == null) fail('install first (MODE = INSTALL)');
 await publishedAs(wfId, STEPS);
 const before = theAction(rule);
 if (before.wf !== wfId) {
-  if (before.wf !== OLD_WF || before.active !== 0) fail('the action of rule ' + RULE + ' is not the old, switched-off one', before);
-  // Clio's failures come between noon and 1:30; a switch in that hour could run one twice.
-  const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Detroit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
-  if (hm >= '11:30' && hm < '14:00') fail('not between 11:30 and 2:00 — that is when Clio reports failures. Run it later.');
+  if (before.wf !== OLD_WF || before.active !== 1) fail('the action of rule ' + RULE + ' does not start workflow ' + OLD_WF, before);
 }
-await apiSend('/api/email-ingest/rules/' + RULE, 'PUT', { transform_mode: 'code', transform_config: { code: CODE } });
+if (rule.transform_mode !== 'code' || (J(rule.transform_config) || {}).code !== CODE) fail('the reader of rule ' + RULE + ' is not the one written here', rule.transform_config);
 await apiSend('/api/email-ingest/rule-actions/' + ACTION, 'PUT', { name: NAME, config: { workflow_id: wfId }, active: 1 });
 const after = await readRule(), act = theAction(after);
 if (Number(after.active) !== 1 || !same(J(after.match_config), J(rule.match_config)) || after.transform_mode !== 'code' || (J(after.transform_config) || {}).code !== CODE ||
   act.active !== 1 || !same(act.config, { workflow_id: wfId })) fail('rule ' + RULE + ' is not as written — switch its action off in Automations', after);
-console.log('GO — LIVE: every failed installment now starts workflow ' + wfId + '. NOW stop Pabbly taking new failures.');
+console.log('GO — LIVE: every failed installment now starts workflow ' + wfId + '. Clients already in ' + OLD_WF + ' finish there.');
 })();

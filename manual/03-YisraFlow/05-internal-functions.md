@@ -41,7 +41,7 @@ Each function carries a `__meta` block — a JSON description of its params (nam
 
 ### The function registry
 
-**119 callable functions**, grouped by `__meta` category. Counts in this chapter go stale the moment somebody adds a file, so treat `GET /workflows/functions` as the live source of truth — it serves the registry's own metadata. The meta test (`tests/internal_functions.meta.test.js`) derives its coverage from the registry itself, so a new function without a `__meta` block fails the build rather than appearing here silently.
+**120 callable functions**, grouped by `__meta` category. Counts in this chapter go stale the moment somebody adds a file, so treat `GET /workflows/functions` as the live source of truth — it serves the registry's own metadata. The meta test (`tests/internal_functions.meta.test.js`) derives its coverage from the registry itself, so a new function without a `__meta` block fails the build rather than appearing here silently.
 
 Of the 119: **20** are `uiHidden` (internal plumbing and the recurring sweepers, marked † below), leaving 99 in the workflow picker; **19** are `workflowOnly` (marked *), 17 of them visible, so the sequence picker offers 82.
 
@@ -55,7 +55,7 @@ Of the 119: **20** are `uiHidden` (internal plumbing and the recurring sweepers,
 | forwarding | `forward_as_email`†, `forward_as_sms`† |
 | tasks | `create_task`, `run_task_digest` |
 | sequences | `cancel_sequences`, `enroll_sequence` |
-| log | `create_log`, `update_log`, `set_log_about`, `phone_log` |
+| log | `create_log`, `update_log`, `set_log_about`, `phone_log`, `inbound_since`* |
 | contacts | `lookup_contact`, `find_contact`, `update_contact`, `intake_contact` |
 | users | `lookup_user`, `list_users` |
 | cases | `update_case`, `intake_case`, `intake_petition`, `advance_stage` |
@@ -126,13 +126,13 @@ was removed — don't go looking for it.)
 
 Why these are workflow-only: they need machinery a sequence doesn't have — the
 step graph, the execution's variable bag, or the ability to suspend and resume.
-`video_watch_status` is the one that only returns a value: a sequence can't read it.
+`video_watch_status` and `inbound_since` only return a value: a sequence can't read it.
 
-- **Workflow only (15, of which 13 appear in the picker):** `set_next`,
+- **Workflow only (16, of which 14 appear in the picker):** `set_next`,
   `evaluate_condition`, `foreach`, `request_decision`, `start_workflow`,
   `create_cta`, `schedule_resume`, `wait_for`, `wait_until_time`,
   `format_string`, `document_generate_from_template`, `render_submission_pdf`,
-  `video_watch_status`, plus the hidden `decision_timeout_cleanup` and `set_test_var`.
+  `video_watch_status`, `inbound_since`, plus the hidden `decision_timeout_cleanup` and `set_test_var`.
 - **Both engines (79 in the picker):** everything else.
 
 Sequences have their own timing model, which is why the `wait_*` family is
@@ -690,6 +690,22 @@ The phone-side ingest pipeline was extracted out of this function — see
 from a workflow.
 
 ---
+
+#### `inbound_since` *(workflow only)*
+
+Has this person called or texted us since a mark, and what did they say? For an automation that should stop writing to somebody who already answered.
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `phone` | string | optional (placeholderAllowed) | Their number, any format. If it isn't a 10-digit number, nothing is found. |
+| `since` | string | optional (placeholderAllowed) | The `last_id` of an earlier call. Blank = only take the mark. |
+| `for_user` | integer | optional (placeholderAllowed) | The user who will read `html`. |
+
+Returns `output.count`, `output.last_id` and `output.html`, a list that is safe to put in an email. A text shows its words; a call shows its AI summary once there is one.
+
+- Take the mark first (no `since`), store `{{this.output.last_id}}` with `set_vars`, and pass it back as `since` later.
+- It looks at every firm line, and at every current number of the contact that owns `phone`. Missed calls count. Emails do not.
+- What was said is given only for lines `for_user` may read. Anything else is listed without it, and with no `for_user` nothing said is ever given.
 
 ### Contacts (both engines)
 

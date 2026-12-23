@@ -109,6 +109,7 @@ lib/internal_functions/events.js
 lib/internal_functions/followupDigest.js
 lib/internal_functions/followupSweep.js
 lib/internal_functions/forwarding.js
+lib/internal_functions/inbound.js
 lib/internal_functions/index.js
 lib/internal_functions/intake.js
 lib/internal_functions/leadSummary.js
