@@ -220,6 +220,57 @@ describe('resolverService escape option', () => {
     expect(JSON.parse(r.text).message).toBe('Hi {{trigger_data.missing}}');
   });
 
+  // A literal |default: under escape:'json' is read out of text that is ALREADY
+  // JSON-encoded. It used to be escaped a second time: |default:"friend" reached
+  // the recipient as \\"friend\\", a newline as a literal \\n (2026-12-23).
+  describe("a literal |default: under escape:'json'", () => {
+    const blank = { trigger_data: { nick: '', other: '', set: 'Dana "D" O\\Neil' } };
+    const viaJson = async (authored, r = blank) => {
+      const out = await resolve({ db: noDb, text: JSON.stringify({ message: authored }), refs: r, strict: false, escape: 'json' });
+      return JSON.parse(out.text).message;
+    };
+    const plain = async (authored, r = blank) => (await resolve({ db: noDb, text: authored, refs: r, strict: false })).text;
+
+    test('a quote, a backslash, a newline and a tab arrive as the author typed them', async () => {
+      expect(await viaJson('Hi {{trigger_data.nick|default:"friend"}}!')).toBe('Hi "friend"!');
+      expect(await viaJson('{{trigger_data.nick|default:line one\nline two}}')).toBe('line one\nline two');
+      expect(await viaJson('{{trigger_data.nick|default:C:\\docs\\a.pdf}}')).toBe('C:\\docs\\a.pdf');
+      expect(await viaJson('{{trigger_data.nick|default:a\tb \u2014 "c"}}')).toBe('a\tb \u2014 "c"');
+    });
+
+    test('a default with no quote, backslash or control character is exactly what it was', async () => {
+      for (const d of ['friend', 'no docket', "it's — fine, really: 100% (ok) é ñ 日本", 'a/b#c?d=e&f', '0', '{x}']) {
+        expect([d, await viaJson(`[{{trigger_data.nick|default:${d}}}]`)]).toEqual([d, `[${d}]`]);
+      }
+    });
+
+    test('the serialized path now says what the plain path says, for the same authored text', async () => {
+      for (const d of ['friend', '"friend"', 'say "hi" \\ bye', 'two\nlines', ' padded ', 'trailing newline\n', '\ttabbed', 'q"', '\\', '"']) {
+        const authored = `<{{trigger_data.nick|default:${d}}}>`;
+        expect([d, await viaJson(authored)]).toEqual([d, await plain(authored)]);
+      }
+    });
+
+    test('modifiers after the default see the real text; a nested default is decoded once', async () => {
+      expect(await viaJson('{{trigger_data.nick|default:"quoted"\nname|upper}}')).toBe('"QUOTED"\nNAME');
+      expect(await viaJson('{{trigger_data.nick|default:{{trigger_data.other|default:say "hi"}}}}')).toBe('say "hi"');
+      expect(await viaJson('{{trigger_data.nick|default:{{trigger_data.set}}}}')).toBe('Dana "D" O\\Neil');
+      expect(await viaJson('{{trigger_data.set|default:"unused"}}')).toBe('Dana "D" O\\Neil');
+    });
+
+    test('the other callers are untouched: plain text and escape:html keep a typed backslash sequence as typed', async () => {
+      const typed = '{{trigger_data.nick|default:a\\nb \\"q\\" \\u0041}}';   // a person typed backslash-n, not a newline
+      expect(await plain(typed)).toBe('a\\nb \\"q\\" \\u0041');
+      const html = await resolve({ db: noDb, text: typed, refs: blank, strict: false, escape: 'html' });
+      expect(html.text).toBe('a\\nb \\&quot;q\\&quot; \\u0041');
+    });
+
+    test('text that was not serialized JSON after all: the default is used as written, never thrown on', async () => {
+      const r = await resolve({ db: noDb, text: '{{trigger_data.nick|default:bad \\x escape "raw"}}', refs: blank, strict: false, escape: 'json' });
+      expect(r.text).toBe(JSON.stringify('bad \\x escape "raw"').slice(1, -1));
+    });
+  });
+
   test('an unsupported escape mode fails loudly rather than silently not escaping', async () => {
     // 'html' became a real mode (campaign email bodies, 2026-10-29) — any
     // other unknown mode must still throw.

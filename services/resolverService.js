@@ -447,6 +447,25 @@ function escapeForHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+// Under `escape: 'json'` the text IS serialized JSON, so a literal |default: is
+// read out of it still ENCODED: \" for a quote the author typed, \n for a
+// newline. Returned as it stood, it was escaped a second time on the way out
+// and reached the recipient as \"friend\" and a literal \n. Decode it to the
+// text the author typed — the modifiers after it then see real text, and the
+// one escape at the end encodes it once. Trimmed like every default (a plain
+// caller's trailing newline is trimmed before it gets here). A default with no
+// backslash is returned untouched; one that is not valid JSON string content
+// (the text was not serialized JSON after all) is returned as written.
+function decodeJsonStringContent(s) {
+  if (!s.includes('\\')) return s;
+  try {
+    const v = JSON.parse(`"${s}"`);
+    return typeof v === 'string' ? v.trim() : s;
+  } catch {
+    return s;
+  }
+}
+
 async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
   if (escape !== null && escape !== 'json' && escape !== 'html') {
     throw new Error(`resolve: unsupported escape mode ${JSON.stringify(escape)}`);
@@ -788,7 +807,7 @@ async function resolve({ db, text, refs = {}, strict = false, escape = null }) {
       if (defaultContent.startsWith('{{') && defaultContent.endsWith('}}')) {
         value = resolveContent(defaultContent.slice(2, -2), depth + 1);
       } else {
-        value = defaultContent;
+        value = escape === 'json' ? decodeJsonStringContent(defaultContent) : defaultContent;
       }
     }
 
