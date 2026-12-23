@@ -1,0 +1,8 @@
+{
+  "status": "ok",
+  "recovery_email": null,
+  "resetTo": "a.rather.long.staff.address.for.the.survey@a-long-firm-domain-name.example.test",
+  "resetVia": "staff",
+  "inside": true,
+  "required": true
+}

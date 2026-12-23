@@ -922,7 +922,7 @@ body. Governing migrations in `ref/migrations/`.*
   comes behind an UNTRUSTED DATA line; results are cut at 60 KB of bytes; one
   JSON-RPC message per request. Never a JWT, never a machine key, never the
   acting tools (api_get / api_write — S5b; the user-bound credential they wait
-  for is designed in `ref/MCP_OAUTH_DESIGN.md`; its tables exist and `routes/mcpOauth.js` holds the metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, dark behind `mcp_oauth_enabled`; grants and tokens are `services/mcpOauthTokens.js`; the consent pane is `public/mcpConnect.html` + `routes/api.mcpOauthConsent.js`; `/mcp` itself does not take these tokens yet). Dev sessions: `claude mcp add
+  for is designed in `ref/MCP_OAUTH_DESIGN.md`; its tables exist and `routes/mcpOauth.js` holds the metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`, dark behind `mcp_oauth_enabled`; grants and tokens are `services/mcpOauthTokens.js`; the consent pane is `public/mcpConnect.html` + `routes/api.mcpOauthConsent.js`; where a forgotten-password link is mailed — `users.recovery_email`, else the staff address — is `lib/resetAddress.js`, set only by the person with their password (`routes/auth.recovery.js`); `/mcp` itself does not take these tokens yet). Dev sessions: `claude mcp add
   --transport http yisracase https://app.4lsg.com/mcp --header
   "X-Readonly-Api-Key: ycro_…"` — local or user scope, never `--scope project`.
   Design §9 S5a; manual 08-Admin-Tools/02.

@@ -162,6 +162,9 @@ const PROP_READERS = {
   'routes/api.mailboxes.js': [
     "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",
   ],
+  'routes/api.mcpOauthConsent.js': [
+    "if (rowIsSuperuser(user) && stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], userId, req.tenant)) {",
+  ],
   'routes/api.phoneComms.js': [
     "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",
   ],

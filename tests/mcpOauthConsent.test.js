@@ -15,7 +15,10 @@
  *   - only shipped levels; `approve` a real boolean;
  *   - a reset address YisraCase reads: a superuser is refused, anyone else
  *     must send resetRiskAck === true, and it is recorded on the grant;
- *   - answers are JSON, never a redirect, never a 401 of the route's own;
+ *   - the reset address is the recovery address when one is set, else the
+ *     staff address;
+ *   - a superuser approves only with a live password step-up of their own;
+ *   - answers are JSON, never a redirect, and the one 401 is the step-up's;
  *   - the email goes out only after an approval, with no secret in it.
  *
  * Every address, name and id here is made up (example.test).
@@ -56,7 +59,7 @@ describe('the consent routes', () => {
         d.statements.push(f);
         if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [params[0].filter((k) => d.settings[k] != null).map((k) => ({ key: k, value: d.settings[k] })), []];
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], route: params[3], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
-        if (f === 'SELECT user, username, user_auth, roles, email FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, email, recovery_email FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
@@ -103,6 +106,9 @@ describe('the consent routes', () => {
   }
   const show = (o) => call('GET', `/api/mcp-oauth/request/${REQ}`, undefined, o);
   const answer = (body, o) => call('POST', '/api/mcp-oauth/consent', { request: REQ, approve: true, levels: ['read'], ...body }, o);
+  // A superuser's approval carries their password step-up (15 minutes, per tab).
+  const elev = (sub = 6) => ({ 'x-su-elevation': require('../lib/auth.superuser').mintElevationToken(sub) });
+  const asRoot = () => ({ token: login(6), headers: elev(6) });
   const calls = () => [tokens.readRequest.mock.calls.length, tokens.approveRequest.mock.calls.length, tokens.declineRequest.mock.calls.length, notice.notifyNewGrant.mock.calls.length];
 
   // ── who may reach them ────────────────────────────────────────────────────
@@ -151,7 +157,7 @@ describe('the consent routes', () => {
   test("mode 'su': a superuser by the users row may; staff may not — and a token CLAIMING su is not believed", async () => {
     db.settings.mcp_oauth_enabled = 'su';
     expect((await show({ token: login(6) })).status).toBe(200);
-    expect((await answer({}, { token: login(6) })).status).toBe(200);
+    expect((await answer({}, asRoot())).status).toBe(200);
     for (const token of [login(7), login(7, { roles: ['staff', 'su'] })]) {
       const g = await show({ token });
       expect([g.status, g.json.code]).toEqual([403, 'not_open_yet']);
@@ -182,7 +188,7 @@ describe('the consent routes', () => {
       request: { redirectUri: CB, clientHost: 'ai.example.test', clientId: CLIENT, clientName: 'Example AI', loopbackOnly: false, secondsLeft: 540, appHost: APP },
       user: { username: 'staff.person', email: 'staff.person@outside.example.test' },
       levels: [{ id: 'read', label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see.' }],
-      reset: { inside: false, refused: false, fix: null },
+      reset: { inside: false, to: 'staff.person@outside.example.test', refused: false, fix: null },
     });
     expect(tokens.readRequest).toHaveBeenCalledWith(db, REQ);
     expect(calls()).toEqual([1, 0, 0, 0]);
@@ -311,10 +317,54 @@ describe('the consent routes', () => {
     expect(calls()).toEqual([0, 0, 0, 0]);
   });
 
-  test('no answer of these routes is a 401 or a redirect (the shell reads 401 as an expired login, and refuses redirects)', () => {
+  test('no answer of these routes is a redirect, and the ONE 401 is the password step-up (the shell reads any other 401 as an expired login)', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/api.mcpOauthConsent.js'), 'utf8').replace(/\/\/.*$/gm, '');
-    expect(src).not.toMatch(/status\(\s*401\s*\)|fail\(res,\s*401/);
+    expect(src).not.toMatch(/fail\(res,\s*401/);
+    const lines = src.split('\n').filter((l) => /status\(\s*401\s*\)/.test(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/code: 'elevation_required'/);
     expect(src).not.toMatch(/\.redirect\(/);
+  });
+
+  // ── the password step-up ──────────────────────────────────────────────────
+  describe('a superuser approves only with their own live password step-up', () => {
+    const root = () => ({ token: login(6) });
+
+    test('no step-up: 401 elevation_required (the code the shell answers with its password dialog), audited, nothing spent', async () => {
+      const r = await answer({}, root());
+      expect([r.status, r.json.code]).toEqual([401, 'elevation_required']);
+      expect(calls().slice(1)).toEqual([0, 0, 0]);
+      expect(db.audits.map((a) => [a.status, a.details.reason])).toEqual([['consent_refused', 'no_elevation']]);
+    });
+
+    test('someone else\'s step-up, a session token offered as one, and rubbish are all refused', async () => {
+      for (const h of [elev(7), { 'x-su-elevation': login(6) }, { 'x-su-elevation': 'nope' }, { 'x-su-elevation': '' }]) {
+        const r = await answer({}, { token: login(6), headers: h });
+        expect([r.status, r.json.code]).toEqual([401, 'elevation_required']);
+      }
+      expect(calls().slice(1)).toEqual([0, 0, 0]);
+    });
+
+    test('with it: approved', async () => {
+      expect((await answer({}, asRoot())).status).toBe(200);
+      expect(tokens.approveRequest.mock.calls[0][1]).toMatchObject({ userId: 6 });
+    });
+
+    test('looking and declining need none; neither does someone who is not a superuser', async () => {
+      expect((await show(root())).status).toBe(200);
+      expect((await answer({ approve: false }, root())).status).toBe(200);
+      expect((await answer()).status).toBe(200);
+    });
+
+    test('a bad request is told so BEFORE a password is asked for', async () => {
+      const r = await answer({ levels: ['write'] }, root());
+      expect([r.status, r.json.code]).toEqual([400, 'bad_request']);
+    });
+
+    test('the kill switch SU_STEPUP=0 lifts it, as it does for every superuser tool', async () => {
+      process.env.SU_STEPUP = '0';
+      try { expect((await answer({}, root())).status).toBe(200); } finally { delete process.env.SU_STEPUP; }
+    });
   });
 
   // ── the password-reset address (R7) ───────────────────────────────────────
@@ -325,7 +375,7 @@ describe('the consent routes', () => {
 
     test.each(INSIDE)('staff on %s: shown the warning; refused without the tick; with it, approved and RECORDED', async (_n, email) => {
       db.users[7].email = email;
-      expect((await show()).json.reset).toEqual({ inside: true, refused: false, fix: null });
+      expect((await show()).json.reset).toEqual({ inside: true, to: require('../lib/resetAddress').norm(email), refused: false, fix: null });
       for (const ack of [undefined, false, 'true', 1]) {
         const r = await answer({ resetRiskAck: ack });
         expect([r.status, r.json.code]).toEqual([400, 'ack_required']);
@@ -350,7 +400,7 @@ describe('the consent routes', () => {
       for (const ack of [undefined, true]) {
         const r = await answer({ resetRiskAck: ack }, t);
         expect([r.status, r.json.code]).toEqual([403, 'reset_address']);
-        expect(r.json.message).toMatch(/Admin → Users/);
+        expect(r.json.message).toMatch(/My Settings → Password recovery/);
       }
       expect(calls().slice(1)).toEqual([0, 0, 0]);
       expect(db.audits.map((a) => [a.status, a.details.reason])).toEqual([['consent_refused', 'reset_address'], ['consent_refused', 'reset_address']]);
@@ -358,8 +408,35 @@ describe('the consent routes', () => {
     });
 
     test('a superuser with an outside address connects without the tick', async () => {
-      expect((await answer({}, { token: login(6) })).status).toBe(200);
+      expect((await answer({}, asRoot())).status).toBe(200);
       expect(tokens.approveRequest.mock.calls[0][1]).toMatchObject({ userId: 6, resetRiskAck: false });
+    });
+
+    test('the RECOVERY address decides when one is set: an outside one clears a firm staff address — for a superuser and for staff', async () => {
+      db.users[6].email = 'root.person@4lsg.com'; db.users[6].recovery_email = 'root.person@home.example.test';
+      db.users[7].email = 'staff.person@4lsg.com'; db.users[7].recovery_email = ' Staff.Person@Home.example.test ';
+      expect((await show({ token: login(6) })).json.reset).toEqual({ inside: false, to: 'root.person@home.example.test', refused: false, fix: null });
+      expect((await answer({}, asRoot())).status).toBe(200);
+      expect((await show()).json.reset.inside).toBe(false);
+      expect((await answer()).status).toBe(200);
+      expect(tokens.approveRequest.mock.calls.map((c) => c[1].resetRiskAck)).toEqual([false, false]);
+    });
+
+    test('and it decides the other way too: a recovery address that is firm mail is inside, whatever the staff address', async () => {
+      db.users[6].recovery_email = 'root.person@4lsg.com';
+      db.users[7].recovery_email = 'anyone@mail.example.test';
+      const r = await answer({}, asRoot());
+      expect([r.status, r.json.code]).toEqual([403, 'reset_address']);
+      expect((await answer()).json.code).toBe('ack_required');
+      // …and the pane is told THAT address, not the staff one, so the person acknowledges the right mailbox
+      expect((await show()).json.reset.to).toBe('anyone@mail.example.test');
+    });
+
+    test('an empty or blank recovery address falls back to the staff address', async () => {
+      for (const v of [null, '', '   ']) {
+        db.users[7].email = 'staff.person@4lsg.com'; db.users[7].recovery_email = v;
+        expect((await show()).json.reset.inside).toBe(true);
+      }
     });
 
     test('no address at all: no emailed reset can be sent — outside. Anything else that is not ONE plain address fails closed (above)', async () => {

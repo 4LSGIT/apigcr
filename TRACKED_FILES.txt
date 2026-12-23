@@ -153,6 +153,7 @@ lib/reportSchema/customFieldsAppendix.js
 lib/reportSchema/manifest.js
 lib/reportSchema/validator.js
 lib/requestIdempotency.js
+lib/resetAddress.js
 lib/responseObserver.js
 lib/routeCatalog.js
 lib/routeFamilies.js
@@ -808,6 +809,7 @@ ref/migrations/2026-12-23_court_staff_notices.console.js
 ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql
 ref/migrations/2026-12-23_payment_failed.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
+ref/migrations/2026-12-23_users_recovery_email.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -938,6 +940,7 @@ routes/api.videos.js
 routes/auth.login.js
 routes/auth.password.js
 routes/auth.profile.js
+routes/auth.recovery.js
 routes/availabilityAdmin.js
 routes/badge-ask-route.js
 routes/booking.js
@@ -1134,6 +1137,7 @@ scripts/mobile-survey/fixtures/api/api-keys.json
 scripts/mobile-survey/fixtures/api/app-settings.json
 scripts/mobile-survey/fixtures/api/app-settings/firm_name/history.json
 scripts/mobile-survey/fixtures/api/appts.json
+scripts/mobile-survey/fixtures/api/auth/recovery-email.json
 scripts/mobile-survey/fixtures/api/booking-views.json
 scripts/mobile-survey/fixtures/api/booking-views/providers.json
 scripts/mobile-survey/fixtures/api/brands.json
@@ -1264,6 +1268,7 @@ scripts/uiCustomS5eCustomTabsToButtons.js
 scripts/uiCustomS6cConfigKeyComment.js
 scripts/updateRoutes.js
 scripts/usersPasswordColumnDrop.js
+scripts/usersRecoveryEmailAdd.js
 scripts/verifyTrusteeReadthrough.js
 scripts/verify_strictstring_live.js
 scripts/ycMasterCreate.js
@@ -1528,6 +1533,7 @@ tests/auditHeaderRedaction.test.js
 tests/auditLogCredHeaderScrub.mysql.test.js
 tests/auditShape.mysql.test.js
 tests/auditShape.test.js
+tests/authRecovery.test.js
 tests/authResetHardening.mysql.test.js
 tests/authResetHardening.test.js
 tests/autoGrow.test.js
@@ -2514,6 +2520,7 @@ tests/usersFreebusyOwnership.test.js
 tests/usersPageTaskEmailMode.test.js
 tests/usersPasswordColumnDrop.mysql.test.js
 tests/usersPasswordColumnDrop.test.js
+tests/usersRecoveryEmailAdd.mysql.test.js
 tests/validateCaseTrustee.test.js
 tests/vehicleValue.wizard.test.js
 tests/versionDiff.sequences.test.js

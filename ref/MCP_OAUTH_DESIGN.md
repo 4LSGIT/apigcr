@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` and the consent pane with its routes are written and dark (§12). With the setting on, a person can approve a request and a token is issued — it opens nothing, because `/mcp` is unchanged until P1b.** Manager: the MCP OAuth arc; state in
+Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` and the consent pane with its routes are written and dark (§12); the recovery address (P1a-3b) is live for everyone. With the setting on, a person can approve a request and a token is issued — it opens nothing, because `/mcp` is unchanged until P1b.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -527,7 +527,7 @@ Fred lands it.
 | Phase | Contents |
 |---|---|
 | P0 | This document. |
-| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the R7 warning at the staff email field (Users page and My Settings) with its audit row, and R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships). The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
+| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
@@ -618,7 +618,20 @@ another person's login, and it ships with P1b's first mail-reaching read.
 superuser, and anyone holding the `dev` level, must have an address YisraCase
 does not ingest — refused otherwise, not warned — and the check runs again
 whenever someone is being elevated: made a superuser, or ticked `dev` on a
-connection. Built in P1a-3. A texted reset to the person's own phone would
+connection. Built across P1a-3: the refusal at consent in 3a and 3b, the
+check at each elevation in 3c.
+**The recovery address (Fred, the same day):** the rule is about where the
+forgotten-password link is mailed, and that is `users.recovery_email` when the
+person has set one, else their staff address (`lib/resetAddress.js`). A
+superuser meets the rule by adding a recovery address in My Settings — their
+staff address, and the task and notice mail that goes to it, stay where they
+are. The field takes only an address YisraCase does not read, for everyone:
+it exists to take the reset out of firm mail. It is optional for ordinary
+staff, who see a standing notice in My Settings while their reset still goes
+to firm mail; that notice replaces the warning-and-record at the staff email
+field, since nearly every staff address is firm mail and the consent pane
+already records the go-ahead (the manager's reading; Fred to confirm).
+A texted reset to the person's own phone would
 serve the same purpose. `users.phone` and `users.allow_sms` exist; the reset
 itself is email only (`routes/auth.password.js`), so a texted reset is a new
 path, and its text must be kept out of whatever a connection can read, as
@@ -805,7 +818,8 @@ account mail is (`ref/plans.md`).
     `declineRequest` take `host` and refuse `host_mismatch` inside the
     transaction. `declineRequest` also requires an authorized user.
     `readRequest` is the pane's read: not locked, nothing spent.
-  - **"An address YisraCase reads"** (`resetLandsInside` in the route file):
+  - **"An address YisraCase reads"** (`landsInside` in `lib/resetAddress.js`,
+    asked about the address the reset is mailed to — P1a-3b):
     a firm domain (`email_domains`) or a subdomain of one, or the address of
     any `mailboxes` row (`emailCaseMatchService.isFirmSender`), or ANY address
     on a domain that has a mailbox — a catch-all delivers those into a box
@@ -818,7 +832,7 @@ account mail is (`ref/plans.md`).
     an address see the warning, must tick it, and the grant records it
     (`reset_risk_ack_at`); the tick is recorded only when it was required. A
     superuser with such an address is refused (`reset_address`) and told to
-    change it; declining still works.
+    add a recovery address; declining still works.
   - The pane: every server value is written as text; no inline handlers; it
     acts only when the shell is the top window; it reads the request id once
     and clears it from the address (a reload shows "start again from your AI
@@ -838,24 +852,85 @@ account mail is (`ref/plans.md`).
   - The email to the person and to IT is plain text, sent after the grant
     commits and never awaited; a stranger's client name is flattened to one
     line. It holds no code, state or request id.
-  - Answers are JSON (`redirectUrl`), never a redirect and never a 401 of the
-    routes' own — the shell reads any 401 as an expired login.
+  - Answers are JSON (`redirectUrl`), never a redirect. The one 401 is the
+    password step-up's (`elevation_required`, P1a-3b) — the shell reads any
+    other 401 as an expired login.
   - The mobile survey opens the pane by its deep link with a worst-case
     fixture (`panel:mcpConnectDiv:request`).
-  - **Not in this slice:** `consent-dev` (P1c, with the level); the staff
-    email-field warning and the elevation check (P1a-3b); the shell's
+  - **Not in this slice:** `consent-dev` (P1c, with the level); the
+    elevation check (P1a-3c); the shell's
     `frame-ancestors` header (P1a-4). The manual chapter is written when the
     setting is first turned on. While dark, a superuser does see the unplaced
     "Connect an AI app" item (All, the palette); it says to start from the AI
     app and calls nothing.
-  - **Owed before the setting is turned on (review, 2026-12-23):** a
-    superuser can set an outside address, connect, and set the inside address
-    back — the rule is checked at consent only. P1a-3b closes it: a superuser
-    (or `dev` holder) with a live grant cannot change to an inside address.
-    And a `read` consent needs no password: a stolen 24-hour login, or script
-    on the app's own origin, can make a lasting grant, with the email as the
-    only defence — whether every consent asks for the password while the mode
-    is `su` is asked of Fred (§11).
+  - **Owed before the setting is turned on (review, 2026-12-23), all P1a-3c:**
+    a superuser whose reset goes to an outside STAFF address (no recovery
+    address) can connect and then change that staff address to an inside one
+    — My Settings and Admin → Users take any value. And for anyone with no
+    recovery address, a borrowed session can change the staff address to the
+    borrower's own (`POST /api/auth/update-profile`: no password, no audit
+    row), ask for a reset, set a password, and then pass the step-up — so a
+    staff-email change must need the current password and write an audit
+    row. `POST /api/auth/change-password` checks the same password with no
+    limit on tries and no audit of a failure: it gets both.
+
+- **P1a-3b — the recovery address, and the password on a superuser's
+  consent.** One column, `users.recovery_email`
+  (`ref/migrations/2026-12-23_users_recovery_email.sql`, applied by
+  `scripts/usersRecoveryEmailAdd.js` BEFORE the code lands — the reset and
+  consent routes select it).
+  - `lib/resetAddress.js` is the one place that says where a reset is mailed
+    (`resetAddressOf`: the recovery address, else the staff address) and
+    whether that is inside (`landsInside`, moved from the consent route,
+    unchanged, but for a local part held to printable ASCII).
+    `/auth/forgot-password` mails the link to that one address; an account is
+    still found only by username or staff address; IT's notice says which
+    kind of address got the link, not the address. The mail is not the only
+    copy: every sent message's body is kept in `email_log`, the link included,
+    wherever it was mailed — keeping account mail out of what a connection
+    can read is P1b (§3).
+  - `routes/auth.recovery.js`: `GET` and `POST /api/auth/recovery-email`,
+    the person's own only — a staff login, no machine key, no View-as, the
+    fresh `users` row — and the POST needs their CURRENT password in the
+    same request, checked before anything else is answered (403
+    `bad_password`, never 401; ten tries per person per fifteen minutes).
+    There is no admin write: a superuser who must get someone back in sets
+    their password. The address must be one plain address that is not
+    inside, for everyone. A superuser whose staff address is inside may
+    change theirs but not remove it. Each change ends any reset link already
+    sent (it was mailed to the old home), writes `admin_audit_log` (tool
+    `users`: `recovery_email_set` / `_cleared` / `_refused`) and mails the
+    staff address, the address the reset went to before, and IT — not the
+    new address. So a recovery address receives a reset link, and later the
+    notice that it was changed or removed; nothing else. "Not inside" is
+    judged when the address is saved and again at each consent, not in
+    between. A save that changes nothing writes nothing, so it ends no link.
+    `/auth/forgot-password` reads the address and then stores the token in a
+    second statement; a change landing between the two (milliseconds) leaves
+    one live link at the old home. Both routes are closed to Casey (the `/api/auth/` rule in
+    `lib/routeCatalog`), and the column is withheld from the template
+    resolver, `query_db` and every route that returns a `users` row.
+    The column was first created with a comment that claimed more; the same
+    script rewrites it (comment-only).
+  - My Settings → Password recovery (`public/settings.html`) shows where a
+    reset goes today, warns while that is firm mail, and tells a superuser
+    one is needed before connecting an AI app.
+  - The consent route judges the reset address, not the staff address — and
+    names THAT address in the pane's warning (`reset.to`) — and a
+    superuser's APPROVAL needs their password step-up (the existing
+    `X-SU-Elevation` token: 15 minutes, per tab; the shell's `apiSend` shows
+    the password dialog on `elevation_required` and replays). It is asked
+    after every other refusal, so nobody types a password to be told no.
+    Looking and declining need none. `SU_STEPUP=0` lifts it with every other
+    step-up. Ordinary staff have no step-up to give (`/admin/elevate` is
+    superuser-only): **owed by the slice that opens the connector to
+    staff** — a password confirmation of their own on the consent POST.
+  - Found on the way, not changed here: `POST /api/auth/change-password`
+    answers a wrong current password with 401, which the shell reads as an
+    expired login; and `POST /api/auth/update-profile` lets a session (or an
+    API key) change the staff address with no password and no audit row —
+    for anyone without a recovery address that is the reset's home.
+    (`ref/plans.md`, MCP OAuth.)
 
 ### Review record
 

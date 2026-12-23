@@ -183,6 +183,9 @@ test('a reset address YisraCase reads: the warning names it; Approve waits for t
   const p = await pane({ get: shown({ reset: { inside: true }, user: { email: 'staff.person@firm.example.test' } }) });
   expect(p.E('resetWarn').hidden).toBe(false);
   expect(p.E('resetEmail').textContent).toBe('staff.person@firm.example.test');
+  // the address the reset is really mailed to wins over the staff address
+  const q = await pane({ get: shown({ reset: { inside: true, to: 'recovery@firm.example.test' }, user: { email: 'staff.person@firm.example.test' } }) });
+  expect(q.E('resetEmail').textContent).toBe('recovery@firm.example.test');
   expect([p.E('resetAck').checked, p.E('btnApprove').disabled]).toEqual([false, true]);
   await p.click('btnApprove');
   expect(p.calls).toHaveLength(1);                                          // a disabled button sends nothing

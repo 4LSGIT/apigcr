@@ -270,6 +270,29 @@
       </div>
     </div>
 
+    <!-- ── Password recovery ──────────────────────────────────── -->
+    <div class="section collapsed" id="recoverySection">
+      <div class="sec-head"><h2><span class="chev">▸</span>Password recovery</h2><span class="hint" id="rcHint"></span></div>
+      <div class="sec-body">
+        <p class="note" id="rcNow">Loading…</p>
+        <p class="note" id="rcWarn" hidden></p>
+        <!-- Its own real <form> with a hidden username, for the reason given
+             on the Change Password form above. -->
+        <form id="rcForm" onsubmit="return false">
+          <input type="text" id="rcUser" autocomplete="username" hidden>
+          <div class="grid2">
+            <div><label class="fld" for="rcEmail">Recovery address</label><input type="email" id="rcEmail" autocomplete="off" maxlength="254" placeholder="a personal address the firm does not host"></div>
+            <div><label class="fld" for="rcPassword">Current Password</label><input type="password" id="rcPassword" autocomplete="current-password"></div>
+          </div>
+        </form>
+        <p class="note" style="margin-top:8px">Used only for a forgotten-password link, and to tell you if it is later changed or removed. Leave the address empty and save to remove it.</p>
+        <div class="btn-row">
+          <button class="btn primary" id="rcSave" disabled>Save recovery address</button>
+          <span class="status" id="rcStatus"></span>
+        </div>
+      </div>
+    </div>
+
     <!-- ── Email Signature ────────────────────────────────────── -->
     <div class="section collapsed">
       <div class="sec-head"><h2><span class="chev">▸</span>Email Signature</h2><span class="hint" id="sigHint"></span></div>
@@ -367,6 +390,7 @@ function renderProfile() {
   E('pNameStyle').value = u.user_name_style || 'first';
   E('pUsername').value = u.username   || '';
   E('pwUser').value    = u.username   || '';   // the password manager's pair (see the Change Password form)
+  E('rcUser').value    = u.username   || '';   // and the Password recovery form's
   E('pEmail').value    = u.email      || '';
   E('pPhone').value    = u.phone      || '';
   const sms = String(u.allow_sms) === '1' ? '1' : '0';
@@ -909,6 +933,47 @@ function mgBind() {
   });
 }
 
+/* ════════════════ PASSWORD RECOVERY ════════════════ */
+// Where a forgotten-password link goes. Text only: every value is set with
+// textContent / .value, never as markup.
+function renderRecovery(d) {
+  const via = d.resetVia;
+  E('rcEmail').value = d.recovery_email || '';
+  E('rcNow').textContent = via === 'recovery'
+    ? 'A forgotten-password link is emailed to your recovery address: ' + d.resetTo
+    : via === 'staff'
+      ? 'A forgotten-password link is emailed to your staff address: ' + d.resetTo
+      : 'No address is on file, so a forgotten-password link cannot be emailed to you.';
+  const warn = E('rcWarn');
+  warn.hidden = !d.inside;
+  warn.textContent = d.inside
+    ? 'That address is firm mail, which YisraCase itself reads. Add a personal address so that getting back in does not depend on firm mail.'
+      + (d.required ? ' A superuser needs one before connecting an AI app.' : '')
+    : '';
+  E('rcHint').textContent = via === 'recovery' ? 'set' : (d.inside ? 'not set — recommended' : 'not set');
+}
+async function loadRecovery() {
+  // Save stays off until the current address is on the page: saving an empty
+  // box that never loaded would remove an address the person cannot see.
+  try { renderRecovery(await api('/api/auth/recovery-email', 'GET')); E('rcSave').disabled = false; }
+  catch (err) { E('rcNow').textContent = 'Could not load: ' + (err.message || 'error'); }
+}
+async function saveRecovery() {
+  const pw = E('rcPassword').value;
+  if (!pw) return setStatus('rcStatus', 'Enter your current password', false);
+  E('rcSave').disabled = true;
+  try {
+    const d = await api('/api/auth/recovery-email', 'POST', { recovery_email: E('rcEmail').value, current_password: pw });
+    E('rcPassword').value = '';
+    renderRecovery(d);
+    setStatus('rcStatus', d.changed ? (d.recovery_email ? 'Recovery address saved' : 'Recovery address removed') : 'No change', true);
+  } catch (err) {
+    setStatus('rcStatus', err.message || 'Failed to save', false);
+  } finally {
+    E('rcSave').disabled = false;
+  }
+}
+
 /* ════════════════ BOOT ════════════════ */
 function init() {
   renderProfile();
@@ -917,6 +982,8 @@ function init() {
   E('fbSave').addEventListener('click', saveFreebusyCals);
   loadFreebusyCals(); // self-only booking calendars (fire-and-forget)
   E('pwSave').addEventListener('click', savePassword);
+  E('rcSave').addEventListener('click', saveRecovery);
+  loadRecovery();     // self-only (fire-and-forget)
   mgBind();
   loadMyAccess();     // my mailbox / phone-line access + the grants I manage (fire-and-forget)
 

@@ -24,8 +24,10 @@
 //     a superuser is REFUSED until their address is an outside one (R7);
 //   - `approve` and `resetRiskAck` are real booleans.
 //
-// Answers are JSON, never a redirect (apiSend refuses redirects) and never a
-// 401 of our own (apiSend reads any 401 as an expired login).
+// Answers are JSON, never a redirect (apiSend refuses redirects). The ONE 401
+// of our own is a superuser's password step-up (`elevation_required`), which
+// apiSend answers with its password dialog; it reads any other 401 as an
+// expired login.
 //
 // Cross-site forgery: there are no auth cookies — the JWT is a header only
 // script on our origin can attach. Framing: the pane acts only when the shell
@@ -37,7 +39,8 @@ const router = express.Router();
 
 const requireAuth = require('../lib/auth.requireAuth');
 const { makeLimiter, getClientIp, tenantKey } = require('../lib/rateLimiter');
-const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
+const { auditAdminAction, rowIsSuperuser, stepupEnabled, verifyElevationToken } = require('../lib/auth.superuser');
+const { resetAddressOf, landsInside } = require('../lib/resetAddress');
 const clients = require('../lib/mcpOauthClients');
 const svc = require('../services/mcpOauthService');
 const tokens = require('../services/mcpOauthTokens');
@@ -54,8 +57,9 @@ const LEVEL_TEXT = Object.freeze({
 });
 
 const GONE = 'This sign-in request has expired or was already answered. Start again from your AI app.';
-const RESET_FIX = 'Your YisraCase password can be reset by an email to your staff address, and that address is one YisraCase itself reads. '
-  + 'A superuser may connect an AI app only with a staff email address outside the firm\'s mail. Change it under Admin → Users, then start again from your AI app.';
+const RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
+  + 'A superuser may connect an AI app only when that link goes somewhere outside the firm\'s mail. '
+  + 'Add a recovery address under My Settings → Password recovery, then start again from your AI app.';
 
 function fail(res, status, code, message) {
   return res.status(status).json({ status: 'error', code, message });
@@ -75,29 +79,14 @@ async function audit(req, status, details) {
   }
 }
 
-/**
- * Would this person's emailed password reset land somewhere YisraCase reads?
- * FAILS CLOSED: the reset is mailed to `users.email` as stored, so a value
- * that is not one plain address (two addresses, a display name, a stray `;`)
- * may still deliver inside — it reads as inside. No address at all is the
- * one outside case that is not an address: no emailed reset can be sent.
- * Inside = a firm domain or a subdomain of one, a mailbox's own address
- * (isFirmSender), or ANY address on a domain YisraCase holds a mailbox on —
- * a catch-all delivers every such address into a box it reads.
- */
-const ONE_ADDRESS_RE = /^[^\s@<>()",;:\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-async function resetLandsInside(db, email) {
-  const addr = String(email == null ? '' : email).trim().toLowerCase();
-  if (!addr) return false;
-  if (addr.length > 254 || !ONE_ADDRESS_RE.test(addr)) return true;
-  if (await require('../services/emailCaseMatchService').isFirmSender(db, addr)) return true;   // lazy (convention)
-  const [rows] = await db.query('SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1', [addr.slice(addr.lastIndexOf('@') + 1)]);
-  return rows.length > 0;
-}
+// Would this person's emailed password reset land somewhere YisraCase reads?
+// The link goes to the recovery address when one is set, else the staff
+// address; the test and its fail-closed rule are lib/resetAddress.js.
+const resetLandsInside = (db, user) => landsInside(db, resetAddressOf(user));
 
 /**
  * Shared front of both routes. → { host, mode, user } | null (answered).
- * `user` is the fresh row: { user, username, user_auth, roles, email }.
+ * `user` is the fresh row: { user, username, user_auth, roles, email, recovery_email }.
  */
 async function consentGate(req, res) {
   res.set('Cache-Control', 'no-store');
@@ -110,7 +99,7 @@ async function consentGate(req, res) {
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself to connect an AI app.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'An AI app cannot be connected while you are viewing as someone else. Sign in as yourself.'); return null; }
   if (consentLimited(tenantKey(req, `mcp-consent-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }
-  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, email FROM users WHERE user = ?', [a.userId]);
+  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, email, recovery_email FROM users WHERE user = ?', [a.userId]);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.'); return null; }
   if (mode === 'su' && !rowIsSuperuser(user)) { fail(res, 403, 'not_open_yet', 'Connecting an AI app is not open to your account yet.'); return null; }
   return { host, mode, user };
@@ -123,7 +112,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
     const r = await tokens.readRequest(req.db, req.params.id);
     if (!r) return fail(res, 410, 'request_gone', GONE);
     if (r.host !== gate.host) return fail(res, 409, 'wrong_host', `This sign-in request was started on ${r.host}. Open YisraCase there and start again from your AI app.`);
-    const inside = await resetLandsInside(req.db, gate.user.email);
+    const inside = await resetLandsInside(req.db, gate.user);
     let clientHost = null;
     try { clientHost = new URL(r.clientId).hostname; } catch (_) { /* shown as unknown */ }
     const loopback = (u) => /^http:\/\/(localhost|127\.0\.0\.1)(?=[:/])/.test(String(u));
@@ -140,7 +129,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
       },
       user: { username: gate.user.username, email: gate.user.email || null },
       levels: LEVELS_SHIPPED.map((id) => ({ id, ...(LEVEL_TEXT[id] || { label: id, text: '' }) })),
-      reset: { inside, refused: inside && rowIsSuperuser(gate.user), fix: inside && rowIsSuperuser(gate.user) ? RESET_FIX : null },
+      reset: { inside, to: resetAddressOf(gate.user) || null, refused: inside && rowIsSuperuser(gate.user), fix: inside && rowIsSuperuser(gate.user) ? RESET_FIX : null },
     });
   } catch (err) { next(err); }
 });
@@ -183,12 +172,24 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
       return res.json({ status: 'ok', redirectUrl: out.redirectUrl });
     }
 
-    const inside = await resetLandsInside(req.db, user.email);
+    const inside = await resetLandsInside(req.db, user);
     if (inside && rowIsSuperuser(user)) {
       await audit(req, 'consent_refused', { reason: 'reset_address', host });
       return fail(res, 403, 'reset_address', RESET_FIX);
     }
     if (inside && b.resetRiskAck !== true) return fail(res, 400, 'ack_required', 'Tick the box about your password reset email to go on.');
+
+    // A superuser confirms with their password (the SU step-up, 15 minutes,
+    // per tab): a borrowed session alone must not make a lasting connection.
+    // (It still can by first moving an unprotected staff address and resetting
+    // the password — closed by P1a-3c, before the setting is ever turned on.)
+    // The shell's apiSend answers this code with the password dialog and
+    // replays the call. After every refusal above, so nobody is asked for a
+    // password and then told no.
+    if (rowIsSuperuser(user) && stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], userId, req.tenant)) {
+      await audit(req, 'consent_refused', { reason: 'no_elevation', host });
+      return res.status(401).json({ error: 'Confirm your password to connect an AI app.', code: 'elevation_required' });
+    }
 
     const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside });
     if (!out.ok) return refused(out);

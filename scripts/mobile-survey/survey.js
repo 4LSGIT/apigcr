@@ -304,7 +304,9 @@ async function walk(page, W, record) {
       if (sf) {
         await sf.evaluate(() => location.reload()); await sleep(2500);
         sf = await frameOf(page, VISIBLE_TAB_FRAME);
-        for (const [key, sec] of [['my-access', 'myAccessSection'], ['manage-access', 'manageAccessSection']]) {
+        // …and Password recovery (fixtures/api/auth/recovery-email.json: a long
+        // staff address, the firm-mail warning and the superuser line).
+        for (const [key, sec] of [['password-recovery', 'recoverySection'], ['my-access', 'myAccessSection'], ['manage-access', 'manageAccessSection']]) {
           const opened = await sf.evaluate((sec) => {
             const el = document.getElementById(sec);
             if (!el || el.hidden) return false;

@@ -37,6 +37,17 @@ Every setting has exactly one place where it is changed:
 **My Settings** (More → Settings) holds only your own things — your account,
 password, signature, your follow-ups digest (below) and who can reach which mailbox and line.
 
+**Password recovery** (in My Settings) is where a forgotten-password link is
+emailed. Until you add a recovery address the link goes to your staff address,
+which is usually firm mail — so getting back in depends on the firm's mail
+working and on nobody else reading it. Add a personal address the firm does
+not host; saving it needs your current password, and changing it ends any reset link
+already sent. It is used only for the reset link, and to tell you if it is
+later changed or removed. Your staff address, IT, and the address the link
+went to before are told whenever it changes. A superuser whose staff address
+is firm mail needs one before connecting an AI app. (YisraCase keeps a copy
+of every email it sends, the reset link included, in its own log.)
+
 ## The Firm tab
 
 The Firm tab is a page of sections: the firm's settings first, then the

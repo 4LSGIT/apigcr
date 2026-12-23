@@ -161,6 +161,7 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (draftLimited(tenantKey(req, String(req.auth.userId)))) {',
         'if (previewLimited(tenantKey(req, String(req.auth.userId)))) {',
       ],
+      'routes/auth.recovery.js': ["if (writeLimited(tenantKey(req, `recovery-email-${user.user}`))) return fail(res, 429, 'slow_down', 'Too many tries. Wait 15 minutes.');"],
       'routes/mcp.js': ["if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });"],
     });
     for (const [f, lines] of Object.entries(found)) {

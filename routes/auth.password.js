@@ -3,7 +3,9 @@
 /**
  * Password Routes
  * ----------------------------------------
- * POST /auth/forgot-password    (public)  — send reset email
+ * POST /auth/forgot-password    (public)  — send reset email, to the recovery
+ *                                           address when one is set, else the
+ *                                           staff address (lib/resetAddress.js)
  * POST /auth/reset-password     (public)  — consume token, set new password
  * POST /api/auth/change-password (JWT)    — logged-in password change
  *
@@ -27,6 +29,7 @@ const router = express.Router();
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const emailService = require("../services/emailService");
 const { cfg } = require("../lib/firmConfig");
+const { resetAddressOf } = require("../lib/resetAddress");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -72,12 +75,14 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
   try {
     // Look up by username OR email
     const [rows] = await req.db.query(
-      "SELECT user, username, email FROM users WHERE username = ? OR email = ? LIMIT 1",
+      "SELECT user, username, email, recovery_email FROM users WHERE username = ? OR email = ? LIMIT 1",
       [identifier, identifier]
     );
 
-    if (!rows.length || !rows[0].email) {
-      // No user or no email on file — still return generic response
+    // Where the link goes: the recovery address when set, else the staff one.
+    const sendTo = rows.length ? resetAddressOf(rows[0]) : "";
+    if (!sendTo) {
+      // No user or no address on file — still return generic response
       return res.json(genericOk);
     }
 
@@ -100,7 +105,7 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     // ── Post-response emails ──
     emailService.sendEmail(req.db, {
       from: FROM_EMAIL(),
-      to: user.email,
+      to: sendTo,
       subject: "Password Reset Request",
       sent_by: 0,
       html: `
@@ -118,7 +123,7 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       to: IT_EMAIL(),
       subject: `Password Reset Requested: ${user.username}`,
       sent_by: 0,
-      text: `User "${user.username}" (email: ${user.email}) requested a password reset at ${new Date().toISOString()}.`
+      text: `User "${user.username}" (email: ${user.email || "none"}) requested a password reset at ${new Date().toISOString()}. The link was sent to their ${user.recovery_email ? "recovery address" : "staff address"}.`
     }).catch(err => console.error("Failed to send IT notification:", err.message));
 
   } catch (err) {

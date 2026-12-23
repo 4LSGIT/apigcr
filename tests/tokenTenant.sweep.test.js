@@ -277,13 +277,14 @@ describe('every verify is checked', () => {
 describe('every function that takes a tenant is handed one by its callers', () => {
   const allCalls = (name) => everywhere(name).filter((c) => !new RegExp(`function\\s+${name.split('.').pop()}\\($`).test(SRC.get(c.file).slice(0, SRC.get(c.file).indexOf(c.text) + name.length + 1).slice(-(name.length + 10))));
 
-  test('verifyElevationToken: seven callers, each passing its request\'s or its ctx\'s tenant', () => {
+  test('verifyElevationToken: eight callers, each passing its request\'s or its ctx\'s tenant', () => {
     const cs = allCalls('verifyElevationToken').filter((c) => !/^verifyElevationToken\(token, userId, tenant\)$/.test(c.text));
     expect(cs.map((c) => [c.file, c.text.replace(/\s+/g, ' ').split(',').pop().trim()]).sort()).toEqual([
       ['lib/auth.superuser.js', 'req.tenant)'],
       ['routes/api.mail.js', 'req.tenant)'],
       ['routes/api.mail.js', 'req.tenant)'],
       ['routes/api.mailboxes.js', 'req.tenant)'],
+      ['routes/api.mcpOauthConsent.js', 'req.tenant)'],
       ['routes/api.phoneComms.js', 'req.tenant)'],
       ['services/casey/loop.js', 'tenant)'],
       ['services/casey/tools/whoami.js', 'ctx.tenant)'],

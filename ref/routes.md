@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-23T17:14:21.655Z_  
-_908 routes total — DELETE: 74, GET: 376, PATCH: 62, POST: 351, PUT: 42, _ALL: 3_
+_Generated 2026-12-23T22:14:13.048Z_  
+_910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
 
@@ -94,6 +94,8 @@ _908 routes total — DELETE: 74, GET: 376, PATCH: 62, POST: 351, PUT: 42, _ALL:
 | PATCH | `/api/assets/:id` | `jwtOrApiKey` | — |
 | GET | `/api/assets/collections` | `jwtOrApiKey` | — |
 | POST | `/api/auth/change-password` | `jwtOrApiKey` | — |
+| GET | `/api/auth/recovery-email` | `staffAuth` | — |
+| POST | `/api/auth/recovery-email` | `staffAuth` | — |
 | POST | `/api/auth/update-profile` | `jwtOrApiKey` | — |
 | GET | `/api/availability` | `jwtOrApiKey` | — |
 | GET | `/api/availability-blocks` | `jwtOrApiKey` | — |
@@ -1173,4 +1175,4 @@ _908 routes total — DELETE: 74, GET: 376, PATCH: 62, POST: 351, PUT: 42, _ALL:
 
 ---
 
-_908 routes total — DELETE: 74, GET: 376, PATCH: 62, POST: 351, PUT: 42, _ALL: 3_
+_910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_

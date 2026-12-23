@@ -188,6 +188,8 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
     signatures: [], defaultEmail: null,
     meRow: { user: me, user_gcal_id: `cal-${me}@group.calendar.google.com`, freebusy_calendar_ids: JSON.stringify(['a@4lsg.com']) },
     fail: {},
+    // routes/auth.recovery.js, as it answers a person with a firm staff address and no recovery address
+    recovery: { recovery_email: null, resetTo: ME[me].email, resetVia: 'staff', inside: true, required: me === SU },
     ...personal,
   };
   const err = (status, body) => {
@@ -227,6 +229,15 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
         user: { ...ME[me], ...payload, user_name: payload.user_fname } };
     }
     if (key === 'POST /api/auth/change-password') return { status: 'success', message: 'Password changed successfully.' };
+    if (key === 'GET /api/auth/recovery-email') return { status: 'ok', ...P.recovery };
+    if (key === 'POST /api/auth/recovery-email') {
+      const a = String(payload.recovery_email || '').trim().toLowerCase();
+      const changed = (a || null) !== P.recovery.recovery_email;
+      P.recovery = a
+        ? { ...P.recovery, recovery_email: a, resetTo: a, resetVia: 'recovery', inside: false }
+        : { ...P.recovery, recovery_email: null, resetTo: ME[me].email, resetVia: 'staff', inside: true };
+      return { status: 'ok', changed, ...P.recovery };
+    }
     unscripted.push(key);
     throw err(404, { status: 'error', message: 'unscripted: ' + key });
   }
@@ -313,9 +324,9 @@ describe('personal only', () => {
     W.mbGrant(RENA, 1, { can_read: true });
     const t = await boot(me);
     const grants = { [SS]: ['GET /api/mailboxes/2/grants'], [SB]: ['GET /api/mailboxes/4/grants'] }[me] || [];
-    expect(t.since(0).sort()).toEqual(['GET /api/me/signatures', 'GET /api/users/me', 'GET /api/mailboxes', 'GET /api/phone-lines/readable', ...grants].sort());
+    expect(t.since(0).sort()).toEqual(['GET /api/me/signatures', 'GET /api/users/me', 'GET /api/auth/recovery-email', 'GET /api/mailboxes', 'GET /api/phone-lines/readable', ...grants].sort());
     expect(t.$$('.sec-head h2').map((h) => h.textContent.replace('▸', '').trim()))
-      .toEqual(['My Account', 'Change Password', 'Email Signature', 'My access', 'Manage access']);
+      .toEqual(['My Account', 'Change Password', 'Password recovery', 'Email Signature', 'My access', 'Manage access']);
     expect(t.$('#content').style.display).toBe('');
     expect(t.$('#loading').style.display).toBe('none');
   });
@@ -465,6 +476,79 @@ describe('personal sections still work', () => {
     expect(t.text('#pwStatus')).toBe('Current password is incorrect');
   });
 
+  // ── Password recovery (routes/auth.recovery.js) ──
+  test('Password recovery: says where a reset goes today, warns when that is firm mail, and tells a superuser they need one', async () => {
+    const t = await boot(SB);
+    expect(t.calls.filter((c) => c.endpoint === '/api/auth/recovery-email')).toEqual([{ method: 'GET', endpoint: '/api/auth/recovery-email', payload: null }]);
+    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your staff address: sb@4lsg.com');
+    expect(t.$('#rcWarn').hidden).toBe(false);
+    expect(t.text('#rcWarn')).toMatch(/firm mail/);
+    expect(t.text('#rcWarn')).not.toMatch(/superuser/);
+    expect(t.text('#rcHint')).toBe('not set — recommended');
+    expect(t.$('#rcEmail').value).toBe('');
+    const su = await boot(SU);
+    expect(su.text('#rcWarn')).toMatch(/A superuser needs one before connecting an AI app\.$/);
+  });
+
+  test('Password recovery: one already set is shown, with no warning; none on file says so', async () => {
+    const t = await boot(SB, { personal: { recovery: { recovery_email: 'sb@home.example.test', resetTo: 'sb@home.example.test', resetVia: 'recovery', inside: false, required: false } } });
+    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your recovery address: sb@home.example.test');
+    expect(t.$('#rcWarn').hidden).toBe(true);
+    expect(t.text('#rcHint')).toBe('set');
+    expect(t.$('#rcEmail').value).toBe('sb@home.example.test');
+    const none = await boot(SB, { personal: { recovery: { recovery_email: null, resetTo: null, resetVia: 'none', inside: false, required: false } } });
+    expect(none.text('#rcNow')).toMatch(/^No address is on file/);
+    expect(none.text('#rcHint')).toBe('not set');
+  });
+
+  test('Password recovery: saving needs the current password; it posts both, clears the password and repaints; removing works; a server refusal shows', async () => {
+    const t = await boot(SB);
+    t.$('#rcEmail').value = '  SB@Home.example.test ';
+    let n = t.calls.length;
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.calls.length).toBe(n);
+    expect(t.text('#rcStatus')).toBe('Enter your current password');
+    t.$('#rcPassword').value = 'old1';
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/recovery-email', payload: { recovery_email: 'SB@Home.example.test', current_password: 'old1' } }]);
+    expect(t.text('#rcStatus')).toBe('Recovery address saved');
+    expect(t.$('#rcPassword').value).toBe('');
+    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your recovery address: sb@home.example.test');
+    expect(t.$('#rcWarn').hidden).toBe(true);
+    expect(t.$('#rcSave').disabled).toBe(false);
+
+    t.$('#rcPassword').value = 'old1';
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.text('#rcStatus')).toBe('No change');
+
+    t.$('#rcEmail').value = ''; t.$('#rcPassword').value = 'old1';
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.text('#rcStatus')).toBe('Recovery address removed');
+    expect(t.$('#rcWarn').hidden).toBe(false);
+
+    t.P.fail['POST /api/auth/recovery-email'] = [403, 'That is not your current password.'];
+    t.$('#rcEmail').value = 'sb@home.example.test'; t.$('#rcPassword').value = 'wrong';
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.text('#rcStatus')).toBe('That is not your current password.');
+    expect(t.$('#rcSave').disabled).toBe(false);
+  });
+
+  test('Password recovery: an address is never markup — it is shown as text; a load failure says so', async () => {
+    const t = await boot(SB, { personal: { recovery: { recovery_email: '<img src=x onerror=1>@home.example.test', resetTo: '<img src=x onerror=1>@home.example.test', resetVia: 'recovery', inside: false, required: false } } });
+    expect(t.$('#rcNow').querySelector('img')).toBeNull();
+    expect(t.text('#rcNow')).toMatch(/<img src=x onerror=1>@home\.example\.test$/);
+    const bad = await boot(SB, { personal: { fail: { 'GET /api/auth/recovery-email': [500, 'boom'] } } });
+    expect(bad.text('#rcNow')).toBe('Could not load: boom');
+    // …and Save stays off: an empty box that never loaded must not remove an address nobody can see
+    expect(bad.$('#rcSave').disabled).toBe(true);
+    expect(t.$('#rcSave').disabled).toBe(false);
+  });
+
   /*
    * AUTOFILL CONTAINMENT (the comms.html report, 2026-11-05). Nothing else on
    * this page is a form, so a password field outside one lets Chrome's
@@ -480,7 +564,17 @@ describe('personal sections still work', () => {
     expect(t.$('#pwNew').closest('form')).toBe(form);
     expect(t.$('#pwConfirm').closest('form')).toBe(form);
     const unames = t.$$('input[autocomplete="username"]');
-    expect(unames.map((i) => i.id)).toEqual(['pwUser']);
+    expect(unames.map((i) => i.id)).toEqual(['pwUser', 'rcUser']);
+    // the Password recovery form: the same containment, its own form and pair
+    const rc = t.$('#rcPassword').closest('form');
+    expect(rc).toBeTruthy();
+    expect(rc).not.toBe(form);
+    expect(t.$('#rcEmail').closest('form')).toBe(rc);
+    expect(unames[1].closest('form')).toBe(rc);
+    expect(unames[1].hidden).toBe(true);
+    expect(t.w.getComputedStyle(unames[1]).display).toBe('none');
+    expect(unames[1].value).toBe('sb');
+    expect(rc.querySelectorAll('button, input[type=submit]').length).toBe(0);
     expect(unames[0].closest('form')).toBe(form);
     expect(unames[0].hidden).toBe(true);
     expect(t.w.getComputedStyle(unames[0]).display).toBe('none');   // never a stray empty box
@@ -534,9 +628,9 @@ describe('personal sections still work', () => {
     const secs = t.$$('.section');
     expect(secs.every((s) => s.classList.contains('collapsed'))).toBe(true);
     secs[0].querySelector('.sec-head').click();
-    expect(secs.map((s) => s.classList.contains('collapsed'))).toEqual([false, true, true, true, true]);
+    expect(secs.map((s) => s.classList.contains('collapsed'))).toEqual([false, true, true, true, true, true]);
     t.$('#myAccessSection .sec-head').click();
-    expect(secs.map((s) => s.classList.contains('collapsed'))).toEqual([true, true, true, false, true]);
+    expect(secs.map((s) => s.classList.contains('collapsed'))).toEqual([true, true, true, true, false, true]);
     t.$('#myAccessSection .sec-head').click();
     expect(secs.every((s) => s.classList.contains('collapsed'))).toBe(true);
   });

@@ -165,7 +165,7 @@
 
     needsAck = !!d.reset.inside && !d.reset.refused;
     E('resetWarn').hidden = !needsAck;
-    E('resetEmail').textContent = d.user.email || 'your staff address';
+    E('resetEmail').textContent = d.reset.to || d.user.email || 'your staff address';
     E('resetAck').checked = false;
     E('resetStop').hidden = !d.reset.refused;
     E('resetStop').textContent = d.reset.refused ? (d.reset.fix || 'Your account cannot connect an AI app yet.') : '';
