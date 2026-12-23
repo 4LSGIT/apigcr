@@ -122,6 +122,7 @@ const phoneService    = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
 const { getSettings } = require('../services/settingsService');
 const { FIRM_TZ }     = require('../services/timezoneService');
+const { workingName } = require('../lib/staffName');
 const { alert }       = require('../lib/alerting');
 const dbLock          = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
@@ -334,7 +335,7 @@ async function loadOtherUpcoming(db, appt) {
     `SELECT a.appt_type AS type,
             DATE_FORMAT(a.appt_date, '%Y-%m-%d %H:%i') AS start,
             a.appt_manage_token AS manage_token,
-            u.user_real_name, u.user_name
+            u.user_fname, u.user_lname, u.user_name
        FROM appts a
        LEFT JOIN users u ON u.user = a.appt_with
       WHERE a.appt_client_id = ?
@@ -348,7 +349,7 @@ async function loadOtherUpcoming(db, appt) {
   return rows.map(r => ({
     type:          r.type || null,
     start:         r.start,                              // 'YYYY-MM-DD HH:mm' firm-local
-    provider_name: r.user_real_name || r.user_name || null,
+    provider_name: workingName(r),                         // lib/staffName: never user_real_name
     manage_token:  r.manage_token || null,               // null → page renders text, no link
   }));
 }
@@ -368,7 +369,7 @@ async function loadApptByToken(db, token) {
             a.appt_view_id, a.appt_source, a.brand_id,
             DATE_FORMAT(a.appt_date, '%Y-%m-%d %H:%i') AS appt_start,
             c.contact_fname,
-            u.user_real_name, u.user_name,
+            u.user_fname, u.user_lname, u.user_name,
             bv.logo_url      AS view_logo_url,
             bv.logo_link_url AS view_logo_link_url,
             bv.accent_color  AS view_accent_color
@@ -631,7 +632,7 @@ router.get('/api/m/:token', async (req, res) => {
         platform:      appt.appt_platform,
         start:         appt.appt_start,            // 'YYYY-MM-DD HH:mm' firm-local
         length:        Number(appt.appt_length) || null,
-        provider_name: appt.user_real_name || appt.user_name || null,
+        provider_name: workingName(appt),   // lib/staffName: never user_real_name
         contact_first: appt.contact_fname || null,
       },
       // Per-action flags (2026-09 policy split). can_modify is kept as the

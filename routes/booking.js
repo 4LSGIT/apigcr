@@ -145,6 +145,7 @@ const SLUG_RE  = /^[a-zA-Z0-9_-]{1,100}$/;
 // The tag's shape lives in lib/bookingSrc.js (shared with the default tag on
 // a pinned booking address, services/hostRouteService.js).
 const { normalizeSrcTag } = require('../lib/bookingSrc');
+const { workingName } = require('../lib/staffName');
 // appts.appt_source is varchar(60) under the relaxed sql_mode (silent
 // truncation); SLUG_RE allows 100, so the BASE is cut to keep the whole tag.
 const APPT_SOURCE_MAX = 60;
@@ -439,7 +440,7 @@ router.get('/api/book/:slug/config', async (req, res) => {
     let providers = null;
     if (view.provider_mode === 'client_choice') {
       const [rows] = await req.db.query(
-        'SELECT user, user_real_name, user_name FROM users WHERE user IN (?)',
+        'SELECT user, user_fname, user_lname, user_name FROM users WHERE user IN (?)',
         [view._provider_ids]
       );
       const byId = new Map(rows.map(r => [Number(r.user), r]));
@@ -447,7 +448,7 @@ router.get('/api/book/:slug/config', async (req, res) => {
         .filter(id => byId.has(id))
         .map(id => {
           const u = byId.get(id);
-          return { id, name: u.user_real_name || u.user_name || `Provider ${id}` };
+          return { id, name: workingName(u) || `Provider ${id}` };   // lib/staffName: never user_real_name
         });
     }
 

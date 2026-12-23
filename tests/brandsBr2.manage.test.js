@@ -68,18 +68,18 @@ let ipN = 0;
 function world(o = {}) {
   appt = { appt_id: 700, appt_client_id: 55, appt_case_id: '', appt_status: 'Scheduled', appt_type: 'Mediation', appt_platform: 'Zoom',
     appt_length: 30, appt_with: 9, appt_view_id: 5, appt_source: null, brand_id: null, appt_start: tomorrow10(),
-    contact_fname: 'Dana', user_real_name: 'Stuart', user_name: 'ss',
+    contact_fname: 'Dana', user_fname: 'Stuart', user_lname: null, user_name: 'ss', user_real_name: 'Not Shown',
     view_logo_url: null, view_logo_link_url: null, view_accent_color: null, ...(o.appt || {}) };
   db = makeDb({
     contacts: CONTACTS, brands: { 3: BRAND }, appts: {}, ...o,
     extra: [
+      ...(o.extra || []),   // first: a test may replace a statement below
       [TOKEN_SELECT, (p) => [p[0] === TOKEN ? [{ ...appt }] : []]],
       [/FROM appts a LEFT JOIN users u ON u\.user = a\.appt_with WHERE a\.appt_client_id = \?/, () => [[]]],
       [/^SELECT GET_LOCK/, () => [[{ lockAcquired: 1 }]]],
       [/^SELECT RELEASE_LOCK/, () => [[{ r: 1 }]]],
       [/^SELECT appt_status FROM appts WHERE appt_id/, () => [[{ appt_status: appt.appt_status }]]],
       [/^SELECT appt_manage_token FROM appts WHERE appt_id = \? LIMIT 1$/, () => [[{ appt_manage_token: 'c'.repeat(32) }]]],
-      ...(o.extra || []),
     ],
   });
   return db;
@@ -127,6 +127,24 @@ describe('GET /api/m/:token', () => {
     expect(db.settingsAsked).toEqual([['manage_cutoff_min', 'manage_horizon_days', 'manage_reschedule_template', 'manage_cancel_template',
       'manage_fallback_url', 'manage_allow_cancel', 'manage_allow_reschedule', 'manage_allow_rebook',
       'fe-firm_logo_url', 'fe-firm_site_url', 'fe-firm_phone']]);
+  });
+
+  // "With …" is lib/staffName workingName — the name the provider works under,
+  // never users.user_real_name (which may differ on purpose). Both reads return
+  // ONLY the columns they select (tests/helpers/projectedRow.js).
+  test('the provider is named as they work, here and on the client\'s other appointments', async () => {
+    const { projectedRow } = require('./helpers/projectedRow');
+    const charlie = { user_fname: 'Charlie', user_lname: 'Green', user_name: 'CG', user_real_name: 'Charlie Grunberger' };
+    const desk = { user_fname: null, user_lname: null, user_name: 'Front Desk', user_real_name: 'Someone Else' };
+    world({ extra: [
+      [TOKEN_SELECT, (p, flat) => [[projectedRow(flat, { a: appt, c: appt, u: charlie, bv: { logo_url: null, logo_link_url: null, accent_color: null } }, { appt_start: appt.appt_start })]]],
+      [/FROM appts a LEFT JOIN users u ON u\.user = a\.appt_with WHERE a\.appt_client_id = \?/, (p, flat) => [[charlie, desk, null].map((u, i) =>
+        projectedRow(flat, { a: { appt_type: 'Consult', appt_manage_token: null }, u: u || { user_fname: null, user_lname: null, user_name: null } }, { start: `2031-01-0${i + 1} 10:00` }))]],
+    ] });
+    const r = await getSummary();
+    expect(r.appt.provider_name).toBe('Charlie Green');
+    expect(r.others.map((o) => o.provider_name)).toEqual(['Charlie Green', 'Front Desk', null]);
+    expect(JSON.stringify(r)).not.toMatch(/Grunberger|Someone Else/);
   });
 
   test('REGRESSION a brand_id naming no row → the firm\'s response', async () => {

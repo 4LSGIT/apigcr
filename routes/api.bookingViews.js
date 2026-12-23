@@ -46,6 +46,7 @@ const router  = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const calendarTypeService = require('../services/calendarTypeService');
 const brandService = require('../services/brandService');
+const { workingName } = require('../lib/staffName');
 
 const SLUG_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 
@@ -375,14 +376,14 @@ function rowOut(row) {
 router.get('/api/booking-views/providers', jwtOrApiKey, async (req, res) => {
   try {
     const [rows] = await req.db.query(
-      `SELECT user, user_real_name, user_name
+      `SELECT user, user_fname, user_lname, user_name
          FROM users
         WHERE does_appts = 1
-        ORDER BY user_real_name, user_name, user`
+        ORDER BY user_fname, user_lname, user_name, user`
     );
     const providers = rows.map(r => ({
       id:   Number(r.user),
-      name: r.user_real_name || r.user_name || `Provider ${r.user}`,
+      name: workingName(r) || `Provider ${r.user}`,   // lib/staffName: never user_real_name
     }));
     res.json({ status: 'success', providers });
   } catch (err) {

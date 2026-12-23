@@ -65,6 +65,7 @@ jest.mock('../lib/alerting', () => ({ alert: jest.fn(() => Promise.resolve()) })
 const apptService = require('../services/apptService');
 const smsService  = require('../services/phoneService');
 const { alert }   = require('../lib/alerting');
+const { projectedRow } = require('./helpers/projectedRow');
 
 const calendarTypeService = require('../services/calendarTypeService');
 beforeAll(() => calendarTypeService._primeCache(require('./fixtures/calendar_item_types.seed.json')));
@@ -106,9 +107,10 @@ function apptRow(overrides = {}) {
 }
 
 const USERS = new Map([
-  [1,  { user: 1,  phone: SS_PHONE, user_real_name: 'Stuart Sandweiss', user_fname: 'Stuart' }],
-  [22, { user: 22, phone: RG_PHONE, user_real_name: 'Rena Grunberger',  user_fname: 'Rena' }],
-  [9,  { user: 9,  phone: '',       user_real_name: 'No Phone',         user_fname: 'No' }],
+  // user_real_name is a DIFFERENT name on purpose: the alert names a provider by lib/staffName workingName.
+  [1,  { user: 1,  phone: SS_PHONE, user_real_name: 'Other One',   user_fname: 'Stuart', user_lname: 'Sandweiss',  user_name: 'SS' }],
+  [22, { user: 22, phone: RG_PHONE, user_real_name: 'Other Two',   user_fname: 'Rena',   user_lname: 'Grunberger', user_name: 'RG' }],
+  [9,  { user: 9,  phone: '',       user_real_name: 'Other Three', user_fname: 'No',     user_lname: 'Phone',      user_name: 'NP' }],
 ]);
 
 function makeDb(seed = apptRow()) {
@@ -138,13 +140,10 @@ function makeDb(seed = apptRow()) {
       return [u ? [{ phone: u.phone }] : []];
     }
     // notifyStaffOfClientAction — facts + recipient phones
-    if (/^SELECT a\.appt_type, a\.appt_date, a\.appt_with, c\.contact_name, u\.user_real_name/i.test(flat)) {
-      const u = USERS.get(Number(row.appt_with));
-      return [[{
-        appt_type: row.appt_type, appt_date: row.appt_date, appt_with: row.appt_with,
-        contact_name: row.contact_name,
-        provider_name: u?.user_real_name ?? null, provider_fname: u?.user_fname ?? null,
-      }]];
+    if (/^SELECT a\.appt_type, a\.appt_date, a\.appt_with, c\.contact_name, u\./i.test(flat)) {
+      // only the columns the statement selects (tests/helpers/projectedRow.js)
+      const u = USERS.get(Number(row.appt_with)) || { user_fname: null, user_lname: null, user_name: null, user_real_name: null };
+      return [[projectedRow(flat, { a: row, c: row, u })]];
     }
     if (/^SELECT user, phone FROM users WHERE user IN \(\?\)$/i.test(flat)) {
       const ids = params[0];
@@ -241,6 +240,8 @@ describe('cancelAppt → provider notice', () => {
     const toProvider = smsService.sendSms.mock.calls.filter((c) => c[2] === SS_PHONE);
     expect(toProvider).toHaveLength(1);
     expect(toProvider[0][3]).toMatch(/^Client cancel: /);   // the office alert, not this notice
+    // …which names the provider as they work (lib/staffName workingName), never by users.user_real_name
+    expect(toProvider[0][3]).toMatch(/^Client cancel: test tester canceled .+ with Stuart Sandweiss, was /);
     // The office alert also sends from the staff line — before 2026-10-14 it
     // read sms_default_from alone and texted Stuart from his own number.
     expect(toProvider[0][1]).toBe(STAFF_LINE);

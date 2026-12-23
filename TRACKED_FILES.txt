@@ -2269,6 +2269,7 @@ tests/processAlertMeta.test.js
 tests/processJobs.longJobConnection.test.js
 tests/processJobs.settingRefs.test.js
 tests/processJobs.targeted.test.js
+tests/providerWorkingName.test.js
 tests/publicHosts.test.js
 tests/publicOriginLinks.test.js
 tests/queryAiLoadOrder.test.js

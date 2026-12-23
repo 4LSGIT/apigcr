@@ -11,7 +11,7 @@ Users are the firm's staff members — attorneys, paralegals, assistants, and an
 | User ID | A small integer (1, 2, 3…) in the `user` column. Used as a foreign key throughout the system. |
 | Username | Login username (`username`) |
 | Display name | `user_name` — what appears in the interface and on log entries. **Stored and editable**, not computed |
-| First / Last name | `user_fname` / `user_lname`, stored separately |
+| First / Last name | `user_fname` / `user_lname`, stored separately. Together they are the name clients see for a provider — the booking page's list, *With …* on the manage page — and the office's booking alerts use; without either, the display name |
 | Title | `user_title` — Mr., Mrs., Ms., as typed (include the period). Optional |
 | Preferred name | `user_pname`. Optional |
 | Greet as | `user_name_style` — how the app (*Hi, …!* in the header) and the system's own emails and texts greet this person: **First name** (default), **Preferred name**, **Title + last name**, or **Full name**. With no preferred name, or no title, it falls back to the first name. It does not change how messages to clients name them: a template chooses that ([`{{staff.X}}`](../03-YisraFlow/06-variables-templating.md#the-person-a-message-is-from--staffx)) |

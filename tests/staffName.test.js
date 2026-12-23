@@ -118,10 +118,12 @@ describe('every users SELECT behind a goesBy reads all six columns', () => {
     const walk = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((e) =>
       (e.isDirectory() ? walk(path.join(dir, e.name)) : (e.name.endsWith('.js') ? [path.join(dir, e.name)] : [])));
     const callers = ['lib', 'routes', 'services'].flatMap(walk)
-      .filter((f) => f !== path.join('lib', 'staffName.js') && /\b(?:goesBy|formalName|preferredName)\(/.test(read(f))).sort();
+      .filter((f) => f !== path.join('lib', 'staffName.js') && /\b(?:goesBy|formalName|preferredName|workingName)\(/.test(read(f))).sort();
     expect(callers).toEqual([
       'lib/internal_functions/tasks.js', 'lib/internal_functions/users.js', 'lib/staffRef.js',
       'routes/api.featureRequests.js', 'routes/api.firmData.js', 'routes/api.users.js', 'routes/auth.profile.js',   // the last three: SELECT *
+      // workingName (first, last, display name only): tests/providerWorkingName.test.js
+      'routes/api.bookingViews.js', 'routes/booking.js', 'routes/manage.js', 'services/apptService.js',
       'services/eventService.js', 'services/followupDigestService.js', 'services/issueReportService.js', 'services/taskService.js',   // taskService: run_task_digest's row
     ].sort());
     for (const f of ['routes/api.firmData.js', 'routes/api.users.js', 'routes/auth.profile.js']) {

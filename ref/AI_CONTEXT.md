@@ -2947,9 +2947,12 @@ both refuse 'digest' with an empty `task_remind_freq`.
 header (`currentUser.goes_by`, set as text, never HTML), the task
 digest + its SMS, the follow-ups and events digests, issue replies;
 `formalName` (title + last name, else first + last as edited; ignores the style) is
-`{{staff.formal_name}}`. Both fall back and are never blank, and neither reads
+`{{staff.formal_name}}`; `workingName` (first + last as edited, else `user_name`; no title, no
+style) is the provider's name wherever a client or the office reads one — the booking
+page's provider list, "With …" on the manage page, the Booking Views editor, the office's
+booking alerts. All fall back and are never blank, and none reads
 `user_real_name` (it may hold a different name on purpose; `{{staff.name}}` shows it). A new staff
-greeting selects `NAME_COLS` and calls `goesBy`.
+greeting selects `NAME_COLS` and calls `goesBy`; a new place that shows a provider's name calls `workingName`.
 **Session-key tasks (D3, §30):** `routes/api.keyTasks.js` — a `tasks.own`
 key creates tasks (owned via `tasks.task_session_key_id`, NEVER
 task_source) and manages only its own (else 404). task_source

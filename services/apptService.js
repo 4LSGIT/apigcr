@@ -25,6 +25,7 @@ const { DateTime } = require('luxon');
 const { alert } = require('../lib/alerting');
 const { generateToken } = require('../lib/token');
 const domainEvents = require('../lib/domainEvents');
+const { workingName } = require('../lib/staffName');
 // U2 — the item-type registry (calendar_item_types). Resolves appt_type free
 // text to type_key at WRITE time; fail-soft (registry read failure → NULL
 // key, never a failed create).
@@ -742,7 +743,7 @@ function notifyStaffOfClientAction(db, { event, source, apptId, oldStart = null,
     const [[info]] = await db.query(
       `SELECT a.appt_type, a.appt_date, a.appt_with,
               c.contact_name,
-              u.user_real_name AS provider_name, u.user_fname AS provider_fname
+              u.user_fname, u.user_lname, u.user_name
        FROM appts a
        LEFT JOIN contacts c ON a.appt_client_id = c.contact_id
        LEFT JOIN users    u ON a.appt_with      = u.user
@@ -764,7 +765,7 @@ function notifyStaffOfClientAction(db, { event, source, apptId, oldStart = null,
     }
 
     const client   = (info.contact_name || '').trim() || `contact for appt ${apptId}`;
-    const provider = (info.provider_name || info.provider_fname || '').trim() || `provider ${info.appt_with}`;
+    const provider = workingName(info) || `provider ${info.appt_with}`;   // lib/staffName: never user_real_name
     const type     = (info.appt_type || 'appointment').trim();
     const when     = friendlyApptDateTime(info.appt_date);
     const oldWhen  = resolvedOldStart ? friendlyApptDateTime(resolvedOldStart) : '';
