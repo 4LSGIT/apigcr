@@ -922,7 +922,7 @@ body. Governing migrations in `ref/migrations/`.*
   comes behind an UNTRUSTED DATA line; results are cut at 60 KB of bytes; one
   JSON-RPC message per request. Never a JWT, never a machine key, never the
   acting tools (api_get / api_write — S5b; the user-bound credential they wait
-  for is designed in `ref/MCP_OAUTH_DESIGN.md`, nothing built). Dev sessions: `claude mcp add
+  for is designed in `ref/MCP_OAUTH_DESIGN.md`; only the tables' migration is written). Dev sessions: `claude mcp add
   --transport http yisracase https://app.4lsg.com/mcp --header
   "X-Readonly-Api-Key: ycro_…"` — local or user scope, never `--scope project`.
   Design §9 S5a; manual 08-Admin-Tools/02.

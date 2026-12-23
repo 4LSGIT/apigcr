@@ -801,6 +801,7 @@ ref/migrations/2026-12-23_court_fee_extension.console.js
 ref/migrations/2026-12-23_court_installments.console.js
 ref/migrations/2026-12-23_court_petition_intake.console.js
 ref/migrations/2026-12-23_court_staff_notices.console.js
+ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql
 ref/migrations/2026-12-23_payment_failed.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/S1_notes_migration.sql
@@ -1117,6 +1118,7 @@ scripts/leadListPtTableDrop.js
 scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
+scripts/mcpOauthP1a1Migrate.js
 scripts/mobile-survey/README.md
 scripts/mobile-survey/commsDensity.js
 scripts/mobile-survey/fixtures/api/admin/scratch.json
@@ -2207,6 +2209,8 @@ tests/manualsRoute.test.js
 tests/mapperRules.test.js
 tests/mascotSkins.test.js
 tests/mcpAudit.mysql.test.js
+tests/mcpOauthP1a1Migrate.mysql.test.js
+tests/mcpOauthP1a1Migrate.test.js
 tests/mcpServer.test.js
 tests/mobileSurveyRetry.test.js
 tests/moduleLoad.smoke.test.js

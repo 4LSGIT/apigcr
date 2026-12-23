@@ -150,6 +150,14 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       'live-test', 'fire-next', 'resume', 'replay', 'test-step',
     ]);
   });
+  test('the OAuth connector\'s routes are closed before they exist; look-alike paths are not caught', () => {
+    for (const [m, p] of [['POST', '/oauth/token'], ['GET', '/oauth/authorize'], ['POST', '/oauth/revoke'], ['POST', '/api/mcp-oauth/consent'], ['DELETE', '/api/mcp-oauth/grants/:id']]) {
+      expect([m, p, staff(m, p).proposable, staff(m, p).autoGet || false]).toEqual([m, p, false, false]);
+    }
+    const key = (m, p) => S.NEVER_PROPOSABLE.slice(-2).some((re) => re.test(`${m} ${p}`));
+    for (const p of ['/oauth-x', '/oauthx/y', '/api/mcp-oauthx', '/api/oauth/x', '/x/oauth/y']) expect([p, key('POST', p)]).toEqual([p, false]);
+  });
+
   test('never proposable', () => {
     expect(S.NEVER_PROPOSABLE.map(r => r.source)).toEqual([
       '^\\S+ \\/admin\\/db(\\/|$)', '^\\S+ \\/admin\\/api-tester(\\/|$)', '^\\S+ \\/admin\\/elevate$', '^\\S+ \\/db-jwt$',
@@ -158,7 +166,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^\\S+ \\/hooks(\\/|$)', '^\\S+ \\/webhooks(\\/|$)', '^\\S+ \\/auth(\\/|$)',
       '^\\S+ \\/login$', '^\\S+ \\/api\\/auth(\\/|$)', '^\\S+ \\/api\\/impersonation(\\/|$)',
       '^\\S+ \\/api\\/assistant(\\/|$)', '^\\S+ \\/api\\/casey(\\/|$)', '^\\S+ \\/api\\/readonly(\\/|$)',
-      '^\\S+ \\/api\\/temp(\\/|$)',
+      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
     ]);
   });
   test('secret returning', () => {

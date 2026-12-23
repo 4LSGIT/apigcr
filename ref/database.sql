@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-22T19:43:41.772Z
+-- Generated: 2026-12-23T14:20:10.739Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:0be8b26f3330f7edac2fadb4ed96077e
+-- Fingerprint: sha256:646b2c37781fb4a683953e73b2c0d8c6
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4511,7 +4511,6 @@ CREATE TABLE `users` (
   `default_email` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `phone` char(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `allow_sms` tinyint(1) NOT NULL DEFAULT '0',
-  `password` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `ringcentral` tinyint(1) NOT NULL,
   `task_remind_freq` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,

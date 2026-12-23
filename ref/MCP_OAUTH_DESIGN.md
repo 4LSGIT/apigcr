@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P0 (design). Nothing is built.** Manager: the MCP OAuth arc; state in
+Status: **P1a in progress — the tables' migration is written (§12); no route, nothing a user can reach.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -154,7 +154,7 @@ Here YC is the **authorization server** and the protected resource.
 | Prompt injection — client email or form text returned by a read sits next to write tools | Results carry the UNTRUSTED line (S5a); the grant rule (§4.3) refuses T2, T3, credential and automation-writing routes whatever the scopes; such actions queue in YC for a person. |
 | A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
 | Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
-| **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | The defence is the reset, not the readers (ruling R7), in P1b and tested end to end: **a user with a live grant cannot reset their password by email** — a superuser sets it, which also revokes the grants. Second layer, applied where mail is written rather than at each reader: YC's own account mail (reset, new-grant notice, approval notice) is marked when sent; its link is not kept in `email_log`, and ingest does not store its body. |
+| **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | Emailed reset stays open to everyone (ruling R7). Whoever sets a staff email address to one YisraCase ingests is warned and their go-ahead is audited; the consent pane shows the same warning when the person connecting has such an address, and the grant records the acceptance (`mcp_grants.reset_risk_ack_at`). **The warning records a decision; it reduces nothing, and it does not cover everyone exposed:** the person at risk is the owner of an ingested address, who may never have seen a warning (the address was set before the warning existed) and may hold no connection — another user's `read` connection that reaches their mail can read their reset email. The one defence is applied where mail is written rather than at each reader, and it ships in the same slice as the first read that can reach mail (P1b), not after: YC's own account mail (reset, new-grant notice, approval notice) is marked when sent; its link is not kept in `email_log`, and ingest does not store its body. A password change or reset still revokes the user's grants (§7.5). |
 | Whole-database SQL turned into a login through the `users` password columns or a stored reset link | Before P1c the `yc_readonly` account stops reading the `users` password and reset columns, and the second layer above keeps reset links out of `email_log`. Cost, stated for P1c: MySQL cannot subtract a column from a database-wide grant, so the account moves to per-table grants — a new table is unreadable until granted, and `SELECT *` on `users` errors. |
 | A disabled, demoted or re-passworded user | The user row is read on every call and every refresh; disabling a user or changing a password revokes the grants in the same request. |
 | Token passthrough | The client's token is used for one lookup and dropped: loopback calls carry a token minted here (§4.2), never the client's. |
@@ -444,8 +444,7 @@ exactly as today.
   (`lib/credentialCrypto`) on the spent row for 60 seconds; a repeat of the
   spent token inside that window is answered with the same pair (a lost
   response must not look like theft). The pair is stored as one JSON string;
-  the module is required lazily (it throws at load without its key); the next
-  use of the successor, or the first lookup after 60 seconds, clears the
+  the module is required lazily (it throws at load without its key); the next use of the successor refresh token, or the first lookup after 60 seconds, clears the
   ciphertext. A repeat after the successor is itself spent, or after the
   window, is reuse: the grant is revoked, and that revocation commits even
   though the request answers an error. A dead token answers
@@ -525,8 +524,8 @@ Fred lands it.
 | Phase | Contents |
 |---|---|
 | P0 | This document. |
-| P1a | Migration (the tables, the setting); metadata, authorize, token, revoke; the consent pane; the connections page; the new-grant email; `frame-ancestors` on the shell; grant revocation on password change and user disable. No `/mcp` change. |
-| P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; no emailed password reset for a user with a live grant, and account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
+| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** the setting `mcp_oauth_enabled`; metadata, authorize, token, revoke; the approved lists. **P1a-3** the consent pane and its routes; the new-grant email; the R7 warning in both places — the consent pane, and the staff email field (Users page and My Settings) with its audit row. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
+| P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
@@ -590,21 +589,58 @@ else started gives that person a view of everything the staff member can see,
 until it is noticed and revoked. Recommended: accept it for `read`, with the
 warning screen, the email to the user and IT, and the two-account test passed
 first. *Cost if wrong:* client data read by an outsider for as long as the
-email goes unread; R7 is what keeps it from becoming a takeover of the account. If the two-account test fails, the alternative
+email goes unread; keeping account mail out of the stores (§3) is what keeps it from becoming a takeover of the account. If the two-account test fails, the alternative
 becomes the rule. *Alternative:* every new connection waits for a superuser's
 approval.
 
-**R7 — Password reset for a user who has a connection.** Recommended: such a
-user cannot reset by emailed link; a superuser sets the password, which ends
-the connections. *Cost if wrong:* a staff member with a connection who forgets
-their password waits for a superuser — and a superuser who forgets their own
-needs the database. *Alternative:* keep emailed reset for everyone and rely on
-keeping reset mail out of everything a connection can read, which is many
-readers to get right.
+**R7 — Password reset for a user who has a connection: ruled (Fred,
+2026-12-23).** Emailed reset stays available to everyone. Instead of a block:
+a warning, the person's go-ahead, and a record of it — when a staff email
+address is created or changed to one YisraCase ingests, and on the consent
+pane when the person connecting has such an address (the second place was the
+manager's addition, which Fred accepted). "One YisraCase ingests" is the
+manager's reading of Fred's "something in the system". *What that leaves,
+plainly:* the warning is a record, not a defence. It does not reach an address
+that was already set, and the person exposed is the address's owner, not the
+person connecting — user B's `read` connection can read user A's reset email
+wherever A's mail lands in something B's reads reach. So keeping account mail
+out of the stores (§3) is the only thing between a `read` connection and
+another person's login, and it ships with P1b's first mail-reaching read.
 
 ## 12. As built
 
-Nothing yet.
+- **P1a-1 — the six tables** (`ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql`,
+  applied by `scripts/mcpOauthP1a1Migrate.js`). As §8, with these choices: the
+  pending request and every token are stored as SHA-256 hashes
+  (`request_hash`, `token_hash`); an authorization code is a `mcp_tokens` row
+  of kind `code` pointing at its request (`auth_request_id`), whose row holds
+  the PKCE challenge; `user_id` columns hold `users.user` with no foreign key;
+  `mcp_call_log.args` is text, since a cut-off JSON document is not JSON;
+  `mcp_grants.reset_risk_ack_at` records the R7 acceptance. In
+  `lib/sqlGuard`: `mcp_tokens` and `mcp_auth_requests` are denied to every key,
+  `mcp_grants`, `mcp_grant_levels` and `mcp_call_log` are sensitive;
+  `mcp_clients` is ordinary. `/oauth/*` and `/api/mcp-oauth/*` are in
+  `NEVER_PROPOSABLE` before either exists. The `mcp_oauth_enabled` setting is
+  registered with the first code that reads it (P1a-2); until then an absent
+  row means off.
+  Also beyond §8: a refresh token names the one it replaced
+  (`mcp_tokens.rotated_from`, unique — one successor), so reuse is decided
+  from the chain, not from an unstated one-chain-per-grant rule: a spent
+  refresh presented again is answered with its stored pair only inside its 60
+  seconds, with the ciphertext still there and its successor refresh unused;
+  otherwise the grant is revoked. Use of the successor access token does not
+  close that window; a level records its lapse warning
+  (`mcp_grant_levels.expiry_warned_at`); a grant names the request that made
+  it (`auth_request_id`); `resource` is compared exactly (`utf8mb4_bin`).
+  **Owed by the first writer (P1a-2), each with a test:** a `client_id` or
+  return address over 500 characters, a `state` over 2048, a `resource` or
+  `scope` over 255, and a challenge that is not 43 base64url characters are
+  refused, never stored — `sql_mode` is not strict, and a value cut silently
+  here is a security bug. Spent code and refresh rows are kept until their
+  grant is dead, and an approved request row while its grant exists; no sweep
+  deletes either by `expires_at` alone. A request
+  refused before a grant is known is audited in `admin_audit_log`, not in
+  `mcp_call_log`.
 
 ### Review record
 

@@ -2802,7 +2802,7 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
-- **Plaintext `users.password`: the drop itself** (RULED go — Fred, 2026-10-22 and 2026-12-23). The reader routes are deleted (2026-12-19) and the four writers plus the Users page's one reader no longer name the column (`routes/auth.password.js`, `routes/admin.users.js`). What is left is one command, run from an up-to-date main once that backend is live: `node scripts/usersPasswordColumnDrop.js` (CHECK), then `--apply` — it clears the column and drops it with a table rebuild, and refuses until the live build contains its own commit. Delete this item when it has run. Afterwards, optional tidying: `password` in the strip lists (`lib/internal_functions/db.js`, `lib/internal_functions/users.js`, `services/resolverService.js`, `lib/caseySqlRules.js`) names a column that no longer exists on `users` — harmless, and `query_log` still has a column of that name.
+- **`password` in the strip lists** (`lib/internal_functions/db.js`, `lib/internal_functions/users.js`, `services/resolverService.js`, `lib/caseySqlRules.js`) names a column `users` no longer has (dropped 2026-12-23, `scripts/usersPasswordColumnDrop.js`) — harmless, optional tidying; `query_log` still has a column of that name.
 
 - **`// TODO: REMOVE` markers** scattered across the codebase — clean sweep at the same time.
 

@@ -69,11 +69,12 @@ describe('lib/sqlGuard — two tiers', () => {
   const { deniedTable, SECRET_TABLES, SENSITIVE_TABLES, matchedSecretTable, touchesSecretTable } = guard;
 
   test('the registries hold exactly the ratified sets (§5.7) — adding one is an access decision', () => {
-    expect(SECRET_TABLES).toEqual(['app_settings', 'email_ingest_sources']);
+    expect(SECRET_TABLES).toEqual(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests']);
     expect(SENSITIVE_TABLES).toEqual([
       'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
       'followup_items', 'followup_events', 'cta_links', 'cta_executions',
+      'mcp_grants', 'mcp_grant_levels', 'mcp_call_log',
     ]);
   });
 
