@@ -23,7 +23,7 @@
  *
  * MOCKED: lib/alerting's alert (calls asserted). STUBBED by jest.spyOn, never
  * replaced: emailService.sendEmail (the send seam — never a real send),
- * calendarService.fetchHebcalEvents (no network; no holidays), and — in the
+ * Hebcal behind global.fetch (no network; no holidays), and — in the
  * one test each — ctaService.mintCta (one mint fails) and
  * followupActionService.act (a busy span). The modules under test are not mocked.
  *
@@ -66,7 +66,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 const d = TWIN.ok ? describe : describe.skip;
 jest.setTimeout(60_000);
 
-const TABLES = ['followup_items', 'followup_events', 'followup_digests', 'contacts', 'contact_phones', 'contact_emails', 'cases', 'users',
+const TABLES = ['firm_blocks', 'followup_items', 'followup_events', 'followup_digests', 'contacts', 'contact_phones', 'contact_emails', 'cases', 'users',
   'events', 'app_settings', 'scheduled_jobs', 'email_credentials', 'system_alerts', 'cta_links', 'cta_executions', 'log',
   'jwt_api_audit_log', 'api_keys', 'case_relate', 'tasks',
   'workflows', 'workflow_steps', 'workflow_executions', 'workflow_execution_steps'];
@@ -211,7 +211,8 @@ d('follow-ups digest buttons — real engine, real CTA routes', () => {
     alerting = require('../lib/alerting');
     emailService = require('../services/emailService');
     sendSpy = jest.spyOn(emailService, 'sendEmail');
-    jest.spyOn(require('../services/calendarService'), 'fetchHebcalEvents').mockImplementation(async () => []);
+    const realFetch = global.fetch;
+    global.fetch = async (url, o) => (/hebcal/.test(String(url)) ? { ok: true, json: async () => ({ items: [] }) } : realFetch(url, o));
     actions = require('../services/followupActionService');
     list = require('../services/followupListService');
     ctaService = require('../services/ctaService');

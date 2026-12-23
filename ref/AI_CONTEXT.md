@@ -2076,6 +2076,7 @@ would blank to `''`, so every step write refuses one (manual 03/06).
 Steps: `{type, config:{function_name, params, set_vars}, error_policy}`;
 policies `ignore` (default) | `abort` | `retry_then_ignore` |
 `retry_then_abort`.
+A message step while the firm is closed parks the run at that step (§9).
 **isControlStep rule:** a function's next_step is honored only when its
 `__meta.controlFlow` is true (evaluate_condition, set_next, foreach,
 request_decision, schedule_resume, wait_for) — pinned with
@@ -2125,7 +2126,8 @@ mismatch or missing demanded field disqualifies; best score wins (id ASC
 tiebreak). Manage Types UI edits `priority_fields`.
 **Check chain per step:** enrollment active? → template condition (fail =
 CANCEL enrollment) → fire guard → step condition (fail = skip step) →
-resolve → act → log → schedule next.
+resolve → firm closed? (put off, or skip `firm_closed`; §9) → act → log →
+schedule next.
 Timing types: immediate / delay / next_business_day / business_days /
 before_appt_fixed / before_appt (all calendar-aware, firm-TZ timeOfDay).
 Conditions: parameterized SELECT + `assert` map against the row.
@@ -2239,13 +2241,52 @@ in the scheduling code. Effects: `closed` (nothing automated is placed there)
 and `quiet` (the office works; only `nextBusinessDay` / `business_deadline`
 step over it — a staff date passes `quiet:false` / `quietDays:false`, and
 `prevBusinessDay` appointment reminders and `nextOpenTime` ignore it). `[]` =
-open every day; an ABSENT, blank or unreadable value THROWS (`loadRules`), so
-nothing is ever scheduled as if the firm were open. Holiday dates come from
-Hebcal, asked only when a rule uses the calendar; it fails OPEN (returns []).
-Placed at SCHEDULING time only: nothing re-checks at send. Booking closures
-(`firm_blocks`, `firmBlocksService`) do not read the list yet (`ref/plans.md`
-"Closed and quiet days"). Routes: `GET /isWorkday` (no auth), `POST /nextBusinessDay`,
-`POST /prevBusinessDay` (attempts ladder).
+open every day. An ABSENT, blank or unreadable value falls back to the last list
+that could be read (`firm_closed_days_last_good`, written by the code) with a
+critical alert; with no copy everything here throws `CLOSED_DAYS_UNKNOWN`, so
+nothing is ever scheduled or sent as if the firm were open.
+**Hours:** a closed rule's `eve` / `end` are the fallback; where `firm_blocks`
+holds a generated closure for that day its real sunset times are used
+(`services/closedHours.js`, 10-min cache). **Holiday dates:** Hebcal first when
+scheduling, the dates stored in `firm_blocks` when it is down; stored first at a
+send. Neither → `CLOSED_DAYS_UNKNOWN`. Booking closures do not read the list yet
+(`ref/plans.md` "Closed and quiet days"). Routes: `GET /isWorkday` (no auth),
+`POST /nextBusinessDay`, `POST /prevBusinessDay` (attempts ladder).
+
+**The block at sending** (`services/sendGate.js`; its header has the table of
+purposes). `phoneService.sendSms` / `sendMms` and `emailService.sendEmail` ask on
+EVERY call, and a caller that names no `purpose` is `automated`: held on closed
+and quiet days. So a new sender is held until someone decides otherwise; one that
+answers what a person just did passes `purpose:'reply'`, a notice to staff
+`'staff'`. `tests/followupsF1bSentByCallers.test.js` pins which calls name one.
+- A held message becomes a `scheduled_jobs` row (`data.type` `held_message`), the
+  sender returns `{held:true, reason, until, job_id}` instead of a provider id,
+  and `release()` sends it once (idempotency key `held-job-<id>`) after asking
+  again and re-checking the opt-out. A caller that stores the provider id must
+  expect none.
+- A send FUNCTION run outside an engine stores its whole call instead (`holdCall`,
+  `data.type` `held_call`, run by `releaseCall` behind the same kind of claim; an
+  e-sign call gets one attempt). Never store it as `internal_function`: that type has
+  its `{{setting.…}}` filled again, in text an outsider may have typed.
+- Both engines ask BEFORE the step (`beforeStep`): it is put off whole, nothing is
+  recorded, and its conditions are judged when it runs. Sequence: the same job goes
+  back to pending (`deferred`). Workflow: a new resume at the same step.
+- `emailService.sendEmailDirect` does NOT ask (comms hub = a person; campaigns ask
+  per recipient before the reservation).
+- A person: the four staff send routes carry `confirmClosed` → 409 `FIRM_CLOSED`,
+  which the shell's `apiSend` turns into a question and resends with
+  `X-Send-While-Closed: 1`. A person's `sentBy > 0` is never held.
+- Mail set to go later: `POST /api/mail/send/schedule` asks about the chosen time
+  (409 with `scheduled:true`, answered by `X-Send-While-Closed: scheduled`, stored
+  as `while_closed`); the job asks again (`later`) unless that is set.
+- A critical alert never waits (Fred, 2026-12-23). The digest does (`later`; rows
+  stay undigested, first sweep after), unless it carries a critical group or the
+  days are unknown.
+- A sequence whose next time cannot be chosen (`CLOSED_DAYS_UNKNOWN`) keeps its
+  enrollment: a `sequence_step` job with `place_from` runs `placeStep` every 10 min.
+- A failed send whose outcome is unclear (`mayHaveGone`) keeps its claim: never resent.
+- Not seen by the block: Zoho sends by a person, webhooks / hook targets / custom
+  code calling out, Google's own attendee emails (`ref/plans.md`).
 
 ## 10. SCHEDULED JOBS
 
@@ -2264,7 +2305,7 @@ vm runs in the scrubbed child unless `custom_code_child_process` is
 explicitly `'0'` — absent fails closed to the child). Engine-internal:
 `workflow_resume`, `sequence_step` (hidden from list unless
 `?internal=true`). App-managed: `task_due_reminder`, `task_start_reminder`,
-`hook_retry` (ONE retry at +60 s — the row's `max_attempts`/`backoff_seconds`
+`held_message` / `held_call` (§9), `hook_retry` (ONE retry at +60 s — the row's `max_attempts`/`backoff_seconds`
 are never consulted, §16), `campaign_send`, `mail_sent_read_seed` /
 `mail_sent_case_link` (mailbox, §0). `task_daily_digest` is retired (the
 digest is `internal_function` `run_task_digest`). Cadence: Cloud Scheduler
@@ -3225,7 +3266,8 @@ SMS. Reuses the `email_it`/`alert_from_email`/`alert_critical_sms_to`/
 §30); audits to `admin_audit_log`
 tool=it_alert. Synchronous — a send that throws is a 502, but
 `sent.email:true` only means the relay took the handoff; confirm real
-delivery via `email_log.delivery_info`. Usage rules: CLAUDE.md "AI session
+delivery via `email_log.delivery_info`. While the firm is closed an info / warn
+email waits (200, `sent.email:false`, `held_until`). Usage rules: CLAUDE.md "AI session
 data access".
 
 Targeted queries over table dumps — tokens cost. Files:

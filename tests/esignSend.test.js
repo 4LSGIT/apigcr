@@ -1018,8 +1018,9 @@ describe('recall-reason client notification', () => {
     expect(emailService.sendEmail).toHaveBeenCalledTimes(1);
     const [dbArg, opts] = emailService.sendEmail.mock.calls[0];
     expect(dbArg).toBeDefined();
-    expect(Object.keys(opts).sort()).toEqual(['from', 'html', 'sent_by', 'subject', 'text', 'to']);
+    expect(Object.keys(opts).sort()).toEqual(['from', 'html', 'purpose', 'sent_by', 'subject', 'text', 'to']);
     expect(opts.sent_by).toBe(0);   // F1b: an automation's notice
+    expect(opts.purpose).toBe('reply');   // someone just canceled it: goes even while the firm is closed
     expect(opts.from).toBe('automations@4lsg.com');
     expect(opts.to).toBe('john@example.com');
     expect(opts.subject).toContain('Retainer Agreement');

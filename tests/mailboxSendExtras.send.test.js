@@ -63,8 +63,9 @@ const transport = require('../services/mailbox/imapTransport');
 const sendSvc = require('../services/mailbox/mailboxSendService');
 const sched = require('../services/mailbox/mailboxScheduledSendService');
 const sources = require('../services/documentSourceService');
+const calendar = require('../services/calendarService');
 const optout = require('../services/optoutService');
-const { executeJob } = require('../lib/job_executor');
+const { executeJob, JOB_DEFER } = require('../lib/job_executor');
 const { mintElevationToken } = require('../lib/auth.superuser');
 const { encrypt } = require('../lib/credentialCrypto');
 const mailRouter = require('../routes/api.mail');
@@ -309,7 +310,25 @@ describe('attachments on POST /api/mail/send', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+/** The firm closed from `from` to `until`; both Dates. */
+const closedBetween = (from, until) => jest.spyOn(calendar, 'openStates').mockImplementation(async () => (t) => (
+  t >= from && t < until ? { state: 'closed', name: 'Shabbos', until } : { state: 'open', name: null, until: null }));
+
 describe('POST /api/mail/send/schedule', () => {
+  test('a time the firm is closed is asked about once, by its own answer; the yes is kept with the job', async () => {
+    const H = 3600_000; const now = Date.now();
+    closedBetween(new Date(now + 0.5 * H), new Date(now + 2 * H));
+    const go = (headers, send_at = IN_1H()) => call('POST', '/api/mail/send/schedule', { t: tok(SENDER), headers, body: MSG({ send_at }) });
+    const asked = await go({});
+    expect([asked.status, asked.json]).toEqual([409, expect.objectContaining({ code: 'FIRM_CLOSED', scheduled: true, closed_name: 'Shabbos', message: expect.stringMatching(/closed at that time.*Nothing was scheduled/) })]);
+    expect((await go({ 'X-Send-While-Closed': '1' })).status).toBe(409);   // the yes to "send now" is another question
+    expect(jobs()).toHaveLength(0);
+    expect((await go({ 'X-Send-While-Closed': 'scheduled' })).status).toBe(201);
+    expect(jobData(jobs()[0]).while_closed).toBe(true);
+    expect((await go({}, new Date(now + 3 * H).toISOString())).status).toBe(201);   // open then: nothing asked
+    expect(jobData(jobs()[1])).not.toHaveProperty('while_closed');
+  });
+
   test('send_at: missing, naive (no zone), under 2 minutes, over 30 days — 400s, no row', async () => {
     const now = Date.now();
     for (const [send_at, re] of [
@@ -493,6 +512,20 @@ describe('the mail_scheduled_send job (runScheduledSend through lib/job_executor
   const claims = () => W.T.request_idempotency.map((x) => [x.user_id, x.scope, x.idem_key, x.status]);
   /** The sender notice is fire-and-forget (users row → credential → adapter): let it land. Bounded. */
   const settle = () => new Promise((r) => setTimeout(r, 80));
+
+  test('a day closed since it was set: the job waits for the reopening, unsent and unclaimed; one confirmed for that time goes', async () => {
+    const job = await scheduled();
+    const until = new Date(Date.now() + 26 * 3600_000);
+    closedBetween(new Date(0), until);
+    const out = await run(job);
+    expect(out[JOB_DEFER]).toBe(true);
+    expect(out.retryAtMs).toBeGreaterThanOrEqual(until.getTime());
+    expect(clientSends()).toHaveLength(0);
+    expect(claims()).toEqual([]);
+    job.data = JSON.stringify({ ...jobData(job), while_closed: true });
+    expect(await run(job)).toMatchObject({ state: 'sent' });
+    expect(clientSends()).toHaveLength(1);
+  });
 
   test('sends AS the sender behind the fence: one dispatch with the attachment, outcome sent on the row, the claim applied under scheduled:<id>; a re-run (the 15-minute sweep) REPLAYS — no second dispatch', async () => {
     const job = await scheduled({ attachments: [{ document_id: 1 }], case_id: 'CaseA1' });

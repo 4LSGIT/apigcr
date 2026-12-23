@@ -39,6 +39,7 @@
 
 const { loadCredential } = require('../lib/credentialInjection');
 const { checkSentBy } = require('../lib/sentBy');
+const sendGate = require('./sendGate');
 const { reportLogWriteFailure } = require('../lib/logWriteAlert');
 
 // Whitelist of provider → adapter. Avoids dynamic require() based on a
@@ -161,6 +162,12 @@ async function sendSms(db, from, to, message, opts) {
     throw new Error(`Provider '${ctx.line.provider}' does not support SMS`);
   }
 
+  // The firm is closed, or keeps a quiet day: stored, and sent when it reopens.
+  // opts.purpose says what this message is (services/sendGate.js); unsaid =
+  // automated, unless a person sent it.
+  const held = await sendGate.holdMessage(db, { channel: 'sms', to: toE164, purpose: opts?.purpose, sentBy, args: [from, to, message, opts || {}] });
+  if (held) return held;
+
   try {
     const result = await ctx.adapter.sendSms(db, {
       from: ctx.fromClean,
@@ -200,6 +207,9 @@ async function sendMms(db, from, to, text, attachmentUrl, opts) {
   if (!ctx.line.mms_capable) {
     throw new Error(`Phone line ${from} is not MMS-capable (provider=${ctx.line.provider})`);
   }
+
+  const held = await sendGate.holdMessage(db, { channel: 'mms', to: toE164, purpose: opts?.purpose, sentBy, args: [from, to, text, attachmentUrl, opts || {}] });
+  if (held) return held;
 
   const attachmentFilename = filenameFromUrl(attachmentUrl);
 

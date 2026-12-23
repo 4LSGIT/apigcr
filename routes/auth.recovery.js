@@ -143,7 +143,7 @@ function notify(db, user, { wanted, before, beforeTo }) {
   const emailService = require('../services/emailService');   // lazy require (convention)
   const to = new Set([norm(user.email), beforeTo, norm(cfg('email_it'))].filter(Boolean));
   for (const addr of to) {
-    emailService.sendEmail(db, { from, to: addr, subject: `Password recovery address changed: ${user.username}`, text, sent_by: 0 })
+    emailService.sendEmail(db, { from, to: addr, subject: `Password recovery address changed: ${user.username}`, text, sent_by: 0, purpose: 'reply' })
       .catch((err) => console.error('[recovery-email] notice failed:', err && err.message));
   }
 }

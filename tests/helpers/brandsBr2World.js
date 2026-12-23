@@ -37,6 +37,7 @@ const FIRM_CONFIG = Object.freeze({
   'fe-firm_logo_url': 'https://firm.example/logo.png',
   'fe-firm_site_url': 'https://firm.example',
   app_url: 'https://app.firm.example',
+  firm_closed_days: '[]',   // open every day; without a list nothing automated is sent
 });
 
 // A brand with every override set. Retired on purpose (active 0): an

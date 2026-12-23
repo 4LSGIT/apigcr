@@ -31,14 +31,11 @@
  * ledger's one-row-per-day would make any repeat a no-op.
  *
  * OFFICE OPEN (`officeOpenAt`) is calendarService's firm-zone slot rule
- * (isSlotRestricted, the one nextBusinessDay uses): closed all of Saturday and
- * every Yom Tov date, and from 6 PM office time on the day before one (Friday,
- * erev Yom Tov). Fixed hours — NOT candle-lighting: a 5 PM slot on a short
- * December Friday is open. Holidays come from Hebcal, which fails OPEN (an
- * outage reads every weekday but Saturday as open). Deliberately NOT
- * calendarService.isWorkday: it reads the clock in the server's zone (UTC on
- * Cloud Run), so Friday 2 PM office time reads Shabbos and Saturday 9:30 PM
- * reads open.
+ * (isSlotRestricted, the one nextBusinessDay uses) over the firm's own closed
+ * days: all of the closed day, and the evening before one from its stored
+ * sunset (firm_blocks), or the rule's fixed hour where none is stored. When the
+ * days cannot be known (CLOSED_DAYS_UNKNOWN) the tick throws: nothing is sent
+ * or recorded, and the next tick asks again.
  *
  * ONCE PER PERSON PER DAY — the ledger `followup_digests`, UNIQUE (user_id,
  * digest_date). A tick CLAIMS a row (INSERT state 'claimed') before it reads
@@ -293,13 +290,10 @@ async function officeOpenAt(slot, cache = new Map()) {
   let restricted = cache.get(key);
   if (!restricted) {
     const cal = require('./calendarService');   // lazy require (convention)
-    const { usesCalendar } = require('../lib/closedDays');
     const moment = require('moment');
     const d0 = moment(slot.toISODate());
     const d1 = moment(slot.plus({ days: 1 }).toISODate());
-    const rules = await cal.loadRules();
-    const events = usesCalendar(rules, 'jewish') ? await cal.fetchHebcalEvents(d0, d1) : [];
-    restricted = cal.buildRestrictedSet(d0, d1, events, rules);
+    restricted = await cal.daysOff(d0, d1);
     cache.set(key, restricted);
   }
   const cal = require('./calendarService');

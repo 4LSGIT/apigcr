@@ -504,7 +504,7 @@ router.get('/api/phone-lines/:id/calls', jwtOrApiKey, requireJwt, async (req, re
 // ─────────────────────────────────────────────────────────────
 
 // ─── POST /api/phone-lines/:id/sms ───  {to, message}
-router.post('/api/phone-lines/:id/sms', jwtOrApiKey, requireJwt, async (req, res) => {
+router.post('/api/phone-lines/:id/sms', jwtOrApiKey, requireJwt, require('../services/sendGate').confirmClosed, async (req, res) => {
   const id = lineIdOf(req, res);
   if (id == null) return;
   const uid = req.auth.userId;

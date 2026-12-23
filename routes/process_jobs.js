@@ -5,7 +5,7 @@ const { CronExpressionParser } = require("cron-parser");
 const jwtOrApiKey = require("../lib/auth.jwtOrApiKey");
 const { advanceWorkflow, scheduleResume } = require("../lib/workflow_engine");
 const { executeJob, JOB_DEFER } = require("../lib/job_executor");
-const { executeStep }     = require("../lib/sequenceEngine");
+const { executeStep, placeStep } = require("../lib/sequenceEngine");
 const domainEventDrain    = require("../lib/domainEventDrain");
 const hookDrain           = require("../lib/hookDrain");
 const clientUploadBatches = require("../services/clientUploadBatchService");
@@ -518,7 +518,7 @@ async function runJobPass(db, { jobId = null, batchSize = 10 } = {}) {
       // the previous empty begin/commit was a no-op and has been removed.
       if (job.type === 'sequence_step') {
         const data = typeof job.data === 'string' ? JSON.parse(job.data) : job.data;
-        const { enrollmentId, stepId, stepNumber } = data || {};
+        const { enrollmentId, stepId, stepNumber, place_from: placeFrom } = data || {};
 
         console.log(`[SEQ STEP] enrollment=${enrollmentId} step=${stepId} n=${stepNumber ?? '-'}`);
 
@@ -528,8 +528,17 @@ async function runJobPass(db, { jobId = null, batchSize = 10 } = {}) {
             // stepNumber is the step's identity across content-only publishes
             // (executeStep resolves by it against the enrollment's pinned
             // version); stepId is the legacy fallback.
-            const result = await executeStep(db, enrollmentId, stepId, stepNumber);
+            const result = placeFrom ? await placeStep(db, enrollmentId, stepNumber, placeFrom)
+              : await executeStep(db, enrollmentId, stepId, stepNumber);
             console.log(`[SEQ STEP] enrollment=${enrollmentId} step=${stepId} → ${result.status}${result.reason ? ' ('+result.reason+')' : ''}`);
+            // The firm is closed: the same job, later. No attempt is used.
+            if (result.status === 'deferred') {
+              await db.query(
+                `UPDATE scheduled_jobs SET status = 'pending', scheduled_time = ?, updated_at = NOW() WHERE id = ? AND status = 'running'`,
+                [result.retryAt, job.id]
+              );
+              return;
+            }
             await db.query(
               `UPDATE scheduled_jobs SET status = 'completed', updated_at = NOW() WHERE id = ?`,
               [job.id]

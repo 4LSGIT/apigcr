@@ -303,7 +303,7 @@ describe('who is told', () => {
     expect(sentTo()).toEqual(['it.desk@mail.example.test', 'staff.person@4lsg.com']);
     for (const [, m] of mail.mock.calls) {
       expect(m).toMatchObject({ from: 'robot@mail.example.test', sent_by: 0, subject: 'Password recovery address changed: staff.person' });
-      expect(Object.keys(m).sort()).toEqual(['from', 'sent_by', 'subject', 'text', 'to']);   // no cc, no bcc, no html
+      expect(Object.keys(m).sort()).toEqual(['from', 'purpose', 'sent_by', 'subject', 'text', 'to']);   // no cc, no bcc, no html
       expect(m.text).toMatch(/was added at /);
       expect(m.text).toMatch(/If this was not you/);
       expect(m.text).not.toContain(HOME);
@@ -356,7 +356,7 @@ describe('POST /auth/forgot-password follows it', () => {
       expect(link()[1].to).toBe(HOME);
       const withToken = mail.mock.calls.filter((c) => JSON.stringify(c[1]).includes(db.users[7].reset_token));
       expect(withToken.map((c) => c[1].to)).toEqual([HOME]);
-      expect(Object.keys(withToken[0][1]).sort()).toEqual(['from', 'html', 'sent_by', 'subject', 'to']);   // no cc, no bcc
+      expect(Object.keys(withToken[0][1]).sort()).toEqual(['from', 'html', 'purpose', 'sent_by', 'subject', 'to']);   // no cc, no bcc
     }
   });
 

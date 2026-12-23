@@ -108,6 +108,7 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       to: sendTo,
       subject: "Password Reset Request",
       sent_by: 0,
+      purpose: "reply",
       html: `
         <p>Hello,</p>
         <p>A password reset was requested for the account <strong>${user.username}</strong>.</p>

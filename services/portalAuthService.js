@@ -280,7 +280,7 @@ async function requestPin(db, { identifier, ip = null, brandId = null }) {
     const message = `Your ${portal} login code is ${pin}. It expires in ${PIN_TTL_MINUTES} minutes.`;
     if (channel === 'sms') {
       const from = (brand && brand.sms_from) || await getSetting(db, 'sms_default_from');
-      await phoneService.sendSms(db, from, normalized, message, { sentBy: 0 });
+      await phoneService.sendSms(db, from, normalized, message, { sentBy: 0, purpose: 'reply' });
     } else {
       // The brand's address when it has one. Else, as before brands:
       // portal_email_from falls back to email_default_from ONLY when the
@@ -296,6 +296,7 @@ async function requestPin(db, { identifier, ip = null, brandId = null }) {
         to: normalized,
         subject: `Your ${portal} login code`,
         sent_by: 0,
+        purpose: 'reply',
         text: message,
       });
     }

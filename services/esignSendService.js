@@ -1305,7 +1305,7 @@ async function recallPipeline(db, id, { reason, createdBy = null } = {}) {
   // — a draft's client never got a signing link, so there is nothing to
   // explain — and only best-effort: the recall already happened.
   if (row.status !== 'draft' && reasonClean) {
-    await _tryNotifyRecall(db, row, reasonClean);
+    await _tryNotifyRecall(db, row, reasonClean, createdBy);
   }
 
   return { row: applied.request, changed: applied.changed };
@@ -1340,7 +1340,7 @@ async function recallPipeline(db, id, { reason, createdBy = null } = {}) {
  * (nodemailer, googleapis) into every suite that mocks only the esign
  * boundary. firmConfig's cfg() is jest-inert (serves env/null, no DB).
  */
-async function _tryNotifyRecall(db, row, reason) {
+async function _tryNotifyRecall(db, row, reason, createdBy = null) {
   try {
     const recipients = (row.recipients || [])
       .map((r) => r && r.email)
@@ -1399,7 +1399,7 @@ async function _tryNotifyRecall(db, row, reason) {
     const failed = [];
     for (const to of recipients) {
       try {
-        await emailService.sendEmail(db, { from, to, subject, text, html, sent_by: 0 });
+        await emailService.sendEmail(db, { from, to, subject, text, html, sent_by: 0, purpose: Number(createdBy) > 0 ? 'reply' : 'automated' });   // a person just recalled it, or an automation did
       } catch (err) {
         failed.push({ to, error: err && err.message });
       }

@@ -55,6 +55,7 @@ function notifyNewGrant(db, g) {
       subject: 'An AI app was connected to your YisraCase account',
       text,
       sent_by: 0,
+      purpose: 'reply',
     }).catch((err) => console.error('[mcpOauth] new-connection email to the user failed:', err && err.message));
   }
   emailService.sendEmail(db, {

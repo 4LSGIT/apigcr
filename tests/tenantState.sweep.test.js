@@ -90,9 +90,11 @@ const STATE = {
   'routes/videoLanding.js': { TEMPLATE_CACHE: 'P' },
   'services/availabilityService.js': { _freeBusyCache: 'T' },
   'services/brandService.js': { cache: 'T', generation: 'P' },
+  'services/calendarService.js': { asked: 'P' },   // the outside calendar's public dates, the same for every firm
   'services/calendarTypeService.js': { _states: 'T', _warnedUnmapped: 'P', _warnedCollisions: 'P' },
   'services/casey/knowledge.js': { cache: 'P' },
   'services/casey/notes.js': { cache: 'T' },
+  'services/closedHours.js': { known: 'T' },
   'services/commsArchiveService.js': { _storageOverride: 'P' },
   'services/ctaService.js': { patternCache: 'P' },
   'services/documentSourceService.js': { providers: 'P', _configuredBy: 'T' },

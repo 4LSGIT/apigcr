@@ -94,7 +94,7 @@ d('C7 triggered promotional sends on real MySQL', () => {
 
   async function setSettings(map) {
     await q('DELETE FROM app_settings');
-    for (const [k, v] of Object.entries(map)) await q('INSERT INTO app_settings (`key`, `value`) VALUES (?, ?)', [k, v]);
+    for (const [k, v] of Object.entries({ firm_closed_days: '[]', ...map })) await q('INSERT INTO app_settings (`key`, `value`) VALUES (?, ?)', [k, v]);
     firmConfig._test({ db: pool, resetCache: true });
     await firmConfig.prime();
   }

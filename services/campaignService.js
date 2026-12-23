@@ -53,6 +53,7 @@ const { resolve }    = require('./resolverService');
 const complianceFooter = require('../lib/complianceFooter');
 const phoneService = require('./phoneService');
 const emailService = require('./emailService');
+const sendGate = require('./sendGate');
 const { sentByOfAuth } = require('../lib/sentBy');   // F1b: the test send's sender
 const { localToUTC } = require('./timezoneService');
 const { can } = require('../lib/capabilities');
@@ -91,6 +92,7 @@ const RATE_DEFER_SPREAD_MS = 6000;
  */
 const PAUSED_DEFER_MS = 300000;
 const PAUSED_DEFER_SPREAD_MS = 30000;
+const REOPEN_SPREAD_MS = 30 * 60 * 1000;   // the firm reopened: a waiting campaign leaves over this long
 /**
  * PAUSE PARKING: pause moves the campaign's PENDING campaign_send rows this
  * many years out (scheduled_time + INTERVAL 1000 YEAR — relative order and
@@ -2260,6 +2262,14 @@ async function executeSend(db, campaignId, contactId, jobMeta = {}) {
       // A straggler after completion. recordResult never overwrites a row.
       await recordResult(db, campaignId, contactId, 'skipped', null, { reason: 'campaign_finished' });
       return { skipped: true, reason: 'campaign_finished' };
+    }
+
+    // ── 3a. Not while the firm is closed or keeps a quiet day ──
+    // Before the reservation: this recipient simply waits. Spread out, or the
+    // whole campaign would leave in the minute the firm reopens.
+    const closed = await sendGate.check(db);
+    if (closed) {
+      return { deferred: true, retryAtMs: closed.until.getTime() + Math.floor(Math.random() * REOPEN_SPREAD_MS), reason: 'firm_closed' };
     }
 
     // ── 4. Marketing: the kill switch (read uncached), then the C2 path ──

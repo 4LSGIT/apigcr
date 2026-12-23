@@ -255,7 +255,7 @@ enrollment_id            bigint unsigned  FK → sequence_enrollments(id)  ON DE
 step_id                  int unsigned
 step_number              int
 status                   enum('sent','skipped','failed')
-skip_reason              varchar(200)              -- e.g. "fire_guard_failed", "step_condition_failed"
+skip_reason              varchar(200)              -- e.g. "fire_guard_failed", "step_condition_failed", "firm_closed"
 action_config_resolved   json                      -- the config after placeholder resolution
 output_data              json
 error_message            text

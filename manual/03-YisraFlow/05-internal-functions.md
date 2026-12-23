@@ -445,6 +445,19 @@ Computes a deadline around the firm's [closed and quiet days](07-calendar-servic
 
 Every text-sending function (`send_sms`, `send_mms`, `forward_as_sms`) refuses a number marked SMS opted out — `RECIPIENT_OPTED_OUT`, nothing sent; see [error policies](08-error-policies.md). `send_email` / `forward_as_email` keep the check but an email opt-out is marketing-only (YisraMail D18), so an automation email is never refused for it.
 
+**While the firm is closed** ([what waits](07-calendar-service.md#what-happens-to-a-message-while-the-firm-is-closed)), `send_sms`, `send_mms`, `send_email`, `esign_send_from_template`, `esign_remind`, `esign_recall` and `request_decision` wait. The three `send_…` functions have a `when_closed` param that decides how:
+
+| Value | Effect |
+|---|---|
+| blank | A sequence message waits for the next allowed day at the same hour; anything else goes when the firm reopens |
+| `reopen` | As soon as the firm reopens |
+| `next_day` | The next allowed day, same hour |
+| `quiet` | Goes on a quiet day; waits only while the firm is closed |
+| `skip` | Not sent; the automation goes on |
+| `send` | Goes anyway. Only for an instant answer to what someone just did |
+
+In a workflow or sequence the step itself waits. From a trigger, hook or scheduled job the call is stored as a job and the output is `{held: true, reason, until, job_id}`.
+
 #### `send_sms`
 
 Send a single SMS via the firm's phone lines.
@@ -454,6 +467,7 @@ Send a single SMS via the firm's phone lines.
 | `from` | string | yes | `phone_line` | 10-digit number matching `phone_lines.phone_number`. |
 | `to` | string | yes (placeholderAllowed) | — | Recipient phone (any common format). |
 | `message` | string | yes (placeholderAllowed, multiline) | — | Message body. |
+| `when_closed` | enum | optional | — | What to do while the firm is closed or keeps a quiet day: blank (below), `reopen`, `next_day`, `quiet`, `skip`, `send`. |
 
 Uses `phoneService.sendSms(db, from, to, message)` (positional args). MMS only works with RingCentral provider.
 
@@ -475,6 +489,7 @@ Send a single email via the configured provider (smtp or pabbly).
 | `marketing_sender` | string | optional | — | Promotional only: the marketing transport's address. Blank = the firm's only marketing transport (refused if the firm has several or none; a brand's is never the default). Naming a brand's marketing sender sends the email AS that brand — its name, address, footer lines and reply address ([Brands](../05-Subsystems/18-brands.md)). |
 | `attachment_urls` | array | optional | — | JSON array. Either URL strings or `{url, name}` objects. Single `{url, name}` also accepted at runtime but rejected by the workflow editor (must be wrapped in an array there — see pitfall #7). |
 | `attachment_names` | array | optional | — | Parallel array of display names. Usually unnecessary — names are inferred from URL or the `{name}` field. |
+| `when_closed` | enum | optional | — | What to do while the firm is closed or keeps a quiet day: blank (below), `reopen`, `next_day`, `quiet`, `skip`, `send`. |
 
 `requiredWith: [['text', 'html', 'design_id']]` — at least one of the three.
 
@@ -518,6 +533,7 @@ Send an MMS from an MMS-capable phone line. URL-attachment only (single attachme
 | `to` | string | yes (placeholderAllowed) | — | Recipient phone (any common format). |
 | `text` | string | optional (placeholderAllowed, multiline) | — | Optional message body (≤1000 chars per RingCentral limits). |
 | `attachment_url` | string | yes (placeholderAllowed) | — | Publicly fetchable URL. RingCentral fetches the file at send time and caps it at 1.5MB. **See media-type notes below.** |
+| `when_closed` | enum | optional | — | What to do while the firm is closed or keeps a quiet day: blank (below), `reopen`, `next_day`, `quiet`, `skip`, `send`. |
 
 Calls `phoneService.sendMms(db, from, to, text, attachment_url, { sentBy: 0 })` — same shape as `routes/internal/mms.js`. Performs a capability check against `phone_lines.mms_capable` (not `provider`) so future MMS-capable providers can opt in via a row update without code changes here.
 

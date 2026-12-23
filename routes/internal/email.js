@@ -38,8 +38,9 @@ const jwtOrApiKey = require("../../lib/auth.jwtOrApiKey");
 const emailService = require("../../services/emailService");
 const { sentByOf } = require("../../lib/sentBy");   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const { optoutGate, overrideLine } = require("../../services/optoutService");
+const { confirmClosed } = require('../../services/sendGate');
 
-router.post("/internal/email/send", jwtOrApiKey, async (req, res) => {
+router.post("/internal/email/send", jwtOrApiKey, confirmClosed, async (req, res) => {
   const { from, to, subject, text, html, attachments, attachment_urls, signature } = req.body;
 
   if (!from || !to || !subject || !text) {

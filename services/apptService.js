@@ -946,7 +946,7 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
     if (emailOptedOut) console.log(`[APPT SERVICE] Confirmation email skipped — contact ${contactId}'s address opted out (appt ${apptId})`);
 
     if (sms && !smsOptedOut && contact?.contact_phone && senders.sms_from) {
-      smsService.sendSms(db, senders.sms_from, contact.contact_phone, resolvedMessage, { sentBy: 0 })
+      smsService.sendSms(db, senders.sms_from, contact.contact_phone, resolvedMessage, { sentBy: 0, purpose: 'reply' })
         .catch(err => console.error('[APPT SERVICE] Confirmation SMS failed:', err.message));
     }
 
@@ -957,6 +957,7 @@ async function sendApptConfirmation(db, { contactId, apptId, sms, email, message
         subject: subject || 'Appointment Confirmation',
         text:    resolvedMessage,
         sent_by: 0,
+        purpose: 'reply',
       }).catch(err => console.error('[APPT SERVICE] Confirmation email failed:', err.message));
     }
   } catch (err) {

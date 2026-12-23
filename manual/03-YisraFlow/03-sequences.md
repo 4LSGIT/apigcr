@@ -103,7 +103,7 @@ Past times are returned as-is — the next `/process-jobs` tick fires them. If a
 
 **Random jitter** — `delay`, `next_business_day`, `business_days` and `before_appt` accept an optional `randomizeMinutes` field (`open_delay` uses its own `jitter`; `immediate` and `before_appt_fixed` have none). ±N minute symmetric jitter on the computed time. Capped at 1440 (24h). Useful when you don't want a hundred no-show enrollments all firing at exactly 9:00:00 on the same morning.
 
-`next_business_day`, `business_days`, `before_appt` and `open_delay` also call `calendarService` and respect Shabbos + Yom Tov — see [07-calendar-service.md](07-calendar-service.md).
+`next_business_day`, `business_days`, `before_appt` and `open_delay` also call `calendarService` and keep off the firm's closed days when the time is chosen. Whatever the timing type, a message step that comes due while the firm is closed is put off (step 6 below) — see [07-calendar-service.md](07-calendar-service.md).
 
 ### The check chain — every step
 
@@ -117,10 +117,13 @@ scheduled_jobs fires { type: 'sequence_step', enrollmentId, stepId }
         ├─ 4. Step condition passes?                Fails → skip step, schedule next
         │                                           ERRORS → HOLD + alert, stop
         ├─ 5. Resolve placeholders in action_config (universal resolver)
-        ├─ 6. Execute action (with retry per error_policy)
+        ├─ 6. A message while the firm is closed?   PUT OFF: the same job, later; nothing logged,
+        │                                           and every check above runs again then
+        │                                           (reminder past its appointment → skip, firm_closed)
+        ├─ 7. Execute action (with retry per error_policy)
         │     recipient opted out → skip (recipient_opted_out), no retry, schedule next
-        ├─ 7. Log result to sequence_step_log
-        └─ 8. Schedule next step (or complete enrollment if no more)
+        ├─ 8. Log result to sequence_step_log
+        └─ 9. Schedule next step (or complete enrollment if no more)
 ```
 
 Steps 3 and 4 *skip* and continue. Step 2 *cancels* and stops. The distinction is intentional — the template condition is "does this enrollment still make sense at all," while step conditions and fire guards are "does this *one step* make sense right now."

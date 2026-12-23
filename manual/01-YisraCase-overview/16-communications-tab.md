@@ -160,6 +160,14 @@ you are asked first — **OK** sends anyway, **Cancel** sends nothing. Send
 anyway only when the client asked for the message. Email is never held up: an
 email opt-out ("No marketing email") covers marketing mail only. See [Mailboxes → Sending mail](../08-Admin-Tools/08-mailboxes.md#sending-mail--comms).
 
+## Sending while the firm is closed
+
+On a closed day (Shabbos, Yom Tov: the firm's own [closed days](../03-YisraFlow/07-calendar-service.md))
+a text or email you send asks first: *The firm is closed. Send this now anyway?*
+**Send now** sends it, and you are not asked again for ten minutes. **Don't send**
+leaves it unsent; it is not saved for later. Automated messages wait by themselves
+until the firm reopens.
+
 ## Texts that didn't arrive
 
 An outbound text whose phone carrier reported a failure wears a red

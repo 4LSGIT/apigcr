@@ -928,7 +928,7 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
       if (emailOptedOut) console.log(`[booking] confirmation email skipped — contact ${contactId}'s address opted out (view=${view.slug} appt=${apptId})`);
 
       if (view.confirm_sms && !smsOptedOut && contact?.contact_phone && senders.sms_from) {
-        phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message, { sentBy: 0 })
+        phoneService.sendSms(db, senders.sms_from, contact.contact_phone, message, { sentBy: 0, purpose: 'reply' })
           .catch(err => alert(db, {
             source: 'app', kind: 'booking_confirm_sms_failed', severity: 'error',
             group_key: `booking_confirm:${view.slug}`,
@@ -943,6 +943,7 @@ function fireSideEffects(db, view, { apptId, contactId, providerId, start }) {
           subject: view.title || 'Appointment Confirmation',
           text:    message,
           sent_by: 0,
+          purpose: 'reply',
         }).catch(err => alert(db, {
           source: 'app', kind: 'booking_confirm_email_failed', severity: 'error',
           group_key: `booking_confirm:${view.slug}`,

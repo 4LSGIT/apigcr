@@ -34,8 +34,9 @@ const phoneService = require("../../services/phoneService");
 const { sentByOf } = require("../../lib/sentBy");   // F1b: who sent it (rc_messages_log / email_log.sent_by)
 const { staffSendGate } = require("../../services/phoneCommsService");
 const { optoutGate, overrideLine } = require("../../services/optoutService");
+const { confirmClosed } = require('../../services/sendGate');
 
-router.post("/internal/sms/send", jwtOrApiKey, async (req, res) => {
+router.post("/internal/sms/send", jwtOrApiKey, confirmClosed, async (req, res) => {
   const { from, to, message } = req.body;
 
   if (!from || !to || !message) {

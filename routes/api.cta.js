@@ -379,7 +379,7 @@ function phone10(v) {
   return null;
 }
 
-router.post('/api/cta/:id/send', guard, async (req, res) => {
+router.post('/api/cta/:id/send', guard, require('../services/sendGate').confirmClosed, async (req, res) => {
   const body = req.body;
   if (!isPlainObject(body)) return res.status(400).json(errBody('cta: send body must be a JSON object'));
   for (const k of Object.keys(body)) {

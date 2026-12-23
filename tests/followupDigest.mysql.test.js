@@ -21,7 +21,7 @@
  * MOCKED: lib/alerting's alert (no mail transport; calls are asserted),
  * lib/auth.jwtOrApiKey (the signed-in user comes from a test header).
  * STUBBED by jest.spyOn, never replaced: emailService.sendEmail (the send seam
- * — never a real send) and calendarService.fetchHebcalEvents (the network;
+ * — never a real send) and Hebcal behind global.fetch (the network;
  * fixed holiday lists). The module under test is not mocked.
  *
  * Fixture data is synthetic: 202-555 numbers, example.com / example.org
@@ -50,7 +50,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 const d = TWIN.ok ? describe : describe.skip;
 jest.setTimeout(30_000);
 
-const LIST_TABLES = ['followup_items', 'followup_events', 'contacts', 'cases', 'users', 'events', 'app_settings', 'scheduled_jobs',
+const LIST_TABLES = ['firm_blocks', 'followup_items', 'followup_events', 'contacts', 'cases', 'users', 'events', 'app_settings', 'scheduled_jobs',
   'email_credentials', 'system_alerts'];
 const SWEEP_TABLES = ['mail_messages', 'phone_event_log', 'comms_transcripts', 'comms_media', 'contact_phones', 'contact_emails',
   'mailboxes', 'phone_lines', 'rc_messages_log', 'email_log', 'ai_calls', 'case_relate', 'tasks'];
@@ -155,7 +155,9 @@ d('followup digest — real engine', () => {
     emailService = require('../services/emailService');
     sendSpy = jest.spyOn(emailService, 'sendEmail');
     cal = require('../services/calendarService');
-    hebcalSpy = jest.spyOn(cal, 'fetchHebcalEvents').mockImplementation(async () => holidays);
+    hebcalSpy = jest.fn(async () => holidays);
+    const realFetch = global.fetch;
+    global.fetch = async (url, o) => (/hebcal/.test(String(url)) ? { ok: true, json: async () => ({ items: await hebcalSpy() }) } : realFetch(url, o));
   });
   afterAll(async () => { if (pool) await pool.end(); });
 
@@ -320,7 +322,7 @@ d('followup digest — real engine', () => {
       expect((await ledger()).map((l) => l.user_id)).toEqual([1]);
     });
 
-    test('Yom Tov (from Hebcal): erev from 6 PM office time, the day itself closed; a Hebcal outage reads open', async () => {
+    test('Yom Tov (from Hebcal): erev from 6 PM office time, the day itself closed; a Hebcal outage reads the stored closures, and without them sends nothing', async () => {
       holidays = [{ date: '2027-04-22', category: 'holiday', title: 'Pesach I' }, { date: '2027-04-21', category: 'holiday', title: 'Erev Pesach' }];
       await user(1, { days: 'Wednesday', time: '17:00' });
       await user(2, { days: 'Wednesday', time: '18:00' });
@@ -333,12 +335,19 @@ d('followup digest — real engine', () => {
       expect(sentTo()).toEqual(['u1@4lsg.com']);
       expect((await ledger()).map((l) => [l.user_id, l.d, l.state])).toEqual([
         [1, '2027-04-21', 'sent'], [2, '2027-04-21', 'closed'], [3, '2027-04-22', 'closed']]);
-      holidays = [];                          // fetchHebcalEvents fails open → []
-      await q('TRUNCATE TABLE followup_digests');
-      sendSpy.mockClear();
-      await tick('2027-04-22T20:00:00Z');
-      expect(sentTo()).toEqual(['u3@4lsg.com']);
-      expect(hebcalSpy).toHaveBeenCalled();
+      hebcalSpy.mockImplementation(async () => { throw new Error('down'); });
+      try {
+        await q('TRUNCATE TABLE followup_digests');
+        sendSpy.mockClear();
+        await expect(tick('2027-04-22T20:00:00Z')).rejects.toMatchObject({ code: 'CLOSED_DAYS_UNKNOWN' });
+        expect(await ledger()).toEqual([]);     // nothing recorded: the next tick asks again
+        await q(`INSERT INTO firm_blocks (block_start, block_end, label, source, generated_for) VALUES
+          ('2027-04-16 20:00', '2027-04-17 21:10', 'Shabbos', 'shabbos', '2027-04-16'), ('2027-04-21 20:05', '2027-04-23 21:20', 'Pesach I, Pesach II', 'yom_tov', '2027-04-21')`);
+        require('../services/closedHours')._reset();
+        await tick('2027-04-22T20:00:00Z');
+        expect((await ledger()).map((l) => [l.user_id, l.state])).toEqual([[3, 'closed']]);
+        expect(sentTo()).toEqual([]);
+      } finally { hebcalSpy.mockImplementation(async () => holidays); require('../services/closedHours')._reset(); }
     });
 
     test('DST spring forward (2027-03-14): 6 PM is 22:00Z; a 02:30 slot (skipped hour) moves to 03:30 EDT', async () => {

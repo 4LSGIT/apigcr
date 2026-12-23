@@ -251,7 +251,7 @@ describe('requestPin({ brandId })', () => {
       expect(await svc.requestPin(db, { identifier: '(248) 559-2400', ip: '9.9.9.9', ...extra })).toEqual({ ok: true });
       await settle(() => sms().length > 0);
       const [, from, to, text, opts] = sms()[0];
-      expect([from, to, opts]).toEqual(['2485550199', '2485592400', { sentBy: 0 }]);
+      expect([from, to, opts]).toEqual(['2485550199', '2485592400', { sentBy: 0, purpose: 'reply' }]);
       expect(text).toBe(`Your client portal login code is ${pinOf(text)}. It expires in 10 minutes.`);
       expect(db.count(BRAND_SQL)).toBe(0);
       expect(storedHash(db)).toBe(true);
@@ -273,7 +273,7 @@ describe('requestPin({ brandId })', () => {
     await svc.requestPin(db, { identifier: 'dana@example.com', ip: null });
     await settle(() => mail().length > 0);
     const m = mail()[0][1];
-    expect(m).toEqual({ from: 'portal@firm.example', to: 'dana@example.com', subject: 'Your client portal login code', sent_by: 0,
+    expect(m).toEqual({ from: 'portal@firm.example', to: 'dana@example.com', subject: 'Your client portal login code', sent_by: 0, purpose: 'reply',
       text: `Your client portal login code is ${pinOf(m.text)}. It expires in 10 minutes.` });
     expect(db.count(BRAND_SQL)).toBe(0);
   });
@@ -297,7 +297,7 @@ describe('requestPin({ brandId })', () => {
     await svc.requestPin(db, { identifier: 'dana@example.com', ip: null, brandId: 3 });
     await settle(() => mail().length > 0);
     const m = mail()[0][1];
-    expect(m).toEqual({ from: 'hello@vmc.example', to: 'dana@example.com', subject: 'Your Mediation Center client portal login code', sent_by: 0,
+    expect(m).toEqual({ from: 'hello@vmc.example', to: 'dana@example.com', subject: 'Your Mediation Center client portal login code', sent_by: 0, purpose: 'reply',
       text: `Your Mediation Center client portal login code is ${pinOf(m.text)}. It expires in 10 minutes.` });
     expect(settingsService.getSettings.mock.calls.some(([, keys]) => keys.includes('portal_email_from'))).toBe(false);
   });

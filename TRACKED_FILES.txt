@@ -808,6 +808,7 @@ ref/migrations/2026-12-23_court_petition_intake.console.js
 ref/migrations/2026-12-23_court_staff_notices.console.js
 ref/migrations/2026-12-23_mcp_oauth_p1a1_tables.sql
 ref/migrations/2026-12-23_payment_failed.console.js
+ref/migrations/2026-12-23_quiet_holidays.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/2026-12-23_users_recovery_email.sql
 ref/migrations/S1_notes_migration.sql
@@ -1331,6 +1332,7 @@ services/casey/tools/web_lookup.js
 services/casey/tools/whoami.js
 services/clientUploadBatchService.js
 services/clientUploadCompletionService.js
+services/closedHours.js
 services/commsArchiveAdmin.js
 services/commsArchiveCommon.js
 services/commsArchiveMediaSweep.js
@@ -1468,6 +1470,7 @@ services/requirementDetectors.js
 services/requirementService.js
 services/resolverService.js
 services/searchService.js
+services/sendGate.js
 services/settingsService.js
 services/sharedValuesService.js
 services/stepPreviewService.js
@@ -2352,7 +2355,10 @@ tests/searchRedaction.test.js
 tests/secretAtRest.test.js
 tests/secretScan.test.js
 tests/secretsAtRest.mysql.test.js
+tests/sendGate.mysql.test.js
+tests/sendGate.test.js
 tests/sendRoutes.idempotency.test.js
+tests/sendWhileClosed.test.js
 tests/sendingDocsEmail.test.js
 tests/sendingDocsLink.test.js
 tests/sendingform.feedback.test.js

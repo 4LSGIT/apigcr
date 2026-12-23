@@ -38,6 +38,9 @@ are one row with an occurrence count rather than a hundred rows.
 
 - **Critical** attempts immediate, throttled delivery.
 - **Everything else** waits for the sweep, which emails one grouped digest.
+- **While the firm is closed** ([closed days](../03-YisraFlow/07-calendar-service.md))
+  a **critical** alert is emailed at once, as always. The rest are recorded here
+  and go together in the first digest after the firm reopens.
 
 ### The two delivery channels fail independently — on purpose
 

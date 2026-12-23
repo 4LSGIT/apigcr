@@ -24,11 +24,20 @@
 //   loadRules() — the firm's rules; throws when they cannot be known
 //   buildRestrictedSet(startDate, endDate, events, rules)
 //   isDayRestricted(dateStr, restrictedSet)
+//
+//   openStates(from, days)
+//     → (moment) => { state: 'open'|'closed'|'quiet', name, until }
+//       what services/sendGate.js asks before anything is sent
+//
+// When the days cannot be known — no readable list and no saved copy, or a
+// holiday calendar nobody can answer for — everything here throws an error
+// with code CLOSED_DAYS_UNKNOWN. It never means "open".
 
 const moment = require('moment');
 const { DateTime } = require('luxon');
 const closedDays = require('../lib/closedDays');
 const firmConfig = require('../lib/firmConfig');
+const closedHours = require('./closedHours');
 const DEFAULT_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 // ─────────────────────────────────────────────────────────────
 // Configuration
@@ -44,10 +53,10 @@ const HEBCAL_TIMEOUT_MS = 5000;
 // Hebcal API
 // ─────────────────────────────────────────────────────────────
 
-/**
- * Fetch Jewish holiday events from Hebcal for a date range.
- * Returns [] on network failure (fail open — don't block scheduling).
- */
+const UNKNOWN = 'CLOSED_DAYS_UNKNOWN';
+const unknown = (msg) => Object.assign(new Error(`[calendar] ${msg}`), { code: UNKNOWN });
+
+/** Fetch Jewish holiday events from Hebcal for a date range. Throws when it does not answer. */
 async function fetchHebcalEvents(startDate, endDate) {
   const start = moment.isMoment(startDate) ? startDate : moment(startDate);
   const end   = moment.isMoment(endDate)   ? endDate   : moment(endDate);
@@ -55,22 +64,47 @@ async function fetchHebcalEvents(startDate, endDate) {
   const url = `https://www.hebcal.com/hebcal?cfg=json&v=1&maj=on&min=on&mod=on` +
               `&start=${start.format('YYYY-MM-DD')}&end=${end.format('YYYY-MM-DD')}`;
 
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), HEBCAL_TIMEOUT_MS);
   try {
-    const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), HEBCAL_TIMEOUT_MS);
     const response = await fetch(url, { signal: controller.signal });
-    clearTimeout(tid);
-
-    if (!response.ok) {
-      console.error(`[calendar] Hebcal API returned ${response.status}`);
-      return [];
-    }
-
+    if (!response.ok) throw unknown(`Hebcal API returned ${response.status}`);
     const data = await response.json();
-    return data.items || [];
+    if (!data || !Array.isArray(data.items)) throw unknown('Hebcal answered without a list');
+    return data.items;
   } catch (err) {
-    console.error('[calendar] Hebcal API error:', err.message);
-    return []; // fail open — treat as no holidays, proceed with scheduling
+    throw err.code === UNKNOWN ? err : unknown(`Hebcal API error: ${err.message}`);
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+// The last answer, for a firm with nothing stored: not one call per message.
+const ASKED_TTL_MS = 6 * 60 * 60 * 1000;
+let asked = { key: null, items: null, at: 0 };
+
+/**
+ * The Jewish holidays in a range: Hebcal's, else the ones already stored in
+ * firm_blocks; `storedFirst` turns that around, for a caller that asks at every
+ * send. Throws when neither can answer.
+ */
+async function jewishHolidays(startDate, endDate, closures, storedFirst) {
+  const day = (v) => (moment.isMoment(v) ? v : moment(v)).format('YYYY-MM-DD');
+  const stored = () => closedHours.storedHolidays(closures, day(startDate), day(endDate));
+  const key = `${day(startDate)}|${day(endDate)}`;
+  if (storedFirst) {
+    const s = stored() || (asked.key === key && Date.now() - asked.at < ASKED_TTL_MS ? asked.items : null);
+    if (s) return s;
+  }
+  try {
+    const items = await fetchHebcalEvents(startDate, endDate);
+    asked = { key, items, at: Date.now() };
+    return items;
+  } catch (err) {
+    const s = storedFirst ? null : stored();
+    if (!s) throw err;
+    console.warn(`${err.message} — using the stored holiday dates`);
+    return s;
   }
 }
 
@@ -79,18 +113,32 @@ async function fetchHebcalEvents(startDate, endDate) {
 // ─────────────────────────────────────────────────────────────
 
 /**
- * The firm's closed-day rules. THROWS when they are not known: never loaded,
- * no row, or a row nobody can read. An empty list is a firm open every day; a
- * MISSING one is a broken setup, and scheduling as if open would send on a day
- * the firm must not. (Under jest with no settings injected: no rules.)
+ * The firm's closed-day rules. When the row is missing or nobody can read it,
+ * the last list that could be read is used and an alert says so; with no such
+ * copy it THROWS. An empty list is a firm open every day; a MISSING one is a
+ * broken setup, and scheduling as if open would send on a day the firm must
+ * not. (Under jest with no settings injected: no rules.)
  */
 async function loadRules() {
-  if (!await firmConfig.ensureLoaded()) return [];
+  try {
+    if (!await firmConfig.ensureLoaded()) return [];
+  } catch (err) { throw unknown(err.message); }
   const raw = firmConfig.cfg('firm_closed_days');
+  let why;
   if (raw == null || String(raw).trim() === '') {
-    throw new Error(`[calendar] firm_closed_days is not set — nothing can be scheduled until the firm's closed days are known ([] = open every day)`);
+    why = `firm_closed_days is not set — nothing can be scheduled until the firm's closed days are known ([] = open every day)`;
+  } else {
+    try {
+      const rules = closedDays.parse(raw);
+      await closedHours.keepGood(String(raw));
+      return rules;
+    } catch (err) { why = err.message; }
   }
-  return closedDays.parse(raw);
+  let copy = null;
+  try { copy = closedDays.parse(closedHours.lastGood()); } catch (_) { /* no usable copy */ }
+  await closedHours.sayBroken(why, !!copy);
+  if (copy) return copy;
+  throw unknown(why);
 }
 
 /**
@@ -103,11 +151,46 @@ function buildRestrictedSet(startDate, endDate, events, rules) {
   return closedDays.expand(rules, day(startDate), day(endDate), events);
 }
 
-/** buildRestrictedSet over the firm's own rules, asking Hebcal only if a rule needs it. */
-async function daysOff(startDate, endDate) {
-  const rules  = await loadRules();
-  const events = closedDays.usesCalendar(rules, 'jewish') ? await fetchHebcalEvents(startDate, endDate) : [];
-  return buildRestrictedSet(startDate, endDate, events, rules);
+/**
+ * buildRestrictedSet over the firm's own rules, with the real hours of the
+ * closures already worked out (closedHours.withStoredHours). Holiday dates are
+ * asked for only if a rule needs them.
+ */
+async function daysOff(startDate, endDate, { storedFirst = false } = {}) {
+  const rules    = await loadRules();
+  const closures = rules.length ? await closedHours.storedClosures() : [];
+  const events   = closedDays.usesCalendar(rules, 'jewish') ? await jewishHolidays(startDate, endDate, closures, storedFirst) : [];
+  return closedHours.withStoredHours(buildRestrictedSet(startDate, endDate, events, rules), closures);
+}
+
+/**
+ * The firm's state at any moment from `from` for `days` days: one read, then a
+ * plain function. A closed stretch runs from its evening-before start to its
+ * reopening; a quiet one likewise, or its whole civil day. `until` is when
+ * that stretch ends (null when open); another may follow at once.
+ */
+async function openStates(from, days = 45) {
+  const base = DateTime.fromJSDate(new Date(from), { zone: DEFAULT_TZ }).startOf('day');
+  const str = (d) => d.toFormat('yyyy-LL-dd');
+  const off = await daysOff(moment(str(base.minus({ days: 1 }))), moment(str(base.plus({ days: days + 1 }))), { storedFirst: true });
+  const at = (d, hhmm) => { const [hour, minute] = hhmm.split(':').map(Number); return d.set({ hour, minute }); };
+  return (when) => {
+    const t = DateTime.fromJSDate(new Date(when), { zone: DEFAULT_TZ });
+    if (t < base || t >= base.plus({ days: days + 1 })) throw new RangeError('openStates: outside the days it was asked for');
+    let quiet = null;
+    for (const d of [t.startOf('day'), t.startOf('day').plus({ days: 1 })]) {
+      const c = off.get(str(d));
+      if (!c) continue;
+      const starts = c.eve ? at(d.minus({ days: 1 }), c.eve) : d;
+      const ends   = c.end ? at(d, c.end) : d.plus({ days: 1 });
+      if (c.quietName && t >= ends && t < d.plus({ days: 1 })) quiet = { state: 'quiet', name: c.quietName, until: d.plus({ days: 1 }).toJSDate() };
+      if (t < starts || t >= ends) continue;
+      const hit = { state: c.effect, name: c.name, until: ends.toJSDate() };
+      if (c.effect === 'closed') return hit;
+      quiet = quiet || hit;
+    }
+    return quiet || { state: 'open', name: null, until: null };
+  };
 }
 
 /** Is this date off? A quiet day counts only when asked for. */
@@ -154,7 +237,9 @@ function isSlotRestricted(dt, restricted, opts) {
 async function isWorkday(datetime) {
   const input = moment.isMoment(datetime)
     ? datetime.clone()
-    : moment(String(datetime).replace(' ', 'T'), moment.ISO_8601, true);
+    // parseZone: the wall clock as it is written. A time with an offset must
+    // not be read on the server's clock (UTC), five hours past the firm's.
+    : moment.parseZone(String(datetime).replace(' ', 'T'), moment.ISO_8601, true);
 
   if (!input.isValid()) {
     throw new Error(`Invalid datetime: "${datetime}"`);
@@ -686,6 +771,9 @@ module.exports = {
   fetchHebcalEvents,
   buildRestrictedSet,
   isDayRestricted,
+  daysOff,
+  openStates,
+  UNKNOWN,
   isSlotRestricted,   // Follow-ups F3: the digest's firm-zone "office open at this slot" (isWorkday reads the server's zone)
   nextFriendlyTime,
   loadRules,

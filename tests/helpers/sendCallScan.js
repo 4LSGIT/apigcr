@@ -193,7 +193,7 @@ function findCalls(src) {
     const open = m.index + m[0].length - 1;
     const end = closeParen(code, open);
     if (/(?:^|[\n;{},])\s*(?:async\s+)?$/.test(before) && /^\s*\{/.test(code.slice(end, end + 10))) continue; // async sendX(db, {..}) { … } in an object
-    calls.push({ fn: m[1], line: code.slice(0, m.index).split('\n').length, args: code.slice(open + 1, end - 1) });
+    calls.push({ fn: m[1], line: code.slice(0, m.index).split('\n').length, args: code.slice(open + 1, end - 1), raw: src.slice(open + 1, end - 1) });
   }
   return calls;
 }

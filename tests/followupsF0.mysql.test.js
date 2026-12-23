@@ -76,7 +76,7 @@ const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVIS
 const TABLES = ['workflows', 'workflow_versions', 'workflow_steps', 'workflow_executions', 'workflow_execution_steps',
   'app_settings', 'app_settings_versions', 'scheduled_jobs', 'brands', 'cases', 'appts', 'users', 'contacts', 'case_relate',
   'field_defs', 'entity_folders'];
-const LSG = Object.freeze({ firm_name: 'Legal Solutions Group', 'fe-firm_phone': '2484179800', firm_address: '["1 Main St","Southfield, MI 48075"]' });
+const LSG = Object.freeze({ firm_closed_days: '[]', firm_name: 'Legal Solutions Group', 'fe-firm_phone': '2484179800', firm_address: '["1 Main St","Southfield, MI 48075"]' });
 const PLAN = builder.plan();
 const O = '{' + '{';
 const C = '}' + '}';

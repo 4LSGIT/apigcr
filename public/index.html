@@ -8128,6 +8128,7 @@
       // superuser tools. See getSuElevToken/elevateBlocking below.
       const suElev = getSuElevToken();
       if (suElev) options.headers["X-SU-Elevation"] = suElev;
+      if (Date.now() < window.sendWhileClosedUntil) options.headers["X-Send-While-Closed"] = "1";
       // Attach payload appropriately
       if (payload != null) {
         if (options.method === "GET" || options.method === "HEAD") {
@@ -8171,6 +8172,16 @@
           }
           await loginBlocking();
           options.headers.Authorization = `Bearer ${window.AUTH_STATE.jwt}`;
+          res = await fetch(url, options);
+        }
+      }
+      // The firm is closed and this sends a message (services/sendGate.js
+      // confirmClosed): nothing went out. Ask, then send the same request.
+      if (res.status === 409) {
+        let body409 = null;
+        try { body409 = await res.clone().json(); } catch (_) { }
+        if (body409 && body409.code === "FIRM_CLOSED" && await confirmSendWhileClosed(body409)) {
+          options.headers["X-Send-While-Closed"] = body409.scheduled ? "scheduled" : "1";
           res = await fetch(url, options);
         }
       }
@@ -8473,6 +8484,30 @@ async function login(username, password) {
   })();
 
   return window.AUTH_STATE.loginInProgress;
+}
+
+// ── Sending while the firm is closed ──────────────────────────────────────
+// A yes holds for ten minutes, so a conversation is not asked at every text
+// (nor twice, when the opted-out question follows).
+window.sendWhileClosedUntil = 0;   // on window: apiSend may run before this line has
+let sendWhileClosedAsk = null;
+function confirmSendWhileClosed(body) {
+  if (!sendWhileClosedAsk) {
+    const when = new Date(body.until).toLocaleString("en-US", { timeZone: window.firmData?.firmTimezone || "America/Detroit", weekday: "long", hour: "numeric", minute: "2-digit" });
+    sendWhileClosedAsk = Swal.fire({
+      icon: "warning",
+      title: "The firm is closed",
+      text: body.scheduled ? `At that time it is closed for ${body.closed_name}, until ${when}. Send it then anyway?` : `It is closed for ${body.closed_name} until ${when}. Send this now anyway?`,
+      showCancelButton: true,
+      confirmButtonText: body.scheduled ? "Send then" : "Send now",
+      cancelButtonText: body.scheduled ? "Change the time" : "Don't send",
+      focusCancel: true,
+    }).then((r) => {
+      if (r.isConfirmed && !body.scheduled) window.sendWhileClosedUntil = Date.now() + 10 * 60 * 1000;
+      return r.isConfirmed;
+    }).finally(() => { sendWhileClosedAsk = null; });
+  }
+  return sendWhileClosedAsk;
 }
 
 // ── SU step-up (2026-08-16) ───────────────────────────────────────────────

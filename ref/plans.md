@@ -2677,10 +2677,11 @@ Abstractions that would matter for offering YC to a second firm. Not relevant to
 
 - **Provider driver abstraction (SMS / email / future channels).** Pluggable per-line driver layer with a registry, dispatcher, and template-driver hook for non-quirky providers via a `provider_templates` DB table. Design doc shelved in `ref/SMS_DRIVER_ARCHITECTURE_DESIGN.md`. The auth half is being collapsed into the existing services as a separate, smaller refactor (Quo and RC `services/*Service.js` migrating to `buildHeadersForCredential`); the dispatch/registry/template work is what's deferred.
 
-- **Closed and quiet days (Fred, 2026-12-23).** Scheduling reads the firm's rule list (`firm_closed_days`, `lib/closedDays.js`). Still to build, in order:
-  1. **The block at sending.** One check in the shared send services just before a message leaves: a closed day holds everything automated except an instant answer to something the person just did (sign-in codes, password resets, booking and cancellation confirmations); a quiet day also lets appointment reminders through. Held = bumped to the next allowed day at its own hour (follow-ups, payment messages) or delayed until the firm reopens (one-offs). Each kind of staff email chooses: skipped into the next day's edition, or delayed. New features are held by default. Until it exists, plain waits (`wait_for`, `delay`) and instant messages ignore the list.
-  2. **The editor**, "Closed & quiet days" in Availability Manager, with a preview of the coming year; the Shabbos lead / end minutes move there, and the setting stops being console-only.
-  3. **Booking closures from the same list** (`firmBlocksService` keeps its own Yom Tov names and zip code), and message hours from sunset instead of the fixed 18:00 / 22:00. The `holidays` table is empty and unread: drop it then. `Rosh Hashana` also matches the minor "Rosh Hashana LaBehemot", as it always has here; `firmBlocksService` excludes it.
+- **Closed and quiet days (Fred, 2026-12-23).** Scheduling and sending read the firm's rule list (`firm_closed_days`, AI_CONTEXT §9). Still to build, in order:
+  1. **The editor**, "Closed & quiet days" in Availability Manager, with a preview of the coming year; the Shabbos lead / end minutes move there, and the setting stops being console-only.
+  2. **Booking closures from the same list** (`firmBlocksService` keeps its own Yom Tov names and zip code), and appointment message hours from sunset. The `holidays` table is empty and unread: drop it then.
+  - Open: a signature request sent by a person through Zoho is not asked about on a closed day; there is no page listing what is being held (`scheduled_jobs` named "Held until the firm reopens").
+  - Open, from the review (2026-12-23): webhooks, hook targets and custom code can reach an outside sender unasked; `create_appointment` run by an automation sends its confirmation as a reply; Google emails attendees itself on `send_updates: all`; the key-renewal and key-revoke notices name no purpose, so they wait. Held messages all fall due at the reopening minute and the job runner takes 10 a minute, so a large backlog trickles out. A held email keeps its attachments in `scheduled_jobs.data`, with no size limit.
 
 - **Public-page templating.** `/public/*.html` is hardcoded with 4LSG branding, logos, copy. SaaS deployment would need a template layer (Handlebars or similar) reading per-tenant config — name, logo URL, color tokens, custom domain. Custom-page authoring is an entirely separate problem deferred even further.
 
@@ -4015,10 +4016,6 @@ with the other two tabs".
   removed at review, 2026-12-10, as a setting that only mattered above 3).
   When items get a due date, `group()` in `services/followupDigestService.js`
   adds it, and a window setting can come with it.
-- **`calendarService.isWorkday` reads the server's zone** (UTC on Cloud Run),
-  so near midnight and on Friday afternoons it answers for the wrong office
-  day; the digest uses `isSlotRestricted` instead. Scratch
-  `docs/20261210_isworkday_server_tz`; its other callers are unchecked.
 - **The digest ledger is never pruned.** `followup_digests` holds a row per
   person per office day that something was due (≤ 9 users → ~2,300 rows a
   year). A retention sweep when it matters.

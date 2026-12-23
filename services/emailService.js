@@ -159,6 +159,7 @@
 
 const { loadCredential } = require('../lib/credentialInjection');
 const { checkSentBy } = require('../lib/sentBy');
+const sendGate = require('./sendGate');
 
 // Whitelist of provider → adapter module. Avoids dynamic require() based
 // on a DB-controlled string. Mirrors phoneService.
@@ -557,6 +558,8 @@ function withoutDirectOnlyOptions(opts) {
  * @param {string} [opts.attachment_names] - legacy csv string of filenames (Pabbly)
  * @param {boolean} [opts.signature=false] - append the sender's stored signature
  * @param {number} [opts.sent_by]          - email_log.sent_by (header); omitted → NULL
+ * @param {string} [opts.purpose]          - what this message is (services/sendGate.js); omitted → automated, or a person's when sent_by > 0
+ * While the firm is closed it is stored instead and { held: true, … } comes back.
  */
 async function sendEmail(db, opts) {
   const { from, to, subject, text, html } = opts || {};
@@ -583,6 +586,11 @@ async function sendEmail(db, opts) {
     throw fenceError('bulk_sender_refused',
       `${emailRow.email} is a marketing transport; automation, workflows and operational campaigns cannot send from it`);
   }
+
+  const held = await sendGate.holdMessage(db, {
+    channel: 'email', to, purpose: opts.purpose, sentBy: opts.sent_by, args: [withoutDirectOnlyOptions(opts)],
+  });
+  if (held) return held;
 
   // Forward already-normalized bodies; sendEmailDirect will idempotently
   // re-normalize for direct callers. Hub-only and marketing-only options never

@@ -99,7 +99,7 @@ describe('lib/sentBy', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 const STAFF_SMS = /\{\s*sentBy:\s*sentByOf\(req\)\s*\}/;
 const STAFF_MAIL = /sent_by:\s*sentByOf\(req\)/;
-const AUTO_SMS = /\{\s*sentBy:\s*0\s*\}/;
+const AUTO_SMS = /\{\s*sentBy:\s*0\s*(?:,\s*purpose:[^}]*)?\}/;
 const AUTO_MAIL = /sent_by:\s*0\b/;
 // The service's argument count: the sender rides in the LAST one (phoneService's options; emailService's opts).
 // A row overrides it when the name is another module's function (phoneCommsService.sendSms takes 4).
@@ -203,6 +203,10 @@ const INVENTORY = {
   'services/issueReportService.js': [{ v: 'STAFF', fn: 'sendEmail', re: /sent_by:\s*sentBy\b/, why: 'Support Inbox reply: the admin types it; respond() gets the route\'s sentByOf(req) (F1b review)' }],
   'services/mailbox/mailboxScheduledSendService.js': [A('sendEmail', 'scheduled-send failure notice')],
   'services/mailbox/mailboxSendService.js': [{ v: 'PASS', fn: 'sendEmailDirect', re: /sent_by:\s*sentBy\b/, why: 'comms hub mail: the route\'s sender, or the scheduler' }],
+  'services/sendGate.js': [
+    { v: 'PASS', fn: 'sendEmail', re: /sent_by: args\[0\]\.sent_by/, why: 'a held email, released: its first caller\'s sender' },
+    { v: 'PASS', fn: 'sendMms', re: /\bsentBy \}/, why: 'a held MMS, released' }, { v: 'PASS', fn: 'sendSms', re: /\bsentBy \}/, why: 'a held text, released' },
+  ],
   'services/phoneCommsService.js': [{ v: 'PASS', fn: 'sendSms', re: /\{\s*sentBy\s*\}/, why: 'comms hub SMS: the route\'s sender' }],
   'services/portalAuthService.js': [A('sendSms', 'portal login code'), A('sendEmail', 'portal login code')],
   'services/portalCallbackService.js': [A('sendSms', 'callback cancel notice'), A('sendEmail', 'callback cancel notice')],
@@ -257,6 +261,38 @@ describe('the caller inventory', () => {
     expect(wrong).toEqual([]);
   });
 
+  // What goes out while the firm is closed is decided HERE, call by call
+  // (services/sendGate.js): 'reply' passes a closed day, so a new one is a
+  // ruling, not a convenience. A call that names no purpose is held.
+  test('the calls that name what the message is, exactly', () => {
+    const named = {};
+    for (const [f, calls] of Object.entries(found)) {
+      calls.forEach((c, i) => {
+        const m = /\bpurpose:\s*([^\n]*?)\s*(?:,\s*sent|,?\s*\/\/|,\s*\n|,\s*$|\}|$)/.exec(c.raw);
+        if (m) (named[f] = named[f] || []).push(`${(INVENTORY[f][i] || {}).why}: ${m[1].replace(/['"]/g, '')}`);
+      });
+    }
+    expect(named).toEqual({
+      'lib/alerting.js': ['system alert: alert', 'system alert text: alert'],
+      'lib/internal_functions/communication.js': ['send_sms: purposeOf(params)', 'send_email: purposeOf(params)', 'send_mms: purposeOf(params)'],
+      'lib/internal_functions/court.js': ['court digest: staff'],
+      'lib/internal_functions/leadSummary.js': ['lead summary: staff'],
+      'lib/internal_functions/mailDigest.js': ['mail digest: staff'],
+      'routes/api.alertIt.js': ['IT alert: severity === critical ? alert : later', 'IT alert text: alert'],
+      'routes/api.emailCredentials.js': ['sender test: canned text (ruled 0): person'],
+      'routes/auth.password.js': ['password reset: reply'],
+      'routes/auth.recovery.js': ['recovery address changed: the staff address, the old reset address, IT (one loop): reply'],
+      'routes/booking.js': ['booking confirmation: reply', 'booking confirmation: reply'],
+      'routes/manage.js': ['manage-page text: reply'],
+      'services/apptService.js': ['appt confirmation: reply', 'appt confirmation: reply'],
+      'services/esignSendService.js': ['e-sign recall notice: Number(createdBy) > 0 ? reply : automated'],
+      'services/mailbox/mailboxScheduledSendService.js': ['scheduled-send failure notice: reply'],
+      'services/mcpOauthNotice.js': ['new AI-app connection: the user: reply'],
+      'services/portalAuthService.js': ['portal login code: reply', 'portal login code: reply'],
+      'services/sendGate.js': ["a held email, released: its first caller's sender: reply", 'a held MMS, released: reply', 'a held text, released: reply'],
+    });
+  });
+
   test('the row check itself: the sender in the wrong slot, a short call, a spread after it, a NULL row that states one', () => {
     const call = (line) => findCalls(line)[0];
     const autoSms = A('sendSms', 't'); const autoMail = A('sendEmail', 't'); const staffMail = S('sendEmail', 't');
@@ -273,9 +309,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 80 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 86 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(83);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(86);   // = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

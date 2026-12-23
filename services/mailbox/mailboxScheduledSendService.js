@@ -149,7 +149,7 @@ async function prepare(db, userId, bodyIn) {
  * Schedule one send AS mailbox body.mailbox_id at `sendAt` (a Date from
  * parseSendAt). → {job_id, send_at, mailbox_id, from, recipients, attachments}.
  */
-async function scheduleSend(db, userId, bodyIn, { sendAt, acknowledgedOptout = false, now = new Date() } = {}) {
+async function scheduleSend(db, userId, bodyIn, { sendAt, acknowledgedOptout = false, whileClosed = false, now = new Date() } = {}) {
   if (!(sendAt instanceof Date) || Number.isNaN(sendAt.getTime())) throw new TypeError('scheduleSend: sendAt must be a Date');
   const uid = toId(userId, 'user');
   const { body, mailbox, attachments } = await prepare(db, uid, bodyIn);
@@ -159,6 +159,7 @@ async function scheduleSend(db, userId, bodyIn, { sendAt, acknowledgedOptout = f
     mailbox_id: Number(mailbox.id),
     body,
     acknowledged_optout: !!acknowledgedOptout,
+    ...(whileClosed ? { while_closed: true } : {}),   // they said yes to a time the firm is closed
     requested_at: now.toISOString(),
   };
   const [r] = await db.query(SQL.insert, [
@@ -327,6 +328,7 @@ async function tellSender(db, { job, data, outcome }) {
       subject: unknown ? `Scheduled email may not have gone out: ${subject}` : `Scheduled email was NOT sent: ${subject}`,
       html,
       sent_by: 0,
+      purpose: 'reply',   // about the send they asked for, which just failed
     });
   })().catch(err => console.error(`[mailSchedule] job ${job.id}: sender notice failed:`, err && err.message));
 }
@@ -342,6 +344,12 @@ async function runScheduledSend(db, job) {
   const mailboxId = Number(data.mailbox_id);
   if (!Number.isInteger(user) || user <= 0 || !Number.isInteger(mailboxId) || mailboxId <= 0) {
     throw new Error('mail_scheduled_send: the job data names no user / mailbox');
+  }
+  // Set for an open day that has since been closed, or before anyone was asked.
+  if (data.while_closed !== true) {
+    const gate = require('../sendGate'); // lazy (convention)
+    const held = await gate.check(db, { purpose: 'later' });
+    if (held) return { deferred: true, retryAtMs: held.until.getTime(), reason: gate.why(held) };
   }
   let r;
   try {

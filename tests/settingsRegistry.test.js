@@ -181,6 +181,7 @@ describe('classification snapshot', () => {
     "firm_address": "firm firm identity ui json_array",
     "firm_attorney_name": "firm firm identity ui string",
     "firm_closed_days": "firm firm booking console json required",
+    "firm_closed_days_last_good": "state system state console json",
     "firm_default_staff": "firm firm identity ui user",
     "firm_docs_email": "firm firm identity ui email",
     "firm_email": "firm firm identity ui email",

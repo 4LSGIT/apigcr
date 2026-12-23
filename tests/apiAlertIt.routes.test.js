@@ -222,6 +222,28 @@ test('critical with recipients but no from line → sms skipped_no_from, still 2
   expect(phoneService.sendSms).not.toHaveBeenCalled();
 });
 
+// ── while the firm is closed (services/sendGate.js decides by purpose) ───
+test('critical names itself an alert, by email and by text; the rest may wait', async () => {
+  currentDb = makeDb({ settings: { alert_critical_sms_to: '2481112222', sms_staff_from: '2484179800' } });
+  await post({ ...good, severity: 'critical' });
+  expect(emailService.sendEmail.mock.calls[0][1].purpose).toBe('alert');
+  expect(phoneService.sendSms.mock.calls[0][4]).toEqual({ sentBy: 0, purpose: 'alert' });
+  for (const severity of ['info', 'warn']) await post({ ...good, severity });
+  expect(emailService.sendEmail.mock.calls.slice(1).map((c) => c[1].purpose)).toEqual(['later', 'later']);
+});
+
+test('an email that waits is reported as waiting, never as sent', async () => {
+  const until = '2026-12-26T23:18:00.000Z';
+  emailService.sendEmail.mockResolvedValueOnce({ held: true, reason: 'the firm is closed (Shabbos)', until, job_id: 5 });
+  const res = await post(good);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    ok: true, severity: 'info', sent: { email: false, sms: false }, held_until: until,
+    notes: [expect.stringMatching(/not sent yet: the firm is closed \(Shabbos\)/)],
+  });
+  expect(auditStatus(currentDb.auditRows[0])).toBe('held');
+});
+
 // ── loud failures ────────────────────────────────────────────────────────
 test('email send failure → 502, audit send_failed', async () => {
   emailService.sendEmail.mockRejectedValueOnce(new Error('smtp down'));

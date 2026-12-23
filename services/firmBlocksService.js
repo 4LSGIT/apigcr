@@ -54,6 +54,7 @@ const { YOM_TOV_HOLIDAYS } = require('./calendarService');
 const HEBCAL_ZIP        = '48075';
 const HEBCAL_TIMEOUT_MS = 10000; // larger windows than calendarService's 5s
 const CHUNK_DAYS        = 180;   // Hebcal may cap very long ranges — chunk ≤6 months
+const LOOK_BACK_DAYS    = 5;     // longer than any one closure
 const MAX_BLOCK_HOURS   = 5 * 24; // sanity cap; longest legit span (3-day) ≈ 74h
 
 // ─────────────────────────────────────────────────────────────
@@ -286,10 +287,13 @@ async function generateFirmBlocks(db, { horizonMonths = 12 } = {}) {
   const windowEnd   = windowStart.plus({ months });
 
   // 3. Fetch + pair + classify
-  const items    = await fetchHebcalCandleEvents(windowStart, windowEnd, leadMin, endMin);
+  // From a few days back: a run on the second day of a holiday must see its first
+  // candle lighting, or it stores half the holiday as a closure of its own.
+  const items    = await fetchHebcalCandleEvents(windowStart.minus({ days: LOOK_BACK_DAYS }), windowEnd, leadMin, endMin);
   const ytDates  = buildYomTovDateMap(items);
   const rawPairs = pairCandleHavdalah(items);
-  const blocks   = rawPairs.map(r => shapeBlock(r, ytDates)).filter(Boolean);
+  const blocks   = rawPairs.map(r => shapeBlock(r, ytDates)).filter(Boolean)
+    .filter(b => b.block_end >= windowStart.toFormat('yyyy-LL-dd HH:mm:ss'));   // over already, or cut short by the look back
 
   // 4. Empty-result alarm: ≥1-month window with zero blocks is always wrong
   //    (every week has a Shabbos). Alert and return — do NOT throw, so the

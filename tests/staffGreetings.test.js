@@ -112,8 +112,6 @@ describe.each(PROFILES)('%s', (_label, over, name) => {
 
   test('the follow-ups digest: the row dueAt reads is the one render greets', async () => {
     const svc = require('../services/followupDigestService');
-    const cal = require('../services/calendarService');
-    jest.spyOn(cal, 'fetchHebcalEvents').mockResolvedValue([]);
     const now = new Date('2026-12-23T20:00:00Z');   // a Wednesday afternoon in Detroit
     const db = { query: async (sql) => {
       const s = flat(sql);

@@ -149,6 +149,7 @@ const { sentByOf } = require('../lib/sentBy');   // F1b: who sent it (rc_message
 const sched = require('../services/mailbox/mailboxScheduledSendService');
 const optout = require('../services/optoutService');
 const mbx = require('../services/mailboxService');
+const { closedRefusal } = require('../services/sendGate');
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency');
 
 // Per-USER send rate (S3), on top of the per-transport daily budget: a runaway
@@ -401,7 +402,7 @@ function releaseBeforeDispatch(err) {
 }
 
 // ─── POST /api/mail/send ───
-router.post('/api/mail/send', ...guard, async function sendMail(req, res) {
+router.post('/api/mail/send', ...guard, require('../services/sendGate').confirmClosed, async function sendMail(req, res) {
   const uid = req.auth.userId;
   const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const meta = {
@@ -505,12 +506,17 @@ router.post('/api/mail/send/schedule', ...guard, async function scheduleMail(req
       auditSend(req, 'refused_opted_out', meta);
       return res.status(gate.refusal.status).json(gate.refusal.body);
     }
+    // The firm is closed at that time: ask, and keep the answer with the job. Its own
+    // header value, so a yes given to "send now" does not answer this.
+    const whileClosed = String(req.get('X-Send-While-Closed') || '') === 'scheduled';
+    const closed = whileClosed ? null : await closedRefusal(sendAt, { scheduled: true });
+    if (closed) return res.status(409).json(closed);
     if (sendLimited(tenantKey(req, `u${uid}`))) {
       return res.status(429).json({ status: 'error', message: 'Too many sends from you in a few minutes — wait a little and try again.' });
     }
     // A create, not a send: the default release rule (a failed insert wrote nothing — unless the connection was lost after it went out; then the claim is kept, lib/requestIdempotency.js CREATES).
     const { value: out, replayed } = await idempotentRequest(req, 'mail.schedule',
-      () => sched.scheduleSend(req.db, uid, body, { sendAt, acknowledgedOptout: parsed.acknowledge_optout }));
+      () => sched.scheduleSend(req.db, uid, body, { sendAt, acknowledgedOptout: parsed.acknowledge_optout, whileClosed }));
     if (replayed) return res.json({ status: 'success', ...out, replayed: true });
     auditSend(req, 'scheduled', {
       ...meta,

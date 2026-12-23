@@ -1,6 +1,6 @@
 # Routes
 
-_Generated 2026-12-23T22:14:13.048Z_  
+_Generated 2026-12-23T23:08:53.209Z_  
 _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_
 
 ## Global middleware chain
@@ -281,7 +281,7 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | POST | `/api/cta` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | PATCH | `/api/cta/:id` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | GET | `/api/cta/:id/executions` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
-| POST | `/api/cta/:id/send` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
+| POST | `/api/cta/:id/send` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware`, `confirmClosed` | — |
 | GET | `/api/documents` | `jwtOrApiKey` | — |
 | GET | `/api/documents/:id` | `jwtOrApiKey` | — |
 | PATCH | `/api/documents/:id` | `jwtOrApiKey` | — |
@@ -527,7 +527,7 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | GET | `/api/mail/messages/:id/related` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mail/messages/:id/reply` | `jwtOrApiKey`, `requireJwt` | `getReplyDefaults` |
 | POST | `/api/mail/read` | `jwtOrApiKey`, `requireJwt` | — |
-| POST | `/api/mail/send` | `jwtOrApiKey`, `requireJwt` | `sendMail` |
+| POST | `/api/mail/send` | `jwtOrApiKey`, `requireJwt`, `confirmClosed` | `sendMail` |
 | POST | `/api/mail/send/schedule` | `jwtOrApiKey`, `requireJwt` | `scheduleMail` |
 | GET | `/api/mail/send/scheduled` | `jwtOrApiKey`, `requireJwt` | `listScheduledMail` |
 | DELETE | `/api/mail/send/scheduled/:id` | `jwtOrApiKey`, `requireJwt` | `cancelScheduledMail` |
@@ -591,7 +591,7 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | DELETE | `/api/phone-lines/:id/grants/:grantId` | `jwtOrApiKey`, `requireJwt` | — |
 | PATCH | `/api/phone-lines/:id/grants/:grantId` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/phone-lines/:id/read` | `jwtOrApiKey`, `requireJwt` | — |
-| POST | `/api/phone-lines/:id/sms` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/phone-lines/:id/sms` | `jwtOrApiKey`, `requireJwt`, `confirmClosed` | — |
 | GET | `/api/phone-lines/admin` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/phone-lines/admin` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | PUT | `/api/phone-lines/admin/:id` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -903,12 +903,12 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | GET | `/internal/email-test/credentials` | `jwtOrApiKey` | — |
 | GET | `/internal/email-test/credentials/oauth` | `jwtOrApiKey` | — |
 | POST | `/internal/email-test/send` | `jwtOrApiKey` | — |
-| POST | `/internal/email/send` | `jwtOrApiKey` | — |
+| POST | `/internal/email/send` | `jwtOrApiKey`, `confirmClosed` | — |
 | GET | `/internal/hello` | — | — |
 | POST | `/internal/hook-replay` | `jwtOrApiKey` | — |
-| POST | `/internal/mms/send` | `jwtOrApiKey` | — |
+| POST | `/internal/mms/send` | `jwtOrApiKey`, `confirmClosed` | — |
 | POST | `/internal/sequence/enroll` | `jwtOrApiKey` | — |
-| POST | `/internal/sms/send` | `jwtOrApiKey` | — |
+| POST | `/internal/sms/send` | `jwtOrApiKey`, `confirmClosed` | — |
 
 ## /isworkday
 

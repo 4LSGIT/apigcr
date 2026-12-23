@@ -635,6 +635,9 @@ anyone who may send from at least one box.
   (recipients, the box, the case, the files) and again when it goes out; the
   daily sending limit counts at send time. The email is sent as you, from the
   box you picked, exactly once — a hiccup on the server never sends it twice.
+  Pick a time the firm is [closed](../03-YisraFlow/07-calendar-service.md) and it
+  asks: **Send then** keeps that time, **Change the time** books nothing. If the
+  day is closed only after you scheduled, the email waits until the firm reopens.
   **Scheduled (n)** — in the left column, and at the foot of the New message
   window — lists your own scheduled emails (nobody sees anyone else's, a
   superuser included): when, to whom, from which box, how many files, and

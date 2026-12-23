@@ -37,6 +37,8 @@
 //   with the error (sent flags in the body tell the caller what did go out).
 //   A send that was never attempted because its config is unset (SMS
 //   recipient / SMS from-line) is a skip, not a failure — noted, still 200.
+//   While the firm is closed an info / warn email waits: 200 with
+//   sent.email false, held_until and a note. A critical one never waits.
 //
 //   Rate limit 10/hour per ROOT key, in-memory sliding window keyed on
 //   req.auth.rootKeyId — a child key (access-control D1) spends its parent's
@@ -187,6 +189,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
   const sent     = { email: false, sms: false };
   const notes    = [];
   const failures = [];
+  let heldUntil = null;
   const prefixed = `[YC-ALERT:${severity.toUpperCase()}] ${subject}`;
 
   // 3. Email — every severity.
@@ -203,8 +206,14 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
     // Lazy require — circular-dep safety convention (see lib/alerting.js).
     const emailService = require("../services/emailService");
     // text-only: textToHtml escapes, so message markup renders inert.
-    await emailService.sendEmail(db, { from, to, subject: prefixed, text: message, sent_by: 0 });
-    sent.email = true;
+    // Critical goes even while the firm is closed; the rest then waits for it to reopen (services/sendGate.js).
+    const out = await emailService.sendEmail(db, { from, to, subject: prefixed, text: message, sent_by: 0, purpose: severity === "critical" ? "alert" : "later" });
+    if (out && out.held) {
+      heldUntil = out.until;
+      notes.push(`email not sent yet: ${out.reason}; it goes at ${out.until}`);
+    } else {
+      sent.email = true;
+    }
   } catch (err) {
     failures.push(`email: ${err.message}`);
   }
@@ -233,7 +242,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
           const smsErrors = [];
           for (const to of recipients) {
             try {
-              await phoneService.sendSms(db, from, to, smsBody, { sentBy: 0 });
+              await phoneService.sendSms(db, from, to, smsBody, { sentBy: 0, purpose: "alert" });
             } catch (err) {
               smsErrors.push(`${to}: ${err.message}`);
             }
@@ -272,8 +281,8 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
     });
   }
 
-  await audit(req, "sent", details, null, Date.now() - started);
-  return res.json({ ok: true, severity, sent, ...(notes.length ? { notes } : {}) });
+  await audit(req, heldUntil ? "held" : "sent", details, null, Date.now() - started);
+  return res.json({ ok: true, severity, sent, ...(heldUntil ? { held_until: heldUntil } : {}), ...(notes.length ? { notes } : {}) });
 });
 
 // Test seam — jest resets the sliding window between tests.

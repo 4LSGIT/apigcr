@@ -176,3 +176,38 @@ describe('the script that stores this firm\'s list', () => {
     expect((await run(null, true)).lines[0]).toMatch(/^NO-GO — .*read back/);
   });
 });
+
+describe('the script that adds the five quiet holidays', () => {
+  const SRC = require('fs').readFileSync(require.resolve('../ref/migrations/2026-12-23_quiet_holidays.console.js'), 'utf8');
+  const unq = (s) => s.replace(/''/g, "'");
+  const run = async (row, broken = false) => {
+    const lines = [], writes = [];
+    const apiSend = async (url, method, { query, allowWrite }) => {
+      expect([url, method]).toEqual(['/admin/db/query', 'POST']);
+      if (/^SELECT /.test(query)) return { ok: true, rows: row === null ? [] : [{ value: row }] };
+      expect(allowWrite).toBe(true); writes.push(query);
+      const m = /SET `value` = '((?:[^']|'')*)' WHERE `key` = 'firm_closed_days' AND `value` = '((?:[^']|'')*)'$/.exec(query);
+      if (!broken && unq(m[2]) === row) row = unq(m[1]);
+      return { ok: true, rows: { affectedRows: 1 } };
+    };
+    await new Function('apiSend', 'console', `return ${SRC.slice(SRC.indexOf('(async'))}`)(apiSend, { log: (l) => lines.push(l) });
+    return { lines, writes, row };
+  };
+  test('adds them, quiet, on the right dates; again changes nothing', async () => {
+    const r = await run(JSON.stringify(FIRM));
+    expect(r.lines).toEqual([expect.stringMatching(/^GO — /)]);
+    const rules = cd.parse(r.row);
+    expect(rules.slice(0, 3)).toEqual(FIRM);
+    const quiet = [...cd.expand(rules, '2027-01-01', '2027-12-31')].filter(([, v]) => v.effect === 'quiet').map(([d, v]) => [d, v.name]);
+    expect(quiet).toEqual([['2027-01-01', "New Year's Day"], ['2027-05-31', 'Memorial Day'], ['2027-07-04', 'July 4th'], ['2027-09-06', 'Labor Day'], ['2027-11-25', 'Thanksgiving']]);
+    expect((await run(r.row)).writes).toEqual([]);
+  });
+  test('refuses a missing or different list, and says so when the write did not take', async () => {
+    for (const other of [null, '[]']) {
+      const r = await run(other);
+      expect(r.writes).toEqual([]);
+      expect(r.lines[0]).toMatch(/^NO-GO — /);
+    }
+    expect((await run(JSON.stringify(FIRM), true)).lines[0]).toMatch(/^NO-GO — .*read back/);
+  });
+});
