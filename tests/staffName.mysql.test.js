@@ -56,8 +56,9 @@ maybe('staff names on real MySQL', () => {
     }
     await q('DELETE FROM users WHERE user IN (5, 6)');
     for (const [id, f, l] of [[5, 'Shoshana', 'Beitner'], [6, 'Fred', 'Example']]) {
-      await q(`INSERT INTO users (user, username, user_type, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral, roles, email)
-               VALUES (?, ?, 1, ?, ?, ?, 'xx', 'authorized', 0, ?, ?)`, [id, 'u' + id, f, f, l, id === 6 ? 'it,admin,su' : 'staff', `u${id}@twin.test`]);
+      // user_real_name is a DIFFERENT name on purpose: only {{staff.name}} shows it.
+      await q(`INSERT INTO users (user, username, user_type, user_name, user_real_name, user_fname, user_lname, user_initials, user_auth, ringcentral, roles, email)
+               VALUES (?, ?, 1, ?, ?, ?, ?, 'xx', 'authorized', 0, ?, ?)`, [id, 'u' + id, f, `${f} Othername`, f, l, id === 6 ? 'it,admin,su' : 'staff', `u${id}@twin.test`]);
     }
     const app = express();
     app.use(express.json());
@@ -88,6 +89,8 @@ maybe('staff names on real MySQL', () => {
 
   test('the resolver and lookup_user: as before with nothing set, then by title', async () => {
     expect(await say('{{staff.goes_by}}|{{staff.formal_name}}|{{staff.pname}}')).toBe('Shoshana|Shoshana Beitner|Shoshana');
+    expect(await say('{{staff.name}}')).toBe('Shoshana Othername');   // the stored full name, and nowhere else
+    expect((await fns.lookup_user({ user: '5' }, pool)).output).toMatchObject({ formal_name: 'Shoshana Beitner', user_real_name: 'Shoshana Othername' });
     await q("UPDATE users SET user_title = 'Mrs.', user_name_style = 'formal' WHERE user = 5");
     expect(await say('{{staff.goes_by}}|{{staff.formal_name}}|{{staff.fname}}')).toBe('Mrs. Beitner|Mrs. Beitner|Shoshana');
     const { output } = await fns.lookup_user({ user: '5' }, pool);

@@ -2012,6 +2012,7 @@ tests/helpers/mailboxS3World.js
 tests/helpers/optoutFake.js
 tests/helpers/phoneConsentWorld.js
 tests/helpers/phoneSPHWorld.js
+tests/helpers/projectedRow.js
 tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
@@ -2342,6 +2343,7 @@ tests/slugPhrase.test.js
 tests/smtpAdapter.deliveryInfo.test.js
 tests/sqlGuard.secretTables.test.js
 tests/ssnModifiers.test.js
+tests/staffGreetings.test.js
 tests/staffName.mysql.test.js
 tests/staffName.test.js
 tests/startupInit.maintenance.test.js

@@ -6,7 +6,9 @@
  * reminders went out with {{trigger_data.docket_full}} in the subject).
  *
  * HARNESS: the real engine and resolver over an in-memory fake; unrecognized
- * SQL THROWS. Mocked: the action, the Cloud Tasks doorbell, the alert recorder.
+ * SQL THROWS. Mocked: the action, the Cloud Tasks doorbell, the alert recorder
+ * — except the last test, which runs the REAL lib/alerting.js on a db that
+ * refuses its insert. `state.events` is the order things happened in.
  *
  *   npx jest tests/sequenceEngine.unresolvedAlert.test.js
  */
@@ -40,7 +42,8 @@ function makeEngineDb({ triggerData, stepConfig, totalSteps = 1 }) {
       action_config: JSON.stringify(stepConfig),
       condition: null, fire_guard: null, error_policy: null,
     }],
-    logs: [], sql: [],
+    logs: [], sql: [], events: [],
+    contactRows: null,   // null: the resolver's contacts read THROWS; []: it finds no row
   };
   const enr = (id) => state.enrollments.find(e => e.id === id);
 
@@ -57,12 +60,15 @@ function makeEngineDb({ triggerData, stepConfig, totalSteps = 1 }) {
       ([enrollment_id, step_id, step_number, status, skip_reason, cfg, out, error_message]) => {
         const id = 100 + state.logs.length;
         state.logs.push({ id, enrollment_id, step_number, status, skip_reason, action_config_resolved: cfg, error_message });
+        state.events.push(`log:${status}`);
         return [{ insertId: id }];
       }],
     [/^UPDATE sequence_enrollments SET current_step = \?, updated_at = NOW\(\) WHERE id = \?$/,
       ([step, id]) => { enr(id).current_step = step; return [{ affectedRows: 1 }]; }],
     [/^UPDATE sequence_enrollments SET status = 'completed', current_step = \?, completed_at = NOW\(\), updated_at = NOW\(\) WHERE id = \?$/,
-      ([step, id]) => { Object.assign(enr(id), { status: 'completed', current_step: step }); return [{ affectedRows: 1 }]; }],
+      ([step, id]) => { Object.assign(enr(id), { status: 'completed', current_step: step }); state.events.push('advance'); return [{ affectedRows: 1 }]; }],
+    [/^SELECT `contacts`\.`contact_id` AS `contacts__contact_id`, `contacts`\.`contact_name` AS `contacts__contact_name` FROM `contacts` WHERE `contacts`\.`contact_id` = \? LIMIT 1$/,
+      () => { if (!state.contactRows) throw new Error('contacts read refused'); return [state.contactRows]; }],
   ];
 
   return {
@@ -76,13 +82,17 @@ function makeEngineDb({ triggerData, stepConfig, totalSteps = 1 }) {
   };
 }
 
-const email = (subject) => ({ function_name: 'send_email', params: { to: 'a@b.test', subject } });
-const run = async (triggerData, subject) => {
+const email = (subject) => ({ function_name: 'send_email', params: { to: 'a@b.test', subject, text: 'BODY-AS-AUTHORED' } });
+const run = async (triggerData, subject, { contactRows = null } = {}) => {
   const db = makeEngineDb({ triggerData, stepConfig: email(subject) });
+  db.state.contactRows = contactRows;
+  executeJob.mockImplementation(async () => { db.state.events.push('action'); return { sent: true }; });
+  alert.mockImplementation(async () => { db.state.events.push('alert'); });
   return { db, result: await executeStep(db, 7, 1000, 1) };
 };
 
-beforeEach(() => { executeJob.mockReset(); executeJob.mockResolvedValue({ sent: true }); alert.mockClear(); });
+beforeEach(() => { executeJob.mockReset(); alert.mockReset(); });
+afterEach(() => jest.restoreAllMocks());
 
 test('a blank value: the step still sends, and one error alert names the placeholder', async () => {
   const { db, result } = await run(
@@ -93,6 +103,9 @@ test('a blank value: the step still sends, and one error alert names the placeho
   expect(db.state.logs.map(l => l.status)).toEqual(['sent']);
   expect(db.state.enrollments[0].status).toBe('completed');
   expect(alert).toHaveBeenCalledTimes(1);
+  // The alert is LAST: the message is out, logged, and the enrollment advanced
+  // before the recorder is touched, so nothing it does can hold any of them.
+  expect(db.state.events).toEqual(['action', 'log:sent', 'advance', 'alert']);
   const a = alert.mock.calls[0][1];
   expect(a).toMatchObject({
     source: 'sequence', kind: 'unresolved_placeholder', severity: 'error',
@@ -110,17 +123,53 @@ test('everything filled in, or filled by |default: — no alert', async () => {
   expect(alert).not.toHaveBeenCalled();
 });
 
-test('resolution throws: the config runs raw, and that alerts too', async () => {
-  // The harness throws on the resolver's contacts query.
-  const { result } = await run({}, '{{contacts.contact_name}}');
+test('resolution throws: the config runs raw, and that alerts too — the error only, none of the config', async () => {
+  const { db, result } = await run({ client_name: 'Private Person' }, '{{contacts.contact_name}} for {{trigger_data.client_name}}');
   expect(result.status).toBe('sent');
+  expect(db.state.events).toEqual(['action', 'log:sent', 'advance', 'alert']);
+  expect(executeJob.mock.calls[0][0].data.params.subject).toBe('{{contacts.contact_name}} for {{trigger_data.client_name}}');   // ran raw
   expect(alert).toHaveBeenCalledTimes(1);
-  expect(alert.mock.calls[0][1].message).toMatch(/None of its placeholders were filled in\. Error: /);
+  const a = alert.mock.calls[0][1];
+  expect(a.message).toBe('Enrollment 7, contact #55. None of its placeholders were filled in. Error: contacts read refused. ' +
+    'The step was NOT held back, so the recipient may have seen the raw {{...}} text. Fill the missing data or add |default: to the step.');
+  expect(a.context).toEqual({ enrollment_id: 7, template_id: 30, template_version: 3, step_number: 1, contact_id: 55, unresolved: [] });
+  // nothing of the step, of what it resolved to, or of the person
+  for (const leak of ['a@b.test', 'BODY-AS-AUTHORED', 'send_email', 'contact_name', 'Private Person']) expect(JSON.stringify(a)).not.toContain(leak);
 });
 
-test('the action fails: no second alert — the error sweep already pages it', async () => {
+test('a placeholder used three times, on a contact that is gone: named once', async () => {
+  // No contacts row: the resolver hands back every placeholder as written, repeats included.
+  const { result } = await run({}, '{{contacts.contact_name}} / {{contacts.contact_name}} / {{contacts.contact_name}}', { contactRows: [] });
+  expect(result.status).toBe('sent');
+  const a = alert.mock.calls[0][1];
+  expect(a.context.unresolved).toEqual(['{{contacts.contact_name}}']);
+  expect(a.message).toContain('Not filled in: {{contacts.contact_name}}. The step');
+});
+
+test('the action fails: no alert at all — the error sweep already pages it', async () => {
+  const db = makeEngineDb({ triggerData: { docket_full: '' }, stepConfig: email('{{trigger_data.docket_full}}') });
   executeJob.mockRejectedValue(new Error('smtp down'));
-  const { result } = await run({ docket_full: '' }, '{{trigger_data.docket_full}}');
+  const result = await executeStep(db, 7, 1000, 1);
   expect(result.status).toBe('failed');
   expect(alert).not.toHaveBeenCalled();
+});
+
+// The recorder's "never throws" is lib/alerting.js's promise, not this file's
+// mock's: run the real one against a db that refuses it.
+test('the REAL alert recorder on a db that refuses its insert: the step is still sent, logged and advanced', async () => {
+  const real = jest.requireActual('../lib/alerting');
+  const said = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const db = makeEngineDb({ triggerData: { docket_full: '' }, stepConfig: email('{{trigger_data.docket_full}}') });
+  executeJob.mockImplementation(async () => { db.state.events.push('action'); return { sent: true }; });
+  alert.mockImplementation((...args) => { db.state.events.push('alert'); return real.alert(...args); });
+
+  const result = await executeStep(db, 7, 1000, 1);
+
+  expect(result).toEqual({ status: 'sent', nextScheduledAt: null });
+  expect(db.state.events).toEqual(['action', 'log:sent', 'advance', 'alert']);
+  expect(db.state.logs.map((l) => l.status)).toEqual(['sent']);
+  expect(db.state.enrollments[0].status).toBe('completed');
+  // it did reach the database, was refused, and said so — nothing else
+  expect(db.state.sql.filter((q) => /system_alerts|alert_state/.test(q))).toEqual([expect.stringMatching(/^INSERT INTO system_alerts /)]);
+  expect(said.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringMatching(/^\[alerting\] alert\(\) insert failed: unresolvedAlert harness: unrecognized SQL/)]);
 });

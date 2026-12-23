@@ -318,6 +318,8 @@ describe('/api/firm-data `denied`', () => {
     const r = await call(firmData, 'GET', '/api/firm-data', { headers: staff, db });
     expect(r.status).toBe(200);
     expect(r.body.denied).toEqual(['bills', 'moreReports']);
+    // the shell's greeting (lib/staffName goesBy): this row has only a display name
+    expect(r.body.currentUser).toEqual({ user: 5, user_name: 'U', roles: 'staff', goes_by: 'U' });
     expect(entQueries(db)).toHaveLength(1);
     expect(entQueries(db)[0].params).toEqual([5]);
   });

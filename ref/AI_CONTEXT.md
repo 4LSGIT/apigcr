@@ -2946,8 +2946,9 @@ both refuse 'digest' with an empty `task_remind_freq`.
 (their `user_name_style`: first / preferred / formal / full) greets staff in the shell
 header (`currentUser.goes_by`, set as text, never HTML), the task
 digest + its SMS, the follow-ups and events digests, issue replies;
-`formalName` (title + last name, else full name; ignores the style) is
-`{{staff.formal_name}}`. Both fall back and are never blank. A new staff
+`formalName` (title + last name, else first + last as edited; ignores the style) is
+`{{staff.formal_name}}`. Both fall back and are never blank, and neither reads
+`user_real_name` (it may hold a different name on purpose; `{{staff.name}}` shows it). A new staff
 greeting selects `NAME_COLS` and calls `goesBy`.
 **Session-key tasks (D3, §30):** `routes/api.keyTasks.js` — a `tasks.own`
 key creates tasks (owned via `tasks.task_session_key_id`, NEVER

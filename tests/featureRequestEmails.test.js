@@ -2,7 +2,8 @@
  * routes/api.featureRequests.js — the four emails: the submitter is greeted by
  * lib/staffName goesBy, and everything typed is escaped in the HTML (the text
  * part carries it as typed). The real router on a fake db that THROWS on an
- * unknown statement; only emailService is stubbed.
+ * unknown statement and returns only the columns a statement selects
+ * (tests/helpers/projectedRow.js); only emailService is stubbed.
  */
 'use strict';
 
@@ -12,6 +13,7 @@ jest.mock('../services/emailService', () => ({ sendEmail: jest.fn(async () => ({
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { sendEmail } = require('../services/emailService');
+const { projectedRow } = require('./helpers/projectedRow');
 
 const BAD = '<img src=x>&"q"';
 const SAFE = '&lt;img src=x&gt;&amp;&quot;q&quot;';
@@ -25,7 +27,8 @@ const db = { query: async (sql) => {
   if (/^UPDATE feature_requests/.test(s)) return [{ affectedRows: 1 }];
   if (/^SELECT user_name FROM users/.test(s)) return [[{ user_name: BAD }]];
   if (/^SELECT fr\.\*, u\.email AS submitter_email, .*user_name_style FROM feature_requests/.test(s)) {
-    return [[{ id: 1, type: 'feature', title: BAD, stage: 'planning', status_note: null, progress: 0, submitter_email: 'f@x.test', ...who }]];
+    // only the columns the statement selects: a dropped name column greets by the first name, and fails below
+    return [[projectedRow(s, { fr: { id: 1, type: 'feature', title: BAD, stage: 'planning', status_note: null, progress: 0 }, u: { ...who, email: 'f@x.test' } })]];
   }
   throw new Error('unrouted: ' + s.slice(0, 100));
 } };
@@ -56,6 +59,8 @@ test.each([
   ['nothing set', {}, 'Fred'],
   ['formal', { user_title: 'Lord', user_name_style: 'formal' }, 'Lord Ross'],
   ['full', { user_name_style: 'full' }, 'Fred Ross'],
+  ['preferred', { user_pname: 'Freddie', user_name_style: 'preferred' }, 'Freddie'],
+  ['no first name: the display name', { user_fname: null, user_name: 'F. Ross' }, 'F. Ross'],
   ['no user', { user_name: null, user_fname: null, user_lname: null }, 'there'],
 ])('update and reply greet by goesBy: %s', async (_n, over, name) => {
   who = user(over);
