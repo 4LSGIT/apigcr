@@ -1111,6 +1111,7 @@ scripts/launcherC3MoreAdminPages.js
 scripts/launcherL5ToolsVisibleTo.js
 scripts/leadListImport.js
 scripts/leadListPtTableDrop.js
+scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
 scripts/mobile-survey/README.md
@@ -2145,6 +2146,7 @@ tests/logCommDate.routes.test.js
 tests/logCommDate.sort.test.js
 tests/logService.setLogAbout.test.js
 tests/logService.updateLogLink.test.js
+tests/loginLinkPasswordScrub.mysql.test.js
 tests/logservice.buildcaselogwhere.test.js
 tests/logservice.buildcontactlogwhere.test.js
 tests/machineKeyScopes.test.js

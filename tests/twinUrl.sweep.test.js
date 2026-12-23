@@ -178,7 +178,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'keyRenewalRequests.mysql.test.js', 'keyScopes.mysql.test.js', 'keySelfRevoke.mysql.test.js',
       'keyTasks.mysql.test.js', 'keyWhoami.mysql.test.js', 'launcherC3.mysql.test.js',
       'launcherL5.migration.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js',
-      'leadsService.mysql.test.js', 'listSorting.mysql.test.js', 'logCommDate.mysql.test.js',
+      'leadsService.mysql.test.js', 'listSorting.mysql.test.js', 'logCommDate.mysql.test.js', 'loginLinkPasswordScrub.mysql.test.js',
       'mailEventIngest.mysql.test.js', 'mailboxContentKey.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js',
       'mailboxS2.mysql.test.js', 'mailboxS2L.mysql.test.js', 'mailboxS2P.mysql.test.js', 'mailboxS3.mysql.test.js',
       'mailboxS3R.mysql.test.js', 'mailboxSendExtras.mysql.test.js', 'mcpAudit.mysql.test.js', 'optout.mysql.test.js',
