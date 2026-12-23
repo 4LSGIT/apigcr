@@ -5,7 +5,7 @@
  * email_credentials. Run with: node scripts/encrypt-smtp-passwords.js
  *
  * Idempotent — rows already ENCv1:-prefixed (or NULL/empty) are skipped.
- * Mirrors the convention of scripts/backfill-password-hashes.js: stdout
+ * Mirrors the convention of the (since deleted) password-hash backfill script: stdout
  * is the audit trail; no admin_audit_log writes; no updated_at touch.
  */
 

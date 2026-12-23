@@ -25,7 +25,6 @@
 | `startup/dbReadonly.js:28` | RO pool (`user_ro`/`password_ro`, host/db fall back to main; `port_ro \|\| port \|\| 3306`), limit 3, `multipleStatements:false`, bigNumberStrings | `module.exports = promisePool` at `:85`. |
 | `scripts/dump-schema.js:134` | one-off pool, main env creds (`dbConfig()` `:98-106`) | schema dump |
 | `scripts/encrypt-smtp-passwords.js:35` | one-off pool (+ `DB_PORT` at `:40`) | migration script |
-| `scripts/backfill-password-hashes.js:30` | one-off pool (+ `DB_PORT` at `:35`) | migration script |
 
 ## A2. How modules obtain a handle
 

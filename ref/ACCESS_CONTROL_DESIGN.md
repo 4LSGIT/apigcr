@@ -298,7 +298,8 @@ role") — this model keeps that true.
 ### 2.8 Target state for legacy authn
 The legacy plaintext-auth routes are deleted (dbQuery, db64, dropbox-legacy,
 unplacehold — 2026-12-19). What is left of the target, tracked in plans.md:
-`users.password` (9 plaintext) and `tempusers` (2 plaintext) are DROPPED.
+`users.password` — which no code writes or reads any more — is dropped by
+`scripts/usersPasswordColumnDrop.js`, and `tempusers` (2 plaintext) is DROPPED.
 
 ### 2.9 View-as (`users.impersonate`) — Live is SU-only (Fred's ruling, 2026-10-21)
 `users.impersonate` (firm-grade, so `it` + `su`) opens a 30-minute

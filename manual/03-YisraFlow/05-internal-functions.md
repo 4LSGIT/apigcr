@@ -1073,8 +1073,8 @@ JSON-descriptor SQL query against a whitelisted set of tables. Replaces the unsa
 
 The whitelist of allowed tables matches the resolver's whitelist — see chapter 6.
 
-Some columns never come back, even through `["*"]`: `users.password` /
-`password_hash`, and `cases.custom` / `contacts.custom` — the custom-field
+Some columns never come back, even through `["*"]`: `users.password_hash`,
+and `cases.custom` / `contacts.custom` — the custom-field
 values bag, which is never handed out whole. The individual custom fields DO
 come back: each active one is its own named `cf_*` column on the table, so
 `["*"]` includes them and you can select one by name. See

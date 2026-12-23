@@ -19,14 +19,11 @@
  * NO DELETE ENDPOINT — user rows are referenced by tasks, campaigns, logs,
  * assets, appts, etc. "Removing" a user means disabling them.
  *
- * DUAL-WRITE NOTE:
- *   Both `password` (plaintext) and `password_hash` (bcrypt) are written on
- *   create-with-password and set-password. Nothing authenticates against
- *   plaintext `password` any more (the legacy routes are deleted).
- *   Lines marked with:
- *       // TODO: REMOVE when dropping plaintext password column
- *   go when the plaintext writers are stopped (ref/plans.md, "Plaintext
- *   `users.password`").
+ * ONE COLUMN: a password is stored only as its bcrypt hash, `password_hash`.
+ *   The legacy plaintext `password` column is no longer named here — not
+ *   written, not read, not cleared — so every statement works before and
+ *   after scripts/usersPasswordColumnDrop.js drops it. `has_password` in the
+ *   list is the hash's presence (the page's flag, kept under its old name).
  *
  * ACCESS (ref/ACCESS_CONTROL_DESIGN.md §2.2, §2.4–2.5):
  *   user_auth is login status only:
@@ -293,7 +290,6 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
               user_initials, user_auth, roles, user_type, email, phone,
               default_phone, default_email, allow_sms, does_appts, ringcentral,
               user_gcal_id, task_email_mode, user_title, user_pname, user_name_style,
-              (password IS NOT NULL)      AS has_password,
               (password_hash IS NOT NULL) AS has_hash,
               (reset_token IS NOT NULL AND reset_expires > NOW()) AS reset_pending
        FROM users
@@ -302,7 +298,7 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
     // mysql2 returns the boolean expressions as strings/numbers — coerce.
     const users = rows.map(r => ({
       ...r,
-      has_password:  !!Number(r.has_password),
+      has_password:  !!Number(r.has_hash),
       has_hash:      !!Number(r.has_hash),
       reset_pending: !!Number(r.reset_pending),
     }));
@@ -347,11 +343,9 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
          (username, user_type, user_real_name, user_name, user_fname, user_lname,
           user_initials, user_auth, roles, email, phone, default_phone, default_email,
           allow_sms, ringcentral, does_appts, user_gcal_id,
-          password_hash,
-          password)          -- TODO: REMOVE when dropping plaintext password column
+          password_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-          ?,
-          ?)                 -- TODO: REMOVE when dropping plaintext password column
+          ?)
       `,
       [
         clean.username, clean.user_type, clean.user_real_name, clean.user_name,
@@ -359,7 +353,6 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
         clean.roles, clean.email, clean.phone, clean.default_phone, clean.default_email,
         clean.allow_sms, clean.ringcentral, clean.does_appts, clean.user_gcal_id,
         hash,
-        password || null, // TODO: REMOVE when dropping plaintext password column
       ]
     );
 
@@ -456,11 +449,10 @@ router.post('/api/admin/users/:id/set-password', ...superuserOnlyFor(TOOL), asyn
     const [r] = await req.db.query(
       `UPDATE users
        SET password_hash = ?,
-           password = ?,       -- TODO: REMOVE when dropping plaintext password column
            reset_token = NULL,
            reset_expires = NULL
        WHERE user = ?`,
-      [hash, password, id]     // TODO: REMOVE password param when dropping plaintext column
+      [hash, id]
     );
     if (!r.affectedRows) return res.status(404).json({ status: 'error', message: 'User not found' });
 
@@ -482,13 +474,12 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
   }
 
   try {
-    // Wipe both password columns: kills future JWT logins for this user.
+    // Wipe the password hash: kills future JWT logins for this user.
     // NOTE: a JWT the user already holds remains valid up to 24h.
     const [r] = await req.db.query(
       `UPDATE users
        SET user_auth = 'disabled',
            password_hash = NULL,
-           password = NULL,     -- TODO: REMOVE when dropping plaintext password column
            reset_token = NULL,
            reset_expires = NULL
        WHERE user = ?`,

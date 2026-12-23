@@ -68,7 +68,7 @@ function cloneDdl(sqlText, table) {
 const ROUTE = fs.readFileSync(path.join(ROOT, 'routes', 'admin.users.js'), 'utf8');
 const INSERT = ROUTE.match(/`(INSERT INTO users[\s\S]*?)`/)[1];
 const insertParams = (n) => [`new${n}`, 1, null, `New${n}`, 'New', 'User', 'NU', 'authorized', 'staff', null, null, null, null,
-  0, 0, 0, null, null, null];
+  0, 0, 0, null, null];
 const ROLLBACK = fs.readFileSync(path.join(ROOT, 'ref', 'migrations', '2026-10-17_ui_custom_s5e3_drop_user_custom_tab.sql'), 'utf8')
   .split('\n').filter((l) => /^-- ALTER TABLE `users` ADD COLUMN/.test(l)).map((l) => l.replace(/^-- /, '').replace(/;$/, ''));
 
@@ -86,6 +86,7 @@ d('S5e-3: dropping users.user_custom_tab on real MySQL', () => {
   async function rebuild() {
     await q('DROP TRIGGER IF EXISTS s5e3_t');
     await q('DROP VIEW IF EXISTS v_s5e3');
+    await q('DROP TABLE IF EXISTS `request_idempotency`');   // a sibling twin's FK child (usersPasswordColumnDrop.mysql) — users cannot be dropped under it
     await q('DROP TABLE IF EXISTS `users`');
     for (const st of cloneDdl(fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8'), 'users')) await q(st);
     if (!await hasCol()) await q('ALTER TABLE `users` ADD COLUMN `user_custom_tab` json NOT NULL AFTER `reset_expires`');

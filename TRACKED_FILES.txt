@@ -802,6 +802,7 @@ ref/migrations/2026-12-23_court_installments.console.js
 ref/migrations/2026-12-23_court_petition_intake.console.js
 ref/migrations/2026-12-23_court_staff_notices.console.js
 ref/migrations/2026-12-23_payment_failed.console.js
+ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -990,7 +991,6 @@ scripts/alertLastResortTest.js
 scripts/apptLengthSmallint.js
 scripts/auditLogCredHeaderScrub.js
 scripts/b2SchedulerKeySwap.sh
-scripts/backfill-password-hashes.js
 scripts/backfillAppts.js
 scripts/backfillCampaignContacts.js
 scripts/backfillCaseRoleIds.js
@@ -1254,6 +1254,7 @@ scripts/uiCustomS5e3DropCustomTab.js
 scripts/uiCustomS5eCustomTabsToButtons.js
 scripts/uiCustomS6cConfigKeyComment.js
 scripts/updateRoutes.js
+scripts/usersPasswordColumnDrop.js
 scripts/verifyTrusteeReadthrough.js
 scripts/verify_strictstring_live.js
 scripts/ycMasterCreate.js
@@ -2486,6 +2487,8 @@ tests/unsubService.mysql.test.js
 tests/updateContactFnDelegation.test.js
 tests/usersFreebusyOwnership.test.js
 tests/usersPageTaskEmailMode.test.js
+tests/usersPasswordColumnDrop.mysql.test.js
+tests/usersPasswordColumnDrop.test.js
 tests/validateCaseTrustee.test.js
 tests/vehicleValue.wizard.test.js
 tests/versionDiff.sequences.test.js

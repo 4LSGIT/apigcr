@@ -7,11 +7,9 @@
  * POST /auth/reset-password     (public)  — consume token, set new password
  * POST /api/auth/change-password (JWT)    — logged-in password change
  *
- * DUAL-WRITE NOTE:
- *   Both `password` (plaintext) and `password_hash` (bcrypt) are written on
- *   every password change. Lines marked with:
- *       // TODO: REMOVE when dropping plaintext password column
- *   should be deleted once all legacy routes use password_hash exclusively.
+ * ONE COLUMN: a password is stored only as its bcrypt hash, `password_hash`.
+ *   The legacy plaintext `password` column is no longer named here (dropped by
+ *   scripts/usersPasswordColumnDrop.js).
  *
  * RATE LIMITING NOTE:
  *   The public endpoints (/auth/forgot-password, /auth/reset-password) should
@@ -159,11 +157,10 @@ router.post("/auth/reset-password", resetLimiter, async (req, res) => {
     await req.db.query(
       `UPDATE users
        SET password_hash = ?,
-           password = ?,       -- TODO: REMOVE when dropping plaintext password column
            reset_token = NULL,
            reset_expires = NULL
        WHERE user = ?`,
-      [hash, new_password, user.user] // TODO: REMOVE new_password param when dropping plaintext column
+      [hash, user.user]
     );
 
     res.json({ status: "success", message: "Password updated successfully." });
@@ -212,10 +209,9 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
 
     await req.db.query(
       `UPDATE users
-       SET password_hash = ?,
-           password = ?        -- TODO: REMOVE when dropping plaintext password column
+       SET password_hash = ?
        WHERE user = ?`,
-      [hash, new_password, userId] // TODO: REMOVE new_password param when dropping plaintext column
+      [hash, userId]
     );
 
     res.json({ status: "success", message: "Password changed successfully." });

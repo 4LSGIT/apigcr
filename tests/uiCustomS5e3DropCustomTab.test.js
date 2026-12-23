@@ -232,6 +232,6 @@ describe('pins', () => {
     const src = fs.readFileSync(path.join(ROOT, 'routes/admin.users.js'), 'utf8');
     expect(S.NAMES_RE.test(src)).toBe(false);
     const ins = src.match(/`(INSERT INTO users[\s\S]*?)`/)[1];
-    expect((ins.match(/\?/g) || []).length).toBe(19);    // 17 fields + password_hash + password, the handler's 19 values
+    expect((ins.match(/\?/g) || []).length).toBe(18);    // 17 fields + password_hash, the handler's 18 values
   });
 });
