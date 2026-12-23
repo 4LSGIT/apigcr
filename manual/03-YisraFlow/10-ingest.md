@@ -164,7 +164,12 @@ The live rule set is a good map of what this pipeline is for:
 | Court: AI Extract | the catch-all court feed | passthrough → AI docket extraction |
 | court emails | court senders | code |
 | clio payment failed | Clio's dunning mail | code |
-| Court: Ch7 / Ch13 Meeting, Voluntary Petition | specific court notices | mapper |
+| Court: Ch7 / Ch13 Meeting | specific court notices | mapper |
+| Court: Voluntary Petition | the notice that a petition was filed | mapper → records the filing on the client's case (`intake_petition`), adds the schedules deadline; a task when a person must check something |
+| Court: filing fee installments | both forms of the court's installment order | code → writes the final due date to the case |
+| Court: filing fee extension date | "Order to Extend" | code → writes the new due date to the case, when the order states one |
+| Court: show cause / fee extension → billing | show cause orders, their dissolutions, fee extensions | code → emails the Billing tasks person |
+| Court: Schedules A-J filed → Rena | the filed schedules | code → emails Rena |
 | Adobe Sign / Clio Grow / Jotform Sign: completion | third-party e-sign callbacks arriving as mail | code |
 | Delivery Status Notification | bounces | passthrough |
 | remindme@4lsg.com | mail to a reminder alias | mapper |

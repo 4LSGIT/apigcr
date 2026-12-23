@@ -163,6 +163,9 @@ const CTA_FN_DENYLIST = Object.freeze([
   // follow-up list; a public link has no business starting it.
   'followup_sweep',
   'followup_digest',   // Follow-ups F3: emails each opted-in person their list; plumbing
+  // Pabbly exit C3: records a court filing from a court email and sets off the
+  // client's "We filed your case" email — no public link may start it.
+  'intake_petition',
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */

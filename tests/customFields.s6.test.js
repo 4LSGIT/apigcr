@@ -860,7 +860,7 @@ describe('S6-B — caseService.createCase is THE case INSERT', () => {
   });
 
   test('both callers go THROUGH it — neither composes an INSERT any more', () => {
-    for (const f of ['services/intakeService.js', 'routes/api.intake.petition.js']) {
+    for (const f of ['services/intakeService.js', 'services/petitionIntakeService.js']) {
       const src = read(f);
       expect(src).toMatch(/caseService\.createCase\(/);
       expect(src).not.toMatch(/INSERT INTO cases/i);
@@ -871,13 +871,13 @@ describe('S6-B — caseService.createCase is THE case INSERT', () => {
   test('both spread the stamped values into their case.created data', () => {
     // Without this the two entities' envelopes disagree for cf_ keys, which is
     // exactly the bug class S4 fixed for case.updated.
-    for (const f of ['services/intakeService.js', 'routes/api.intake.petition.js']) {
+    for (const f of ['services/intakeService.js', 'services/petitionIntakeService.js']) {
       expect(read(f)).toMatch(/\.\.\.created\.custom_fields,/);
     }
   });
 
-  test('the petition route still stamps in the CREATE branch only', () => {
-    const src = read('routes/api.intake.petition.js');
+  test('the petition intake still stamps in the CREATE branch only', () => {
+    const src = read('services/petitionIntakeService.js');
     const stampBranch  = src.indexOf('── STAMP the waiting case ──');
     const createBranch = src.indexOf('── CREATE a new Filed case ──');
     expect(stampBranch).toBeGreaterThan(0);
@@ -945,7 +945,7 @@ describe('S6 — structural guards', () => {
     // The S2 grep, re-run over exactly the files S6 touched: nothing may read a
     // key back out of the bag in SQL. S6 only ever WRITES the whole object.
     for (const f of ['services/fieldDefService.js', 'services/contactService.js',
-                     'services/intakeService.js', 'routes/api.intake.petition.js',
+                     'services/intakeService.js', 'services/petitionIntakeService.js',
                      'services/caseService.js']) {
       const src = read(f);
       expect(src).not.toMatch(/custom\s*->>/);

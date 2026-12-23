@@ -1898,9 +1898,11 @@ those log writes raises ONE error alert per table per UTC day
 (`lib/logWriteAlert.js`, never throws into the send); it is a backstop, not
 the order.
 
-**Pabbly** is a retiring bridge (`pabblyService.send`, fire-and-forget):
-still carries Gmail sends, GCal for appts, some Dropbox ops. Replace
-natively when convenient; never build new dependencies on it.
+**Pabbly** is being retired flow by flow. The one call left in this code is
+`routes/internal/sequence.js` → `pabblyService.send('sequence_enroll')`
+(fire-and-forget); mail, calendar and storage are native. What still runs on
+Pabbly's side is in scratch `fred/pabbly_exit_state`. Never build new
+dependencies on it.
 
 **Client token discipline (2026-10-05):** exactly two sanctioned ways to put
 the JWT on the wire — the shell's `apiSend` (JSON + `responseType`

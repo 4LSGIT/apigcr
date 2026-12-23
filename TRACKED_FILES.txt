@@ -795,6 +795,10 @@ ref/migrations/2026-12-22_evergreen_certs.console.js
 ref/migrations/2026-12-22_staff_name.sql
 ref/migrations/2026-12-22_task_email_mode.sql
 ref/migrations/2026-12-22_yc_master_create.sql
+ref/migrations/2026-12-23_court_fee_extension.console.js
+ref/migrations/2026-12-23_court_installments.console.js
+ref/migrations/2026-12-23_court_petition_intake.console.js
+ref/migrations/2026-12-23_court_staff_notices.console.js
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1419,6 +1423,7 @@ services/pabblyService.js
 services/pageService.js
 services/pdfRenderService.js
 services/pdfService.js
+services/petitionIntakeService.js
 services/phoneCommsService.js
 services/phoneConsentService.js
 services/phoneDeliveryService.js
@@ -2226,6 +2231,8 @@ tests/paramsMappingCsvList.test.js
 tests/passwordAutofill.test.js
 tests/pdfRender.test.js
 tests/pdfRenderIntegration.test.js
+tests/petitionIntake.mysql.test.js
+tests/petitionIntake.test.js
 tests/phoneConsent.classify.test.js
 tests/phoneConsent.liveness.test.js
 tests/phoneConsent.mysql.test.js

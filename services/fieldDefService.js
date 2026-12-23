@@ -1027,7 +1027,7 @@ function buildCustomChanges(priorCustom, customSets, customRemoves) {
  *     codebase, so every contact entrance (API, both intake routes, the
  *     petition's two debtors, booking's find-or-create) gets defaults free.
  *   · intakeService.intakeCase          — `POST /api/intake/case`, intake_case
- *   · routes/api.intake.petition.js     — its own create branch ONLY
+ *   · petitionIntakeService             — its own create branch ONLY
  * There is no caseService.createCase to converge those last two on (S6 report,
  * 2026-09-25) — hence one definition here and two call sites there, rather
  * than two copies of the composition.

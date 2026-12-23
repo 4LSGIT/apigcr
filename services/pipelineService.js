@@ -646,7 +646,7 @@ async function _resolveTarget(conn, caseRow, target, { soft = false, latestKey =
   //   `retained` is active=0 and unreachable. Without this fallback the
   //   retainer advance would resolve nothing and (being guarded) skip
   //   SILENTLY — every retention in the firm would stop being recorded.
-  //   Same shape for api.intake.petition.js's 'filed' advance on a
+  //   Same shape for petitionIntakeService's 'filed' advance on a
   //   brand-new case.
   //
   // advanceStage then writes pipeline_phase from the ENTERED stage's

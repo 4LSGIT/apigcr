@@ -41,9 +41,9 @@ Each function carries a `__meta` block — a JSON description of its params (nam
 
 ### The function registry
 
-**112 callable functions**, grouped by `__meta` category. Counts in this chapter go stale the moment somebody adds a file, so treat `GET /workflows/functions` as the live source of truth — it serves the registry's own metadata. The meta test (`tests/internal_functions.meta.test.js`) derives its coverage from the registry itself, so a new function without a `__meta` block fails the build rather than appearing here silently.
+**119 callable functions**, grouped by `__meta` category. Counts in this chapter go stale the moment somebody adds a file, so treat `GET /workflows/functions` as the live source of truth — it serves the registry's own metadata. The meta test (`tests/internal_functions.meta.test.js`) derives its coverage from the registry itself, so a new function without a `__meta` block fails the build rather than appearing here silently.
 
-Of the 114: **17** are `uiHidden` (internal plumbing and the recurring sweepers, marked † below), leaving 97 in the workflow picker; **19** are `workflowOnly` (marked *), 17 of them visible, so the sequence picker offers 80.
+Of the 119: **20** are `uiHidden` (internal plumbing and the recurring sweepers, marked † below), leaving 99 in the workflow picker; **19** are `workflowOnly` (marked *), 17 of them visible, so the sequence picker offers 82.
 
 | Category | Functions |
 |---|---|
@@ -58,7 +58,7 @@ Of the 114: **17** are `uiHidden` (internal plumbing and the recurring sweepers,
 | log | `create_log`, `update_log`, `set_log_about`, `phone_log` |
 | contacts | `lookup_contact`, `find_contact`, `update_contact`, `intake_contact` |
 | users | `lookup_user`, `list_users` |
-| cases | `update_case`, `intake_case`, `advance_stage` |
+| cases | `update_case`, `intake_case`, `intake_petition`, `advance_stage` |
 | court | `validate_case_trustee` |
 | appointments | `create_appointment`, `lookup_appointment`, `update_appointment`, `find_live_calendar_item`, `get_appointments`, `cancel_case_appointments` |
 | events | `create_event`, `update_event`, `complete_event`, `lookup_event`, `get_events`, `run_event_digest`, `sweep_calendar_missed`, `emit_calendar_approaching` |
@@ -1376,6 +1376,22 @@ Find, reuse, or create a case for a contact — the case half of `POST /api/inta
 | `case_subtype` | string | optional (placeholderAllowed) | e.g. `"Chapter 7"`, ≤ 40 chars. |
 | `reuse` | enum | optional, default `intake` | `intake` / `same_type` / `never`. |
 | `stamp` | object | optional | Case fields to **fill** on the resolved case (created, found or reused): `update_case`'s whitelist plus the case's active custom fields (`cf_…`). Fill-only — a field the case already holds is left alone, so a returning lead keeps its first value. Never fails the step: a refused stamp comes back as `stamp_error`, and `stamped` lists what was written. Example: `{"cf_intake_channel": "web_form"}` — how a lead workflow records the channel the [Leads](../01-YisraCase-overview/18-leads.md) page shows. |
+
+#### `intake_petition`
+
+Record a filed bankruptcy petition from the court's "Voluntary Petition" notice. Finds the client by the debtor's name, puts the docket number, chapter and filing date on their waiting (Open/Pending) case, or creates a filed case, links a joint debtor as Secondary, and advances the case to `filed` — which is what sends the client's "We filed your case!" email and the staff notice. Same code as `POST /api/intake/petition`; repeating it for one docket changes nothing.
+
+When two or more contacts share the name it uses the one already on this docket; else the only one with a bankruptcy case opened in the last year whose chapter is blank or matches (and asks for a review); else nobody. A company name is kept whole and a new one is created as an organization.
+
+Output: `action` (`stamped` / `created` / `already_filed` / `ambiguous_primary` / `docket_collision` / `invalid`), `case_id`, `contact_id`, `primary_status`, `secondary_status`, `needs_review` (`yes` / `no`), `review_reason` (sentences for a person), `message`. A refusal is an output value, never a throw, so branch on `{{this.output.needs_review}}`.
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `case_name` | string | yes (placeholderAllowed) | `Jane Doe`, `Jane Doe and John Doe`, or a company name. |
+| `case_number` | string | optional (placeholderAllowed) | Short docket number; may come from `subject`. |
+| `chapter` | string | optional (placeholderAllowed) | `7`, `11` or `13`; may come from `subject`. |
+| `file_date` | string | optional (placeholderAllowed) | `YYYY-MM-DD` or `M/D/YYYY`; blank = today. |
+| `subject` | string | optional (placeholderAllowed) | The court email's subject. |
 
 ### Events (both engines)
 
