@@ -527,10 +527,10 @@ describe('validators', () => {
 describe('csv with options', () => {
   test('each entry must be one of the options; blank passes; the generic csv rule still runs first; a csv without options is free text', () => {
     expect(reg.validate('casey_v2_models', '')).toBe(true);
-    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-5, claude-opus-5-5')).toBe(true);
-    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-5, sonnet')).toMatch(/unknown: sonnet/);
-    expect(reg.validate('casey_v2_models', 'claude-sonnet-5.5')).toMatch(/must be one of: claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-1/);
-    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-5,,claude-opus-5-5')).toMatch(/no empty entries/);
+    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-6, claude-opus-5-6')).toBe(true);
+    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-6, sonnet')).toMatch(/unknown: sonnet/);
+    expect(reg.validate('casey_v2_models', 'claude-sonnet-5.5')).toMatch(/must be one of: claude-sonnet-5-6, claude-opus-5-6, claude-fable-5-1/);
+    expect(reg.validate('casey_v2_models', 'claude-sonnet-5-6,,claude-opus-5-6')).toMatch(/no empty entries/);
     expect(reg.validate('email_domains', 'anything.example, else.example')).toBe(true);
   });
 });
@@ -539,14 +539,14 @@ describe('csv with options', () => {
 describe('key-specific check', () => {
   test('casey_v2_model_notes: a JSON object of known ids to short text; blank passes; junk is named', () => {
     expect(reg.validate('casey_v2_model_notes', '')).toBe(true);
-    expect(reg.validate('casey_v2_model_notes', '{"claude-opus-5-5": "for the difficult ones"}')).toBe(true);
+    expect(reg.validate('casey_v2_model_notes', '{"claude-opus-5-6": "for the difficult ones"}')).toBe(true);
     expect(reg.validate('casey_v2_model_notes', '{nope')).toMatch(/valid JSON/);   // the json TYPE validator, which runs first (the check's own parse guard is unreachable through validate)
-    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-5': 'y'.repeat(160) }))).toBe(true);           // exactly the ceiling passes
-    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-5': '  ' + 'y'.repeat(160) + '  ' }))).toBe(true);   // padding is not counted (the reader trims the same way)
-    expect(reg.validate('casey_v2_model_notes', '["claude-opus-5-5"]')).toMatch(/JSON object from model id/);
+    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-6': 'y'.repeat(160) }))).toBe(true);           // exactly the ceiling passes
+    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-6': '  ' + 'y'.repeat(160) + '  ' }))).toBe(true);   // padding is not counted (the reader trims the same way)
+    expect(reg.validate('casey_v2_model_notes', '["claude-opus-5-6"]')).toMatch(/JSON object from model id/);
     expect(reg.validate('casey_v2_model_notes', '{"claude-haiku-5-5": "x"}')).toMatch(/unknown model id: claude-haiku-5-5/);
-    expect(reg.validate('casey_v2_model_notes', '{"claude-opus-5-5": 3}')).toMatch(/must be text/);
-    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-5': 'y'.repeat(161) }))).toMatch(/longer than 160/);
-    expect(reg.validate('casey_v2_model', 'claude-opus-5-5')).toBe(true);   // a key without a check is unchanged
+    expect(reg.validate('casey_v2_model_notes', '{"claude-opus-5-6": 3}')).toMatch(/must be text/);
+    expect(reg.validate('casey_v2_model_notes', JSON.stringify({ 'claude-opus-5-6': 'y'.repeat(161) }))).toMatch(/longer than 160/);
+    expect(reg.validate('casey_v2_model', 'claude-opus-5-6')).toBe(true);   // a key without a check is unchanged
   });
 });

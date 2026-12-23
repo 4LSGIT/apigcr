@@ -330,7 +330,7 @@ describe('error taxonomy', () => {
 describe('computeCostCents: per-model cache-read rates', () => {
   const cache = { cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 };
   test('the existing models are priced exactly as before (flat 0.1x read, 1.25x write)', () => {
-    expect(aiService.computeCostCents(1e6, 1e6, 'claude-sonnet-5-5', cache)).toBeCloseTo(200 + 1000 + 20 + 250, 8);
+    expect(aiService.computeCostCents(1e6, 1e6, 'claude-sonnet-5-5', cache)).toBeCloseTo(200 + 1000 + 10 + 250, 8);   // reads at 0.05x (pricing page, 2026-12-23)
     expect(aiService.computeCostCents(1e6, 1e6, 'claude-opus-5', cache)).toBeCloseTo(500 + 2500 + 50 + 625, 8);
     expect(aiService.computeCostCents(1e6, 1e6, 'claude-sonnet-4-6')).toBeCloseTo(300 + 1500, 8);
     expect(aiService.computeCostCents(1e6, 1e6)).toBeCloseTo(300 + 1500, 8);           // legacy 2-arg → sonnet 4.6
@@ -343,6 +343,14 @@ describe('computeCostCents: per-model cache-read rates', () => {
     expect(aiService.computeCostCents(10, 10, 'claude-nope-1')).toBeNull();
     expect(aiService.MODEL_PRICING['claude-opus-5-5']).toEqual({ in: 4, out: 20, cacheRead: 0.05 });
     expect(aiService.MODEL_PRICING['claude-fable-5-1']).toEqual({ in: 10, out: 50, cacheRead: 0.025 });
+    expect(aiService.MODEL_PRICING['claude-sonnet-5-5']).toEqual({ in: 2, out: 10, cacheRead: 0.05 });
+  });
+  test('the 5.6 models cost what the 5.5 ones do, cache reads included', () => {
+    expect(aiService.computeCostCents(1e6, 1e6, 'claude-sonnet-5-6', cache)).toBeCloseTo(200 + 1000 + 10 + 250, 8);
+    expect(aiService.computeCostCents(1e6, 1e6, 'claude-opus-5-6', cache)).toBeCloseTo(400 + 2000 + 20 + 500, 8);
+  });
+  test('every model Casey can run on is priced', () => {
+    for (const m of [...require('../services/casey/loop').MODELS, ...require('../lib/caseyWebLookup').MODELS]) expect([m, aiService.computeCostCents(1e6, 0, m)]).toEqual([m, expect.any(Number)]);
   });
 });
 

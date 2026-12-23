@@ -180,7 +180,7 @@ describe('S4b: flag_for_review through the real report route', () => {
     expect(reportRows).toHaveLength(1);
     const [userId, userName, kind, note, pageUrl, contextJson] = reportRows[0];
     expect([userId, userName, kind, note, pageUrl]).toEqual([6, 'IT', 'casey', '[flagged by Casey] the route refused twice', null]);   // no page: the model flagged, not a pane
-    expect(JSON.parse(contextJson)).toEqual({ casey: { chat_id: 1, seq: null, model: 'claude-sonnet-5-5', prompt_version: sig(), by: 'casey', tool_use_id: 't1' } });
+    expect(JSON.parse(contextJson)).toEqual({ casey: { chat_id: 1, seq: null, model: 'claude-sonnet-5-6', prompt_version: sig(), by: 'casey', tool_use_id: 't1' } });
     const blocks = stored(1)[2].content;
     expect(JSON.parse(blocks[0].content).data).toEqual({ report_id: 401, emailed: true, message: 'filed for review' });
     expect(JSON.parse(blocks[1].content).data).toMatchObject({ report_id: 401, already: true });
@@ -206,7 +206,7 @@ describe('S7: message_it through the real report route; the user\'s message to I
     expect(reportRows.map((r) => r[2]).sort()).toEqual(['casey', 'from_casey']);
     const [userId, userName, kind, note, pageUrl, contextJson] = reportRows.find((r) => r[2] === 'from_casey');
     expect([userId, userName, kind, note, pageUrl]).toEqual([6, 'IT', 'from_casey', 'POST /api/phone-lines/3/sms answers 502 for a provider 400', null]);   // the user's identity, Casey's words, no prefix
-    expect(JSON.parse(contextJson)).toEqual({ casey: { chat_id: 1, seq: null, model: 'claude-sonnet-5-5', prompt_version: sig(), by: 'casey', tool_use_id: 't1' } });
+    expect(JSON.parse(contextJson)).toEqual({ casey: { chat_id: 1, seq: null, model: 'claude-sonnet-5-6', prompt_version: sig(), by: 'casey', tool_use_id: 't1' } });
     const blocks = stored(1)[2].content;   // the stored results follow the tool_use order
     const [m1, f, m2] = blocks.map((b) => JSON.parse(b.content).data);
     expect(m1).toMatchObject({ emailed: true, message: 'sent to IT' });
@@ -289,7 +289,7 @@ describe('S4a: the firm\'s notes', () => {
 
 describe('a turn with tools', () => {
   test('runs tool_use blocks as the user, feeds the envelopes back, streams the events, stores exactly what was sent', async () => {
-    mockSettings.model = 'claude-sonnet-5-5'; mockSettings.effort = 'low';
+    mockSettings.model = 'claude-sonnet-5-6'; mockSettings.effort = 'low';
     const converse = model([
       (o) => { expect(o.onEvent).toBeInstanceOf(Function); o.onEvent({ type: 'thinking', text: 'hm' }); return reply([TH('who?'), TU('t1', 'whoami', {})], 'tool_use'); },
       reply([TH('two reads', 'S2'), T('Reading.'), TU('t2', 'api_get', { path: '/api/_casey_loop/echo', query: { a: '1' } }), TU('t3', 'api_get', { path: '/api/casey/catalog' }), TU('t4', 'read_source', { path: 'lib/caseyPrompt.js', lines: 3 })], 'tool_use'),
@@ -298,7 +298,7 @@ describe('a turn with tools', () => {
     const { events, res, types } = await turn({ converse, text: '  How are things?  ' });
     expect(res.ok).toBe(true);
     expect(types).toEqual(['chat', 'thinking', 'tool_call', 'tool_result', 'tool_call', 'tool_call', 'tool_call', 'tool_result', 'tool_result', 'tool_result', 'delta', 'delta', 'final']);
-    expect(events[0]).toEqual({ type: 'chat', id: 1, title: 'How are things?', model: 'claude-sonnet-5-5', effort: 'low', created: true, prompt_version: sig() });
+    expect(events[0]).toEqual({ type: 'chat', id: 1, title: 'How are things?', model: 'claude-sonnet-5-6', effort: 'low', created: true, prompt_version: sig() });
 
     // The requests: same system bytes and tools every call; labels; the chat's model + effort; logContent false.
     const reqs = converse.requests;
@@ -306,7 +306,7 @@ describe('a turn with tools', () => {
     for (const r of reqs) {
       expect(r.system).toBe(prompt.systemText());
       expect(r.tools).toEqual(tools.definitions());
-      expect(r).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'low', max_tokens: 16000, consumerRef: 'assistant_v2:u6:c1', promptKey: 'casey_v2_turn', promptVersion: sig(), logContent: false, thinkingDisplay: 'summarized' });
+      expect(r).toMatchObject({ model: 'claude-sonnet-5-6', effort: 'low', max_tokens: 16000, consumerRef: 'assistant_v2:u6:c1', promptKey: 'casey_v2_turn', promptVersion: sig(), logContent: false, thinkingDisplay: 'summarized' });
     }
     // The first user message: the context block, then the text (trimmed).
     const u0 = reqs[0].messages[0];
@@ -339,7 +339,7 @@ describe('a turn with tools', () => {
     expect(events.filter((e) => e.type === 'tool_call').map((e) => e.name)).toEqual(['whoami', 'api_get', 'api_get', 'read_source']);
     expect(events.find((e) => e.type === 'tool_result' && e.id === 't3')).toMatchObject({ ok: false, code: 'NOT_AUTO_GET', name: 'api_get', truncated: false });
     const final = events[events.length - 1].body;
-    expect(final).toMatchObject({ chat_id: 1, seq: 6, text: 'Done.', calls: 4, limited: false, model: 'claude-sonnet-5-5', effort: 'low', prompt_version: sig(), cost_cents: 1.5,
+    expect(final).toMatchObject({ chat_id: 1, seq: 6, text: 'Done.', calls: 4, limited: false, model: 'claude-sonnet-5-6', effort: 'low', prompt_version: sig(), cost_cents: 1.5,
       usage: { input_tokens: 30, output_tokens: 60, cache_read_input_tokens: 27000, cache_creation_input_tokens: 0 } });
     expect(final.tool_calls.map((t) => [t.name, t.ok])).toEqual([['whoami', true], ['api_get', true], ['api_get', false], ['read_source', true]]);
     expect(res.final).toEqual(final);
@@ -755,39 +755,39 @@ describe('settings and context', () => {
     mockSettings.model = 'claude-fable-5-1'; mockSettings.effort = 'high';
     expect([loop.settingModel(), loop.settingEffort()]).toEqual(['claude-fable-5-1', 'high']);
     mockSettings.model = 'claude-opus-4-1'; mockSettings.effort = 'max';
-    expect([loop.settingModel(), loop.settingEffort()]).toEqual(['claude-sonnet-5-5', 'medium']);
+    expect([loop.settingModel(), loop.settingEffort()]).toEqual(['claude-sonnet-5-6', 'medium']);
     mockSettings.model = null; mockSettings.effort = '';
-    expect([loop.settingModel(), loop.settingEffort()]).toEqual(['claude-sonnet-5-5', 'medium']);
-    expect(loop.DEFAULT_MODEL).toBe('claude-sonnet-5-5');   // the S2 checkpoint's pick (2026-11-22)
+    expect([loop.settingModel(), loop.settingEffort()]).toEqual(['claude-sonnet-5-6', 'medium']);
+    expect(loop.DEFAULT_MODEL).toBe('claude-sonnet-5-6');   // the S2 checkpoint's pick (2026-11-22)
   });
 
   test('S3a-2/3 the menu: casey_v2_models narrows MODELS in the CSV\'s order (junk and duplicates dropped; blank = the built-in order Sonnet, Opus, Fable); the default follows the menu; modelMenu labels every model and marks the default', () => {
-    const all = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1'];
+    const all = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-1'];
     expect(loop.MODELS).toEqual(all);
     expect(loop.settingModels()).toEqual(all);
-    mockSettings.models = ' claude-fable-5-1, claude-opus-4-1 ,claude-sonnet-5-5, claude-fable-5-1';
-    expect(loop.settingModels()).toEqual(['claude-fable-5-1', 'claude-sonnet-5-5']);   // the csv's order, once each
+    mockSettings.models = ' claude-fable-5-1, claude-opus-4-1 ,claude-sonnet-5-6, claude-fable-5-1';
+    expect(loop.settingModels()).toEqual(['claude-fable-5-1', 'claude-sonnet-5-6']);   // the csv's order, once each
     mockSettings.models = 'claude-opus-4-1, nope';
-    expect(loop.settingModels()).toEqual(['claude-sonnet-5-5']);          // a non-blank list with nothing valid fails CLOSED to the default, never to all three
-    expect(loop.settingModel()).toBe('claude-sonnet-5-5');
+    expect(loop.settingModels()).toEqual(['claude-sonnet-5-6']);          // a non-blank list with nothing valid fails CLOSED to the default, never to all three
+    expect(loop.settingModel()).toBe('claude-sonnet-5-6');
     mockSettings.models = ' , ';
     expect(loop.settingModels()).toEqual(all);                            // blank-ish is blank
-    mockSettings.models = 'claude-opus-5-5'; mockSettings.model = 'claude-sonnet-5-5';
-    expect(loop.settingModel()).toBe('claude-opus-5-5');                 // neither the setting nor Sonnet is on the menu → its first
-    mockSettings.models = 'claude-opus-5-5,claude-fable-5-1'; mockSettings.model = 'claude-fable-5-1';
+    mockSettings.models = 'claude-opus-5-6'; mockSettings.model = 'claude-sonnet-5-6';
+    expect(loop.settingModel()).toBe('claude-opus-5-6');                 // neither the setting nor Sonnet is on the menu → its first
+    mockSettings.models = 'claude-opus-5-6,claude-fable-5-1'; mockSettings.model = 'claude-fable-5-1';
     expect(loop.settingModel()).toBe('claude-fable-5-1');
     mockSettings.model = null;
-    expect(loop.settingModel()).toBe('claude-opus-5-5');
-    mockSettings.models = 'claude-sonnet-5-5,claude-opus-5-5'; mockSettings.model = 'claude-fable-5-1';
-    expect(loop.settingModel()).toBe('claude-sonnet-5-5');               // the setting is off the menu, Sonnet is on it
+    expect(loop.settingModel()).toBe('claude-opus-5-6');
+    mockSettings.models = 'claude-sonnet-5-6,claude-opus-5-6'; mockSettings.model = 'claude-fable-5-1';
+    expect(loop.settingModel()).toBe('claude-sonnet-5-6');               // the setting is off the menu, Sonnet is on it
     mockSettings.models = null; mockSettings.model = 'claude-fable-5-1';
     expect(loop.modelMenu()).toEqual([
-      { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', hint: 'for basic needs', default: false },
-      { id: 'claude-opus-5-5', label: 'Opus 5.5', hint: 'for the difficult ones', default: false },
+      { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', hint: 'for basic needs', default: false },
+      { id: 'claude-opus-5-6', label: 'Opus 5.6', hint: 'for the difficult ones', default: false },
       { id: 'claude-fable-5-1', label: 'Fable 5.1', hint: 'use sparingly — only for the most complex', default: true },
     ]);
-    mockSettings.models = 'claude-opus-5-5, claude-sonnet-5-5';
-    expect(loop.modelMenu().map((m) => m.id)).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5']);   // the dropdown follows the csv
+    mockSettings.models = 'claude-opus-5-6, claude-sonnet-5-6';
+    expect(loop.modelMenu().map((m) => m.id)).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6']);   // the dropdown follows the csv
     expect(loop.modelMenu().filter((m) => m.default)).toHaveLength(1);
     expect(Object.keys(loop.MODEL_LABELS).sort()).toEqual([...loop.MODELS].sort());   // every model has a label
     // The id list lives in four places (loop.MODELS, the two settings' options, the notes check): pinned to one.
@@ -801,39 +801,39 @@ describe('settings and context', () => {
 
   test('S3a-3 the notes: casey_v2_model_notes overrides the built-in note per model; a model left out keeps its own; junk (bad JSON, an array, unknown ids, non-strings, blanks) is ignored; a long note is cut', () => {
     const hints = () => Object.fromEntries(loop.modelMenu().map((m) => [m.id, m.hint]));
-    mockSettings.notes = JSON.stringify({ 'claude-opus-5-5': '  for the hard ones  ', 'claude-fable-5-1': '', 'claude-haiku-5-5': 'x', 'claude-sonnet-5-5': 7 });
-    expect(loop.settingModelNotes()).toEqual({ 'claude-opus-5-5': 'for the hard ones' });
-    expect(hints()).toEqual({ 'claude-sonnet-5-5': 'for basic needs', 'claude-opus-5-5': 'for the hard ones', 'claude-fable-5-1': 'use sparingly — only for the most complex' });
+    mockSettings.notes = JSON.stringify({ 'claude-opus-5-6': '  for the hard ones  ', 'claude-fable-5-1': '', 'claude-haiku-5-5': 'x', 'claude-sonnet-5-6': 7 });
+    expect(loop.settingModelNotes()).toEqual({ 'claude-opus-5-6': 'for the hard ones' });
+    expect(hints()).toEqual({ 'claude-sonnet-5-6': 'for basic needs', 'claude-opus-5-6': 'for the hard ones', 'claude-fable-5-1': 'use sparingly — only for the most complex' });
     mockSettings.notes = '{not json';
     expect(loop.settingModelNotes()).toEqual({});
-    mockSettings.notes = '["claude-opus-5-5"]';
+    mockSettings.notes = '["claude-opus-5-6"]';
     expect(loop.settingModelNotes()).toEqual({});
-    mockSettings.notes = JSON.stringify({ 'claude-sonnet-5-5': 'y'.repeat(500) });
-    expect(loop.settingModelNotes()['claude-sonnet-5-5']).toBe('y'.repeat(loop.NOTE_MAX));
+    mockSettings.notes = JSON.stringify({ 'claude-sonnet-5-6': 'y'.repeat(500) });
+    expect(loop.settingModelNotes()['claude-sonnet-5-6']).toBe('y'.repeat(loop.NOTE_MAX));
     mockSettings.notes = null;
-    expect(hints()['claude-opus-5-5']).toBe('for the difficult ones');
+    expect(hints()['claude-opus-5-6']).toBe('for the difficult ones');
   });
 
   test('S3a-2 the pick: a new chat is created on the model the user picked when it is on the menu, and the model is called with it; off the menu, or on an existing chat, a 400 before begin(); no pick = the setting default', async () => {
-    mockSettings.models = 'claude-sonnet-5-5,claude-opus-5-5';
+    mockSettings.models = 'claude-sonnet-5-6,claude-opus-5-6';
     const cv = model([reply([T('ok')])]);
-    const r = await turn({ model: 'claude-opus-5-5', converse: cv });
-    expect(r.events[0]).toMatchObject({ type: 'chat', id: 1, model: 'claude-opus-5-5', created: true });
-    expect(mockStore.chats.get(1).model).toBe('claude-opus-5-5');
-    expect(cv.requests[0].model).toBe('claude-opus-5-5');
+    const r = await turn({ model: 'claude-opus-5-6', converse: cv });
+    expect(r.events[0]).toMatchObject({ type: 'chat', id: 1, model: 'claude-opus-5-6', created: true });
+    expect(mockStore.chats.get(1).model).toBe('claude-opus-5-6');
+    expect(cv.requests[0].model).toBe('claude-opus-5-6');
     expect(r.res.ok).toBe(true);
     const begin = jest.fn();
     const bad = (o, re) => expect(loop.runTurn(db, { ctx: ctx(), text: 'q', send: () => { throw new Error('must not stream'); }, begin, converse: model([]), heartbeatMs: 0, ...o })).rejects.toMatchObject({ status: 400, message: re });
     await bad({ model: 'claude-fable-5-1' }, 'That model is not on the menu');   // a real model, off this firm's menu — the EXACT words: public/casey.html compares against them (MENU_REFUSAL)
     await bad({ model: 'gpt-5' }, /not on the menu/);
-    await bad({ model: 'claude-sonnet-5-5', chatId: 1 }, /new chat only/);
+    await bad({ model: 'claude-sonnet-5-6', chatId: 1 }, /new chat only/);
     expect(begin).not.toHaveBeenCalled();
     expect(mockStore.chats.size).toBe(1);                                 // no chat for a refused pick
-    mockSettings.model = 'claude-opus-5-5';
+    mockSettings.model = 'claude-opus-5-6';
     const r2 = await turn({ converse: model([reply([T('ok')])]) });
-    expect(r2.events[0]).toMatchObject({ type: 'chat', id: 2, model: 'claude-opus-5-5' });
+    expect(r2.events[0]).toMatchObject({ type: 'chat', id: 2, model: 'claude-opus-5-6' });
     const r3 = await turn({ chatId: 2, converse: model([reply([T('ok')])]) });   // the next turn on it: no model, keeps its own
-    expect(r3.events[0]).toMatchObject({ type: 'chat', id: 2, model: 'claude-opus-5-5', created: false });
+    expect(r3.events[0]).toMatchObject({ type: 'chat', id: 2, model: 'claude-opus-5-6', created: false });
   });
 
   test('contextBlock: firm-local time, UTC, identity, elevation; a machine key is named as one', () => {

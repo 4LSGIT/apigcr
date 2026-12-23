@@ -129,7 +129,7 @@ const MODEL_PRICING = {
   'claude-sonnet-4-6':         { in: 3, out: 15 },
   'claude-haiku-4-5-20251001': { in: 1, out: 5  },
   // Comms archive S3 (verified against the Claude API reference, 2026-10-15).
-  'claude-sonnet-5-5':         { in: 2, out: 10 },
+  'claude-sonnet-5-5':         { in: 2, out: 10, cacheRead: 0.05 },
   // Haiku 5.5 is $0.10 / $0.50 for prompts up to 100K tokens and $0.50 / $2.50
   // beyond; this map is flat, so a > 100K-token prompt is under-priced here.
   // S3's longest prompt (a ~4 h call) is ~55K.
@@ -139,6 +139,10 @@ const MODEL_PRICING = {
   // carries its own `cacheRead` (a multiple of `in`; absent → CACHE_READ_MULTIPLIER).
   'claude-opus-5-5':           { in: 4, out: 20, cacheRead: 0.05 },
   'claude-fable-5-1':          { in: 10, out: 50, cacheRead: 0.025 },
+  // Casey v2's current Sonnet and Opus (verified against the Claude API docs, 2026-12-23):
+  // priced as the 5.5 models, which stay above for the chats still running on them.
+  'claude-sonnet-5-6':         { in: 2, out: 10, cacheRead: 0.05 },
+  'claude-opus-5-6':           { in: 4, out: 20, cacheRead: 0.05 },
 };
 // Legacy 2-arg computeCostCents(in, out) callers (no model) are priced at this
 // model's rates — sonnet was the only model when the signature was 2-arg, so
@@ -146,9 +150,9 @@ const MODEL_PRICING = {
 const DEFAULT_PRICING_MODEL = 'claude-sonnet-4-6';
 
 // Prompt-cache pricing, as multiples of the model's input rate (Claude API
-// pricing, verified 2026-10-28 / 2026-11-22): a cache read 0.1x unless the
-// model's MODEL_PRICING entry names its own `cacheRead` (Claude Opus 5.5
-// 0.05x, Claude Fable 5.1 0.025x), a 5-minute cache write 1.25x for every
+// pricing, verified 2026-10-28 / 2026-11-22 / 2026-12-23): a cache read 0.1x unless the
+// model's MODEL_PRICING entry names its own `cacheRead` (Claude Opus and
+// Sonnet 5.5 / 5.6 0.05x, Claude Fable 5.1 0.025x), a 5-minute cache write 1.25x for every
 // model. A model added here with a different read rate gets a `cacheRead`
 // in the same edit. Only the default 5-minute TTL is ever requested (a
 // 1-hour write is 2x).
@@ -999,7 +1003,7 @@ function withLastBlockCached(messages) {
  * carrying cache_control — the multi-turn breakpoint, so each round of a tool
  * loop re-reads the history from the cache instead of re-sending it; three
  * breakpoints in all, the caller's arrays never touched), thinking
- * {type:'adaptive'} (Opus 5.5 / Sonnet 5.5 / Fable 5.1 cannot turn thinking off;
+ * {type:'adaptive'} (Opus and Sonnet 5.6 / Fable 5.1 cannot turn thinking off;
  * depth is output_config.effort), stream.
  * No tool_choice: a forced choice is a 400 on these models — the system prompt
  * instructs instead. Volatile text (the time, who is asking) belongs in the

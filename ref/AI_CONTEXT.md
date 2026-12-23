@@ -670,7 +670,7 @@ body. Governing migrations in `ref/migrations/`.*
   whole context is a fixed system text and the one question, with Anthropic's
   basic `web_search_20250305` server tool (`max_uses` 3, `blocked_domains` from
   `casey_web_lookup_blocked_domains`; NO allowlist, Fred 2026-12-03), model
-  `casey_web_lookup_model` (blank = Sonnet 5.5), effort low. The web search
+  `casey_web_lookup_model` (blank = Sonnet 5.6), effort low. The web search
   tool never enters Casey's own turn (the chat's case data would make the
   query the exfiltration channel; result blocks would have to replay
   verbatim). The question is scrubbed first (`scrub()`: SSN / EIN shapes, nine
@@ -1022,7 +1022,7 @@ body. Governing migrations in `ref/migrations/`.*
   routes are staff (`jwtOrApiKey` + `staffOnly`,
   checked in the handler); `POST /api/casey/turn/stop` + `casey_chats.
   stop_requested_at` (migration `2026-11-22_casey_v2_s3a_stop.sql`); the
-  page's `context` → the user message's Page line; default model Sonnet 5.5;
+  page's `context` → the user message's Page line; default model Sonnet 5.6;
   `thinking.display: summarized`; `delivery_info` readable by `sql_read`;
   prompt v2.1. Design §9 S3a.
 

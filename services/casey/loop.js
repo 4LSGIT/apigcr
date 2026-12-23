@@ -89,13 +89,13 @@ const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 // (settingModels) and preselects one with casey_v2_model (settingModel) — S3a-2,
 // Fred 2026-11-22: "the user should be able to select the model for each new
 // chat, with a list chosen in settings". And the effort menu.
-const MODELS = Object.freeze(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-1']);   // the built-in menu order (S3a-3): everyday → difficult → the most complex
-const DEFAULT_MODEL = 'claude-sonnet-5-5';   // S3a (checkpoint 2026-11-22): equal correctness at ~45 % of Opus's cost; Opus and Fable stay on the menu
+const MODELS = Object.freeze(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-1']);   // the built-in menu order (S3a-3): everyday → difficult → the most complex
+const DEFAULT_MODEL = 'claude-sonnet-5-6';   // side-by-side 2026-12-23 (design §9 S14): Opus's answers on nearly every question at ~40 % of its cost; Opus and Fable stay on the menu
 // What the page shows for each model (the id stays the value sent back): a label and a note. The notes are
 // Fred's words (2026-11-22) and the built-in text; casey_v2_model_notes overrides them per model (settingModelNotes).
 const MODEL_LABELS = Object.freeze({
-  'claude-sonnet-5-5': Object.freeze({ label: 'Sonnet 5.5', hint: 'for basic needs' }),
-  'claude-opus-5-5': Object.freeze({ label: 'Opus 5.5', hint: 'for the difficult ones' }),
+  'claude-sonnet-5-6': Object.freeze({ label: 'Sonnet 5.6', hint: 'for basic needs' }),
+  'claude-opus-5-6': Object.freeze({ label: 'Opus 5.6', hint: 'for the difficult ones' }),
   'claude-fable-5-1': Object.freeze({ label: 'Fable 5.1', hint: 'use sparingly — only for the most complex' }),
 });
 const NOTE_MAX = 160;   // a note longer than this is cut (the settings form refuses one at save)

@@ -20,7 +20,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'casey-turn-route-secret';
 const flags = { models: null, web: null };   // S9: web = casey_web_lookup ('0' = off)
 jest.mock('../lib/firmConfig', () => {
   const actual = jest.requireActual('../lib/firmConfig');
-  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-5' : k === 'casey_v2_effort' ? null : k === 'casey_web_lookup' ? flags.web : k === 'casey_web_lookup_model' ? null : k === 'casey_web_lookup_blocked_domains' ? null : k === 'casey_web_lookup_blocked_patterns' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
+  return { ...actual, cfg: jest.fn((k) => (k === 'casey_v2_models' ? flags.models : k === 'casey_v2_model_notes' ? null : k === 'casey_v2_model' ? 'claude-opus-5-6' : k === 'casey_v2_effort' ? null : k === 'casey_web_lookup' ? flags.web : k === 'casey_web_lookup_model' ? null : k === 'casey_web_lookup_blocked_domains' ? null : k === 'casey_web_lookup_blocked_patterns' ? null : k === 'internal_api_key' ? 'yci_TESTINTERNALKEYFORCASEY00' : k === 'internal_api_key_prev' ? null : actual.cfg(k))) };   // secret-scan: allow (a test constant)
 });
 jest.mock('../services/casey/cards', () => require('./helpers/caseyMemoryCards').make(jest.requireActual('../services/casey/cards')));   // S3b: the ledger, in memory (the real store: tests/caseyCards.mysql.test.js)
 const mockStore = { chats: new Map(), messages: new Map(), nextChat: 1, nextMsg: 1 };
@@ -172,11 +172,11 @@ test('S3a gate: any signed-in staff person, no elevation; a machine key and no t
   }
   const boot = await call('GET', '/api/casey/boot', { token: staff, elevate: false });
   expect(boot.status).toBe(200);
-  expect(boot.body).toMatchObject({ status: 'success', model: 'claude-opus-5-5', effort: 'medium', limits: { text_max: 4000, max_tool_calls: 40, max_turn_ms: 300000 } });
+  expect(boot.body).toMatchObject({ status: 'success', model: 'claude-opus-5-6', effort: 'medium', limits: { text_max: 4000, max_tool_calls: 40, max_turn_ms: 300000 } });
   expect(typeof boot.body.continue_text).toBe('string');
   expect(boot.body.models).toEqual([   // S3a-2: the menu for a new chat, the default marked; S3a-3: the built-in order Sonnet, Opus, Fable, with the notes
-    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', hint: 'for basic needs', default: false },
-    { id: 'claude-opus-5-5', label: 'Opus 5.5', hint: 'for the difficult ones', default: true },
+    { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', hint: 'for basic needs', default: false },
+    { id: 'claude-opus-5-6', label: 'Opus 5.6', hint: 'for the difficult ones', default: true },
     { id: 'claude-fable-5-1', label: 'Fable 5.1', hint: 'use sparingly — only for the most complex', default: false },
   ]);
   expect(boot.body).not.toHaveProperty('enabled');   // S6: no switch, no v1 to fall back to
@@ -279,21 +279,21 @@ test('plain JSON refusals before the stream: 400, 404, 409, 429', async () => {
 });
 
 test('S3a-2 the model pick: boot lists the firm\'s menu; a new chat is created on the pick and the model called with it; a non-string, an off-menu id or a pick with a chat_id is a 400 before the stream', async () => {
-  flags.models = 'claude-sonnet-5-5, claude-opus-5-5';
-  expect((await call('GET', '/api/casey/boot', { token: staff, elevate: false })).body.models.map((m) => [m.id, m.default])).toEqual([['claude-sonnet-5-5', false], ['claude-opus-5-5', true]]);   // the csv's order (S3a-3)
+  flags.models = 'claude-sonnet-5-6, claude-opus-5-6';
+  expect((await call('GET', '/api/casey/boot', { token: staff, elevate: false })).body.models.map((m) => [m.id, m.default])).toEqual([['claude-sonnet-5-6', false], ['claude-opus-5-6', true]]);   // the csv's order (S3a-3)
   expect(await turn({ text: 'hi', model: 7 })).toMatchObject({ status: 400, body: { status: 'error', message: 'model must be a string' } });
   expect(await turn({ text: 'hi', model: 'claude-fable-5-1' })).toMatchObject({ status: 400, body: { message: 'That model is not on the menu' } });
   expect(mockStore.chats.size).toBe(0);
   expect(apiBodies).toHaveLength(0);
   apiScript = [streamResponse(sse([{ type: 'text', text: 'ok' }], 'end_turn'))];
-  const r = await turn({ text: 'hi', model: 'claude-sonnet-5-5' });
+  const r = await turn({ text: 'hi', model: 'claude-sonnet-5-6' });
   expect(r.status).toBe(200);
-  expect(r.lines[0]).toMatchObject({ type: 'chat', id: 1, model: 'claude-sonnet-5-5', effort: 'medium', created: true });
+  expect(r.lines[0]).toMatchObject({ type: 'chat', id: 1, model: 'claude-sonnet-5-6', effort: 'medium', created: true });
   expect(apiBodies).toHaveLength(1);
-  expect(apiBodies[0].model).toBe('claude-sonnet-5-5');
-  expect(r.lines[r.lines.length - 1]).toMatchObject({ type: 'final', body: { chat_id: 1, model: 'claude-sonnet-5-5' } });
-  expect(mockStore.chats.get(1).model).toBe('claude-sonnet-5-5');
-  expect(await turn({ text: 'again', chat_id: 1, model: 'claude-sonnet-5-5' })).toMatchObject({ status: 400, body: { message: expect.stringMatching(/new chat only/) } });
+  expect(apiBodies[0].model).toBe('claude-sonnet-5-6');
+  expect(r.lines[r.lines.length - 1]).toMatchObject({ type: 'final', body: { chat_id: 1, model: 'claude-sonnet-5-6' } });
+  expect(mockStore.chats.get(1).model).toBe('claude-sonnet-5-6');
+  expect(await turn({ text: 'again', chat_id: 1, model: 'claude-sonnet-5-6' })).toMatchObject({ status: 400, body: { message: expect.stringMatching(/new chat only/) } });
   expect(apiBodies).toHaveLength(1);
 });
 
@@ -309,17 +309,17 @@ test('a whole turn as NDJSON: headers, event order, tools run as the SU over loo
   expect(r.headers['x-content-type-options']).toBe('nosniff');
   expect(r.raw.endsWith('\n')).toBe(true);
   expect(r.lines.map((l) => l.type)).toEqual(['chat', 'thinking', 'tool_call', 'tool_call', 'tool_result', 'tool_result', 'delta', 'final']);
-  expect(r.lines[0]).toMatchObject({ type: 'chat', id: 1, title: 'Who am I and are there availability blocks?', model: 'claude-opus-5-5', effort: 'medium', created: true });
+  expect(r.lines[0]).toMatchObject({ type: 'chat', id: 1, title: 'Who am I and are there availability blocks?', model: 'claude-opus-5-6', effort: 'medium', created: true });
   expect(r.lines[1]).toEqual({ type: 'thinking', text: 'look' });
   expect(r.lines.filter((l) => l.type === 'tool_result').map((l) => [l.name, l.ok])).toEqual([['whoami', true], ['api_get', true]]);
   expect(r.lines[6]).toEqual({ type: 'delta', text: 'You are IT; no blocks.' });
   const final = r.lines[7].body;
-  expect(final).toMatchObject({ chat_id: 1, text: 'You are IT; no blocks.', calls: 2, limited: false, model: 'claude-opus-5-5', effort: 'medium' });
+  expect(final).toMatchObject({ chat_id: 1, text: 'You are IT; no blocks.', calls: 2, limited: false, model: 'claude-opus-5-6', effort: 'medium' });
   expect(final.tool_calls.map((t) => t.name)).toEqual(['whoami', 'api_get']);
   expect(final.cost_cents).toBeGreaterThan(0);
   // What the model was sent: two requests, the second carrying the tool results of the SU's own identity and the loopback GET.
   expect(apiBodies).toHaveLength(2);
-  expect(apiBodies[0]).toMatchObject({ model: 'claude-opus-5-5', output_config: { effort: 'medium' }, thinking: { type: 'adaptive' }, stream: true });
+  expect(apiBodies[0]).toMatchObject({ model: 'claude-opus-5-6', output_config: { effort: 'medium' }, thinking: { type: 'adaptive' }, stream: true });
   expect(apiBodies[0].tools.map((t) => t.name)).toEqual(['whoami', 'sql_read', 'api_get', 'lookup_routes', 'read_source', 'search_docs', 'api_write', 'flag_for_review', 'message_it', 'web_lookup']);   // S7: message_it; S9: web_lookup (on: the firmConfig stub holds no '0')
   expect(apiBodies[0].thinking).toEqual({ type: 'adaptive', display: 'summarized' });
   expect(apiBodies[0].messages[0].content[0].text).toMatch(/\nPage: Cases tab$/);
@@ -674,7 +674,7 @@ test('S12 POST /api/casey/web-lookup-rules/check: gated like the notes (su / it 
 });
 
 test('S9 web_lookup: offered while on; its run is a SEPARATE non-streaming call that holds the question alone (nothing of the chat), billed on its own ai_calls row with the search fee; the result event and the stored envelope carry the sources; off (\'0\') it is not offered and the signature differs', async () => {
-  const sideCall = { ok: true, status: 200, json: async () => ({ id: 'msg_w', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [
+  const sideCall = { ok: true, status: 200, json: async () => ({ id: 'msg_w', type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', content: [
     { type: 'server_tool_use', id: 'srv1', name: 'web_search', input: { query: 'Eastern District of Michigan bankruptcy clerk address' } },
     { type: 'web_search_tool_result', tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', encrypted_content: 'E' }] },
     { type: 'text', text: '211 W. Fort St., Detroit.', citations: [{ type: 'web_search_result_location', url: 'https://www.mieb.uscourts.gov/contact', title: 'Contact Us', cited_text: '211', encrypted_index: 'x' }] },
@@ -693,7 +693,7 @@ test('S9 web_lookup: offered while on; its run is a SEPARATE non-streaming call 
   expect(side.stream).toBeUndefined();   // one JSON answer: the server-tool blocks and citations come whole
   expect(side.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
   expect(side.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Where is the Eastern District of Michigan bankruptcy clerk?', cache_control: { type: 'ephemeral' } }] }]);
-  expect(side.model).toBe('claude-sonnet-5-5');
+  expect(side.model).toBe('claude-sonnet-5-6');
   expect(side.output_config).toEqual({ effort: 'low' });
   expect(JSON.stringify(side)).not.toContain('Heath Schmidt');   // the chat never reaches the side call — only the question the model wrote
   expect(JSON.stringify(side)).not.toContain('[context');

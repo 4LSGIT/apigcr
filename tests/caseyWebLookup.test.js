@@ -115,7 +115,7 @@ describe('scrub — the default rules (what a blank setting means)', () => {
 describe('lookup — the side call', () => {
   test('the request: the question alone, the fixed system, one basic web_search tool (max_uses 3, no blocked_domains when none), effort low, stream false, the ref and key; the parsed answer with cited sources first and the usage count', async () => {
     const converse = jest.fn(async () => envelope());
-    const r = await web.lookup(db, { question: '  Where is the Eastern District of Michigan bankruptcy clerk?  ', model: 'claude-opus-5-5', consumerRef: 'assistant_v2:u6:c12:web', converse });
+    const r = await web.lookup(db, { question: '  Where is the Eastern District of Michigan bankruptcy clerk?  ', model: 'claude-opus-5-6', consumerRef: 'assistant_v2:u6:c12:web', converse });
     expect(converse).toHaveBeenCalledTimes(1);
     const [gotDb, opts] = converse.mock.calls[0];
     expect(gotDb).toBe(db);
@@ -123,7 +123,7 @@ describe('lookup — the side call', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Where is the Eastern District of Michigan bankruptcy clerk?' }] }],
       system: web.SYSTEM,
       tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
-      model: 'claude-opus-5-5', effort: 'low', max_tokens: web.MAX_TOKENS,
+      model: 'claude-opus-5-6', effort: 'low', max_tokens: web.MAX_TOKENS,
       consumerRef: 'assistant_v2:u6:c12:web', promptKey: 'casey_web_lookup', promptVersion: web.VERSION,
       timeout_ms: web.TIMEOUT_MS, stream: false,
     });
@@ -142,7 +142,7 @@ describe('lookup — the side call', () => {
     const converse = jest.fn(async () => envelope({ citations: [{ type: 'web_search_result_location', url: 'https://law.cornell.edu/uscode/11/707', title: '', cited_text: 'x' }] }));
     const r = await web.lookup(db, { question: 'what does 11 USC 707(b) say', model: 'claude-fable-5-1', blockedDomains: [' Reddit.com ', '', 'x.com', ...Array.from({ length: 70 }, (_, i) => `d${i}.test`)], converse });
     const opts = converse.mock.calls[0][1];
-    expect(opts.model).toBe('claude-sonnet-5-5');
+    expect(opts.model).toBe('claude-sonnet-5-6');
     expect(opts.tools[0].blocked_domains).toHaveLength(64);
     expect(opts.tools[0].blocked_domains.slice(0, 2)).toEqual(['reddit.com', 'x.com']);
     expect(r.sources[0]).toEqual({ title: 'law.cornell.edu', url: 'https://law.cornell.edu/uscode/11/707', cited: true });   // no title → the host
@@ -480,12 +480,12 @@ describe('the web_lookup tool', () => {
     expect(aiService.converse).not.toHaveBeenCalled();
   });
   test('the call: the chat\'s user and id in the consumer_ref, the model and blocked domains from the settings, stream false; the envelope is untrusted and carries answer / sources / searches / note', async () => {
-    settings.casey_web_lookup_model = 'claude-opus-5-5'; settings.casey_web_lookup_blocked_domains = 'reddit.com, x.com';
+    settings.casey_web_lookup_model = 'claude-opus-5-6'; settings.casey_web_lookup_blocked_domains = 'reddit.com, x.com';
     aiService.converse.mockResolvedValue(envelope({ errorCode: null }));
     const r = await tools.runTool('web_lookup', ctx({ card: { chatId: 12, toolUseId: 'tu1' } }), { question: Q });
     expect(aiService.converse).toHaveBeenCalledTimes(1);
     const opts = aiService.converse.mock.calls[0][1];
-    expect(opts).toMatchObject({ model: 'claude-opus-5-5', consumerRef: 'assistant_v2:u6:c12:web', stream: false, effort: 'low', promptKey: 'casey_web_lookup' });
+    expect(opts).toMatchObject({ model: 'claude-opus-5-6', consumerRef: 'assistant_v2:u6:c12:web', stream: false, effort: 'low', promptKey: 'casey_web_lookup' });
     expect(opts.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search', max_uses: 3, blocked_domains: ['reddit.com', 'x.com'] }]);
     expect(opts.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: Q }] }]);
     expect(r).toMatchObject({ ok: true, tool: 'web_lookup', untrusted: true, truncated: false });
@@ -500,7 +500,7 @@ describe('the web_lookup tool', () => {
     settings.casey_web_lookup_model = 'claude-fable-5-1';
     aiService.converse.mockResolvedValue(envelope({ stop: 'pause_turn' }));
     const r = await tools.runTool('web_lookup', ctx(), { question: Q });
-    expect(aiService.converse.mock.calls[0][1]).toMatchObject({ model: 'claude-sonnet-5-5', consumerRef: 'assistant_v2:u6:c0:web' });
+    expect(aiService.converse.mock.calls[0][1]).toMatchObject({ model: 'claude-sonnet-5-6', consumerRef: 'assistant_v2:u6:c0:web' });
     expect(r.data.note).toBe('the provider paused the lookup before it finished; ask again for the rest');
     aiService.converse.mockResolvedValue({ ok: false, error: 'api_error', detail: 'http_529: overloaded' });
     const f = await tools.runTool('web_lookup', ctx(), { question: Q });
