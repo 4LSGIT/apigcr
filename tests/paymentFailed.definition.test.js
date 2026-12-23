@@ -7,6 +7,7 @@
 const { definition, email } = require('./helpers/paymentFailedScript');
 const calendarService = require('../services/calendarService');
 const fns = require('../lib/internal_functions');
+const { SHABBOS, YOM_TOV, useRules, clearRules } = require('./helpers/closedDayRules');
 const D = definition();
 const read = new Function('input', D.CODE);
 const live = D.buildSteps(null);
@@ -98,7 +99,8 @@ describe('the steps', () => {
 
 describe('business_deadline: orNow and noSunday', () => {
   const realFetch = global.fetch;
-  afterEach(() => { global.fetch = realFetch; });
+  beforeEach(() => useRules([SHABBOS, YOM_TOV]));
+  afterEach(() => { global.fetch = realFetch; clearRules(); });
   const holidays = (dates) => { global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ items: dates.map((date) => ({ date, title: 'Shavuot I', category: 'holiday', yomtov: true })) }) })); };
   const at = async (from, params) => (await fns.business_deadline({ from, time: '09:00', ...params })).output.deadline_at;
   const iso = (v) => new Date(v).toISOString();

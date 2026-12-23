@@ -58,7 +58,7 @@ services/triggerService.js      Trigger engine — registry, match, transform, d
 routes/api.triggers.js          Trigger rules CRUD + executions + dry run / replay
 
 services/resolverService.js     Universal {{table.column|modifier}} resolver
-services/calendarService.js     Jewish business calendar (Shabbos + Yom Tov)
+services/calendarService.js     the firm's closed and quiet days
 services/timezoneService.js     localToUTC / utcToLocal / parseUserDateTime
 ```
 
@@ -104,7 +104,7 @@ It is a **directory**, not a single file — one module per category, auto-scann
 
 **`resolverService.resolve()`** is the universal placeholder engine. `{{contacts.contact_fname}}`, `{{appts.appt_date|date:dddd}}`, `{{trigger_data.amount}}`. Used by sequences automatically and by workflows via the `set_vars`/template path. Restricted to a whitelist of 12 tables.
 
-**`calendarService`** answers "is this datetime a workday?" with Jewish business calendar awareness (Shabbos Friday 6pm – Saturday 10pm, plus the eleven strict Yom Tov holidays). `nextBusinessDay()` and `prevBusinessDay()` walk to find a valid slot, optionally with random jitter. `nextFriendlyTime()` is a lighter helper: offset N ms from now, roll to Monday 9am if the result lands Friday-evening or weekend.
+**`calendarService`** answers "is this datetime a workday?" from the firm's own list of [closed and quiet days](07-calendar-service.md). `nextBusinessDay()` and `prevBusinessDay()` walk to find a valid slot, optionally with random jitter. `nextFriendlyTime()` is a lighter helper: offset N ms from now, roll to Monday 9am if the result lands Friday-evening or weekend.
 
 ### Background steps run on throttled CPU (Cloud Run)
 

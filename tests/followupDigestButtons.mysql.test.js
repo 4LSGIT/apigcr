@@ -78,6 +78,7 @@ const SETTINGS = {
   email_automations: 'automations@4lsg.com',
   email_domains: '@4lsg.com',
   app_url: 'https://app.example.com',
+  firm_closed_days: '[]',
 };
 const NOW = new Date('2026-12-10T23:00:00Z');   // Thursday 18:00 EST: user 1's slot
 const FIRM_TZ = 'America/Detroit';

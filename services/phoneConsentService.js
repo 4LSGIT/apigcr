@@ -385,7 +385,7 @@ async function reviewDueDate(now = new Date()) {
   try {
     const calendar = require('./calendarService');   // lazy require (convention)
     let cur = now;
-    for (let i = 0; i < 3; i++) cur = await calendar.nextBusinessDay(cur, { timeOfDay: '09:00', minDaysAhead: 1 });
+    for (let i = 0; i < 3; i++) cur = await calendar.nextBusinessDay(cur, { timeOfDay: '09:00', minDaysAhead: 1, quiet: false });   // a staff due date: the office works on a quiet day
     return DateTime.fromJSDate(cur, { zone: tz }).toISODate();
   } catch (err) {
     console.warn(`[phone_consent] business-day calendar failed (${err.message}) — review due in 3 calendar days`);

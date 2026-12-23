@@ -366,6 +366,7 @@ test('tenant.currentOrOnly is called by the two config caches and tenantDb.tenan
       "return valueFor(tenant.currentOrOnly('cfg:' + key), key);",
       "stateOf(t === undefined ? tenant.currentOrOnly('cfg.invalidate') : mustBeTenant(t)).cacheAt = 0;",
       "const who = t === undefined ? tenant.currentOrOnly('cfg.prime') : mustBeTenant(t);",
+      "const who = t === undefined ? tenant.currentOrOnly('cfg.ensureLoaded') : mustBeTenant(t);",
     ],
     'lib/publicHosts.js': [
       "ambient[name] = (...args) => forTenant(tenant.currentOrOnly('hosts:' + name))[name](...args);",

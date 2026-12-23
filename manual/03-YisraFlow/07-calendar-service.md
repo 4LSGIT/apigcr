@@ -2,11 +2,27 @@
 
 ## For operators
 
-The firm doesn't work on Shabbos or Yom Tov. The calendar service makes the automation system aware of that.
+The firm decides which days automated messages keep off. Those days are a list of rules in one setting (**Closed & quiet days**, `firm_closed_days`), and the calendar service schedules around it. A rule can be a weekday, the same date every year, a floating day ("the 4th Thursday of November"), holidays picked from a holiday calendar, or one-off dates. Each has one of two effects:
 
-When a sequence step or scheduled job uses one of the **business-day-aware timing types** (`next_business_day`, `business_days`, `before_appt`), the service finds the next valid slot — skipping Shabbos (Friday 6pm – Saturday 10pm), the eleven strict Yom Tov holidays, and Sundays.
+| | Closed | Quiet |
+|---|---|---|
+| The office | shut | works as usual |
+| Follow-ups and other automated messages set for a business day | move to the next allowed day, at their own hour | the same |
+| Appointment reminders | move earlier | go out on time |
+| A message sent a few minutes after something happens (`open_delay`) | waits until the firm reopens | goes out |
+| Task, event and follow-up digests | not sent | sent |
 
-What the system does **not** do automatically: gate **recurring scheduled jobs** by Jewish calendar. A recurring cron `0 9 * * 1-5` will fire at 9am every weekday, including a Yom Tov that lands on a Tuesday. To make a recurring job skip Jewish holidays, do the gate check inside the job's action:
+A closed rule may begin the evening before and end at a set hour (4LSG's Shabbos: Friday 6pm to Saturday 10pm). An empty list means open every day. If the setting is **missing**, nothing can be scheduled: the system stops rather than guess.
+
+Until its own editor exists, IT changes the list from the database console.
+
+This applies to the **business-day-aware timing types** (`next_business_day`, `business_days`, `before_appt`, `open_delay`) and to `business_deadline` in workflows. Three things to know:
+
+- The day is chosen when a step is **scheduled**. Adding a rule does not move what is already waiting.
+- Plain waits (`delay`, `wait_for`) and fixed reminders (`before_appt_fixed`) do not look at the list.
+- Booking pages have their own closures (Availability Manager), which this list does not change.
+
+What the system does **not** do automatically: gate **recurring scheduled jobs** by this list. A recurring cron `0 9 * * 1-5` will fire at 9am every weekday, closed or not. To make a recurring job skip closed days, do the gate check inside the job's action:
 
 ```js
 const { workday } = await calendarService.isWorkday(new Date().toISOString());
@@ -24,32 +40,36 @@ When you need to pick a real datetime — e.g. setting a follow-up for "next Tue
 Exports four functions:
 
 ```js
-isWorkday(dateIso)                              // → { isShabbos, isHoliday, holidayName, workday, workdayIn, nextDay }
+isWorkday(dateIso)                              // → { isShabbos, isHoliday, holidayName, closedName, workday, workdayIn, nextDay }
 nextBusinessDay(fromDate, options)              // → Date (UTC)
 prevBusinessDay(fromDate, attempts, options)    // → { scheduledAt, attemptUsed }
 nextFriendlyTime(fromDate, offsetMs, options)   // → Date (UTC); "daytime-safe" offset
 ```
 
-### Restricted days
+### The rules
 
-**Shabbos** — Friday 18:00 (firm-local) through Saturday 22:00 (firm-local). The 22:00 close-out is `START_HOUR=18` plus the four-hour buffer that gives the same end-of-Shabbos behavior across timezones.
+`lib/closedDays.js` holds the shape, the validation and the expansion into dates. A rule:
 
-**Yom Tov** — eleven strict holidays where work is restricted:
-- Rosh Hashana (1 day)
-- Yom Kippur (1 day)
-- Sukkot I and II (first two days)
-- Shmini Atzeret (1 day)
-- Simchat Torah (1 day)
-- Pesach I, II, VII, VIII (first two and last two days)
-- Shavuot I and II (both days)
+```json
+{ "id": "shabbos", "name": "Shabbos", "effect": "closed",
+  "when": { "type": "weekly", "weekday": 6 }, "eve": "18:00", "end": "22:00" }
+```
 
-Each holiday window opens 18:00 local on the eve and closes 22:00 local on the day itself — same shape as Shabbos.
+| `when` | Fields |
+|---|---|
+| `weekly` | `weekday`, 0 = Sunday to 6 = Saturday |
+| `yearly` | `month`, `day` |
+| `nth` | `month`, `weekday`, `nth` 1 to 5, or -1 for the last |
+| `calendar` | `calendar` (`"jewish"`), `days`: the holidays the firm keeps |
+| `dates` | `from`, optional `to`, as `YYYY-MM-DD` |
 
-**Sunday** — a workday, unless the caller asks `nextBusinessDay()` to skip it with `noSunday: true` (a sequence step's `timing.noSunday`, the `noSunday` param of `business_deadline`).
+`eve` is the hour it begins the day before; without it the day starts at midnight. `end` is the hour the firm reopens; without it, the end of the day. A business-day step never lands on the day itself, even after `end`. When two rules name one date, closed wins.
+
+**Sunday** is an ordinary day unless a rule names it or the caller asks to skip it with `noSunday: true` (a sequence step's `timing.noSunday`, the `noSunday` param of `business_deadline`).
 
 ### Holiday data source — Hebcal
 
-The service fetches holiday dates from the [Hebcal API](https://www.hebcal.com). One call per `nextBusinessDay()` invocation, fetching the full window (`maxDaysAhead + 7`) so the lookup stays lightweight.
+The service fetches holiday dates from the [Hebcal API](https://www.hebcal.com). Asked only when a rule uses the Jewish calendar. One call per `nextBusinessDay()` invocation, fetching the full window (`maxDaysAhead + 7`) so the lookup stays lightweight.
 
 **Fail-open behavior.** If Hebcal is unreachable, the service schedules **without** holiday awareness rather than blocking. In practice this means a job might be scheduled on a Yom Tov in the rare case Hebcal is down at scheduling time — better than the alternative of every sequence step throwing 500.
 
@@ -66,11 +86,14 @@ const r = await calendarService.isWorkday('2026-04-03T10:00:00');
 //   isShabbos:   false,
 //   isHoliday:   true,
 //   holidayName: 'Pesach VIII',
+//   closedName:  'Pesach VIII',     // the rule or holiday that closes it
 //   workday:     false,
 //   workdayIn:   720,         // minutes until next workday opens (0 if already in one)
 //   nextDay:     '2026-04-06T08:00:00.000Z'
 // }
 ```
+
+`isShabbos` means closed by a weekly rule and `isHoliday` closed by any other kind; a quiet day is a workday.
 
 Used by:
 - `GET /isWorkday` (no auth — used by other internal systems)
@@ -84,6 +107,7 @@ const utc = await calendarService.nextBusinessDay(new Date(), {
   timeOfDay:        '13:00',     // HH:MM in 24h, in `timezone` (default firm TZ)
   randomizeMinutes: 30,           // ±30 min jitter on the chosen time
   maxDaysAhead:     30,           // give up after this many days
+  quiet:            true,         // step over quiet days too (the default)
   timezone:         'America/Detroit'
 });
 // → 2026-03-18T13:22:00.000Z
@@ -91,7 +115,7 @@ const utc = await calendarService.nextBusinessDay(new Date(), {
 
 **Algorithm:**
 1. Snapshot today as a candidate. If the current time is past `timeOfDay`, advance to tomorrow.
-2. Loop forward up to `maxDaysAhead` days, skipping Sundays, Saturdays (Shabbos), and Yom Tov-restricted days.
+2. Loop forward up to `maxDaysAhead` days, skipping the firm's closed and quiet days (and Sundays with `noSunday`).
 3. On a valid day, apply `timeOfDay` + `randomizeMinutes` jitter, return UTC.
 
 If the loop exits without finding a valid day, throws.
@@ -176,6 +200,6 @@ All return JSON. The `isWorkday` route is unauth'd because it's used by other in
 ### Common pitfalls
 
 1. **Recurring scheduled jobs do NOT auto-skip holidays.** The cron is dumb. Add a workday gate inside the action.
-2. **Shabbos timing crosses midnight in firm TZ.** A datetime of "Saturday 9pm Detroit time" is still in the Shabbos window — the system correctly treats it as non-workday until 22:00.
+2. **Shabbos timing crosses midnight in firm TZ.** A datetime of "Saturday 9pm Detroit time" is still in 4LSG's Shabbos window — the system correctly treats it as non-workday until 22:00.
 3. **Yom Tov dates shift each year.** Hebcal handles this — but if you're testing locally with Hebcal blocked, the fail-open will let scheduling go through and you'll wonder why your no-show sequence fired during Pesach.
 4. **`nextBusinessDay` is not idempotent under randomization.** Two calls with the same input but `randomizeMinutes > 0` return different times. Keep this in mind when comparing scheduled times.

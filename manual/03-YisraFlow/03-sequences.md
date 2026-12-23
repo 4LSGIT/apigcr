@@ -90,7 +90,7 @@ Behind the scenes, `sms`/`email`/`task`/`internal_function` all run through `exe
 | `business_days` | N business days from now | `{ "type": "business_days", "value": 2, "timeOfDay": "10:00" }` |
 | `before_appt_fixed` | N hours before `trigger_data.appt_time` | `{ "type": "before_appt_fixed", "hoursBack": 2 }` |
 | `before_appt` | Business-day-aware slot before appt | `{ "type": "before_appt", "hoursBack": 24, "timeOfDay": "10:00" }` |
-| `open_delay` | `delay` (may be 0) after the scheduling moment, rolled forward past any Shabbos / Yom Tov block; optional `jitter` (minutes), `dayWindow` `{start,end}` hours + `rollTime`, `noSunday` | `{ "type": "open_delay", "delay": { "value": 10, "unit": "minutes" }, "jitter": 5 }` |
+| `open_delay` | `delay` (may be 0) after the scheduling moment, rolled forward past any [closed day](07-calendar-service.md); optional `jitter` (minutes), `dayWindow` `{start,end}` hours + `rollTime`, `noSunday` | `{ "type": "open_delay", "delay": { "value": 10, "unit": "minutes" }, "jitter": 5 }` |
 
 **Absolute `delay`** — the `at` field accepts:
 - `2026-05-01T14:30:00Z` — explicit UTC

@@ -40,6 +40,7 @@ jest.mock('../lib/taskQueue', () => ({
 }));
 
 const router = require('../routes/sequences');
+const { FIRM, useRules, clearRules } = require('./helpers/closedDayRules');
 
 // Friday 2026-10-16 23:00 EDT. Saturday 10-17 is Shabbos; Sunday 10-18 is the
 // next business day (noSunday unset).
@@ -164,12 +165,14 @@ let errorSpy;
 let logSpy;
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW });
+  useRules(FIRM);
   global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ items: [] }) }));
   errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => {
   jest.useRealTimers();
+  clearRules();
   delete global.fetch;
   errorSpy.mockRestore();
   logSpy.mockRestore();

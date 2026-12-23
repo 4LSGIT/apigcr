@@ -428,15 +428,16 @@ Resume at the next occurrence of a clock time.
 
 #### `business_deadline` (both engines)
 
-Computes a Shabbos/Yom-Tov-aware deadline — at least `days` calendar days ahead, landing on the next unrestricted business day at `time` (firm timezone). Returns `deadline_at` (ISO UTC) and `duration` (minutes from now, e.g. `"4020m"`) that `request_decision`'s `timeout` accepts directly — capture it with `set_vars` so a human-in-the-loop timeout never expires over Shabbos. Computes only; never pauses.
+Computes a deadline around the firm's [closed and quiet days](07-calendar-service.md) — at least `days` calendar days ahead, landing on the next open day at `time` (firm timezone). Returns `deadline_at` (ISO UTC) and `duration` (minutes from now, e.g. `"4020m"`) that `request_decision`'s `timeout` accepts directly — capture it with `set_vars` so a human-in-the-loop timeout never expires while the office is closed. Computes only; never pauses.
 
 | Param | Type | Required | Description |
 |---|---|---|---|
 | `days` | integer | optional (placeholderAllowed), default `2` | Calendar-day floor before the business-day search (0–60). `0` = today if the target time is still ahead. |
 | `time` | string | optional (placeholderAllowed), default `"10:00"` | `HH:mm` 24h, firm timezone. |
 | `from` | string | optional (placeholderAllowed) | Anchor instant (same forms `schedule_resume` accepts). Default now; `duration` is always measured from now. |
-| `noSunday` | boolean | optional, default `false` | Skip Sundays too. The calendar otherwise counts Sunday as a workday. |
-| `orNow` | boolean | optional, default `false` | Return the anchor itself when it is an open moment (not Shabbos, Yom Tov or the evening they begin, nor Sunday with `noSunday`); `days` and `time` apply only when it is not. |
+| `noSunday` | boolean | optional, default `false` | Skip Sundays too, whatever the firm's closed days say. |
+| `quietDays` | boolean | optional, default `true` | Step over quiet days as well as closed ones. Turn it off when the deadline is for staff, who work on a quiet day. |
+| `orNow` | boolean | optional, default `false` | Return the anchor itself when it is an open moment (not a day off or the evening it begins, nor Sunday with `noSunday`); `days` and `time` apply only when it is not. |
 
 ---
 

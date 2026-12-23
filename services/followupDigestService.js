@@ -293,11 +293,13 @@ async function officeOpenAt(slot, cache = new Map()) {
   let restricted = cache.get(key);
   if (!restricted) {
     const cal = require('./calendarService');   // lazy require (convention)
+    const { usesCalendar } = require('../lib/closedDays');
     const moment = require('moment');
     const d0 = moment(slot.toISODate());
     const d1 = moment(slot.plus({ days: 1 }).toISODate());
-    const events = await cal.fetchHebcalEvents(d0, d1);
-    restricted = cal.buildRestrictedSet(d0, d1, events);
+    const rules = await cal.loadRules();
+    const events = usesCalendar(rules, 'jewish') ? await cal.fetchHebcalEvents(d0, d1) : [];
+    restricted = cal.buildRestrictedSet(d0, d1, events, rules);
     cache.set(key, restricted);
   }
   const cal = require('./calendarService');

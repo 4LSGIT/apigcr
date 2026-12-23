@@ -2833,9 +2833,9 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
 
   // ── 1. Shabbos / Yom Tov send-gate (unless forced) ───────────────────
   if (!force) {
-    const { workday, isShabbos, holidayName } = await calendarSvc.isWorkday(nowFirm.toISO());
+    const { workday, closedName } = await calendarSvc.isWorkday(nowFirm.toISO());
     if (!workday) {
-      const reason = isShabbos ? 'Shabbos' : `Yom Tov (${holidayName})`;
+      const reason = `closed (${closedName})`;
       console.log(`[EVENT DIGEST] Skipping notifications — ${reason}`);
       return { skipped_reason: reason };
     }

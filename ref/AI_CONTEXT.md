@@ -1726,8 +1726,8 @@ general-practice firm), Google Cloud Run, ~8 staff accounts.
   email/phone ingest (§27–28).
 
 Shared: `scheduled_jobs` unified queue; `lib/internal_functions/` registry;
-`resolverService` ({{table.column}}); `calendarService` (Jewish business
-calendar); `phoneService`/`emailService` (routed via `phone_lines` /
+`resolverService` ({{table.column}}); `calendarService` (the firm's closed
+and quiet days); `phoneService`/`emailService` (routed via `phone_lines` /
 `email_credentials`); `settingsService`; `timezoneService`; `pabblyService`
 (retiring bridge). All job types drain through `/process-jobs` (Cloud
 Scheduler, every minute; near-due jobs also get a Cloud Tasks push — §10) →
@@ -2233,10 +2233,18 @@ under non-strict sql_mode — an unresolved token used to insert as 0).
 
 ## 9. CALENDAR SERVICE
 
-Jewish business calendar (Hebcal). Shabbos window Fri 18:00 → Sat 22:00;
-Yom Tov days similarly 18:00-eve → 22:00; Sunday non-business in
-`nextBusinessDay()`. Hebcal fails OPEN (returns []) — never blocks
-scheduling. Routes: `GET /isWorkday` (no auth), `POST /nextBusinessDay`,
+The days are the FIRM's: `app_settings.firm_closed_days`, a JSON list of rules
+(`lib/closedDays.js` — shape, validation, expansion to dates); no day is named
+in the scheduling code. Effects: `closed` (nothing automated is placed there)
+and `quiet` (the office works; only `nextBusinessDay` / `business_deadline`
+step over it — a staff date passes `quiet:false` / `quietDays:false`, and
+`prevBusinessDay` appointment reminders and `nextOpenTime` ignore it). `[]` =
+open every day; an ABSENT, blank or unreadable value THROWS (`loadRules`), so
+nothing is ever scheduled as if the firm were open. Holiday dates come from
+Hebcal, asked only when a rule uses the calendar; it fails OPEN (returns []).
+Placed at SCHEDULING time only: nothing re-checks at send. Booking closures
+(`firm_blocks`, `firmBlocksService`) do not read the list yet (`ref/plans.md`
+"Closed and quiet days"). Routes: `GET /isWorkday` (no auth), `POST /nextBusinessDay`,
 `POST /prevBusinessDay` (attempts ladder).
 
 ## 10. SCHEDULED JOBS
@@ -4963,8 +4971,8 @@ closes an item), `sent_by` 0. Invariants: (1) due = their day and their slot
 (office date + time, Luxon in `FIRM_TIMEZONE`; the skipped spring hour moves
 forward, the repeated autumn hour resolves to its second occurrence) has come,
 for the rest of that office day, and the office open AT THE SLOT AND AT NOW by
-`calendarService.isSlotRestricted` — fixed hours (Saturday and Yom Tov dates
-closed, from 6 PM the day before), NOT candle-lighting, Hebcal failing open.
+`calendarService.isSlotRestricted` — the firm's closed days (§9; a quiet day is
+open), fixed hours, NOT candle-lighting, Hebcal failing open.
 NEVER `calendarService.isWorkday`: it reads the server's zone (UTC on Cloud
 Run). Nothing is sent while the office is closed, even late; a lost day is a
 `closed` row (`office_closed`). Today's ledger is read before any calendar

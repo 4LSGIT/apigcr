@@ -51,6 +51,7 @@ lib/caseySensitivity.js
 lib/caseySqlRules.js
 lib/caseyWebLookup.js
 lib/checklistStatus.js
+lib/closedDays.js
 lib/codeStepGate.js
 lib/complianceFooter.js
 lib/contactMirror.js
@@ -799,6 +800,7 @@ ref/migrations/2026-12-22_evergreen_certs.console.js
 ref/migrations/2026-12-22_staff_name.sql
 ref/migrations/2026-12-22_task_email_mode.sql
 ref/migrations/2026-12-22_yc_master_create.sql
+ref/migrations/2026-12-23_closed_days.console.js
 ref/migrations/2026-12-23_court_fee_extension.console.js
 ref/migrations/2026-12-23_court_installments.console.js
 ref/migrations/2026-12-23_court_petition_intake.console.js
@@ -1677,6 +1679,7 @@ tests/clientUploadCompletion.test.js
 tests/clientUploadPages.landed.test.js
 tests/clioTool.test.js
 tests/clioTool2.test.js
+tests/closedDays.test.js
 tests/codeBodyParity.test.js
 tests/codeBodySites.guest.test.js
 tests/codeBox.mysql.test.js
@@ -2013,6 +2016,7 @@ tests/helpers/brandsBr2World.js
 tests/helpers/campaignDesignerSmoke.js
 tests/helpers/caseyMemoryCards.js
 tests/helpers/caseyNotesDb.js
+tests/helpers/closedDayRules.js
 tests/helpers/commsArchiveSchema.js
 tests/helpers/consentSchema.js
 tests/helpers/contactConsentWorld.js

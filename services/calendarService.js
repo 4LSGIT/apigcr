@@ -1,7 +1,11 @@
 // services/calendarService.js
 //
-// Business calendar service — Jewish holiday + Shabbos aware.
-// Extracted from routes/cal.js and extended with forward/backward scheduling.
+// Business calendar service — schedules around the firm's closed and quiet days.
+// Which days those are is the FIRM's list (app_settings `firm_closed_days`,
+// lib/closedDays.js); this file knows no day of its own.
+//   closed — nothing automated is placed there
+//   quiet  — only nextBusinessDay steps over it (option `quiet`, default true):
+//            the office works, appointment reminders go out, the rest waits
 //
 // Public API:
 //   isWorkday(datetime)
@@ -17,34 +21,22 @@
 //
 // Internal helpers (exported for testing):
 //   fetchHebcalEvents(startDate, endDate)
-//   buildRestrictedSet(startDate, endDate, events)
+//   loadRules() — the firm's rules; throws when they cannot be known
+//   buildRestrictedSet(startDate, endDate, events, rules)
 //   isDayRestricted(dateStr, restrictedSet)
 
 const moment = require('moment');
 const { DateTime } = require('luxon');
+const closedDays = require('../lib/closedDays');
+const firmConfig = require('../lib/firmConfig');
 const DEFAULT_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 // ─────────────────────────────────────────────────────────────
 // Configuration
 // ─────────────────────────────────────────────────────────────
 
-// Shabbos/holiday transition window: Fri 6pm → Sat 10pm
-const START_HOUR = 18; // 6 PM — Shabbos/Yom Tov begins (prev day evening)
-const END_HOUR   = 22; // 10 PM — Shabbos/Yom Tov ends
-
-const YOM_TOV_HOLIDAYS = [
-  'Rosh Hashana',
-  'Yom Kippur',
-  'Sukkot I',
-  'Sukkot II',
-  'Shmini Atzeret',
-  'Simchat Torah',
-  'Pesach I',
-  'Pesach II',
-  'Pesach VII',
-  'Pesach VIII',
-  'Shavuot I',
-  'Shavuot II'
-];
+// Still read by services/firmBlocksService.js, which builds the booking
+// closures from Hebcal without the rule list.
+const YOM_TOV_HOLIDAYS = closedDays.CALENDARS.jewish.days;
 
 const HEBCAL_TIMEOUT_MS = 5000;
 
@@ -83,90 +75,66 @@ async function fetchHebcalEvents(startDate, endDate) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Restricted day set builder
+// The firm's rules → its days off
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Build a Set of 'YYYY-MM-DD' strings that are restricted
- * (Shabbos Saturdays + Yom Tov holidays).
- * Used for fast per-day lookups without re-querying Hebcal.
+ * The firm's closed-day rules. THROWS when they are not known: never loaded,
+ * no row, or a row nobody can read. An empty list is a firm open every day; a
+ * MISSING one is a broken setup, and scheduling as if open would send on a day
+ * the firm must not. (Under jest with no settings injected: no rules.)
  */
-function buildRestrictedSet(startDate, endDate, events) {
-  const restricted = new Set();
-  const start = moment.isMoment(startDate) ? startDate.clone() : moment(startDate);
-  const end   = moment.isMoment(endDate)   ? endDate           : moment(endDate);
-
-  for (let d = start.clone().startOf('day'); d.isSameOrBefore(end); d.add(1, 'day')) {
-    const dateStr = d.format('YYYY-MM-DD');
-
-    // Saturday is always restricted
-    if (d.day() === 6) {
-      restricted.add(dateStr);
-      continue;
-    }
-
-    // Check Yom Tov
-    for (const event of events) {
-      if (
-        event.date.startsWith(dateStr) &&
-        event.category === 'holiday' &&
-        !event.title.startsWith('Erev')
-      ) {
-        const isYomTov = YOM_TOV_HOLIDAYS.some(h =>
-          h === 'Rosh Hashana'
-            ? event.title.includes('Rosh Hashana')
-            : event.title === h
-        );
-        if (isYomTov) {
-          restricted.add(dateStr);
-          break;
-        }
-      }
-    }
+async function loadRules() {
+  if (!await firmConfig.ensureLoaded()) return [];
+  const raw = firmConfig.cfg('firm_closed_days');
+  if (raw == null || String(raw).trim() === '') {
+    throw new Error(`[calendar] firm_closed_days is not set — nothing can be scheduled until the firm's closed days are known ([] = open every day)`);
   }
-
-  return restricted;
+  return closedDays.parse(raw);
 }
 
 /**
- * Check if a given day string is restricted,
- * accounting for the evening transition (Fri after 6pm = Shabbos).
- * Pass the candidate moment object for transition-window checks.
+ * The days off in a date range: Map 'YYYY-MM-DD' → { effect, name, weekly,
+ * eve, end } (lib/closedDays.js expand). The dates are read off the moments
+ * as they are written, so pass moments made from firm-local dates.
  */
-function isDayRestricted(dateStr, restrictedSet) {
-  return restrictedSet.has(dateStr);
+function buildRestrictedSet(startDate, endDate, events, rules) {
+  const day = (v) => (moment.isMoment(v) ? v : moment(v)).format('YYYY-MM-DD');
+  return closedDays.expand(rules, day(startDate), day(endDate), events);
+}
+
+/** buildRestrictedSet over the firm's own rules, asking Hebcal only if a rule needs it. */
+async function daysOff(startDate, endDate) {
+  const rules  = await loadRules();
+  const events = closedDays.usesCalendar(rules, 'jewish') ? await fetchHebcalEvents(startDate, endDate) : [];
+  return buildRestrictedSet(startDate, endDate, events, rules);
+}
+
+/** Is this date off? A quiet day counts only when asked for. */
+function isDayRestricted(dateStr, restricted, { quiet = false } = {}) {
+  const c = restricted.get(dateStr);
+  return !!c && (quiet || c.effect === 'closed');
 }
 
 /**
  * Time-aware restriction check for a scheduling candidate.
  *
- * A slot is restricted when EITHER:
- *   - its firm-tz civil date is in the restricted set (Saturday + Yom Tov), OR
- *   - it falls in an "erev" evening window — from START_HOUR (6 PM) onward on
- *     the day BEFORE a restricted date. This catches Friday evening (erev
- *     Shabbos) and erev Yom Tov, which the date-only `isDayRestricted` misses
- *     because Friday's (or erev-YT's) civil date is not itself in the set.
- *
- * Sunday is NOT restricted — the firm works Sundays (matches isWorkday).
- * Saturday is handled wholesale via the restricted set (all day off), so we
- * deliberately do not carve out a motzaei-Shabbos late-Saturday send window.
+ * A slot is restricted when EITHER its firm-tz civil date is off, OR it falls
+ * in the evening before a day off that begins the evening before (the rule's
+ * `eve`). The day itself is off in full, whatever its `end`: we deliberately
+ * do not carve out a late-evening send window after a closure ends.
  *
  * @param {DateTime} dt          luxon DateTime already anchored in firm tz
- * @param {Set}      restricted  from buildRestrictedSet
+ * @param {Map}      restricted  from buildRestrictedSet
+ * @param {object}   [opts]      { quiet } — count quiet days too
  * @returns {boolean}
  */
-function isSlotRestricted(dt, restricted) {
-  const dateStr = dt.toFormat('yyyy-LL-dd');
-  if (isDayRestricted(dateStr, restricted)) return true;
-
-  // Erev Shabbos / erev Yom Tov: 6 PM onward, when the NEXT civil day is
-  // restricted, the restriction has already begun.
-  if (dt.hour >= START_HOUR) {
-    const nextStr = dt.plus({ days: 1 }).toFormat('yyyy-LL-dd');
-    if (isDayRestricted(nextStr, restricted)) return true;
-  }
-
-  return false;
+function isSlotRestricted(dt, restricted, opts) {
+  if (isDayRestricted(dt.toFormat('yyyy-LL-dd'), restricted, opts)) return true;
+  const nextStr = dt.plus({ days: 1 }).toFormat('yyyy-LL-dd');
+  if (!isDayRestricted(nextStr, restricted, opts)) return false;
+  const { eve } = restricted.get(nextStr);
+  return !!eve && dt.toFormat('HH:mm') >= eve;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -174,11 +142,13 @@ function isSlotRestricted(dt, restricted) {
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Check whether a given datetime falls within business hours
- * (not Shabbos, not Yom Tov).
+ * Is the firm open at this moment? Closed days only: on a quiet day it is.
  *
  * @param {string|Date|moment} datetime
- * @returns {{ workday, isShabbos, isHoliday, holidayName, workdayIn, date }}
+ * @returns {{ workday, isShabbos, isHoliday, holidayName, closedName, workdayIn, date }}
+ *   closedName: the rule (or holiday) that closes it, else null
+ *   isShabbos / isHoliday: closed by a weekly rule / by any other kind. The
+ *     names are the public GET /isWorkday's and stay.
  *   workdayIn: minutes until next workday opens (0 if already workday)
  */
 async function isWorkday(datetime) {
@@ -190,76 +160,37 @@ async function isWorkday(datetime) {
     throw new Error(`Invalid datetime: "${datetime}"`);
   }
 
-  // Shabbos window: Fri >= 6pm OR Sat < 10pm
-  let isShabbos = false;
-  if (input.day() === 5) {
-    const shabbosStart = input.clone().set({ hour: START_HOUR, minute: 0, second: 0, millisecond: 0 });
-    if (input.isSameOrAfter(shabbosStart)) isShabbos = true;
-  } else if (input.day() === 6) {
-    const shabbosEnd = input.clone().set({ hour: END_HOUR, minute: 0, second: 0, millisecond: 0 });
-    if (input.isBefore(shabbosEnd)) isShabbos = true;
-  }
-
-  // Fetch events around the input date
   const rangeStart = input.clone().subtract(1, 'day').startOf('day');
   const rangeEnd   = input.clone().add(3,  'day').endOf('day');
-  const events     = await fetchHebcalEvents(rangeStart, rangeEnd);
+  const restricted = await daysOff(rangeStart, rangeEnd);
 
-  // Build restricted set
-  const restricted = buildRestrictedSet(rangeStart, rangeEnd, events);
+  const at = (day, hhmm) => {
+    const [hour, minute] = hhmm.split(':').map(Number);
+    return day.clone().set({ hour, minute, second: 0, millisecond: 0 });
+  };
+  const opensAfter = (day, c) => (c.end ? at(day, c.end) : day.clone().add(1, 'day').startOf('day'));
 
-  // Holiday window check (evening before → 10pm on the day)
-  let isHoliday    = false;
-  let holidayName  = null;
-
-  if (!isShabbos) {
-    for (const event of events) {
-      if (event.category !== 'holiday' || event.title.startsWith('Erev')) continue;
-      const isYomTov = YOM_TOV_HOLIDAYS.some(h =>
-        h === 'Rosh Hashana' ? event.title.includes('Rosh Hashana') : event.title === h
-      );
-      if (!isYomTov) continue;
-
-      const holidayStart = moment(event.date).subtract(1, 'day')
-        .set({ hour: START_HOUR, minute: 0, second: 0, millisecond: 0 });
-      const holidayEnd   = moment(event.date)
-        .set({ hour: END_HOUR,   minute: 0, second: 0, millisecond: 0 });
-
-      if (input.isSameOrAfter(holidayStart) && input.isBefore(holidayEnd)) {
-        isHoliday   = true;
-        holidayName = event.title;
-        break;
-      }
-    }
+  // Every closure whose window holds this moment: today's and tomorrow's eve.
+  const covering = [];
+  for (const day of [input.clone().startOf('day'), input.clone().add(1, 'day').startOf('day')]) {
+    const c = restricted.get(day.format('YYYY-MM-DD'));
+    if (!c || c.effect !== 'closed') continue;
+    const from = c.eve ? at(day.clone().subtract(1, 'day'), c.eve) : day;
+    if (input.isSameOrAfter(from) && input.isBefore(opensAfter(day, c))) covering.push({ day, c });
   }
+  const why = covering.find((x) => x.c.weekly) || covering[0] || null;
+  const workday   = !why;
+  const isShabbos = !!why && why.c.weekly;
+  const isHoliday = !!why && !why.c.weekly;
+  const holidayName = isHoliday ? why.c.name : null;
 
-  const workday = !isShabbos && !isHoliday;
-
-  // Calculate workdayIn (minutes until next open)
+  // Minutes until next open: past any closed days that follow without a gap.
   let workdayIn = 0;
-  if (!workday) {
-    // Find which restricted day's evening window we're in
-    let coveringDay = null;
-    for (let d = rangeStart.clone(); d.isSameOrBefore(rangeEnd); d.add(1, 'day')) {
-      const dateStr     = d.format('YYYY-MM-DD');
-      if (!restricted.has(dateStr)) continue;
-      const periodStart = d.clone().subtract(1, 'day').set({ hour: START_HOUR, minute: 0, second: 0, millisecond: 0 });
-      const periodEnd   = d.clone().set({ hour: END_HOUR, minute: 0, second: 0, millisecond: 0 });
-      if (input.isSameOrAfter(periodStart) && input.isBefore(periodEnd)) {
-        coveringDay = d.clone();
-      }
-    }
-
-    if (coveringDay) {
-      // Walk forward past any consecutive restricted days
-      let lastRestricted = coveringDay.clone();
-      while (restricted.has(lastRestricted.clone().add(1, 'day').format('YYYY-MM-DD'))) {
-        lastRestricted.add(1, 'day');
-      }
-      const reopenTime = lastRestricted.clone()
-        .set({ hour: END_HOUR, minute: 0, second: 0, millisecond: 0 });
-      workdayIn = input.isSameOrAfter(reopenTime) ? 0 : reopenTime.diff(input, 'minutes');
-    }
+  if (why) {
+    let last = covering[covering.length - 1].day.clone();
+    const closedOn = (d) => isDayRestricted(d.format('YYYY-MM-DD'), restricted);
+    while (closedOn(last.clone().add(1, 'day'))) last.add(1, 'day');
+    workdayIn = opensAfter(last, restricted.get(last.format('YYYY-MM-DD'))).diff(input, 'minutes');
   }
   // Calculate nextDay (minimal add-on)
   let nextDay = input.format('YYYY-MM-DDTHH:mm:ss');
@@ -276,7 +207,8 @@ async function isWorkday(datetime) {
     date:        input.format('YYYY-MM-DDTHH:mm:ss'),
     isShabbos,
     isHoliday,
-    holidayName: isHoliday ? holidayName : null,
+    holidayName,
+    closedName: why ? why.c.name : null,
     workday,
     workdayIn,
     nextDay
@@ -310,7 +242,9 @@ async function nextBusinessDay(fromDate, options = {}) {
     randomizeMinutes = 0,
     maxDaysAhead     = 30,
     timezone         = DEFAULT_TZ,
-    // Opt-in; both default to the historical behaviour.
+    //   quiet        — step over the firm's quiet days as well as its closed
+    //                  ones. On by default; off for a date a PERSON works to.
+    // The rest are opt-in and default to the historical behaviour.
     //   noSunday     — the firm DOES work Sundays (see isWorkday). Not a
     //                  closure; for steps that assign a person work that day.
     //   minDaysAhead — floor on how far forward to start looking. Without it,
@@ -319,11 +253,12 @@ async function nextBusinessDay(fromDate, options = {}) {
     //                  target is still in the future. In a drip that collapses
     //                  several days of messages into one morning.
     //   orNow        — return fromDate itself when it is an open moment (not
-    //                  Shabbos / Yom Tov or their eves, nor Sunday under
-    //                  noSunday), whatever timeOfDay says.
+    //                  a day off or its eve, nor Sunday under noSunday),
+    //                  whatever timeOfDay says.
     noSunday         = false,
     minDaysAhead     = 0,
     orNow            = false,
+    quiet            = true,
   } = options;
 
   // Anchor everything in the firm timezone. "Have we passed today's target
@@ -353,10 +288,9 @@ async function nextBusinessDay(fromDate, options = {}) {
   // and the frame our candidate loop iterates in below.
   const rangeStartStr = fromDt.minus({ days: 1 }).toFormat('yyyy-LL-dd');
   const rangeEndStr   = fromDt.plus({ days: maxDaysAhead + 7 }).toFormat('yyyy-LL-dd');
-  const events     = await fetchHebcalEvents(moment(rangeStartStr), moment(rangeEndStr));
-  const restricted = buildRestrictedSet(moment(rangeStartStr), moment(rangeEndStr), events);
+  const restricted = await daysOff(moment(rangeStartStr), moment(rangeEndStr));
 
-  if (orNow && !(noSunday && fromDt.weekday === 7) && !isSlotRestricted(fromDt, restricted)) {
+  if (orNow && !(noSunday && fromDt.weekday === 7) && !isSlotRestricted(fromDt, restricted, { quiet })) {
     return fromDt.toUTC().toJSDate();
   }
 
@@ -385,10 +319,8 @@ async function nextBusinessDay(fromDate, options = {}) {
     }
 
     // Build the candidate AT its target time first, so the restriction check
-    // is time-aware: a Friday-evening (erev Shabbos) or erev-Yom-Tov slot is
-    // rejected even though its civil date is not itself in the restricted
-    // set. Sunday is a normal workday and is NOT skipped (matches isWorkday);
-    // Saturday + Yom Tov are caught by isSlotRestricted via the restricted set.
+    // is time-aware: a slot in the evening before a day off is rejected even
+    // though its own civil date is not off.
     //
     // Jitter is applied via `.plus({ minutes: jitter })` (NOT by passing
     // `minute: targetMin + jitter` to fromObject). Luxon rejects out-of-range
@@ -407,7 +339,7 @@ async function nextBusinessDay(fromDate, options = {}) {
       .set({ hour: targetHour, minute: targetMin, second: 0, millisecond: 0 })
       .plus({ minutes: jitter });
 
-    if (!isSlotRestricted(localDt, restricted)) {
+    if (!isSlotRestricted(localDt, restricted, { quiet })) {
       return localDt.toUTC().toJSDate();
     }
 
@@ -483,8 +415,7 @@ async function prevBusinessDay(anchorDate, attempts = [], defaults = {}) {
   // in the same frame as our candidate iteration below.
   const rangeStartStr = anchorDt.minus({ days: maxDaysBack + 7 }).toFormat('yyyy-LL-dd');
   const rangeEndStr   = anchorDt.plus({ days: 1 }).toFormat('yyyy-LL-dd');
-  const events     = await fetchHebcalEvents(moment(rangeStartStr), moment(rangeEndStr));
-  const restricted = buildRestrictedSet(moment(rangeStartStr), moment(rangeEndStr), events);
+  const restricted = await daysOff(moment(rangeStartStr), moment(rangeEndStr));
 
   for (let ai = 0; ai < attempts.length; ai++) {
     const attempt = attempts[ai];
@@ -531,12 +462,12 @@ async function prevBusinessDay(anchorDate, attempts = [], defaults = {}) {
       continue;
     }
 
-    // ── Walk back over restricted slots (Shabbos / Yom Tov and their eves) ──
+    // ── Walk back over restricted slots (closed days and their eves) ──
+    // Closed only: a reminder keeps its time on a quiet day — moved earlier it
+    // would still be a message, and moved later it could miss the appointment.
     // Time-aware via isSlotRestricted: candidateDt carries its target
-    // time-of-day, so a Friday-evening (erev Shabbos) or erev-Yom-Tov slot is
-    // rejected even though its civil date is not itself in the restricted set
+    // time-of-day, so a slot in the evening before is rejected too
     // — this is the fix for reminders landing Friday night during Shabbos.
-    // Sunday is a normal workday and is NOT skipped (matches isWorkday).
     // Each walked-back day re-applies the intended firm-tz wall-clock time so
     // the reminder lands at the same local time (DST-stable), via `.plus`
     // (NOT minute field-arithmetic, which crashes Luxon on out-of-range mins).
@@ -634,18 +565,18 @@ async function prevBusinessDay(anchorDate, attempts = [], defaults = {}) {
  *
  * Behavior:
  *   - base = from + delayMs, with ± jitterMin applied.
- *   - If base lands in a Shabbos/Yom Tov block (incl. the erev evening from
- *     START_HOUR before a restricted date), roll FORWARD to just after the
- *     block ends — the last contiguous restricted date at END_HOUR — plus a
- *     small FORWARD jitter, so it reads like an organic "saw this Saturday
- *     night" message rather than a havdalah-sharp blast.
+ *   - If base lands in a closed block (incl. its eve), roll FORWARD to just
+ *     after the block ends — the last contiguous closed date at its rule's
+ *     `end` (no `end`: the next day at `rollTime`, else 09:00) — plus a small
+ *     FORWARD jitter, so it reads like an organic "saw this Saturday night"
+ *     message rather than a havdalah-sharp blast. A quiet day does not hold
+ *     it: this answers something the client just did (booked).
  *   - Optional `dayWindow {start,end}` (hours): a result outside the window
  *     rolls to `rollTime` (else `start`:00); before-window → same day,
  *     at/after → next day. OFF by default (sends any hour that isn't blocked).
- *   - Optional `noSunday`: roll a Sunday result to Monday. OFF by default
- *     (Sunday is a workday for this firm).
+ *   - Optional `noSunday`: roll a Sunday result to Monday. OFF by default.
  *
- * Async because it builds the Shabbos/YT set from Hebcal, like prevBusinessDay.
+ * Async because it reads the firm's days off, like prevBusinessDay.
  *
  * @param {Date|string|number} from
  * @param {object} opts {delayMs, jitterMin, rollTime, dayWindow, noSunday, timezone}
@@ -667,13 +598,12 @@ async function nextOpenTime(from, opts = {}) {
   let base = DateTime.fromJSDate(new Date(fromMs + delayMs), { zone: timezone });
   if (jitterMin > 0) base = base.plus({ minutes: jit(-jitterMin, jitterMin) });
 
-  // Restricted set over a forward window wide enough for any YT block + roll.
+  // Days off over a forward window wide enough for any block + roll.
   const rangeStartStr = base.minus({ days: 1 }).toFormat('yyyy-LL-dd');
   const rangeEndStr   = base.plus({ days: 16 }).toFormat('yyyy-LL-dd');
-  const events     = await fetchHebcalEvents(moment(rangeStartStr), moment(rangeEndStr));
-  const restricted = buildRestrictedSet(moment(rangeStartStr), moment(rangeEndStr), events);
+  const restricted = await daysOff(moment(rangeStartStr), moment(rangeEndStr));
 
-  // Roll out of a Shabbos/YT block to just after it ends.
+  // Roll out of a closed block to just after it ends.
   if (isSlotRestricted(base, restricted)) {
     let cursor = base.startOf('day');
     // erev evening: base's own date is open, the block starts the next day
@@ -686,7 +616,9 @@ async function nextOpenTime(from, opts = {}) {
       cursor = cursor.plus({ days: 1 });
       guard++;
     }
-    base = cursor.set({ hour: END_HOUR, minute: 0, second: 0, millisecond: 0 });
+    const { end } = restricted.get(cursor.toFormat('yyyy-LL-dd'));
+    const [eh, em] = (end || rollTime || '09:00').split(':').map(Number);
+    base = (end ? cursor : cursor.plus({ days: 1 })).set({ hour: eh, minute: em, second: 0, millisecond: 0 });
     if (jitterMin > 0) base = base.plus({ minutes: jit(0, jitterMin) }); // forward only — never back into the block
   }
 
@@ -756,8 +688,6 @@ module.exports = {
   isDayRestricted,
   isSlotRestricted,   // Follow-ups F3: the digest's firm-zone "office open at this slot" (isWorkday reads the server's zone)
   nextFriendlyTime,
-  // Constants exposed for reference
-  START_HOUR,
-  END_HOUR,
+  loadRules,
   YOM_TOV_HOLIDAYS,
 };

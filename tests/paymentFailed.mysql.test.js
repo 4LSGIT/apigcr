@@ -35,6 +35,7 @@ maybe('payment failed, on the real engine', () => {
   const engine = require('../lib/workflow_engine');
   const { DateTime } = require('luxon');
   const { SRC, definition, email, runScript } = require('./helpers/paymentFailedScript');
+  const { SHABBOS, YOM_TOV, CHRISTMAS, useRules, clearRules } = require('./helpers/closedDayRules');
 
   const realFetch = global.fetch;
   const REAL_DATE_NOW = Date.now;
@@ -113,6 +114,7 @@ maybe('payment failed, on the real engine', () => {
     pool.withTransaction = (f, o) => withTransaction(pool, f, o);
     for (const n of ['log', 'info', 'warn', 'error']) jest.spyOn(console, n).mockImplementation(() => {});
     global.fetch = fakeFetch;
+    useRules([SHABBOS, YOM_TOV]);
     jest.spyOn(phoneService, 'sendSms').mockImplementation(async (_db, from, to, message) => { sent.push({ kind: 'sms', from, to, message, at: Date.now() }); return { ok: true }; });
     jest.spyOn(emailService, 'sendEmail').mockImplementation(async (_db, o) => { sent.push({ kind: 'email', from: o.from, to: o.to, subject: o.subject, message: o.html, signed: o.signature === true, at: Date.now() }); return { messageId: 'm' }; });
     const app = express();
@@ -228,6 +230,19 @@ maybe('payment failed, on the real engine', () => {
     await finish(id);
     expect([...new Set(sent.map((s) => firm(s.at).slice(0, 9)))]).toEqual(['Fri 12-18', 'Mon 12-21', 'Tue 12-22', 'Wed 12-23', 'Thu 12-24']);
     expect(sent).toHaveLength(10);
+  }, 60000);
+
+  test('over a quiet Friday: nothing that day, Shabbos or Sunday, and every message still goes', async () => {
+    useRules([SHABBOS, YOM_TOV, CHRISTMAS]);
+    try {
+      const id = await begin('2026-12-23T17:04:00Z');
+      await finish(id);
+      expect(sent.map((s) => firm(s.at).slice(0, 9))).toEqual(['Wed 12-23', 'Wed 12-23', 'Thu 12-24', 'Thu 12-24', 'Mon 12-28', 'Tue 12-29', 'Tue 12-29', 'Wed 12-30', 'Wed 12-30', 'Wed 12-30']);
+      sent.length = 0;
+      const late = await begin('2026-12-25T17:02:00Z');   // a payment that fails on the quiet day itself
+      while (!sent.length) if (!(await step(late))) throw new Error('nothing sent');
+      expect(firm(sent[0].at)).toMatch(/^Mon 12-28 09:/);
+    } finally { useRules([SHABBOS, YOM_TOV]); }
   }, 60000);
 
   test.each([['Shabbos', '2026-12-19T17:07:00Z'], ['Sunday', '2026-12-13T17:08:00Z']])('a failure on %s starts Monday after 9:00', async (_d, at) => {

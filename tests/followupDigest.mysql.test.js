@@ -54,6 +54,7 @@ const LIST_TABLES = ['followup_items', 'followup_events', 'contacts', 'cases', '
   'email_credentials', 'system_alerts'];
 const SWEEP_TABLES = ['mail_messages', 'phone_event_log', 'comms_transcripts', 'comms_media', 'contact_phones', 'contact_emails',
   'mailboxes', 'phone_lines', 'rc_messages_log', 'email_log', 'ai_calls', 'case_relate', 'tasks'];
+const { FIRM } = require('./helpers/closedDayRules');
 const SETTINGS = {
   followup_digest_enabled: '1',
   followup_digest_subject: 'Follow-ups',
@@ -62,6 +63,7 @@ const SETTINGS = {
   email_automations: 'automations@4lsg.com',
   email_domains: '@4lsg.com',
   app_url: 'https://app.example.com',
+  firm_closed_days: JSON.stringify(FIRM),
 };
 
 let pool, svc, migrate, firmConfig, alerting, emailService, cal, sendSpy, hebcalSpy, holidays;
