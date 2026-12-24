@@ -107,6 +107,8 @@
   table.acc .flag { text-align: center; width: 1%; white-space: nowrap; }
   table.acc .flag.role { white-space: normal; min-width: 72px; }
   table.acc .name { overflow-wrap: anywhere; }
+  /* an address is one unbreakable word: it wraps rather than run off a phone's edge */
+  #rcNow, #rcWarn, #rcPendingNote { overflow-wrap: anywhere; }
   .acc-sub { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
   .acc-no, .acc-role, .acc-empty { color: var(--text-muted); }
   .acc-yes { color: var(--ok); font-weight: 600; }
@@ -287,6 +289,18 @@
       <div class="sec-body">
         <p class="note" id="rcNow">Loading…</p>
         <p class="note" id="rcWarn" hidden></p>
+        <!-- A new address waits here until the code mailed to it is entered
+             (routes/auth.recovery.js). Not a password: a plain text box. -->
+        <div id="rcPending" hidden>
+          <p class="note" id="rcPendingNote"></p>
+          <div class="grid2">
+            <div><label class="fld" for="rcCode">Code from the email</label><input type="text" id="rcCode" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="rcConfirm">Confirm address</button>
+            <span class="status" id="rcCodeStatus"></span>
+          </div>
+        </div>
         <!-- Its own real <form> with a hidden username, for the reason given
              on the Change Password form above. -->
         <form id="rcForm" onsubmit="return false">
@@ -975,13 +989,36 @@ function renderRecovery(d) {
     ? 'That address is firm mail, which YisraCase itself reads. Add a personal address so that getting back in does not depend on firm mail.'
       + (d.required ? ' A superuser needs one before connecting an AI app.' : '')
     : '';
-  E('rcHint').textContent = via === 'recovery' ? 'set' : (d.inside ? 'not set — recommended' : 'not set');
+  // An address asked for and not yet confirmed: nothing has changed until its code is entered.
+  const p = d.pending && d.pending.address ? d.pending : null;
+  E('rcPending').hidden = !p;
+  E('rcPendingNote').textContent = p
+    ? 'Waiting to be confirmed: ' + p.address + '. A code was emailed there. Enter it below within an hour; until then nothing changes.'
+    : '';
+  if (!p) E('rcCode').value = '';
+  E('rcHint').textContent = p ? 'waiting for the code' : via === 'recovery' ? 'set' : (d.inside ? 'not set — recommended' : 'not set');
 }
 async function loadRecovery() {
   // Save stays off until the current address is on the page: saving an empty
   // box that never loaded would remove an address the person cannot see.
   try { renderRecovery(await api('/api/auth/recovery-email', 'GET')); E('rcSave').disabled = false; }
   catch (err) { E('rcNow').textContent = 'Could not load: ' + (err.message || 'error'); }
+}
+async function confirmRecovery() {
+  const code = E('rcCode').value.trim();
+  if (!code) return setStatus('rcCodeStatus', 'Enter the code from the email', false);
+  E('rcConfirm').disabled = true;
+  try {
+    const d = await api('/api/auth/recovery-email/confirm', 'POST', { code: code });
+    renderRecovery(d);
+    setStatus('rcStatus', 'Recovery address confirmed', true);
+  } catch (err) {
+    // the request may be gone (expired, tried out, an old sign-in): show what the server holds now
+    try { renderRecovery(await api('/api/auth/recovery-email', 'GET')); } catch (_) { /* the message below still shows */ }
+    setStatus(E('rcPending').hidden ? 'rcStatus' : 'rcCodeStatus', err.message || 'Could not confirm', false);
+  } finally {
+    E('rcConfirm').disabled = false;
+  }
 }
 async function saveRecovery() {
   const pw = E('rcPassword').value;
@@ -991,7 +1028,7 @@ async function saveRecovery() {
     const d = await api('/api/auth/recovery-email', 'POST', { recovery_email: E('rcEmail').value, current_password: pw });
     E('rcPassword').value = '';
     renderRecovery(d);
-    setStatus('rcStatus', d.changed ? (d.recovery_email ? 'Recovery address saved' : 'Recovery address removed') : 'No change', true);
+    setStatus('rcStatus', d.sent ? 'Code sent — check that mailbox' : d.sent === false ? 'The code could not be sent — tell IT' : d.changed ? (d.recovery_email ? 'Recovery address saved' : 'Recovery address removed') : 'No change', true);
   } catch (err) {
     setStatus('rcStatus', err.message || 'Failed to save', false);
   } finally {
@@ -1009,6 +1046,7 @@ function init() {
   loadFreebusyCals(); // self-only booking calendars (fire-and-forget)
   E('pwSave').addEventListener('click', savePassword);
   E('rcSave').addEventListener('click', saveRecovery);
+  E('rcConfirm').addEventListener('click', confirmRecovery);
   loadRecovery();     // self-only (fire-and-forget)
   mgBind();
   loadMyAccess();     // my mailbox / phone-line access + the grants I manage (fire-and-forget)

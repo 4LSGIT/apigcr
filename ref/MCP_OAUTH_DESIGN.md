@@ -902,8 +902,9 @@ account mail is (`ref/plans.md`).
     sent (it was mailed to the old home), writes `admin_audit_log` (tool
     `users`: `recovery_email_set` / `_cleared` / `_refused`) and mails the
     staff address, the address the reset went to before, and IT — not the
-    new address. So a recovery address receives a reset link, and later the
-    notice that it was changed or removed; nothing else. "Not inside" is
+    new address. So a recovery address receives its confirming code (below),
+    a reset link, and later the notice that it was changed or removed;
+    nothing else. "Not inside" is
     judged when the address is saved and again at each consent, not in
     between. A save that changes nothing writes nothing, so it ends no link.
     Both routes are closed to Casey (the `/api/auth/` rule in
@@ -1449,6 +1450,53 @@ account mail is (`ref/plans.md`).
     connection changes nothing today, so P3 gives it the connection's name
     when writes open. The loopback call sends the client's address as
     `X-Forwarded-For`, as Casey's does.
+
+- **The recovery address is confirmed before it counts** (Fred, 2026-12-24;
+  after P1b). A mistyped address would send the next reset link to a
+  stranger, and a superuser's rule (R7) would be met by an address nobody
+  proved they read.
+  - `POST /api/auth/recovery-email` with a NEW address no longer writes
+    `users.recovery_email`: it stores the request in `user_recovery_pending`
+    (one row per person, replaced by a new request; migration
+    `scripts/userRecoveryPendingCreate.js`) and mails a 12-character code to
+    that address. `POST /api/auth/recovery-email/confirm { code }` — the
+    person, signed in, not View-as — moves the address into force, ends any
+    reset link already sent, and deletes the request. Until then every
+    reader of `users.recovery_email` sees the old value: the reset mail, the
+    consent screen's rule, `resetRuleRefusal`.
+  - The code is typed, not a link: nothing public to open, nothing a mail
+    scanner can click, and no page whose host has to be right. It is kept
+    only as a SHA-256 bound to the user id, works for 60 minutes by MySQL's
+    clock and for five tries; the try is counted in one statement before
+    the code is compared, and the request is consumed by the DELETE that
+    names its hash, so two confirms at once write once
+    (`tests/userRecoveryPending.mysql.test.js`). A code that is not text is
+    a 400 before any statement.
+  - "Not firm mail" is judged when the address is asked for and again when
+    the code is entered.
+  - Removing an address, or asking for the one already in force, takes
+    effect at once and withdraws a request in waiting; with no address in
+    force an empty save only withdraws (a superuser on firm mail included).
+  - The confirm step asks for no password, so it takes only a sign-in made
+    with the CURRENT one: the token's `pwv` must equal
+    `users.password_version` (absent = 0), else 403 and the request is
+    deleted. A stolen password's session cannot finish its request after
+    the owner changes the password — which is what the notice tells them
+    to do.
+  - Dead requests are deleted: when a confirm finds one, and every request
+    dead for a day whenever anyone asks.
+  - Told: the staff address, the reset's current home and IT hear that a
+    change was ASKED for (without the new address) and again when it takes
+    effect; the new address gets only its code. Audit statuses:
+    `recovery_email_requested`, `_set` (`confirmed: true`), `_cleared`,
+    `_refused` (`bad_password` / `bad_code`).
+  - Addresses set before this slice stay in force unconfirmed.
+  - Known and left: the code mail is sent through `emailService`, so its
+    text is in `email_log` like any sent mail. The code only finishes a
+    change the person asked for with their password, from their own
+    session.
+  - The consent screen says, under the levels: anyone who uses the AI
+    account will act as you.
 
 ### Review record
 

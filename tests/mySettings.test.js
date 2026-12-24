@@ -232,11 +232,23 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
     if (key === 'GET /api/auth/recovery-email') return { status: 'ok', ...P.recovery };
     if (key === 'POST /api/auth/recovery-email') {
       const a = String(payload.recovery_email || '').trim().toLowerCase();
+      // as the route does it: a NEW address waits for its code; removing, or the same address again, is at once
+      if (a && a !== P.recovery.recovery_email) {
+        P.recovery = { ...P.recovery, pending: { address: a, expires_at: '2030-01-01T00:00:00.000Z' } };
+        return { status: 'ok', changed: false, sent: !P.noMail, ...P.recovery };
+      }
       const changed = (a || null) !== P.recovery.recovery_email;
       P.recovery = a
-        ? { ...P.recovery, recovery_email: a, resetTo: a, resetVia: 'recovery', inside: false }
-        : { ...P.recovery, recovery_email: null, resetTo: ME[me].email, resetVia: 'staff', inside: true };
+        ? { ...P.recovery, pending: null }
+        : { ...P.recovery, recovery_email: null, resetTo: ME[me].email, resetVia: 'staff', inside: true, pending: null };
       return { status: 'ok', changed, ...P.recovery };
+    }
+    if (key === 'POST /api/auth/recovery-email/confirm') {
+      const p = P.recovery.pending;
+      if (!p) throw err(400, { status: 'error', code: 'no_request', message: 'There is no address waiting to be confirmed.' });
+      if (payload.code !== 'ABCD-EFGH-JKMN') throw err(403, { status: 'error', code: 'bad_code', message: 'That is not the code. Check the email and try again.' });
+      P.recovery = { ...P.recovery, recovery_email: p.address, resetTo: p.address, resetVia: 'recovery', inside: false, pending: null };
+      return { status: 'ok', changed: true, ...P.recovery };
     }
     unscripted.push(key);
     throw err(404, { status: 'error', message: 'unscripted: ' + key });
@@ -584,11 +596,49 @@ describe('personal sections still work', () => {
     t.$('#rcSave').click();
     await t.idle();
     expect(t.calls.slice(n)).toEqual([{ method: 'POST', endpoint: '/api/auth/recovery-email', payload: { recovery_email: 'SB@Home.example.test', current_password: 'old1' } }]);
-    expect(t.text('#rcStatus')).toBe('Recovery address saved');
+    // a NEW address is not in force yet: the page says a code was sent, shows the box for it, and still names the old home
+    expect(t.text('#rcStatus')).toBe('Code sent — check that mailbox');
     expect(t.$('#rcPassword').value).toBe('');
-    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your recovery address: sb@home.example.test');
-    expect(t.$('#rcWarn').hidden).toBe(true);
+    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your staff address: sb@4lsg.com');
+    expect(t.$('#rcPending').hidden).toBe(false);
+    // jsdom lays nothing out: the wrap rule is pinned on source (the six-width survey shows it drawn)
+    expect(SETTINGS_HTML).toMatch(/#rcNow, #rcWarn, #rcPendingNote \{ overflow-wrap: anywhere; \}/);
+    expect(t.text('#rcPendingNote')).toBe('Waiting to be confirmed: sb@home.example.test. A code was emailed there. Enter it below within an hour; until then nothing changes.');
+    expect(t.text('#rcHint')).toBe('waiting for the code');
     expect(t.$('#rcSave').disabled).toBe(false);
+    // the code: empty is not sent; a wrong one shows the server's words and keeps the box; the right one puts the address in force
+    n = t.calls.length;
+    t.$('#rcConfirm').click();
+    await t.idle();
+    expect([t.calls.length, t.text('#rcCodeStatus')]).toEqual([n, 'Enter the code from the email']);
+    t.$('#rcCode').value = 'WRNG-WRNG-WRNG';
+    t.$('#rcConfirm').click();
+    await t.idle();
+    expect(t.text('#rcCodeStatus')).toBe('That is not the code. Check the email and try again.');
+    expect([t.$('#rcPending').hidden, t.$('#rcConfirm').disabled]).toEqual([false, false]);
+    // a request the server no longer holds (expired, tried out, an old sign-in): the box goes, the reason shows by Save
+    const held = t.P.recovery;
+    t.P.recovery = { ...held, pending: null };
+    t.$('#rcCode').value = 'ABCD-EFGH-JKMN';
+    t.$('#rcConfirm').click();
+    await t.idle();
+    expect([t.$('#rcPending').hidden, t.text('#rcStatus'), t.text('#rcHint')]).toEqual([true, 'There is no address waiting to be confirmed.', 'not set — recommended']);
+    // the server says when no code could be mailed
+    t.P.recovery = held;
+    t.P.noMail = true;
+    t.$('#rcEmail').value = 'sb@home.example.test'; t.$('#rcPassword').value = 'old1';
+    t.$('#rcSave').click();
+    await t.idle();
+    expect(t.text('#rcStatus')).toBe('The code could not be sent — tell IT');
+    t.P.noMail = false;
+    t.$('#rcCode').value = ' ABCD-EFGH-JKMN ';
+    t.$('#rcConfirm').click();
+    await t.idle();
+    expect(t.calls.slice(-1)).toEqual([{ method: 'POST', endpoint: '/api/auth/recovery-email/confirm', payload: { code: 'ABCD-EFGH-JKMN' } }]);
+    expect(t.text('#rcStatus')).toBe('Recovery address confirmed');
+    expect(t.text('#rcNow')).toBe('A forgotten-password link is emailed to your recovery address: sb@home.example.test');
+    expect([t.$('#rcPending').hidden, t.$('#rcCode').value, t.text('#rcHint')]).toEqual([true, '', 'set']);
+    expect(t.$('#rcWarn').hidden).toBe(true);
 
     t.$('#rcPassword').value = 'old1';
     t.$('#rcSave').click();
@@ -612,6 +662,9 @@ describe('personal sections still work', () => {
   test('Password recovery: an address is never markup — it is shown as text; a load failure says so', async () => {
     const t = await boot(SB, { personal: { recovery: { recovery_email: '<img src=x onerror=1>@home.example.test', resetTo: '<img src=x onerror=1>@home.example.test', resetVia: 'recovery', inside: false, required: false } } });
     expect(t.$('#rcNow').querySelector('img')).toBeNull();
+    const waiting = await boot(SB, { personal: { recovery: { recovery_email: null, resetTo: 'sb@4lsg.com', resetVia: 'staff', inside: true, required: false, pending: { address: '<img src=x onerror=1>@home.example.test', expires_at: '2030-01-01T00:00:00.000Z' } } } });
+    expect([waiting.$('#rcPending').hidden, waiting.$('#rcPending').querySelector('img')]).toEqual([false, null]);   // a request in waiting is shown on load, as text
+    expect(waiting.text('#rcPendingNote')).toMatch(/^Waiting to be confirmed: <img src=x onerror=1>@home\.example\.test\./);
     expect(t.text('#rcNow')).toMatch(/<img src=x onerror=1>@home\.example\.test$/);
     const bad = await boot(SB, { personal: { fail: { 'GET /api/auth/recovery-email': [500, 'boom'] } } });
     expect(bad.text('#rcNow')).toBe('Could not load: boom');

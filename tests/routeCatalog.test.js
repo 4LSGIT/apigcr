@@ -310,7 +310,7 @@ describe('snapshots — a change here is a deliberate review', () => {
       'POST /admin/api-tester/saved', 'DELETE /admin/api-tester/saved/:id', 'PUT /admin/api-tester/saved/:id', 'POST /admin/api-tester/saved/:id/run',
       'POST /admin/api-tester/send-request', 'POST /admin/db/batch', 'POST /admin/db/query', 'POST /admin/db/saved-queries',
       'DELETE /admin/db/saved-queries/:id', 'PUT /admin/db/saved-queries/:id', 'POST /admin/db/schema/save-to-ref', 'POST /admin/elevate',
-      'POST /api/ai/file', 'POST /api/api-keys', 'POST /api/api-keys/rotate-internal', 'POST /api/auth/change-password', 'POST /api/auth/recovery-email', 'POST /api/auth/update-profile',
+      'POST /api/ai/file', 'POST /api/api-keys', 'POST /api/api-keys/rotate-internal', 'POST /api/auth/change-password', 'POST /api/auth/recovery-email', 'POST /api/auth/recovery-email/confirm', 'POST /api/auth/update-profile',
       'POST /api/casey/cards/:id/claim', 'POST /api/casey/cards/:id/decline', 'POST /api/casey/cards/:id/settle', 'DELETE /api/casey/chats/:id', 'PUT /api/casey/notes', 'POST /api/casey/notes/restore', 'POST /api/casey/tools/:name', 'POST /api/casey/turn', 'POST /api/casey/turn/resume', 'POST /api/casey/turn/stop', 'POST /api/casey/web-lookup-rules/check',
       'POST /api/esign/:id/resend', 'POST /api/esign/:id/satisfied-external', 'POST /api/esign/send', 'POST /api/esign/templates/:id/pdf', 'POST /api/hooks/:id/duplicate',
       'POST /api/impersonation/exit', 'POST /api/impersonation/mode', 'POST /api/impersonation/users/:id/start', 'POST /api/mcp-oauth/connections/:id/revoke', 'POST /api/mcp-oauth/consent', 'PUT /api/mcp-oauth/settings', 'POST /api/pdf/parse',

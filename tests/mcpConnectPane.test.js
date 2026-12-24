@@ -94,6 +94,9 @@ test('a request: read ONCE, cleared from the address, fetched, and shown — the
   const order = (id) => HTML.indexOf(`id="${id}"`);
   expect(order('redirect') < order('clientHost') && order('clientHost') < order('clientName')).toBe(true);
   expect([p.E('loopWarn').hidden, p.E('resetWarn').hidden, p.E('resetStop').hidden]).toEqual([true, true, true]);
+  // said before the buttons, on every ask: the AI account may be shared, and whoever uses it acts as this person
+  expect(p.E('sharedNote').textContent).toBe('Anyone who uses this AI account will act as you: whatever it does in YisraCase is recorded under your name.');
+  expect(order('levels') < order('sharedNote') && order('sharedNote') < order('btnApprove')).toBe(true);
   const boxes = [...p.d.querySelectorAll('#levels input')];
   expect(boxes.map((b) => [b.value, b.checked])).toEqual([['read', true]]);
   expect([p.E('btnApprove').disabled, p.E('btnDecline').disabled]).toEqual([false, false]);

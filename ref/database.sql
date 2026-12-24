@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T04:02:50.782Z
+-- Generated: 2026-12-24T12:28:21.644Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:a86fce2268959ac17e891966596a8af9
+-- Fingerprint: sha256:4cc54f82be8c7c2146d2720a4baf80fc
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4610,6 +4610,22 @@ CREATE TABLE `user_availability` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `user_recovery_pending`
+--
+
+DROP TABLE IF EXISTS `user_recovery_pending`;
+CREATE TABLE `user_recovery_pending` (
+  `user` tinyint NOT NULL COMMENT 'users.user - whose request this is. One live request per person: a new one replaces it',
+  `address` varchar(254) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'The address asked for: one plain address, lower-cased, judged outside firm mail when asked for and again when confirmed',
+  `code_hash` char(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'SHA-256 of the mailed code (bound to the user id); the code itself is never stored',
+  `tries` tinyint unsigned NOT NULL DEFAULT '0' COMMENT 'Codes tried against this request; at 5 it is dead (counted before the code is compared)',
+  `expires_at` datetime NOT NULL COMMENT 'UTC. The code works until then (60 minutes from the request)',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'UTC. When the request was last made'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='A recovery address asked for and not yet confirmed (routes/auth.recovery.js). Only that route acts on it: until the code is entered, users.recovery_email is unchanged. The row is deleted when confirmed, withdrawn or replaced';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `users`
 --
 
@@ -6307,6 +6323,12 @@ ALTER TABLE `ui_config_versions`
 ALTER TABLE `user_availability`
   ADD PRIMARY KEY (`id`),
   ADD KEY `idx_ua_user_weekday` (`user`,`weekday`,`active`);
+
+--
+-- Indexes for table `user_recovery_pending`
+--
+ALTER TABLE `user_recovery_pending`
+  ADD PRIMARY KEY (`user`);
 
 --
 -- Indexes for table `users`

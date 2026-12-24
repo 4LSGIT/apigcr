@@ -13,8 +13,11 @@
  *     before anything else is said;
  *   - the address is one plain address YisraCase does not read; a superuser
  *     on a firm staff address may not remove theirs;
+ *   - a NEW address counts only once the code mailed to it is entered: until
+ *     then nothing that reads users.recovery_email changes; the code is one
+ *     use, five tries, an hour, kept only as a hash, and the person's own;
  *   - a change is audited and told to the staff address, the reset's old
- *     home and IT — never to the new address;
+ *     home and IT — the new address gets only its code;
  *   - a wrong password is 403, never 401 (the shell reads 401 as signed out);
  *   - /auth/forgot-password mails the recovery address when one is set, else
  *     the staff address, and answers the same either way.
@@ -44,7 +47,7 @@ let server; let base; let db; let mail;
 
 function makeDb() {
   const d = {
-    audits: [], statements: [], mailboxes: ['shared@mail.example.test'], writes: [],
+    audits: [], statements: [], mailboxes: ['shared@mail.example.test'], writes: [], pending: {},
     users: {
       6: { user: 6, username: 'root.person', user_auth: 'authorized', roles: 'it,admin,su', email: 'root.person@4lsg.com', recovery_email: null, password_hash: HASH },
       7: { user: 7, username: 'staff.person', user_auth: 'authorized', roles: 'staff', email: 'staff.person@4lsg.com', recovery_email: null, password_hash: HASH },
@@ -56,6 +59,20 @@ function makeDb() {
       d.statements.push(f);
       if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
       if (f === 'UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?') { d.writes.push([...params]); Object.assign(d.users[params[1]], { recovery_email: params[0], reset_token: null }); return [{ affectedRows: 1 }, []]; }
+      // user_recovery_pending — an address asked for and not yet confirmed. (Its clock and its SQL are the .mysql twin's;
+      // here a row is live until a test says otherwise with `expired`.)
+      const live = (id, max) => { const p = d.pending[id]; return p && !p.expired && p.tries < max ? p : null; };
+      if (f === 'SELECT address, expires_at FROM user_recovery_pending WHERE user = ? AND expires_at > UTC_TIMESTAMP() AND tries < ?') { const p = live(params[0], params[1]); return [p ? [{ address: p.address, expires_at: p.expires_at }] : [], []]; }
+      if (f === 'INSERT INTO user_recovery_pending (user, address, code_hash, tries, expires_at) VALUES (?, ?, ?, 0, UTC_TIMESTAMP() + INTERVAL 60 MINUTE) ON DUPLICATE KEY UPDATE address = VALUES(address), code_hash = VALUES(code_hash), tries = 0, expires_at = VALUES(expires_at), created_at = UTC_TIMESTAMP()') {
+        d.pending[params[0]] = { address: params[1], code_hash: params[2], tries: 0, expires_at: new Date(Date.now() + 3600e3).toISOString() }; return [{ affectedRows: 1 }, []];
+      }
+      if (f === 'UPDATE user_recovery_pending SET tries = tries + 1 WHERE user = ? AND expires_at > UTC_TIMESTAMP() AND tries < ?') { const p = live(params[0], params[1]); if (p) p.tries += 1; return [{ affectedRows: p ? 1 : 0 }, []]; }
+      if (f === 'SELECT password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: d.users[params[0]].password_version || 0 }] : [], []];
+      if (f === 'DELETE FROM user_recovery_pending WHERE expires_at < UTC_TIMESTAMP() - INTERVAL 1 DAY') { for (const [k, p] of Object.entries(d.pending)) if (p.longDead) delete d.pending[k]; return [{}, []]; }
+      if (f === 'DELETE FROM user_recovery_pending WHERE user = ? AND (expires_at <= UTC_TIMESTAMP() OR tries >= ?)') { const p = d.pending[params[0]]; if (p && (p.expired || p.tries >= params[1])) delete d.pending[params[0]]; return [{}, []]; }
+      if (f === 'SELECT address, code_hash FROM user_recovery_pending WHERE user = ?') { const p = d.pending[params[0]]; return [p ? [{ address: p.address, code_hash: p.code_hash }] : [], []]; }
+      if (f === 'DELETE FROM user_recovery_pending WHERE user = ? AND code_hash = ?') { const p = d.pending[params[0]]; const hit = !!p && p.code_hash === params[1]; if (hit) delete d.pending[params[0]]; return [{ affectedRows: hit ? 1 : 0 }, []]; }
+      if (f === 'DELETE FROM user_recovery_pending WHERE user = ?') { const had = !!d.pending[params[0]]; delete d.pending[params[0]]; return [{ affectedRows: had ? 1 : 0 }, []]; }
       if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
       if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
       if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
@@ -113,19 +130,29 @@ async function call(method, p, body, { token = login(), headers = {} } = {}) {
   return { status: r.status, headers: r.headers, json, text };
 }
 const show = (o) => call('GET', '/api/auth/recovery-email', undefined, o);
-const save = (body, o) => call('POST', '/api/auth/recovery-email', { recovery_email: HOME, current_password: PW, ...body }, o);
+// ask = the first step alone (with the password); confirm = the second (the mailed code); save = both, as a person does it.
+const ask = (body, o) => call('POST', '/api/auth/recovery-email', { recovery_email: HOME, current_password: PW, ...body }, o);
+const confirm = (code, o) => call('POST', '/api/auth/recovery-email/confirm', { code }, o);
+const codeMails = () => mail.mock.calls.filter((c) => /^Confirm your YisraCase/.test(c[1].subject));
+const lastCode = () => { const m = codeMails().pop(); const hit = m && /([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})/.exec(m[1].text); return hit ? hit[1] : null; };
+async function save(body, o) {
+  const n = codeMails().length;
+  const r = await ask(body, o);
+  if (r.status !== 200 || !r.json.sent || codeMails().length === n) return r;   // refused, removed, or no change: one step
+  return confirm(lastCode(), o);
+}
 const sentTo = () => mail.mock.calls.map((c) => c[1].to).sort();
 
 describe('GET /api/auth/recovery-email', () => {
   test('a firm staff address and no recovery address: the reset goes to firm mail, and a superuser is told one is required', async () => {
-    expect((await show()).json).toEqual({ status: 'ok', recovery_email: null, resetTo: 'staff.person@4lsg.com', resetVia: 'staff', inside: true, required: false });
+    expect((await show()).json).toEqual({ status: 'ok', recovery_email: null, resetTo: 'staff.person@4lsg.com', resetVia: 'staff', inside: true, required: false, pending: null });
     expect((await show({ token: login(6) })).json).toMatchObject({ resetVia: 'staff', inside: true, required: true });
   });
 
   test('one set: it is where the reset goes, and that is outside', async () => {
     db.users[7].recovery_email = HOME;
     const r = await show();
-    expect(r.json).toEqual({ status: 'ok', recovery_email: HOME, resetTo: HOME, resetVia: 'recovery', inside: false, required: false });
+    expect(r.json).toEqual({ status: 'ok', recovery_email: HOME, resetTo: HOME, resetVia: 'recovery', inside: false, required: false, pending: null });
     expect(r.headers.get('cache-control')).toBe('no-store');
   });
 
@@ -223,7 +250,7 @@ describe('the current password', () => {
     expect(src).not.toMatch(/\.redirect\(/);
     await save();
     await save({ current_password: 'a wrong one' });
-    expect(db.audits.length).toBe(2);
+    expect(db.audits.map((a) => a.status)).toEqual(['recovery_email_requested', 'recovery_email_set', 'recovery_email_refused']);
     for (const a of db.audits) { expect(a.raw).not.toContain(PW); expect(a.raw).not.toContain('a wrong one'); }
   });
 });
@@ -231,9 +258,11 @@ describe('the current password', () => {
 describe('the address', () => {
   test('set: stored trimmed and lower-cased, audited, and the answer says where a reset goes now', async () => {
     const r = await save({ recovery_email: '  Staff.Person@Home.Example.test ' });
-    expect(r.json).toEqual({ status: 'ok', changed: true, recovery_email: HOME, resetTo: HOME, resetVia: 'recovery', inside: false, required: false });
+    expect(r.json).toEqual({ status: 'ok', changed: true, recovery_email: HOME, resetTo: HOME, resetVia: 'recovery', inside: false, required: false, pending: null });
     expect(db.writes).toEqual([[HOME, 7]]);
-    expect(db.audits.map((a) => [a.tool, a.userId, a.status, a.details])).toEqual([['users', 7, 'recovery_email_set', { had_one: false, address: HOME }]]);
+    expect(db.audits.map((a) => [a.tool, a.userId, a.status, a.details])).toEqual([
+      ['users', 7, 'recovery_email_requested', { had_one: false, address: HOME }],
+      ['users', 7, 'recovery_email_set', { had_one: false, address: HOME, confirmed: true }]]);
   });
 
   const INSIDE = [['a firm domain', 'me@4lsg.com'], ['a subdomain of one', 'me@mail.4lsg.com'], ['a YisraCase mailbox', 'shared@mail.example.test'],
@@ -301,11 +330,194 @@ describe('the address', () => {
   });
 });
 
+describe('a new address counts only once its code is entered', () => {
+  const crypto = require('crypto');
+
+  test('asked for: nothing that reads the address changes — the row, where a reset goes, a reset link already out', async () => {
+    db.users[7].recovery_email = 'old@home.example.test';
+    db.users[7].reset_token = 'a-link-already-mailed';
+    const r = await ask();
+    expect(r.json).toMatchObject({ status: 'ok', changed: false, sent: true, recovery_email: 'old@home.example.test', resetTo: 'old@home.example.test', resetVia: 'recovery' });
+    expect(r.json.pending.address).toBe(HOME);
+    expect([db.writes, db.users[7].recovery_email, db.users[7].reset_token]).toEqual([[], 'old@home.example.test', 'a-link-already-mailed']);
+    expect((await show()).json.pending.address).toBe(HOME);
+    // the forgotten-password mail still goes to the old home
+    mail.mockClear();
+    await call('POST', '/auth/forgot-password', { identifier: 'staff.person' }, { token: null });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(mail.mock.calls.map((c) => c[1].to)).not.toContain(HOME);
+  });
+
+  test('the code is stored only as a hash bound to the person, and is twelve characters no one mistakes', async () => {
+    await ask();
+    const typed = lastCode();
+    const bare = typed.replace(/-/g, '');
+    expect(bare).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{12}$/);
+    expect(db.pending[7].code_hash).toBe(crypto.createHash('sha256').update(`recovery:7:${bare}`).digest('hex'));
+    expect(JSON.stringify([db.pending, db.audits])).not.toContain(bare);
+    expect(JSON.stringify(db.audits)).not.toContain(typed);
+    await ask({ recovery_email: 'second@home.example.test' });
+    expect(lastCode()).not.toBe(typed);                    // a new request, a new code
+  });
+
+  test('entered as typed — lower case, spaces, no dashes — it takes effect: written once, the old link dies, the request is gone', async () => {
+    db.users[7].reset_token = 'a-link-already-mailed';
+    await ask();
+    const typed = lastCode();
+    const r = await confirm(`  ${typed.toLowerCase().replace(/-/g, ' ')} `);
+    expect([r.status, r.json.changed, r.json.recovery_email, r.json.pending]).toEqual([200, true, HOME, null]);
+    expect([db.writes, db.users[7].reset_token, db.pending[7]]).toEqual([[[HOME, 7]], null, undefined]);
+    // one use
+    const again = await confirm(typed);
+    expect([again.status, again.json.code]).toEqual([400, 'no_request']);
+    expect(db.writes).toHaveLength(1);
+  });
+
+  test.each([['nothing', undefined], ['empty', ''], ['too short', 'ABCD-EFGH'], ['a letter the codes never use', 'ABCD-EFGH-IJKL'], ['a list', ['ABCDEFGHJKMN']], ['a number', 123456789012], ['an object', { $ne: null }], ['very long', 'A'.repeat(5000)]])(
+    'a code that is %s is a 400 and is not counted as a try', async (_n, code) => {
+      await ask();
+      const r = await confirm(code);
+      expect([r.status, r.json.code]).toEqual([400, 'bad_code']);
+      expect([db.pending[7].tries, db.writes]).toEqual([0, []]);
+    });
+
+  test('a wrong code: 403 (never 401), audited, nothing written; five tries and the request is dead — the right code included', async () => {
+    await ask();
+    const typed = lastCode();
+    const wrong = typed[0] === 'A' ? 'B' + typed.slice(1) : 'A' + typed.slice(1);
+    for (let i = 0; i < 5; i++) {
+      const r = await confirm(wrong);
+      expect([i, r.status, r.json.code]).toEqual([i, 403, 'bad_code']);
+    }
+    expect(db.audits.filter((a) => a.status === 'recovery_email_refused').map((a) => a.details)).toEqual(Array(5).fill({ reason: 'bad_code' }));
+    const r = await confirm(typed);
+    expect([r.status, r.json.code]).toEqual([400, 'no_request']);
+    expect([db.writes, (await show()).json.pending, db.pending[7]]).toEqual([[], null, undefined]);   // dead, and deleted
+    // asking again starts over
+    await ask();
+    expect((await confirm(lastCode())).status).toBe(200);
+  });
+
+  test('an expired request, or none: 400 no_request', async () => {
+    expect((await confirm('ABCD-EFGH-JKMN')).json.code).toBe('no_request');
+    await ask();
+    db.pending[7].expired = true;
+    const r = await confirm(lastCode());
+    expect([r.status, r.json.code, db.writes, db.pending[7]]).toEqual([400, 'no_request', [], undefined]);
+    expect((await show()).json.pending).toBeNull();
+  });
+
+  test('only the person who asked: another person\'s code, no login, a machine key, View-as, a disabled row', async () => {
+    await ask();
+    const typed = lastCode();
+    const other = await confirm(typed, { token: login(6) });
+    expect([other.status, other.json.code]).toEqual([400, 'no_request']);
+    await ask({}, { token: login(6) });                    // user 6 asks too: 7's code is not 6's
+    const cross = await confirm(typed, { token: login(6) });
+    expect([cross.status, cross.json.code]).toEqual([403, 'bad_code']);
+    expect((await confirm(typed, { token: null })).status).toBe(401);
+    expect((await call('POST', '/api/auth/recovery-email/confirm', { code: typed }, { token: null, headers: { 'x-api-key': 'not-a-key' } })).status).toBe(401);
+    const viewing = await confirm(typed, { token: login(7, { view_as: true, view_as_mode: 'live', act: { sub: 6, username: 'root.person' } }) });
+    expect(viewing.status).toBe(403);
+    db.users[7].user_auth = 'disabled';
+    expect((await confirm(typed)).status).toBe(403);
+    expect(db.writes).toEqual([]);
+  });
+
+  test('judged again when it is entered: an address that became firm mail meanwhile is refused and the request dropped', async () => {
+    await ask();
+    db.mailboxes.push('someone@home.example.test');        // the firm now holds a mailbox on that domain
+    const r = await confirm(lastCode());
+    expect([r.status, r.json.code, db.writes, db.pending[7]]).toEqual([400, 'inside_address', [], undefined]);
+  });
+
+  test('asking for the address already in force, or removing it, withdraws a request in waiting', async () => {
+    db.users[7].recovery_email = 'old@home.example.test';
+    await ask();
+    const typed = lastCode();
+    const same = await ask({ recovery_email: 'old@home.example.test' });
+    expect([same.json.changed, same.json.pending, db.pending[7]]).toEqual([false, null, undefined]);
+    expect((await confirm(typed)).json.code).toBe('no_request');
+    await ask();
+    const gone = await ask({ recovery_email: '' });
+    expect([gone.json.changed, gone.json.recovery_email, gone.json.pending, db.pending[7]]).toEqual([true, null, null, undefined]);
+    expect((await confirm(lastCode())).json.code).toBe('no_request');
+  });
+
+  test('a password change kills a request in waiting: a sign-in from before it confirms nothing, with the right code', async () => {
+    // (the attack: a stolen password asks for its own address; the owner, told, changes the password)
+    const before = login(7, { pwv: 0 });
+    await ask({}, { token: before });
+    const typed = lastCode();
+    db.users[7].password_version = 1;                      // the owner changed the password
+    const r = await confirm(typed, { token: before });
+    expect([r.status, r.json.code]).toEqual([403, 'sign_in_again']);
+    expect([db.writes, db.pending[7], db.users[7].recovery_email]).toEqual([[], undefined, null]);
+    expect(db.audits.slice(-1).map((a) => [a.status, a.details])).toEqual([['recovery_email_refused', { reason: 'old_session' }]]);
+    // a token with no version at all is version 0 — refused the same once the row has moved on
+    await ask({}, { token: login(7, { pwv: 1 }) });
+    const noVersion = await confirm(lastCode(), { token: login(7) });
+    expect([noVersion.status, noVersion.json.code, db.pending[7]]).toEqual([403, 'sign_in_again', undefined]);
+    // signed in afresh, with the new password: the whole thing works
+    const fresh = { token: login(7, { pwv: 1 }) };
+    await ask({}, fresh);
+    expect((await confirm(lastCode(), fresh)).status).toBe(200);
+  });
+
+  test('with no address in force, saving an empty one only withdraws the request — a superuser on firm mail included', async () => {
+    const t = { token: login(6) };
+    await ask({}, t);
+    expect(db.pending[6]).toBeDefined();
+    const r = await ask({ recovery_email: '' }, t);
+    expect([r.status, r.json.changed, r.json.pending, db.pending[6], db.writes]).toEqual([200, false, null, undefined, []]);
+  });
+
+  test('requests dead for a day are cleared whenever anyone asks; a live one of someone else is not', async () => {
+    db.pending[6] = { address: 'x@home.example.test', code_hash: 'h', tries: 0, expired: true, longDead: true };
+    db.pending[9] = { address: 'y@home.example.test', code_hash: 'h', tries: 0 };
+    await ask();
+    expect(Object.keys(db.pending).sort()).toEqual(['7', '9']);
+  });
+
+  test('the answer says so when no code could be mailed (no sending address configured)', async () => {
+    require('../lib/firmConfig').cfg.mockImplementation((k) => ({ email_it: 'it.desk@mail.example.test' }[k] ?? null));
+    const r = await ask();
+    expect([r.status, r.json.sent, codeMails().length]).toEqual([200, false, 0]);
+  });
+
+  test('a superuser on firm mail is not "set" by asking: the rule the consent screen reads still sees no outside address', async () => {
+    const { superuserResetInside } = require('../lib/resetAddress');
+    await ask({}, { token: login(6) });
+    expect(await superuserResetInside(db, db.users[6])).toBe(true);
+    await confirm(lastCode(), { token: login(6) });
+    expect(await superuserResetInside(db, db.users[6])).toBe(false);
+  });
+});
+
 describe('who is told', () => {
   const flush = () => new Promise((r) => setTimeout(r, 20));
 
-  test('added: the staff address and IT — plain text, system-sent — and NOT the new address', async () => {
-    await save();
+  test('added: the staff address and IT — plain text, system-sent — when it is asked for and again when it takes effect; the new address gets only its code', async () => {
+    await ask();
+    await flush();
+    expect(sentTo()).toEqual(['it.desk@mail.example.test', 'staff.person@4lsg.com', HOME]);
+    const asked = mail.mock.calls.map((c) => c[1]).filter((m) => m.to !== HOME);
+    for (const m of asked) {
+      expect(m).toMatchObject({ from: 'robot@mail.example.test', sent_by: 0, purpose: 'reply', subject: 'Password recovery address change asked for: staff.person' });
+      expect(Object.keys(m).sort()).toEqual(['from', 'purpose', 'sent_by', 'subject', 'text', 'to']);
+      expect(m.text).toMatch(/Nothing has changed yet/);
+      expect(m.text).not.toContain(HOME);                  // where it would go is not told to a mailbox the firm reads
+      expect(m.text).not.toMatch(/[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}/);   // …and never the code
+    }
+    const code = mail.mock.calls.map((c) => c[1]).find((m) => m.to === HOME);
+    expect(code).toMatchObject({ from: 'robot@mail.example.test', sent_by: 0, purpose: 'reply', subject: 'Confirm your YisraCase password recovery address' });
+    expect(Object.keys(code).sort()).toEqual(['from', 'purpose', 'sent_by', 'subject', 'text', 'to']);
+    expect(code.text).toMatch(/Until it is entered, nothing changes/);
+    expect(code.text).not.toContain(PW);
+    expect(code.text).not.toMatch(/https?:/);              // a code to type, never a link to click
+    const typed = lastCode();
+    mail.mockClear();
+    expect((await confirm(typed)).status).toBe(200);
     await flush();
     expect(sentTo()).toEqual(['it.desk@mail.example.test', 'staff.person@4lsg.com']);
     for (const [, m] of mail.mock.calls) {
@@ -320,7 +532,12 @@ describe('who is told', () => {
 
   test('changed: the OLD recovery address is told too; removed: it is told it no longer holds', async () => {
     db.users[7].recovery_email = 'old@home.example.test';
-    await save();
+    await ask();
+    await flush();
+    expect(sentTo()).toEqual(['it.desk@mail.example.test', 'old@home.example.test', 'staff.person@4lsg.com', HOME]);   // asked for: the old one hears first
+    const typed = lastCode();
+    mail.mockClear();
+    await confirm(typed);
     await flush();
     expect(sentTo()).toEqual(['it.desk@mail.example.test', 'old@home.example.test', 'staff.person@4lsg.com']);
     expect(mail.mock.calls[0][1].text).toMatch(/was changed at /);

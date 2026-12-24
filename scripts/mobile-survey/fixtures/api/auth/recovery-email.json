@@ -4,5 +4,9 @@
   "resetTo": "a.rather.long.staff.address.for.the.survey@a-long-firm-domain-name.example.test",
   "resetVia": "staff",
   "inside": true,
-  "required": true
+  "required": true,
+  "pending": {
+    "address": "a.rather.long.personal.address.for.the.survey.with.no.break.in.it@a-long-personal-mail-domain-name.example.test",
+    "expires_at": "2030-01-01T00:00:00.000Z"
+  }
 }

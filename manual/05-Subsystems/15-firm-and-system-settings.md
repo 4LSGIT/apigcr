@@ -41,9 +41,15 @@ password, signature, your follow-ups digest (below) and who can reach which mail
 emailed. Until you add a recovery address the link goes to your staff address,
 which is usually firm mail — so getting back in depends on the firm's mail
 working and on nobody else reading it. Add a personal address the firm does
-not host; saving it needs your current password, and changing it ends any reset link
-already sent. It is used only for the reset link, and to tell you if it is
-later changed or removed. Your staff address, IT, and the address the link
+not host; saving it needs your current password. A new address does not count
+until you confirm it: YisraCase emails a 12-character code to it, and you type
+that code into the same section within an hour (five tries). Until then
+nothing changes — a reset still goes where it went before — so a mistyped
+address cannot send your reset link to a stranger. Changing your password
+cancels an address that is still waiting for its code. Removing an address needs
+no code. A change that takes effect ends any reset link
+already sent. The address is used only for the reset link, the code that
+confirms it, and to tell you if it is later changed or removed. Your staff address, IT, and the address the link
 went to before are told whenever it changes. A superuser whose staff address
 is firm mail needs one before connecting an AI app. (YisraCase keeps a copy
 of every email it sends, the reset link included, in its own log.)
