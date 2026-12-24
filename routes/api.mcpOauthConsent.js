@@ -40,7 +40,7 @@ const router = express.Router();
 
 const requireAuth = require('../lib/auth.requireAuth');
 const { makeLimiter, getClientIp, tenantKey } = require('../lib/rateLimiter');
-const { auditAdminAction, rowIsSuperuser, stepupEnabled, verifyElevationToken } = require('../lib/auth.superuser');
+const { auditAdminAction, rowIsSuperuser, stepupEnabled, elevationPasswordVersion } = require('../lib/auth.superuser');
 const { resetAddressOf, landsInside } = require('../lib/resetAddress');
 const clients = require('../lib/mcpOauthClients');
 const svc = require('../services/mcpOauthService');
@@ -58,6 +58,7 @@ const LEVEL_TEXT = Object.freeze({
 });
 
 const GONE = 'This sign-in request has expired or was already answered. Start again from your AI app.';
+const SIGN_IN_AGAIN = 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then start again from your AI app.';
 const RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
   + 'A superuser may connect an AI app only when that link goes somewhere outside the firm\'s mail. '
   + 'Add a recovery address under My Settings → Password recovery, then start again from your AI app.';
@@ -87,7 +88,7 @@ const resetLandsInside = (db, user) => landsInside(db, resetAddressOf(user));
 
 /**
  * Shared front of both routes. → { host, mode, user } | null (answered).
- * `user` is the fresh row: { user, username, user_auth, roles, email, recovery_email }.
+ * `user` is the fresh row: { user, username, user_auth, roles, email, recovery_email, password_version }.
  */
 async function consentGate(req, res) {
   res.set('Cache-Control', 'no-store');
@@ -100,7 +101,7 @@ async function consentGate(req, res) {
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself to connect an AI app.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'An AI app cannot be connected while you are viewing as someone else. Sign in as yourself.'); return null; }
   if (consentLimited(tenantKey(req, `mcp-consent-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }
-  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, email, recovery_email FROM users WHERE user = ?', [a.userId]);
+  const [[user]] = await req.db.query('SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?', [a.userId]);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.'); return null; }
   if (mode === 'su' && !rowIsSuperuser(user)) { fail(res, 403, 'not_open_yet', 'Connecting an AI app is not open to your account yet.'); return null; }
   return { host, mode, user };
@@ -162,6 +163,7 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
       await audit(req, 'consent_refused', { reason: out.reason, host });
       if (out.reason === 'host_mismatch') return fail(res, 409, 'wrong_host', 'This sign-in request was started on another YisraCase address. Start again from your AI app.');
       if (out.reason === 'user') return fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.');
+      if (out.reason === 'password_changed') return fail(res, 403, 'sign_in_again', SIGN_IN_AGAIN);
       if (out.reason === 'levels') return fail(res, 400, 'bad_request', 'levels must list what the app may do');
       return fail(res, 410, 'request_gone', GONE);
     };
@@ -187,12 +189,22 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     // The shell's apiSend answers this code with the password dialog and
     // replays the call. After every refusal above, so nobody is asked for a
     // password and then told no.
-    if (rowIsSuperuser(user) && stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], userId, req.tenant)) {
-      await audit(req, 'consent_refused', { reason: 'no_elevation', host });
+    //
+    // The password behind the approval must be the CURRENT one (P1a-4c): each
+    // sign-in and each step-up carries the users.password_version it was
+    // checked against, and a session opened under an old password must not
+    // make a new connection. A superuser's is the step-up's (a stale one is
+    // answered like a missing one, so the dialog asks again); anyone else's
+    // is the sign-in's. The service has the last word, under its lock.
+    const needsStepup = rowIsSuperuser(user) && stepupEnabled();
+    const elevated = needsStepup ? elevationPasswordVersion(req.headers['x-su-elevation'], userId, req.tenant) : null;
+    if (needsStepup && (elevated === null || elevated !== (Number(user.password_version) || 0))) {
+      await audit(req, 'consent_refused', { reason: elevated === null ? 'no_elevation' : 'stale_elevation', host });
       return res.status(401).json({ error: 'Confirm your password to connect an AI app.', code: 'elevation_required' });
     }
+    const passwordVersion = needsStepup ? elevated : (Number.isInteger(req.auth.passwordVersion) ? req.auth.passwordVersion : 0);
 
-    const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside });
+    const out = await tokens.approveRequest(req.db, { requestId: b.request, userId, host, levels, resetRiskAck: inside, passwordVersion });
     if (!out.ok) return refused(out);
     const g = {
       grantId: out.grantId, userId, username: user.username, email: user.email || null,
@@ -208,4 +220,4 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
 });
 
 module.exports = router;
-module.exports._test = { LEVEL_TEXT, RESET_FIX, GONE };
+module.exports._test = { LEVEL_TEXT, RESET_FIX, GONE, SIGN_IN_AGAIN };

@@ -85,7 +85,7 @@ router.post('/admin/elevate', ...superuserPreElevationFor(TOOL), async (req, res
     // The CALLER's own hash — elevation never verifies anyone else's
     // credential. users PK column is `user` (routes/auth.login.js).
     const [rows] = await req.db.query(
-      'SELECT password_hash FROM users WHERE user = ?',
+      'SELECT password_hash, password_version FROM users WHERE user = ?',
       [req.auth.userId]
     );
     const hash = rows && rows[0] && rows[0].password_hash;
@@ -107,7 +107,10 @@ router.post('/admin/elevate', ...superuserPreElevationFor(TOOL), async (req, res
 
     // Minted BEFORE the audit row: a mint that throws (no tenant on the
     // request) must not leave an 'elevated' row for an elevation nobody got.
-    const token = mintElevationToken(req.auth.userId, req.tenant);
+    // …carrying which password it was checked against — the version read with the hash above
+    // (the AI-app consent requires the current one; see routes/auth.login.js).
+    const passwordVersion = Number(rows[0].password_version) || 0;
+    const token = mintElevationToken(req.auth.userId, req.tenant, passwordVersion);
     audit({
       status: 'elevated',
       durationMs: Date.now() - started,

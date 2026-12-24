@@ -107,7 +107,7 @@ describe('source pins — what a mock cannot show', () => {
   });
   test('a revocation is returned, never thrown (a throw would roll it back)', () => {
     for (const fn of ['exchangeCode', 'refresh', 'revokeByToken']) expect([fn, /\bthrow\b/.test(body(fn))]).toEqual([fn, false]);
-    expect((src.match(/await revokeGrant\(conn/g) || []).length).toBe(7);   // the sixth: revokeUserGrants (P1a-4a); the seventh: revokeOne (P1a-4b)
+    expect((src.match(/await revokeGrant\(conn/g) || []).length).toBe(8);   // the sixth: revokeUserGrants (P1a-4a); the seventh: revokeOne (P1a-4b); the eighth: replacePassword (P1a-4c)
     expect(src).toContain('SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE');   // it locks by primary key, as the rest do
     expect(typeof T.revokeGrant).toBe('function');                 // every later revoker goes through it (it clears the ciphertext)
   });
@@ -315,18 +315,20 @@ describe('approveRequest / declineRequest — checks and writes (scripted connec
   const RID = 'Rq'.repeat(11);
   function scripted(over = {}) {
     const st = { request: { id: 9, mcp_client_id: 2, redirect_uri: 'https://ai.example.test/callback', resource: `https://${HOST}/mcp`, host: HOST, state: 'st-1', used_at: null, expired: 0 }, user: { user_auth: 'authorized' }, ...over };
-    const writes = []; const tx = [];
+    const writes = []; const tx = []; const reads = [];
     const conn = {
       async beginTransaction() { tx.push('begin'); }, async commit() { tx.push('commit'); }, async rollback() { tx.push('rollback'); }, release() {}, destroy() {},
       async query(sql, params = []) {
         const f = String(sql).replace(/\s+/g, ' ').trim();
         if (f.startsWith('SELECT *, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_auth_requests WHERE request_hash = ? FOR UPDATE')) return [st.request ? [{ ...st.request }] : [], []];
-        if (f.startsWith('SELECT user_auth FROM users')) return [st.user ? [st.user] : [], []];
+        // the approval reads the row under a share lock, with the password version; the decline reads only whether the person may
+        if (f === 'SELECT user_auth, password_version FROM users WHERE user = ? FOR SHARE') { reads.push('approve'); return [st.user ? [{ password_version: 0, ...st.user }] : [], []]; }
+        if (f === 'SELECT user_auth FROM users WHERE user = ?') { reads.push('decline'); return [st.user ? [st.user] : [], []]; }
         if (/^(INSERT|UPDATE)/.test(f)) { writes.push({ sql: f, params }); return [{ insertId: 31, affectedRows: 1 }, []]; }
         throw new Error('unscripted SQL: ' + f.slice(0, 90));
       },
     };
-    return { db: { getConnection: async () => conn }, writes, tx };
+    return { db: { getConnection: async () => conn }, writes, tx, reads };
   }
   const yes = (s, over = {}) => T.approveRequest(s.db, { requestId: RID, userId: 6, host: HOST, levels: ['read'], ...over });
   const no = (s, over = {}) => T.declineRequest(s.db, { requestId: RID, userId: 6, host: HOST, ...over });
@@ -365,6 +367,30 @@ describe('approveRequest / declineRequest — checks and writes (scripted connec
       expect(await run(s, args)).toEqual({ ok: false, reason });
       expect(s.writes).toEqual([]);
     }
+  });
+
+  test('the password behind the approval must be the CURRENT one: the version handed in equals the row\'s, or nothing is made; a decline needs none', async () => {
+    for (const password_version of [3, '3']) {                   // however the driver hands the number over
+      for (const passwordVersion of [undefined, null, 0, 2, 4, '3', 3.5, [3], NaN, true]) {
+        const s = scripted({ user: { user_auth: 'authorized', password_version } });
+        expect([String(passwordVersion), await yes(s, { passwordVersion })]).toEqual([String(passwordVersion), { ok: false, reason: 'password_changed' }]);
+        expect([s.writes, s.reads]).toEqual([[], ['approve']]);
+      }
+      const ok = scripted({ user: { user_auth: 'authorized', password_version } });
+      expect((await yes(ok, { passwordVersion: 3 })).ok).toBe(true);
+      expect(ok.writes).toHaveLength(4);
+    }
+    // never changed since the column: a token with no claim (absent, or 0) counts — and no other number does
+    expect((await yes(scripted(), {})).ok).toBe(true);
+    expect((await yes(scripted(), { passwordVersion: 0 })).ok).toBe(true);
+    expect(await yes(scripted(), { passwordVersion: 1 })).toEqual({ ok: false, reason: 'password_changed' });
+    expect(await yes(scripted(), { passwordVersion: null })).toEqual({ ok: false, reason: 'password_changed' });   // only ABSENT reads as 0
+    // a disabled person is refused as that, whatever the version
+    expect(await yes(scripted({ user: { user_auth: 'disabled', password_version: 3 } }), { passwordVersion: 3 })).toEqual({ ok: false, reason: 'user' });
+    // saying no is not a connection
+    const d = scripted({ user: { user_auth: 'authorized', password_version: 3 } });
+    expect((await no(d)).ok).toBe(true);
+    expect(d.reads).toEqual(['decline']);
   });
 
   test('decline: the request spent as declined, nothing else; back with access_denied', async () => {

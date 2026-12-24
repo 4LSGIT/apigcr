@@ -31,7 +31,7 @@ const emailService = require("../services/emailService");
 const { cfg } = require("../lib/firmConfig");
 const { resetAddressOf } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
-const { endConnections } = require("../lib/mcpOauthUserRevoke");
+const { setPassword } = require("../lib/mcpOauthUserRevoke");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -180,18 +180,15 @@ router.post("/auth/reset-password", resetLimiter, async (req, res) => {
     const user = rows[0];
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
 
-    // A new password ends the AI-app connections made under the old one —
-    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
-    await endConnections(req, user.user, "password_change");
-
-    await req.db.query(
-      `UPDATE users
-       SET password_hash = ?,
-           reset_token = NULL,
-           reset_expires = NULL
-       WHERE user = ?`,
-      [hash, user.user]
-    );
+    // One transaction (lib/mcpOauthUserRevoke.js setPassword): the new hash,
+    // the link spent, password_version + 1, and the AI-app connections made
+    // under the old password ended. A failure leaves the old password.
+    // The link is tested again IN the write: used, replaced or cleared while
+    // the hash above was computed, it sets nothing.
+    const set = await setPassword(req, user.user, hash, { resetToken: token });
+    if (!set.found) {
+      return res.status(400).json({ error: "Invalid or expired reset link. Please request a new one." });
+    }
 
     res.json({ status: "success", message: "Password updated successfully." });
 
@@ -226,7 +223,7 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
   }
   try {
     const [rows] = await req.db.query(
-      "SELECT password_hash FROM users WHERE user = ?",
+      "SELECT password_hash, password_version FROM users WHERE user = ?",
       [userId]
     );
 
@@ -249,19 +246,16 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
 
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
 
-    // A new password ends the AI-app connections made under the old one —
-    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
-    await endConnections(req, userId, "password_change");
-
-    // …and any reset link already sent dies with the old password.
-    await req.db.query(
-      `UPDATE users
-       SET password_hash = ?,
-           reset_token = NULL,
-           reset_expires = NULL
-       WHERE user = ?`,
-      [hash, userId]
-    );
+    // One transaction (lib/mcpOauthUserRevoke.js setPassword): the new hash,
+    // any reset link already sent cleared, password_version + 1, and the
+    // AI-app connections made under the old password ended. A failure
+    // leaves the old password.
+    // The write holds only if the password just verified is still the one in
+    // place: another change that finished meanwhile is not overwritten.
+    const set = await setPassword(req, userId, hash, { version: Number(rows[0].password_version) || 0 });
+    if (!set.found) {
+      return res.status(409).json({ error: "Your password was changed while this was in progress. Sign in again and retry." });
+    }
     await auditOwn(req, me, "password_changed", {});   // never the value
 
     res.json({ status: "success", message: "Password changed successfully." });

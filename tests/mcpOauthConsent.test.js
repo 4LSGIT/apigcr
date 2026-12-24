@@ -59,7 +59,7 @@ describe('the consent routes', () => {
         d.statements.push(f);
         if (f.startsWith('SELECT `key`, `value` FROM app_settings')) return [params[0].filter((k) => d.settings[k] != null).map((k) => ({ key: k, value: d.settings[k] })), []];
         if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], route: params[3], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
-        if (f === 'SELECT user, username, user_auth, roles, email, recovery_email FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
+        if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_version FROM users WHERE user = ?') return [d.users[params[0]] ? [{ password_version: 0, ...d.users[params[0]] }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
         if (f === 'SELECT 1 FROM mailboxes WHERE domain = ? LIMIT 1') return [d.mailboxes.some((m) => m.endsWith('@' + params[0])) ? [{ 1: 1 }] : [], []];
         if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
@@ -107,7 +107,7 @@ describe('the consent routes', () => {
   const show = (o) => call('GET', `/api/mcp-oauth/request/${REQ}`, undefined, o);
   const answer = (body, o) => call('POST', '/api/mcp-oauth/consent', { request: REQ, approve: true, levels: ['read'], ...body }, o);
   // A superuser's approval carries their password step-up (15 minutes, per tab).
-  const elev = (sub = 6) => ({ 'x-su-elevation': require('../lib/auth.superuser').mintElevationToken(sub) });
+  const elev = (sub = 6, pwv) => ({ 'x-su-elevation': require('../lib/auth.superuser').mintElevationToken(sub, undefined, pwv) });
   const asRoot = () => ({ token: login(6), headers: elev(6) });
   const calls = () => [tokens.readRequest.mock.calls.length, tokens.approveRequest.mock.calls.length, tokens.declineRequest.mock.calls.length, notice.notifyNewGrant.mock.calls.length];
 
@@ -222,7 +222,7 @@ describe('the consent routes', () => {
     expect([r.status, r.json]).toEqual([200, { status: 'ok', redirectUrl: BACK }]);
     expect(r.headers.get('location')).toBe(null);
     expect(tokens.approveRequest).toHaveBeenCalledTimes(1);
-    expect(tokens.approveRequest.mock.calls[0]).toEqual([db, { requestId: REQ, userId: 7, host: APP, levels: ['read'], resetRiskAck: false }]);
+    expect(tokens.approveRequest.mock.calls[0]).toEqual([db, { requestId: REQ, userId: 7, host: APP, levels: ['read'], resetRiskAck: false, passwordVersion: 0 }]);
     expect(db.audits).toHaveLength(1);
     expect(db.audits[0]).toMatchObject({ tool: 'mcpOauth', userId: 7, route: '/api/mcp-oauth/consent', status: 'consent_approved',
       details: { grant_id: 31, client_id: CLIENT, redirect_uri: CB, levels: ['read'], reset_risk_ack: false, host: APP } });
@@ -280,6 +280,7 @@ describe('the consent routes', () => {
     ['request_expired', 410, 'request_gone'],
     ['host_mismatch', 409, 'wrong_host'],
     ['user', 403, 'not_authorized'],
+    ['password_changed', 403, 'sign_in_again'],
     ['levels', 400, 'bad_request'],
   ])('the service refuses (%s): %i %s, audited, no email — for an approval and a decline', async (reason, status, code) => {
     tokens.approveRequest.mockResolvedValue({ ok: false, reason });
@@ -359,6 +360,60 @@ describe('the consent routes', () => {
     test('a bad request is told so BEFORE a password is asked for', async () => {
       const r = await answer({ levels: ['write'] }, root());
       expect([r.status, r.json.code]).toEqual([400, 'bad_request']);
+    });
+
+    // ── which password is behind the approval (users.password_version) ─────
+    const given = () => tokens.approveRequest.mock.calls.map((c) => c[1].passwordVersion);
+
+    test('what the service is handed: the SIGN-IN\'s password version for staff; the STEP-UP\'s for a superuser; 0 where a token has no claim', async () => {
+      db.users[7].password_version = 4;
+      expect((await answer({}, { token: login(7, { pwv: 4 }) })).status).toBe(200);
+      expect((await answer({}, { token: login(7, { pwv: 3 }) })).status).toBe(200);     // the route does not judge a sign-in: the service does, under its lock
+      expect((await answer({}, { token: login(7) })).status).toBe(200);
+      expect((await answer({}, { token: login(7, { pwv: '4' }) })).status).toBe(200);   // not a whole number: no claim
+      // staff offering a step-up (theirs or not): it is not read
+      expect((await answer({}, { token: login(7, { pwv: 3 }), headers: elev(7, 4) })).status).toBe(200);
+      db.users[6].password_version = 2;
+      expect((await answer({}, { token: login(6, { pwv: 1 }), headers: elev(6, 2) })).status).toBe(200);   // an old sign-in, the password given again since
+      expect(given()).toEqual([4, 3, 0, 0, 3, 2]);
+    });
+
+    test('a step-up checked against an OLD password is answered like none: asked again, audited as stale, nothing spent', async () => {
+      db.users[6].password_version = 2;
+      for (const h of [elev(6, 1), elev(6, 3), elev(6), elev(6, '2')]) {     // older, "newer", no claim, a claim that is not a number
+        const r = await answer({}, { token: login(6, { pwv: 2 }), headers: h });
+        expect([r.status, r.json.code]).toEqual([401, 'elevation_required']);
+      }
+      expect(calls().slice(1)).toEqual([0, 0, 0]);
+      expect(db.audits.map((a) => [a.status, a.details.reason])).toEqual(Array(4).fill(['consent_refused', 'stale_elevation']));
+      // never changed since the column: a step-up from before the claim existed still counts
+      db.users[6].password_version = 0;
+      expect((await answer({}, { token: login(6), headers: elev(6) })).status).toBe(200);
+      // …including one signed before this code, which carries no claim at all
+      const { pwv, iat, exp, ...old } = jwt.decode(elev(6)['x-su-elevation']);
+      expect(pwv).toBe(0);
+      const before = { 'x-su-elevation': jwt.sign(old, process.env.JWT_SECRET, { expiresIn: '5m' }) };
+      expect((await answer({}, { token: login(6), headers: before })).status).toBe(200);
+      db.users[6].password_version = '2';                                    // however the driver hands the number over
+      expect((await answer({}, { token: login(6), headers: elev(6, 2) })).status).toBe(200);
+      expect(given()).toEqual([0, 0, 2]);
+    });
+
+    test('the service has the last word: password_changed → 403 with how to fix it, audited, no email', async () => {
+      tokens.approveRequest.mockResolvedValue({ ok: false, reason: 'password_changed' });
+      const r = await answer({}, asRoot());
+      expect([r.status, r.json]).toEqual([403, { status: 'error', code: 'sign_in_again', message: require('../routes/api.mcpOauthConsent')._test.SIGN_IN_AGAIN }]);
+      expect(r.json.message).toMatch(/Sign out of YisraCase, sign in again/);
+      expect(notice.notifyNewGrant).not.toHaveBeenCalled();
+    });
+
+    test('the kill switch SU_STEPUP=0: no step-up is read — a superuser is judged on the sign-in, like anyone', async () => {
+      process.env.SU_STEPUP = '0';
+      try {
+        db.users[6].password_version = 2;
+        expect((await answer({}, { token: login(6, { pwv: 1 }), headers: elev(6, 2) })).status).toBe(200);
+        expect(given()).toEqual([1]);
+      } finally { delete process.env.SU_STEPUP; }
     });
 
     test('the kill switch SU_STEPUP=0 lifts it, as it does for every superuser tool', async () => {

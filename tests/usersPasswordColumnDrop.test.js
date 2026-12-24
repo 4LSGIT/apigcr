@@ -299,10 +299,12 @@ describe('pins', () => {
   // a quoted one-line statement included.
   const OLD = [/(^|[^A-Za-z0-9_$.])password\s*=\s*(\?|NULL)/i, /\(\s*password\s+IS\s/i, /password_hash\s*,\s*password([^A-Za-z0-9_$]|$)/i,
     /SELECT[^;`'"]*[\s,(]password\s*(,|FROM)/i];
-  test.each([['routes/admin.users.js', 5, 4], ['routes/auth.password.js', 3, 2]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
+  // The UPDATE that writes a new hash moved out of both routes into services/mcpOauthTokens.js replacePassword (MCP OAuth P1a-4c):
+  // one statement there, held to the same rule.
+  test.each([['routes/admin.users.js', 4, 3], ['routes/auth.password.js', 1, 0], ['services/mcpOauthTokens.js', null, 1]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const stmts = src.match(/`\s*(?:SELECT|INSERT|UPDATE|DELETE)[\s\S]*?`/g) || [];
-    expect([stmts.length, stmts.filter((x) => /password_hash/.test(x)).length]).toEqual([n, withHash]);
+    expect([n === null ? null : stmts.length, stmts.filter((x) => /password_hash/.test(x)).length]).toEqual([n, withHash]);   // null: a file whose statement count is its own business
     expect(stmts.filter((x) => S.NAMES_RE.test(x))).toEqual([]);
     expect(OLD.filter((re) => re.test(src)).map(String)).toEqual([]);
   });

@@ -1004,23 +1004,12 @@ account mail is (`ref/plans.md`).
     set-password (all `password_change`); Disable, and an edit that takes
     Access from authorized to anything else (`user_disabled`). An unrelated
     edit, and Enable, touch nothing.
-  - **Order: the connections end BEFORE the route's own UPDATE**, and a
-    failure there fails the request with the password or the account as it
-    was. The other order can END with the old password gone and what it
-    approved still working (the second step failed); this one can only end
-    with connections closed for a change that then failed — a reconnect.
-    They are two transactions, not one: the routes' own statements run on
-    the pool.
-  - **What this does not do — owed before `/mcp` takes these tokens (P1b):**
-    it ends the connections that EXIST. A sign-in made with the old password
-    is still a sign-in afterwards — a staff login lasts up to 24 hours, a
-    superuser's step-up 15 minutes — and the consent route accepts either,
-    so a connection can still be approved after the change by whoever held
-    one (the approval mails the person and IT, as every new connection
-    does). The fix is a password-changed time on the user that the consent
-    route checks, inside `approveRequest`'s transaction, against when the
-    login and the step-up were issued; it also closes the instant between
-    this slice's two transactions.
+  - **Order, for a disabled account: the connections end BEFORE the route's
+    own UPDATE**, and a failure there fails the request with the account as
+    it was — two transactions; the worst end is connections closed for a
+    change that then failed, a reconnect. **A password is one transaction**
+    with the hash (P1a-4c, below), which also stops a sign-in made with the
+    old password from approving anything new.
   - It runs whatever `mcp_oauth_enabled` says: a connection made while the
     setting was on does not come back to life when it is turned on again.
   - A disabled person's grant was already refused at its next token request
@@ -1134,6 +1123,60 @@ account mail is (`ref/plans.md`).
     level. A page for what a superuser did here (the audit rows are in
     `admin_audit_log`, tool `mcpOauth`). An open Config → System tab does
     not repaint when these settings change here (no `yc-sync` matcher).
+
+- **P1a-4c — the password behind an approval is the current one.**
+  - `users.password_version` (`scripts/usersPasswordVersionAdd.js`, run
+    before the code — sign-in selects it): 0 until a person's password first
+    changes, then + 1 at each change. A counter and not a time, on purpose:
+    a sign-in token is signed AFTER its password compare, so one racing a
+    change carries a later time than the change.
+  - **One writer of a new hash.** `lib/mcpOauthUserRevoke.setPassword` →
+    `services/mcpOauthTokens.replacePassword`, called by
+    `/auth/reset-password`, `/api/auth/change-password` and Admin → Users
+    set-password. ONE transaction: the UPDATE of the users row first (hash,
+    reset link cleared, version + 1), then every live grant of that person
+    locked by primary key and ended (`password_change`). A failure rolls the
+    password back with the rest. A new route that sets a password calls
+    `setPassword`; none writes `password_hash` itself. The two routes a
+    person uses themselves check first and hash after, so the write re-tests
+    what the check rested on — `{ version }` for a change (409 when the
+    password moved meanwhile), `{ resetToken }` for the emailed link (the
+    usual "invalid or expired" 400): a change that lost to another never
+    overwrites it. The admin's set-password is unconditional.
+  - **Read with the hash, carried in the token.** `/login` and
+    `/admin/elevate` select `password_version` in the same row as the hash
+    they compare, and put it in the token (`pwv`). `requireAuth` hands the
+    sign-in's on as `req.auth.passwordVersion`;
+    `lib/auth.superuser.elevationPasswordVersion` reads the step-up's. A
+    token with no claim counts as 0.
+  - **Checked under the lock.** `approveRequest` reads the person's row
+    `FOR SHARE` and refuses `password_changed` unless the version handed in
+    EQUALS the row's. A superuser's is the step-up's (a stale one is
+    answered `elevation_required`, like a missing one, so the dialog asks
+    again); anyone else's — and a superuser's under `SU_STEPUP=0` — is the
+    sign-in's, and a refusal says to sign out and in (`sign_in_again`).
+  - **Why nothing slips between.** The change's first statement takes the
+    row's exclusive lock, so it waits for any approval already past its
+    read; that approval's grant is committed before the change lists the
+    grants, and is ended with them. An approval that reads the row later
+    sees the new version, and every token checked against the old password
+    carries the old one — whenever it was signed.
+  - **What it does not do:** a password change still does not sign anyone
+    out of YisraCase itself; only the consent reads the version. Disabling
+    an account — the button or the Edit form — clears the hash and adds 1
+    too (its own UPDATE, not `replacePassword`), so a sign-in from before it
+    approves nothing after the account is enabled again; a grant approved in
+    the instant of the disable is refused at its first token request
+    (`grantProblem`). A password changed by code from before
+    this slice — an old instance while a deploy rolls, or any change in the
+    day before it — carries no bump, so sign-ins older than that change
+    still match until they expire (24 h; a step-up, 15 min): the connector
+    stays off for a day after this deploys, and after any rollback.
+  - Staff never read the column: it is in every `USER_STRIP` and blocked
+    list beside `password_hash`, in the report manifest's `DENIED_COLUMNS`
+    and in Casey's `DENIED_NAMES` — as is `recovery_email`.
+  - The same migration rewrites the comment on `app_settings_versions`,
+    which names its writers: the connections page is one.
 
 ### Review record
 

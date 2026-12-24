@@ -74,7 +74,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     for (const { sql } of M.plan()) await q(sql);
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL)');
+    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, password_hash varchar(255) DEFAULT NULL, reset_token varchar(64) DEFAULT NULL, reset_expires datetime DEFAULT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');
   });
@@ -197,6 +197,132 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     expect((await T.readRequest(pool, second)).host).toBe(APP);
     await T.declineRequest(pool, { requestId: second, userId: 6, host: APP });
     expect(await T.readRequest(pool, second)).toBe(null);                       // answered
+  });
+
+  // ── the password behind an approval (P1a-4c) ──────────────────────────────
+  const userRow = async (u) => (await q('SELECT password_hash, reset_token, reset_expires, password_version FROM users WHERE user = ?', [u]))[0];
+  const live = async (u) => (await q('SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id', [u])).map((r) => r.id);
+
+  test('replacePassword: the hash, the link cleared, the version + 1 and every connection of that person ended — and nobody else\'s', async () => {
+    const a = await approved(['read'], 6);
+    const b = await approved(['read'], 6);
+    const other = await approved(['read'], 7);
+    await q("UPDATE users SET password_hash = 'not-a-real-hash-0', reset_token = 'AnOutstandingLink00001', reset_expires = UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE user = 6");
+    expect(await T.replacePassword(pool, 6, 'not-a-real-hash-1', 7)).toEqual({ found: true, ended: [a.grantId, b.grantId] });
+    expect(await userRow(6)).toEqual({ password_hash: 'not-a-real-hash-1', reset_token: null, reset_expires: null, password_version: 1 });
+    const rows = await q('SELECT id, revoked_reason, revoked_by, revoked_at IS NOT NULL AS ended FROM mcp_grants ORDER BY id');
+    expect(rows.map((r) => [r.id, r.revoked_reason, r.revoked_by, !!r.ended])).toEqual([[a.grantId, 'password_change', 7, true], [b.grantId, 'password_change', 7, true], [other.grantId, null, null, false]]);
+    expect((await userRow(7)).password_version).toBe(0);
+    // by nobody (the emailed link); a second change counts again; nothing left to end
+    expect(await T.replacePassword(pool, 6, 'not-a-real-hash-2')).toEqual({ found: true, ended: [] });
+    expect((await userRow(6)).password_version).toBe(2);
+    // only while what the caller checked still holds: the version it read…
+    expect(await T.replacePassword(pool, 6, 'not-a-real-hash-x', 6, { version: 1 })).toEqual({ found: false, ended: [] });
+    expect(await T.replacePassword(pool, 6, 'not-a-real-hash-x', 6, { version: 3 })).toEqual({ found: false, ended: [] });
+    expect(await userRow(6)).toEqual({ password_hash: 'not-a-real-hash-2', reset_token: null, reset_expires: null, password_version: 2 });
+    expect((await T.replacePassword(pool, 6, 'not-a-real-hash-3', 6, { version: 2 })).found).toBe(true);
+    // …or the emailed link: the stored one, unexpired — not another, not an expired one, not a cleared one, not a number
+    await q("UPDATE users SET reset_token = 'AnOutstandingLink00002', reset_expires = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE user = 6");
+    expect((await T.replacePassword(pool, 6, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(false);
+    await q("UPDATE users SET reset_expires = UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE user = 6");
+    expect((await T.replacePassword(pool, 6, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00009' })).found).toBe(false);
+    expect((await T.replacePassword(pool, 7, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(false);
+    expect((await userRow(6)).password_hash).toBe('not-a-real-hash-3');
+    expect((await T.replacePassword(pool, 6, 'not-a-real-hash-4', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(true);
+    expect((await T.replacePassword(pool, 6, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(false);   // spent
+    expect(await userRow(6)).toEqual({ password_hash: 'not-a-real-hash-4', reset_token: null, reset_expires: null, password_version: 4 });
+    for (const only of [{ version: '4' }, { version: -1 }, { version: 4.5 }, { version: [4] }, { resetToken: 0 }, { resetToken: [0] }, { resetToken: '' }, { version: 4, resetToken: 'x' }, { token: 'x' }, { version: undefined }]) {
+      await expect(T.replacePassword(pool, 6, 'not-a-real-hash-x', 6, only)).rejects.toThrow(/replacePassword/);
+    }
+    await q("UPDATE users SET password_hash = 'not-a-real-hash-2', password_version = 2 WHERE user = 6");
+    // nobody there: nothing written
+    expect(await T.replacePassword(pool, 99, 'not-a-real-hash-3', 6)).toEqual({ found: false, ended: [] });
+    for (const bad of [['6', 'h'], [[6], 'h'], [6.5, 'h'], [-1, 'h'], [6, ''], [6, undefined], [6, ['h']], [6, 12]]) {
+      await expect(T.replacePassword(pool, bad[0], bad[1], 6)).rejects.toThrow(/replacePassword/);
+    }
+    expect((await userRow(6)).password_version).toBe(2);
+  });
+
+  test('a sign-in checked against the OLD password approves nothing after the change — whenever its token is signed', async () => {
+    // the sign-in reads the hash and the version in one row…
+    const [seen] = await q('SELECT password_hash, password_version FROM users WHERE user = 6');
+    // …the password changes while it is still comparing…
+    await T.replacePassword(pool, 6, 'not-a-real-hash-1', 6);
+    // …and it is signed afterwards, carrying what it read. No clock is consulted.
+    const requestId = await pending();
+    for (const passwordVersion of [seen.password_version, undefined, null, 2, '1', 1.5]) {
+      expect([String(passwordVersion), await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'], passwordVersion })]).toEqual([String(passwordVersion), { ok: false, reason: 'password_changed' }]);
+    }
+    expect([await live(6), (await q('SELECT COUNT(*) AS n FROM mcp_tokens'))[0].n, (await q('SELECT used_at FROM mcp_auth_requests'))[0].used_at]).toEqual([[], 0, null]);
+    // the password given again since: approved, on the same request
+    expect((await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'], passwordVersion: 1 })).ok).toBe(true);
+    // one person's version is one person's; a disabled person is refused as that
+    expect((await T.approveRequest(pool, { host: APP, requestId: await pending(), userId: 7, levels: ['read'] })).ok).toBe(true);
+    expect(await T.approveRequest(pool, { host: APP, requestId: await pending(), userId: 8, levels: ['read'], passwordVersion: 0 })).toEqual({ ok: false, reason: 'user' });
+  });
+
+  test('the connections cannot be ended → the password is NOT changed: one transaction, rolled back whole', async () => {
+    const a = await approved(['read'], 6);
+    await q("UPDATE users SET password_hash = 'not-a-real-hash-0', reset_token = 'AnOutstandingLink00001' WHERE user = 6");
+    let failed = 0;
+    const failing = {                                                    // the pool, with the grant UPDATE failing once it is reached
+      query: (...args) => pool.query(...args),
+      getConnection: async () => {
+        const conn = await pool.getConnection();
+        const real = conn.query.bind(conn);
+        conn.query = (sql, params) => {
+          if (/^UPDATE mcp_grants SET revoked_at/.test(String(sql).trim())) { failed++; conn.query = real; return Promise.reject(new Error('db down')); }
+          return real(sql, params);
+        };
+        return conn;
+      },
+    };
+    await expect(T.replacePassword(failing, 6, 'not-a-real-hash-1', 6)).rejects.toThrow('db down');
+    expect(failed).toBe(1);
+    expect(await userRow(6)).toMatchObject({ password_hash: 'not-a-real-hash-0', reset_token: 'AnOutstandingLink00001', password_version: 0 });
+    expect(await live(6)).toEqual([a.grantId]);
+    // and the same call on the real pool goes through
+    expect(await T.replacePassword(pool, 6, 'not-a-real-hash-1', 6)).toEqual({ found: true, ended: [a.grantId] });
+  });
+
+  test('an approval in flight holds the person\'s row: the password change WAITS for it, then ends the grant it made', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const requestId = await pending();
+    const blocker = await pool.getConnection();
+    let approving; let changing; let changed = false;
+    try {
+      await blocker.query('LOCK TABLES mcp_grant_levels WRITE');           // the approval stops at its levels INSERT, after it has read users
+      approving = T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'] });
+      await sleep(400);
+      changing = T.replacePassword(pool, 6, 'not-a-real-hash-1', 6).then((v) => { changed = true; return v; });
+      await sleep(600);
+      expect(changed).toBe(false);                                         // without FOR SHARE in approveRequest it lands at once, and the grant outlives the password
+      // another person's password is not held up
+      expect(await Promise.race([T.replacePassword(pool, 7, 'not-a-real-hash-7', 7), sleep(3000).then(() => 'stuck')])).toEqual({ found: true, ended: [] });
+    } finally {
+      await blocker.query('UNLOCK TABLES');
+      blocker.release();
+    }
+    const a = await approving;
+    expect(a.ok).toBe(true);
+    expect(await changing).toEqual({ found: true, ended: [a.grantId] });
+    expect(await live(6)).toEqual([]);
+  });
+
+  test('approvals and password changes at random, many times: never a live grant under a version it was not approved on', async () => {
+    for (let round = 0; round < 12; round++) {
+      const ids = await Promise.all([0, 1, 2].map(() => pending()));
+      const v = (await userRow(6)).password_version;
+      const done = await Promise.all([
+        ...ids.map((requestId) => T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read'], passwordVersion: v })),
+        T.replacePassword(pool, 6, `not-a-real-hash-${round}`, 6),
+      ]);
+      expect(done[3].found).toBe(true);
+      // every approval either was refused (it read the row after the change) or made a grant the change then ended
+      expect(await live(6)).toEqual([]);
+      for (const r of done.slice(0, 3)) expect(r.ok === true || r.reason === 'password_changed').toBe(true);
+    }
+    expect((await userRow(6)).password_version).toBe(12);
   });
 
   test('two approvals of one request at once: exactly one grant', async () => {

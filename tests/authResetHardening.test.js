@@ -53,10 +53,10 @@ function makeDb() {
       if (f.startsWith('UPDATE users SET password_hash = ?')) d.order.push('password');
       if (/^INSERT INTO (jwt_api_audit_log|admin_audit_log)/.test(f)) return [{}, []];
       if (f.startsWith('SELECT user, username FROM users WHERE reset_token = ?')) return [params[0] === GOOD ? [{ user: 7, username: 'staff.person' }] : [], []];
-      if (f.startsWith('UPDATE users SET password_hash = ?')) return [{ affectedRows: 1 }, []];
+      if (f.startsWith('UPDATE users SET password_hash = ?')) return [{ affectedRows: d.linkGone ? 0 : 1 }, []];
       if (f.startsWith('SELECT user, username, email')) return [[], []];
-      if (f.startsWith('SELECT user, username, user_type, user_auth, roles, password_hash FROM users WHERE username = ?')) return [[], []];
-      if (f === 'SELECT password_hash FROM users WHERE user = ?') return [[], []];
+      if (f.startsWith('SELECT user, username, user_type, user_auth, roles, password_hash, password_version FROM users WHERE username = ?')) return [[], []];
+      if (f === 'SELECT password_hash, password_version FROM users WHERE user = ?') return [[], []];
       throw new Error('unexpected SQL: ' + f.slice(0, 100));
     },
   };
@@ -179,7 +179,7 @@ describe('a task\'s link type is text', () => {
 });
 
 describe('the reset columns leave by no other door', () => {
-  const SECRET = ['reset_token', 'reset_expires', 'recovery_email'];
+  const SECRET = ['reset_token', 'reset_expires', 'recovery_email', 'password_version'];
 
   test.each(SECRET)('the template resolver refuses {{users.%s}} — by name, before any query', async (col) => {
     const { resolve, BLOCKED_COLUMNS } = require('../services/resolverService');
@@ -205,7 +205,7 @@ describe('the reset columns leave by no other door', () => {
       const src = fs.readFileSync(path.join(dir, f), 'utf8');
       const m = /const USER_STRIP = \[([^\]]*)\];/.exec(src);
       expect(m).toBeTruthy();
-      expect(m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).sort()).toEqual(['password', 'password_hash', 'recovery_email', 'reset_expires', 'reset_token']);
+      expect(m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).sort()).toEqual(['password', 'password_hash', 'password_version', 'recovery_email', 'reset_expires', 'reset_token']);
       // …and every such read goes through the strip
       const reads = src.split('\n').filter((l) => /SELECT\s+(?:u\.)?\*\s+FROM\s+users\b/i.test(l)).length;
       expect((src.match(/stripUser\(/g) || []).length - 1).toBeGreaterThanOrEqual(reads);   // minus its definition
@@ -224,10 +224,21 @@ describe('a password reset ends the AI-app connections made under the old one', 
     const r = await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' });
     expect(r.status).toBe(200);
     expect(state()).toEqual([[31, 'password_change', null], [32, null, null]]);
-    expect(db.order).toEqual(['grants:7', 'password']);
+    // ONE transaction: the hash (and password_version + 1) first — that takes the person's row — then the connections
+    expect(db.order).toEqual(['password', 'grants:7']);
+    expect(db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
+    expect(sqlOf(/^UPDATE users SET password_hash/).map(([f, p]) => [f, p.slice(1)])).toEqual([['UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ? AND reset_token = ? AND reset_expires > NOW()', [7, GOOD]]]);
     const audit = sqlOf(/^INSERT INTO admin_audit_log/).filter(([, p]) => p.includes('grants_revoked'));
     expect(audit).toHaveLength(1);
     expect(audit[0][1]).toContain('mcpOauth');
+  });
+
+  test('the link was used or cleared while the new hash was computed: the usual 400, nothing ended', async () => {
+    seed();
+    db.linkGone = true;
+    const r = await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' });
+    expect([r.status, r.json.error]).toEqual([400, 'Invalid or expired reset link. Please request a new one.']);
+    expect([state()[0][1], db.order]).toEqual([null, ['password']]);
   });
 
   test('a bad token ends nothing; a failure to end them leaves the password and the link alone', async () => {
@@ -236,7 +247,8 @@ describe('a password reset ends the AI-app connections made under the old one', 
     expect([state()[0][1], db.order]).toEqual([null, []]);
     db.g.failNext = new Error('db down');
     expect((await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' })).status).toBe(500);
-    expect(sqlOf(/^UPDATE users SET password_hash/)).toEqual([]);
-    expect(db.order).toEqual(['grants:7']);
+    // the hash was written INSIDE the transaction that failed: rolled back with it (on a real engine: tests/mcpOauthP1a4.mysql.test.js)
+    expect(db.order).toEqual(['password', 'grants:7']);
+    expect(db.tx).toEqual({ begun: 1, committed: 0, rolledBack: 1 });
   });
 });

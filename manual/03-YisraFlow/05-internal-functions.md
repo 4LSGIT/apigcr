@@ -842,7 +842,7 @@ Resolve **one** staff user (the `users` table — firm staff, not clients) from 
 **`email`/`phone` vs `default_email`/`default_phone` are not duplicates.** `email` and `phone` are the staffer's **contact** addresses — what `job_executor.js`, `portalCallbackService.js` and `run_task_digest` notify. `default_email` and `default_phone` are their preferred **sending** identity (the Settings picker default; see `routes/auth.profile.js`). Automation that notifies a user wants the first pair; automation that sends *as* a user wants the second. They are returned separately rather than collapsed into one "best" field, because collapsing them picks the wrong semantic half the time.
 
 **Blocked columns** — never SELECTed, never addressable via `fields`:
-- `password`, `password_hash`, `reset_token`, `reset_expires` (credential material)
+- `password`, `password_hash`, `password_version`, `reset_token`, `reset_expires`, `recovery_email` (credential material, and where a reset link is mailed)
 
 The SELECT is an explicit whitelist rather than `SELECT *` (which `lookup_appointment` uses on `appts`) precisely because `users` carries credential columns — a sensitive column added to the table later cannot auto-leak into workflow output, it has to be opted into `RETURNED_COLUMNS`.
 

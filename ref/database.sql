@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T01:56:50.429Z
+-- Generated: 2026-12-24T04:02:50.782Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:484067097ea6ef3fed5b1fa832f66ff1
+-- Fingerprint: sha256:a86fce2268959ac17e891966596a8af9
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -241,7 +241,7 @@ CREATE TABLE `app_settings_versions` (
   `changed_by` tinyint DEFAULT NULL COMMENT 'users.user of the staff JWT that made the change; NULL = a machine key (x-api-key)',
   `changed_via` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'ui (staff PUT) | api_key (machine PUT) | create (POST) | restore. App-validated.',
   `changed_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the change was made.'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Change history of app_settings values: one row per value change made through routes/api.appSettings.js (PUT, POST create, restore) or services/closedDaysService.js save (Availability Manager), written in the same transaction as the change; none when a save left the value unchanged. Never holds a secret: those routes never write one. Writes made elsewhere (automation set_setting / update_db, runtime state, key rotation, the SU db console) are not recorded.';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Change history of app_settings values: one row per value change made through routes/api.appSettings.js (PUT, POST create, restore), services/closedDaysService.js save (Availability Manager) or services/mcpOauthService.js writeSetting (the AI connections page), written in the same transaction as the change; none when a save left the value unchanged. Never holds a secret: those writers never write one. Writes made elsewhere (automation set_setting / update_db, runtime state, key rotation, the SU db console) are not recorded.';
 
 -- --------------------------------------------------------
 
@@ -4633,6 +4633,7 @@ CREATE TABLE `users` (
   `ringcentral` tinyint(1) NOT NULL,
   `task_remind_freq` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `password_version` int unsigned NOT NULL DEFAULT '0' COMMENT 'Which password this person has: 0 until it first changes after the column was added (2026-12-24), +1 in the SAME statement that writes a new password_hash - services/mcpOauthTokens.replacePassword, the only writer of a new hash on an existing user (a change, an emailed reset, an admin set) - and when disabling an account clears the hash. Sign-in and the superuser step-up read it with the hash and carry it in their token (pwv); the AI-app consent approves only when the token''s equals this, read under a share lock. A counter, not a time: a sign-in racing a change is signed after it. Never shown to staff (USER_STRIP)',
   `reset_token` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'password-reset bearer; 22-char base62 via lib/token, legacy 64-hex; _bin: case-sensitive',
   `reset_expires` datetime DEFAULT NULL,
   `does_appts` tinyint(1) NOT NULL DEFAULT '0',

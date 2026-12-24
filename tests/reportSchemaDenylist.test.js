@@ -72,7 +72,7 @@ describe('contact_ssn / contact_dob are selectable (2026-09-24 ruling)', () => {
 // ─────────────────────────────────────────────────────────────
 
 describe('credential material is still refused', () => {
-  test.each(['password', 'password_hash', 'reset_token', 'contact_token', 'draft_key'])(
+  test.each(['password', 'password_hash', 'password_version', 'recovery_email', 'reset_token', 'contact_token', 'draft_key'])(
     '%s is still denied', (col) => {
       expect(DENIED_COLUMNS).toContain(col);
       expect(isDeniedColumn(col)).toBe(true);

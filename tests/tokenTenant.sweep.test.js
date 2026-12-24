@@ -277,7 +277,7 @@ describe('every verify is checked', () => {
 describe('every function that takes a tenant is handed one by its callers', () => {
   const allCalls = (name) => everywhere(name).filter((c) => !new RegExp(`function\\s+${name.split('.').pop()}\\($`).test(SRC.get(c.file).slice(0, SRC.get(c.file).indexOf(c.text) + name.length + 1).slice(-(name.length + 10))));
 
-  test('verifyElevationToken: nine callers, each passing its request\'s or its ctx\'s tenant', () => {
+  test('verifyElevationToken: eight callers, each passing its request\'s or its ctx\'s tenant; elevationPasswordVersion: one', () => {
     const cs = allCalls('verifyElevationToken').filter((c) => !/^verifyElevationToken\(token, userId, tenant\)$/.test(c.text));
     expect(cs.map((c) => [c.file, c.text.replace(/\s+/g, ' ').split(',').pop().trim()]).sort()).toEqual([
       ['lib/auth.superuser.js', 'req.tenant)'],
@@ -285,11 +285,15 @@ describe('every function that takes a tenant is handed one by its callers', () =
       ['routes/api.mail.js', 'req.tenant)'],
       ['routes/api.mailboxes.js', 'req.tenant)'],
       ['routes/api.mcpOauthConnections.js', 'req.tenant)'],
-      ['routes/api.mcpOauthConsent.js', 'req.tenant)'],
       ['routes/api.phoneComms.js', 'req.tenant)'],
       ['services/casey/loop.js', 'tenant)'],
       ['services/casey/tools/whoami.js', 'ctx.tenant)'],
     ]);
+    // The same token, asked WHICH password it was checked against (the AI-app consent). Both go through the one verify.
+    const at = allCalls('elevationPasswordVersion').filter((c) => !/^elevationPasswordVersion\(token, userId, tenant\)$/.test(c.text));
+    expect(at.map((c) => [c.file, c.text.replace(/\s+/g, ' ').split(',').pop().trim()])).toEqual([['routes/api.mcpOauthConsent.js', 'req.tenant)']]);
+    const su = SRC.get('lib/auth.superuser.js');
+    expect(su.match(/elevationPayload\(token, userId, tenant\)/g)).toHaveLength(3);   // its definition, and the two that ask it
   });
 
   test('Casey\'s ctx carries the request\'s tenant from both builders, and the turn hands it to the context block', () => {
@@ -301,7 +305,7 @@ describe('every function that takes a tenant is handed one by its callers', () =
 
   test('mintElevationToken, verifyPin, the upload ticket and the booking signature: every caller names req.tenant', () => {
     expect(allCalls('mintElevationToken').filter((c) => c.file !== 'lib/auth.superuser.js').map((c) => [c.file, c.text]))
-      .toEqual([['routes/admin.elevate.js', 'mintElevationToken(req.auth.userId, req.tenant)']]);
+      .toEqual([['routes/admin.elevate.js', 'mintElevationToken(req.auth.userId, req.tenant, passwordVersion)']]);
     expect(everywhere('portalAuth.verifyPin').map((c) => [c.file, /\btenant: req\.tenant,?\s*\}\)$/.test(c.text)]))
       .toEqual([['routes/portal.auth.js', true]]);
     expect(everywhere('tickets.sign').map((c) => [c.file, /\}, undefined, ticketOwner\)$/.test(c.text)])).toEqual([['routes/api.documents.js', true]]);
@@ -310,8 +314,8 @@ describe('every function that takes a tenant is handed one by its callers', () =
       /router\.post\('\/api\/documents\/upload-link', jwtOrApiKey, async \(req, res\) => \{\s*try \{\s*const ticketOwner = require\('\.\.\/lib\/tokenTenant'\)\.ofRequest\(req\);/);
     // the elevation is minted before its audit row is written
     const elevate = SRC.get('routes/admin.elevate.js');
-    expect(elevate.indexOf('const token = mintElevationToken(req.auth.userId, req.tenant);')).toBeGreaterThan(0);
-    expect(elevate.indexOf('const token = mintElevationToken(req.auth.userId, req.tenant);')).toBeLessThan(elevate.indexOf("status: 'elevated'"));
+    expect(elevate.indexOf('const token = mintElevationToken(req.auth.userId, req.tenant, passwordVersion);')).toBeGreaterThan(0);
+    expect(elevate.indexOf('const token = mintElevationToken(req.auth.userId, req.tenant, passwordVersion);')).toBeLessThan(elevate.indexOf("status: 'elevated'"));
     expect(everywhere('tickets.verify').map((c) => [c.file, c.text])).toEqual([['routes/api.documents.js', 'tickets.verify(b.ticket, req.tenant)']]);
     const booking = SRC.get('routes/booking.js');
     expect(calls(booking, 'signTs').map((c) => c.text).sort()).toEqual(['signTs(ts, owner)', 'signTs(ts, req.tenant)', 'signTs(ts, tenant)']);

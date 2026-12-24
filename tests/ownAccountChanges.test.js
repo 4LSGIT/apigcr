@@ -49,7 +49,7 @@ function makeDb() {
       const row = (id) => (d.users[id] ? [{ ...d.users[id] }] : []);
       if (f === 'SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
       if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
-      if (f === 'SELECT password_hash FROM users WHERE user = ?') return [row(params[0]).map((u) => ({ password_hash: u.password_hash })), []];
+      if (f === 'SELECT password_hash, password_version FROM users WHERE user = ?') return [row(params[0]).map((u) => ({ password_hash: u.password_hash, password_version: u.password_version || 0 })), []];
       if (f === 'SELECT * FROM users WHERE user = ?') return [row(params[0]), []];
       if (f === 'SELECT user FROM users WHERE username = ? AND user != ?') return [[], []];
       if (f === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [params[0] === 'ops@4lsg.com' ? [{ id: 1 }] : [], []];
@@ -64,9 +64,12 @@ function makeDb() {
         if (/reset_token = NULL, reset_expires = NULL/.test(f)) d.users[id].reset_token = null;
         return [{ affectedRows: 1 }, []];
       }
-      if (f === 'UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?') {
+      if (f === 'UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ? AND password_version = ?') {
+        const u = d.users[params[1]];
+        if (d.changedMeanwhile) u.password_version = (u.password_version || 0) + 1;   // another change finished while this one hashed
+        if ((u.password_version || 0) !== params[2]) return [{ affectedRows: 0 }, []];
         d.updates.push({ sql: f, params: [...params] });
-        Object.assign(d.users[params[1]], { password_hash: params[0], reset_token: null });
+        Object.assign(u, { password_hash: params[0], reset_token: null, password_version: (u.password_version || 0) + 1 });
         return [{ affectedRows: 1 }, []];
       }
       if (f === 'UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?') { d.updates.push({ sql: f, params: [...params] }); d.users[params[1]].recovery_email = params[0]; return [{ affectedRows: 1 }, []]; }
@@ -299,10 +302,22 @@ describe('POST /api/auth/change-password', () => {
     expect(db.audits[0].raw).not.toContain('not it');
   });
 
+  test('the password moved while this change was being made: 409, nothing written, not audited as changed', async () => {
+    db.users[7].password_version = 3;
+    const before = db.users[7].password_hash;
+    db.changedMeanwhile = true;
+    const r = await changePw();
+    expect([r.status, r.json.error]).toEqual([409, 'Your password was changed while this was in progress. Sign in again and retry.']);
+    expect([db.updates, db.users[7].password_hash === before]).toEqual([[], true]);
+    expect(db.audits.map((a) => a.status)).toEqual([]);
+  });
+
   test('the right one: the new hash is stored, a pending reset link dies, one audit row that holds neither password', async () => {
+    db.users[7].password_version = 3;
     const r = await changePw();
     expect(r.status).toBe(200);
     expect(db.updates).toHaveLength(1);
+    expect(db.updates[0].params.slice(1)).toEqual([7, 3]);          // only while the password just checked is still the one in place
     expect(await bcrypt.compare('a new password', db.users[7].password_hash)).toBe(true);
     expect(db.users[7].reset_token).toBe(null);
     expect(db.audits.map((a) => [a.tool, a.userId, a.status])).toEqual([['users', 7, 'password_changed']]);
@@ -356,7 +371,8 @@ describe('a changed password ends the AI-app connections made under the old one'
     const r = await changePw({});
     expect(r.status).toBe(200);
     expect(state()).toEqual([[21, 'password_change', 7], [22, null, null], [23, 'password_change', 7]]);
-    expect(db.order).toEqual(['grants:7', 'password']);
+    expect(db.order).toEqual(['password', 'grants:7']);   // one transaction: the hash first, then the connections
+    expect(db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
     expect(ended().map((a) => [a.tool, a.userId, a.details])).toEqual([['mcpOauth', 7, { reason: 'password_change', user: 7, grants: [21, 23] }]]);
   });
 
@@ -372,8 +388,9 @@ describe('a changed password ends the AI-app connections made under the old one'
   test('the connections cannot be ended → the old password stands', async () => {
     seed();
     db.g.failNext = new Error('db down');
-    const before = db.users[7].password_hash;
     expect((await changePw({})).status).toBe(500);
-    expect([db.users[7].password_hash === before, db.order, db.tx.committed]).toEqual([true, ['grants:7'], 0]);
+    // the hash was written inside the transaction that failed: rolled back with it (this fake cannot undo; the real engine: tests/mcpOauthP1a4.mysql.test.js)
+    expect([db.order, db.tx]).toEqual([['password', 'grants:7'], { begun: 1, committed: 0, rolledBack: 1 }]);
+    expect(db.audits.filter((a) => a.status === 'password_changed')).toEqual([]);
   });
 });

@@ -130,7 +130,7 @@ const ALLOWED_TABLES = [
 // fields become resolvable as named cf_ columns once S3's virtual columns
 // exist.
 const BLOCKED_COLUMNS = {
-  users: ['password', 'password_hash', 'reset_token', 'reset_expires', 'recovery_email'],
+  users: ['password', 'password_hash', 'reset_token', 'reset_expires', 'recovery_email', 'password_version'],
   cases: ['custom'],
   contacts: ['custom'],
 };

@@ -12,7 +12,10 @@
 //   g.failNext = new Error('db down');       // the next grant SELECT throws
 //
 // d.order records 'grants:<userId>' when the grants are read, so a test can
-// assert the connections ended BEFORE the route's own UPDATE.
+// assert the order against the route's own UPDATE: connections ended BEFORE a
+// disable; for a password, the hash written FIRST and the grants ended after
+// it in the same transaction (replacePassword — d.tx counts it; this fake
+// cannot undo a write, so a rollback is read from d.tx.rolledBack).
 'use strict';
 
 function grantsFake(d) {

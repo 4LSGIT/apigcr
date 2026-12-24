@@ -115,10 +115,11 @@ async function revokeGrant(conn, grantId, reason, by = null) {
  * that is itself revoking the grant: a deadlock, found in review.) A deadlock
  * all the same is re-run once. → the ids ended (often none).
  * A grant approved after the read is not seen: see ref/MCP_OAUTH_DESIGN.md §12.
- * reason: 'password_change' | 'user_disabled' | 'user' | 'admin'. by: users.user, or null for the system.
+ * reason: 'user_disabled' | 'user' | 'admin'. by: users.user, or null for the system.
+ * (A password change does not come through here: replacePassword, below, ends
+ * the grants in the transaction that writes the hash.)
  * Callers run this BEFORE the change it guards and let a failure stop that
- * change: a password that changed while a connection lived on is the outcome
- * to avoid, and one ended for a change that then failed costs a reconnect.
+ * change; a connection ended for a change that then failed costs a reconnect.
  */
 async function revokeUserGrants(db, userId, reason, by = null) {
   if (!Number.isInteger(userId) || userId < 0) throw new Error('revokeUserGrants: a user id is required');
@@ -133,6 +134,62 @@ async function revokeUserGrants(db, userId, reason, by = null) {
       ended.push(r.id);
     }
     return ended;
+  }, { retries: 1 }));
+}
+
+/**
+ * Write a person's NEW password hash and end every connection made under the
+ * old one — ONE transaction (P1a-4c). → { found, ended: [grant ids] }
+ *
+ * The first statement is the UPDATE of the users row: the hash, the cleared
+ * reset link, and password_version + 1, together. That takes the row's
+ * exclusive lock, which waits for every approval already past its read of the
+ * row (approveRequest reads it FOR SHARE), so each such approval has committed
+ * its grant before the list of grants is read here — and is ended with the
+ * rest. An approval that reads the row after this commits sees the new
+ * version and refuses any sign-in or step-up checked against the old one,
+ * whenever its token was signed. Nothing survives the change, and nothing
+ * made with the old password can be made after it.
+ *
+ * only: what the caller's own check rested on, re-tested IN the UPDATE — the
+ * routes check first and then spend a slow hash, and the row may have moved
+ * meanwhile. { version } — the password_version read with the current hash
+ * that was just verified (a person changing their own); { resetToken } — the
+ * emailed link, still stored and unexpired. No row matched → found: false,
+ * nothing written: a change that lost to another one never overwrites it. An
+ * admin's set-password passes nothing: it replaces whatever is there.
+ *
+ * A failure anywhere rolls the password back with the rest: neither "new
+ * password, old connections alive" nor "connections ended for a change that
+ * failed". Grants are locked by primary key, as everywhere in this file.
+ * by: users.user, or null (the emailed reset link).
+ */
+async function replacePassword(db, userId, hash, by = null, only = {}) {
+  if (!Number.isInteger(userId) || userId < 0) throw new Error('replacePassword: a user id is required');
+  if (typeof hash !== 'string' || !hash) throw new Error('replacePassword: a hash is required');
+  const keys = Object.keys(only);
+  let cond = ''; const extra = [];
+  if (keys.length === 1 && keys[0] === 'version' && Number.isInteger(only.version) && only.version >= 0) {
+    cond = ' AND password_version = ?'; extra.push(only.version);
+  } else if (keys.length === 1 && keys[0] === 'resetToken' && typeof only.resetToken === 'string' && only.resetToken) {
+    cond = ' AND reset_token = ? AND reset_expires > NOW()'; extra.push(only.resetToken);
+  } else if (keys.length) {
+    throw new Error('replacePassword: only takes { version } or { resetToken }');
+  }
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    const [w] = await conn.query(
+      `UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?${cond}`,
+      [hash, userId, ...extra]);
+    if (!w.affectedRows) return { found: false, ended: [] };
+    const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    const ended = [];
+    for (const r of rows) {
+      const [[g]] = await conn.query(`SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [r.id]);
+      if (!g || g.revoked_at) continue;            // ended by someone else since the read
+      await revokeGrant(conn, r.id, 'password_change', by);
+      ended.push(r.id);
+    }
+    return { found: true, ended };
   }, { retries: 1 }));
 }
 
@@ -448,9 +505,11 @@ async function readRequest(db, requestId) {
  * step-up, which levels are offered); this function only refuses what can
  * never be right: an unknown, expired or already-answered request, a request
  * made on another app host, an unauthorized user, no level, an unknown or
- * repeated level.
+ * repeated level — and a password that is no longer the person's: the caller
+ * says which users.password_version the sign-in (or step-up) behind this was
+ * checked against, and it must be the row's, read under a share lock.
  *
- * p: { requestId, userId, host, levels: string[], resetRiskAck?: boolean }
+ * p: { requestId, userId, host, levels: string[], resetRiskAck?: boolean, passwordVersion?: integer (absent = 0) }
  * → { ok, grantId, redirectUrl } | { ok:false, reason }
  */
 async function approveRequest(db, p) {
@@ -463,8 +522,15 @@ async function approveRequest(db, p) {
     if (r.used_at) return refuse('request_used');
     if (Number(r.expired)) return refuse('request_expired');
     if (p.host !== r.host) return refuse('host_mismatch');
-    const [[u]] = await conn.query(`SELECT user_auth FROM users WHERE user = ?`, [p.userId]);
+    // FOR SHARE: a password change (replacePassword) takes this row's exclusive lock first and so waits for
+    // us — whatever is approved here is committed before that change lists the grants to end.
+    const [[u]] = await conn.query(`SELECT user_auth, password_version FROM users WHERE user = ? FOR SHARE`, [p.userId]);
     if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
+    // The password this approval rests on (the sign-in's, or a superuser's step-up's) is the CURRENT one.
+    // Equality of a number read with the hash, not a comparison of times. Absent = 0: a token from before
+    // the claim counts only while the row still reads 0 — no change by this code since the column was added.
+    const proven = p.passwordVersion === undefined ? 0 : p.passwordVersion;
+    if (!Number.isInteger(proven) || proven !== Number(u.password_version)) return refuse('password_changed');
 
     const [g] = await conn.query(
       `INSERT INTO mcp_grants (user_id, mcp_client_id, auth_request_id, redirect_uri, resource, host, jwt_version, reset_risk_ack_at)
@@ -507,5 +573,5 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
-  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
+  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

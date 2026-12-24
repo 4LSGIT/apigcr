@@ -58,7 +58,7 @@ const bcrypt  = require('bcrypt');
 const router  = express.Router();
 const { superuserOnlyFor, auditAdminAction, isSuperuser, rowIsSuperuser } = require('../lib/auth.superuser');
 const { norm, superuserResetInside } = require('../lib/resetAddress');
-const { endConnections } = require('../lib/mcpOauthUserRevoke');
+const { endConnections, setPassword } = require('../lib/mcpOauthUserRevoke');
 
 const TOOL = 'users';
 const BCRYPT_ROUNDS = 12;
@@ -473,8 +473,11 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
       return res.status(rule.status).json({ status: 'error', code: rule.code, message: wasOff ? ENABLE_RULE : rule.message });
     }
 
-    // Disabled through the Edit form: the same end as the Disable button's.
-    if (clean.user_auth !== undefined && authStatus(clean.user_auth) !== 'authorized' && authStatus(existing.user_auth) === 'authorized') {
+    // Disabled through the Edit form: the same end as the Disable button's —
+    // the connections first, then (below) the hash and any reset link cleared
+    // and password_version + 1, in the one UPDATE.
+    const disabling = clean.user_auth !== undefined && authStatus(clean.user_auth) !== 'authorized' && authStatus(existing.user_auth) === 'authorized';
+    if (disabling) {
       await endConnections(req, id, 'user_disabled');
     }
 
@@ -483,9 +486,10 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
     const vals = keys.map(k => clean[k]);
     // A reset link already mailed to the old staff address dies with the
     // change — moving someone off an address is often WHY it is changed.
-    if (clean.email !== undefined && norm(clean.email) !== norm(existing.email)) {
+    if (disabling || (clean.email !== undefined && norm(clean.email) !== norm(existing.email))) {
       sets += ', reset_token = NULL, reset_expires = NULL';
     }
+    if (disabling) sets += ', password_hash = NULL, password_version = password_version + 1';
     await req.db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
 
     audit(req, 'user_updated', { target_user_id: id, changed: clean });
@@ -509,18 +513,11 @@ router.post('/api/admin/users/:id/set-password', ...superuserOnlyFor(TOOL), asyn
 
   try {
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    // A new password ends the AI-app connections made under the old one —
-    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
-    await endConnections(req, id, 'password_change');
-    const [r] = await req.db.query(
-      `UPDATE users
-       SET password_hash = ?,
-           reset_token = NULL,
-           reset_expires = NULL
-       WHERE user = ?`,
-      [hash, id]
-    );
-    if (!r.affectedRows) return res.status(404).json({ status: 'error', message: 'User not found' });
+    // One transaction (lib/mcpOauthUserRevoke.js setPassword): the new hash,
+    // any reset link cleared, password_version + 1, and the AI-app
+    // connections made under the old password ended.
+    const r = await setPassword(req, id, hash);
+    if (!r.found) return res.status(404).json({ status: 'error', message: 'User not found' });
 
     audit(req, 'password_set', { target_user_id: id }); // never log the value
     res.json({ status: 'success', user: id, message: 'Password set' });
@@ -548,6 +545,7 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
       `UPDATE users
        SET user_auth = 'disabled',
            password_hash = NULL,
+           password_version = password_version + 1,
            reset_token = NULL,
            reset_expires = NULL
        WHERE user = ?`,

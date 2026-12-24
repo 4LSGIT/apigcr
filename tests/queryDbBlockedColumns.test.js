@@ -25,6 +25,7 @@ function stubDb(rows = []) {
 
 const BLOCKED = [
   ['users', 'password'], ['users', 'password_hash'], ['users', 'reset_token'],
+  ['users', 'password_version'], ['users', 'recovery_email'],
   ['contacts', 'contact_token'], ['contacts', 'custom'], ['cases', 'custom'],
   ['appts', 'appt_manage_token'], ['tasks', 'task_action_token'],
 ];

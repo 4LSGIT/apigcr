@@ -96,9 +96,9 @@ function makeDb(name) {
       const f = flat(sql);
       db.calls.push({ sql: f, params });
       if (/FROM users WHERE username = \?/.test(f)) {
-        return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: HASH }], []];
+        return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: HASH, password_version: 5 }], []];
       }
-      if (/^SELECT password_hash FROM users WHERE user = \?/.test(f)) return [[{ password_hash: HASH }], []];
+      if (/^SELECT password_hash, password_version FROM users WHERE user = \?/.test(f)) return [[{ password_hash: HASH, password_version: 5 }], []];
       if (/FROM users WHERE user = \? LIMIT 1/.test(f)) {
         return Number(params[0]) === 6
           ? [[{ user: 6, username: 'IT', user_name: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it' }], []]
@@ -225,6 +225,9 @@ describe('the mints stamp the request\'s tenant, and every token expires', () =>
       const p = jwt.verify(r.json.token, SECRET);
       expect(p.tn).toBe(id);
       expect(p).toMatchObject({ sub: 6, username: 'IT', aud: 'staff', roles: ['su', 'it'] });
+      // which password it was checked against: users.password_version, from the SAME row as the hash (P1a-4c)
+      expect(p.pwv).toBe(5);
+      expect(dbs[on].calls.filter((c) => /FROM users WHERE username = \?/.test(c.sql)).map((c) => c.sql)).toEqual(['SELECT user, username, user_type, user_auth, roles, password_hash, password_version FROM users WHERE username = ?']);
       expect(Number.isInteger(p.exp)).toBe(true);
       expect(p.exp - p.iat).toBe(24 * 3600);
       // and it opens this tenant, not the other
@@ -270,6 +273,7 @@ describe('the mints stamp the request\'s tenant, and every token expires', () =>
       expect(r.status).toBe(200);
       const p = jwt.verify(r.json.token, SECRET);
       expect(p).toMatchObject({ sub: '6', aud: 'su-elev', tn: id });
+      expect(p.pwv).toBe(5);   // the version read with the hash it was checked against (P1a-4c)
       expect(p.exp - p.iat).toBe(15 * 60);
       expect((await send(on, 'GET', '/site/elevation', { token: staffToken(on), elevation: r.json.token })).status).toBe(200);
     });

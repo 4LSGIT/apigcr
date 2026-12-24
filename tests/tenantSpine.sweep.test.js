@@ -150,7 +150,7 @@ const PROP_READERS = {
     'const rec = await apiKeys.lookup(req.db, machine, req.tenant);',
   ],
   'routes/admin.elevate.js': [
-    'const token = mintElevationToken(req.auth.userId, req.tenant);',
+    'const token = mintElevationToken(req.auth.userId, req.tenant, passwordVersion);',
   ],
   'routes/api.documents.js': [
     'const claim = tickets.verify(b.ticket, req.tenant);   // throws 400 on anything wrong',
@@ -166,7 +166,7 @@ const PROP_READERS = {
     "if (!stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant)) return true;",
   ],
   'routes/api.mcpOauthConsent.js': [
-    "if (rowIsSuperuser(user) && stepupEnabled() && !verifyElevationToken(req.headers['x-su-elevation'], userId, req.tenant)) {",
+    "const elevated = needsStepup ? elevationPasswordVersion(req.headers['x-su-elevation'], userId, req.tenant) : null;",
   ],
   'routes/api.phoneComms.js': [
     "return !stepupEnabled() || verifyElevationToken(req.headers['x-su-elevation'], req.auth.userId, req.tenant);",

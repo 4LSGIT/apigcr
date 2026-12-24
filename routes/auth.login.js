@@ -37,7 +37,7 @@ router.post("/login", loginLimiter, async (req, res) => {
     // Fetch user by username
     const [rows] = await req.db.query(
       `
-      SELECT user, username, user_type, user_auth, roles, password_hash
+      SELECT user, username, user_type, user_auth, roles, password_hash, password_version
       FROM users
       WHERE username = ?
       `,
@@ -73,7 +73,12 @@ router.post("/login", loginLimiter, async (req, res) => {
         // it as a comma-joined string.
         aud: "staff",
         roles: (user.roles || "").split(",").filter(Boolean),
-        ver: parseInt(process.env.JWT_VERSION || 1) // optional global logout
+        ver: parseInt(process.env.JWT_VERSION || 1), // optional global logout
+        // Which password this sign-in was checked against: users.password_version, read in the
+        // SAME row as the hash above. The AI-app consent requires it to be the current one
+        // (services/mcpOauthTokens.approveRequest) — a time would not do: this token is signed
+        // after the compare, so a sign-in racing a password change would carry a later time.
+        pwv: Number(user.password_version) || 0
       }, tokenTenant.ofRequest(req)),   // T6: the tenant this login belongs to
       process.env.JWT_SECRET,
       { expiresIn: "24h" }

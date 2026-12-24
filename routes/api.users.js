@@ -26,7 +26,7 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { goesBy } = require('../lib/staffName');
 
 // Fields to strip from user responses
-const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires', 'recovery_email'];
+const USER_STRIP = ['password', 'password_hash', 'reset_token', 'reset_expires', 'recovery_email', 'password_version'];
 
 function stripUser(row) {
   if (!row) return row;

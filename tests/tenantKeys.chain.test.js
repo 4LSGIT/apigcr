@@ -58,7 +58,7 @@ const mockPool = (name) => {
       if (/FROM users WHERE username = \?/.test(f)) {
         return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
       }
-      if (/^SELECT password_hash FROM users WHERE user = \?/.test(f)) return [[{ password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
+      if (/^SELECT password_hash, password_version FROM users WHERE user = \?/.test(f)) return [[{ password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
       if (/FROM api_keys WHERE key_hash = \?/.test(f)) {
         const raw = Object.keys(mockKeys[name] || {}).find((k) => mockHash(k) === params[0]);
         return [raw ? [{ revoked_at: null, expires_at: null, ...mockKeys[name][raw] }] : [], []];
