@@ -24,7 +24,9 @@
  * ── GATED ON YC_TEST_MYSQL_URL — SKIPPED OTHERWISE ──────────────────────────
  * A THROWAWAY database whose name ends in _test, loaded with ref/database.sql
  * BEFORE this slice's column (timezone tables loaded — the log triggers
- * CONVERT_TZ):
+ * CONVERT_TZ). An EMPTY database is not enough — this twin builds no table:
+ *   mysql -h127.0.0.1 -P3379 -uroot -e "CREATE DATABASE yc_tem_test"
+ *   mysql -h127.0.0.1 -P3379 -uroot yc_tem_test < ref/database.sql
  *   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_tem_test npx jest --runInBand tests/taskEmailMode.mysql.test.js
  * It drops users.task_email_mode first when present (so run 1 is a real
  * apply) and deletes the users 0/5/6/7, tasks 990001+ and the app_settings
@@ -91,6 +93,13 @@ maybe('task email mode on real MySQL', () => {
     conn = await mysql.createConnection(cfg);
     await conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`);
     jest.spyOn(console, 'log').mockImplementation(() => {});
+    // This twin builds nothing: without ref/database.sql loaded, say so here rather
+    // than fail all 17 tests on "Table '….tasks' doesn't exist".
+    const [[loaded]] = await conn.query(`SELECT COUNT(*) AS n FROM information_schema.TABLES
+                                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('users', 'tasks', 'app_settings')`);
+    if (Number(loaded.n) !== 3) {
+      throw new Error('taskEmailMode.mysql: the database is not loaded — run `mysql … <db> < ref/database.sql` first (see this file\'s header)');
+    }
     // run 1 must be a real apply
     const [[has]] = await conn.query(`SELECT COUNT(*) AS n FROM information_schema.COLUMNS
                                        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'task_email_mode'`);

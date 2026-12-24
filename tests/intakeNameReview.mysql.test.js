@@ -73,7 +73,7 @@ const d = TWIN.ok ? describe : describe.skip;
 const REPO = path.join(__dirname, '..');
 const TABLES = ['users', 'app_settings', 'contacts', 'contact_phones', 'contact_emails',
   'contact_addresses', 'field_defs', 'tasks', 'log',
-  'cases'];   // read by taskService.getTask's link join
+  'cases', 'mail_messages', 'events'];   // read by taskService.getTask's link joins
 const TRIGGER_TABLES = ['contacts', 'tasks'];
 
 // CREATE TABLE + its ALTER blocks, line-based (COMMENTs contain ';').

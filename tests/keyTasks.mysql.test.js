@@ -10,8 +10,9 @@
  * A scratch server only: the URL needs an explicit port that is not 3306 and a
  * database matching /^[a-z0-9_]+_test$/ (tests/helpers/twinUrl.js), or the
  * suite is skipped with nothing connected. This suite DROPS and recreates tasks,
- * log, scheduled_jobs, app_settings (production DDL from ref/database.sql —
- * i.e. the PRE-D3 schema), readonly_api_keys, admin_audit_log,
+ * log, scheduled_jobs, app_settings, mail_messages, events (production DDL from
+ * ref/database.sql, with D3's column and index dropped again — i.e. the PRE-D3
+ * schema), readonly_api_keys, admin_audit_log,
  * jwt_api_audit_log, users, contacts, cases. Needs the tz tables
  * (mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -uroot mysql): log rows are
  * dated with CONVERT_TZ(…, 'EST5EDT').
@@ -105,13 +106,20 @@ d('D3 session-key tasks on real MySQL', () => {
 
   beforeAll(async () => {
     pool = mysql.createPool({ ...TWIN.config, connectionLimit: 30, timezone: 'Z' });
-    const PROD = ['tasks', 'log', 'scheduled_jobs', 'app_settings'];
+    // mail_messages, events: taskService's task SELECT LEFT JOINs them (task_link_type 'email' / 'event').
+    const PROD = ['tasks', 'log', 'scheduled_jobs', 'app_settings', 'mail_messages', 'events'];
     await q('SET FOREIGN_KEY_CHECKS = 0');
     for (const t of [...PROD, 'readonly_api_keys', 'admin_audit_log', 'jwt_api_audit_log', 'users', 'contacts', 'cases']) {
       await q(`DROP TABLE IF EXISTS \`${t}\``);
     }
     await q('SET FOREIGN_KEY_CHECKS = 1');
     for (const s of schemaFor(PROD)) await q(s);
+    // ref/database.sql is the LIVE schema, and D3 has been applied there: take the
+    // migration's column and index back off, so the suite starts PRE-D3 and the
+    // script's first run is a real apply.
+    expect((await q("SHOW INDEX FROM tasks WHERE Key_name = 'idx_tasks_session_key'")).length).toBe(2);
+    await q('ALTER TABLE tasks DROP INDEX idx_tasks_session_key, DROP COLUMN task_session_key_id');
+    expect(await q("SHOW COLUMNS FROM tasks LIKE 'task_session_key_id'")).toHaveLength(0);
     await q(`CREATE TABLE readonly_api_keys (
       id int NOT NULL AUTO_INCREMENT PRIMARY KEY,
       key_hash char(64) NOT NULL UNIQUE, key_prefix varchar(16) NOT NULL, label varchar(255) NOT NULL,
@@ -251,7 +259,10 @@ d('D3 session-key tasks on real MySQL', () => {
       expect(await script.run(conn, { apply: true, log: L.log })).toEqual({ ok: true });
       expect(goLine(L.out)[0]).toMatch(/^GO — the migration is already applied/);
     } finally { conn.release(); }
-  });
+  // information_schema.innodb_tables is read four times here (twice by the script) and
+  // is a scan of EVERY table on the server: seconds each on a scratch server that holds
+  // hundreds of leftover *_test databases — past jest's 5 s default, with nothing wrong.
+  }, 60000);
 
   // ── the scope gate ────────────────────────────────────────────────────────
 

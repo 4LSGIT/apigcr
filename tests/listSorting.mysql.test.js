@@ -49,7 +49,7 @@ const d = TWIN.ok ? describe : describe.skip;
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['users', 'brands', 'contacts', 'cases', 'case_relate', 'appts', 'events', 'tasks', 'contact_roles', 'field_defs'];
+const TABLES = ['users', 'brands', 'contacts', 'cases', 'case_relate', 'appts', 'events', 'tasks', 'mail_messages', 'contact_roles', 'field_defs'];
 
 // createDef/updateDef schedule the S3 reconciler post-commit (fire-and-forget
 // ALTERs); on this twin that would race the tests' own DDL — stub it out.
