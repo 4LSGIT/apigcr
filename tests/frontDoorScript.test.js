@@ -1088,6 +1088,44 @@ describe('prove', () => {
     expect(r.calls.filter((c) => c.key)).toEqual([]);
   });
 
+  // ── the tenant the origin entered the request as (tenancy T8c) ──
+  describe('the tenant the origin entered the request as: a line without --tenant, a proof with it', () => {
+    test('no --tenant: the tenant is said, and is no proof', async () => {
+      const r = await prove();
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/· the origin entered the request as tenant 1 \(4lsg\) — give --tenant <slug> to make that a proof/);
+      expect(r.text).not.toMatch(/✓ the origin entered the request as/);
+    });
+
+    test('--tenant <the slug the origin names>: a ✓, GO', async () => {
+      const r = await prove({}, undefined, ['prove', '--host', HOST, '--tenant', '4lsg']);
+      expectOneVerdict(r, true);
+      expect(r.text).toMatch(/✓ the origin entered the request as tenant 1 \(4lsg\)/);
+    });
+
+    test.each([
+      ['another tenant\'s slug', (j) => { j.tenant = { id: 2, slug: 'firm-two' }; }, /✗ tenant: the origin entered the request as tenant 2 \(firm-two\), not as "4lsg"/],
+      ['no tenant', (j) => { j.tenant = null; }, /✗ tenant: the origin entered the request as no tenant \(the answer names none\), not as "4lsg"/],
+      ['an answer from before the field existed', (j) => { delete j.tenant; }, /✗ tenant: the origin entered the request as no tenant/],
+      ['a slug that is no string', (j) => { j.tenant = { id: 1, slug: ['4lsg'] }; }, /✗ tenant: the origin entered the request as no tenant/],
+      ['an id that is no number', (j) => { j.tenant = { id: '1', slug: '4lsg' }; }, /✗ tenant: the origin entered the request as no tenant/],
+    ])('--tenant 4lsg and the origin names %s: a ✗ and a NO-GO', async (_n, bend, re) => {
+      const r = await prove({ j: bend }, undefined, ['prove', '--host', HOST, '--tenant', '4lsg']);
+      expectOneVerdict(r, false);
+      expect(r.text).toMatch(re);
+      expect(r.verdicts[0]).toMatch(/tenant/);
+    });
+
+    test('--tenant belongs to prove --host, and is a slug', () => {
+      expect(FD.parseArgs(['prove', '--host', HOST, '--tenant', 'firm-two']).tenant).toBe('firm-two');
+      expect(FD.parseArgs(['prove', '--host', HOST]).tenant).toBe(null);
+      expect(() => FD.parseArgs(['prove', '--direct', '--tenant', '4lsg'])).toThrow(/--tenant belongs to prove --host/);
+      expect(() => FD.parseArgs(['check', '--host', HOST, '--tenant', '4lsg'])).toThrow(/--tenant belongs to prove --host/);
+      for (const bad of ['4LSG', 'a b', '-x', 'a_b', 'x'.repeat(64)]) expect(() => FD.parseArgs(['prove', '--host', HOST, '--tenant', bad])).toThrow(/--tenant is a tenant's slug/);
+      expect(() => FD.parseArgs(['prove', '--host', HOST, '--tenant'])).toThrow(/--tenant needs a value/);
+    });
+  });
+
   // ── an app host: the keyless question first, then the key only over a family that passed ──
   describe('an app host is asked without the key before anything carries it', () => {
     const hostCalls = (r) => r.calls.filter((c) => new URL(c.url).host === HOST);
@@ -2632,7 +2670,7 @@ describe('prove', () => {
 // one row by key; the writes and their predicates are on a real engine in the
 // twin). Any other statement throws.
 // ─────────────────────────────────────────────────────────────────────────────
-function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null, client = null, adopted = [], mark = true } = {}) {
+function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet = false, mode = null, client = null, adopted = [], mark = true, registry = null } = {}) {
   const calls = [];
   const host = (h, i) => ({ id: i + 1, hostname: h.hostname, role: h.role || 'app', is_primary: h.is_primary || 0, redirect_to_primary: h.redirect_to_primary || 0, brand_id: h.brand_id == null ? null : h.brand_id, status: h.status || 'active' });
   // `client` (hostname → Cloudflare's custom hostname id): the table AFTER scripts/hostsS5bCustomHostname.js — the
@@ -2651,6 +2689,19 @@ function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet =
       return [hosts.map(host).filter((h) => h.hostname === params[0]).map((h) => ({ ...h, cf_custom_hostname_id: client[h.hostname] == null ? null : client[h.hostname], cf_adopted_at: markOf(h.hostname) }))];
     }
     if (/^SET SESSION /.test(sql)) return [[]];
+    // the tenant registry (the two statements are lib.js's, text for text; the engine's answers are the ones measured on
+    // MySQL 8.4 — tests/frontDoorScript.mysql.test.js). `registry`: null = the server has no such schema, said the way
+    // the engine says it to an account that could see one; 'denied' = an account that cannot tell;
+    // { tenant: { id, slug, status }, hosts: { <hostname>: { tenant_id, role, status } } } = the registry
+    if (sql === 'SELECT id, slug, status, DATABASE() AS db FROM `yc_frontdoor_test_registry`.`tenants` WHERE db_name = DATABASE()') {
+      if (registry === null) throw Object.assign(new Error("Unknown database 'yc_frontdoor_test_registry'"), { code: 'ER_BAD_DB_ERROR', errno: 1049 });
+      if (registry === 'denied') throw Object.assign(new Error("SELECT command denied to user 'app'@'%' for table 'tenants'"), { code: 'ER_TABLEACCESS_DENIED_ERROR', errno: 1142 });
+      return [[{ ...registry.tenant, db: 'yc_frontdoor_test' }]];
+    }
+    if (registry && registry !== 'denied' && sql === 'SELECT hostname, tenant_id, role, kind, status FROM `yc_frontdoor_test_registry`.`tenant_hosts` WHERE hostname = ?') {
+      const r = (registry.hosts || {})[params[0]];
+      return [r ? [{ hostname: params[0], kind: 'platform', ...r }] : []];
+    }
     if (/`key` = 'app_url'/.test(sql)) return [appUrl == null ? [] : [{ v: appUrl }]];
     if (/`key` = 'front_door_mode'/.test(sql)) return [mode ? [{ v: mode }] : []];
     if (/information_schema\.COLUMNS .*'app_settings'/.test(sql)) return [[{ c: 'key', t: 'varchar', k: 'PRI' }, { c: 'value', t: 'text', k: '' }, { c: 'is_secret', t: 'tinyint', k: '' }, { c: 'updated_at', t: 'timestamp', k: '', x: 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP' }]];
@@ -2662,6 +2713,52 @@ function fakeConn({ appUrl = 'https://app.example.test', hosts = [], secretSet =
   };
   return { calls, query, end: async () => {} };
 }
+
+describe('every hosts write of scripts/frontDoor.js hands the tenant registry to lib (tenancy T8: the name is claimed in the same transaction)', () => {
+  const SRC = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'frontDoor.js'), 'utf8');
+  const LIB = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'front-door', 'lib.js'), 'utf8');
+  // the lib writes that insert a hosts row or change its status, and the argument position of the registry in each
+  const WRITES = { ensureAppHost: 3, ensurePublicHost: 4, ensurePortalHost: 4, ensureClientHost: 5, activateClientHost: 4, switchOffClientHost: 3 };
+  const callsOf = (name) => [...SRC.matchAll(new RegExp(`L\\.${name}\\(([^()]*)\\)`, 'g'))].map((m) => m[1].split(',').map((x) => x.trim()));
+
+  test('the list is every statement of lib that inserts a hosts row or sets its status', () => {
+    const fns = new Set();
+    // a status set anywhere in the SET list, not in the WHERE (adoption and release name status only there)
+    const re = /INSERT INTO hosts |UPDATE hosts SET (?:(?! WHERE )[^\n])*\bstatus = /g;
+    for (let m = re.exec(LIB); m; m = re.exec(LIB)) {
+      const before = LIB.slice(0, m.index);
+      const names = [...before.matchAll(/\nasync function (\w+)\(/g)];
+      fns.add(names[names.length - 1][1]);
+    }
+    // activateLocked is activateClientHost's body
+    expect([...fns].sort()).toEqual(['activateLocked', 'ensureAppHost', 'ensureClientHost', 'ensurePortalHost', 'ensurePublicHost', 'switchOffClientHost']);
+    for (const fn of fns) expect([fn, new RegExp(`\\nasync function ${fn}\\([^)]*\\breg\\)`).test(LIB)]).toEqual([fn, true]);
+  });
+
+  test.each(Object.entries(WRITES))('every call of L.%s passes the registry as argument %i — never fewer', (name, n) => {
+    const calls = callsOf(name);
+    expect(calls.length).toBeGreaterThan(0);
+    // every mention is a call this reader could parse: one with a nested parenthesis, or spread over lines, is not skipped
+    expect([name, SRC.split(`L.${name}`).length - 1]).toEqual([name, calls.length]);
+    expect(SRC).not.toMatch(new RegExp(`(?<!L\\.)\\b${name}\\(`));
+    for (const args of calls) {
+      expect([name, args.length]).toEqual([name, n]);
+      // `undefined` is written once, on purpose: a removal whose registry row refused still switches the hosts row off
+      expect(['reg', 'got.reg', 'undefined']).toContain(args[n - 1]);
+    }
+    if (name !== 'switchOffClientHost') expect(calls.some((a) => a[n - 1] === 'undefined')).toBe(false);
+  });
+
+  test('each of those functions writes the registry INSIDE its transaction: syncRegistryHost stands before every COMMIT', () => {
+    for (const fn of ['ensureAppHost', 'ensurePublicHost', 'ensurePortalHost', 'ensureClientHost', 'activateLocked', 'switchOffClientHost']) {
+      const start = LIB.indexOf(`\nasync function ${fn}(`);
+      const body = LIB.slice(start, LIB.indexOf('\n}\n', start));
+      const commits = body.split("await conn.query('COMMIT');");
+      expect(commits.length).toBeGreaterThan(1);
+      for (const before of commits.slice(0, -1)) expect([fn, /syncRegistryHost\(conn, reg, hostname, '(app|public|portal)', [^)]+\)[^\n]*\n\s*$/.test(before)]).toEqual([fn, true]);
+    }
+  });
+});
 
 describe('a row\'s role, read as the app reads it', () => {
   test('roleOf is lib/publicHosts.js roleOf, value for value', () => {
@@ -3026,6 +3123,62 @@ describe('check: what comes next', () => {
     return { f, request, requests, connect: async () => fakeConn({ appUrl: APP, secretSet: true, hosts: [{ hostname: H }], ...conn }) };
   }
   const check = async (w, argv = ['check', '--host', H], { cfg = configFile(), zones } = {}) => runMain([...argv, '--config', cfg], { runChild: w.f.run, request: w.request, connect: w.connect, zones });
+
+  describe('the tenant registry line: every hosts row against its row there — read-only, and never a verdict unless a name is another tenant\'s', () => {
+    const T1 = { id: 1, slug: 'firm-one', status: 'active' };
+    const run = async (registry, hosts = [{ hostname: H }]) => check(checkWorld({ conn: { registry, hosts } }));
+    const line = (r) => r.text.split('\n').filter((l) => /tenant registry/.test(l));
+
+    test('no registry on the server: no line at all', async () => {
+      expect(line(await run(null))).toEqual([]);
+    });
+
+    test('every row has its row there, this tenant\'s, same role and status: one ✓ line', async () => {
+      const r = await run({ tenant: T1, hosts: { [H]: { tenant_id: 1, role: 'app', status: 'active' } } });
+      expect(line(r)).toHaveLength(1);
+      expect(line(r)[0]).toMatch(/✓ tenant registry yc_frontdoor_test_registry\s+this database is tenant 1 \(firm-one, active\); every hosts row has its row there, this tenant's, same role and status/);
+      expectOneVerdict(r, true);
+    });
+
+    test.each([
+      ['no row there', {}, /firm\.example-platform\.test: no row there/],
+      ['another status there', { [H]: { tenant_id: 1, role: 'app', status: 'off' } }, /firm\.example-platform\.test: app, off there/],
+      ['another role there', { [H]: { tenant_id: 1, role: 'portal', status: 'active' } }, /firm\.example-platform\.test: portal, active there/],
+    ])('%s: a ! line naming the row and how it is put right, and the verdict is what it was', async (_n, hosts, re) => {
+      const r = await run({ tenant: T1, hosts });
+      expect(line(r)).toHaveLength(1);
+      expect(line(r)[0]).toMatch(/^\s*! tenant registry/);
+      expect(line(r)[0]).toMatch(re);
+      expect(line(r)[0]).toMatch(/writes its registry row when it is run again with --apply/);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe((await run(null)).verdicts[0]);
+    });
+
+    test('a hosts row whose name is ANOTHER tenant\'s in the registry: a ✗ and a NO-GO', async () => {
+      const r = await run({ tenant: T1, hosts: { [H]: { tenant_id: 2, role: 'app', status: 'active' } } });
+      expect(line(r)[0]).toMatch(/^\s*✗ tenant registry .* ANOTHER tenant's in the registry — firm\.example-platform\.test: tenant 2's there/);
+      expectOneVerdict(r, false);
+      expect(r.verdicts[0]).toMatch(/a line above is marked ✗/);
+    });
+
+    test('an account that cannot read the registry: a ! line saying it was NOT COMPARED, and the verdict is what it was', async () => {
+      const r = await run('denied');
+      expect(line(r)).toHaveLength(1);
+      expect(line(r)[0]).toMatch(/^\s*! tenant registry\s+NOT COMPARED — this database account cannot read the tenant registry yc_frontdoor_test_registry/);
+      expectOneVerdict(r, true);
+      expect(r.verdicts[0]).toBe((await run(null)).verdicts[0]);
+    });
+
+    test('nothing of it writes or locks', async () => {
+      const w = checkWorld({ conn: { registry: { tenant: T1, hosts: {} } } });
+      let conn;
+      const connect = w.connect;
+      w.connect = async () => { conn = await connect(); return conn; };
+      await check(w);
+      expect(conn.calls.filter((q) => /yc_frontdoor_test_registry/.test(q)).length).toBeGreaterThan(1);
+      expect(conn.calls.filter((q) => /INSERT|UPDATE|DELETE|START TRANSACTION|FOR UPDATE/.test(q))).toEqual([]);
+    });
+  });
 
   test('mode off, the log read and empty → GO pointing at step 4; every request went to the app, the host or Cloudflare\'s API with a GET', async () => {
     const w = checkWorld();

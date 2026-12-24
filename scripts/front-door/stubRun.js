@@ -156,6 +156,7 @@ function runStage(args, env, script = SCRIPT) {
   };
   const conn = await testDb.connect(DB_URL);
   await testDb.rebuild(conn);
+  await testDb.dropRegistry(conn);          // steps 1–15 run on a server with no tenant registry; step 16 makes one
   // the hosts table as it stands before this slice's migration, whatever the dump of the day holds (step 13 runs it)
   await testDb.withoutCustomHostnameColumn(conn);
   const slot = async (k) => { const [r] = await conn.query('SELECT `value` AS v, is_secret AS s FROM app_settings WHERE `key` = ?', [k]); return r[0] ? r[0] : null; };
@@ -1189,6 +1190,30 @@ function runStage(args, env, script = SCRIPT) {
     check('step 15: the API token went only to custom-hostname paths, in the Authorization header — never to a name', all15.filter((q) => JSON.stringify(q.headers).includes(API_TOKEN) || q.url.includes(API_TOKEN) || q.body.includes(API_TOKEN)).every((q) => /^\/client\/v4\/zones\/[0-9a-f]{32}\/custom_hostnames/.test(q.url) && q.headers.authorization === 'Bearer ' + API_TOKEN));
     check('step 15: the changing requests were exactly two POSTs and two DELETEs of custom hostnames on the platform zone', mutating(all15).map((q) => q.method).sort().join(' ') === 'DELETE DELETE POST POST' && mutating(all15).every((q) => new RegExp(`^/client/v4/zones/${pz.id}/custom_hostnames(/[0-9a-f-]{36})?$`).test(q.url)), mutating(all15).map((q) => q.method + ' ' + q.url).join(' ; '));
     check('step 15: both rows ended as they began in every column but updated_at', butId(await whole(FIRM_WWW)) === butId(wwwStart) && (await whole(FIRM_WWW)).cf_custom_hostname_id == null && butId(await whole(FIRM_PUB)) === butId(apexStart) && (await whole(FIRM_PUB)).cf_custom_hostname_id == null);
+
+    // ── 16. the tenant registry: a hosts row and the name's registry row, one transaction ──
+    {
+      const REG = L.TEST_REGISTRY;
+      const mark16 = stub.requests.length;
+      const NEW_APP = `second.${ZONE}`;
+      const TAKEN = `taken.${ZONE}`;
+      await testDb.rebuildRegistry(conn, [{ id: 1, slug: 'firm-one', dbName: L.TEST_DB }, { id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]);
+      await conn.query(`INSERT INTO \`${REG}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES (?, 2, 'app', 'platform', 'active')`, [TAKEN]);
+      const regOf = async (h) => (await conn.query(`SELECT tenant_id, role, kind, status FROM \`${REG}\`.tenant_hosts WHERE hostname = ?`, [h]))[0][0] || null;
+      const hostRow = async (h) => (await conn.query('SELECT role, status FROM hosts WHERE hostname = ?', [h]))[0][0] || null;
+      r = await stage('host (read-only), a registry on the server', ['host', '--host', NEW_APP], true);
+      check('the run names the tenant this database is and what --apply writes to the registry; nothing written', /the tenant registry yc_frontdoor_test_registry: this database is tenant 1 \(firm-one, active\)/.test(r.out) && r.out.includes(`registry: --apply also writes ${NEW_APP} as tenant 1's (app, platform, active)`) && (await hostRow(NEW_APP)) === null && (await regOf(NEW_APP)) === null);
+      r = await stage('host --apply, a registry on the server', ['host', '--apply', '--allow-unlanded', '--host', NEW_APP], true);
+      const made16 = await regOf(NEW_APP);
+      check('both rows written: the hosts row, and the name as tenant 1\'s in the registry', (await hostRow(NEW_APP)) !== null && !!made16 && Number(made16.tenant_id) === 1 && made16.role === 'app' && made16.kind === 'platform' && made16.status === 'active' && r.out.includes(`✓ registry: ${NEW_APP} written as tenant 1's (active)`));
+      r = await stage('host (read-only) of a name ANOTHER tenant holds', ['host', '--host', TAKEN], false);
+      check('refused read-only, naming the other tenant', /belongs to ANOTHER tenant in the tenant registry .*tenant 2/.test(r.last) && (await hostRow(TAKEN)) === null);
+      r = await stage('host --apply of a name ANOTHER tenant holds', ['host', '--apply', '--allow-unlanded', '--host', TAKEN], false);
+      const still16 = await regOf(TAKEN);
+      check('refused with --apply: no hosts row, and the registry row is still the other tenant\'s', /belongs to ANOTHER tenant in the tenant registry .*tenant 2/.test(r.last) && (await hostRow(TAKEN)) === null && Number(still16.tenant_id) === 2);
+      check('step 16 sent nothing that changes anything', mutating(stub.requests.slice(mark16)).length === 0);
+      await testDb.dropRegistry(conn);
+    }
 
     // ── across the whole run ──────────────────────────────────────────────────
     say('\n── across the whole run');

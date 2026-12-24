@@ -974,7 +974,7 @@ function hostRole(row) {
  * Make `hostname` an active app host. One transaction.
  * → { wrote: boolean, row } ; throws Stop on anything it will not overwrite.
  */
-async function ensureAppHost(conn, hostname) {
+async function ensureAppHost(conn, hostname, reg) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   await assertHostsShape(conn);
   await conn.query('START TRANSACTION');
@@ -982,11 +982,12 @@ async function ensureAppHost(conn, hostname) {
     const [rows] = await conn.query('SELECT id, hostname, role, is_primary, brand_id, status FROM hosts WHERE hostname = ? FOR UPDATE', [hostname]);
     const row = rows[0];
     if (row) {
-      await conn.query('COMMIT');
       if (roleOf(row) !== 'app') throw new Stop(`${hostname} is already a hosts row with role '${row.role}' (id ${row.id}) — a host has one role; nothing was written`);
       if (row.status !== 'active') throw new Stop(`${hostname} is an app row with status '${row.status}' (id ${row.id}) — set it active in the SU db console if that is meant; nothing was written`);
       if (row.brand_id != null) throw new Stop(`${hostname} is an app row carrying brand ${row.brand_id} (id ${row.id}) — an app host belongs to the firm; nothing was written`);
-      return { wrote: false, row };
+      const registry = await syncRegistryHost(conn, reg, hostname, 'app', 'active');
+      await conn.query('COMMIT');
+      return { wrote: false, row, registry };
     }
     const [r] = await conn.query(
       "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'app', 0, 0, NULL, 'active')", [hostname]);
@@ -995,11 +996,12 @@ async function ensureAppHost(conn, hostname) {
     if (!made || roleOf(made) !== 'app' || made.status !== 'active' || made.hostname !== hostname) {
       throw new Stop('the row read back is not the row that was inserted — nothing was committed');
     }
+    const registry = await syncRegistryHost(conn, reg, hostname, 'app', 'active');
     await conn.query('COMMIT');
-    return { wrote: true, row: made };
+    return { wrote: true, row: made, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
-    if (err && err.code === 'ER_DUP_ENTRY') throw new Stop(`${hostname} was inserted by another run at the same moment — run the stage again`);
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was inserted by another run at the same moment — run the stage again`);
     throw err;
   }
 }
@@ -1057,7 +1059,7 @@ async function planPublicHost(conn, hostname, brandId, { lock = false } = {}) {
  * as ensureAppHost: the row is read back and judged before COMMIT.
  * → { wrote: boolean, row, brand } ; throws Stop on anything it will not overwrite.
  */
-async function ensurePublicHost(conn, hostname, brandId) {
+async function ensurePublicHost(conn, hostname, brandId, reg) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   await assertHostsShape(conn);
   await assertBrandsShape(conn);
@@ -1065,8 +1067,9 @@ async function ensurePublicHost(conn, hostname, brandId) {
   try {
     const plan = await planPublicHost(conn, hostname, brandId, { lock: true });
     if (plan.row) {
+      const registry = await syncRegistryHost(conn, reg, hostname, 'public', 'active');
       await conn.query('COMMIT');
-      return { wrote: false, row: plan.row, brand: plan.brand };
+      return { wrote: false, row: plan.row, brand: plan.brand, registry };
     }
     const [r] = await conn.query(
       "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'public', ?, 0, ?, 'active')", [hostname, plan.isPrimary, brandId]);
@@ -1076,8 +1079,9 @@ async function ensurePublicHost(conn, hostname, brandId) {
       || Number(made.is_primary) !== plan.isPrimary || Number(made.redirect_to_primary) !== 0) {
       throw new Stop('the row read back is not the row that was inserted — nothing was committed');
     }
+    const registry = await syncRegistryHost(conn, reg, hostname, 'public', 'active');
     await conn.query('COMMIT');
-    return { wrote: true, row: made, brand: plan.brand };
+    return { wrote: true, row: made, brand: plan.brand, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
     // Two runs for one NAME under two brands each hold their own brand's row and
@@ -1138,7 +1142,7 @@ async function planPortalHost(conn, hostname, brandId, { lock = false } = {}) {
  * judged before COMMIT.
  * → { wrote: boolean, row, brand } ; throws Stop on anything it will not overwrite.
  */
-async function ensurePortalHost(conn, hostname, brandId) {
+async function ensurePortalHost(conn, hostname, brandId, reg) {
   if (!isHostname(hostname)) throw new Stop(`"${String(hostname).slice(0, 80)}" is not a lower-case DNS host name`);
   await assertHostsShape(conn);
   if (brandId !== null) await assertBrandsShape(conn);
@@ -1146,8 +1150,9 @@ async function ensurePortalHost(conn, hostname, brandId) {
   try {
     const plan = await planPortalHost(conn, hostname, brandId, { lock: true });
     if (plan.row) {
+      const registry = await syncRegistryHost(conn, reg, hostname, 'portal', 'active');
       await conn.query('COMMIT');
-      return { wrote: false, row: plan.row, brand: plan.brand };
+      return { wrote: false, row: plan.row, brand: plan.brand, registry };
     }
     const [r] = await conn.query(
       "INSERT INTO hosts (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, 'portal', 0, 0, ?, 'active')", [hostname, brandId]);
@@ -1158,8 +1163,9 @@ async function ensurePortalHost(conn, hostname, brandId) {
       || Number(made.is_primary) !== 0 || Number(made.redirect_to_primary) !== 0) {
       throw new Stop('the row read back is not the row that was inserted — nothing was committed');
     }
+    const registry = await syncRegistryHost(conn, reg, hostname, 'portal', 'active');
     await conn.query('COMMIT');
-    return { wrote: true, row: made, brand: plan.brand };
+    return { wrote: true, row: made, brand: plan.brand, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
     // as ensurePublicHost: two runs for one name each hold the gap where it goes
@@ -1303,7 +1309,7 @@ async function planClientHost(conn, hostname, brandId, { lock = false } = {}) {
  * hostname of the same name.
  * → { wrote: 'row' | 'id' | false, row, brand }
  */
-async function ensureClientHost(conn, hostname, brandId, cfId) {
+async function ensureClientHost(conn, hostname, brandId, cfId, reg) {
   if (!RE_CUSTOM_HOSTNAME_ID.test(String(cfId))) throw new Stop('Cloudflare\'s id of the custom hostname is not the 36-character id its API documents — nothing was written');
   await assertHostsShape(conn);
   await assertCustomHostnameColumn(conn);
@@ -1332,8 +1338,9 @@ async function ensureClientHost(conn, hostname, brandId, cfId) {
       || (made.status === 'pending' && Number(made.is_primary) !== 0) || Number(made.redirect_to_primary) !== 0) {
       throw new Stop('the row read back is not the row this stage writes — nothing was committed');
     }
+    const registry = await syncRegistryHost(conn, reg, hostname, 'public', made.status);
     await conn.query('COMMIT');
-    return { wrote, row: made, brand: plan.brand };
+    return { wrote, row: made, brand: plan.brand, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
     if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
@@ -1379,7 +1386,7 @@ const ACTIVATION_LOCK = 'yc_front_door_client_host_activation';
 const ACTIVATION_LOCK_WAIT_S = 5;
 
 /** The pending row of `hostname` → active, primary by the rule above. One transaction, under the server's named lock. → { wrote, row, isPrimary } */
-async function activateClientHost(conn, hostname, cfId) {
+async function activateClientHost(conn, hostname, cfId, reg) {
   await assertHostsShape(conn);
   await assertCustomHostnameColumn(conn);
   // ONE activation at a time, whatever the isolation level: "its owner has no other active public host" is a count,
@@ -1388,19 +1395,20 @@ async function activateClientHost(conn, hostname, cfId) {
   const [[lk]] = await conn.query('SELECT GET_LOCK(?, ?) AS got', [ACTIVATION_LOCK, ACTIVATION_LOCK_WAIT_S]);
   if (Number(lk.got) !== 1) throw new Stop(`another run is turning a client hostname on at this moment (the lock ${ACTIVATION_LOCK} was not free within ${ACTIVATION_LOCK_WAIT_S} s) — run the stage again; nothing was written`);
   try {
-    return await activateLocked(conn, hostname, cfId);
+    return await activateLocked(conn, hostname, cfId, reg);
   } finally {
     await conn.query('SELECT RELEASE_LOCK(?)', [ACTIVATION_LOCK]).catch(() => {});
   }
 }
 
-async function activateLocked(conn, hostname, cfId) {
+async function activateLocked(conn, hostname, cfId, reg) {
   await conn.query('START TRANSACTION');
   try {
     const plan = await planActivation(conn, hostname, cfId, { lock: true });
     if (plan.already) {
+      const registry = await syncRegistryHost(conn, reg, hostname, 'public', 'active');
       await conn.query('COMMIT');
-      return { wrote: false, row: plan.row, isPrimary: Number(plan.row.is_primary) };
+      return { wrote: false, row: plan.row, isPrimary: Number(plan.row.is_primary), registry };
     }
     const [r] = await conn.query(`UPDATE hosts SET status = 'active', is_primary = ? WHERE id = ? AND status = 'pending' AND ${CF_ADOPTED_COLUMN} IS NULL`, [plan.isPrimary, plan.row.id]);
     if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
@@ -1408,11 +1416,12 @@ async function activateLocked(conn, hostname, cfId) {
     if (!made || made.status !== 'active' || Number(made.is_primary) !== plan.isPrimary || String(made[CF_ID_COLUMN]) !== cfId || roleOf(made) !== 'public') {
       throw new Stop('the row read back is not the row this stage writes — nothing was committed');
     }
+    const registry = await syncRegistryHost(conn, reg, hostname, 'public', 'active');
     await conn.query('COMMIT');
-    return { wrote: true, row: made, isPrimary: plan.isPrimary };
+    return { wrote: true, row: made, isPrimary: plan.isPrimary, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
-    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
     throw err;
   }
 }
@@ -1558,7 +1567,7 @@ function removalRefusal(row) {
 }
 
 /** The row of `hostname` → off (so the app stops serving it within the host list's 60 s). One transaction. → { wrote, row, was } */
-async function switchOffClientHost(conn, hostname) {
+async function switchOffClientHost(conn, hostname, reg) {
   await assertHostsShape(conn);
   await assertCustomHostnameColumn(conn);
   await conn.query('START TRANSACTION');
@@ -1567,19 +1576,22 @@ async function switchOffClientHost(conn, hostname) {
     const why = removalRefusal(was);
     if (why) throw new Stop(`${why} — nothing was written`);
     if (!was || was.status === 'off') {
+      // no hosts row: the registry is not this stage's to touch. An off row: its registry row follows it
+      const registry = was ? await syncRegistryHost(conn, reg, hostname, 'public', 'off') : null;
       await conn.query('COMMIT');
-      return { wrote: false, row: was, was };
+      return { wrote: false, row: was, was, registry };
     }
     // the decision is made HERE, on the locked row, and restated in the statement: a row adopted since any earlier read is not written
     const [r] = await conn.query(`UPDATE hosts SET status = 'off' WHERE id = ? AND status IN ('active', 'pending') AND ${CF_ADOPTED_COLUMN} IS NULL`, [was.id]);
     if (r.affectedRows !== 1) throw new Stop(`the update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
     const row = await readClientHost(conn, hostname);
     if (!row || row.status !== 'off') throw new Stop('the row read back is not off — nothing was committed');
+    const registry = await syncRegistryHost(conn, reg, hostname, 'public', 'off');
     await conn.query('COMMIT');
-    return { wrote: true, row, was };
+    return { wrote: true, row, was, registry };
   } catch (err) {
     await conn.query('ROLLBACK').catch(() => {});
-    if (err && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
+    if (err && ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) throw new Stop(`${hostname} was being written by another run at the same moment — run the stage again; nothing was written by this one`);
     throw err;
   }
 }
@@ -1589,6 +1601,137 @@ async function nextMintingHost(conn, row) {
   const [rows] = await conn.query(
     "SELECT hostname, is_primary FROM hosts WHERE role = 'public' AND status = 'active' AND brand_id <=> ? AND hostname <> ? ORDER BY is_primary DESC, id LIMIT 1", [brandIdOf(row), row.hostname]);
   return rows[0] ? { hostname: rows[0].hostname, is_primary: Number(rows[0].is_primary) } : null;
+}
+
+// ── the tenant registry (tenancy T8) ─────────────────────────────────────────
+
+/**
+ * WHOSE NAME IS IT, for every tenant of the deployment: `<registry>.tenant_hosts` (scripts/ycMasterCreate.js), whose
+ * PRIMARY KEY is the host name. A tenant's own `hosts` table says what the app serves for that tenant; the registry
+ * says which tenant a name belongs to (lib/tenant.js ownerOfHost), and a name two tenants hold is served as the wrong
+ * one on an instance whose tenant-1 host list failed to load — closed HERE, at the write: every stage that inserts a
+ * hosts row or changes its status writes the name's registry row IN THE SAME TRANSACTION (one connection, two
+ * schemas of one server), and refuses a name the registry gives to another tenant. So the engine's primary key, not a
+ * read made earlier, is what keeps a name with one owner.
+ *
+ * readRegistry answers for the connection's own database (`tenants.db_name = DATABASE()`):
+ *   { on: false }                       the server has no such schema — said only by an account that could see it
+ *                                       (ER_BAD_DB_ERROR). No registry: the stages write the hosts row alone.
+ *   { on: true, name, zone, tenant }    the registry, and the tenant this database is.
+ * It THROWS Stop when it cannot tell: an account without the privilege gets the same "denied" for a schema that is
+ * missing and for one it may not read (MySQL 8.4, measured), so "denied" is never read as "no registry".
+ * Statuses are the two tables' own and the same three words: active | pending | off. A row switched off keeps its
+ * registry row, `off`: the name stays this tenant's (held) until someone deletes the registry row on purpose.
+ */
+/**
+ * A Stop made by the registry half of a write. `retry`: the same command run by an account that can read and write the
+ * registry puts it right (true), or the registry's own rows are what refuse (false). A removal reads it: it is the one
+ * write the registry never holds up (scripts/frontDoor.js hostnameRemoveRow).
+ */
+class RegistryStop extends Stop {
+  constructor(retry, message) { super(message); this.retry = retry === true; }
+}
+const REGISTRY_DEFAULT = 'yc_master';
+const TEST_REGISTRY = 'yc_frontdoor_test_registry';
+const REGISTRY_RE = /^[a-z0-9_]{1,64}$/;
+const REGISTRY_OFF = Object.freeze({ on: false });
+const REGISTRY_STATUSES = Object.freeze(['active', 'pending', 'off']);
+const REGISTRY_ACCOUNT = 'run the stage as an account that can read and write the registry: admin_user=<account> admin_password=<its password> in front of the command (the way scripts/ycMasterCreate.js is run)';
+const REGISTRY_DENIED = ['ER_TABLEACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR'];
+const qid = (name) => '`' + String(name).replace(/`/g, '``') + '`';
+
+async function readRegistry(conn, name, appZone) {
+  if (!REGISTRY_RE.test(String(name))) throw new RegistryStop(false, `the registry schema name "${String(name).slice(0, 80)}" is not lower-case [a-z0-9_] (env MASTER_DATABASE) — nothing was written`);
+  let rows;
+  try {
+    [rows] = await conn.query(`SELECT id, slug, status, DATABASE() AS db FROM ${qid(name)}.\`tenants\` WHERE db_name = DATABASE()`);
+  } catch (err) {
+    if (err && err.code === 'ER_BAD_DB_ERROR') return REGISTRY_OFF;
+    if (err && REGISTRY_DENIED.includes(err.code)) throw new RegistryStop(true, `this database account cannot read the tenant registry ${name} — it cannot tell whether the registry exists, nor whose a host name is there, so no hosts row is written through it: ${REGISTRY_ACCOUNT}. Nothing was written`);
+    if (err && err.code === 'ER_NO_SUCH_TABLE') throw new RegistryStop(false, `the schema ${name} exists and has no tenants table — it is not the registry scripts/ycMasterCreate.js makes. Nothing was written`);
+    throw err;
+  }
+  if (rows.length !== 1) throw new RegistryStop(false, `the tenant registry ${name} names ${rows.length ? 'more than one tenant' : 'no tenant'} for the database this run is connected to — a hosts row is written only for a tenant the registry knows. Nothing was written`);
+  const id = Number(rows[0].id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new RegistryStop(false, `the tenant registry ${name} gives this database a tenant id that is not a positive whole number. Nothing was written`);
+  return Object.freeze({ on: true, name, zone: appZone || null, tenant: Object.freeze({ id, slug: String(rows[0].slug), status: String(rows[0].status) }) });
+}
+
+/** The registry row of `hostname`, or null. `lock`: FOR UPDATE — the row, or the gap where it goes. */
+async function readRegistryHost(conn, reg, hostname, { lock = false } = {}) {
+  const [rows] = await conn.query(`SELECT hostname, tenant_id, role, kind, status FROM ${qid(reg.name)}.\`tenant_hosts\` WHERE hostname = ?` + (lock ? ' FOR UPDATE' : ''), [hostname]);
+  return rows[0] || null;
+}
+
+/**
+ * What writing `hostname` as this tenant's (`role`, `status`) would do to the registry, from its row as it is — every
+ * refusal of syncRegistryHost is made here, so a read-only run refuses what --apply refuses.
+ * → { action: 'off' }                         no registry
+ *   { action: 'none', row }                   the row is this tenant's, this role, this status already
+ *   { action: 'insert', kind }                no row: the name is free
+ *   { action: 'status', row, from }           this tenant's row, this role, another status
+ * Throws Stop: the name is another tenant's; this tenant holds it under another role; the row cannot be read.
+ */
+async function planRegistryHost(conn, reg, hostname, role, status, { lock = false } = {}) {
+  if (!reg || reg.on !== true) return { action: 'off' };
+  if (!HOST_ROLES.includes(role) || !REGISTRY_STATUSES.includes(status)) throw new Error(`planRegistryHost: not a role and a status (${role}, ${status})`);
+  let row;
+  try { row = await readRegistryHost(conn, reg, hostname, { lock }); } catch (err) {
+    // the locked read is the first statement of the write: an account that may only SELECT is refused here (FOR UPDATE)
+    if (err && REGISTRY_DENIED.includes(err.code) && lock) throw new RegistryStop(true, `this database account may read the tenant registry ${reg.name} and not write it — the hosts row is not written without its registry row: ${REGISTRY_ACCOUNT}. Nothing was written`);
+    if (err && REGISTRY_DENIED.includes(err.code)) throw new RegistryStop(true, `this database account cannot read ${reg.name}.tenant_hosts — whose name ${hostname} is cannot be told: ${REGISTRY_ACCOUNT}. Nothing was written`);
+    throw err;
+  }
+  if (!row) {
+    if (!reg.zone) throw new RegistryStop(false, `${hostname} has no row in the tenant registry ${reg.name}, and a new row says whether the name is on the platform's app zone (kind platform | custom): FRONT_DOOR_APP_ZONE is not in the config file. Nothing was written`);
+    return { action: 'insert', kind: isUnderZone(hostname, reg.zone) ? 'platform' : 'custom' };
+  }
+  if (Number(row.tenant_id) !== reg.tenant.id) throw new RegistryStop(false, `${hostname} belongs to ANOTHER tenant in the tenant registry (${reg.name}.tenant_hosts: tenant ${Number(row.tenant_id)}, status '${String(row.status).slice(0, 20)}'; this database is tenant ${reg.tenant.id}) — a host name has one owner, and this stage never takes one over. Nothing was written`);
+  if (String(row.role) !== role) throw new RegistryStop(false, `${hostname} is this tenant's in the tenant registry under role '${String(row.role).slice(0, 20)}', not '${role}' (${reg.name}.tenant_hosts) — a host has one role, and this stage does not change one. Nothing was written`);
+  if (String(row.status) === status) return { action: 'none', row };
+  return { action: 'status', row, from: String(row.status) };
+}
+
+/**
+ * The registry half of a hosts write, INSIDE the caller's open transaction (the caller commits or rolls back both):
+ * the plan above made under lock, carried out, read back and compared. → the plan's action.
+ */
+async function syncRegistryHost(conn, reg, hostname, role, status) {
+  try {
+    return await syncRegistryRow(conn, reg, hostname, role, status);
+  } catch (err) {
+    if (err instanceof RegistryStop) throw err;
+    // a lock another run holds, a table that is not there, anything the engine says of the registry: never a raw error,
+    // and never taken for a fault of the hosts row
+    const code = String((err && err.code) || 'no code').slice(0, 60);
+    const busy = ['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(code);
+    throw new RegistryStop(busy, `the tenant registry ${reg && reg.name} could not be written for ${hostname} (${code})${busy ? ' — another run holds the name\'s row there at this moment: run the stage again' : ''}. Nothing was committed`);
+  }
+}
+
+async function syncRegistryRow(conn, reg, hostname, role, status) {
+  const plan = await planRegistryHost(conn, reg, hostname, role, status, { lock: true });
+  if (plan.action === 'off' || plan.action === 'none') return plan.action;
+  const t = `${qid(reg.name)}.\`tenant_hosts\``;
+  try {
+    if (plan.action === 'insert') {
+      const [r] = await conn.query(`INSERT INTO ${t} (hostname, tenant_id, role, kind, status) VALUES (?, ?, ?, ?, ?)`, [hostname, reg.tenant.id, role, plan.kind, status]);
+      if (r.affectedRows !== 1) throw new RegistryStop(false, `the registry insert wrote ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    } else {
+      const [r] = await conn.query(`UPDATE ${t} SET status = ? WHERE hostname = ? AND tenant_id = ? AND role = ? AND status = ?`, [status, hostname, reg.tenant.id, role, plan.from]);
+      if (r.affectedRows !== 1) throw new RegistryStop(false, `the registry update touched ${r.affectedRows} rows, expected 1 — nothing was committed`);
+    }
+  } catch (err) {
+    if (err && REGISTRY_DENIED.includes(err.code)) throw new RegistryStop(true, `this database account may read the tenant registry ${reg.name} and not write it — the hosts row is not written without its registry row: ${REGISTRY_ACCOUNT}. Nothing was committed`);
+    if (err && err.code === 'ER_CHECK_CONSTRAINT_VIOLATED') throw new RegistryStop(false, `the tenant registry ${reg.name} refuses ${hostname} (a CHECK of tenant_hosts: a host name there is lower-case labels, two at least, the last not all digits) — nothing was committed`);
+    throw err;
+  }
+  const made = await readRegistryHost(conn, reg, hostname);
+  if (!made || made.hostname !== hostname || Number(made.tenant_id) !== reg.tenant.id || String(made.role) !== role || String(made.status) !== status
+    || (plan.action === 'insert' && String(made.kind) !== plan.kind)) {
+    throw new RegistryStop(false, 'the registry row read back is not the row this stage writes — nothing was committed');
+  }
+  return plan.action;
 }
 
 /** Refuses anything but a local scratch database named for this script. */
@@ -1613,5 +1756,5 @@ module.exports = {
   newSecret, storedSecret, sessionSetup, assertSettingsShape, readSecrets, takeLock, writeSecret, secretReadiness,
   assertHostsShape, readHosts, HOST_ROLES, roleOf, hostRole, ensureAppHost, assertBrandsShape, brandLabel, planPublicHost, ensurePublicHost, portalOwner, planPortalHost, ensurePortalHost, assertTestUrl,
   CF_ID_COLUMN, CF_MIGRATION, CF_ADOPTED_COLUMN, CF_ADOPTED_MIGRATION, isAdopted, hasAdoptedColumn, clientColumnsMissing, clientRowRefusal, hasCustomHostnameColumn, assertCustomHostnameColumn, clientHostIds, readClientHost, planClientHost, ensureClientHost, planActivation, activateClientHost,
-  removalRefusal, ADOPTED_NO_WAY_OFF, switchOffClientHost, nextMintingHost, planAdoption, adoptClientHost, releaseRefusal, releaseClientHost,
+  removalRefusal, ADOPTED_NO_WAY_OFF, switchOffClientHost, nextMintingHost, planAdoption, adoptClientHost, releaseRefusal, releaseClientHost,  RegistryStop, REGISTRY_DEFAULT, TEST_REGISTRY, REGISTRY_OFF, readRegistry, readRegistryHost, planRegistryHost, syncRegistryHost,
 };

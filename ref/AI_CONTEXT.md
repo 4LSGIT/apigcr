@@ -245,7 +245,17 @@ body. Governing migrations in `ref/migrations/`.*
   Custom Domain of the Worker (the first host's way); `check` reads both and no route list
   shows the second. A BRAND's public host whose site is hosted elsewhere is routed by PATH
   (`host --public --brand <id>` writes its row; `check` and `prove` choose their variant by the
-  row's role). Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every
+  row's role). Every stage that inserts a `hosts` row or changes its status (`host`, `hostname add`,
+  `hostname status --apply`, `hostname remove`) writes the name's `tenant_hosts` row in the tenant
+  registry IN THE SAME TRANSACTION and refuses a name the registry gives to another tenant
+  (`scripts/front-door/lib.js` `readRegistry` / `planRegistryHost` / `syncRegistryHost`) — the
+  registry's primary key on the host name, not an earlier read, keeps a name with one tenant; a
+  new hosts write joins it in the same slice (`tests/frontDoorScript.test.js` sweeps the script for
+  one that does not). Those stages need an account that can read and write the registry
+  (`admin_user` / `admin_password`): MySQL answers "denied" for a missing schema and a forbidden one
+  alike, so "denied" is never read as "no registry". A removal is never held up by it. `check`
+  compares every `hosts` row with its registry row; `prove --tenant <slug>` makes the tenant the
+  origin entered the request as a proof. The runbook's "The tenant registry" is the operator's page. Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every
   path `landingAllowed` serves but `/favicon.ico`, and `tests/frontDoorScript.test.js` fails on
   a line added to that allowlist without a route (or a named exemption) — a new kind of public
   link adds its route, its runbook table row and its test row in the same slice. `routes --host`

@@ -20,7 +20,9 @@
  *                                                         routes — the missing ones, the ones there, and the whole
  *                                                         Cache Rule expression; --apply creates the MISSING routes
  *                                                         (the API token) and never edits or deletes one
- *   node scripts/frontDoor.js prove   --host H            read-only: what the origin sees through H
+ *   node scripts/frontDoor.js prove   --host H [--tenant S]
+ *                                                         read-only: what the origin sees through H; --tenant: the
+ *                                                         origin must enter the request as the tenant of that slug
  *   node scripts/frontDoor.js prove   --direct            read-only: what the origin sees with no Worker
  *   node scripts/frontDoor.js platform                    read-only: is the platform zone ready for client hostnames
  *   node scripts/frontDoor.js hostname add    --host H [--brand N] [--apex] [--dcv http|txt] [--apply]
@@ -54,6 +56,15 @@
  * `NO-GO — …` (exit 1). It never prints a secret, the Cloudflare token, an
  * account id (last 4 characters at most), the origin URL or an email address:
  * every line, the children's output included, goes through one masker.
+ *
+ * THE TENANT REGISTRY (tenancy T8; lib.js "the tenant registry"). Every stage that inserts a hosts row or changes its
+ * status — host, hostname add | status --apply | remove — writes the name's row in <registry>.tenant_hosts IN THE SAME
+ * TRANSACTION and refuses a name the registry gives to another tenant; a read-only run refuses the same. The registry
+ * is env MASTER_DATABASE, else `yc_master`, on the server of the connection. An account that cannot read it is told
+ * "denied" for a missing schema and for a forbidden one alike, so those stages stop there: run them with admin_user /
+ * admin_password in front of the command (another ACCOUNT on .env's database). A removal is the one write the registry
+ * never holds up. `check` compares every hosts row with its registry row and stops on nothing but a host that is
+ * another tenant's there.
  *
  * NOT HERE, on purpose (Fred's hands, from the runbook): the Cloud Run env
  * var FRONT_DOOR_MODE, the Worker route, the zone Cache Rule, anything DNS.
@@ -269,7 +280,7 @@ const T = { wrangler: 120000, deploy: 180000, gcloud: 60000, git: 30000, http: 2
 // ─────────────────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const a = { stage: null, action: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false, public: false, portal: false, brand: null, export: null, zone: null, proxied: null, adopt: false, apex: false, dcv: null, account: null };
+  const a = { stage: null, action: null, apply: false, host: null, config: null, appUrl: null, allowOtherZone: false, direct: false, allowUnlanded: false, public: false, portal: false, brand: null, export: null, zone: null, proxied: null, adopt: false, apex: false, dcv: null, account: null, tenant: null };
   const rest = [...argv];
   while (rest.length) {
     const x = rest.shift();
@@ -296,6 +307,9 @@ function parseArgs(argv) {
       const v = val('--brand');
       if (!/^[1-9]\d{0,8}$/.test(v)) throw new Stop('--brand is a brand id: a positive whole number');
       a.brand = Number(v);
+    } else if (x === '--tenant') {
+      a.tenant = val('--tenant');
+      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(a.tenant)) throw new Stop('--tenant is a tenant\'s slug: lower-case letters, digits and hyphens');
     } else if (x === '--host') a.host = val('--host');
     else if (x === '--config') a.config = val('--config');
     else if (x === '--app-url') a.appUrl = val('--app-url');
@@ -345,6 +359,7 @@ function parseArgs(argv) {
   }
   if (a.stage === 'prove' && !a.host && !a.direct) throw new Stop('prove needs --host <hostname> or --direct');
   if (a.stage === 'prove' && a.host && a.direct) throw new Stop('prove takes --host or --direct, not both');
+  if (a.tenant != null && (a.stage !== 'prove' || a.direct)) throw new Stop('--tenant belongs to prove --host: the tenant the origin must enter a request for that host as');
   return a;
 }
 
@@ -671,7 +686,7 @@ function makeContext(args, deps = {}) {
 
   ctx.db = async () => {
     if (ctx.conn) return ctx.conn;
-    if (deps.connect) { ctx.conn = await deps.connect(); return ctx.conn; }
+    if (deps.connect) { ctx.conn = await deps.connect(); ctx.ownConnection = true; return ctx.conn; }
     const mysql = require('mysql2');
     if (stub) {
       ctx.conn = mysql.createConnection({ uri: env.FRONT_DOOR_TEST_DB_URL, timezone: 'Z', connectTimeout: 15000 }).promise();
@@ -686,11 +701,17 @@ function makeContext(args, deps = {}) {
       }
       masker.add(process.env.password, { label: 'db password' });
       maskApiTokens(process.env);          // .env holds the API token too: masked from the moment it is in memory
+      // admin_user / admin_password: another ACCOUNT on the same server and database — the one that can read and
+      // write the tenant registry, which the app's own account cannot. Host and database are always .env's.
+      const admin = process.env.admin_user ? String(process.env.admin_user) : null;
+      if (admin && process.env.admin_password === undefined) throw new Stop('admin_user is set without admin_password — set both, or neither');
+      if (!admin && process.env.admin_password !== undefined) throw new Stop('admin_password is set without admin_user — set both, or neither');
+      if (admin) masker.add(process.env.admin_password, { label: 'admin db password' });
       ctx.conn = mysql.createConnection({
-        host: process.env.host, user: process.env.user, password: process.env.password,
+        host: process.env.host, user: admin || process.env.user, password: admin ? process.env.admin_password : process.env.password,
         database: process.env.database, timezone: 'Z', connectTimeout: 15000,
       }).promise();
-      ctx.dbLabel = 'the database of .env (production)';
+      ctx.dbLabel = admin ? 'the database of .env (production), as the admin_user account' : 'the database of .env (production)';
     }
     await ctx.conn.query('SET SESSION max_execution_time = 15000');   // SELECTs only
     await L.sessionSetup(ctx.conn);
@@ -1093,6 +1114,27 @@ async function stageCheck(ctx) {
   const hosts = await L.readHosts(conn);
   st.hosts = hosts;
   row('hosts rows', hosts.length ? hosts.map((h) => `${h.hostname} [${h.role}${h.is_primary ? ', primary' : ''}${h.status === 'active' ? '' : ', ' + h.status}]`).join('; ') : 'none');
+  // 4b. the tenant registry: every hosts row has its row there, this tenant's — the name is held, and nobody else's.
+  // Read-only, and an account that cannot read it is a line, never a verdict: check runs on the app's own account.
+  {
+    let reg = null; let unread = null;
+    try { reg = await registryOf({ ...ctx, out: () => {} }, conn); } catch (e) { if (!(e instanceof L.RegistryStop)) throw e; unread = registryWhy(e); }
+    if (unread) row('tenant registry', `NOT COMPARED — ${unread}`, '!');
+    else if (reg.on) {
+      const theirs = []; const loose = [];
+      for (const h of hosts) {
+        const r = await L.readRegistryHost(conn, reg, h.hostname);
+        if (!r) loose.push(`${h.hostname}: no row there`);
+        else if (Number(r.tenant_id) !== reg.tenant.id) theirs.push(`${h.hostname}: tenant ${Number(r.tenant_id)}'s there`);
+        else if (String(r.role) !== h.role || String(r.status) !== String(h.status)) loose.push(`${h.hostname}: ${String(r.role).slice(0, 20)}, ${String(r.status).slice(0, 20)} there`);
+      }
+      const what = `tenant registry ${reg.name}`;
+      const me = `this database is tenant ${reg.tenant.id} (${reg.tenant.slug}, ${reg.tenant.status})`;
+      if (theirs.length) row(what, `${me}; a hosts row names a host that is ANOTHER tenant's in the registry — ${theirs.join('; ')}. The registry decides whose a name is: the row here is served by nobody, or by the wrong firm on an instance whose host list failed to load. Look at both rows before anything else`, '✗');
+      if (loose.length) row(what, `${me}; not what the hosts table says — ${loose.join('; ')}. The stage that writes a row writes its registry row when it is run again with --apply: host for an app, portal or brand row, hostname add for a client hostname, hostname remove for an off one; an adopted host's has no stage (runbook, "The tenant registry")`, '!');
+      if (!theirs.length && !loose.length) row(what, `${me}; every hosts row has its row there, this tenant's, same role and status`, '✓');
+    }
+  }
 
   // 5. the Worker
   const ws = await workerState(ctx);
@@ -1535,6 +1577,38 @@ async function stageSecret(ctx, { rotate }) {
 // host
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The tenant registry as this run's connection sees it (lib readRegistry), read once per run. Every stage that writes
+ * a hosts row asks it BEFORE its read-only verdict, so a CHECK stops where --apply would, and hands it to the lib
+ * write — tests/frontDoorScript.test.js sweeps this file for a write that does not.
+ * A rehearsal and a test's own connection look for lib TEST_REGISTRY, never the real name.
+ */
+async function registryOf(ctx, conn) {
+  if (ctx.reg) return ctx.reg;
+  const cfg = await ctx.loadConfig();
+  const name = ctx.stub || ctx.ownConnection ? L.TEST_REGISTRY : (String(process.env.MASTER_DATABASE || '').trim() || L.REGISTRY_DEFAULT);
+  ctx.reg = await L.readRegistry(conn, name, cfg.zone);
+  if (ctx.reg.on) ctx.out(`  · the tenant registry ${ctx.reg.name}: this database is tenant ${ctx.reg.tenant.id} (${ctx.reg.tenant.slug}, ${ctx.reg.tenant.status}) — a host's name is written there in the same transaction as its row`);
+  return ctx.reg;
+}
+
+/** What --apply would do to the registry row of `host`, as a line of a read-only run; '' with no registry. Refuses (Stop) what --apply refuses. */
+async function registryPlanSaid(conn, reg, host, role, status) {
+  const p = await L.planRegistryHost(conn, reg, host, role, status);
+  if (p.action === 'off') return '';
+  if (p.action === 'none') return `  · registry: ${host} is tenant ${reg.tenant.id}'s there already (${role}, ${status})`;
+  if (p.action === 'insert') return `  · registry: --apply also writes ${host} as tenant ${reg.tenant.id}'s (${role}, ${p.kind}, ${status}) — the name is free there`;
+  return `  · registry: --apply also turns the row of ${host} there from ${p.from} to ${status}`;
+}
+
+/** What a write did to the registry row, as a line; '' with no registry. */
+function registryDoneSaid(reg, host, action, status) {
+  if (!reg || !reg.on || action === 'off' || action == null) return '';
+  if (action === 'none') return `  ✓ registry: ${host} is tenant ${reg.tenant.id}'s there already (${status})`;
+  if (action === 'insert') return `  ✓ registry: ${host} written as tenant ${reg.tenant.id}'s (${status})`;
+  return `  ✓ registry: the row of ${host} is ${status}`;
+}
+
 async function stageHost(ctx) {
   const { out, args } = ctx;
   const cfg = await ctx.loadConfig();
@@ -1548,16 +1622,19 @@ async function stageHost(ctx) {
   await L.assertHostsShape(conn);
   const rows = await L.readHosts(conn);
   out(`  · ${ctx.dbLabel || 'the database'}: hosts holds ${rows.length ? rows.map((h) => `${h.hostname} [${h.role}]`).join(', ') : 'no row'}`);
-  if (args.public) return hostPublic(ctx, conn, host);
-  if (args.portal) return hostPortal(ctx, conn, host);
+  const reg = await registryOf(ctx, conn);
+  if (args.public) return hostPublic(ctx, conn, host, reg);
+  if (args.portal) return hostPortal(ctx, conn, host, reg);
   const have = rows.find((r) => r.hostname === host);
   if (!args.apply) {
+    if (!have || (have.role === 'app' && have.status === 'active' && have.brand_id == null)) { const said = await registryPlanSaid(conn, reg, host, 'app', 'active'); if (said) out(said); }
     if (have && have.role === 'app' && have.status === 'active' && have.brand_id == null) return go(`CHECK passed: ${host} is an active app host already (id ${have.id}); nothing left to write.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*)`);
     if (have) return noGo(`${host} is already a row (id ${have.id}, role '${have.role}', status '${have.status}'${have.brand_id != null ? `, brand ${have.brand_id}` : ''}) that this stage will not change.`);
     return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'app', active, the firm's, not primary.`, `${CMD} host --apply --host ${host}`);
   }
   await assertLandedTree(ctx, 'host');
-  const r = await L.ensureAppHost(conn, host);
+  const r = await L.ensureAppHost(conn, host, reg);
+  { const said = registryDoneSaid(reg, host, r.registry, 'active'); if (said) out(said); }
   if (!r.wrote) return go(`${host} is an active app host already (id ${r.row.id}); nothing was written.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
   out(`  ✓ inserted ${host} as an app host (id ${r.row.id})`);
   return go(`${host} is an app host (id ${r.row.id}). Every instance reads the host list again within 60 s — wait a minute before routing.`, `Fred: runbook steps 6 and 7 (the Cache Rule, then the route ${host}/*), then ${CMD} check --host ${host}`);
@@ -1568,19 +1645,21 @@ async function stageHost(ctx) {
  * run asks lib's planPublicHost — the same judgement --apply makes inside its
  * transaction — so it refuses what --apply refuses and names what it inserts.
  */
-async function hostPublic(ctx, conn, host) {
+async function hostPublic(ctx, conn, host, reg) {
   const { out, args } = ctx;
   const next = `Fred: ${PUBLIC_RUNBOOK} (the Cache Rule, then the path routes), then ${CMD} check --host ${host}`;
   const primary = (n) => (n ? 'primary (the brand has no other active public host)' : 'not primary (the brand has an active public host already)');
   if (!args.apply) {
     await L.assertBrandsShape(conn);
     const p = await L.planPublicHost(conn, host, args.brand);
+    { const said = await registryPlanSaid(conn, reg, host, 'public', 'active'); if (said) out(said); }
     if (p.row) return go(`CHECK passed: ${host} is an active public host of ${L.brandLabel(p.brand)} already (id ${p.row.id}); nothing left to write.`, next);
     return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'public', active, ${L.brandLabel(p.brand)}, ${primary(p.isPrimary)}, no redirect.`,
       `${CMD} host --public --brand ${args.brand} --apply --host ${host}${args.allowOtherZone ? ' --allow-other-zone' : ''}`);
   }
   await assertLandedTree(ctx, 'host');
-  const r = await L.ensurePublicHost(conn, host, args.brand);
+  const r = await L.ensurePublicHost(conn, host, args.brand, reg);
+  { const said = registryDoneSaid(reg, host, r.registry, 'active'); if (said) out(said); }
   if (!r.wrote) return go(`${host} is an active public host of ${L.brandLabel(r.brand)} already (id ${r.row.id}); nothing was written.`, next);
   const isPrimary = Number(r.row.is_primary) === 1;
   out(`  ✓ inserted ${host} as a public host of ${L.brandLabel(r.brand)}, ${primary(isPrimary ? 1 : 0)} (id ${r.row.id})`);
@@ -1733,7 +1812,7 @@ async function stageRoutes(ctx) {
  * the firm's own without --brand. As hostPublic: the read-only run asks lib's
  * planPortalHost, the judgement --apply makes inside its transaction.
  */
-async function hostPortal(ctx, conn, host) {
+async function hostPortal(ctx, conn, host, reg) {
   const { out, args } = ctx;
   const brandId = args.brand == null ? null : args.brand;
   const next = `Fred: ${PORTAL_RUNBOOK} (the Cache Rule, then the Custom Domain or the route ${host}/*), then ${CMD} check --host ${host}`;
@@ -1741,13 +1820,15 @@ async function hostPortal(ctx, conn, host) {
   if (!args.apply) {
     if (brandId !== null) await L.assertBrandsShape(conn);
     const p = await L.planPortalHost(conn, host, brandId);
+    { const said = await registryPlanSaid(conn, reg, host, 'portal', 'active'); if (said) out(said); }
     if (p.row) return go(`CHECK passed: ${host} is an active portal host ${of(p.brand)} already (id ${p.row.id}); nothing left to write.`, next);
     out(`  ! before the row: a portal host answers 404 to every path that is not the portal's — look at the portal cards' links and the portal logo / favicon / logo-link settings first (${PORTAL_RUNBOOK}, "Before the row")`);
     return go(`CHECK passed, nothing written. --apply will insert ${host} as role 'portal', active, ${L.portalOwner(p.brand)}, not primary, no redirect.`,
       `${CMD} host --portal${brandId !== null ? ` --brand ${brandId}` : ''} --apply --host ${host}${args.allowOtherZone ? ' --allow-other-zone' : ''}`);
   }
   await assertLandedTree(ctx, 'host');
-  const r = await L.ensurePortalHost(conn, host, brandId);
+  const r = await L.ensurePortalHost(conn, host, brandId, reg);
+  { const said = registryDoneSaid(reg, host, r.registry, 'active'); if (said) out(said); }
   if (!r.wrote) return go(`${host} is an active portal host ${of(r.brand)} already (id ${r.row.id}); nothing was written.`, next);
   out(`  ✓ inserted ${host} as a portal host ${of(r.brand)} (id ${r.row.id})`);
   return go(`${host} is a portal host ${of(r.brand)} (id ${r.row.id}): the app serves the client portal there and nothing else. Every instance reads the host list again within 60 s — wait a minute before routing.`, next);
@@ -2246,6 +2327,7 @@ async function hostnameAdd(ctx) {
   if (apex) await assertApexAtCloudflare(ctx, host, 'Nothing was written.');
   if (brandId !== null) await L.assertBrandsShape(conn);
   let plan;
+  let reg;          // the tenant registry: read for a NEW client hostname only — an adoption changes neither a name's owner nor its status
   if (adopt) {
     const p = await L.planAdoption(conn, host);
     plan = { row: p.row, brand: null };
@@ -2259,6 +2341,10 @@ async function hostnameAdd(ctx) {
   } else {
     plan = await L.planClientHost(conn, host, brandId);
     out(`  · ${ctx.dbLabel || 'the database'}: ${plan.row ? `${host} is a ${plan.row.status} row (id ${plan.row.id})` : `no row for ${host}`}; the owner is ${ownerOf(plan.brand)}`);
+    // whose name it is, BEFORE Cloudflare is asked to create anything: a name another tenant holds is refused here
+    reg = await registryOf(ctx, conn);
+    const said = await registryPlanSaid(conn, reg, host, 'public', plan.row && plan.row.status === 'active' ? 'active' : 'pending');
+    if (said) out(said);
   }
   const owner = adopt ? ownerOfRow(plan.row) : ownerOf(plan.brand);
   const pf = await assertPlatform(ctx, 'Nothing was written.');
@@ -2328,7 +2414,7 @@ async function hostnameAdd(ctx) {
   }
 
   let r;
-  try { r = await L.ensureClientHost(conn, host, brandId, st.id); } catch (e) {
+  try { r = await L.ensureClientHost(conn, host, brandId, st.id, reg); } catch (e) {
     // the half-done state this stage can leave: the hostname at Cloudflare, no row of ours. Said, with the two ways out.
     const why = e instanceof Stop ? e.message : `the database write failed (${String(e && e.message).replace(/\s+/g, ' ').slice(0, 200)})`;
     // …chosen from the ROW as it stands now, read again: a row adopted since this run's plan is never told to be
@@ -2340,6 +2426,7 @@ async function hostnameAdd(ctx) {
     if (L.isAdopted(now)) throw new Stop(`${why}. The custom hostname ${host} EXISTS at Cloudflare (id ${st.id}), and the row of ${host} is an ADOPTED host this stage did not write: ${CMD} hostname status --host ${host} says where it stands`);
     throw new Stop(`${why}. The custom hostname ${host} EXISTS at Cloudflare (id ${st.id}) with no pending row of ours: run ${applyCmd} again (it finds the hostname and writes only the row), or ${CMD} hostname remove --host ${host} --apply to take it back out`);
   }
+  { const said = registryDoneSaid(reg, host, r.registry, r.row.status); if (said) out(said); }
   out(r.wrote === 'row' ? `  ✓ inserted ${host} as a PENDING public host of ${ownerOf(r.brand)}, not primary (row id ${r.row.id})` : r.wrote === 'id' ? `  ✓ filled Cloudflare's id into the pending row (id ${r.row.id})` : `  ✓ the row is there already (id ${r.row.id}, ${r.row.status}); nothing was written to it`);
   out(`  → the ONE DNS record the client adds, at whoever runs their DNS:   ${record}`);
   out(`  · ${CMD} hostname status --host ${host} then shows Cloudflare's two statuses: "status" — the hostname, pending until Cloudflare sees the record, then active; and "ssl.status" — the certificate: initializing, pending_validation, then active. Both must read active before the row is turned on.`);
@@ -2438,6 +2525,8 @@ async function hostnameStatus(ctx) {
     return go(`${host} is an active client hostname (row id ${row.id}${Number(row.is_primary) === 1 ? ', primary' : ''}) and Cloudflare reports both statuses active; nothing to write.`, `${CMD} check --host ${host}`);
   }
   const plan = await L.planActivation(conn, host, st.id);
+  const reg = await registryOf(ctx, conn);
+  { const said = await registryPlanSaid(conn, reg, host, 'public', 'active'); if (said) out(said); }
   // Cloudflare's two statuses say a certificate exists, not that the name reaches US. Before the row is turned on —
   // and the owner's links minted on it, if it becomes a primary — the mode, the whole platform judgement, and the
   // name itself asked without a key. Read-only the same, so a CHECK that passes is an --apply that will.
@@ -2447,7 +2536,8 @@ async function hostnameStatus(ctx) {
   await pendingHostFamilies(ctx, host, unwritten);
   if (!args.apply) return go(`CHECK passed, nothing written: Cloudflare reports both statuses active for ${host}, and asked without a key the name reaches our app through our Worker. --apply will turn its row active, ${primarySaid(plan.isPrimary)}.`, `${CMD} hostname status --host ${host} --apply`);
   await assertLandedTree(ctx, 'hostname status');
-  const r = await L.activateClientHost(conn, host, st.id);
+  const r = await L.activateClientHost(conn, host, st.id, reg);
+  { const said = registryDoneSaid(reg, host, r.registry, 'active'); if (said) out(said); }
   out(r.wrote ? `  ✓ the row of ${host} is active, ${primarySaid(r.isPrimary)} (id ${r.row.id})` : `  ✓ the row of ${host} is active already (id ${r.row.id}); nothing was written`);
   return go(`${host} is an active public host of ${row.brand_id == null ? 'the firm' : `brand ${row.brand_id}`}, ${primarySaid(r.isPrimary)}. Every instance reads the host list again within 60 s — wait a minute.`, `${CMD} check --host ${host}`);
 }
@@ -2500,10 +2590,48 @@ async function hostnameRemove(ctx) {
   out(`  · ${ctx.dbLabel || 'the database'}: ${row ? `${host} is a ${row.status} row (id ${row.id})${Number(row.is_primary) === 1 ? ', primary' : ''}` : `no row for ${host}`}; Cloudflare: ${st ? `custom hostname ${st.id}, status "${st.status}"` : 'no custom hostname of that name'}`);
   if (row && row.status === 'off' && !rec) return go(`${host} is removed already: its row is off and Cloudflare has no custom hostname of that name.`, null);
   const minting = await mintingAfterRemoval(conn, row, host);
+  if (row) {
+    const rs = await registryForRemoval(ctx, conn);
+    // read-only as --apply: the registry never stops a removal, it is a line
+    let said = rs.unread ? `  ! registry: ${rs.unread}` : '';
+    if (!rs.unread) {
+      try { said = await registryPlanSaid(conn, rs.reg, host, 'public', 'off'); } catch (e) {
+        if (!(e instanceof L.RegistryStop)) throw e;
+        said = `  ! registry: --apply switches the row off all the same and ends NO-GO, its registry row not written — ${registryWhy(e)}`;
+      }
+    }
+    if (said) out(said);
+  }
   const steps = [];
   if (row && row.status !== 'off') steps.push(`switch the row off (id ${row.id}; the app stops serving ${host} within 60 s)`);
   if (rec) steps.push(`delete the custom hostname at Cloudflare (id ${st.id}; its certificate is revoked)`);
   return go(`CHECK passed, nothing written. --apply will: ${steps.join('; then ')}.${minting}`, `${CMD} hostname remove --host ${host} --apply`);
+}
+
+/**
+ * The registry for a REMOVAL: never a reason to leave a host on. An account that cannot read it still switches the
+ * hosts row off; the registry row then stays as it was and the run says so and ends NO-GO. For the first tenant that
+ * is the safe side (its names are never served from registry rows). For any other tenant it is NOT: a name active in
+ * the registry is still entered as that tenant (lib/frontDoor.js tenantEntry) — so the NO-GO is to be acted on.
+ * → { reg } | { reg: undefined, unread: why, retry }
+ */
+const registryWhy = (e) => String(e.message).replace(/\s*Nothing was (written|committed)\.?$/i, '').replace(/[.\s]+$/, '');
+async function registryForRemoval(ctx, conn) {
+  try { return { reg: await registryOf(ctx, conn) }; } catch (e) {
+    if (!(e instanceof L.RegistryStop)) throw e;
+    return { reg: undefined, unread: registryWhy(e), retry: e.retry };
+  }
+}
+/** What a removal says of a registry row it did not write: `retry` = the same command, by an account that can, finishes it. */
+const registryLeft = (rs, host) => (rs.retry
+  ? `the name's row in the tenant registry was NOT written (${rs.unread}). Run ${CMD} hostname remove --host ${host} --apply again that way`
+  : `the name's row in the tenant registry is not this stage's to write, and was left as it is (${rs.unread}). Look at the registry row and the hosts row together; running this again changes nothing`);
+
+async function hostnameRemoveApply(ctx) {
+  const rs = { unread: null, retry: false };
+  const res = await hostnameRemoveRow(ctx, rs);
+  if (!rs.unread || !res || res.ok !== true) return res;
+  return noGo(`${String(res.line).replace(/^GO — /, '')} BUT ${registryLeft(rs, ctx.args.host)}.`);
 }
 
 /**
@@ -2513,7 +2641,7 @@ async function hostnameRemove(ctx) {
  * revoked, the API down or the zone inactive the row still goes off, and the
  * last line says so and that the DELETE is still to do. Then Cloudflare.
  */
-async function hostnameRemoveApply(ctx) {
+async function hostnameRemoveRow(ctx, rs) {
   const { out, args } = ctx;
   const host = args.host;
   const cfg = await ctx.loadConfig();
@@ -2528,9 +2656,24 @@ async function hostnameRemoveApply(ctx) {
   out(`  · ${ctx.dbLabel || 'the database'}: ${row ? `${host} is a ${row.status} row (id ${row.id})${Number(row.is_primary) === 1 ? ', primary' : ''}` : `no row for ${host}`}`);
   const minting = await mintingAfterRemoval(conn, row, host);
   const wasOff = !!row && row.status === 'off';
-  if (row && !wasOff) {
-    const r = await L.switchOffClientHost(conn, host);
-    out(r.wrote ? `  ✓ the row of ${host} is off (id ${r.row.id}): every instance stops serving the host within 60 s` : `  ✓ the row of ${host} is off already`);
+  if (row) {
+    // an off row is asked too: its registry row follows it (a run that could not write the registry is finished by this one)
+    const got = await registryForRemoval(ctx, conn);
+    rs.unread = got.unread || null;
+    rs.retry = got.retry === true;
+    let r;
+    try { r = await L.switchOffClientHost(conn, host, got.reg); } catch (e) {
+      // a registry row that is not what this stage writes (another tenant's, another role) refused the transaction:
+      // the hosts row goes off all the same, alone, and the registry's refusal is the NO-GO of this run
+      if (!(e instanceof L.RegistryStop)) throw e;
+      rs.unread = registryWhy(e);
+      rs.retry = e.retry;
+      r = await L.switchOffClientHost(conn, host, undefined);
+    }
+    if (!wasOff) out(r.wrote ? `  ✓ the row of ${host} is off (id ${r.row.id}): every instance stops serving the host within 60 s` : `  ✓ the row of ${host} is off already`);
+    const said = registryDoneSaid(got.reg, host, r.registry, 'off');
+    if (said) out(said);
+    if (rs.unread) out(`  ! registry: ${registryLeft(rs, host)}`);
   }
   // from here on the database is done; whatever Cloudflare does or does not answer, the last line says where the row stands
   const again = `${CMD} hostname remove --host ${host} --apply`;
@@ -3345,6 +3488,12 @@ async function stageProve(ctx) {
   if (j.mode === 'accept' || j.mode === 'enforce') pass(`the mode is ${j.mode}`); else fail('mode', `the origin runs mode "${j.mode}" — it believes nothing the Worker sends (runbook step 4)`);
   if (j.from_front_door === true) pass('the origin recognises the Worker (the secrets match)'); else fail('from_front_door', 'the origin does not recognise the Worker — the two secrets differ, or the mode is off');
   if (j.host === host) pass(`the origin's host is ${host}`); else fail('host', `the origin's host is "${String(j.host).slice(0, 80)}"`);
+  // whose request the origin took it for (lib/frontDoor.js tenantEntry). The key that asks lives in ONE tenant's
+  // database, so an answer at all is that tenant's; --tenant makes the name a proof instead of a line to read
+  const entered = j.tenant && typeof j.tenant === 'object' && Number.isSafeInteger(j.tenant.id) && typeof j.tenant.slug === 'string' ? j.tenant : null;
+  const enteredSaid = entered ? `tenant ${entered.id} (${entered.slug.slice(0, 63)})` : 'no tenant (the answer names none)';
+  if (args.tenant != null) { if (entered && entered.slug === args.tenant) pass(`the origin entered the request as ${enteredSaid}`); else fail('tenant', `the origin entered the request as ${enteredSaid}, not as "${args.tenant}" — the name belongs to another tenant in the registry, or the registry is not what serves it yet`); }
+  else out(`  · the origin entered the request as ${enteredSaid} — give --tenant <slug> to make that a proof`);
   if (pub || firm) { if (j.host_kind === 'public') pass(`the host is a public host${firm ? ', and its row carries no brand: the firm\'s own' : ''}`); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "public" (the hosts row is not yet read — wait a minute)`); }
   else if (portal) { if (j.host_kind === 'portal') pass('the host is a portal host'); else fail('host_kind', `the origin calls the host "${j.host_kind}", not "portal" (the hosts row is not yet read — wait a minute)`); }
   else if (j.host_kind === 'app') pass('the host is an app host'); else fail('host_kind', `the origin calls the host "${j.host_kind}" (the hosts row is missing or not yet read — wait a minute)`);

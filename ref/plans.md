@@ -568,9 +568,13 @@ time-limited), never a bypass account.
   Cloud Run domain mapping for a tenant's name does not serve it. Open from
   its review, all before a second tenant: a name both hold is served as the
   other tenant on an instance whose tenant-1 list load FAILED (closed at the
-  write paths — provisioning and the Hosts page must refuse the overlap in
-  both directions — not in the entry, which would otherwise take every
-  tenant down with tenant 1's list); while a tenant's settings read keeps
+  write paths, not in the entry, which would otherwise take every tenant down
+  with tenant 1's list: `scripts/frontDoor.js` — the only writer of a `hosts`
+  row — writes the name's `tenant_hosts` row in the same transaction and
+  refuses a name another tenant holds, `ref/FRONT_DOOR_RUNBOOK.md` "The tenant
+  registry"; provisioning must refuse, the other way, a name in tenant 1's
+  `hosts` table or its `app_url`; a `hosts` status changed by hand in the SU
+  db console reaches no registry row, and `check` only reports it); while a tenant's settings read keeps
   failing each request starts another (honour the refresh throttle);
   whether a STANDARD `custom_code` child on Cloud Run can read the parent's
   environment or memory through `/proc` — if it can, every tenant's database
@@ -826,12 +830,24 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     other than this one sign up, an admin needs it in the app: enter a domain
     they own, see the exact DNS records to create, watch the status go
     pending → active or failed with a reason they can read, remove it later.
-    It rests on the polling job above. What it must do that the script leaves
-    to the operator: refuse a name another tenant holds (the tenant registry's
-    host names, not this tenant's own list); say plainly what an apex needs
+    It rests on the polling job above. It writes a host the way the script
+    does — the `hosts` row and the name's registry row in one transaction,
+    a name another tenant holds refused — which the app's own database
+    account cannot do today (it does not see the registry). What it must do
+    that the script leaves to the operator: say plainly what an apex needs
     and what `www` needs; show a name whose DNS records the customer later
     took away as no longer serving; and expect the certificate to take a
     while. Not planned into a slice (noted 2026-12-24).
+  - **The registry write is the script's alone, and one way.** The host
+    stages claim a name in `tenant_hosts` and turn its row off with the
+    `hosts` row; nothing frees a name (a registry row is deleted by hand), a
+    status set in the SU db console reaches no registry row, and `hostname
+    add --adopt` / `release` neither read nor repair one. Not yet settled
+    with tenancy: what the app serves on a name the registry holds active
+    for a tenant whose own `hosts` row is off — a removal run by an account
+    that cannot write the registry leaves exactly that until it is run
+    again. Running the stages as root is a stopgap: a registry-writing
+    account of its own (`tenant_hosts` only) is the narrower grant.
   - **The proof before activation is a fixed answer, not a secret.**
     `hostname status --apply` turns a row on only after the name, asked
     without a key, answers the app's `421` for an unknown host through

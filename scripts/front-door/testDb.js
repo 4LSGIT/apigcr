@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { assertTestUrl, TEST_DB } = require('./lib');
+const { assertTestUrl, TEST_DB, TEST_REGISTRY } = require('./lib');
 
 const SCHEMA = path.join(__dirname, '..', '..', 'ref', 'database.sql');
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -98,4 +98,25 @@ async function withCustomHostnameColumn(conn, { adopted = true } = {}) {
   if (!e.ok) throw new Error('the S5e migration did not finish on the scratch database');
 }
 
-module.exports = { connect, rebuild, withCustomHostnameColumn, withoutCustomHostnameColumn, withoutAdoptedColumn, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };
+/**
+ * The tenant registry beside the scratch database: the schema lib.TEST_REGISTRY, built from scripts/ycMasterCreate.js's
+ * own DDL (its CHECKs and its primary key on tenant_hosts.hostname are what the write-through leans on), with one
+ * `tenants` row per entry — [{ id, slug, dbName, status }]. Dropped and made again on every call; dropRegistry leaves
+ * the server with no such schema, which is what every test that does not ask for one runs on.
+ */
+const REGISTRY_RE = /^yc_frontdoor_test_registry$/;
+async function dropRegistry(conn) {
+  if (!REGISTRY_RE.test(TEST_REGISTRY)) throw new Error('refusing to drop a schema that is not the test registry');
+  await conn.query('DROP DATABASE IF EXISTS `' + TEST_REGISTRY + '`');
+}
+async function rebuildRegistry(conn, tenants = [{ id: 1, slug: 'firm-one', dbName: TEST_DB, status: 'active' }]) {
+  await dropRegistry(conn);
+  await conn.query('CREATE DATABASE `' + TEST_REGISTRY + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
+  const { ddl } = require('../ycMasterCreate');
+  for (const [, sql] of ddl('`' + TEST_REGISTRY + '`')) await conn.query(sql);
+  for (const t of tenants) {
+    await conn.query('INSERT INTO `' + TEST_REGISTRY + '`.`tenants` (id, slug, db_name, status) VALUES (?, ?, ?, ?)', [t.id, t.slug, t.dbName, t.status || 'active']);
+  }
+}
+
+module.exports = { connect, rebuild, dropRegistry, rebuildRegistry, withCustomHostnameColumn, withoutCustomHostnameColumn, withoutAdoptedColumn, tableDdl, tableAlters, TABLES, PROD_SQL_MODE };

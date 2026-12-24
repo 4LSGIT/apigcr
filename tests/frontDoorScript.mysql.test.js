@@ -99,6 +99,7 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
     await conn.query('SELECT RELEASE_ALL_LOCKS()');
     await other.query('SELECT RELEASE_ALL_LOCKS()');
     await testDb.rebuild(conn);
+    await testDb.dropRegistry(conn);          // no tenant registry on the server, unless a test makes one
     await L.sessionSetup(conn);
     await L.sessionSetup(other);
   });
@@ -1634,6 +1635,63 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       expect(await count()).toBe(1);
     }, 60000);
 
+    // ── the tenant registry (the rehearsal looks for lib TEST_REGISTRY, never the real one) ──
+    describe('with a tenant registry on the server', () => {
+      const REG = L.TEST_REGISTRY;
+      const A = 'firm.example-platform.test';
+      const regOf = async (h) => (await conn.query(`SELECT tenant_id, role, kind, status FROM \`${REG}\`.tenant_hosts WHERE hostname = ?`, [h]))[0][0] || null;
+      const hold = (hostname, tenantId, role = 'app') => conn.query(`INSERT INTO \`${REG}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES (?, ?, ?, 'platform', 'active')`, [hostname, tenantId, role]);
+      beforeEach(async () => {
+        await testDb.rebuildRegistry(conn, [{ id: 1, slug: 'firm-one', dbName: L.TEST_DB }, { id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]);
+        await conn.query("INSERT INTO brands (id, slug, name, active) VALUES (7, 'b7', 'Brand Seven', 1)");
+      });
+
+      test.each([
+        ['an app host', [], A, { tenant_id: 1, role: 'app', kind: 'platform', status: 'active' }],
+        ['a brand\'s public host', ['--public', '--brand', '7', '--allow-other-zone'], 'brand-site.test', { tenant_id: 1, role: 'public', kind: 'custom', status: 'active' }],
+        ['the firm\'s portal host', ['--portal'], 'portal.example-platform.test', { tenant_id: 1, role: 'portal', kind: 'platform', status: 'active' }],
+      ])('%s: the read-only run names the tenant and what --apply writes there; --apply writes both rows; again writes neither', async (_n, flags, name, want) => {
+        let r = cli(['host', ...flags, '--host', name]);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.out).toMatch(/· the tenant registry yc_frontdoor_test_registry: this database is tenant 1 \(firm-one, active\)/);
+        expect(r.out).toContain(`· registry: --apply also writes ${name} as tenant 1's (${want.role}, ${want.kind}, active) — the name is free there`);
+        expect([await count(), await regOf(name)]).toEqual([0, null]);
+        r = cli(['host', ...flags, '--apply', '--host', name]);
+        expect([r.code, r.verdicts.length]).toEqual([0, 1]);
+        expect(r.out).toContain(`✓ registry: ${name} written as tenant 1's (active)`);
+        expect([await count(), await regOf(name)]).toEqual([1, want]);
+        r = cli(['host', ...flags, '--apply', '--host', name]);
+        expect(r.code).toBe(0);
+        expect(r.out).toContain(`✓ registry: ${name} is tenant 1's there already (active)`);
+        expect([await count(), await regOf(name)]).toEqual([1, want]);
+        r = cli(['host', ...flags, '--host', name]);
+        expect(r.out).toContain(`· registry: ${name} is tenant 1's there already (${want.role}, active)`);
+      }, 120000);
+
+      test.each([
+        ['an app host', []],
+        ['a brand\'s public host', ['--public', '--brand', '7']],
+        ['the firm\'s portal host', ['--portal']],
+      ])('%s whose name ANOTHER tenant holds: NO-GO and exit 1, read-only and with --apply alike, and no hosts row', async (_n, flags) => {
+        await hold(A, 2);
+        for (const apply of [[], ['--apply']]) {
+          const r = cli(['host', ...flags, ...apply, '--host', A]);
+          expect([r.code, r.verdicts.length]).toEqual([1, 1]);
+          expect(r.last).toMatch(/^NO-GO — firm\.example-platform\.test belongs to ANOTHER tenant in the tenant registry \(yc_frontdoor_test_registry\.tenant_hosts: tenant 2, status 'active'; this database is tenant 1\)/);
+          expect(await count()).toBe(0);
+        }
+        expect((await regOf(A)).tenant_id).toBe(2);
+      }, 120000);
+
+      test('a registry that does not know this database: NO-GO before anything is written', async () => {
+        await testDb.rebuildRegistry(conn, [{ id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]);
+        const r = cli(['host', '--apply', '--host', A]);
+        expect(r.code).toBe(1);
+        expect(r.last).toMatch(/^NO-GO — the tenant registry yc_frontdoor_test_registry names no tenant for the database this run is connected to/);
+        expect(await count()).toBe(0);
+      }, 60000);
+    });
+
     // ── host --public --brand: a brand's public host ───────────────────────────
     describe('--public --brand', () => {
       const P = 'brand-site.test';
@@ -2496,6 +2554,250 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
     });
 
     // ── the stages, through main() ────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+    describe('the tenant registry: a hosts write claims the name in the same transaction (tenancy T8)', () => {
+      const REG = L.TEST_REGISTRY;
+      const APP = 'firm.example-platform.test';
+      const regRows = async () => (await conn.query(`SELECT hostname, tenant_id, role, kind, status FROM \`${REG}\`.tenant_hosts ORDER BY hostname`))[0];
+      const regOf = async (h) => (await regRows()).find((r) => r.hostname === h) || null;
+      const hold = (hostname, tenantId, role = 'public', status = 'active', kind = 'custom') => conn.query(`INSERT INTO \`${REG}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES (?, ?, ?, ?, ?)`, [hostname, tenantId, role, kind, status]);
+      const two = () => testDb.rebuildRegistry(conn, [{ id: 1, slug: 'firm-one', dbName: L.TEST_DB }, { id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]);
+      const reg = () => L.readRegistry(conn, REG, ZONE);
+      /** fn refuses with `re`, twice, and leaves BOTH tables as they were, no transaction open */
+      const refusedBoth = async (fn, re) => {
+        const before = [await rows(), await regRows()];
+        await expect(fn()).rejects.toThrow(re);
+        await expect(fn()).rejects.toBeInstanceOf(L.Stop);
+        expect([await rows(), await regRows()]).toEqual(before);
+        await nothingHeld();
+      };
+      /** the six writes, each on a fresh name: [what, the registry row it leaves, the write] */
+      const WRITES = [
+        ['ensureAppHost', APP, { role: 'app', kind: 'platform', status: 'active' }, (r) => L.ensureAppHost(conn, APP, r)],
+        ['ensurePublicHost', 'brand-site.test', { role: 'public', kind: 'custom', status: 'active' }, (r) => L.ensurePublicHost(conn, 'brand-site.test', 7, r)],
+        ['ensurePortalHost', 'portal.example-platform.test', { role: 'portal', kind: 'platform', status: 'active' }, (r) => L.ensurePortalHost(conn, 'portal.example-platform.test', null, r)],
+        ['ensureClientHost', H, { role: 'public', kind: 'custom', status: 'pending' }, (r) => L.ensureClientHost(conn, H, 7, ID, r)],
+      ];
+
+      describe('readRegistry: is there one, and which tenant is this database', () => {
+        test('no such schema, asked by an account that could see it: { on: false } — and every write then writes its hosts row alone', async () => {
+          const r = await reg();
+          expect(r).toEqual({ on: false });
+          for (const [, name, , write] of WRITES) {
+            const w = await write(r);
+            expect(w.registry).toBe('off');
+            expect((await rowOf(name)).hostname).toBe(name);
+          }
+        });
+
+        test('the registry names this database: its tenant, the schema and the app zone', async () => {
+          await two();
+          expect(await reg()).toEqual({ on: true, name: REG, zone: ZONE, tenant: { id: 1, slug: 'firm-one', status: 'active' } });
+          expect(Object.isFrozen(await reg())).toBe(true);
+        });
+
+        test('a registry that names no tenant for this database: a Stop — a hosts row is written only for a tenant the registry knows', async () => {
+          await testDb.rebuildRegistry(conn, [{ id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]);
+          await expect(reg()).rejects.toThrow(/names no tenant for the database this run is connected to.*Nothing was written/);
+          await expect(reg()).rejects.toBeInstanceOf(L.Stop);
+        });
+
+        test('a schema of that name without a tenants table is not the registry: a Stop, never "no registry"', async () => {
+          await testDb.rebuildRegistry(conn);
+          await conn.query(`DROP TABLE \`${REG}\`.tenant_credentials`);
+          await conn.query(`DROP TABLE \`${REG}\`.tenant_hosts`);
+          await conn.query(`DROP TABLE \`${REG}\`.tenants`);
+          await expect(reg()).rejects.toThrow(/exists and has no tenants table/);
+        });
+
+        test.each(['Yc_Master', 'yc-master', 'yc_master`; DROP', ''])('a schema name that is not lower-case [a-z0-9_] is refused before any statement: %j', async (name) => {
+          await expect(L.readRegistry(conn, name, ZONE)).rejects.toThrow(/registry schema name .* is not lower-case/);
+        });
+
+        describe('an account that cannot see the registry gets the same "denied" whether the schema exists or not: never read as "no registry"', () => {
+          const USER = 'fd_reg_probe';
+          let narrow;
+          const open = async (grants) => {
+            await conn.query(`DROP USER IF EXISTS '${USER}'@'localhost'`);
+            await conn.query(`CREATE USER '${USER}'@'localhost'`);
+            await conn.query(`GRANT ALL ON \`${L.TEST_DB}\`.* TO '${USER}'@'localhost'`);
+            for (const g of grants) await conn.query(`GRANT ${g} ON \`${REG}\`.* TO '${USER}'@'localhost'`);
+            const url = new URL(URL_);
+            narrow = await require('mysql2/promise').createConnection({ host: url.hostname, port: Number(url.port), user: USER, database: L.TEST_DB, timezone: 'Z' });
+            await L.sessionSetup(narrow);
+          };
+          afterEach(async () => {
+            if (narrow) await narrow.end().catch(() => {});
+            narrow = null;
+            await conn.query(`DROP USER IF EXISTS '${USER}'@'localhost'`);
+          });
+
+          test('no privilege on it, the schema THERE: a Stop naming the account', async () => {
+            await two();
+            await open([]);
+            await expect(L.readRegistry(narrow, REG, ZONE)).rejects.toThrow(/this database account cannot read the tenant registry yc_frontdoor_test_registry — .*admin_user=<account> admin_password=.*Nothing was written/);
+            await expect(L.readRegistry(narrow, REG, ZONE)).rejects.toBeInstanceOf(L.Stop);
+          });
+
+          test('no privilege on it, the schema NOT there: the same Stop', async () => {
+            await open([]);
+            await expect(L.readRegistry(narrow, REG, ZONE)).rejects.toThrow(/this database account cannot read the tenant registry/);
+          });
+
+          test('it may read the registry and not write it: the write is refused and the HOSTS row is rolled back with it', async () => {
+            await two();
+            await open(['SELECT']);
+            const r = await L.readRegistry(narrow, REG, ZONE);
+            expect(r.tenant.id).toBe(1);
+            await expect(L.ensureAppHost(narrow, APP, r)).rejects.toThrow(/may read the tenant registry .* and not write it — the hosts row is not written without its registry row.*Nothing was written/);
+            expect(await rows()).toEqual([]);
+            expect(await regRows()).toEqual([]);
+          });
+        });
+      });
+
+      describe('a free name: the hosts row and the registry row, both or neither', () => {
+        beforeEach(two);
+
+        test.each(WRITES)('%s writes %s into both tables, this tenant\'s', async (_n, name, want, write) => {
+          const w = await write(await reg());
+          expect(w.registry).toBe('insert');
+          expect((await rowOf(name)).status).toBe(want.status);
+          expect(await regOf(name)).toEqual({ hostname: name, tenant_id: 1, ...want });
+          await nothingHeld();
+        });
+
+        test.each(WRITES)('%s again: nothing written to either, and the registry says none', async (_n, name, want, write) => {
+          await write(await reg());
+          const before = [await rows(), await regRows()];
+          const w = await write(await reg());
+          expect([w.wrote, w.registry]).toEqual([false, 'none']);
+          expect([await rows(), await regRows()]).toEqual(before);
+        });
+
+        test.each(WRITES)('%s on a hosts row written BEFORE the registry existed: the hosts row is left and its registry row is made', async (_n, name, want, write) => {
+          await write({ on: false });
+          expect(await regOf(name)).toBe(null);
+          const before = await rows();
+          const w = await write(await reg());
+          expect([w.wrote, w.registry]).toEqual([false, 'insert']);
+          expect(await rows()).toEqual(before);
+          expect(await regOf(name)).toEqual({ hostname: name, tenant_id: 1, ...want });
+        });
+
+        test('a new registry row needs the app zone (platform | custom): without it the write is refused and no hosts row is left', async () => {
+          const r = await L.readRegistry(conn, REG, null);
+          await refusedBoth(() => L.ensurePublicHost(conn, 'brand-site.test', 7, r), /has no row in the tenant registry .* FRONT_DOOR_APP_ZONE is not in the config file\. Nothing was written/);
+        });
+
+        test('a name the registry\'s own CHECK refuses (a last label of digits) is a Stop naming the CHECK', async () => {
+          // no stage hands such a name on (lib isHostname refuses it first); the registry's CHECK is the second gate, asked directly
+          expect(L.isHostname('firm.example.123')).toBe(false);
+          const r = await reg();
+          await host('firm.example.123', 'app', 'active', null);
+          await conn.query('START TRANSACTION');
+          await expect(L.syncRegistryHost(conn, r, 'firm.example.123', 'app', 'active')).rejects.toThrow(/the tenant registry .* refuses firm\.example\.123 \(a CHECK of tenant_hosts.*nothing was committed/);
+          await conn.query('ROLLBACK');
+          expect(await regRows()).toEqual([]);
+        });
+
+        test('a client hostname through its life: pending → active → off, the registry row following in each transaction, the name still this tenant\'s when off', async () => {
+          const r = await reg();
+          await L.ensureClientHost(conn, H, 7, ID, r);
+          expect((await regOf(H)).status).toBe('pending');
+          const a = await L.activateClientHost(conn, H, ID, r);
+          expect([a.wrote, a.registry]).toEqual([true, 'status']);
+          expect([(await rowOf()).status, (await regOf(H)).status]).toEqual(['active', 'active']);
+          expect((await L.activateClientHost(conn, H, ID, r)).registry).toBe('none');
+          const o = await L.switchOffClientHost(conn, H, r);
+          expect([o.wrote, o.registry]).toEqual([true, 'status']);
+          expect([(await rowOf()).status, await regOf(H)]).toEqual(['off', { hostname: H, tenant_id: 1, role: 'public', kind: 'custom', status: 'off' }]);
+          expect((await L.switchOffClientHost(conn, H, r)).registry).toBe('none');
+          await nothingHeld();
+        });
+
+        test('switching off a name that has no hosts row touches nothing in the registry', async () => {
+          await hold(H, 1, 'public', 'active');
+          const o = await L.switchOffClientHost(conn, H, await reg());
+          expect([o.wrote, o.registry]).toEqual([false, null]);
+          expect((await regOf(H)).status).toBe('active');
+        });
+
+        test('an off row whose registry row still reads active (a removal by an account that could not write it): the next switch-off finishes it', async () => {
+          await L.ensureClientHost(conn, H, 7, ID, await reg());
+          await L.switchOffClientHost(conn, H, undefined);
+          expect([(await rowOf()).status, (await regOf(H)).status]).toEqual(['off', 'pending']);
+          const o = await L.switchOffClientHost(conn, H, await reg());
+          expect([o.wrote, o.registry]).toEqual([false, 'status']);
+          expect((await regOf(H)).status).toBe('off');
+        });
+      });
+
+      describe('a name ANOTHER tenant holds is refused by every write, whatever the status of its row there — and no hosts row is left', () => {
+        beforeEach(two);
+        const RE = /belongs to ANOTHER tenant in the tenant registry \(yc_frontdoor_test_registry\.tenant_hosts: tenant 2, status '\w+'; this database is tenant 1\) — a host name has one owner.*Nothing was written/;
+
+        test.each(WRITES.flatMap(([n, name, , write]) => ['active', 'pending', 'off'].map((st) => [n, st, name, write])))('%s, the other tenant\'s row %s', async (_n, st, name, write) => {
+          await hold(name, 2, 'public', st);
+          const r = await reg();
+          await refusedBoth(() => write(r), RE);
+          expect(await rowOf(name)).toBe(null);
+          expect((await regOf(name)).tenant_id).toBe(2);
+        });
+
+        test('activation and switch-off of a row whose name the registry gives to another tenant: refused, the hosts row as it stood', async () => {
+          await host(H, 'public', 'pending', 7, 0, ID);
+          await hold(H, 2);
+          const r = await reg();
+          await refusedBoth(() => L.activateClientHost(conn, H, ID, r), RE);
+          await refusedBoth(() => L.switchOffClientHost(conn, H, r), RE);
+          expect((await rowOf()).status).toBe('pending');
+        });
+
+        test('the read-only plan refuses the same, so a CHECK stops where --apply would', async () => {
+          await hold(H, 2);
+          await expect(L.planRegistryHost(conn, await reg(), H, 'public', 'pending')).rejects.toThrow(RE);
+        });
+
+        test('two runs, one name, two tenants at the same moment: the registry\'s primary key lets one through', async () => {
+          // the other tenant's run holds its uncommitted row; this one waits out its lock and writes nothing
+          await other.query('START TRANSACTION');
+          await other.query(`INSERT INTO \`${REG}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES (?, 2, 'app', 'platform', 'active')`, [APP]);
+          const r = await reg();
+          const waited = await L.ensureAppHost(conn, APP, r).catch((e) => e);
+          expect(waited).toBeInstanceOf(L.RegistryStop);
+          expect([waited.retry, waited.message]).toEqual([true, expect.stringMatching(/the tenant registry yc_frontdoor_test_registry could not be written for firm\.example-platform\.test \(ER_LOCK_WAIT_TIMEOUT\) — another run holds the name's row there at this moment: run the stage again\. Nothing was committed/)]);
+          await other.query('COMMIT');
+          expect(await rowOf(APP)).toBe(null);
+          await expect(L.ensureAppHost(conn, APP, r)).rejects.toThrow(RE);
+          expect(await rowOf(APP)).toBe(null);
+        }, 30000);
+      });
+
+      test('this tenant holds the name under ANOTHER role: refused, nothing written — a host has one role in both tables', async () => {
+        await two();
+        await hold(APP, 1, 'portal', 'active', 'platform');
+        const r = await reg();
+        await refusedBoth(() => L.ensureAppHost(conn, APP, r), /is this tenant's in the tenant registry under role 'portal', not 'app'.*Nothing was written/);
+        expect(await rowOf(APP)).toBe(null);
+      });
+
+      test('the plan, read-only: what --apply would do, and no lock left', async () => {
+        await two();
+        const r = await reg();
+        expect(await L.planRegistryHost(conn, { on: false }, H, 'public', 'pending')).toEqual({ action: 'off' });
+        expect(await L.planRegistryHost(conn, undefined, H, 'public', 'pending')).toEqual({ action: 'off' });
+        expect(await L.planRegistryHost(conn, r, H, 'public', 'pending')).toEqual({ action: 'insert', kind: 'custom' });
+        expect(await L.planRegistryHost(conn, r, APP, 'app', 'active')).toEqual({ action: 'insert', kind: 'platform' });
+        await hold(H, 1, 'public', 'pending');
+        expect((await L.planRegistryHost(conn, r, H, 'public', 'pending')).action).toBe('none');
+        expect(await L.planRegistryHost(conn, r, H, 'public', 'active')).toMatchObject({ action: 'status', from: 'pending' });
+        await expect(L.planRegistryHost(conn, r, H, 'staff', 'active')).rejects.toThrow(/not a role and a status/);
+        await expect(L.planRegistryHost(conn, r, H, 'public', 'Active')).rejects.toThrow(/not a role and a status/);
+        await nothingHeld();
+      });
+    });
+
     describe('hostname add | status | remove (main), Cloudflare the stand-in', () => {
       const PZ = 'client-hosts.test';
       const API_TOKEN = 'stub-api-token-' + 'T'.repeat(30);
@@ -2611,6 +2913,148 @@ suite('scripts/frontDoor.js — the database half (real engine)', () => {
       const ready = (rec = cf()) => { rec.status = 'active'; rec.ssl.status = 'active'; delete rec.verification_errors; delete rec.ssl.validation_errors; };
       /** an active client hostname of brand 7, as add + status --apply leave it */
       const live = async ({ primary = 1 } = {}) => { stub.seedHostname(pz, H, { id: ID, status: 'active', ssl: { status: 'active', method: 'http', type: 'dv' } }); await host(H, 'public', 'active', 7, primary, ID); };
+
+      // ── the tenant registry, through the stages ──────────────────────────────
+      describe('the tenant registry through the stages: said, written, and a name another tenant holds refused before Cloudflare is asked to make anything', () => {
+        const REG = L.TEST_REGISTRY;
+        const regOf = async (h = H) => (await conn.query(`SELECT tenant_id, role, kind, status FROM \`${REG}\`.tenant_hosts WHERE hostname = ?`, [h]))[0][0] || null;
+        const hold = (hostname, tenantId, role = 'public', status = 'active') => conn.query(`INSERT INTO \`${REG}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES (?, ?, ?, 'custom', ?)`, [hostname, tenantId, role, status]);
+        beforeEach(() => testDb.rebuildRegistry(conn, [{ id: 1, slug: 'firm-one', dbName: L.TEST_DB }, { id: 2, slug: 'firm-two', dbName: 'firm_two_db' }]));
+        const SAID = /· the tenant registry yc_frontdoor_test_registry: this database is tenant 1 \(firm-one, active\)/;
+
+        test('add: the read-only run says what --apply writes there; --apply writes the pending row in both; status --apply turns both active; remove --apply turns both off', async () => {
+          let r = await add();
+          expect(r.text).toMatch(SAID);
+          expect(r.text).toMatch(/· registry: --apply also writes book\.client-firm\.test as tenant 1's \(public, custom, pending\) — the name is free there/);
+          expect(await regOf()).toBe(null);
+          r = await add(['--apply']);
+          expect(r.verdict).toMatch(/^GO — /);
+          expect(r.text).toMatch(/✓ registry: book\.client-firm\.test written as tenant 1's \(pending\)/);
+          expect([(await rowOf()).status, await regOf()]).toEqual(['pending', { tenant_id: 1, role: 'public', kind: 'custom', status: 'pending' }]);
+          ready();
+          r = await status();
+          expect(r.text).toMatch(/· registry: --apply also turns the row of book\.client-firm\.test there from pending to active/);
+          r = await status(['--apply']);
+          expect(r.verdict).toMatch(/^GO — /);
+          expect(r.text).toMatch(/✓ registry: the row of book\.client-firm\.test is active/);
+          expect([(await rowOf()).status, (await regOf()).status]).toEqual(['active', 'active']);
+          r = await remove();
+          expect(r.text).toMatch(/· registry: --apply also turns the row of book\.client-firm\.test there from active to off/);
+          r = await remove(['--apply']);
+          expect(r.verdict).toMatch(/^GO — /);
+          expect(r.text).toMatch(/✓ registry: the row of book\.client-firm\.test is off/);
+          expect([(await rowOf()).status, await regOf()]).toEqual(['off', { tenant_id: 1, role: 'public', kind: 'custom', status: 'off' }]);
+        });
+
+        test.each([[[]], [['--apply']]])('add %j of a name ANOTHER tenant holds: NO-GO, no hosts row, and Cloudflare was sent nothing that changes anything', async (extra) => {
+          await hold(H, 2);
+          const r = await add(extra);
+          expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test belongs to ANOTHER tenant in the tenant registry .*tenant 2.*Nothing was written/);
+          expect(r.changing).toEqual([]);
+          expect(await rowOf()).toBe(null);
+          expect(cf()).toBe(null);
+          expect((await regOf()).tenant_id).toBe(2);
+        });
+
+        test('status --apply of a pending row whose name the registry gives to another tenant: NO-GO, the row stays pending', async () => {
+          stub.seedHostname(pz, H, { id: ID, status: 'active', ssl: { status: 'active', method: 'http', type: 'dv' } });
+          await host(H, 'public', 'pending', 7, 0, ID);
+          await hold(H, 2);
+          for (const extra of [[], ['--apply']]) {
+            const r = await status(extra);
+            expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test belongs to ANOTHER tenant in the tenant registry/);
+            expect((await rowOf()).status).toBe('pending');
+          }
+        });
+
+        describe('a removal is never held up by the registry: the hosts row goes off, Cloudflare\'s DELETE is sent, and the run ends NO-GO naming what is left', () => {
+          test('the registry gives the name to another tenant', async () => {
+            await live();
+            await hold(H, 2);
+            const r = await remove(['--apply']);
+            expect((await rowOf()).status).toBe('off');
+            expect(cf()).toBe(null);
+            expect(r.changing).toEqual([`DELETE /custom_hostnames/${ID}`]);
+            expect(r.text).toMatch(/✓ the row of book\.client-firm\.test is off/);
+            expect(r.text).toMatch(/! registry: the name's row in the tenant registry is not this stage's to write, and was left as it is \(book\.client-firm\.test belongs to ANOTHER tenant/);
+            expect(r.verdict).toMatch(/^NO-GO — .* BUT the name's row in the tenant registry is not this stage's to write, and was left as it is \(book\.client-firm\.test belongs to ANOTHER tenant .*\)\. Look at the registry row and the hosts row together; running this again changes nothing\.$/);
+            expect(r.verdict).not.toMatch(/again that way|this tenant \(/);
+            expect(await regOf()).toEqual({ tenant_id: 2, role: 'public', kind: 'custom', status: 'active' });
+          });
+
+          test('the account cannot read the registry: the same, and a second run by one that can finishes it with a GO', async () => {
+            await live();
+            await hold(H, 1);
+            const denied = (c) => ({ ...c, query: async (sql, params) => { if (sql.includes(REG)) throw Object.assign(new Error('SELECT command denied'), { code: 'ER_TABLEACCESS_DENIED_ERROR', errno: 1142 }); return c.query(sql, params); }, end: async () => {} });
+            let r = await remove(['--apply'], { wrapConn: denied });
+            expect((await rowOf()).status).toBe('off');
+            expect(cf()).toBe(null);
+            expect(r.verdict).toMatch(/^NO-GO — .* BUT the name's row in the tenant registry was NOT written \(this database account cannot read the tenant registry.*\)\. Run node scripts\/frontDoor\.js hostname remove --host book\.client-firm\.test --apply again that way\.$/);
+            expect((await regOf()).status).toBe('active');
+            r = await remove(['--apply']);
+            expect(r.verdict).toMatch(/^GO — /);
+            expect(r.text).toMatch(/✓ registry: the row of book\.client-firm\.test is off/);
+            expect((await regOf()).status).toBe('off');
+          });
+
+          test('another run holds the name\'s registry row (a lock): the hosts row goes off all the same, NO-GO naming a second run', async () => {
+            await live();
+            await hold(H, 1);
+            await other.query('START TRANSACTION');
+            await other.query(`SELECT 1 FROM \`${REG}\`.tenant_hosts WHERE hostname = ? FOR UPDATE`, [H]);
+            const r = await remove(['--apply']);
+            await other.query('ROLLBACK');
+            expect((await rowOf()).status).toBe('off');
+            expect(cf()).toBe(null);
+            expect(r.verdict).toMatch(/^NO-GO — .* BUT the name's row in the tenant registry was NOT written \(the tenant registry yc_frontdoor_test_registry could not be written for book\.client-firm\.test \(ER_LOCK_WAIT_TIMEOUT\).*\)\. Run .* again that way\.$/);
+            expect((await regOf()).status).toBe('active');
+          }, 30000);
+
+          test('a registry without its tenant_hosts table (not a Stop of ours — the engine\'s error): the hosts row goes off all the same', async () => {
+            await live();
+            await conn.query(`DROP TABLE \`${REG}\`.tenant_hosts`);
+            const r = await remove(['--apply']);
+            expect((await rowOf()).status).toBe('off');
+            expect(cf()).toBe(null);
+            expect(r.verdict).toMatch(/^NO-GO — .* BUT the name's row in the tenant registry is not this stage's to write.*could not be written for book\.client-firm\.test \(ER_NO_SUCH_TABLE\)/);
+          });
+
+          test('a refusal of the HOSTS row (an adopted host) is thrown on as it is: never retried without the registry, never called the registry\'s', async () => {
+            // an adopted row is refused by the row itself: that Stop is thrown on, never retried without the registry
+            await live();
+            await mark(H);
+            const r = await remove(['--apply']);
+            expect(r.verdict).toMatch(/^NO-GO — book\.client-firm\.test is an ADOPTED host/);
+            expect((await rowOf()).status).toBe('active');
+            expect(r.verdict).not.toMatch(/BUT the name's row/);
+          });
+
+          test('read-only, the registry gives the name to another tenant: a ! line and the same GO — the CHECK is not a refusal --apply would not make', async () => {
+            await live();
+            await hold(H, 2);
+            const r = await remove();
+            expect(r.verdict).toMatch(/^GO — CHECK passed, nothing written/);
+            expect(r.text).toMatch(/! registry: --apply switches the row off all the same and ends NO-GO, its registry row not written — book\.client-firm\.test belongs to ANOTHER tenant/);
+            expect((await rowOf()).status).toBe('active');
+          });
+
+          test('the read-only run says so too, and is not stopped by it', async () => {
+            await live();
+            const denied = (c) => ({ ...c, query: async (sql, params) => { if (sql.includes(REG)) throw Object.assign(new Error('SELECT command denied'), { code: 'ER_TABLEACCESS_DENIED_ERROR', errno: 1142 }); return c.query(sql, params); }, end: async () => {} });
+            const r = await remove([], { wrapConn: denied });
+            expect(r.verdict).toMatch(/^GO — CHECK passed, nothing written/);
+            expect(r.text).toMatch(/! registry: this database account cannot read the tenant registry/);
+          });
+        });
+
+        test('an adoption reads no registry: it changes neither whose a name is nor its status', async () => {
+          await host(H, 'public', 'active', 7, 1);
+          const seen = [];
+          const wrapConn = (c) => ({ ...c, query: async (sql, params) => { seen.push(sql); return c.query(sql, params); }, end: async () => {} });
+          await run(['hostname', 'add', '--host', H, '--adopt'], { wrapConn, mapping: 'own' });
+          expect(seen.filter((q) => q.includes(REG))).toEqual([]);
+        });
+      });
 
       describe('add', () => {
         test.each([

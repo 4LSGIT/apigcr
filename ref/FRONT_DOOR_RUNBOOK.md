@@ -27,6 +27,7 @@ procedure, not the log.
 | gcloud's `beta` component, for a firm host or an adopted one | `gcloud components install beta`, once, by hand (`gcloud components list` shows it). Cloud Run domain mappings are read with `gcloud beta run domain-mappings describe` — by `check --host` of a firm's public host, `hostname add --adopt`, `hostname release`, and `hostname status` / `check --host` of an adopted host. The script never installs it: every gcloud child runs with prompts off, and a gcloud asked for a command group it lacks would install it by itself, so the script first reads `gcloud info --format=json(installation.components)` and runs `gcloud beta` only when `beta` is listed. Missing, the mapping reads "was not read" with a line naming the install command — a `!` in `check`, a NO-GO in `add --adopt` and `release`. |
 | a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host — and on a public host only to a URL that a `yc-front-door` route covers, after the routes were read and the path answered `401` without a key. |
 | the Cloud SQL proxy | started by the script itself, as every migration script here. |
+| a database account that can write the tenant registry | for the stages that write a `hosts` row (`host`, `hostname add`, `hostname status`, `hostname remove`), read-only runs included: `admin_user=<account> admin_password=<its password>` in front of the command (another account on the server and database `.env` names). The app's own account in `.env` cannot tell whether the registry schema (`yc_master`) exists, and without the two variables those stages stop before they write — `hostname remove` aside, which does its work and ends NO-GO. See "The tenant registry". |
 | for a client's own hostname only | `FRONT_DOOR_PLATFORM_ZONE` in the same file (optional there: `FRONT_DOOR_CNAME_TARGET`, default `hosts.<zone>`, and `FRONT_DOOR_FALLBACK_ORIGIN`, default `fallback.<zone>`), and a Cloudflare API token in the environment — `FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN` (`.env` is read for it). See "A client's own hostname (Cloudflare for SaaS)". |
 | for the firm's zone only | `FRONT_DOOR_CF_ZONE_TOKEN` in the environment — a read-only token ("Zone: Read", "DNS: Read") of the firm's own Cloudflare account, read first by `zone --account other`. See "The firm's own hosts (4lsg.com, www)". |
 
@@ -299,7 +300,12 @@ From this moment requests for the host go through the Worker to the app.
 ```
 export YC_SESSION_KEY=…          # a session key holding sql.ro
 node scripts/frontDoor.js prove --host <host>
+node scripts/frontDoor.js prove --host <host> --tenant <slug>
 ```
+
+`prove` prints the tenant the origin entered the request as. With
+`--tenant <slug>` that is a proof: another tenant, or none, is a ✗ and a
+NO-GO. Use it for every host of a tenant other than the first.
 
 Read-only; it needs the wrangler login, as `check` does, for every host but
 the app's own (`app_url`), where it reads no list. A `hosts` row says
@@ -435,6 +441,71 @@ instead of the visitor's; in `enforce` it would be a 403. Requests after the
 re-read has landed are right again. No wait in the script and no hour of the
 day removes this; what makes a rotation seamless is in the app
 (`ref/plans.md`, "Before `enforce`": one awaited re-read on a mismatch).
+
+### The tenant registry
+
+`yc_master.tenant_hosts` says which tenant a host name belongs to; its
+primary key is the name. A tenant's own `hosts` table says what the app
+serves for that tenant. The two are written together: every stage that
+inserts a `hosts` row or changes its status writes the name's registry row
+in the same transaction, on the same connection, and refuses a name the
+registry gives to another tenant.
+
+| Stage | `hosts` | registry row |
+|---|---|---|
+| `host`, `host --public`, `host --portal` | inserted, active | inserted, active |
+| `hostname add` | inserted, pending | inserted, pending |
+| `hostname status --apply` | pending → active | pending → active |
+| `hostname remove --apply` | → off | → off |
+| `hostname add --adopt`, `hostname release` | the id and the mark only | not read, not written |
+
+- **The account.** The stages read the registry for the database they are
+  connected to (`tenants.db_name`). An account that cannot read the schema is
+  told "denied" by MySQL whether the schema exists or not, so the script
+  never takes "denied" for "no registry": it stops, NO-GO, nothing written,
+  and names the two variables. Run those stages as
+  `admin_user=<account> admin_password=<its password> node scripts/frontDoor.js …`.
+  The database is still the one `.env` names. On a server with no such
+  schema, asked by an account that could see one, the stages write the
+  `hosts` row alone, as before.
+- **A read-only run refuses what `--apply` refuses**, and says what
+  `--apply` will write to the registry (`· registry: …`).
+- **A name another tenant holds** is a NO-GO in every status of that
+  tenant's row — active, pending or off. `hostname add` refuses it before
+  Cloudflare is asked to create the custom hostname.
+- **A row written before the registry existed**: run the stage that writes
+  such a row again with `--apply` — `host` for an app, portal or brand row,
+  `hostname add` for a client hostname, `hostname remove` for an off one. The
+  `hosts` row is left as it is and its registry row is made. `hostname status`
+  does not do it for a row that is already active, and an adopted host has no
+  stage that does: its registry row is written by hand.
+- **A removal is never held up by the registry.** `hostname remove --apply`
+  switches the `hosts` row off and deletes the custom hostname even when the
+  registry cannot be read or written, or holds a row this stage does not
+  write. The run then ends NO-GO and says which: an account that could not
+  write it — run the same command again as one that can, and it finishes with
+  a GO; or a registry row that is another tenant's or another role's — a
+  second run changes nothing, look at both rows. The read-only run says the
+  same in a `!` line and is not stopped by it.
+  Do run it again, for a tenant other than the first: a name that is active
+  in the registry and off in that tenant's own `hosts` table is still entered
+  as that tenant, and is expected to show its staff login (read from
+  `lib/frontDoor.js` `tenantEntry`, not tested; `ref/plans.md`). The first
+  tenant is not served from registry rows, so its removed name is refused.
+- **An off row keeps its registry row**, `off`: the name stays that tenant's.
+  No stage frees a name. To give a name to another tenant, delete its
+  registry row by hand, as root, after its `hosts` row is off or gone.
+- **A status changed in the SU db console** (step 5's undo, the firm hosts'
+  procedures) does not reach the registry. `check` shows the difference.
+- **`check`** compares every `hosts` row with its registry row: a ✓ line when
+  all agree; a `!` line naming the rows that have none or differ; a ✗ and a
+  NO-GO when a `hosts` row names a host that is another tenant's there. An
+  account that cannot read the registry gets a `!` line saying it was not
+  compared, and the verdict it would have had.
+- **Mode `off` is a rollback for the first tenant only.** With
+  `FRONT_DOOR_MODE` removed the app serves no other tenant by name: every
+  request for another tenant's host is refused. Once a second tenant is
+  live, "Everything back to before" takes that tenant down.
 
 ### Another host
 
@@ -2625,6 +2696,8 @@ none does anything without one of the two.
 
 1. Delete every route and every Custom Domain of the Worker.
 2. `gcloud run services update svpcac --region us-east1 --project lsg-api-425223 --remove-env-vars FRONT_DOOR_MODE`
+   — for the first tenant only: in mode `off` the app refuses every other
+   tenant's hosts ("The tenant registry").
 3. Optional: the Cache Rule, the `hosts` row (`status = 'off'`), the two
    secret rows, the Worker.
 
