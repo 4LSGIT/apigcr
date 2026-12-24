@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T12:28:21.644Z
+-- Generated: 2026-12-24T17:03:12.900Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:4cc54f82be8c7c2146d2720a4baf80fc
+-- Fingerprint: sha256:4c04534a5a3559af99e7cd1d646e6643
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -537,24 +537,6 @@ CREATE TABLE `campaigns` (
 -- --------------------------------------------------------
 
 --
--- Table structure for table `case_folder_cache`
---
-
-DROP TABLE IF EXISTS `case_folder_cache`;
-CREATE TABLE `case_folder_cache` (
-  `case_id` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-  `folder_external_id` varchar(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'utf8mb4_bin ON PURPOSE — case-sensitive Dropbox folder id; pairs with documents.external_id',
-  `path_lower` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
-  `path_display` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
-  `resolve_error` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `resolved_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `relink_dismissed_at` datetime DEFAULT NULL,
-  `relink_dismissed_by` tinyint DEFAULT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- --------------------------------------------------------
-
---
 -- Table structure for table `case_relate`
 --
 
@@ -705,7 +687,6 @@ CREATE TABLE `cases` (
   `case_341_form` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `case_source` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `case_source_ref` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `case_dropbox` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `case_primary_reason` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `case_judge` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Free text, AUTHORITATIVE. case_judge_contact_id fills on match / NULLs on miss; resolution never blocks a write',
   `case_judge_contact_id` int unsigned DEFAULT NULL,
@@ -5026,13 +5007,6 @@ ALTER TABLE `campaign_segments`
 --
 ALTER TABLE `campaigns`
   ADD PRIMARY KEY (`campaign_id`);
-
---
--- Indexes for table `case_folder_cache`
---
-ALTER TABLE `case_folder_cache`
-  ADD PRIMARY KEY (`case_id`),
-  ADD KEY `idx_cfc_ext` (`folder_external_id`);
 
 --
 -- Indexes for table `case_relate`

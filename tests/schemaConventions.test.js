@@ -88,29 +88,17 @@ describe('schema conventions (ref/database.sql)', () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// COLUMN-LEVEL: cases.case_dropbox
+// COLUMN-LEVEL: entity_folders.human_link — the case folder link
 //
-// The suite above lints TABLE collations. This block lints ONE COLUMN, and it
-// exists because of the specific shape of the change that widened it.
+// The suite above lints TABLE collations. This block lints ONE COLUMN: the
+// folder link's width and the reject threshold in documentSyncService must not
+// drift apart. It guarded cases.case_dropbox (widened to 512 by an ALTER that
+// named every attribute, because MODIFY restates a column's whole definition)
+// until storage-seam D3d-3 dropped that column on 2026-12-24; the link has
+// lived on entity_folders.human_link since D3d-2, same width.
 //
-// `ALTER TABLE ... MODIFY` restates a column's ENTIRE definition. Every
-// attribute you do not repeat is dropped and re-derived from the table default:
-// charset, collation, nullability, default, comment. The obvious form —
-//
-//     ALTER TABLE cases MODIFY case_dropbox VARCHAR(512) NULL;
-//
-// happens to be harmless here only because `cases` defaults to utf8mb4 /
-// utf8mb4_general_ci, which is what the column already carried. Change the
-// table default one day, or copy that MODIFY to a table that never had one, and
-// the same statement silently re-collates the column — the exact failure this
-// file's header describes, arriving through a different door. So the shipped
-// ALTER names every attribute, and this test is the fence that keeps it that way.
-//
-// ⚠️ RED UNTIL THE DDL RUNS. This reads the committed dump, so it goes green
-// only after the ALTER is applied AND `npm run db:ref` regenerates
-// ref/database.sql. Deploy order is SQL first; regenerating the dump is part of
-// applying it.
-describe('cases.case_dropbox — the widened column keeps every other attribute', () => {
+// It reads the committed dump, so it follows the live schema one commit behind.
+describe('entity_folders.human_link — the case folder link keeps its width and attributes', () => {
   const sql = fs.readFileSync(DUMP, 'utf8');
 
   /** The column's line out of the dump, verbatim. */
@@ -125,7 +113,13 @@ describe('cases.case_dropbox — the widened column keeps every other attribute'
     return null;
   }
 
-  const line = columnLine('cases', 'case_dropbox');
+  const line = columnLine('entity_folders', 'human_link');
+
+  test('the dropped pair is gone from the dump (storage-seam D3d-3)', () => {
+    expect(columnLine('cases', 'case_dropbox')).toBeNull();
+    expect(columnLine('cases', 'case_id')).toBeTruthy();   // the reader still finds the table
+    expect(sql).not.toContain('CREATE TABLE `case_folder_cache`');
+  });
 
   test('the column is present in the dump (guards this block from rotting)', () => {
     expect(line).toBeTruthy();
@@ -138,16 +132,15 @@ describe('cases.case_dropbox — the widened column keeps every other attribute'
     expect(line).toMatch(/varchar\(512\)/i);
   });
 
-  test('CHARACTER SET and COLLATE survived the MODIFY, spelled out', () => {
-    // Explicit, not inherited. `case_id` joins against this table constantly
-    // and a re-collated column is a join that fails months later.
-    expect(line).toMatch(/CHARACTER SET utf8mb4/i);
+  test('the collation is spelled out on the column', () => {
+    // Explicit, not inherited: a re-collated column is a compare that fails
+    // months later.
     expect(line).toMatch(/COLLATE utf8mb4_general_ci/i);
   });
 
   test('it is still nullable with a NULL default', () => {
-    // 33 of 1,074 cases have no Dropbox folder. NOT NULL here would break case
-    // creation, which sets ~4 columns and leans on defaults for the rest.
+    // A binding row exists before its link resolves, and a blanked link is
+    // stored as NULL.
     expect(line).toMatch(/DEFAULT NULL/i);
     expect(line).not.toMatch(/\bNOT NULL\b/i);
   });
