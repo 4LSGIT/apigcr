@@ -172,7 +172,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'followupFlag.mysql.test.js', 'followupList.mysql.test.js', 'followupSweep.mysql.test.js',
       'followupTriage.mysql.test.js', 'followupsF0.mysql.test.js', 'followupsF1bSentBy.mysql.test.js',
       'followupsF3dButtonContext.mysql.test.js', 'formsDraftPrecondition.mysql.test.js',
-      'formsSubmitDraft.mysql.test.js', 'hookExecutionsHeaderScrub.mysql.test.js', 'hookSpoolReplay.mysql.test.js',
+      'formsSubmitDraft.mysql.test.js', 'frontDoorAccountProvision.mysql.test.js', 'hookExecutionsHeaderScrub.mysql.test.js', 'hookSpoolReplay.mysql.test.js',
       'hookTransformFailure.mysql.test.js', 'hostRoutes.mysql.test.js', 'hostsS3aMigrate.mysql.test.js',
       'ingestRuleChangeLog.mysql.test.js', 'intakeNameReview.mysql.test.js', 'issueReportRespond.mysql.test.js',
       'keyDelegation.mysql.test.js', 'keyEditRenew.mysql.test.js', 'keyExpiry.mysql.test.js',

@@ -1134,6 +1134,7 @@ scripts/front-door/stubRun.js
 scripts/front-door/testDb.js
 scripts/front-door/zoneExport.js
 scripts/frontDoor.js
+scripts/frontDoorAccountProvision.js
 scripts/genTypeKeyBackfill.js
 scripts/gen_signatures.js
 scripts/hookAsyncReceiverS0.js
@@ -2082,6 +2083,8 @@ tests/formtemplates.formdev.test.js
 tests/formtemplates.x1visibility.test.js
 tests/frontDoor.tenants.test.js
 tests/frontDoor.test.js
+tests/frontDoorAccountProvision.mysql.test.js
+tests/frontDoorAccountProvision.test.js
 tests/frontDoorEcho.test.js
 tests/frontDoorLimiterKeys.test.js
 tests/frontDoorScript.mysql.test.js

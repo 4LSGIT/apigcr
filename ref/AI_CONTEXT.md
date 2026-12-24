@@ -254,7 +254,8 @@ body. Governing migrations in `ref/migrations/`.*
   registry's primary key on the host name, not an earlier read, keeps a name with one tenant; a
   new hosts write joins it in the same slice (`tests/frontDoorScript.test.js` sweeps the script for
   one that does not). Those stages need an account that can read and write the registry
-  (`admin_user` / `admin_password`): MySQL answers "denied" for a missing schema and a forbidden one
+  (`admin_user` / `admin_password`; `scripts/frontDoorAccountProvision.js` makes one, `yc_hosts`: five
+  table grants, no delete, no write to `app_settings`): MySQL answers "denied" for a missing schema and a forbidden one
   alike, so "denied" is never read as "no registry". A removal is never held up by it. `check`
   compares every `hosts` row with its registry row; `prove --tenant <slug>` makes the tenant the
   origin entered the request as a proof. The runbook's "The tenant registry" is the operator's page. Its expected routes are `PUBLIC_ROUTE_PATHS` (`scripts/front-door/lib.js`): every

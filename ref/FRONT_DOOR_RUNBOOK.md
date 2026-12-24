@@ -27,7 +27,7 @@ procedure, not the log.
 | gcloud's `beta` component, for a firm host or an adopted one | `gcloud components install beta`, once, by hand (`gcloud components list` shows it). Cloud Run domain mappings are read with `gcloud beta run domain-mappings describe` — by `check --host` of a firm's public host, `hostname add --adopt`, `hostname release`, and `hostname status` / `check --host` of an adopted host. The script never installs it: every gcloud child runs with prompts off, and a gcloud asked for a command group it lacks would install it by itself, so the script first reads `gcloud info --format=json(installation.components)` and runs `gcloud beta` only when `beta` is listed. Missing, the mapping reads "was not read" with a line naming the install command — a `!` in `check`, a NO-GO in `add --adopt` and `release`. |
 | a session key holding `sql.ro` | for `prove` only, in the environment: `export YC_SESSION_KEY=…` — never an argument. `prove` sends it only to a host the database names: an active `hosts` row or the app's own host — and on a public host only to a URL that a `yc-front-door` route covers, after the routes were read and the path answered `401` without a key. |
 | the Cloud SQL proxy | started by the script itself, as every migration script here. |
-| a database account that can write the tenant registry | for the stages that write a `hosts` row (`host`, `hostname add`, `hostname status`, `hostname remove`), read-only runs included: `admin_user=<account> admin_password=<its password>` in front of the command (another account on the server and database `.env` names). The app's own account in `.env` cannot tell whether the registry schema (`yc_master`) exists, and without the two variables those stages stop before they write — `hostname remove` aside, which does its work and ends NO-GO. See "The tenant registry". |
+| a database account that can write the tenant registry | for the stages that write a `hosts` row (`host`, `hostname add`, `hostname status`, `hostname remove`), read-only runs included: `admin_user=<account> admin_password=<its password>` in front of the command (another account on the server and database `.env` names). The app's own account in `.env` cannot tell whether the registry schema (`yc_master`) exists, and without the two variables those stages stop before they write — `hostname remove` aside, which does its work and ends NO-GO. `scripts/frontDoorAccountProvision.js` makes an account for exactly this, `yc_hosts`. See "The tenant registry". |
 | for a client's own hostname only | `FRONT_DOOR_PLATFORM_ZONE` in the same file (optional there: `FRONT_DOOR_CNAME_TARGET`, default `hosts.<zone>`, and `FRONT_DOOR_FALLBACK_ORIGIN`, default `fallback.<zone>`), and a Cloudflare API token in the environment — `FRONT_DOOR_CF_API_TOKEN`, else `CF_FULL_ACCESS_TOKEN` (`.env` is read for it). See "A client's own hostname (Cloudflare for SaaS)". |
 | for the firm's zone only | `FRONT_DOOR_CF_ZONE_TOKEN` in the environment — a read-only token ("Zone: Read", "DNS: Read") of the firm's own Cloudflare account, read first by `zone --account other`. See "The firm's own hosts (4lsg.com, www)". |
 
@@ -468,6 +468,25 @@ registry gives to another tenant.
   The database is still the one `.env` names. On a server with no such
   schema, asked by an account that could see one, the stages write the
   `hosts` row alone, as before.
+- **Which account.** Root works. `scripts/frontDoorAccountProvision.js`
+  makes a narrower one, `yc_hosts`, which holds what the host stages use:
+  read, insert and update on the tenant's `hosts`; read on `app_settings`;
+  read on `brands` plus update of its one column `updated_by` (the stages
+  write nothing there — they read a brand's row `FOR UPDATE`, which MySQL
+  refuses without a write privilege on the table); read on the registry's
+  `tenants`; read, insert and update on its `tenant_hosts`. No delete, no
+  other table, no `tenant_credentials`. Run it as root, CHECK first:
+  `admin_user=root admin_password=<root pw> node scripts/frontDoorAccountProvision.js`,
+  then the same with `HOSTS_DB_PASSWORD=<a new password>` in front and
+  `--apply` behind. It ends GO only when `SHOW GRANTS` reads back as that
+  list and no line more. An account that exists is not touched without
+  `--rotate`, which sets a new password and revokes every grant line it
+  finds, the grant option included, before granting the list again; an
+  account holding a role, or the same name at another host, is refused
+  untouched. The password is the operator's to keep; the service never
+  holds it. The account reads `app_settings` whole, as the app's own
+  account does, and cannot write it: the `secret` stage is run as the
+  `.env` account, without the two variables.
 - **A read-only run refuses what `--apply` refuses**, and says what
   `--apply` will write to the registry (`· registry: …`).
 - **A name another tenant holds** is a NO-GO in every status of that

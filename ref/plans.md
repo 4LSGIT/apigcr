@@ -852,8 +852,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     with tenancy: what the app serves on a name the registry holds active
     for a tenant whose own `hosts` row is off — a removal run by an account
     that cannot write the registry leaves exactly that until it is run
-    again. Running the stages as root is a stopgap: a registry-writing
-    account of its own (`tenant_hosts` only) is the narrower grant.
+    again. `scripts/frontDoorAccountProvision.js` makes a narrower account for
+    the stages (`yc_hosts`); it cannot delete a registry row either.
   - **The proof before activation is a fixed answer, not a secret.**
     `hostname status --apply` turns a row on only after the name, asked
     without a key, answers the app's `421` for an unknown host through
