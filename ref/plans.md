@@ -346,10 +346,16 @@ time-limited), never a bypass account.
   Eastern zone bind it; setting `firm_timezone` is registered (platform-edited,
   read-only in Config). Left from it: the `after_contact_update` trigger still
   spells `America/New_York` and logs as user 1 (a per-tenant trigger, with the
-  provisioning template); a job path that enters a tenant itself must
-  `await firmConfig.ensureLoaded(t)` first or a cold cache throws
-  `FIRM_TZ_NOT_LOADED` for that tenant (`lib/tickFanOut.js`'s per-tenant run:
-  the task digest, the follow-up digest tick, expiry grading); before a tenant
+  provisioning template); a NEW job path that enters a tenant itself awaits
+  `firmConfig.loadedWithin(t)` first, as the tick fan-out and the boot steps
+  do (T8d-3), or a cold cache throws `FIRM_TZ_NOT_LOADED` for that tenant;
+  a tenant (not the implicit one) whose settings cannot be read at boot has
+  its custom-field reconcile SKIPPED on that instance and nothing runs it
+  again there — the next field-definition change for that tenant, or the
+  next instance to boot, reconciles (the read fails on the database the
+  reconcile needs, and its alert path reads settings, so it waits; a re-run
+  on the first good settings read is not built);
+  before a tenant
   outside US Eastern — the "Eastern" labels on `public/book.html` and
   `public/manage.html`, the ' ET' suffix in `services/emailAttachmentNotice.js`,
   `routes/functions.js` GET /date's fixed offset, the prose telling Casey and
@@ -366,8 +372,7 @@ time-limited), never a bypass account.
   `sendAlertEmail` → `cfg('email_automations')`; the process guards'
   `critical` alert (email from-address and CTA link) runs in the THROWER's
   tenant; `taskService`'s two `setImmediate` notifiers when their caller had
-  no ambient; `hookSpool.warmup()` in `startup/init.js` reads `app_url` /
-  `internal_api_key` outside the per-tenant loop; the email adapters behind
+  no ambient; the email adapters behind
   `emailService.sendEmail` were not traced. A response ended from a busboy or
   GCS stream callback (`routes/api.videos.js`) finishes with no ambient. Three
   catches turn a thrown error into "served" and must not meet `NO_TENANT`:
@@ -505,8 +510,7 @@ time-limited), never a bypass account.
   worst case at two tenants is 160 s against its 120 s cadence (the next
   tick then meets the ingest lock and skips). The process log is the
   platform's and holds every tenant's error text and, for a refused spooled
-  hook event, its payload. `hookSpool.warmup()` still reads config outside
-  the per-tenant boot loop. For the
+  hook event, its payload. For the
   async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
   per route, not per tenant; another tenant's 5xx alert (response body, path,
   stack) lands in the platform sink, which is 4LSG's database until
@@ -574,8 +578,7 @@ time-limited), never a bypass account.
   refuses a name another tenant holds, `ref/FRONT_DOOR_RUNBOOK.md` "The tenant
   registry"; provisioning must refuse, the other way, a name in tenant 1's
   `hosts` table or its `app_url`; a `hosts` status changed by hand in the SU
-  db console reaches no registry row, and `check` only reports it); while a tenant's settings read keeps
-  failing each request starts another (honour the refresh throttle);
+  db console reaches no registry row, and `check` only reports it);
   whether a STANDARD `custom_code` child on Cloud Run can read the parent's
   environment or memory through `/proc` — if it can, every tenant's database
   credentials are within reach of anyone who may write a standard step, so

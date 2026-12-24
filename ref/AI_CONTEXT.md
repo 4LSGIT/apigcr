@@ -5601,8 +5601,21 @@ host list's time limit are per tenant and unchanged.
   and `Intl` accept; else — the implicit tenant ONLY — env `FIRM_TIMEZONE`,
   else `America/Detroit`. Any other tenant with no valid row gets a coded
   throw, never a default: `FIRM_TZ_NOT_LOADED` while its settings have not
-  been read (whatever enters a tenant must await
-  `firmConfig.ensureLoaded(t)` first — nothing does yet, `ref/plans.md`), `FIRM_TZ_UNSET` once they have. The key
+  been read, `FIRM_TZ_UNSET` once they have. Whatever enters a tenant other
+  than the implicit one awaits its settings first (T8d-3): the request entry
+  `firmConfig.ensureLoaded(t)` (else 503); the tick fan-out
+  (`lib/tickFanOut.js`), the boot steps, a tenant the registry adds later and
+  the maintenance spool warmup (`startup/init.js`) `firmConfig.loadedWithin(t)`
+  — bounded (10 s, or the tick's per-tenant wait when smaller), and a tenant
+  whose settings cannot be read is SKIPPED and reported by code
+  (`TENANT_SETTINGS_NOT_LOADED`), never run unloaded (two boot steps read no
+  setting and do not wait: the read-only/report pools and the storage
+  provider read). A failed read is not repeated by `ensureLoaded` for 5 s
+  (`FAIL_BACKOFF_MS`), and a read with no answer after 30 s
+  (`INFLIGHT_MAX_MS`) is abandoned and counted as failed — neither applies
+  to the implicit tenant, which is never waited for. Another tenant's failed
+  read is logged by tenant id and error code, never its text. A new way into
+  a tenant does the same. The key
   is console posture (read-only in Config → System). `firmConfig.rowState()`
   is that module's one door into the cache. Every call site asks it per call
   — never capture the answer at module scope; `tests/firmZone.sweep.test.js`

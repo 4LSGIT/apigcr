@@ -36,6 +36,25 @@
 // state logged) because captured webhooks depend on it, and the custom-field
 // reconcile is SKIPPED — it is DDL, the database is meant to be frozen, and
 // such a revision is expected to hold the read-only DB user anyway.
+//
+// A tenant's settings before its steps (tenancy T8d-3). The implicit tenant's
+// steps run at once, as they always did — it has env to fall back on. For any
+// OTHER tenant a step first takes the tenant's handle (a tenant with no
+// database fails with that code and its fixed reason), then awaits
+// firmConfig.loadedWithin(t) (bounded), and only then runs; a tenant whose
+// settings cannot be read has that step SKIPPED and reported like any failed
+// step — boot_step_failed, code TENANT_SETTINGS_NOT_LOADED, no text. Two
+// steps do NOT wait (BEFORE_SETTINGS), because neither reads a firmConfig
+// value, directly or through a callee: the creation of the read-only and
+// report pools (no tenant code at all; its boot line and its credential
+// faults belong in the boot log whatever the settings do), and the storage
+// provider read (services/documentSourceService.refreshConfigured reads its
+// one row itself, through settingsService.getSetting on the handle it is
+// given — and a skip would leave that tenant on the default provider on this
+// instance until a restart). The custom-field reconcile and the spool warmup
+// wait. A reconcile skipped here is not run again by this instance: the next
+// field-definition change for that tenant, or the next instance to boot,
+// reconciles (ref/plans.md).
 
 /**
  * One tenant's boot step failed: say so on stderr AND raise an alert on the
@@ -79,7 +98,8 @@ function otherTenantStepFailed(label, t, err, platformDb) {
   const reason = NO_DATABASE_REASONS.find((r) => err && err.reason === r) || null;
   console.error(`[init] ${label} failed for tenant ${t.id} (${code}${reason ? `: ${reason}` : ''})`);
   try {
-    const transient = require('../lib/dbTransientRetry').isTransient(err);
+    // a step skipped for settings that timed out or died on a socket is transient by lib/firmConfig's own word
+    const transient = require('../lib/dbTransientRetry').isTransient(err) || (code === 'TENANT_SETTINGS_NOT_LOADED' && err.transient === true);
     require('../lib/alerting').alert(platformDb(), {
       source: 'app',
       kind: 'boot_step_failed',
@@ -94,17 +114,33 @@ function otherTenantStepFailed(label, t, err, platformDb) {
   }
 }
 
+// The steps that do NOT wait for a tenant's settings (header), by label — a
+// step's label is its identity everywhere else too (its alert, its log line).
+const BEFORE_SETTINGS = Object.freeze(['read-only and report pools', 'storage provider read']);
+
+/** Another tenant's step: its handle, its settings (bounded — throws TENANT_SETTINGS_NOT_LOADED), then the step. */
+async function settingsThen(t, step, getDb) {
+  getDb(t);
+  await require('../lib/firmConfig').loadedWithin(t);
+  return step(t);
+}
+
 /**
  * Run step(tenant) for every registry tenant, each inside its own ambient.
  * A throw — from a handle lookup or from the step — is reported (stepFailed)
  * and the loop goes on. A promise the step returns is not awaited (boot must
  * not wait on a database); its rejection is reported the same way.
+ *
+ * The implicit tenant's step is called at once. Any other tenant's goes
+ * through settingsThen() — unless the step is one of BEFORE_SETTINGS.
+ * init() binds `getDb` once and calls this as forEachTenant(label, …).
  */
-function forEachTenant(label, platformDb, step, only) {
+function eachTenant(getDb, label, platformDb, step, only) {
   const tenant = require('../lib/tenant');
+  const waits = !BEFORE_SETTINGS.includes(label);
   for (const t of only || tenant.all()) {
     try {
-      const out = tenant.run(t, () => step(t));
+      const out = tenant.run(t, waits && t !== tenant.implicit() ? () => settingsThen(t, step, getDb) : () => step(t));
       if (out && typeof out.catch === 'function') {
         out.catch((err) => stepFailed(label, t, err, platformDb));
       }
@@ -112,6 +148,17 @@ function forEachTenant(label, platformDb, step, only) {
       stepFailed(label, t, err, platformDb);
     }
   }
+}
+
+/**
+ * One tenant's spool warmup on a maintenance revision with MORE THAN ONE
+ * tenant, called inside that tenant's ambient: lib/hookSpool.js warmup()
+ * reads its config through the ambient reader and its own log lines name no
+ * tenant, so the answer is logged here with the tenant's id.
+ */
+async function spoolWarmup(t) {
+  const state = await require('../lib/hookSpool').warmup();
+  console.log(`[init] hook spool warmup for tenant ${t.id}: ${state}`);
 }
 
 // The five options are test seams (a second registry tenant has no pool
@@ -126,6 +173,7 @@ module.exports = async function init({
   query,
 } = {}) {
   if (typeof query === 'function') throw new TypeError('startup/init no longer takes a pool');
+  const forEachTenant = (label, sink, step, only) => eachTenant(getDb, label, sink, step, only);
   // A tenant the registry adds AFTER this ran (lib/tenantRegistry.js: at boot
   // for the tenants of its first load, later on a refresh) gets the same
   // per-tenant steps, for itself only, each reported like the ones below — a
@@ -135,7 +183,12 @@ module.exports = async function init({
     forEachTenant('read-only and report pools', platformDb, (x) => { getRoDb(x); getReportDb(x); }, [t]);
     forEachTenant('storage provider read', platformDb, (x) =>
       require('../services/documentSourceService').refreshConfigured(getDb(x)), [t]);
-    if (require('../lib/maintenance').isOn()) return;
+    // a maintenance revision: this tenant's spool warmup (as the boot below does for the tenants it knows), no reconcile
+    const frozen = require('../lib/maintenance').isOn();
+    if (frozen) {
+      forEachTenant('hook spool warmup', platformDb, spoolWarmup, [t]);
+      return;
+    }
     forEachTenant('custom-field reconcile', platformDb, (x) =>
       require('../services/fieldDefReconciler').scheduleReconcile(getDb(x), { trigger: 'boot' }), [t]);
   });
@@ -161,9 +214,17 @@ module.exports = async function init({
     require('../services/documentSourceService').refreshConfigured(getDb(t)));
   if (require('../lib/maintenance').isOn()) {
     console.warn('[maintenance] MAINTENANCE_MODE=1 — every route answers 503 except POST /hooks/:slug, which captures to the hook spool');
-    // warmup() never rejects by contract; the catch keeps a future regression
-    // from becoming an unhandledRejection alert aimed at a frozen database.
-    Promise.resolve(require('../lib/hookSpool').warmup()).catch(() => {});
+    if (require('../lib/tenant').all().length === 1) {
+      // warmup() never rejects by contract; the catch keeps a future regression
+      // from becoming an unhandledRejection alert aimed at a frozen database.
+      Promise.resolve(require('../lib/hookSpool').warmup()).catch(() => {});
+      return;
+    }
+    // More than one tenant: the spool's URL and key are each tenant's own
+    // rows, so the warmup runs once per tenant, inside its ambient and after
+    // its settings (a tenant the registry adds later gets the same from the
+    // hook above).
+    forEachTenant('hook spool warmup', platformDb, spoolWarmup);
     return;
   }
   forEachTenant('custom-field reconcile', platformDb, (t) =>

@@ -15,6 +15,11 @@
  *     be had and a pass that outlasts its wait are each caught and alerted
  *     (tick_tenant_failed, grouped by tick and tenant) and do not stop the
  *     next; every timer it starts is cleared; it never rejects.
+ *     T8d-3 — SETTINGS FIRST: for a tenant other than the implicit one the
+ *     loop takes the handle, awaits that tenant's settings (lib/firmConfig is
+ *     real here; its seam injects tenant two's handle), then calls the pass;
+ *     settings that cannot be read SKIP the tenant (TENANT_SETTINGS_NOT_LOADED)
+ *     and the pass is never called, not even late.
  *  3. summary(): an error is a code, never a message.
  *  4. The scope: lib/capabilities MACHINE_KEY_SCOPES — explicit, machine keys
  *     only, never a child's.
@@ -33,6 +38,7 @@ jest.mock('../lib/platformDb', () => ({ platformDb: jest.fn(() => mockSink) }));
 
 const tenant = require('../lib/tenant');
 const tickFanOut = require('../lib/tickFanOut');
+const firmConfig = require('../lib/firmConfig');
 const caps = require('../lib/capabilities');
 
 const A = tenant.implicit();
@@ -58,7 +64,19 @@ describe('one tenant in the registry', () => {
 
 describe('two tenants in the registry', () => {
   let B;
-  beforeAll(() => { B = tenant._test({ add: { id: 2, slug: 'tenant-two' } }); });
+  // T8d-3: the loop reads another tenant's settings before its pass. B's are here, read once
+  // (a working handle); the "SETTINGS FIRST" block below resets them and breaks the handle.
+  const settingsB = { mode: 'ok', calls: 0, pending: null };
+  settingsB.query = () => {
+    settingsB.calls += 1;
+    if (settingsB.mode === 'ok') return Promise.resolve([[]]);
+    if (settingsB.mode === 'hang') return new Promise((resolve, reject) => { settingsB.pending = { resolve, reject }; });
+    return Promise.reject(Object.assign(new Error("Access denied for user 'acct_sentinel_app'@'10.9.8.7'"), { code: settingsB.mode }));
+  };
+  beforeAll(() => {
+    B = tenant._test({ add: { id: 2, slug: 'tenant-two' } });
+    firmConfig._test({ db: settingsB, tenant: B });
+  });
 
   describe('plan() — who fans out', () => {
     test.each([
@@ -335,6 +353,164 @@ describe('two tenants in the registry', () => {
       require('../lib/platformDb').platformDb.mockImplementationOnce(() => { throw new Error('no sink'); });
       const out = await tickFanOut.runAll('process-jobs', [A, B], async (t) => { if (t === A) throw new Error('x'); return 1; }, 5000, { getDb });
       expect(out.map((o) => o.ok)).toEqual([false, true]);
+    });
+  });
+
+  describe('runAll() — SETTINGS FIRST (T8d-3): another tenant\'s settings are read before its pass', () => {
+    const handles = () => { const m = new Map([[A, { name: 'db-A' }], [B, { name: 'db-B' }]]); return { m, getDb: (t) => m.get(t) }; };
+    const settingsA = { calls: 0, query: () => { settingsA.calls += 1; return Promise.resolve([[]]); } };
+    const cold = (mode) => {
+      settingsB.mode = mode; settingsB.calls = 0; settingsB.pending = null;
+      firmConfig._test({ resetCache: true, tenant: B });
+    };
+    beforeAll(() => { firmConfig._test({ db: settingsA, tenant: A }); });
+    beforeEach(() => { settingsA.calls = 0; firmConfig._test({ resetCache: true, tenant: A }); });
+    afterEach(() => { cold('ok'); });
+    afterAll(() => firmConfig.loadedWithin(B, 1000));     // leave B loaded for the blocks below
+
+    test('a cold tenant: its handle, then its settings read (inside its ambient), then the pass — on the handle taken before the wait', async () => {
+      cold('ok');
+      const events = [];
+      const dbB = { name: 'db-B' };
+      const getDb = (t) => { events.push(`getDb ${t.id}`); return t === B ? dbB : { name: 'db-A' }; };
+      const realQuery = settingsB.query;
+      settingsB.query = (...a) => { events.push(`settings read in tenant ${tenant.current() && tenant.current().id}`); return realQuery(...a); };
+      try {
+        const out = await tickFanOut.runAll('process-jobs', [A, B], async (t, db) => {
+          events.push(`pass ${t.id} in tenant ${tenant.current().id}${t === B ? ` on ${db === dbB ? 'its handle' : 'ANOTHER handle'}` : ''}`);
+          return { processed: 1 };
+        }, 5000, { getDb });
+        expect(events).toEqual(['getDb 1', 'pass 1 in tenant 1', 'getDb 2', 'settings read in tenant 2', 'pass 2 in tenant 2 on its handle']);
+        expect(out.map((o) => o.ok)).toEqual([true, true]);
+        expect(settingsB.calls).toBe(1);
+        expect(mockAlerts).toEqual([]);
+      } finally { settingsB.query = realQuery; }
+    });
+
+    test('the implicit tenant is NOT waited for: its pass is called before runAll() returns, and its settings are not read', async () => {
+      const { getDb } = handles();
+      const events = [];
+      const p = tickFanOut.runAll('process-jobs', [A], async (t) => { events.push(`pass ${t.id}`); return 1; }, 5000, { getDb });
+      events.push('runAll returned');
+      await p;
+      expect(events).toEqual(['pass 1', 'runAll returned']);
+      expect(settingsA.calls).toBe(0);
+    });
+
+    test('settings that cannot be read: that tenant is SKIPPED — its pass never called — and the loop goes on; the platform gets a code, never the text', async () => {
+      cold('ER_ACCESS_DENIED_ERROR');
+      const { m, getDb } = handles();
+      const ran = [];
+      const out = await tickFanOut.runAll('process-jobs', [B, A], async (t) => { ran.push(t); return { processed: 7 }; }, 5000, { getDb });
+      expect(ran).toEqual([A]);
+      expect(out[0]).toEqual({ of: B, ok: false, error: expect.objectContaining({ code: 'TENANT_SETTINGS_NOT_LOADED', tenantId: 2, reason: 'failed', causeCode: 'ER_ACCESS_DENIED_ERROR' }) });
+      expect(out[1]).toEqual({ of: A, ok: true, value: { processed: 7 } });
+      expect(tickFanOut.summary(out, (v) => ({ processed: v.processed }))).toEqual([{ id: 2, ok: false, error: 'TENANT_SETTINGS_NOT_LOADED' }, { id: 1, ok: true, processed: 7 }]);
+      expect(mockAlerts).toHaveLength(2);
+      expect(mockAlerts[0]).toEqual({ db: mockSink, o: {
+        source: 'app', kind: 'tick_tenant_failed', group_key: 'tick_tenant_failed:process-jobs:2', severity: 'error',
+        title: 'The process-jobs tick failed for tenant 2',
+        message: "TENANT_SETTINGS_NOT_LOADED. The text of the failure is in tenant 2's own alerts, not here.",
+        context: { tick: 'process-jobs', tenant_id: 2, code: 'TENANT_SETTINGS_NOT_LOADED', timed_out: false, transient: false, consecutive: 1 },
+      } });
+      expect(mockAlerts[1].db).toBe(m.get(B));           // the tenant's own copy, on its own handle
+      const outside = JSON.stringify(mockAlerts[0]) + errSpy.mock.calls.filter((c) => /tickFanOut/.test(String(c[0]))).map((c) => c.join(' ')).join('\n');
+      expect(outside).not.toMatch(/acct_sentinel|10\.9\.8\.7|Access denied/);
+      expect(JSON.stringify(mockAlerts[1].o)).not.toMatch(/acct_sentinel|10\.9\.8\.7|Access denied/);
+    });
+
+    test('a dead-socket settings failure is a WARNING the first time and an error the second in a row — and the second, inside the back-off, reads nothing', async () => {
+      cold('ECONNRESET');
+      const { getDb } = handles();
+      const ran = [];
+      const pass = async (t) => { ran.push(t); return 1; };
+      await tickFanOut.runAll('process-jobs', [B], pass, 5000, { getDb });
+      await tickFanOut.runAll('process-jobs', [B], pass, 5000, { getDb });
+      expect(ran).toEqual([]);
+      expect(settingsB.calls).toBe(1);
+      const platform = mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.severity, a.o.context.code, a.o.context.transient, a.o.context.consecutive]);
+      expect(platform).toEqual([['warning', 'TENANT_SETTINGS_NOT_LOADED', true, 1], ['error', 'TENANT_SETTINGS_NOT_LOADED', true, 2]]);
+    });
+
+    test('a settings failure that is NOT a dead socket is an error at once', async () => {
+      cold('ER_ACCESS_DENIED_ERROR');
+      const { getDb } = handles();
+      await tickFanOut.runAll('mailbox-ingest', [B], async () => 1, 5000, { getDb });
+      expect(mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.severity, a.o.context.transient])).toEqual([['error', false]]);
+    });
+
+    test('only the settings code is taken at its word: any other error that calls itself transient is still an error', async () => {
+      cold('ok');
+      const { getDb } = handles();
+      await tickFanOut.runAll('process-jobs', [B, A], async () => { throw Object.assign(new Error('x'), { code: 'ER_SOMETHING', transient: true }); }, 5000, { getDb });
+      expect(mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.context.tenant_id, a.o.severity, a.o.context.transient])).toEqual([[2, 'error', false], [1, 'error', false]]);
+    });
+
+    test('a settings read that HANGS: the loop waits firmConfig\'s LOAD_WAIT_MS — not the whole budget — skips the tenant (a warning) and runs the next; the pass is NEVER called, not even when the read lands later', async () => {
+      jest.useFakeTimers();
+      cold('hang');
+      const { getDb } = handles();
+      const ran = [];
+      const p = tickFanOut.runAll('process-jobs', [B, A], async (t) => { ran.push(t); return { processed: 2 }; }, 240000, { getDb });
+      await jest.advanceTimersByTimeAsync(firmConfig.LOAD_WAIT_MS - 1);
+      expect(ran).toEqual([]);                              // one ms short: still waiting for B's settings
+      await jest.advanceTimersByTimeAsync(1);
+      const out = await p;
+      expect(ran).toEqual([A]);
+      expect(out[0]).toEqual({ of: B, ok: false, error: expect.objectContaining({ code: 'TENANT_SETTINGS_NOT_LOADED', reason: 'timeout' }) });
+      expect(out[1]).toEqual({ of: A, ok: true, value: { processed: 2 } });
+      expect(mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.severity, a.o.context.code, a.o.context.timed_out, a.o.context.transient])).toEqual([['warning', 'TENANT_SETTINGS_NOT_LOADED', false, true]]);
+      expect(jest.getTimerCount()).toBe(0);
+      settingsB.pending.resolve([[]]);                      // the read lands after the loop moved on
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(ran).toEqual([A]);
+    });
+
+    test('a budget smaller than LOAD_WAIT_MS bounds the settings wait too: the tenant is given up at the budget, and a read that lands later starts nothing', async () => {
+      jest.useFakeTimers();
+      cold('hang');
+      const { getDb } = handles();
+      const ran = [];
+      const p = tickFanOut.runAll('process-jobs', [B, A], async (t) => { ran.push(t); return 1; }, 2000, { getDb });
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(ran).toEqual([]);
+      await jest.advanceTimersByTimeAsync(1);
+      const out = await p;
+      expect(ran).toEqual([A]);
+      expect(out[0].ok).toBe(false);
+      expect(out[0].timedOut === true || (out[0].error && out[0].error.code === 'TENANT_SETTINGS_NOT_LOADED')).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+      settingsB.pending.resolve([[]]);
+      await jest.advanceTimersByTimeAsync(firmConfig.LOAD_WAIT_MS);
+      expect(ran).toEqual([A]);
+    });
+
+    test('the handle comes FIRST: a tenant with no database fails with that code, and its settings are not read', async () => {
+      cold('ok');
+      const noDb = Object.assign(new Error('no database for tenant 2'), { code: 'TENANT_DB_UNAVAILABLE', reason: 'no_credentials' });
+      const ran = [];
+      const out = await tickFanOut.runAll('process-jobs', [B], async (t) => { ran.push(t); return 1; }, 5000, { getDb: () => { throw noDb; } });
+      expect(out).toEqual([{ of: B, ok: false, error: noDb }]);
+      expect(ran).toEqual([]);
+      expect(settingsB.calls).toBe(0);
+    });
+
+    test('once its settings are in, a tenant\'s later ticks read nothing more and a success clears its failure streak', async () => {
+      cold('ECONNRESET');
+      const { getDb } = handles();
+      await tickFanOut.runAll('process-jobs', [B], async () => 1, 5000, { getDb });      // skipped: warning, streak 1
+      settingsB.mode = 'ok';
+      firmConfig._test({ resetCache: true, tenant: B });                                // (the back-off window, forgotten)
+      const ok = await tickFanOut.runAll('process-jobs', [B], async () => 'ran', 5000, { getDb });
+      expect(ok).toEqual([{ of: B, ok: true, value: 'ran' }]);
+      const calls = settingsB.calls;
+      await tickFanOut.runAll('process-jobs', [B], async () => 'ran', 5000, { getDb });
+      expect(settingsB.calls).toBe(calls);
+      settingsB.mode = 'ECONNRESET';
+      firmConfig._test({ resetCache: true, tenant: B });
+      mockAlerts.length = 0;
+      await tickFanOut.runAll('process-jobs', [B], async () => 1, 5000, { getDb });
+      expect(mockAlerts.filter((a) => a.db === mockSink).map((a) => [a.o.severity, a.o.context.consecutive])).toEqual([['warning', 1]]);
     });
   });
 

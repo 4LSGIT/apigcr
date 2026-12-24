@@ -319,7 +319,7 @@ describe('lib/firmConfig.js', () => {
       firmConfig._test({ viaTenantDb: true });
       await firmConfig.prime(A);
       expect(inB(() => firmConfig.cfg('firm_name'))).toBe(null);
-      expect(errors('[firmConfig]')).toEqual(['[firmConfig] db module unavailable: tenantDb.getDb: no database for tenant 2 (app: no_credentials)']);
+      expect(errors('[firmConfig]')).toEqual(['[firmConfig] db module unavailable for tenant 2: TENANT_DB_UNAVAILABLE']);
       expect(mockMainPool.queries).toHaveLength(1);                         // A's load; B's lookup never reached a pool
       expect(inA(() => firmConfig.cfg('firm_name'))).toBe('Via TenantDb');
       NOW += 4999; inB(() => firmConfig.cfg('firm_name'));

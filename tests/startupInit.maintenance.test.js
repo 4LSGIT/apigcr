@@ -27,7 +27,7 @@ const hookSpool = require('../lib/hookSpool');
 const reconciler = require('../services/fieldDefReconciler');
 const init = require('../startup/init');
 
-let savedMode, tqSpy, spoolSpy, recSpy, warnSpy;
+let savedMode, tqSpy, spoolSpy, spoolAmbient, recSpy, warnSpy;
 const pool = { marker: 'pool' };
 // startup/init takes no pool since tenancy T2: it asks lib/tenantDb per tenant
 // and lib/platformDb for the alert sink. Both lookups are injected here, so
@@ -44,7 +44,8 @@ beforeEach(() => {
   savedMode = process.env.MAINTENANCE_MODE;
   delete process.env.MAINTENANCE_MODE;
   tqSpy = jest.spyOn(taskQueue, 'warmup').mockImplementation(() => {});
-  spoolSpy = jest.spyOn(hookSpool, 'warmup').mockImplementation(async () => 'paused');
+  spoolAmbient = [];
+  spoolSpy = jest.spyOn(hookSpool, 'warmup').mockImplementation(async () => { spoolAmbient.push(require('../lib/tenant').current()); return 'paused'; });
   recSpy = jest.spyOn(reconciler, 'scheduleReconcile').mockImplementation(() => {});
   refreshSpy = jest.spyOn(documentSource, 'refreshConfigured').mockImplementation(async () => false);
   warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -78,6 +79,9 @@ test('maintenance ON: no reconcile (DDL on a frozen database); the spool is warm
   expect(refreshSpy).toHaveBeenCalledTimes(1);
   expect(refreshSpy).toHaveBeenCalledWith(pool);
   expect(spoolSpy).toHaveBeenCalledTimes(1);
+  // one tenant: the call it always was — no tenant named, outside every ambient (T8d-3 names them only when there are more)
+  expect(spoolSpy.mock.calls).toEqual([[]]);
+  expect(spoolAmbient).toEqual([null]);
   expect(tqSpy).toHaveBeenCalledTimes(1);
   // …and so are the read-only and report pools created, as route load did on a maintenance revision before T2
   expect(getRoDb).toHaveBeenCalledTimes(1);

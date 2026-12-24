@@ -1942,6 +1942,7 @@ tests/feedbackSurvey.template.test.js
 tests/fieldDefs.cfg1.test.js
 tests/fieldDefs.s1.test.js
 tests/filePlacementService.test.js
+tests/firmConfig.loaded.test.js
 tests/firmConfig.test.js
 tests/firmConfigCoverage.test.js
 tests/firmTab.test.js
@@ -2000,6 +2001,7 @@ tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
 tests/fixtures/tenantEntry.base.json
+tests/fixtures/tenantSettingsLoad.base.json
 tests/fixtures/tokenTenantChainNoJest.fixture.js
 tests/fixtures/tokenTenantNoJest.fixture.js
 tests/fixtures/wf27_v12_steps.json
@@ -2148,6 +2150,7 @@ tests/hookService.duplicate.test.js
 tests/hookService.retryRecovery.test.js
 tests/hookService.splitPhase.test.js
 tests/hookSpool.test.js
+tests/hookSpool.warmupAmbient.test.js
 tests/hookSpoolReplay.mysql.test.js
 tests/hookTransformFailure.mysql.test.js
 tests/hookTransformFailure.test.js
@@ -2543,6 +2546,7 @@ tests/tenantPools.mysql.test.js
 tests/tenantRecords.test.js
 tests/tenantRegistry.chain.test.js
 tests/tenantRegistry.test.js
+tests/tenantSettingsLoad.oneTenant.capture.test.js
 tests/tenantSpine.sweep.test.js
 tests/tenantState.sweep.test.js
 tests/tenantTicks.chain.test.js
