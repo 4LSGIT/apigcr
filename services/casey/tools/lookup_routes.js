@@ -11,9 +11,24 @@
 const catalog = require('../../../lib/routeCatalog');
 const { CAPABILITIES, can, routeAllowed } = require('../../../lib/capabilities');
 const { isSuperuser } = require('../../../lib/auth.superuser');
+const { isSendPath } = require('../../../lib/caseySensitivity');
 
 const MAX = 40;
 const CASEY_CLASSES = new Set(['staff', 'staff:can', 'su']);
+
+// S15: how the words of `q` meet a path. Every word must match (a path has no spaces, so "send sms" used to find
+// nothing). A word matches as a substring of the path; three words the paths do not spell are read for what they mean:
+// "send" is also every outbound send (lib/caseySensitivity SEND_PATHS — POST /api/phone-lines/:id/sms has no "send" in
+// it, and Casey told a user it could not text), "email" is also /mail, "text" is also sms / mms.
+const MEANS = Object.freeze({
+  send: (r) => isSendPath(r.path),
+  email: (r) => /\/mail(\/|$)/.test(r.path),
+  text: (r) => /\/(sms|mms)(\/|$)/.test(r.path),
+});
+function matches(row, words) {
+  const p = row.path.toLowerCase();
+  return words.every((w) => p.includes(w) || (Object.prototype.hasOwnProperty.call(MEANS, w) && MEANS[w](row)));
+}
 
 /** { allowed: true|false|null, reason } — may this identity call this row? null = depends on the request. */
 function judge(row, auth) {
@@ -40,11 +55,11 @@ function judge(row, auth) {
 
 module.exports = {
   name: 'lookup_routes',
-  description: `Search the app's route catalog (every API route, its auth class, capability, sensitivity tier, whether it may be called/proposed) and learn whether the CURRENT user may call each one. Filters: q (substring of the path), family (e.g. /api/cases), method. Returns up to ${MAX} rows; only staff-reachable routes (staff, staff:can, su). \`family_notes\` (when present) maps a returned route family to the firm's own guidance for it — follow it. Read the handler with read_source to learn its body and response.`,
+  description: `Search the app's route catalog (every API route, its auth class, capability, sensitivity tier, whether it may be called/proposed) and learn whether the CURRENT user may call each one. Filters: q (words matched in the path, all of them; "send" also finds every route that sends a message), family (e.g. /api/cases), method. Returns up to ${MAX} rows; only staff-reachable routes (staff, staff:can, su). \`family_notes\` (when present) maps a returned route family to the firm's own guidance for it — follow it. Read the handler with read_source to learn its body and response.`,
   input_schema: {
     type: 'object',
     properties: {
-      q: { type: 'string', maxLength: 120, description: 'Case-insensitive substring of the path, e.g. "appt" or "/api/tasks".' },
+      q: { type: 'string', maxLength: 120, description: 'Case-insensitive part of the path, e.g. "appt" or "/api/tasks"; several words must all match, e.g. "send sms".' },
       family: { type: 'string', maxLength: 120, description: 'Exact route family, e.g. "/api/contacts".' },
       method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], description: 'Only this method.' },
       limit: { type: 'integer', minimum: 1, maximum: MAX, description: `Max rows (default ${MAX}).` },
@@ -54,10 +69,10 @@ module.exports = {
   untrusted: false,
   async run(ctx, input) {
     const cat = catalog.catalogFor(ctx.app);
-    const needle = input.q ? String(input.q).toLowerCase() : null;
+    const words = String(input.q || '').toLowerCase().split(/\s+/).filter(Boolean);
     const limit = input.limit || MAX;
     const all = cat.rows.filter((r) => CASEY_CLASSES.has(r.authClass)
-      && (!needle || r.path.toLowerCase().includes(needle))
+      && matches(r, words)
       && (!input.family || r.family === input.family)
       && (!input.method || r.method === input.method));
     const rows = all.slice(0, limit).map((r) => ({

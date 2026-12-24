@@ -94,6 +94,11 @@ describe('lib/caseySqlRules', () => {
     expect(rules.checkSql('SELECT log_id FROM log WHERE log_date <= NOW() LIMIT 5', ['log']).ok).toBe(false);
     expect(rules.checkSql('SELECT id FROM email_log LIMIT 5', ['email_log'])).toEqual({ ok: false, error: 'must put a concrete lower date bound on email_log.processed_at' });
     expect(rules.checkSql("SELECT id FROM email_log WHERE processed_at > '2026-01-01' LIMIT 5", ['email_log']).ok).toBe(true);
+    // S15: no space before the operator, and a backticked name, are bounds too; an upper bound still is not
+    for (const w of ["log_date>='2026-01-01'", "log_date>'2026-01-01'", "l.log_date>= '2026-01-01'", "`log_date` >= '2026-01-01'", "log_date\n>='2026-01-01'"]) expect([w, rules.checkSql(`SELECT log_id FROM log l WHERE ${w} LIMIT 5`, ['log']).ok]).toEqual([w, true]);
+    for (const w of ["log_date<='2026-01-01'", "log_date<'2026-01-01'", "log_date<>'2026-01-01'", 'log_date IS NOT NULL', "xlog_date>='2026-01-01'", "log_data='log_date>=1'"]) expect([w, rules.checkSql(`SELECT log_id FROM log l WHERE ${w} LIMIT 5`, ['log']).ok]).toEqual([w, false]);
+    expect(rules.checkSql("SELECT id FROM email_log WHERE processed_at>='2026-01-01' LIMIT 5", ['email_log']).ok).toBe(true);
+    expect(rules.checkSql("SELECT id FROM email_log WHERE processed_at<='2026-01-01' LIMIT 5", ['email_log']).ok).toBe(false);
     // the bound rule is keyed on the validator's table list, not on the text
     expect(rules.checkSql('SELECT 1 FROM contacts WHERE contact_notes LIKE "%log%" LIMIT 1', ['contacts']).ok).toBe(true);
     // a bound or a LIMIT inside a comment counts for nothing

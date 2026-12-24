@@ -532,6 +532,10 @@ body. Governing migrations in `ref/migrations/`.*
   `portalCardEngine.renderCards`'s one SELECT; a new caller of `renderCards` passes `brandId` or it renders the firm's
   cards. Resolver: §8. Operator
   view and the set-up checklist: manual 05/18.
+- **Casey offers, looks before "I cannot", and tells IT at once (Casey v2 S15, 12-24; ref/CASEY_V2_DESIGN.md §9
+  S15):** prompt v2.10; `lookup_routes` matches `q` word by word ("send" = SEND_PATHS too); `whoami` returns
+  `sends_from`, the user's default number and address; `read_source`'s `dir` may be one file. `log.log_link_id` on
+  `case` rows is the docket for `court email` / `event` and the `case_id` for every other type — match both.
 - **Casey v2 S12 — Casey Admin, one Admin page (12-03):** `public/caseyAdmin.html`
   (tile `adminCasey`, gate `system.settings`, panel `caseyAdminDiv`) hosts three
   lazy sections: Chats (`caseyReview.html`, su only), Notes (`caseyNotes.html`) and
@@ -684,8 +688,8 @@ body. Governing migrations in `ref/migrations/`.*
   per `usage.server_tool_use.web_search_requests` on top of the tokens, and
   logs each search query as `[server_tool_use web_search "…"]` in the
   ai_calls response. The side call's row: `prompt_key casey_web_lookup`,
-  `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Prompt
-  v2.9. Not offered to MCP keys.
+  `consumer_ref assistant_v2:u<user>:c<chat>:web` (the cap sums it). Not
+  offered to MCP keys.
 - **Casey cards name their ids and preview enrolls / starts (Casey v2 S8,
   12-01; §33 / ref/CASEY_V2_DESIGN.md §9 S8):** `lib/caseyCardNames.js` adds
   `names` to every step of the OWNER's card read (`cards.presentFor` — never the

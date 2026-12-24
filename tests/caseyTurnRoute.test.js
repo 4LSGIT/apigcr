@@ -722,5 +722,5 @@ test('S9 web_lookup: offered while on; its run is a SEPARATE non-streaming call 
   expect(apiBodies[3].tools.map((t) => t.name)).not.toContain('web_lookup');
   expect(apiBodies[3].tools.map((t) => t.name)).toContain('message_it');
   expect(mockStore.chats.get(2).prompt_version).not.toBe(sigOn);
-  expect(mockStore.chats.get(2).prompt_version).toMatch(/^v2\.9-/);
+  expect(mockStore.chats.get(2).prompt_version).toMatch(/^v2\.10-/);
 });

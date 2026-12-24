@@ -176,6 +176,22 @@ describe('whoami', () => {
     expect(r.data.capabilities).not.toContain('automations.manage');
     expect(r.data.note).toMatch(/Not a superuser/);
   });
+  test('S15: the user\'s own default sender, read by THEIR id; null when unset; a failed read says so and still answers', async () => {
+    const seen = [];
+    const db = { query: async (sql, p) => { seen.push([sql, p]); return [[{ default_phone: '3135550100', default_email: '' }], []]; } };
+    const r = await tools.runTool('whoami', ctx(STAFF, { db }));
+    expect(r.data.sends_from).toEqual({ default_phone: '3135550100', default_email: null });
+    expect(seen).toHaveLength(1);
+    expect(seen[0][1]).toEqual([7]);
+    expect((await tools.runTool('whoami', ctx(STAFF))).data.sends_from).toEqual({ default_phone: null, default_email: null });
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = await tools.runTool('whoami', ctx(STAFF, { db: { query: async () => { throw new Error('gone'); } } }));
+    err.mockRestore();
+    expect(bad.ok).toBe(true);
+    expect(bad.data).toMatchObject({ user_id: 7, sends_from: { default_phone: null, default_email: null, sender_note: expect.stringMatching(/ask the user/) } });
+    expect((await tools.runTool('whoami', ctx(KEY, { db }))).data.sends_from).toBeUndefined();   // a machine key is no person
+    expect(seen).toHaveLength(1);
+  });
   test('admin holds the admin capabilities but no root one', async () => {
     const { data } = await tools.runTool('whoami', ctx(ADMIN));
     expect(data.capabilities).toContain('automations.manage');
@@ -251,6 +267,19 @@ describe('lookup_routes', () => {
     expect(f.data.rows.every(x => x.family === '/api/tasks')).toBe(true);
     const m = await tools.runTool('lookup_routes', ctx(STAFF), { family: '/api/tasks', method: 'DELETE' });
     expect(m.data.rows.every(x => x.method === 'DELETE')).toBe(true);
+  });
+  test('S15: "send" finds every route that sends, "email" and "text" what they mean, several words must all match', async () => {
+    const paths = async (q, method) => (await tools.runTool('lookup_routes', ctx(STAFF), { q, ...(method ? { method } : {}) })).data.rows.map(r => `${r.method} ${r.path}`);
+    const send = await paths('send', 'POST');
+    expect(send).toEqual(expect.arrayContaining(['POST /api/phone-lines/:id/sms', 'POST /api/mail/send', 'POST /api/esign/send-from-template', 'POST /sequences/enroll', 'POST /internal/sms/send']));
+    expect(send.length).toBeLessThan(40);   // all of them fit in one answer
+    const sms = await paths('send sms', 'POST');
+    expect(sms).toEqual(expect.arrayContaining(['POST /api/phone-lines/:id/sms', 'POST /internal/sms/send']));
+    expect(sms).not.toContain('POST /api/mail/send');
+    expect(await paths('Send  Email', 'POST')).toEqual(expect.arrayContaining(['POST /api/mail/send', 'POST /internal/email/send']));
+    expect(await paths('text', 'POST')).toContain('POST /api/phone-lines/:id/sms');
+    expect(await paths('sms zebra')).toEqual([]);
+    expect(await paths('constructor')).toEqual([]);   // a word is never read off Object.prototype
   });
   test('judged for THIS user: staff / staff:can / su / dynamic / jwtOnly / key', async () => {
     const find = async (auth, q, method) => (await tools.runTool('lookup_routes', ctx(auth), { q, method })).data.rows[0];
@@ -387,7 +416,12 @@ describe('read_source', () => {
     expect(d.data.hits.map(h => h.path)).toEqual(['lib/a.js', 'lib/a.js']);
     expect(await run({ grep: 'needle', dir: 'scripts' })).toMatchObject({ ok: false, error: { code: 'BAD_PATH' } });
     expect(await run({ grep: 'needle', dir: 'lib/scripts-link' })).toMatchObject({ ok: false, error: { code: 'BAD_PATH' } });
-    expect(await run({ grep: 'needle', dir: 'lib/a.js' })).toMatchObject({ ok: false, error: { code: 'BAD_PATH', message: expect.stringMatching(/not a directory/) } });
+    // S15: `dir` may name ONE file; the confinement is the same
+    const one = await run({ grep: 'needle', dir: 'lib/a.js' });
+    expect(one.data).toMatchObject({ dir: 'lib/a.js', files_scanned: 1, files_total: 1, truncated: false });
+    expect(one.data.hits.map(h => `${h.path}:${h.line}`)).toEqual(['lib/a.js:1', 'lib/a.js:2']);
+    for (const dir of ['lib/link.js', 'lib/env-link.js', 'lib/hidden-link.js', 'lib/.env.js', 'scripts/secret.js', '../outside.txt']) expect([dir, (await run({ grep: 'needle', dir })).error?.code]).toEqual([dir, 'BAD_PATH']);
+    expect((await run({ grep: 'NEED', dir: 'public/img.png' })).data.hits).toEqual([]);   // a binary is opened, never searched
     fs.writeFileSync(path.join(root, 'manual', 'many.md'), Array.from({ length: 80 }, () => 'needle').join('\n'));
     const cap = await run({ grep: 'needle', dir: 'manual' });
     expect(cap.data.hits).toHaveLength(readSource.MAX_HITS);

@@ -41,7 +41,7 @@ function rootOf(ctx) {
   return path.resolve(ctx && ctx.sourceRoot ? ctx.sourceRoot : REPO_ROOT);
 }
 
-/** Relative path → { rel, abs } inside an allowed dir, or a ToolError('BAD_PATH'). */
+/** Relative path → { rel, abs, size, isFile } inside an allowed dir, or a ToolError('BAD_PATH'). `mustBeFile: false` takes a file or a directory. */
 function confine(ctx, raw, { mustBeFile = true } = {}) {
   const rel = String(raw || '');
   // eslint-disable-next-line no-control-regex
@@ -65,8 +65,8 @@ function confine(ctx, raw, { mustBeFile = true } = {}) {
   if (path.relative(realRoot, real).split(path.sep).some((s) => s.startsWith('.'))) throw new ToolError('BAD_PATH', 'resolves into a dot-directory');
   const st = fs.statSync(real);
   if (mustBeFile && !st.isFile()) throw new ToolError('BAD_PATH', `${rel} is not a file`);
-  if (!mustBeFile && !st.isDirectory()) throw new ToolError('BAD_PATH', `${rel} is not a directory`);
-  return { rel, abs: real, size: st.size };
+  if (!st.isFile() && !st.isDirectory()) throw new ToolError('BAD_PATH', `${rel} is not a file or a directory`);
+  return { rel, abs: real, size: st.size, isFile: st.isFile() };
 }
 
 function isBinary(buf) {
@@ -120,9 +120,11 @@ async function grep(ctx, input) {
   const needle = String(input.grep);
   const lower = needle.toLowerCase();
   const root = fs.realpathSync(rootOf(ctx));
-  const dirs = input.dir ? [confine(ctx, input.dir, { mustBeFile: false }).abs] : DIRS.map((d) => path.join(root, d)).filter((d) => fs.existsSync(d));
+  const at = input.dir ? confine(ctx, input.dir, { mustBeFile: false }) : null;
+  const dirs = at ? [at.abs] : DIRS.map((d) => path.join(root, d)).filter((d) => fs.existsSync(d));
   const files = [];
-  for (const d of dirs) await listFiles(d, files);
+  if (at && at.isFile) files.push([at.abs, at.size]);   // S15: `dir` may name one file (the model asks for this)
+  else for (const d of dirs) await listFiles(d, files);
   const hits = [];
   let spent = 0, scanned = 0, exhausted = false;
   outer: for (const [file, size] of files) {
@@ -144,7 +146,7 @@ async function grep(ctx, input) {
 
 module.exports = {
   name: 'read_source',
-  description: `Read this deploy's own source code and docs. Either { path, start?, lines? } to read up to ${MAX_LINES} lines of one file (routes/, services/, lib/, public/, manual/, ref/ — e.g. routes/api.tasks.js, ref/database.sql, manual/…), or { grep, dir? } for a case-insensitive substring search returning up to ${MAX_HITS} hits with line numbers (pass dir to narrow it; a result marked truncated did not reach every file). Use it to learn a route's body, validation and response before calling or proposing it.`,
+  description: `Read this deploy's own source code and docs. Either { path, start?, lines? } to read up to ${MAX_LINES} lines of one file (routes/, services/, lib/, public/, manual/, ref/ — e.g. routes/api.tasks.js, ref/database.sql, manual/…), or { grep, dir? } for a case-insensitive substring search returning up to ${MAX_HITS} hits with line numbers (pass dir — a directory or one file — to narrow it; a result marked truncated did not reach every file). Use it to learn a route's body, validation and response before calling or proposing it.`,
   input_schema: {
     type: 'object',
     properties: {
@@ -152,7 +154,7 @@ module.exports = {
       start: { type: 'integer', minimum: 1, maximum: 1000000, description: 'First line (1-based, default 1).' },
       lines: { type: 'integer', minimum: 1, maximum: MAX_LINES, description: `Line count (default and max ${MAX_LINES}).` },
       grep: { type: 'string', minLength: 2, maxLength: 200, description: 'Substring to search for (case-insensitive, not a regex).' },
-      dir: { type: 'string', minLength: 1, maxLength: 400, description: 'Restrict grep to this relative directory.' },
+      dir: { type: 'string', minLength: 1, maxLength: 400, description: 'Restrict grep to this relative directory, or to this one file.' },
     },
     required: [],
   },
