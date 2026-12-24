@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-25T01:03:18.177Z_  
-_917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL: 3_
+_Generated 2026-12-25T01:40:49.537Z_  
+_912 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 354, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
 
@@ -743,9 +743,6 @@ _917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL:
 | PATCH | `/api/tasks/:id(\d+)/transfer` | `jwtOrApiKey` | — |
 | POST | `/api/temp/clio/request` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
 | GET | `/api/temp/clio/whoami` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
-| POST | `/api/temp/dropbox/request` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
-| GET | `/api/temp/dropbox/whoami` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
-| POST | `/api/temp/zohosign/request` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
 | GET | `/api/tools` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | POST | `/api/tools` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | DELETE | `/api/tools/:id` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -1054,13 +1051,6 @@ _917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL:
 | POST | `/resolve` | `jwtOrApiKey` | — |
 | GET | `/resolve/tables` | `jwtOrApiKey` | — |
 
-## /ringcentral
-
-| Method | Path | Middlewares | Handler |
-|--------|------|-------------|---------|
-| POST | `/ringcentral/send-mms` | `<anonymous>`, `checkApiKey` | — |
-| _ALL | `/ringcentral/send-sms` | `<anonymous>`, `checkApiKey` | — |
-
 ## /scheduled-jobs
 
 | Method | Path | Middlewares | Handler |
@@ -1182,4 +1172,4 @@ _917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL:
 
 ---
 
-_917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL: 3_
+_912 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 354, PUT: 44, _ALL: 2_

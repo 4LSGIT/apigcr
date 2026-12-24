@@ -39,7 +39,7 @@ const { readonlyApiKeyAuth, requireKeyScope } = require('../lib/auth.readonly');
 const router = require('../routes/api.readonly');
 
 const HOUR = 3600e3;
-const LEGACY_SURFACE = ['sql.ro', 'scratch', 'alert', 'temp.clio', 'temp.dropbox', 'temp.zohosign'];
+const LEGACY_SURFACE = ['sql.ro', 'scratch', 'alert', 'temp.clio'];
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const inHours = (h) => new Date(Date.now() + h * HOUR);

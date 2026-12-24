@@ -126,8 +126,8 @@ describe('sessionScopes + childScopesWithin', () => {
   });
   test('childScopesWithin names what is outside', () => {
     expect(() => childScopesWithin(['sql.ro'], ['sql.ro', 'scratch', 'alert'])).not.toThrow();
-    const e = refusal(() => childScopesWithin(['sql.ro', 'keys.mint', 'temp.clio'], ['sql.ro', 'scratch', 'alert']));
-    expect(e.body.offendingScopes).toEqual(['keys.mint', 'temp.clio']);
+    const e = refusal(() => childScopesWithin(['sql.ro', 'keys.mint', 'tasks.own'], ['sql.ro', 'scratch', 'alert']));
+    expect(e.body.offendingScopes).toEqual(['keys.mint', 'tasks.own']);
   });
   test('stampExpiry is the mint format', () => {
     expect(stampExpiry(new Date('2026-10-15T14:30:59.900Z'))).toBe('20261015T1430Z');

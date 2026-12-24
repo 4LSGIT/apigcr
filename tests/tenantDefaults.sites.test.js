@@ -328,8 +328,6 @@ const PINS = [
   ['routes/videoLanding.js', 'implicitOnly', 'FIRM_HEAD_ICONS', Q('video page firm icons'), 1],
   ['routes/videoLanding.js', 'implicitOnly', 'FIRM_HEADER_HTML', Q('video page firm header'), 1],
   ['routes/api.temp.clio.js', 'implicitOrThrow', 'PINNED_CREDENTIAL_ID', Q('temp.clio credential'), 1],
-  ['routes/api.temp.dropbox.js', 'implicitOrThrow', 'PINNED_CREDENTIAL_ID', Q('temp.dropbox credential'), 1],
-  ['routes/api.temp.zohosign.js', 'implicitOrThrow', 'PINNED_CREDENTIAL_ID', Q('temp.zohosign credential'), 1],
   ['services/followupFlagService.js', 'implicitOrThrow', Q('https://app.4lsg.com'), Q('app_url'), 1],
   ['services/followupDigestService.js', 'implicitOrThrow', Q('https://app.4lsg.com'), Q('app_url'), 1],
   ['services/hostRouteService.js', 'implicitOnly', Q('https://app.4lsg.com'), Q('app_url'), 1],
@@ -345,10 +343,8 @@ describe('the sites not driven above: the guarded expression, literal and all', 
     expect(src(rel).split(`${guard}(${literal}, ${what})`).length - 1).toBe(count);
   });
 
-  test('the constants those pins name still hold 4LSG\'s values', () => {
+  test('the constant that pin names still holds 4LSG\'s value', () => {
     expect(src('routes/api.temp.clio.js')).toMatch(/^const PINNED_CREDENTIAL_ID = 7;/m);
-    expect(src('routes/api.temp.dropbox.js')).toMatch(/^const PINNED_CREDENTIAL_ID = 8;/m);
-    expect(src('routes/api.temp.zohosign.js')).toMatch(/^const PINNED_CREDENTIAL_ID = 13;/m);
     // the video page's two firm blocks are pinned byte for byte, served, in tests/pageBrand.test.js
   });
 

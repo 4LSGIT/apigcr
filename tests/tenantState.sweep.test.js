@@ -106,7 +106,6 @@ const STATE = {
   'routes/mailboxIngest.js': { staffRunLimited: 'T' },   // its key IS the request's tenant id: 'staff:' + doorbellTenant.hostTenant(req).id
   'routes/manuals.js': { searchIndexCache: 'P' },
   'routes/pageLanding.js': { rlBuckets: 'P' },
-  'routes/ringcentral.js': { lastAlertAt: 'P' },
   'routes/videoLanding.js': { TEMPLATE_CACHE: 'P' },
   'services/availabilityService.js': { _freeBusyCache: 'T' },
   'services/brandService.js': { cache: 'T', generation: 'P' },

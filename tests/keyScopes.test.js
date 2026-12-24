@@ -19,9 +19,10 @@
  *     two layers (auth, scope — never the handler, so no temp route makes a
  *     provider call): a ["sql.ro"] key passes sql and gets a 403 NAMING the
  *     missing scope everywhere else; a NULL-scopes key passes every mount
- *     but the explicit-scope ones. A RETIRED scope (temp.ringcentral) still
- *     stored in a column is inert: auth holds, no mount passes on it.
- *   - Mints: default ["sql.ro","scratch","alert"] (no temp.*), custom lists
+ *     but the explicit-scope ones. A RETIRED scope (temp.ringcentral, and
+ *     temp.dropbox / temp.zohosign retired 2026-12-24) still stored in a column is
+ *     inert: auth holds, no mount passes on it.
+ *   - Mints: default ["sql.ro","scratch","alert"] (no temp.clio, no explicit scope), custom lists
  *     validated and stored, invalid / empty refused with nothing inserted;
  *     the list endpoint surfaces scopes.
  *   - yck_: scopes ATTACHED (lookup + its cache, jwtOrApiKey → req.auth) but
@@ -59,14 +60,14 @@ const flush = () => new Promise(r => setImmediate(r));
 describe('KEY_SCOPES vocabulary', () => {
   test('the surface family is exactly the reviewed snapshot', () => {
     expect(Object.keys(KEY_SCOPES)).toEqual([
-      'sql.ro', 'sql.ro.sensitive', 'scratch', 'alert', 'keys.mint', 'tasks.own', 'casey.review', 'temp.clio', 'temp.dropbox', 'temp.zohosign',   // casey.review: Casey v2 S5a (the MCP review tools; explicit, 24h-capped)
+      'sql.ro', 'sql.ro.sensitive', 'scratch', 'alert', 'keys.mint', 'tasks.own', 'casey.review', 'temp.clio',   // casey.review: Casey v2 S5a (the MCP review tools; explicit, 24h-capped)
     ]);
     expect(Object.isFrozen(KEY_SCOPES)).toBe(true);
     for (const v of Object.values(KEY_SCOPES)) expect(v.desc).toMatch(/\S/);
   });
 
   test('grammar: surface, route:/<path>, capability names', () => {
-    for (const s of ['sql.ro', 'temp.zohosign', 'route:/process-jobs', 'route:/mailbox-ingest',
+    for (const s of ['sql.ro', 'casey.review', 'route:/process-jobs', 'route:/mailbox-ingest',
                      'route:/api/a_b-c.d~e', 'firm.settings', 'tools.author']) {
       expect(isKeyScope(s)).toBe(true);
     }
@@ -77,7 +78,7 @@ describe('KEY_SCOPES vocabulary', () => {
   });
 
   test('normalizeKeyScopes: non-empty array of well-formed scopes, de-duplicated; else throws', () => {
-    expect(normalizeKeyScopes(['sql.ro', 'temp.clio', 'sql.ro'])).toEqual(['sql.ro', 'temp.clio']);
+    expect(normalizeKeyScopes(['sql.ro', 'tasks.own', 'sql.ro'])).toEqual(['sql.ro', 'tasks.own']);
     expect(normalizeKeyScopes(['route:/process-jobs', 'firm.settings'])).toEqual(['route:/process-jobs', 'firm.settings']);
     expect(() => normalizeKeyScopes([])).toThrow(/non-empty array/);
     expect(() => normalizeKeyScopes('sql.ro')).toThrow(/non-empty array/);
@@ -115,7 +116,7 @@ describe('keyAllows', () => {
     expect(keyAllows(a, 'sql.ro')).toBe(true);
     expect(keyAllows(a, 'alert')).toBe(true);
     expect(keyAllows(a, 'scratch')).toBe(false);
-    expect(keyAllows(a, 'temp.clio')).toBe(false);
+    expect(keyAllows(a, 'tasks.own')).toBe(false);
     expect(keyAllows({ scopes: [] }, 'sql.ro')).toBe(false);
   });
 
@@ -151,8 +152,6 @@ const SURFACE_BY_FILE = {
   'api.readonlyKeys.js': 'keys.mint',
   'api.keyTasks.js': 'tasks.own',
   'api.temp.clio.js': 'temp.clio',
-  'api.temp.dropbox.js': 'temp.dropbox',
-  'api.temp.zohosign.js': 'temp.zohosign',
 };
 
 // Reaches no surface, so no scope can gate it. Nothing else joins this list
@@ -192,8 +191,8 @@ describe('every readonly-key mount declares its surface', () => {
     expect(allMounts.filter(m => m.gate?.name !== 'keyScopeCheck').map(at)).toEqual(UNSCOPED_MOUNTS);
   });
 
-  test('the inventory: 25 mounts across the 8 files', () => {
-    expect(mounts).toHaveLength(25);
+  test('the inventory: 22 mounts across the 6 files', () => {
+    expect(mounts).toHaveLength(22);
     expect([...new Set(mounts.map(m => m.file))].sort()).toEqual(Object.keys(SURFACE_BY_FILE).sort());
   });
 
@@ -320,6 +319,22 @@ describe('every readonly-key mount declares its surface', () => {
     expect(caps.childEffectiveScopes(['sql.ro', RETIRED], null)).toEqual(['sql.ro']);
     expect(caps.childEffectiveScopes([RETIRED], [RETIRED, 'sql.ro'])).toEqual([]);
   });
+
+  // The dropbox and zohosign temp.* proxies went the same way on 2026-12-24, their routes
+  // deleted (temp.clio stays): retired names, inert in a stored column, never re-added.
+  test('the temp.* names retired 2026-12-24 are out of the vocabulary and pass no mount', async () => {
+    for (const s of ['temp.dropbox', 'temp.zohosign']) {
+      expect(isKeyScope(s)).toBe(false);
+      expect(() => normalizeKeyScopes(['sql.ro', s])).toThrow(/unknown scope/);
+      expect(() => keyAllows({ scopes: [s] }, s)).toThrow(/unknown scope/);
+      expect(() => requireKeyScope(s)).toThrow(/unknown surface scope/);
+      expect(caps.childEffectiveScopes(['sql.ro', s], null)).toEqual(['sql.ro']);
+      for (const m of mounts) {
+        const r = await throughGate(m, ['scratch', s]);
+        expect({ at: `${m.method} ${m.path}`, passed: r.passed }).toEqual({ at: `${m.method} ${m.path}`, passed: SURFACE_BY_FILE[m.file] === 'scratch' });
+      }
+    }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -379,10 +394,10 @@ describe('readonly key mints', () => {
   });
 
   test('custom scopes are validated, de-duplicated, stored and returned', async () => {
-    const r = await call('POST', '/api/readonly-keys', { label: 'clio work', scopes: ['sql.ro', 'temp.clio', 'sql.ro'] });
+    const r = await call('POST', '/api/readonly-keys', { label: 'tasks work', scopes: ['sql.ro', 'tasks.own', 'sql.ro'] });
     expect(r.status).toBe(200);
-    expect(r.body.scopes).toEqual(['sql.ro', 'temp.clio']);
-    expect(JSON.parse(insert(r.db).params[5])).toEqual(['sql.ro', 'temp.clio']);
+    expect(r.body.scopes).toEqual(['sql.ro', 'tasks.own']);
+    expect(JSON.parse(insert(r.db).params[5])).toEqual(['sql.ro', 'tasks.own']);
   });
 
   test('route:/ and capability scopes are mintable now (B2 enforces them)', async () => {

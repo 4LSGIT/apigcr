@@ -107,7 +107,7 @@ d('whoami on real MySQL', () => {
   test('a legacy NULL column reads as legacy, its surface expanded', async () => {
     await insertKey('ycro_rootlegacy', { expires: '2099-01-01 00:00:00' });
     const r = await ask('ycro_rootlegacy');
-    expect(r.body).toMatchObject({ legacy: true, scopes: ['sql.ro', 'scratch', 'alert', 'temp.clio', 'temp.dropbox', 'temp.zohosign'] });
+    expect(r.body).toMatchObject({ legacy: true, scopes: ['sql.ro', 'scratch', 'alert', 'temp.clio'] });
   });
 
   test('a child through the real join; edits, narrowing and renewal show on the next call', async () => {

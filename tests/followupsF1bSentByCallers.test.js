@@ -40,7 +40,6 @@
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'f1b-sent-by-test-secret';
 process.env.INTERNAL_API_KEY = 'yci_f1b_sent_by_internal';   // secret-scan: allow
-process.env.RINGCENTRAL_API_KEY = 'f1b-legacy-rc-key';       // secret-scan: allow
 
 const fs = require('fs');
 const path = require('path');
@@ -185,11 +184,6 @@ const INVENTORY = {
   'routes/internal/mms.js': [S('sendMms', 'Communicate tab / sending forms')],
   'routes/internal/sms.js': [S('sendSms', 'Communicate tab / sending forms')],
   'routes/manage.js': [A('sendSms', 'manage-page text')],
-  'routes/ringcentral.js': [
-    A('sendEmail', 'legacy-route-hit alert'),
-    { v: null, fn: 'sendSms', why: 'legacy trap shim — unknown external caller (ruled NULL)' },
-    { v: null, fn: 'sendMms', why: 'legacy trap shim — unknown external caller (ruled NULL)' },
-  ],
   'services/apptService.js': [A('sendSms', 'staff alert of a client change'), A('sendSms', 'provider cancel notice'), A('sendSms', 'appt confirmation'), A('sendEmail', 'appt confirmation')],
   'services/campaignService.js': [
     { v: 'STAFF', fn: 'sendEmailDirect', re: /sent_by:\s*sentByOfAuth\(auth\)/, why: 'marketing test send to oneself' },
@@ -313,11 +307,13 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 89 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 86 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(89);   // (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(86);   // (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
-    expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
+    // 'null' (a send that states nothing) had one user, the legacy /ringcentral shims, deleted 2026-12-24;
+    // a new row with v: null is a ruling to record here, never a default.
+    expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER']);
   });
 
   test('the scanner ignores comments and definitions, and reads past strings holding parentheses', () => {
@@ -582,38 +578,6 @@ describe('driven — /internal/email/send', () => {
     expect(await post({ 'x-api-key': process.env.INTERNAL_API_KEY })).toBe(200);
     expect(sent).toEqual([22, 0]);
     expect(emailService.sendEmail.mock.calls[1][1]).toHaveProperty('sent_by', 0);
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-describe('driven — the legacy /ringcentral shims state nothing (NULL, ruled)', () => {
-  const phoneService = require('../services/phoneService');
-  const emailService = require('../services/emailService');
-  const db = { async query(sql) { if (/legacy_route_log|jwt_api_audit_log/.test(sql)) return [{ insertId: 1 }]; return [[]]; } };
-  const app = express();
-  app.use(express.json());
-  app.use((req, _res, next) => { req.db = db; next(); });
-  app.use(require('../routes/ringcentral'));
-  let server; let base;
-  beforeAll(async () => {
-    await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); });
-    base = `http://127.0.0.1:${server.address().port}`;
-  });
-  afterAll(async () => { await new Promise((r) => server.close(r)); });
-  beforeEach(() => {
-    jest.spyOn(phoneService, 'sendSms').mockResolvedValue({ id: 'p' });
-    jest.spyOn(phoneService, 'sendMms').mockResolvedValue({ id: 'p' });
-    jest.spyOn(emailService, 'sendEmail').mockResolvedValue({ messageId: '<m>' });
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-  });
-  afterEach(() => jest.restoreAllMocks());
-
-  test('send-sms and send-mms pass no sender (NULL)', async () => {
-    const h = { 'Content-Type': 'application/json', 'x-api-key': process.env.RINGCENTRAL_API_KEY };
-    expect((await fetch(`${base}/ringcentral/send-sms`, { method: 'POST', headers: h, body: JSON.stringify({ from: '2485550001', to: '3135550001', message: 'm' }) })).status).toBe(200);
-    expect((await fetch(`${base}/ringcentral/send-mms`, { method: 'POST', headers: h, body: JSON.stringify({ from: '2485550001', to: '3135550001', text: 't', attachment_url: 'https://x.test/a.png' }) })).status).toBe(200);
-    expect(phoneService.sendSms.mock.calls[0]).toHaveLength(4);
-    expect(phoneService.sendMms.mock.calls[0]).toHaveLength(5);
   });
 });
 

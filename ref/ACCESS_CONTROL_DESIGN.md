@@ -394,13 +394,12 @@ staff user) is designed in `ref/MCP_OAUTH_DESIGN.md` — OAuth grants on `/mcp`.
   gates (Q3). `ycro_` = `readonly_api_keys`; identity = sha256 of the first
   two `_`-segments, suffix advisory (expiry stamp).
 - **The "readonly" key's real surface** (routes mounting
-  `lib/auth.readonly`): readonly SQL, scratch WRITES, IT alerts, **and the
-  four `api.temp.*` provider proxies (clio / dropbox / ringcentral /
-  zohosign) — credentialed calls to external providers.** Wider than the
-  documented trio; the misnomer is worse than Phase A's framing knew. The
-  temp routes are individually slated for deletion at their arcs' closes
-  (comms F7 covers ringcentral), but the CLASS must be scope-gated: any
-  future temp route must not ride in silently.
+  `lib/auth.readonly`): readonly SQL, scratch WRITES, IT alerts — **and the
+  `api.temp.*` provider proxies, credentialed calls to external providers:
+  clio stays; ringcentral (2026-10-28), dropbox and zohosign (2026-12-24) were
+  deleted, their scope names retired.** Wider than the documented trio; the
+  misnomer is worse than Phase A's framing knew. The CLASS stays scope-gated: any future surface
+  must not ride in silently, and a retired scope name is never re-added.
 - Live long-expiry session keys: id 45 `gpt` (idle since 2026-06, revoke —
   hygiene H2, STILL OPEN), id 69 `long`, id 75 `claude long key` (both to
   2028, active).
@@ -414,7 +413,8 @@ admin/mint UIs set scopes on new keys and can retrofit old ones.
 Scope grammar, one flat namespace, three families:
 
 - **Surface scopes** (session keys): `sql.ro`, `sql.ro.sensitive` (§5.7),
-  `scratch`, `alert`, `temp.clio`, `temp.dropbox`, `temp.zohosign`. Each
+  `scratch`, `alert`, `temp.clio` (`temp.dropbox`, `temp.zohosign` and
+  `temp.ringcentral` are retired names). Each
   auth.readonly-mounted route declares its surface; `keyAllows(auth,
   scope)` enforces. The one exception is `GET /api/readonly/whoami`, which
   reaches no surface: a key reads only its own scopes and expiry. New session-key mints default to

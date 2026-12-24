@@ -32,14 +32,6 @@
   {
    "name": "temp.clio",
    "desc": "/api/temp/clio/* — credentialed Clio proxy"
-  },
-  {
-   "name": "temp.dropbox",
-   "desc": "/api/temp/dropbox/* — credentialed Dropbox proxy"
-  },
-  {
-   "name": "temp.zohosign",
-   "desc": "/api/temp/zohosign/* — credentialed Zoho Sign proxy"
   }
  ],
  "default_scopes": [

@@ -964,8 +964,6 @@ routes/api.streak.js
 routes/api.systemStatus.js
 routes/api.tasks.js
 routes/api.temp.clio.js
-routes/api.temp.dropbox.js
-routes/api.temp.zohosign.js
 routes/api.tools.js
 routes/api.triggers.js
 routes/api.uiConfig.js
@@ -1011,9 +1009,7 @@ routes/portal.cases.js
 routes/portal.docs.js
 routes/portal.home.js
 routes/process_jobs.js
-routes/renaReminder.jsx
 routes/resolver.js
-routes/ringcentral.js
 routes/scheduled_jobs.js
 routes/sequenceTypes.js
 routes/sequences.js

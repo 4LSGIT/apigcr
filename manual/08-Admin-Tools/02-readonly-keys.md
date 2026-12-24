@@ -25,12 +25,12 @@ A key reaches only the surfaces in its **scopes**:
 | `alert` | `POST /api/alert/it` — page IT |
 | `keys.mint` | mint, list and revoke its own **child keys** (below) — never ticked by default |
 | `tasks.own` | create **tasks** for active staff and manage the ones it created ([below](#tasks-from-a-session-key)) — the one scope that writes to the firm's records; never ticked by default |
-| `temp.clio`, `temp.dropbox`, `temp.zohosign` | the `/api/temp/<provider>/…` proxies — calls to that provider **with the firm's credentials** |
+| `temp.clio` | the `/api/temp/clio/…` proxy — calls to Clio **with the firm's credentials** |
 
 A new key gets `sql.ro`, `scratch` and `alert` — the boxes ticked by default
-on the create form. The `temp.*` proxies are never granted by default: tick
-the one the task needs (the form warns that they act with the firm's
-credentials). An unknown scope is refused, not dropped. Keys issued
+on the create form; `temp.clio` and the other scopes are never ticked by default
+(the form warns that the proxy acts with the firm's credentials). An unknown
+scope is refused, not dropped — the retired `temp.dropbox` / `temp.zohosign` among them. Keys issued
 before scopes existed carry none recorded and keep reaching every surface —
 except the sensitive tables, which only a key minted with `sql.ro.sensitive`
 reads, and `keys.mint` and `tasks.own`, which only a key given them holds. A key that calls something outside its scopes gets a 403 that names

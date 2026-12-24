@@ -100,7 +100,7 @@ describe('determinacy over the live app', () => {
     expect(byKey.get('GET /api/casey/catalog')).toMatchObject({ authClass: 'su', suTool: 'casey', proposable: false, autoGet: false });
     expect(byKey.get('GET /api/mail/mailboxes')).toMatchObject({ authClass: 'staff', flags: ['jwtOnly'], autoGet: true });
     expect(byKey.get('POST /api/esign/send')).toMatchObject({ authClass: 'staff', multipart: true, proposable: false, tier: 2 });
-    expect(byKey.get('_ALL /ringcentral/send-sms')).toMatchObject({ authClass: 'public', flags: ['publicAuth:checkApiKey'] });
+    expect(byKey.get('_ALL /process-jobs')).toMatchObject({ authClass: 'staff', method: '_ALL' });
   });
 
   test('the shared catalog is frozen (rows, lists, arrays)', () => {
@@ -354,7 +354,7 @@ describe('snapshots — a change here is a deliberate review', () => {
 
   test('LOCAL_GATES is the pinned name table, and every name in it is still mounted somewhere', () => {
     expect(Object.keys(catalog.LOCAL_GATES).sort()).toEqual([
-      'adminAuth', 'checkApiKey', 'credentialOverrideGate', 'gate', 'gateByScope', 'limitDraft', 'limitPreview', 'memberAuth', 'multerMiddleware',
+      'adminAuth', 'credentialOverrideGate', 'gate', 'gateByScope', 'limitDraft', 'limitPreview', 'memberAuth', 'multerMiddleware',
       'perKeyGate', 'requireAdmin', 'requireJwt', 'requireUser', 'requireViewAsSession', 'staffOnly', 'textParser', 'tplUploadSingle', 'uploadSingle',
     ]);
     // routes/_aitest.js and routes/_errtest.js register their `gate` only when
@@ -370,7 +370,7 @@ describe('snapshots — a change here is a deliberate review', () => {
     // other file would inherit the table's claim. Pin the defining files; a new
     // definition is a review (review 2026-11-22, finding 7).
     const DEFINED_IN = {
-      adminAuth: ['api.streak.js'], memberAuth: ['api.streak.js'], checkApiKey: ['ringcentral.js'],
+      adminAuth: ['api.streak.js'], memberAuth: ['api.streak.js'],
       staffOnly: ['api.casey.js'],
       credentialOverrideGate: ['api.dropbox.js', 'api.gcal.js'], // refusal-only (tests/credentialUseGate.routes.test.js drives it)
       gate: ['_aitest.js', '_courtexec.js', '_errtest.js'],

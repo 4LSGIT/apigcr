@@ -222,8 +222,8 @@ test('findRoute dispatches like Express: first registered row wins, by method, _
   expect(r.data.body).toEqual({ id: 'literal' });
   expect(hits).toEqual(['param']);
   expect(catalog.findRoute(cat, 'POST', '/api/_casey_probe/echo')).toBeNull();
-  expect(catalog.findRoute(cat, 'GET', '/ringcentral/send-sms').method).toBe('_ALL');
-  expect(catalog.findRoute(cat, 'PATCH', '/ringcentral/send-sms').method).toBe('_ALL');
+  expect(catalog.findRoute(cat, 'GET', '/process-jobs').method).toBe('_ALL');
+  expect(catalog.findRoute(cat, 'PATCH', '/process-jobs').method).toBe('_ALL');
   expect(catalog.findRoute(cat, 'GET', '/api/tasks/12')).toMatchObject({ method: 'GET' });
   expect(catalog.findRoute(cat, 'GET', '/api/casey/catalog').path).toBe('/api/casey/catalog');
   // matches() is stateless and never touches the layer's params.

@@ -2995,7 +2995,7 @@ Active surfaces with known next steps.
 - **Custom fields: per-case-type scoping as data (if it gets common).** Since 2026-10-06 a case field meant for some types is a `show_when` on `case_type` (one Custom Fields section, mounted by every Case Details variant). `show_when` v1 is ONE condition, so a type-scoped field cannot also carry a second condition. If that bites, add a first-class `case_types` (JSON list) to `field_defs`, ANDed with `show_when`, rather than growing v1 into and/or trees.
 
 
-- **SMS auth-only migration — done for SMS.** Both phone drivers authenticate through their Connections credential (`buildHeadersForCredential(db, credential_id, url)`); the dead `quoService.js` / `smsService.js` were deleted 2026-10-28 and `ringcentralService.js` (with its `app_settings.rc_token` OAuth state) 2026-12-20. What is left of the RingCentral retirement is the checklist in `startup/init.js` (`routes/ringcentral.js`, the `rc_token` row). The same pattern applies to email (`emailService.js`) once SMS is done — `email_credentials.smtp_pass` (ENCv1-encrypted since 2026-10-08) also goes away as part of email's migration to Connections.
+- **SMS auth-only migration — done for SMS.** Both phone drivers authenticate through their Connections credential (`buildHeadersForCredential(db, credential_id, url)`); the dead `quoService.js` / `smsService.js` were deleted 2026-10-28 and `ringcentralService.js` (with its `app_settings.rc_token` OAuth state) 2026-12-20. `routes/ringcentral.js` followed 2026-12-24 (never a hit in `legacy_route_log`). What is left of the RingCentral retirement is the `rc_token` row and the `phone_lines.credential_id` NOT NULL contraction (`startup/init.js` checklist). The same pattern applies to email (`emailService.js`) once SMS is done — `email_credentials.smtp_pass` (ENCv1-encrypted since 2026-10-08) also goes away as part of email's migration to Connections.
 
 ---
 
@@ -3051,7 +3051,7 @@ Active surfaces with known next steps.
   other cells and taskModalAction, and every page outside these three. Also
   seen raw during wsurl S-links: the link TEXT cells of get_events
   (lib/internal_functions/events.js) and get_appointments (appointments.js)
-  html rows, and routes/renaReminder.jsx's links (legacy, unmounted). Tools:
+  html rows. Tools:
   escText / escAttr / fileLinkHtml in scripts.js; data-* or a bound listener,
   never data in onclick source.
 

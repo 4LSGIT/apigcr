@@ -138,14 +138,14 @@ d('D2 edit + renew on real MySQL', () => {
 
   test('edit: a full replace is stored, audited before/after', async () => {
     const m = await suMint({ label: 'edit me', scopes: ['sql.ro', 'scratch'] });
-    const r = await edit(m.body.id, ['alert', 'temp.clio']);
-    expect(r).toEqual({ status: 200, body: { ok: true, id: m.body.id, scopes: ['alert', 'temp.clio'], before: ['sql.ro', 'scratch'] } });
-    expect((await row(m.body.id)).scopes).toEqual(['alert', 'temp.clio']);
+    const r = await edit(m.body.id, ['alert', 'tasks.own']);
+    expect(r).toEqual({ status: 200, body: { ok: true, id: m.body.id, scopes: ['alert', 'tasks.own'], before: ['sql.ro', 'scratch'] } });
+    expect((await row(m.body.id)).scopes).toEqual(['alert', 'tasks.own']);
     expect((await probe(m.body.key, 'sql.ro')).status).toBe(403);
     expect((await probe(m.body.key, 'alert')).status).toBe(200);
     const a = await lastAudit('readonlyKeys', 'scopes_edited');
     expect(a.user_id).toBe(6);
-    expect(a.details).toEqual({ key_id: m.body.id, before: { scopes: ['sql.ro', 'scratch'] }, after: { scopes: ['alert', 'temp.clio'] } });
+    expect(a.details).toEqual({ key_id: m.body.id, before: { scopes: ['sql.ro', 'scratch'] }, after: { scopes: ['alert', 'tasks.own'] } });
     expect(JSON.stringify(a)).not.toContain(m.body.key.split('_')[1]);
   });
 
@@ -250,7 +250,7 @@ d('D2 edit + renew on real MySQL', () => {
     mgr = { id: m.body.id, key: m.body.key };
     const c = await mintChild(mgr.key, { scopes: ['sql.ro', 'scratch'] });
     kid = { id: c.body.id, key: c.body.key };
-    for (const bad of [['keys.mint'], ['sql.ro', 'temp.clio'], ['sql.ro', 'sql.ro.sensitive']]) {
+    for (const bad of [['keys.mint'], ['sql.ro', 'tasks.own'], ['sql.ro', 'sql.ro.sensitive']]) {
       const r = await edit(kid.id, bad);
       expect([JSON.stringify(bad), r.status]).toEqual([JSON.stringify(bad), 400]);
       expect(r.body.error).toMatch(/not delegable/);

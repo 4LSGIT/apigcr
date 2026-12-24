@@ -1,6 +1,6 @@
 // tests/frontDoorLimiterKeys.test.js
 //
-// The four throttles that used to key on `req.ip` and now key on
+// The three throttles that used to key on `req.ip` and now key on
 // lib/rateLimiter.getClientIp (hosts-routes S4b1):
 //   routes/api.hooks.js        express-rate-limit keyGenerator  `t<tenant id>:<slug>:<ip>`
 //   routes/api.esign.js        express-rate-limit keyGenerator  `t<tenant id>:esign:<ip>`
@@ -8,7 +8,6 @@
 //   (tenancy T4b: the three lead with the request's tenant through
 //   lib/rateLimiter.tenantKey; with one tenant that is a constant `t1:` on
 //   every key, so the buckets are the ones they were)
-//   routes/ringcentral.js      alertOnce's hourly throttle      `<kind>|<ip>|<ua>`
 //
 // Two claims:
 //   1. NOTHING CHANGED for a request that did not come through the front door
@@ -40,11 +39,6 @@ jest.mock('express-rate-limit', () => {
   wrapped.__made = made;
   return wrapped;
 });
-jest.mock('../services/emailService', () => ({ sendEmail: jest.fn(async () => ({ ok: true })) }));
-jest.mock('../services/phoneService', () => ({
-  sendSms: jest.fn(async () => ({ ok: true })),
-  sendMms: jest.fn(async () => ({ ok: true })),
-}));
 
 const http = require('http');
 const express = require('express');
@@ -53,13 +47,11 @@ const rateLimit = require('express-rate-limit');
 const firmConfig = require('../lib/firmConfig');
 const frontDoor = require('../lib/frontDoor');
 const rateLimiter = require('../lib/rateLimiter');
-const emailService = require('../services/emailService');
 const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 
 const SECRET = 'test-front-door-secret-AAAA';
 const H = frontDoor.HEADER;
 const CIP = frontDoor.CLIENT_IP_HEADER;
-const RC_KEY = 'test-ringcentral-key-fake';
 
 /** Require a route and return the options of the limiters it built while loading. */
 function limitersOf(routePath) {
@@ -82,7 +74,7 @@ async function settings(rows) {
   await firmConfig.prime();
 }
 
-let hooks, esign, ingest, ringcentral, checklists, redirects;
+let hooks, esign, ingest, checklists, redirects;
 let server, port;
 let logSpy, warnSpy, errSpy;
 const savedEnv = {};
@@ -106,8 +98,7 @@ function call(path, { method = 'GET', headers = {} } = {}) {
 }
 
 beforeAll(async () => {
-  for (const k of ['FRONT_DOOR_MODE', 'FRONT_DOOR_SECRET', 'RINGCENTRAL_API_KEY']) { savedEnv[k] = process.env[k]; delete process.env[k]; }
-  process.env.RINGCENTRAL_API_KEY = RC_KEY;
+  for (const k of ['FRONT_DOOR_MODE', 'FRONT_DOOR_SECRET']) { savedEnv[k] = process.env[k]; delete process.env[k]; }
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
   warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -118,7 +109,6 @@ beforeAll(async () => {
   hooks = limitersOf('../routes/api.hooks');
   esign = limitersOf('../routes/api.esign');
   ingest = limitersOf('../routes/api.emailIngest');
-  ringcentral = require('../routes/ringcentral');
   checklists = limitersOf('../routes/api.checklists');   // the document-request page's four
   redirects = limitersOf('../routes/api.redirects');     // /r/<slug>
 
@@ -135,7 +125,6 @@ beforeAll(async () => {
     docs: checklists.made.map((m) => m.keyGenerator(req)),
     redir: redirects.made[0].keyGenerator(req),
   }));
-  app.use(ringcentral);
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = server.address().port;
@@ -149,7 +138,6 @@ afterAll(async () => {
 });
 beforeEach(() => {
   frontDoor._test({ reset: true });
-  emailService.sendEmail.mockClear();
 });
 
 describe('the three express-rate-limit sites', () => {
@@ -268,42 +256,9 @@ describe('accept: x-yc-client-ip without the secret', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// routes/ringcentral.js — alertOnce's throttle, driven through the route.
+// lib/rateLimiter.getClientIp's last word.
 // ─────────────────────────────────────────────────────────────────────────
-describe('routes/ringcentral.js: one alert an hour per (route, client IP, user agent)', () => {
-  let n = 0;
-  const hit = (ua, headers) => call('/ringcentral/send-sms?from=1&to=2&message=m', { headers: { 'x-api-key': RC_KEY, 'user-agent': ua, ...headers } });
-  const ipLines = () => emailService.sendEmail.mock.calls.map((c) => /^IP:\s+(.*)$/m.exec(c[1].text)[1]);
-
-  test('mode off: keyed on the last X-Forwarded-For element, as req.ip was', async () => {
-    await settings({});
-    const ua = `jest-rc-${++n}`;
-    expect((await hit(ua, { 'x-forwarded-for': '6.6.6.6, 7.7.7.7', [CIP]: '203.0.113.60' })).status).toBe(200);
-    expect((await hit(ua, { 'x-forwarded-for': '9.9.9.9, 7.7.7.7', [CIP]: '203.0.113.61' })).status).toBe(200);
-    expect(ipLines()).toEqual(['7.7.7.7']);                    // the second was the same caller
-    await hit(ua, { 'x-forwarded-for': '6.6.6.6, 7.7.7.8', [CIP]: '203.0.113.60' });
-    expect(ipLines()).toEqual(['7.7.7.7', '7.7.7.8']);
-  });
-
-  test('accept, from the front door: keyed on the visitor\'s address', async () => {
-    await settings({ front_door_mode: 'accept', front_door_secret: SECRET });
-    const ua = `jest-rc-${++n}`;
-    const door = { [H]: SECRET, 'x-original-host': '4lsg.com' };   // a known host: accept refuses an unknown one from the front door (421)
-    await hit(ua, { ...door, 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.60' });
-    await hit(ua, { ...door, 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.61' });   // same egress, another caller
-    expect(ipLines()).toEqual(['203.0.113.60', '203.0.113.61']);
-    await hit(ua, { ...door, 'x-forwarded-for': '8.8.8.8', [CIP]: '203.0.113.60' });   // another egress, the first caller
-    expect(ipLines()).toEqual(['203.0.113.60', '203.0.113.61']);
-  });
-
-  test('accept, without the secret: x-yc-client-ip is not read', async () => {
-    await settings({ front_door_mode: 'accept', front_door_secret: SECRET });
-    const ua = `jest-rc-${++n}`;
-    await hit(ua, { 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.60' });
-    await hit(ua, { 'x-forwarded-for': '7.7.7.7', [CIP]: '203.0.113.61' });
-    expect(ipLines()).toEqual(['7.7.7.7']);
-  });
-
+describe('getClientIp with nothing to read', () => {
   test('no X-Forwarded-For and no socket address would read "unknown" (getClientIp\'s last word, as `req.ip || "unknown"` was)', () => {
     expect(rateLimiter.getClientIp({ headers: {}, ip: undefined, socket: undefined })).toBe('unknown');
   });

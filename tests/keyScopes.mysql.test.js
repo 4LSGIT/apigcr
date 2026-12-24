@@ -122,11 +122,11 @@ d('key scopes on real MySQL', () => {
   }
 
   test('round trip: the minted JSON array comes back as the same array, in order', async () => {
-    const minted = ['temp.clio', 'sql.ro', 'scratch'];
+    const minted = ['tasks.own', 'sql.ro', 'scratch'];
     await q(`INSERT INTO readonly_api_keys (key_hash, key_prefix, label, created_by, expires_at, scopes)
              VALUES (?, 'ycro_scoped', 'scoped', 6, DATE_ADD(NOW(), INTERVAL 1 DAY), ?)`,
       [hashKey('ycro_scoped_20991231T0000Z'), JSON.stringify(minted)]);
-    const ok = await gate('ycro_scoped_20991231T0000Z', 'temp.clio');
+    const ok = await gate('ycro_scoped_20991231T0000Z', 'tasks.own');
     expect(ok.passed).toBe(true);
     expect(ok.req.auth.scopes).toEqual(minted);
     const no = await gate('ycro_scoped', 'alert');
@@ -139,7 +139,7 @@ d('key scopes on real MySQL', () => {
   });
 
   test('a legacy (NULL) session key passes every surface, scopes null', async () => {
-    for (const s of ['sql.ro', 'scratch', 'alert', 'temp.zohosign']) {
+    for (const s of ['sql.ro', 'scratch', 'alert', 'temp.clio']) {
       const r = await gate('ycro_legacy', s);
       expect(r.passed).toBe(true);
       expect(r.req.auth.scopes).toBeNull();

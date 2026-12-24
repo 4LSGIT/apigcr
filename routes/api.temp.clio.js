@@ -4,8 +4,9 @@
 //
 // Gives a Claude instance direct HTTP access to the Clio Manage API using the
 // stored "Clio YisraCase" oauth2 credential (id 7), authenticated by a readonly
-// API key (X-Readonly-Api-Key). Sibling of routes/api.temp.zohosign.js, with
-// the differences Clio's API actually warrants:
+// API key (X-Readonly-Api-Key). Built as a sibling of the Zoho Sign proxy
+// (routes/api.temp.zohosign.js, deleted 2026-12-24 — this one stays, Fred's
+// call the same day), with the differences Clio's API actually warrants:
 //
 //   1. AUTH: Clio uses standard `Authorization: Bearer <token>`, so this route
 //      goes through lib/credentialInjection.buildHeadersForCredential() — the

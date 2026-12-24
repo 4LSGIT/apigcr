@@ -28,6 +28,13 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Legacy routes deleted (12-24):** the `api.temp.dropbox` and `api.temp.zohosign` provider
+  proxies (`temp.dropbox` / `temp.zohosign` retired from `KEY_SCOPES` — inert in a stored row,
+  like `temp.ringcentral`; no key held one since 2026-12-03; `api.temp.clio.js` and `temp.clio`
+  STAY, Fred 2026-12-24), `routes/ringcentral.js` (the legacy
+  SMS/MMS shims — `legacy_route_log` never recorded a hit) and the never-mounted
+  `routes/renaReminder.jsx`. `lib/legacyTrap.js` and `legacy_route_log` STAY: `routes/cal.js`
+  `/isWorkday` still wears the trap and an outside curl hits it daily.
 - **Court document filing (12-24; court-docs arc S1–S2 — manual 05-Subsystems/10
   "Filing downloaded court documents" is the operator view):** `services/courtDocFilingService.js`
   `sweep()` (internal function `court_docs_sweep`, CTA-denied) reads the PDFs directly in
@@ -181,10 +188,9 @@ body. Governing migrations in `ref/migrations/`.*
   that changes without a deploy). Readers: `routes/pageLanding.js` (`hostOf`, `hostCandidates`,
   `clientIpOf`) and `lib/rateLimiter.getClientIp` (= `clientIpOf`, the key of every limiter built
   on `lib/rateLimiter` — pageLanding's own limiter too, which until S4a keyed on
-  `cf-connecting-ip || req.ip`). The four throttles that keyed on `req.ip` call `getClientIp`
-  too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js`,
-  `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`) and `routes/ringcentral.js`
-  (the legacy-route alert throttle); so do the document-request page's four limiters
+  `cf-connecting-ip || req.ip`). The three throttles that keyed on `req.ip` call `getClientIp`
+  too (S4b1): `routes/api.hooks.js` (`<slug>:<ip>`), `routes/api.esign.js` and
+  `routes/api.emailIngest.js` (express-rate-limit `keyGenerator`); so do the document-request page's four limiters
   (`routes/api.checklists.js`) and the short link's (`routes/api.redirects.js`), which a brand's
   host serves through the front door. Under `trust proxy 1` `req.ip` IS the last XFF element, so
   a request not from the front door keys as before (`tests/frontDoorLimiterKeys.test.js` holds
@@ -3348,14 +3354,14 @@ SU-managed, max TTL 3 days, shown once. Every call logs to `readonly_query_log` 
 
 **Scopes (access-control B1):** a key reaches only the surfaces in its
 `readonly_api_keys.scopes` — `sql.ro`, `sql.ro.sensitive`, `scratch`,
-`alert`, `keys.mint`, `tasks.own`, `temp.clio`, `temp.dropbox`,
-`temp.zohosign` (vocabulary `lib/capabilities.js` KEY_SCOPES; each route mounts
+`alert`, `keys.mint`, `tasks.own`, `casey.review`, `temp.clio` (vocabulary `lib/capabilities.js` KEY_SCOPES; each route mounts
 `requireKeyScope`, except `whoami` below). NULL (every key minted before B1) = all of them EXCEPT an
 `explicit` scope — today `sql.ro.sensitive`, `keys.mint` and `tasks.own`,
 which a legacy key never holds. A `keys.mint` (manager) key mints its own
 child keys, a `tasks.own` key manages its own tasks — both §30.
-New mints default to `sql.ro`+`scratch`+`alert` — a `temp.*` proxy must be
-named at mint. A miss is a 403 whose body names `missingScope`.
+New mints default to `sql.ro`+`scratch`+`alert` — `temp.clio` or an explicit scope must be
+named at mint (the dropbox and zohosign proxies were deleted 2026-12-24; their names
+are retired, inert in a stored row like `temp.ringcentral`). A miss is a 403 whose body names `missingScope`.
 
 **Table tiers (SEC-3, ACCESS_CONTROL_DESIGN §5.7, `lib/sqlGuard.js`):**
 `SECRET_TABLES` (`app_settings`, `app_settings_versions`, `email_ingest_sources`, `mcp_tokens`,

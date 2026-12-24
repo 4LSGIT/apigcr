@@ -74,7 +74,7 @@ describe('keys.mint + CHILD_SCOPES', () => {
     const everything = Object.keys(KEY_SCOPES);
     expect(childEffectiveScopes(everything, everything)).toEqual(['sql.ro', 'scratch', 'alert']);
     // JSON strings parse the same as arrays (mysql2 / scripted)
-    expect(childEffectiveScopes('["scratch","temp.clio"]', '["scratch","temp.clio","keys.mint"]')).toEqual(['scratch']);
+    expect(childEffectiveScopes('["scratch","tasks.own"]', '["scratch","tasks.own","keys.mint"]')).toEqual(['scratch']);
   });
 
   test('a NULL or malformed child column → [] (a child never gets the legacy surface)', () => {
@@ -281,7 +281,7 @@ describe('POST /children — every 400 is decided before a transaction opens', (
   const cases = [
     [{ scopes: ['keys.mint'] }, /not delegable: keys\.mint/, ['keys.mint']],
     [{ scopes: ['sql.ro', 'sql.ro.sensitive'] }, /not delegable: sql\.ro\.sensitive/, ['sql.ro.sensitive']],
-    [{ scopes: ['temp.clio'] }, /not delegable: temp\.clio/, ['temp.clio']],
+    [{ scopes: ['tasks.own'] }, /not delegable: tasks\.own/, ['tasks.own']],
     [{ scopes: ['route:/process-jobs', 'firm.settings'] }, /not delegable: route:\/process-jobs, firm\.settings/, ['route:/process-jobs', 'firm.settings']],
     [{ scopes: ['sql.ro', 'alert'] }, /not delegable: alert/, ['alert']],            // in the trio, not in the parent
     [{ scopes: [] }, /non-empty array/],
@@ -309,7 +309,7 @@ describe('POST /children — every 400 is decided before a transaction opens', (
   }
 
   test('scopes omitted and the parent holds none of the trio → 400, not an empty key', async () => {
-    const db = keysDb({ mgr: { scopes: ['keys.mint', 'temp.clio'] } });
+    const db = keysDb({ mgr: { scopes: ['keys.mint', 'tasks.own'] } });
     await serve(db, async (base) => {
       const r = await hit(base, 'POST', '/api/readonly-keys/children', { key: MGR_RAW, body: { label: 'w' } });
       expect(r.status).toBe(400);

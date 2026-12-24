@@ -2,8 +2,8 @@
 //
 // Super-user-only management of SESSION KEYS — the ycro_-prefixed keys an
 // AI session or script uses (ACCESS_CONTROL_DESIGN §5.3: "readonly key" was
-// a misnomer — they reach read-only SQL, scratch, IT alerts and, by grant,
-// the temp.* provider proxies). The prefix, the table (readonly_api_keys),
+// a misnomer — they reach read-only SQL, scratch, IT alerts and, by explicit
+// grant, the wider scopes in lib/capabilities KEY_SCOPES). The prefix, the table (readonly_api_keys),
 // the routes and the tool tag keep their old names; only the concept and the
 // UI copy changed. The SU endpoints are gated via superuserOnlyFor("readonlyKeys") —
 // JWT-authed humans only, no API-key bypass. The three /children endpoints are
@@ -58,8 +58,10 @@
 // SCOPES (access-control B1, ACCESS_CONTROL_DESIGN §5.1–5.2): a key may use
 // only the surfaces in its scopes column (lib/auth.readonly requireKeyScope).
 // A mint WITHOUT `scopes` gets DEFAULT_SCOPES = sql.ro + scratch + alert — the
-// documented trio. NEW KEYS DO NOT GET temp.* (the credentialed provider
-// proxies) by default: that is the point; name e.g. "temp.clio" explicitly.
+// documented trio. NEW KEYS DO NOT GET temp.clio (the credentialed Clio proxy)
+// or an explicit scope (sql.ro.sensitive, keys.mint, tasks.own, casey.review) by
+// default: that is the point; name it. The dropbox and zohosign proxies were
+// deleted 2026-12-24; their names are retired (lib/capabilities.js).
 // `scopes` is validated against lib/capabilities (surface list + route:/ and
 // capability grammar); an unknown scope is a 400, never a silent drop. Keys
 // minted before B1 have scopes NULL = the legacy full surface, untouched.

@@ -105,8 +105,6 @@ const ALLOWED = {
   'lib/tenant.js': [['3f385227e4', 'C', 'the implicit tenant\'s own slug — the registry\'s name for tenant 1']],
   'routes/api.oauth.js': [['8f296cb3aa', 'D2', 'an example in the error an admin reads when app_url is unset']],
   'routes/api.temp.clio.js': [['0c15e7151e', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
-  'routes/api.temp.dropbox.js': [['d49b8fec20', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
-  'routes/api.temp.zohosign.js': [['fc314ba174', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
   'routes/pages.js': [['861d7e9a94', 'D2', 'the GET /api greeting']],
   'routes/videoLanding.js': [
     ['8d1899cc20', 'Ag', 'the firm\'s head icons', 'FIRM_HEAD_ICONS'], ['3e4c50072a', 'Ag', 'the same constant, line 2'], ['eab9a2df58', 'Ag', 'the same constant, line 3'],
@@ -170,10 +168,10 @@ test('a guarded constant (Ag) is read ONLY on lines that hand it to implicitOnly
       checked += 1;
     }
   }
-  expect(checked).toBe(6);
+  expect(checked).toBe(4);
 });
 
-// The temp proxies name the pinned id in diagnostics that run only AFTER the guarded auth call
+// The Clio proxy names the pinned id in diagnostics that run only AFTER the guarded auth call
 // returned without a header — i.e. on the implicit tenant's path (any other tenant has thrown).
 const DIAG = (n) => [
   '[PINNED_CREDENTIAL_ID]',
@@ -184,8 +182,6 @@ const DIAG = (n) => [
 ].slice(0, n);
 const UNGUARDED_READERS = {
   'routes/api.temp.clio.js:PINNED_CREDENTIAL_ID': DIAG(5),
-  'routes/api.temp.dropbox.js:PINNED_CREDENTIAL_ID': DIAG(5),
-  'routes/api.temp.zohosign.js:PINNED_CREDENTIAL_ID': ['return res.status(500).json({ error: `Credential ${PINNED_CREDENTIAL_ID} yielded no access token.` });'],
 };
 
 test('the sweep sees what it claims to: a planted literal is found, a guarded one and a comment are not', () => {

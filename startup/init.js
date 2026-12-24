@@ -245,24 +245,17 @@ module.exports = async function init({
     require('../lib/roGrants').reconcile(getDb(t), getRoDb(t)));
 };
 
-// ── Legacy RingCentral cleanup checklist (still pending) ──
+// ── Legacy RingCentral cleanup checklist (what is left) ──
 // NOTE step 5 is SUPERSEDED: this file now hosts the Cloud Tasks warmup
-// and must NOT be deleted. Step 3 and the SQL remain valid.
-// # 1–2. DONE: the legacy service files are deleted — services/smsService.js
-// #    and services/quoService.js 2026-10-28, services/ringcentralService.js
-// #    2026-12-20 (nothing required it).
-
-// # 3. After 1+ week of empty [LEGACY-RINGCENTRAL] traps in Cloud Run logs:
-// rm routes/ringcentral.js
-
+// and must NOT be deleted. The SQL below remains valid.
+// # 1–3. DONE: services/smsService.js and services/quoService.js deleted
+// #    2026-10-28, services/ringcentralService.js 2026-12-20 (nothing
+// #    required it), routes/ringcentral.js 2026-12-24 (legacy_route_log
+// #    never recorded a /ringcentral/* hit; the RINGCENTRAL_* env vars are
+// #    unread and can come off the service — ref/INFRA_GCP.md).
 // # 4. DONE 2026-10-12 (mailbox-system slice S-PH): routes/internal/phoneTest.js
 // #    deleted — last called 2026-05-09, and any staff JWT could send from any line.
-
-// # 5. Drop startup/init.js and remove the require + invocation from your
-// #    server entry point.
-// rm startup/init.js
-
-
+// # 5. SUPERSEDED (above): startup/init.js stays.
 
 // -- Drop legacy app_settings rows (tokens + key now live in credentials)
 // DELETE FROM app_settings WHERE `key` IN ('rc_token', 'quo_api_key');
