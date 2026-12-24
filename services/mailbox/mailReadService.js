@@ -364,8 +364,10 @@ function escapeRe(s) {
 }
 
 /**
- * An address on a firm domain (firmDomains(): the email_domains setting, never
- * empty — it defaults to 4lsg.com — or a subdomain of one) as a MySQL REGEXP:
+ * An address on a firm domain (firmDomains(): the email_domains setting — for
+ * the implicit tenant it defaults to 4lsg.com; for any other tenant with no
+ * setting it is EMPTY, and the pattern's empty alternation then matches no
+ * address (checked on MySQL 8.4) — or a subdomain of one) as a MySQL REGEXP:
  * the firm's own staff are no client's address for the client filter, the
  * same rule related() applies in JS. Read per call (the setting is live).
  */

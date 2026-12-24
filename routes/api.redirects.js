@@ -92,15 +92,36 @@ function esc(str) {
 function deadLinkPage(brand = null) {
   if (brand) return brandDeadLinkPage(brand);
   const { cfg } = require('../lib/firmConfig');
-  const logo    = cfg('fe-firm_logo_url') || 'https://iili.io/Jy2nXHv.md.png';
+  // The four literals below (logo, phone, address, the logo's alt text) are
+  // 4LSG's own and answer the implicit tenant only (lib/tenantDefaults.js).
+  // Another tenant with a value unset prints nothing for it: no logo, and a
+  // "Questions?" line built from what it does have — none at all with neither.
+  const { implicitOnly } = require('../lib/tenantDefaults');
+  const logo    = cfg('fe-firm_logo_url') || implicitOnly('https://iili.io/Jy2nXHv.md.png', 'fe-firm_logo_url');
+  // The alt text is not the firm_name setting for 4LSG (it never was); another tenant's is its firm_name.
+  const logoAlt = implicitOnly('Legal Solutions Group', 'dead link logo alt') || cfg('firm_name') || '';
     const formatPhone = p => {
       const digits = String(p).replace(/\D/g, '');
       return digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}` : p;
     };
   const rawPhone = cfg('fe-firm_phone');
-  const phone = rawPhone ? formatPhone(rawPhone) : '(248) 559-2400';
-  const email   = cfg('firm_email') || 'info@4lsg.com';
-  const telHref = phone.replace(/[^0-9+]/g, '');
+  const phone = rawPhone ? formatPhone(rawPhone) : implicitOnly('(248) 559-2400', 'fe-firm_phone');
+  const email   = cfg('firm_email') || implicitOnly('info@4lsg.com', 'firm_email');
+  const telHref = phone ? phone.replace(/[^0-9+]/g, '') : '';
+  const contact = [
+    phone ? 'Call our office at <a href="tel:' + esc(telHref) + '">' + esc(phone) + '</a>' : '',
+    email ? 'email <a href="mailto:' + esc(email) + '">' + esc(email) + '</a>' : '',
+  ].filter(Boolean);
+  const questions = (phone && email)
+    ? [
+      '      <p class="footer-note">',
+      '        Questions? Call our office at <a href="tel:' + esc(telHref) + '">' + esc(phone) + '</a>',
+      '        or email <a href="mailto:' + esc(email) + '">' + esc(email) + '</a>.',
+      '      </p>',
+    ]
+    : (contact.length
+      ? ['      <p class="footer-note">', '        Questions? ' + contact.join(' or ').replace(/^email/, 'Email') + '.', '      </p>']
+      : []);
   return [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -122,14 +143,11 @@ function deadLinkPage(brand = null) {
     '</head>',
     '<body>',
     '  <div class="container">',
-    '    <img class="logo" src="' + esc(logo) + '" alt="Legal Solutions Group">',
+    ...(logo ? ['    <img class="logo" src="' + esc(logo) + '" alt="' + esc(logoAlt) + '">'] : []),
     '    <div class="card">',
     '      <h1>This link is no longer available</h1>',
     '      <p>The link you followed may have expired or been removed.</p>',
-    '      <p class="footer-note">',
-    '        Questions? Call our office at <a href="tel:' + esc(telHref) + '">' + esc(phone) + '</a>',
-    '        or email <a href="mailto:' + esc(email) + '">' + esc(email) + '</a>.',
-    '      </p>',
+    ...questions,
     '    </div>',
     '  </div>',
     '</body>',

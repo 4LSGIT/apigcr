@@ -135,11 +135,21 @@ router.post('/api/compose-docs-message', jwtOrApiKey, async (req, res) => {
     const portalText = portalLink || appUrl.replace(/^https?:\/\//, '') + '/docReq';
     if (contact.unread) warnings.push('This case\'s brand could not be read - the message carries the firm\'s documents address and link. Check it before sending');
     if (!docsEmail && send_docs_to === 'pdf') warnings.push('This case\'s brand has no documents email or email - the message names no address to send the PDFs to');
+    // No address for the app at all (lib/docsEmail gives '' - a tenant with no
+    // app_url): there is no upload page to point at. The portal sentence is
+    // left out, never written as a link with no host.
+    const noPortal = !appUrl && send_docs_to === 'portal';
+    if (noPortal) warnings.push('The app has no address set (app_url) - the message carries no upload link');
 
     // The instruction, as plain text (SMS and the email's text part) and as HTML.
     let sendDocsText = '';
     let sendDocsHtml = '';
-    if (send_docs_to === 'portal') {
+    if (noPortal) {
+      if (docsEmail) {
+        sendDocsText = `\n\nPlease send the requested documents to ${docsEmail}. Thanks!`;
+        sendDocsHtml = `<p><strong>Please send the requested documents to ${escapeHtml(docsEmail)}. Thanks!</strong></p>`;
+      }
+    } else if (send_docs_to === 'portal') {
       const linkHtml = portalLink
         ? `<a href="${portalLink}">secure document upload portal</a>`
         : 'secure document upload portal';

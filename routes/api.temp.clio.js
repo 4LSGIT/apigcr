@@ -229,7 +229,10 @@ async function dispatch(req, res, body) {
   // ── Auth: production path (Bearer via credentialInjection — header §1) ─────
   let authHeaders;
   try {
-    authHeaders = await buildHeadersForCredential(req.db, PINNED_CREDENTIAL_ID, parsedUrl.toString());
+    // The pinned id is 4LSG's own credential row: the implicit tenant only
+    // (lib/tenantDefaults.js). For any other tenant this throws — a 500 naming
+    // the value — before a header is built from a row that is not its own.
+    authHeaders = await buildHeadersForCredential(req.db, require('../lib/tenantDefaults').implicitOrThrow(PINNED_CREDENTIAL_ID, 'temp.clio credential'), parsedUrl.toString());
   } catch (e) {
     return res.status(500).json({ error: `Clio credential injection threw: ${e.message}` });
   }

@@ -29,7 +29,7 @@
  * then hard default):
  *   - credentialId : opts.credentialId
  *                 ?? app_settings 'gcal_credential_id'
- *                 ?? DEFAULT_CREDENTIAL_ID
+ *                 ?? 11 — the implicit tenant only; any other tenant: refused
  *   - calendarId   : opts.calendarId
  *                 ?? app_settings 'gcal_calendar_id'
  *                 ?? 'primary'
@@ -63,7 +63,11 @@ const REQUEST_TIMEOUT_MS = 15000;
 // 11 = "Google Workspace - Stuart@4lsg.com" (oauth2, calendar scope). These
 // are last-resort defaults — prefer app_settings ('gcal_credential_id',
 // 'gcal_calendar_id') so the binding can change without a deploy.
-const DEFAULT_CREDENTIAL_ID = 11;
+// Credential 11 is 4LSG's own row: the default answers the implicit tenant
+// only (lib/tenantDefaults.js). Another tenant with no gcal_credential_id
+// throws TENANT_SETTING_MISSING here — no call is made with a credential id
+// that, in its database, is a missing row or somebody else's credential.
+const defaultCredentialId = () => require('../lib/tenantDefaults').implicitOrThrow(11, 'gcal_credential_id');
 const DEFAULT_CALENDAR_ID   = 'primary';
 
 // ─────────────────────────────────────────────────────────────
@@ -94,7 +98,7 @@ async function _resolveTarget(db, opts = {}) {
       // hard defaults. Surface it for diagnosis.
       console.warn(`[GCAL] app_settings lookup failed, using defaults: ${err.message}`);
     }
-    if (credentialId == null) credentialId = settings.gcal_credential_id ?? DEFAULT_CREDENTIAL_ID;
+    if (credentialId == null) credentialId = settings.gcal_credential_id ?? defaultCredentialId();
     if (calendarId   == null) calendarId   = settings.gcal_calendar_id   ?? DEFAULT_CALENDAR_ID;
   }
 

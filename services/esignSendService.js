@@ -1369,7 +1369,9 @@ async function _tryNotifyRecall(db, row, reason, createdBy = null) {
     }
     // A request on a brand's case is "from" the brand, as its document was
     // (esignPrefillService firm.name). A failed read names the firm, as before brands.
-    let firmName = cfg('firm_name') || 'Legal Solutions Group';
+    // The literal is 4LSG's name — the implicit tenant only (lib/tenantDefaults.js).
+    // Another tenant with no firm_name and no brand name has NO name: no notice (below).
+    let firmName = cfg('firm_name') || require('../lib/tenantDefaults').implicitOnly('Legal Solutions Group', 'firm_name');
     if (row.linkable_type === 'case' && row.linkable_id != null) {
       try {
         const [[c]] = await db.query('SELECT brand_id FROM cases WHERE case_id = ? LIMIT 1', [String(row.linkable_id)]);
@@ -1378,6 +1380,13 @@ async function _tryNotifyRecall(db, row, reason, createdBy = null) {
       } catch (err) {
         console.warn(`[ESIGN] recall notice: brand lookup failed for case ${row.linkable_id}: ${err.message}`);
       }
+    }
+    if (!firmName) {
+      await _tryAppendEvent(db, row.id, {
+        event: 'recall_notice_failed',
+        payload: { reason: 'no_firm_name', detail: 'firm_name setting is not set' },
+      });
+      return;
     }
 
     // G1: the escaper moved out with the template branch. Same function, one

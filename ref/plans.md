@@ -315,12 +315,32 @@ time-limited), never a bypass account.
   tenant's only: another tenant with no row gets null (so no Cloud Task for
   it — its rows ride the cron — and the hook spool reads null), and the
   internal-key rotation falls back to the env key on the implicit tenant
-  alone. Before a second tenant: about forty readers still default a missing
-  value to one of 4LSG's own (`cfg(...) || '<literal>'` — the app URL, the IT
-  and automations addresses, in `deepLinks`, `job_executor`, several internal
-  functions, `api.issueReports`, `api.keyRenewalRequests`; `publicUrl()`'s
-  literal app URL; the email-domain default `4lsg.com` in the log and
-  ingest matchers), which a tenant with no row now reaches; a platform key saved from another tenant's
+  alone. Literal defaults (T8d-1): a value of 4LSG's own written as a
+  fallback (`cfg(...) || '<literal>'` — the app URL, the firm's name, logo,
+  phone, sender addresses, the email-domain default, AI credential 12) now
+  answers the implicit tenant only, through `lib/tenantDefaults.js`
+  (`implicitOnly` gives another tenant null, `implicitOrThrow` throws
+  `TENANT_SETTING_MISSING`); a tenant with the value missing loses that value
+  and nothing else, never gets 4LSG's. `tests/tenantDefaults.sweep.test.js`
+  holds the inventory and fails on a new literal. "Missing" includes "not
+  loaded yet": `cfg()` is a synchronous cache read, so the entry must prime
+  `lib/firmConfig` for a tenant before serving it (`server.js` primes only
+  `publicHosts` today; `lib/tickFanOut.js`'s per-tenant run does not await
+  it) — owed before a second tenant is served. Still OPEN in that sweep, 16
+  rows in eight files, all a notice to or from the platform's operator
+  (`rc_renew`, `court_activity_summary`, `validate_case_trustee`'s dry-run
+  summary, `POST /api/alert/it`, feature requests, issue reports, the
+  password-reset sender / "reset requested" notice / reset link's app URL,
+  the new AI-app connection notice): they need a platform-operator notice
+  path, not a per-tenant default, and close with the alerts slice — the
+  password-reset link above all, before any second tenant has a user. Left
+  as product decisions, none blocking a demo tenant: a tenant with no public
+  address gets bare short-link, dead-link and video pages (path-only
+  canonical) and an e-sign request with a blank firm / attorney name (refuse
+  instead?); `/t/<token>` says a plain "Log in"; the AI credential is a
+  constant, not a setting, so another tenant has no AI (`no_auth`) until one
+  exists; about fourteen client-facing pages carry 4LSG's identity in their
+  markup and the sendingform pages are 4LSG-only (a frontend slice); a platform key saved from another tenant's
   request would not invalidate the cache `platformCfg` reads. Readers that run
   with no ambient or the WRONG one, not fixed: the error-alert sweep cron →
   `sendAlertEmail` → `cfg('email_automations')`; the process guards'
@@ -431,9 +451,7 @@ time-limited), never a bypass account.
   services/` fails it until it is classified. Still one value per process
   (its OPEN rows): `guestCode`'s alert sink (another tenant's sandbox alerts
   land in the implicit tenant's `system_alerts`), `badge-ask-route`'s
-  `lastWav`, the 5xx `stormState`, `_jsonOverlapsSupported`, and the
-  email-domain memos (correct per call; their literal default is the
-  exposure). The sweep does not see a non-empty constructor — the
+  `lastWav`, the 5xx `stormState`, and `_jsonOverlapsSupported`. The sweep does not see a non-empty constructor — the
   RingCentral `Bottleneck` is one SMS throttle for every tenant's account —
   nor a second declarator, nor a limiter built by another factory. An
   invalidate in `hostRouteService`, `brandService`, Casey's notes or the

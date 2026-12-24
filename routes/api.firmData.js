@@ -56,6 +56,13 @@ const { loadTrusteeRoster } = require('../lib/trusteeRoster');
 const { deniedFor } = require('../services/entitlementService');
 const { readFor: uiConfigFor } = require('../services/uiConfigService');
 const { publicUrl } = require('../lib/firmConfig');
+// The shell boots from this route, the Settings page included — so a tenant
+// with no public host and no app_url (publicUrl() throws TENANT_SETTING_MISSING,
+// lib/tenantDefaults.js) gets null here, not a 500 that locks it out of the
+// page where the address is set. Any other error is still the route's failure.
+function publicUrlOrNull() {
+  try { return publicUrl(); } catch (err) { if (err && err.code === 'TENANT_SETTING_MISSING') return null; throw err; }
+}
 
 // Fields to strip from the current user response
 const { goesBy } = require('../lib/staffName');
@@ -169,7 +176,7 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       denied,
       ui,
       firmTimezone: process.env.FIRM_TIMEZONE || 'America/Detroit',
-      publicUrl: publicUrl()
+      publicUrl: publicUrlOrNull()
     });
   } catch (err) {
     console.error('GET /api/firm-data error:', err);

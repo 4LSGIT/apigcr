@@ -852,7 +852,7 @@ async function loadLines(db, user, now) {
 /** The staff app's origin (the deepLinks / task-digest rule: app_url, never a public host). */
 function appBase() {
   const { cfg } = require('../lib/firmConfig');   // lazy require (convention)
-  return String(cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+  return String(cfg('app_url') || require('../lib/tenantDefaults').implicitOrThrow('https://app.4lsg.com', 'app_url')).replace(/\/+$/, '');
 }
 
 /** Build one person's digest without sending: { group, mail, since } (the dry script and the tick share it). */

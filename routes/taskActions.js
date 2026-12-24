@@ -62,7 +62,12 @@ const postLimited  = makeLimiter(60 * 1000, 20);   // complete + cancel (shared)
 const badgeLimited = makeLimiter(60 * 1000, 120);  // status.svg
 
 // Read per call so live edits of the app_url setting apply without redeploy.
-const APP_URL    = () => require('../lib/firmConfig').cfg('app_url') || 'https://app.4lsg.com';
+// The literal is 4LSG's app — the implicit tenant only (lib/tenantDefaults.js).
+// Another tenant with no app_url gets null, and the two "Log in" links below
+// are left out (the words stay): every page here, the error page included,
+// goes through the shell that prints one, so this must not throw.
+const APP_URL    = () => require('../lib/firmConfig').cfg('app_url') || require('../lib/tenantDefaults').implicitOnly('https://app.4lsg.com', 'app_url');
+const loginLink  = (words) => { const u = APP_URL(); return u ? `<a href="${u}" style="color:#4f46e5">${words}</a>` : words; };
 const TASK_COLOR = '#312e81';
 const GREY       = '#6b7280';
 
@@ -164,7 +169,7 @@ function pageWrap(title, bodyHtml) {
       <tr>
         <td style="background:#f8f7ff;padding:14px 32px;border-top:1px solid #e0e0e0">
           <p style="margin:0;font-size:11px;color:#9ca3af">
-            YisraCase task action page. <a href="${APP_URL()}" style="color:#4f46e5">Log in</a> for full task management.
+            YisraCase task action page. ${loginLink('Log in')} for full task management.
           </p>
         </td>
       </tr>
@@ -419,7 +424,7 @@ router.post('/t/:token([A-Za-z0-9_\\-]{10,40})/cancel', async (req, res) => {
       ${taskSummaryHtml(updated, GREY)}
       ${noteEchoHtml(note)}
       <p style="margin:4px 0 0;font-size:13px;color:#9ca3af">
-        Canceled by mistake? <a href="${APP_URL()}" style="color:#4f46e5">Log in to YisraCase</a> to reopen it.
+        Canceled by mistake? ${loginLink('Log in to YisraCase')} to reopen it.
       </p>`));
   } catch (err) {
     // Race: canceled between page load and click → friendly, not an error.

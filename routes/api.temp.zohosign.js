@@ -143,7 +143,10 @@ router.post('/api/temp/zohosign/request', readonlyApiKeyAuth, requireKeyScope('t
   // ── Auth: Zoho-oauthtoken via oauthService (NOT Bearer — see header §1) ────
   let token;
   try {
-    token = await getValidAccessToken(req.db, PINNED_CREDENTIAL_ID);
+    // The pinned id is 4LSG's own credential row: the implicit tenant only
+    // (lib/tenantDefaults.js). For any other tenant this throws — a 500 naming
+    // the value — before a header is built from a row that is not its own.
+    token = await getValidAccessToken(req.db, require('../lib/tenantDefaults').implicitOrThrow(PINNED_CREDENTIAL_ID, 'temp.zohosign credential'));
   } catch (e) {
     return res.status(500).json({ error: `Zoho token acquisition failed: ${e.message}` });
   }

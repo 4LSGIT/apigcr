@@ -371,8 +371,17 @@ const FIRM_EXTRA = Object.freeze({
   email:      (fc) => fc.cfg('firm_email'),
   logo_url:   (fc) => fc.cfg('fe-firm_logo_url'),
   site_url:   (fc) => fc.cfg('fe-firm_site_url'),
-  public_url: (fc) => fc.publicUrl(),
+  public_url: (fc) => publicUrlOrNull(() => fc.publicUrl()),
 });
+
+// A tenant with no public host and no app_url has no public address
+// (publicUrl() throws TENANT_SETTING_MISSING, lib/tenantDefaults.js). Here that
+// is a missing VALUE, null like any other blank identity field: a text that
+// names {{firm.public_url}} does not resolve and is not sent, and a text that
+// does not name it — or a brand with a public_url of its own — is untouched.
+function publicUrlOrNull(read) {
+  try { return read(); } catch (err) { if (err && err.code === 'TENANT_SETTING_MISSING') return null; throw err; }
+}
 
 function firmIdentity(fields = null) {
   const fc = require('../lib/firmConfig');
@@ -397,9 +406,9 @@ function mergeTemplateIdentity(brand, fields = null) {
   if (!brand) return out;
   for (const f of TEMPLATE_OVERRIDES) if (has(brand[f]) && (!fields || f in out)) out[f] = brand[f];
   // No public_url of its own: the brand's primary public host (a `hosts` row
-  // naming it), else the firm's — publicUrlFor never returns null and never throws.
+  // naming it), else the firm's — null when the tenant has neither (publicUrlOrNull).
   if (!has(brand.public_url) && 'public_url' in out) {
-    out.public_url = require('../lib/firmConfig').publicUrlFor(brand.id);
+    out.public_url = publicUrlOrNull(() => require('../lib/firmConfig').publicUrlFor(brand.id));
   }
   const addr = addressText(brand.postal_address);
   if (addr) out.postal_address = addr;

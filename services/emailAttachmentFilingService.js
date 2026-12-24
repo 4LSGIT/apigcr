@@ -122,7 +122,7 @@ function logSourceOf(v) {
 }
 
 function appUrl() {
-  return (require('../lib/firmConfig').cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+  return (require('../lib/firmConfig').cfg('app_url') || require('../lib/tenantDefaults').implicitOrThrow('https://app.4lsg.com', 'app_url')).replace(/\/+$/, '');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -434,6 +434,10 @@ async function fileMessageAttachments(db, o = {}) {
   const filedBy = o.filedBy == null || o.filedBy === '' ? null : Number(o.filedBy);
   const digestKey = o.digestKey == null || o.digestKey === '' ? null : String(o.digestKey);
   const exact = o.folder == null || o.folder === '' ? null : exactFolder(o.folder);
+  // The app's address, for the notice's links — read HERE, before the message
+  // is read or a file is filed: a tenant with no app_url (TENANT_SETTING_MISSING)
+  // fails the step with nothing filed, claimed or queued, never half-way.
+  const base = appUrl();
 
   const msg = await attachments.resolveMessage(db, o.ref);
   if (!msg) {
@@ -577,7 +581,6 @@ async function fileMessageAttachments(db, o = {}) {
   }
 
   const unsorted = placements.has('unsorted') || (!dest.caseId && landed.length > 0);
-  const base = appUrl();
   const shell = require('../lib/shellLinks');   // lazy (convention)
   const result = {
     mail_message_id: Number(msg.id),

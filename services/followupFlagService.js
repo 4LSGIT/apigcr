@@ -105,7 +105,7 @@ async function recipient(db, to) {
 
 function appBase() {
   const { cfg } = require('../lib/firmConfig');   // lazy require (convention)
-  return String(cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+  return String(cfg('app_url') || require('../lib/tenantDefaults').implicitOrThrow('https://app.4lsg.com', 'app_url')).replace(/\/+$/, '');
 }
 const pageLink = () => `${appBase()}${digest().PAGE_PATH}`;
 const itemLink = (id) => `${pageLink()}${digest().ITEM_SUFFIX}${Number(id)}`;

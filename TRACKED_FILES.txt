@@ -184,6 +184,7 @@ lib/taskEmailMode.js
 lib/taskQueue.js
 lib/tenant.js
 lib/tenantDb.js
+lib/tenantDefaults.js
 lib/tenantRegistry.js
 lib/tickFanOut.js
 lib/token.js
@@ -2487,6 +2488,10 @@ tests/tenantCaches.sweep.test.js
 tests/tenantChain.test.js
 tests/tenantConfigCaches.test.js
 tests/tenantDb.test.js
+tests/tenantDefaults.fixes.test.js
+tests/tenantDefaults.sites.test.js
+tests/tenantDefaults.sweep.test.js
+tests/tenantDefaults.test.js
 tests/tenantFor.test.js
 tests/tenantKeys.chain.test.js
 tests/tenantRecords.test.js

@@ -388,7 +388,9 @@ const RESOLVERS = Object.freeze({
   // null, and a blank attorney name in an executed retainer is worse than a
   // stale one — so a cleared setting degrades to the previous behaviour rather
   // than to ''. Change the setting, not this string.
-  'attorney.name': () => s(cfg('firm_attorney_name')) || 'Stuart Sandweiss',
+  // The literal is 4LSG's attorney: the implicit tenant only (lib/tenantDefaults.js).
+  // Another tenant with no firm_attorney_name gets '' — never this name.
+  'attorney.name': () => s(cfg('firm_attorney_name')) || require('../lib/tenantDefaults').implicitOnly('Stuart Sandweiss', 'firm_attorney_name') || '',
 
   // firm — app_settings via firmConfig. Same fallback rationale as above:
   // 'Legal Solutions Group' is the display name used repo-wide
@@ -398,7 +400,8 @@ const RESOLVERS = Object.freeze({
   // where the brand has one, the firm's otherwise — the merge {{firm.*}} has in
   // a sequence step (brandService.mergeTemplateIdentity). attorney.name above is
   // never a brand's (ref/BRANDS_DESIGN.md ruling 7). No brand: exactly as before.
-  'firm.name':    (ctx) => _brandValue(ctx, 'name') || s(cfg('firm_name')) || 'Legal Solutions Group',
+  // The literal name is 4LSG's too — the implicit tenant only; '' for another tenant with no firm_name.
+  'firm.name':    (ctx) => _brandValue(ctx, 'name') || s(cfg('firm_name')) || require('../lib/tenantDefaults').implicitOnly('Legal Solutions Group', 'firm_name') || '',
   'firm.phone':   (ctx) => formatPhone(_brandValue(ctx, 'phone') || cfg('fe-firm_phone')),
   'firm.email':   (ctx) => _brandValue(ctx, 'email') || s(cfg('firm_email')),
   'firm.website': (ctx) => _brandValue(ctx, 'site_url') || s(cfg('fe-firm_site_url')),

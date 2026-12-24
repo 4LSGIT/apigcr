@@ -72,6 +72,8 @@ const STATE = {
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
   'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', registryClaimed: 'P', counting: 'P' },
   'lib/tenantDb.js': { handedOut: 'P' },
+  // T8d-1: `${tenant id}:${what}` already logged as having no default
+  'lib/tenantDefaults.js': { warned: 'T' },
   // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
   'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
   'lib/tickFanOut.js': { failures: 'T' },
@@ -82,7 +84,11 @@ const STATE = {
   'routes/api.mail.js': { sendLimited: 'T' },
   'routes/api.phoneComms.js': { sendLimited: 'T' },
   'routes/badge-ask-route.js': { lastWav: 'O' },
-  'routes/logs.js': { _domainsRaw: 'O', _domainsParsed: 'O' },
+  // T8d-1: a one-entry memo of PARSING, keyed by the raw setting string it was parsed from and compared with it on
+  // every call, synchronously — equal text gives the equal parse whoever asked, and the default for a blank
+  // setting is decided per call (lib/tenantDefaults.js), never stored. Two tenants with different lists re-parse
+  // (and re-log) in turn: slower, never wrong.
+  'routes/logs.js': { _domainsRaw: 'P', _domainsParsed: 'P' },
   'routes/mailboxIngest.js': { staffRunLimited: 'T' },   // its key IS the request's tenant id: 'staff:' + doorbellTenant.hostTenant(req).id
   'routes/manuals.js': { searchIndexCache: 'P' },
   'routes/pageLanding.js': { rlBuckets: 'P' },
@@ -100,7 +106,9 @@ const STATE = {
   'services/ctaService.js': { patternCache: 'P' },
   'services/documentSourceService.js': { providers: 'P', _configuredBy: 'T' },
   'services/documentSyncService.js': { _inventoryCache: 'T' },
-  'services/emailIngestService.js': { _domainsRaw: 'O', _domainsSet: 'O' },
+  // NO_SETTING (T8d-1): a sentinel for "the setting is blank", never handed out and never written to
+  // _domainsRaw / _domainsSet: as routes/logs.js above
+  'services/emailIngestService.js': { NO_SETTING: 'P', _domainsRaw: 'P', _domainsSet: 'P' },
   'services/entitlementService.js': { registryKeys: 'P' },
   'services/esignInlineImageService.js': { _fetch: 'P', _lookup: 'P' },
   'services/esignService.js': { _suffixGenerator: 'P', _logHook: 'P' },
@@ -147,10 +155,6 @@ test('the OPEN rows are exactly these — one more is a report, one fewer is a c
     'lib/errorMiddleware.js:stormState',                 // 5xx storm counters by route, all tenants together (T4 spec: not in T4b)
     'lib/guestCode.js:alertDb',                          // set once at boot to platformDb(): every tenant's sandbox alerts land in the implicit tenant's system_alerts
     'routes/badge-ask-route.js:lastWav',                 // the last capture, served back to whoever asks
-    'routes/logs.js:_domainsParsed',                     // compared with the raw value on every call, so never another tenant's value; open for its literal: a tenant with no row reaches ["@4lsg.com"]
-    'routes/logs.js:_domainsRaw',
-    'services/emailIngestService.js:_domainsRaw',        // as routes/logs.js: re-read per call; open for the literal ['4lsg.com'] a tenant with no row reaches
-    'services/emailIngestService.js:_domainsSet',
     'services/videoService.js:_jsonOverlapsSupported',   // a fact about ONE database's engine, asked once per process (T4 spec: not in T4b)
   ]);
 });

@@ -66,7 +66,8 @@ function getSequenceEngine() {
 // EMAIL_DOMAIN (singular) is honored as a fallback for back-compat.
 // Each entry is normalized to leading-'@' lowercase form ('4lsg.com'
 // and '@4lsg.com' both accepted as input). If neither env var is set,
-// default to ['@4lsg.com'] — same as the legacy default.
+// default to ['@4lsg.com'] — same as the legacy default — for the implicit
+// tenant only; any other tenant with no setting has NO internal domain.
 //
 // Read via firmConfig per call (email_domains setting → EMAIL_DOMAINS /
 // EMAIL_DOMAIN env), memoized on the raw value — live-editable, parsed once
@@ -83,16 +84,22 @@ function _parseDomainList(raw) {
     .map(s => s.toLowerCase());
 }
 
+// NO_SETTING stands for "the setting is blank". What that means is decided per
+// call, never memoized: 4LSG's own domain for the implicit tenant, NOTHING for
+// any other (lib/tenantDefaults.js) — the memo below is one per process, and a
+// default cached under one tenant must not answer the next.
+const NO_SETTING = Object.freeze([]);
+const whenUnset = () => require("../lib/tenantDefaults").implicitOnly(["@4lsg.com"], "email_domains") || NO_SETTING;
 let _domainsRaw = null;
-let _domainsParsed = ["@4lsg.com"];
+let _domainsParsed = NO_SETTING;
 function internalDomains() {
   const raw = cfg("email_domains");
   if (raw !== _domainsRaw) {
     _domainsRaw = raw;
-    _domainsParsed = (raw && raw.trim()) ? _parseDomainList(raw) : ["@4lsg.com"];
-    console.log(`[logEmail] internal domains: ${JSON.stringify(_domainsParsed)}`);
+    _domainsParsed = (raw && raw.trim()) ? _parseDomainList(raw) : NO_SETTING;
+    console.log(`[logEmail] internal domains: ${JSON.stringify(_domainsParsed === NO_SETTING ? whenUnset() : _domainsParsed)}`);
   }
-  return _domainsParsed;
+  return _domainsParsed === NO_SETTING ? whenUnset() : _domainsParsed;
 }
 
 function isInternalDomain(email) {

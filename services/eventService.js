@@ -2648,7 +2648,7 @@ function htmlEscape(str) {
  */
 function buildEventDigestEmail(recipientFName, eventsByDate, opts = {}) {
   const { windowLabel = '' } = opts;
-  const APP_URL = cfg('app_url') || 'https://app.4lsg.com';
+  const APP_URL = cfg('app_url') || require('../lib/tenantDefaults').implicitOrThrow('https://app.4lsg.com', 'app_url');
   const HEADER  = '#0f766e'; // teal-700 — visually distinct from indigo task digest
   const groups  = Array.isArray(eventsByDate) ? eventsByDate : [];
   const total   = groups.reduce((n, g) => n + (g.events ? g.events.length : 0), 0);

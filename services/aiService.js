@@ -99,7 +99,16 @@ const { getPrompt } = require('../lib/aiPrompts');
 // ─────────────────────────────────────────────────────────────
 
 const ANTHROPIC_URL           = 'https://api.anthropic.com/v1/messages';
-const ANTHROPIC_CREDENTIAL_ID = 12;          // type=api_key "Claude"
+// Credential 12 (type=api_key "Claude") is 4LSG's own row and there is no
+// setting behind it: it answers the implicit tenant only (lib/tenantDefaults.js).
+// For any other tenant there is no credential: no row is read (row 12 of
+// another database is a missing row or an unrelated secret, and must never be
+// sent to the provider), no header is built, and the caller gets the same
+// answer as for an empty credential — {ok:false, error:'no_auth'}, logged.
+const anthropicHeaders = async (db) => {
+  const id = require('../lib/tenantDefaults').implicitOnly(12, 'ai credential');
+  return id === null ? null : buildHeadersForCredential(db, id, ANTHROPIC_URL);
+};
 const ANTHROPIC_VERSION       = '2023-06-01';
 const TIMEOUT_MS              = 20000;        // default; per-call override via opts.timeout_ms
 const TIMEOUT_MIN_MS          = 1000;         // clamp floor for opts.timeout_ms
@@ -756,7 +765,7 @@ async function call(db, {
   }
 
   // ---- Build headers (auth must be present) ----
-  const credHeaders = await buildHeadersForCredential(db, ANTHROPIC_CREDENTIAL_ID, ANTHROPIC_URL);
+  const credHeaders = await anthropicHeaders(db);
   if (!credHeaders || Object.keys(credHeaders).length === 0) {
     const callId = await logCall(db, {
       prompt_key: promptKey ?? null, prompt_version: promptVersion,
@@ -1114,7 +1123,7 @@ async function converse(db, {
   }
 
   // ---- Headers (auth must be present) ----
-  const credHeaders = await buildHeadersForCredential(db, ANTHROPIC_CREDENTIAL_ID, ANTHROPIC_URL);
+  const credHeaders = await anthropicHeaders(db);
   if (!credHeaders || Object.keys(credHeaders).length === 0) {
     const callId = await logCall(db, { ...base, status: 'error', error: 'no_auth', request_excerpt: logText(excerpt) });
     return { ok: false, error: 'no_auth', callId };

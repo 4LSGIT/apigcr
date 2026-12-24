@@ -82,7 +82,8 @@ const TEST_MESSAGE_ID_RE = /-test-/;
 // lookups in the hot path).
 //
 // If neither env var is set, defaults to ['4lsg.com'] — same as
-// the legacy /logEmail default.
+// the legacy /logEmail default — for the implicit tenant only; any other
+// tenant with no setting has NO firm domain (an empty set).
 // ─────────────────────────────────────────────────────────────
 
 function _normalizeDomain(s) {
@@ -101,16 +102,24 @@ function _parseDomainList(raw) {
 // per distinct value.
 const { cfg } = require('../lib/firmConfig');
 
+// NO_SETTING stands for "the setting is blank". What that means is decided per
+// call, never memoized: 4LSG's own domain for the implicit tenant, an EMPTY set
+// for any other (lib/tenantDefaults.js) — the memo below is one per process,
+// and a default cached under one tenant must not answer the next. The implicit
+// tenant's default is ONE set object, as it was (callers compare and hold it).
+const NO_SETTING = new Set();
+const IMPLICIT_DEFAULT = new Set(['4lsg.com']);   // read only through whenUnset()
+const whenUnset = () => require('../lib/tenantDefaults').implicitOnly(IMPLICIT_DEFAULT, 'email_domains') || new Set();
 let _domainsRaw = null;
-let _domainsSet = new Set(['4lsg.com']);
+let _domainsSet = NO_SETTING;
 function firmDomains() {
   const raw = cfg('email_domains');
   if (raw !== _domainsRaw) {
     _domainsRaw = raw;
-    _domainsSet = new Set((raw && raw.trim()) ? _parseDomainList(raw) : ['4lsg.com']);
-    console.log(`[emailIngest] firm domains: ${JSON.stringify([..._domainsSet])}`);
+    _domainsSet = (raw && raw.trim()) ? new Set(_parseDomainList(raw)) : NO_SETTING;
+    console.log(`[emailIngest] firm domains: ${JSON.stringify([...(_domainsSet === NO_SETTING ? whenUnset() : _domainsSet)])}`);
   }
-  return _domainsSet;
+  return _domainsSet === NO_SETTING ? whenUnset() : _domainsSet;
 }
 
 

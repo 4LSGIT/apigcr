@@ -91,7 +91,7 @@ const fmtFirm = (d) => d == null ? "never"
 
 /** The pane's deep link: the panel tab routes adminReadonlyKeys to whichever page shows it (SU-gated by exec). */
 function requestLink(id) {
-  const base = (cfg("app_url") || "https://app.4lsg.com").replace(/\/+$/, "");
+  const base = (cfg("app_url") || require("../lib/tenantDefaults").implicitOrThrow("https://app.4lsg.com", "app_url")).replace(/\/+$/, "");
   return `${base}/?open=tabPanel~adminReadonlyKeys~renew-${id}`;
 }
 

@@ -93,7 +93,8 @@ function parseHost(raw) {
   const host = pageService.normalizeHost(raw);
   if (!host) throw bad('host is required');
   const { cfg } = require('../lib/firmConfig');
-  const appHost = pageService.normalizeHost(cfg('app_url') || 'https://app.4lsg.com');
+  // 4LSG's app host is the implicit tenant's only: another tenant with no app_url compares against nothing (null).
+  const appHost = pageService.normalizeHost(cfg('app_url') || require('../lib/tenantDefaults').implicitOnly('https://app.4lsg.com', 'app_url'));
   if (host === appHost) throw bad(`host ${host} is the app host — public addresses never serve there`);
   const hosts = publicHosts();
   if (!hosts.length) throw bad('no public hosts are registered');

@@ -51,7 +51,12 @@ const contactService = require('./contactService');
 
 const API_BASE           = 'https://people.googleapis.com/v1';
 const REQUEST_TIMEOUT_MS  = 15000;
-const DEFAULT_CREDENTIAL_ID = 11;          // Google Workspace - Stuart@4lsg.com
+// Credential 11 (Google Workspace - Stuart@4lsg.com) and the domain below are
+// 4LSG's own: both defaults answer the implicit tenant only
+// (lib/tenantDefaults.js). Another tenant with no gcontacts_credential_id
+// throws TENANT_SETTING_MISSING — no People API call with a credential id
+// that is not its own — and with no exclusion setting excludes nothing.
+const defaultCredentialId = () => require('../lib/tenantDefaults').implicitOrThrow(11, 'gcontacts_credential_id');
 const EXTERNAL_ID_TYPE    = 'yisracase';   // tag stamped into Person.externalIds
 
 // Person fields the service reads back / may touch. Update masks are derived
@@ -61,7 +66,7 @@ const READ_FIELDS = 'names,nicknames,phoneNumbers,emailAddresses,addresses,birth
 // Contacts whose primary email is internal firm staff are not synced (Stuart
 // does not need contact cards of his own firm). Extendable via app_settings
 // 'gcontacts_exclude_email_domains' (comma-separated).
-const DEFAULT_EXCLUDE_DOMAINS = ['4lsg.com'];
+const defaultExcludeDomains = () => require('../lib/tenantDefaults').implicitOnly(['4lsg.com'], 'gcontacts_exclude_email_domains') || [];
 
 // ─────────────────────────────────────────────────────────────
 // Small helpers
@@ -77,9 +82,9 @@ const _trim   = (x) => String(x == null ? '' : x).trim();
  * domain list. params win, then app_settings, then hard defaults.
  *
  * app_settings keys:
- *   gcontacts_credential_id        -> number   (default 11)
+ *   gcontacts_credential_id        -> number   (default 11 — the implicit tenant only)
  *   gcontacts_group                -> string   ("contactGroups/...", optional)
- *   gcontacts_exclude_email_domains-> CSV       (default "4lsg.com")
+ *   gcontacts_exclude_email_domains-> CSV       (default "4lsg.com" — the implicit tenant only)
  */
 async function _resolveConfig(db, opts = {}) {
   let credentialId      = opts.credentialId;
@@ -97,11 +102,11 @@ async function _resolveConfig(db, opts = {}) {
     } catch (err) {
       console.warn(`[GCONTACTS] app_settings lookup failed, using defaults: ${err.message}`);
     }
-    if (credentialId == null)         credentialId      = settings.gcontacts_credential_id ?? DEFAULT_CREDENTIAL_ID;
+    if (credentialId == null)         credentialId      = settings.gcontacts_credential_id ?? defaultCredentialId();
     if (groupResourceName === undefined) groupResourceName = settings.gcontacts_group ?? null;
     if (excludeDomains == null)       excludeDomains    = settings.gcontacts_exclude_email_domains
                                                             ? String(settings.gcontacts_exclude_email_domains).split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
-                                                            : DEFAULT_EXCLUDE_DOMAINS;
+                                                            : defaultExcludeDomains();
   }
   return { credentialId, groupResourceName, excludeDomains };
 }

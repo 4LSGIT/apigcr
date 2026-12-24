@@ -153,42 +153,51 @@ async function completeClientUpload(db, o = {}) {
   });
 
   // ── 3. the notice ──
-  const base = filing().appUrl();
-  const shell = require('../lib/shellLinks');   // lazy (convention)
-  const docsChecklist = await filing().docsChecklist(db, caseId, base, warnings);
-  const result = {
-    from: { name: clientName, email: null },
-    subject: null,
-    date: new Date(),
-    text: comment,
-    match: {
-      reason: swept
-        ? `${src.reason} The client's page closed before it finished — this is what had landed by then.`
-        : src.reason,
-      candidates: [],
-    },
-    placement: unsorted ? 'unsorted' : 'case',
-    case_id: caseId,
-    folder_path: folderPath,
-    folder_link: folderLink,
-    app_url: base,
-    case_link: shell.caseLink(base, caseId),
-    files: noticeFiles,
-    skipped: omitted > 0 ? [{ filename: `… and ${omitted} more file${omitted === 1 ? '' : 's'} not listed`, reason: 'not_listed' }] : [],
-    docs_checklist: docsChecklist,
-  };
-  const n = notice().render({ result, kind: 'upload', subjectPrefix: SUBJECT_PREFIX, title: src.title });
-  out.subject = n.subject;
+  // Every link in it hangs off the app's address. A tenant that has none
+  // (TENANT_SETTING_MISSING) loses the notice and nothing else: the log row and
+  // the task below are still written.
+  let base = null;
+  try { base = filing().appUrl(); } catch (err) { warnings.push(`notice not sent: ${err.message}`); }
+  let n = null;
+  if (base !== null) {
+    const shell = require('../lib/shellLinks');   // lazy (convention)
+    const docsChecklist = await filing().docsChecklist(db, caseId, base, warnings);
+    const result = {
+      from: { name: clientName, email: null },
+      subject: null,
+      date: new Date(),
+      text: comment,
+      match: {
+        reason: swept
+          ? `${src.reason} The client's page closed before it finished — this is what had landed by then.`
+          : src.reason,
+        candidates: [],
+      },
+      placement: unsorted ? 'unsorted' : 'case',
+      case_id: caseId,
+      folder_path: folderPath,
+      folder_link: folderLink,
+      app_url: base,
+      case_link: shell.caseLink(base, caseId),
+      files: noticeFiles,
+      skipped: omitted > 0 ? [{ filename: `… and ${omitted} more file${omitted === 1 ? '' : 's'} not listed`, reason: 'not_listed' }] : [],
+      docs_checklist: docsChecklist,
+    };
+    n = notice().render({ result, kind: 'upload', subjectPrefix: SUBJECT_PREFIX, title: src.title });
+    out.subject = n.subject;
+  }
 
   // ── 4. who ──
   let who = null;
   try { who = await reviewer().resolveReviewer(db); } catch (err) { warnings.push(`reviewer read failed: ${err.message}`); }
   out.reviewer = who;
-  if (who) {
+  if (who && !n) {
+    console.warn(`[UPLOAD ${o.source}] notice skipped — ${warnings[warnings.length - 1]}`);
+  } else if (who) {
     try {
       const { cfg } = require('../lib/firmConfig');   // lazy (convention)
       await require('./emailService').sendEmail(db, {
-        from: cfg('email_automations') || 'automations@4lsg.com',
+        from: cfg('email_automations') || require('../lib/tenantDefaults').implicitOnly('automations@4lsg.com', 'email_automations'),   // null for a tenant with none: the send is refused, a warning below
         to: who.email, subject: n.subject, html: n.html, text: n.text, sent_by: 0,
       });
       out.sent = true;

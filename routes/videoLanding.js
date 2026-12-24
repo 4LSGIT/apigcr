@@ -71,12 +71,15 @@ const FIRM_HEADER_HTML = `    <a href="https://legalsolutions.group/" target="_b
     </a>`;
 
 function headIconsFor(brand) {
-  if (!brand) return FIRM_HEAD_ICONS;
+  // The firm blocks above are 4LSG's own icons, logo and site: the implicit
+  // tenant only (lib/tenantDefaults.js). Another tenant's unbranded page gets
+  // none — never another firm's logo.
+  if (!brand) return require('../lib/tenantDefaults').implicitOnly(FIRM_HEAD_ICONS, 'video page firm icons') || '';
   const b = identity(brand);
   return (b.favicon_url ? `    <link rel="icon" href="${htmlEscape(b.favicon_url)}">\n` : '') + BRAND_STYLE;
 }
 function headerFor(brand) {
-  if (!brand) return FIRM_HEADER_HTML;
+  if (!brand) return require('../lib/tenantDefaults').implicitOnly(FIRM_HEADER_HTML, 'video page firm header') || '';
   const b = identity(brand);
   const link = (inner, cls = '') => (b.site_url
     ? `<a${cls} href="${htmlEscape(b.site_url)}" target="_blank" rel="noopener">${inner}</a>`
@@ -85,11 +88,20 @@ function headerFor(brand) {
     ? link(`<img class="brand-logo" src="${htmlEscape(b.logo_url)}" alt="${htmlEscape(b.name)}">`)
     : link(htmlEscape(b.name), ' class="brand-name"'));
 }
-/** The address og:url and the canonical name: the brand's public address (its own, else its primary public host), else the firm's. */
+/**
+ * The address og:url and the canonical name: the brand's public address (its own, else its primary public host), else the firm's.
+ * '' when there is none at all (a tenant with no public host and no app_url — TENANT_SETTING_MISSING,
+ * lib/tenantDefaults.js): the page still renders, its canonical is the path alone.
+ */
 function landingBaseFor(brand) {
   const fc = require('../lib/firmConfig');
-  if (!brand) return fc.publicUrl();
-  return identity(brand).public_url || fc.publicUrlFor(brand.id);
+  try {
+    if (!brand) return fc.publicUrl();
+    return identity(brand).public_url || fc.publicUrlFor(brand.id);
+  } catch (err) {
+    if (err && err.code === 'TENANT_SETTING_MISSING') return '';
+    throw err;
+  }
 }
 
 // lib/caseId.js: base32 today, base64url for legacy ids. The lookup decides.
@@ -578,4 +590,5 @@ router.post('/api/v/:slug/cta-click', async (req, res) => {
   }
 });
 
+router._test = { landingBaseFor };   // tests/tenantDefaults.fixes.test.js
 module.exports = router;

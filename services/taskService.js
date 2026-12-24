@@ -104,7 +104,7 @@ function settings() { return require('./settingsService'); }
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Read per call so live edits of the app_url setting apply without redeploy.
-const APP_URL = () => require('../lib/firmConfig').cfg('app_url') || 'https://app.4lsg.com';
+const APP_URL = () => require('../lib/firmConfig').cfg('app_url') || require('../lib/tenantDefaults').implicitOrThrow('https://app.4lsg.com', 'app_url');
 // Client/recipient-facing action links (/t/:token) live on the PUBLIC landing
 // host as of 2026-08-17 — see ref/archive/ORIGIN_SEPARATION_ROLLOUT.md. APP_URL
 // stays for STAFF-shell deep links (lib/shellLinks: /?files=c<id> / p<id>, by
@@ -798,11 +798,18 @@ async function cancelDueReminder(db, taskId) {
 // NOTIFICATIONS  (fire-and-forget — never throw)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// 4LSG's automations address answers the implicit tenant only: another tenant
+// with no email_automations gets null and emailService.sendEmail refuses the
+// send (lib/tenantDefaults.js). Never throws — getFromEmail's contract.
+function automationsDefault() {
+  try { return require('../lib/tenantDefaults').implicitOnly('automations@4lsg.com', 'email_automations'); } catch { return null; }
+}
+
 async function getFromEmail(db) {
   try {
     const { getSetting } = settings();
-    return await getSetting(db, 'email_automations') || 'automations@4lsg.com';
-  } catch { return 'automations@4lsg.com'; }
+    return await getSetting(db, 'email_automations') || automationsDefault();
+  } catch { return automationsDefault(); }
 }
 
 async function getSmsFrom(db) {

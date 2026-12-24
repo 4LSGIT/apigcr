@@ -646,7 +646,7 @@ async function sendNotice(db, userId, body) {
 
   const D = digest();
   const { cfg } = require('../lib/firmConfig');            // lazy (convention)
-  const from = cfg('email_automations') || 'automations@4lsg.com';
+  const from = cfg('email_automations') || require('../lib/tenantDefaults').implicitOnly('automations@4lsg.com', 'email_automations');   // null for a tenant with none: the send is refused
   let notices = 0;
   for (const g of groups) {
     const rows = await D.burstRows(db, key, g.of);

@@ -5422,9 +5422,37 @@ host list's time limit are per tenant and unchanged.
   tally. The tally is off unless the process turns it on:
   `tenant.countNoAmbient(true)`, called by `server.js` at load and by nothing
   else — a script or a jest run never counts or prints. Those lines are the work list for T4/T7: each is a read
-  that will throw with two tenants. `currentOrOnly` has three callers: the two
-  caches and the last line of `tenantDb.tenantFor` (T4, below), sweep-pinned
-  line by line — nothing else may use it.
+  that will throw with two tenants. `currentOrOnly` has four callers: the two
+  caches, the last line of `tenantDb.tenantFor` (T4, below) and
+  `lib/tenantDefaults.js` (next bullet), sweep-pinned line by line — nothing
+  else may use it.
+- **A literal default is the implicit tenant's only** (`lib/tenantDefaults.js`,
+  T8d-1). Where a missing setting used to fall back to a 4LSG value in code —
+  the app URL, a sender address, the firm's name, phone and logo, its own-domain
+  list, a pinned credential id — the site reads
+  `cfg(k) || implicitOnly(LITERAL, k)`: the literal for `tenant.implicit()`,
+  `null` (one warning per tenant and key, never the literal) for any other,
+  the tenant decided exactly as `cfg()` decides it. `implicitOrThrow` is the
+  same question for a site whose own failure path is a throw
+  (`TENANT_SETTING_MISSING`, `.setting`, `.tenantId`). On null the site fails
+  closed its own way: no link (the document-request message leaves its portal
+  sentence out and warns the sender — never a link with no host), a send
+  refused for want of a sender, a matcher that matches nothing, a page without
+  the firm's block. The tenant loses that value and nothing around it: a page
+  that must load still loads (`/api/firm-data` gives `publicUrl: null`, the
+  video page a canonical that is the path alone, `{{firm.public_url}}` null), a
+  client upload with no `app_url` loses its notice and keeps its log row and
+  task, and an AI call with no credential answers `no_auth` as an empty
+  credential does. "Missing" includes "not loaded yet": `cfg()` is synchronous,
+  so the process entry primes `firmConfig` for a tenant before serving it.
+  Tenant 1 is unchanged byte for byte. `tests/tenantDefaults.sweep.test.js` fails on a new 4LSG
+  literal in a code line under `lib/ routes/ services/ startup/ server.js` that
+  is neither behind the helper nor a classified row; its `A-open` rows are the
+  lines still unguarded — the files that write to the IT address, with the
+  sender addresses and the two app URLs those same files default — a count
+  that only goes down.
+  The helper lives beside `lib/tenant`, not in `firmConfig`, because suites mock
+  `firmConfig` with partial factories.
 - `invalidate()` / `prime()` (and `publicHosts.ready()` / `isReady()`) act on
   the caller's tenant, or on `t` when one is passed; a non-registry object is
   refused. `server.js` primes the host list once per `tenant.all()`.
@@ -5741,7 +5769,7 @@ header). (3) Access to the spine is by exact lists:
 `tests/tenantSpine.sweep.test.js` holds who requires `lib/tenant` /
 `lib/tenantDb` / `lib/platformDb`, who reads the ambient
 (`tenantDb.tenantFor` alone reads `current()` / `must()`; `currentOrOnly` is
-read by the two config caches and `tenantFor`'s last line), every line under `lib/ routes/ services/ startup/` that reads
+read by the two config caches, `tenantFor`'s last line and `lib/tenantDefaults.js`), every line under `lib/ routes/ services/ startup/` that reads
 `req.tenant`, who calls `platformCfg`, and who requires a pool module
 (`lib/tenantDb.js` alone) — a slice adding a consumer edits the list in the
 same commit. (4) `tests/tenantChain.test.js` loads the real
