@@ -191,6 +191,8 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^(GET|HEAD) \\/api\\/hooks$', '^(GET|HEAD) \\/api\\/hooks\\/:id$',
       '^(GET|HEAD) \\/api\\/hooks\\/:hookId\\/targets$', '^(GET|HEAD) \\/api\\/hooks\\/executions\\/:id$',   // S3b-2: target headers / delivery request bodies
       '^(GET|HEAD) \\/api\\/comms-archive\\/media\\/:id\\/url$',
+      '^(GET|HEAD) \\/api\\/comms-eval\\/items\\/:id\\/audio$',
+      '^(GET|HEAD) \\/api\\/cause_error$',
     ]);
   });
   test('lists are frozen', () => {

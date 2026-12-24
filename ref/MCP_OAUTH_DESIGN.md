@@ -238,9 +238,12 @@ set up that way today).
 
 ### 4.3 The grant rule — one function, two callers
 
-`grantMayCall(levels, method, path)` is asked by the tool layer before a call
-and by the staff gate when a token carries the grant claim. Both must agree; a
-test pins that neither can be skipped. For a grant token, **whatever its
+`grantMayCall(levels, method, path, catalog)` (`lib/mcpGrantRule.js`) is asked
+by the tool layer before a call and by both staff gates when a token carries
+the grant claim (`mcp_grant: { id, levels }`; a token that carries the key in
+any other shape is still a grant token, and opens nothing). Both must agree; a
+test sends a grant token to every staff and superuser route of the app and
+pins that neither gate can skip the question. For a grant token, **whatever its
 levels**, it refuses:
 
 - every route of catalog class `su`;
@@ -258,9 +261,11 @@ Then: a GET needs `read` and must be one Casey may run by itself (`autoGet`);
 any other method needs `write`.
 
 Build notes, pinned by tests: the staff gate requires the catalog lazily
-(`lib/routeCatalog` requires the gate at load); the lookup is on the full path
-without its query; a path that matches no route is refused; HEAD is judged as
-GET. The staff gate
+(`lib/routeCatalog` requires the gate at load); the tool layer looks up the
+full path without its query, the gate the path Express is dispatching on (the
+mount prefix plus the path inside it — a middleware may have re-pointed the
+request since it arrived); a path that matches no route is refused; HEAD is
+judged as GET; a `router.all` route is refused. The staff gate
 writes its audit row as `jwt_mcp`, `user [grant#N]`, as View-as rows name
 their actor (`lib/auth.impersonation` `auditIdentity`), following the
 precedent of `rejectReadonlyViewAsWrite`.
@@ -1251,6 +1256,46 @@ account mail is (`ref/plans.md`).
   - **A side effect.** Layer 1 does not look at the host: any
     `reset-password?token=…` link is cut, another company's included, so a
     vendor's reset mail read inside YisraCase shows a dead link too.
+- **P1b-2 — the grant rule, and the staff gates ask it.** Inert alone:
+  nothing mints a token with the grant claim before P1b-4.
+  - `lib/mcpGrantRule.js` holds the rule of §4.3 and what a grant token is.
+    Both staff gates call `judgeGrantToken` after the token is verified and
+    the View-as check, before the capability gate: a refused call is a 403
+    `mcp_grant_refused` with an audit row (`jwt_mcp`, `user [grant#N]`,
+    `forbidden_mcp_grant`); an allowed one goes on with `req.auth.mcpGrant`
+    and the token's roles without `su`. A token carrying both the grant
+    claim and a View-as claim is refused.
+  - What a `read` grant opens today: the GETs Casey may run by itself (about
+    250), less `GRANT_NEVER_GET` — reads whose answer is a link that works
+    without a login and outlives the connection (`/api/documents/:id/view`,
+    a Dropbox temporary link; Casey still reads it inside the app). Two more
+    reads were closed for Casey and grants alike in `NEVER_AUTO_GET`: the
+    evaluation page's signed link to a recording, and `/api/cause_error`.
+  - The write allow-list (`WRITE_ALLOW`) is empty until P3: a grant makes no
+    change, whatever its levels.
+  - `tests/mcpGrantRule.test.js` sends a grant token to every staff and
+    superuser route of the app — closed routes must answer the rule's 403,
+    opened reads must get past the gate — so a route cannot reach either
+    gate without the question being asked; one row is out of its reach, the
+    second registration of `GET /api/events`, which Express never serves.
+    It also pins the files that load the token library: a new verifier is a
+    decision.
+  - **Owed by the later slices** (from this slice's review):
+    - P1b-3: the row-read superuser checks are more than `getAccess` —
+      `mailboxService` (`listReadable`, `listSendable`, `listMailboxesFor`),
+      `mailReadService`'s viewer, `mailboxSendService`, the phone lines'
+      `/readable`, and `commsArchiveAdmin` (`_listGate`, `isArchiveSu`,
+      `hasLineBypass`) each ask the users row themselves. Two mailbox reads
+      that are superuser-only in the handler (`folders`, `emit-preview`) are
+      classed plain staff by the catalog.
+    - P1b-4/5: the gate does not redact — every loopback tool goes through
+      the wrapper `api_get` uses (`caseyRedact`, JSON only, a size cap), or
+      workflow configs, job data and document bytes pass as they are; the
+      loopback request's headers are built from nothing, never copied from
+      the client's (a machine key in `x-api-key` is judged before the
+      token); the internal token carries `ver` and the tenant stamp; a few
+      audit rows name only the person (`routes/api.appSettings.js` `deny`,
+      `admin_audit_log` rows of the archive and phone reads).
 
 ### Review record
 
