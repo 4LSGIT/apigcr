@@ -36,6 +36,7 @@ const mysql = require('mysql2/promise');
 const S = require('../scripts/usersPasswordColumnDrop');
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
+const { withLegacyColumns } = require('./helpers/usersLegacyColumns');   // users as it stood when the script ran
 
 // Judged ONCE, here (tests/helpers/twinUrl.js): refused, the suite is skipped — no hook runs, nothing connects.
 // Nothing in the describe body below dereferences TWIN.config outside a hook or a test.
@@ -96,6 +97,7 @@ d('dropping users.password on real MySQL', () => {
     const child = cloneDdl(dump, 'request_idempotency');
     expect(child.some((st) => /FOREIGN KEY \(`user_id`\) REFERENCES `users` \(`user`\)/.test(st))).toBe(true);
     for (const st of child) await q(st);
+    await withLegacyColumns(q);
     if (!await hasCol()) await q('ALTER TABLE `users` ADD COLUMN `password` varchar(255) NULL AFTER `allow_sms`');
     const sc = await one();
     await sc.query(`SET SESSION sql_mode = '${LIVE_MODE},NO_AUTO_VALUE_ON_ZERO'`);     // the live row 0 exists

@@ -28,6 +28,10 @@
  * ALGORITHM=INSTANT makes a refused plan fail instead of rebuilding the table.
  * The column is nullable with no default and nothing is backfilled, so no
  * existing value changes and there is nothing to back up.
+ *
+ * NOTE: scripts/usersCredentialColumnsDrop.js takes password_hash and
+ * reset_token out of `users`. From then on this script stops at "not the
+ * expected table": it is kept as the record of its run.
  */
 'use strict';
 

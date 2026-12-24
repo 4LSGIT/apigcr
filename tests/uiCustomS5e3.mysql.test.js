@@ -33,6 +33,7 @@ const mysql = require('mysql2/promise');
 const S = require('../scripts/uiCustomS5e3DropCustomTab');
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
+const { withLegacyColumns } = require('./helpers/usersLegacyColumns');   // the column stood after users.reset_expires, itself dropped since
 
 // The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
 // (an explicit port that is not 3306, no socket path, a *_test database);
@@ -89,6 +90,7 @@ d('S5e-3: dropping users.user_custom_tab on real MySQL', () => {
     await q('DROP TABLE IF EXISTS `request_idempotency`');   // a sibling twin's FK child (usersPasswordColumnDrop.mysql) — users cannot be dropped under it
     await q('DROP TABLE IF EXISTS `users`');
     for (const st of cloneDdl(fs.readFileSync(path.join(ROOT, 'ref', 'database.sql'), 'utf8'), 'users')) await q(st);
+    await withLegacyColumns(q);
     if (!await hasCol()) await q('ALTER TABLE `users` ADD COLUMN `user_custom_tab` json NOT NULL AFTER `reset_expires`');
     const sc = await one();
     await sc.query(`SET SESSION sql_mode = '${LIVE_MODE},NO_AUTO_VALUE_ON_ZERO'`);     // the live row 0 exists

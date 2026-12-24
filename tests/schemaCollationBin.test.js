@@ -32,7 +32,6 @@ const BIN_COLUMNS = [
   ['tasks',             'task_action_token'],
   ['video_views',       'track_token'],
   ['decision_requests', 'token'],
-  ['users',             'reset_token'],
   ['user_secrets',      'reset_token'],   // ref/migrations/2026-12-24_user_secrets_create.sql
   // CTA bearer (/c/<t>) — ref/migrations/2026-10-07_cta.sql creates it _bin.
   ['cta_links',         'token'],
@@ -99,6 +98,16 @@ describe.each(BIN_COLUMNS)('%s.%s', (table, col) => {
   test('is utf8mb4_bin', () => {
     expect(columnLine(tableBody(table), col)).toMatch(/COLLATE utf8mb4_bin/);
   });
+});
+
+// users.reset_token leaves with scripts/usersCredentialColumnsDrop.js: held to
+// _bin while the dump has it, nothing to hold once it does not. The commit whose
+// ref/database.sql no longer has the column may delete this test.
+test('users.reset_token, while it is there, is utf8mb4_bin', () => {
+  const body = tableBody('users');
+  expect(columnLine(body, 'user')).not.toBeNull();
+  const line = columnLine(body, 'reset_token');
+  if (line) expect(line).toMatch(/COLLATE utf8mb4_bin/);
 });
 
 // The bound is real, not decorative: `documents` is followed in the dump by

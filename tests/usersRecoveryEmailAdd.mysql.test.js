@@ -15,6 +15,7 @@ const mysql = require('mysql2/promise');
 const script = require('../scripts/usersRecoveryEmailAdd');
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
+const { withLegacyColumns } = require('./helpers/usersLegacyColumns');   // users as it stood when the script ran
 
 // The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
 // (an explicit port that is not 3306, no socket path, a *_test database);
@@ -59,6 +60,7 @@ suite('scripts/usersRecoveryEmailAdd.js — real engine', () => {
     await conn.query('DROP TABLE IF EXISTS users');
     await conn.query(usersDdl());
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+    await withLegacyColumns(async (sql, p) => (await conn.query(sql, p))[0]);
     const [[has]] = await conn.query(
       `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'recovery_email'`);

@@ -2,14 +2,11 @@
 // drops and rebuilds users, user_secrets, the mcp_* tables, the audit tables
 // and user_recovery_pending):
 //
-//   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_usersecrets_c1_test npx jest tests/userSecrets.mysql.test.js
+//   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_usersecrets_c2_test npx jest tests/userSecrets.mysql.test.js
 //
 // Staff credentials live in `user_secrets` (lib/userSecrets.js). On a real
 // MySQL 8.4:
-//   1. scripts/userSecretsCreate.js — a CHECK that writes nothing: GO when
-//      every user has a user_secrets row, however many rows differ; NO-GO
-//      otherwise; --apply refuses; no hash or token is ever printed. The
-//      recorded SQL builds the table.
+//   1. the recorded SQL builds the table and fills it.
 //   2. the app, through the real routers on a real pool, twice over: with the
 //      three old columns still in `users`, holding OTHER values — every reader
 //      follows user_secrets, no writer touches the old columns — and with
@@ -70,27 +67,19 @@ suite('user_secrets — real engine', () => {
     await dropAll();
     const s = schemaFor(['users']);
     for (const sql of [...s.creates, ...s.alters]) await q(sql);
-    await withLegacyColumns(q);
     await q(`INSERT INTO users (user, username, user_auth, roles, email, recovery_email) VALUES
       (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', 'root@home.example.test'),
       (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', 'staff@home.example.test'),
       (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test', NULL)`);
   });
 
-  describe('the script', () => {
-    const run = async (opts = {}) => {
-      const conn = await pool.getConnection();
-      const log = []; const sent = [];
-      const spy = { query: (sql, params) => { sent.push(String(sql)); return conn.query(sql, params); } };
-      try { return { r: await script.run(spy, { log: (l) => log.push(l), ...opts }), log: log.join('\n'), sent }; } finally { conn.release(); }
-    };
+  describe('the migration, as recorded', () => {
     beforeEach(async () => {                                   // as `users` stood when the recorded SQL ran
+      await withLegacyColumns(q);
       await q('UPDATE users SET password_hash = ? WHERE user = 6', [HASH(6)]);
       await q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE WHERE user = 7', [HASH(7), LINK]);
     });
-    const everything = async () => [await q('SELECT * FROM users ORDER BY user'), await q('SELECT * FROM user_secrets ORDER BY user')];
-
-    test('the recorded SQL creates the table in the types users has, and copies everyone; CHECK is GO', async () => {
+    test('the recorded SQL creates the table in the types users has, and copies everyone', async () => {
       expect(RECORD).toContain(script.DDL + ';');
       await migrate();
       const rows = await q(`SELECT ${COLS} FROM user_secrets ORDER BY user`);
@@ -100,73 +89,6 @@ suite('user_secrets — real engine', () => {
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN ('user', 'password_hash', 'reset_token', 'reset_expires') ORDER BY COLUMN_NAME`, [t]);
       expect(await cols('user_secrets')).toEqual(await cols('users'));
       expect(await cols('users')).toHaveLength(4);
-      const c = await run();
-      expect(c.r).toEqual({ ok: true, missing: 0 });
-      expect(c.log).toMatch(/3 user\(s\): 0 with no user_secrets row, 0 that differ; 0 row\(s\) with no user\n\nGO — every user has a user_secrets row\.$/);
-      expect(c.log).not.toMatch(/NO-GO/);
-    });
-
-    test('a user with no row: NO-GO with the number, and it writes nothing', async () => {
-      await migrate();
-      await q('DELETE FROM user_secrets WHERE user IN (6, 8)');
-      const before = await everything();
-      const c = await run();
-      expect(c.r).toEqual({ ok: false, missing: 2 });
-      expect(c.log).toMatch(/\nNO-GO — 2 user\(s\) with no user_secrets row, nothing written\./);
-      expect(c.log).not.toMatch(/(?<!NO-)GO\b/);
-      expect(c.sent.filter((x) => !/^\s*(?:SELECT|SET SESSION lock_wait_timeout)\b/.test(x))).toEqual([]);
-      expect(await everything()).toEqual(before);
-    });
-
-    test.each([
-      ['another password', 'UPDATE user_secrets SET password_hash = ? WHERE user = 6', [HASH(66)], 1],
-      ['letter case alone', 'UPDATE user_secrets SET password_hash = UPPER(password_hash), reset_token = LOWER(reset_token)', [], 2],
-      ['another expiry', 'UPDATE user_secrets SET reset_expires = reset_expires + INTERVAL 1 SECOND WHERE user = 7', [], 1],
-    ])('rows that differ are counted, as information: %s — still GO', async (_n, sql, params, differ) => {
-      await migrate();
-      await q(sql, params);
-      const c = await run();
-      expect(c.r).toEqual({ ok: true, missing: 0 });
-      expect(c.log).toContain(`, ${differ} that differ;`);
-      expect(c.log).toMatch(/are expected\)\n\nGO — every user has a user_secrets row\.$/);
-    });
-
-    test('a row with no user is counted, as information', async () => {
-      await migrate();
-      await q('INSERT INTO user_secrets (user) VALUES (55)');
-      const c = await run();
-      expect([c.r.ok, /; 1 row\(s\) with no user/.test(c.log)]).toEqual([true, true]);
-    });
-
-    test('--apply refuses: not one statement is sent', async () => {
-      await migrate();
-      await q("UPDATE users SET password_hash = 'not-a-real-hash-old' WHERE user = 6");
-      const before = await everything();
-      const c = await run({ apply: true });
-      expect([c.r.ok, c.sent]).toEqual([false, []]);
-      expect(c.log).toMatch(/^NO-GO — --apply is retired, nothing written/);
-      expect(await everything()).toEqual(before);
-    });
-
-    test('another shape stops it; so does no table, and a users table the credentials have left', async () => {
-      await expect(run()).rejects.toThrow(/user_secrets is not there/);
-      await q('CREATE TABLE user_secrets (user tinyint NOT NULL PRIMARY KEY, password_hash varchar(255))');
-      await expect(run()).rejects.toThrow(/other columns/);
-      await q('DROP TABLE user_secrets');
-      await q(script.DDL.replace('COLLATE utf8mb4_bin', 'COLLATE utf8mb4_general_ci'));
-      await expect(run()).rejects.toThrow(/reset_token has the wrong shape/);
-      await q('DROP TABLE user_secrets');
-      await migrate();
-      await q('ALTER TABLE users DROP COLUMN password_hash');
-      await expect(run()).rejects.toThrow(/users\.password_hash is not there/);
-    });
-
-    test('it prints counts, never a hash, a token or a name', async () => {
-      await migrate();
-      await q('UPDATE users SET password_hash = ? WHERE user = 6', [HASH(66)]);
-      const c = await run();
-      expect(c.log).toMatch(/1 that differ/);
-      expect(c.log).not.toMatch(/not-a-real-hash|AnOutstandingLink|\.person/);
     });
   });
 
@@ -199,8 +121,10 @@ suite('user_secrets — real engine', () => {
       for (const { sql } of MCP.plan()) await q(sql);
       await q(script.DDL);
       await q('INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) VALUES (6, ?, NULL, NULL), (7, ?, ?, NOW() + INTERVAL 30 MINUTE), (8, NULL, NULL, NULL)', [realHash, realHash, LINK]);
-      if (legacy) await q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE', [otherHash, OTHER_LINK]);
-      else await withoutLegacyColumns(q);
+      if (legacy) {
+        await withLegacyColumns(q);
+        await q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE', [otherHash, OTHER_LINK]);
+      } else await withoutLegacyColumns(q);
       seeded = legacy ? await q(`SELECT ${COLS} FROM users ORDER BY user`) : [];
       env = { JWT_SECRET: process.env.JWT_SECRET, JWT_VERSION: process.env.JWT_VERSION };
       process.env.JWT_SECRET = 'user-secrets-twin-secret';

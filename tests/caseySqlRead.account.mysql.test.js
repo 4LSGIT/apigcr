@@ -23,7 +23,7 @@
 // pool at that user, and then:
 //   - sql_read answers an allowed read through the account (real rows);
 //   - the WALL: with the validator and Casey's rules BYPASSED (a statement sent
-//     straight down the account's pool), a denied column (`users.password_hash`),
+//     straight down the account's pool), a denied column (`users.recovery_email`),
 //     a non-manifest table (`app_settings`) and a write are refused by MySQL
 //     itself (`SELECT command denied` / `INSERT command denied`);
 //   - sql_read's own refusals still come first (the belt before the wall), and
@@ -82,6 +82,8 @@ function ddl(table) {
 const BUILT = ['contacts', 'users', 'report_runs', 'cases'];
 const UNGRANTED = 'cases';
 const NOT_IN_MANIFEST = 'app_settings';
+const SECRETS = 'user_secrets';          // staff credentials: not in the manifest either
+const WITHHELD = ['password_version', 'recovery_email'];
 
 suite('sql_read — the yc_report account boundary, real engine', () => {
   let root, ro, dbName, plan;
@@ -100,7 +102,7 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
     dbName = TWIN.config.database;
     root = mysql.createPool({ ...TWIN.config, connectionLimit: 3, timezone: 'Z', supportBigNumbers: true, bigNumberStrings: true, multipleStatements: false });
     root.on('connection', (conn) => conn.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
-    for (const t of [...BUILT, NOT_IN_MANIFEST]) { await q(`DROP TABLE IF EXISTS \`${t}\``); await q(ddl(t)); }
+    for (const t of [...BUILT, NOT_IN_MANIFEST, SECRETS]) { await q(`DROP TABLE IF EXISTS \`${t}\``); await q(ddl(t)); }
     await q('ALTER TABLE report_runs MODIFY id bigint unsigned NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (id)');
     await q('ALTER TABLE contacts ADD PRIMARY KEY (contact_id)');
     await q('ALTER TABLE users ADD PRIMARY KEY (`user`)');
@@ -110,7 +112,8 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
       await q('INSERT INTO contacts (contact_id, contact_type, contact_name, contact_fname, contact_lname, contact_kind, contact_created) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [i, 'Client', `Person ${i}`, 'Person', String(i), 'person', '2026-01-02 03:04:05']);
     }
-    await q("INSERT INTO users (`user`, username, user_name, user_fname, user_lname, user_initials, user_auth, user_type, password_hash, reset_token) VALUES (6, 'it', 'IT', 'I', 'T', 'IT', 'authorized', 1, '$2b$10$hash-that-must-never-be-read', 'tok-must-never-be-read')");
+    await q("INSERT INTO users (`user`, username, user_name, user_fname, user_lname, user_initials, user_auth, user_type, recovery_email) VALUES (6, 'it', 'IT', 'I', 'T', 'IT', 'authorized', 1, 'root@home.example.test')");
+    await q("INSERT INTO user_secrets (user, password_hash, reset_token) VALUES (6, 'not-a-real-hash-never-read', 'NotARealLinkNeverRead')");
     await q("INSERT INTO app_settings (`key`, `value`, is_secret) VALUES ('internal_api_key', 'yci_not_a_real_key_000000000000', 1)"); // secret-scan: allow
 
     // The production plan builder against THIS schema, then its own GRANT text.
@@ -139,12 +142,12 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
   test('the plan is exactly the manifest: every built allowlisted table, minus DENIED_COLUMNS; nothing on app_settings', () => {
     expect(plan.map((p) => p.table).sort()).toEqual(['cases', 'contacts', 'users']);
     const users = plan.find((p) => p.table === 'users');
-    for (const c of ['password', 'password_hash', 'reset_token', 'reset_expires']) {
+    for (const c of WITHHELD) {
       expect(users.withheld).toContain(c);
       expect(users.columns).not.toContain(c);
     }
     expect(users.columns).toEqual(expect.arrayContaining(['user', 'username', 'user_name']));
-    expect(plan.some((p) => p.table === NOT_IN_MANIFEST)).toBe(false);
+    expect(plan.some((p) => [NOT_IN_MANIFEST, SECRETS].includes(p.table))).toBe(false);
   });
 
   test('sql_read answers an allowed read THROUGH the account: real rows, one run row — but report_runs itself is not readable by it, so the run row is written on the app pool', async () => {
@@ -160,10 +163,10 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
 
   test('THE WALL: with every validator bypassed, the ENGINE refuses a denied column, a non-manifest table and a write', async () => {
     // a denied column on an allowlisted table — column-level grant missing
-    const hash = await asAccount('SELECT password_hash FROM users WHERE `user` = 6');
-    expect(hash).toMatchObject({ ok: false, code: 'ER_COLUMNACCESS_DENIED_ERROR' });
-    expect(hash.message).toMatch(/SELECT command denied .* column 'password_hash'/);
-    expect(await asAccount('SELECT reset_token FROM users')).toMatchObject({ ok: false, code: 'ER_COLUMNACCESS_DENIED_ERROR' });
+    const held = await asAccount('SELECT recovery_email FROM users WHERE `user` = 6');
+    expect(held).toMatchObject({ ok: false, code: 'ER_COLUMNACCESS_DENIED_ERROR' });
+    expect(held.message).toMatch(/SELECT command denied .* column 'recovery_email'/);
+    expect(await asAccount('SELECT password_version FROM users')).toMatchObject({ ok: false, code: 'ER_COLUMNACCESS_DENIED_ERROR' });
     // SELECT * on the same table is refused too: the star reaches the withheld columns (MySQL
     // reports a star over a column-granted table as a TABLE-level denial, 8.4.11 measured)
     const star = await asAccount('SELECT * FROM users');
@@ -177,6 +180,9 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
     const settings = await asAccount("SELECT `value` FROM app_settings WHERE `key` = 'internal_api_key'");
     expect(settings).toMatchObject({ ok: false, code: 'ER_TABLEACCESS_DENIED_ERROR' });
     expect(settings.message).toMatch(/SELECT command denied .* table 'app_settings'/);
+    const creds = await asAccount('SELECT password_hash FROM user_secrets WHERE user = 6');
+    expect(creds).toMatchObject({ ok: false, code: 'ER_TABLEACCESS_DENIED_ERROR' });
+    expect(creds.message).toMatch(/SELECT command denied .* table 'user_secrets'/);
     // any write, on a table it CAN read
     expect(await asAccount("UPDATE contacts SET contact_name = 'x' WHERE contact_id = 1")).toMatchObject({ ok: false, code: 'ER_TABLEACCESS_DENIED_ERROR' });
     expect(await asAccount("INSERT INTO contacts (contact_id, contact_type, contact_name, contact_kind) VALUES (9, 'Client', 'x', 'person')")).toMatchObject({ ok: false, code: 'ER_TABLEACCESS_DENIED_ERROR' });
@@ -185,14 +191,15 @@ suite('sql_read — the yc_report account boundary, real engine', () => {
     const seen = await asAccount(`SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '${dbName}' AND TABLE_NAME = 'users' ORDER BY ORDINAL_POSITION`);
     expect(seen.ok).toBe(true);
     const cols = seen.rows.map((r) => r.c);
-    for (const c of ['password', 'password_hash', 'reset_token', 'reset_expires']) expect(cols).not.toContain(c);
+    for (const c of WITHHELD) expect(cols).not.toContain(c);
     expect(cols).toEqual(plan.find((p) => p.table === 'users').columns);
     expect((await asAccount(`SELECT TABLE_NAME AS t FROM information_schema.TABLES WHERE TABLE_SCHEMA = '${dbName}' ORDER BY 1`)).rows.map((r) => r.t)).toEqual(['contacts', 'users']);
   });
 
   test('the belt before the wall: sql_read refuses the same reads itself, with no engine call and no run row for a validator refusal', async () => {
-    const col = await run({ sql: 'SELECT password_hash FROM users LIMIT 1' });
-    expect(col).toMatchObject({ ok: false, error: { code: 'SQL_REFUSED' } });
+    for (const sql of ['SELECT recovery_email FROM users LIMIT 1', 'SELECT password_hash FROM user_secrets LIMIT 1', 'SELECT user FROM user_secrets LIMIT 1']) {
+      expect([sql, await run({ sql })]).toMatchObject([sql, { ok: false, error: { code: 'SQL_REFUSED' } }]);
+    }
     const tbl = await run({ sql: 'SELECT `value` FROM app_settings LIMIT 1' });
     expect(tbl).toMatchObject({ ok: false, error: { code: 'SQL_REFUSED' } });
     const write = await run({ sql: "UPDATE contacts SET contact_name = 'x' WHERE contact_id = 1" });

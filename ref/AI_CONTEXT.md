@@ -4145,15 +4145,15 @@ through `setPassword`, never straight here), `clearCredentials`, `setResetLink`,
 locks the users row first, then writes `user_secrets`, never both in one
 statement; on `users` only `password_version` moves, with the hash. No app code
 reads or writes the three columns on `users` (the strip and deny lists still
-name them); they are dropped there next
-(`ref/plans.md`). A person with no `user_secrets` row has no credentials: they
+name them), and `scripts/usersCredentialColumnsDrop.js` takes them out of it. A
+person with no `user_secrets` row has no credentials: they
 cannot sign in, a reset request issues them no link (one `[userSecrets]` line in
 the log names the id), and only a new password makes the row.
 `tests/userSecrets.sweep.test.js` holds every file to this. A hand edit in the
 database console changes `user_secrets` alone, and adds 1 to
 `users.password_version` when it changes a hash.
-`node scripts/userSecretsCreate.js` (read-only; `--apply` refuses) says GO when
-every user has a `user_secrets` row.
+To find people with no row (SU console): `SELECT u.user FROM users u LEFT JOIN
+user_secrets s ON s.user = u.user WHERE s.user IS NULL`.
 
 **Entitlements (launcher denies).** `entitlement_denies` (deny-only rows;
 scope firm(''), role, user; UNIQUE over the triple), resolver

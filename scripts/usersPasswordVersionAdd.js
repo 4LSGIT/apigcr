@@ -35,6 +35,10 @@
  * NOT NULL DEFAULT 0: every existing row reads 0 and the code that is live
  * now (its INSERTs name their columns) goes on working; no existing value
  * changes and there is nothing to back up.
+ *
+ * NOTE: scripts/usersCredentialColumnsDrop.js takes password_hash and
+ * reset_token out of `users`. From then on this script stops at "not the
+ * expected table": it is kept as the record of its run.
  */
 'use strict';
 

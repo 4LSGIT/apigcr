@@ -77,7 +77,7 @@ d('/mcp for a connected AI app on real MySQL', () => {
     await q(`CREATE TABLE users (
       user tinyint NOT NULL PRIMARY KEY, username varchar(50) NOT NULL, user_type tinyint(1) NOT NULL DEFAULT '1', user_auth varchar(20) NOT NULL,
       roles set('it','admin','staff','attorney','automation','form_dev','su') NOT NULL DEFAULT '',
-      password_hash varchar(255) DEFAULT NULL, reset_token varchar(64) DEFAULT NULL, reset_expires datetime DEFAULT NULL, password_version int unsigned NOT NULL DEFAULT 0)`);
+      password_version int unsigned NOT NULL DEFAULT 0)`);
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');
     G = require('../services/mcp/grantTools');

@@ -38,6 +38,7 @@ const S = require('../scripts/uiCustomS5eCustomTabsToButtons');
 const svc = require('../services/uiConfigService');
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
+const { withLegacyColumns } = require('./helpers/usersLegacyColumns');   // the column stood after users.reset_expires, itself dropped since
 
 // The URL is judged ONCE, here, by tests/helpers/twinUrl.js checkTwinUrl()
 // (an explicit port that is not 3306, no socket path, a *_test database);
@@ -100,6 +101,7 @@ d('S5e-1: the custom-tab conversion on real MySQL', () => {
     // (scripts/uiCustomS5e3DropCustomTab.js) drops it, so put it back where it stood
     const [[has]] = await pool.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " +
       "AND TABLE_NAME = 'users' AND COLUMN_NAME = 'user_custom_tab'");
+    await withLegacyColumns(q);
     if (!Number(has.n)) await q('ALTER TABLE `users` ADD COLUMN `user_custom_tab` json NOT NULL AFTER `reset_expires`');
     // the shipped record IS the expected state; a copy with an {$unknown} value for the refusal
     RECORD_OK = S.RECORD_FILE;

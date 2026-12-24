@@ -835,6 +835,7 @@ ref/migrations/2026-12-24_court_schedules_deadline.console.js
 ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/2026-12-24_user_recovery_pending.sql
 ref/migrations/2026-12-24_user_secrets_create.sql
+ref/migrations/2026-12-24_users_credential_columns_drop.sql
 ref/migrations/2026-12-24_users_password_version.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1304,6 +1305,7 @@ scripts/uiCustomS6cConfigKeyComment.js
 scripts/updateRoutes.js
 scripts/userRecoveryPendingCreate.js
 scripts/userSecretsCreate.js
+scripts/usersCredentialColumnsDrop.js
 scripts/usersPasswordColumnDrop.js
 scripts/usersPasswordVersionAdd.js
 scripts/usersRecoveryEmailAdd.js
@@ -2644,6 +2646,8 @@ tests/updateContactFnDelegation.test.js
 tests/userRecoveryPending.mysql.test.js
 tests/userSecrets.mysql.test.js
 tests/userSecrets.sweep.test.js
+tests/usersCredentialColumnsDrop.mysql.test.js
+tests/usersCredentialColumnsDrop.test.js
 tests/usersFreebusyOwnership.test.js
 tests/usersPageTaskEmailMode.test.js
 tests/usersPasswordColumnDrop.mysql.test.js
