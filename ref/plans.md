@@ -4201,7 +4201,10 @@ citation check" tool; a DB-held, versioned prompt belongs there.
 - **Keep workflows 23, 24 and 25 ("Court: ...").** They look like leftovers
   and their descriptions still say "Stub: audits to IT", but they own work the
   executor must not do: its prompt forbids computing dates. 23 records the
-  petition (`intake_petition`) and sets the schedules deadline; 24 and 25 set
+  petition (`intake_petition`) and sets the schedules deadline at petition + 14
+  days, which "Court: schedules deadline" then moves to the date in the court's
+  Notice of Missing Documents and marks met when the schedules are docketed
+  (`ref/migrations/2026-12-24_court_schedules_deadline.console.js`); 24 and 25 set
   the statutory and derived deadlines with their reminder tasks, write
   `case_341_initial` + `case_180`, and 25 enrolls `post_341_ch7`. Checked
   2026-12-24: no case has two Scheduled all-day events on one date among those

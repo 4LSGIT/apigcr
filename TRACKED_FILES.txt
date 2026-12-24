@@ -831,6 +831,7 @@ ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/2026-12-23_users_recovery_email.sql
 ref/migrations/2026-12-24_closed_days_editor.sql
 ref/migrations/2026-12-24_court_docs_tables.sql
+ref/migrations/2026-12-24_court_schedules_deadline.console.js
 ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/2026-12-24_user_recovery_pending.sql
 ref/migrations/2026-12-24_user_secrets_create.sql
