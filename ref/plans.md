@@ -4178,3 +4178,33 @@ with the other two tabs".
   is fixed on the page (a closed item's Restore is for dropped rows only, so
   today that means waiting for the next message, or a task). An "undo" on the
   result page, or Restore for any closed item, is not built.
+
+## Court pipeline — v2 rewrite retired, what is left (2026-12-24)
+
+The August "Court Pipeline v2" charter (AI emits a command, a router runs one
+workflow per command, prompt in the DB) is **retired, not deferred**. Most of
+its goal shipped another way: `courtExecutor` emits `case.court_processed`
+after every settled live run, and trigger rules decide what follows, editable
+without a commit. Safety (dedupe, citations, audit, revert, dry run) stays in
+the executor. For YC3 the successor is the generic "send to AI with a prompt +
+citation check" tool; a DB-held, versioned prompt belongs there.
+
+- **Keep workflows 23, 24 and 25 ("Court: ...").** They look like leftovers
+  and their descriptions still say "Stub: audits to IT", but they own work the
+  executor must not do: its prompt forbids computing dates. 23 records the
+  petition (`intake_petition`) and sets the schedules deadline; 24 and 25 set
+  the statutory and derived deadlines with their reminder tasks, write
+  `case_341_initial` + `case_180`, and 25 enrolls `post_341_ch7`. Checked
+  2026-12-24: no case has two Scheduled all-day events on one date among those
+  created since 2026-09-01. Correct the three descriptions.
+- **24 and 25 stop silently when the docket matches no case.** The deadline
+  events are still created (they link by docket number), but the case fields
+  are not written, 25 enrolls nobody, and nobody is told. Re-running the queued
+  court emails later does not re-run the workflow. Seen on 26-32749: notice
+  2026-12-11, case bound 2026-12-23, `case_341_initial` and `case_180` still
+  blank on 12-24. `intake_petition` in 23 makes this rarer, not impossible (it
+  refuses ambiguous names). Smallest fix: give the "Continue only if case
+  found" step an else branch that creates a deduped task.
+- **Conversion notices stay in the review queue.** Both December ones were the
+  same case (26-47542), noticed, then re-noticed as corrected, around a motion
+  to reinstate. The chapter landed by itself from the Chapter 7 meeting notice.
