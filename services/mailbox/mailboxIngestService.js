@@ -440,7 +440,11 @@ function backfillPending(st) {
  * adapter's parseHeaderBlock, so headers.all has the same shape.
  */
 function parseHeaderBlock(block) {
-  const all = {};
+  // A header NAME is the sender's text. On a plain {} a header called
+  // `constructor` or `__proto__` finds an Object.prototype member where the
+  // list of values is expected and the push below throws — one such message
+  // failed its folder on every run. No prototype, no inherited names.
+  const all = Object.create(null);
   let current = null;
   for (const line of String(block || '').split(/\r?\n/)) {
     if (line === '') { current = null; continue; }
@@ -456,8 +460,13 @@ function parseHeaderBlock(block) {
     (all[name] || (all[name] = [])).push(value);
     current = name;
   }
+  // `flat` is handed on in the envelope (headers.all) and stored as JSON: a
+  // plain object, each name defined as an OWN key (assigning `__proto__`
+  // would re-point the object instead of adding the key).
   const flat = {};
-  for (const [k, v] of Object.entries(all)) flat[k] = v.length === 1 ? v[0] : v;
+  for (const [k, v] of Object.entries(all)) {
+    Object.defineProperty(flat, k, { value: v.length === 1 ? v[0] : v, enumerable: true, writable: true, configurable: true });
+  }
   return { all, flat };
 }
 
