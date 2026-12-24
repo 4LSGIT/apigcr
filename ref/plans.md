@@ -869,11 +869,10 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     stages claim a name in `tenant_hosts` and turn its row off with the
     `hosts` row; nothing frees a name (a registry row is deleted by hand), a
     status set in the SU db console reaches no registry row, and `hostname
-    add --adopt` / `release` neither read nor repair one. Not yet settled
-    with tenancy: what the app serves on a name the registry holds active
-    for a tenant whose own `hosts` row is off — a removal run by an account
-    that cannot write the registry leaves exactly that until it is run
-    again. `scripts/frontDoorAccountProvision.js` makes a narrower account for
+    add --adopt` / `release` neither read nor repair one. A removal run by an account
+    that cannot write the registry leaves the name active there and off in
+    the tenant's own `hosts` until it is run again; the app refuses such a
+    name meanwhile (421, `host_not_in_tenant_list`). `scripts/frontDoorAccountProvision.js` makes a narrower account for
     the stages (`yc_hosts`); it cannot delete a registry row either.
   - **The proof before activation is a fixed answer, not a secret.**
     `hostname status --apply` turns a row on only after the name, asked

@@ -506,11 +506,12 @@ registry gives to another tenant.
   a GO; or a registry row that is another tenant's or another role's — a
   second run changes nothing, look at both rows. The read-only run says the
   same in a `!` line and is not stopped by it.
-  Do run it again, for a tenant other than the first: a name that is active
-  in the registry and off in that tenant's own `hosts` table is still entered
-  as that tenant, and is expected to show its staff login (read from
-  `lib/frontDoor.js` `tenantEntry`, not tested; `ref/plans.md`). The first
-  tenant is not served from registry rows, so its removed name is refused.
+  Do run it again: until then the registry still holds the name active.
+  The app does not serve it meanwhile — a name that is active in the registry
+  and off (or absent) in that tenant's own `hosts` table is refused, 421
+  (`lib/frontDoor.js` `tenantEntry`, reason `host_not_in_tenant_list`), and
+  the first tenant is not served from registry rows at all — but `check`
+  shows the two tables differing and the name cannot go to another tenant.
 - **An off row keeps its registry row**, `off`: the name stays that tenant's.
   No stage frees a name. To give a name to another tenant, delete its
   registry row by hand, as root, after its `hosts` row is off or gone.
