@@ -77,13 +77,16 @@
  *         is the row's provider_id (the gmail adapter logs the Gmail API id
  *         = mail_messages.provider_id), its Message-ID, or its Message-ID in
  *         angle brackets (the smtp adapter logs nodemailer's messageId
- *         bracketed; mail_messages strips them), AND From is not the
- *         email_automations address. The pabbly adapter logs PABBLY-<ms>,
+ *         bracketed; mail_messages strips them), AND, when From is the
+ *         email_automations address, such a row with sent_by >= 1 exists. The
+ *         pabbly adapter logs PABBLY-<ms>,
  *         which joins nothing (ref/plans.md);
  *   call  outgoing, connected (provider_status 'Call connected' / 'completed'),
  *         ended − started ≥ followup_reply_call_min_s.
- * The From rule is independent of sent_by: mail from the automations address
- * never closes, even when its log row names a staff member. Two log rows for
+ * The From rule: mail from the automations address is a person's only when its
+ * log row names a staff member (since 2026-12-24, when the address became a
+ * mailbox people can send from; before, it never closed). With no matching log
+ * row it stays automated: a system send can go unlogged. Two log rows for
  * one send, one staff and one not, read as YisraCase's own (the safe side: the
  * item stays open).
  *
@@ -354,7 +357,8 @@ async function readMail(db, cfg, cur) {
             -- three equality probes, each a ref on idx_email_log_message_id (an IN or OR over
             -- the outer row's columns degrades to a scan per row — EXPLAINed 2026-12-09)
             -- sent_by: a staff send (>= 1) is a person's reply; 0 / NULL are not (F1b)
-            ${VIA_APP_MAIL_SQL()} AS via_app
+            ${VIA_APP_MAIL_SQL()} AS via_app,
+            ${VIA_APP_MAIL_SQL('e.sent_by >= 1')} AS via_staff
        FROM mail_messages m
       WHERE m.id > ? AND m.mailbox_id IN (?)
       ORDER BY m.id
@@ -421,7 +425,7 @@ function classifyMail(r, cfg, firm, out) {
   if (isSent) {
     const from = bareAddress(r.from_addr);
     if (Number(r.via_app) === 1) { dropOf(out, 'mail_messages.outbound_via_app'); return { ...base, kind: 'skip' }; }
-    if (firm.automations && from === firm.automations) { dropOf(out, 'mail_messages.outbound_automations'); return { ...base, kind: 'skip' }; }
+    if (firm.automations && from === firm.automations && Number(r.via_staff) !== 1) { dropOf(out, 'mail_messages.outbound_automations'); return { ...base, kind: 'skip' }; }
     const rcpts = mailRecipients(r, firm);
     if (!rcpts.length) { dropOf(out, 'mail_messages.outbound_firm_only'); return { ...base, kind: 'skip' }; }
     return { ...base, kind: 'out', channel: 'email', ids: rcpts.map((a) => `email:${a}`) };

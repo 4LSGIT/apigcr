@@ -2084,7 +2084,7 @@ d('followup triage — real engine', () => {
       expect(await tri({ ids: [id4] })).toMatchObject({ called: 0, deferred: 1 });
     });
 
-    test('an answer must reach THIS party: a thread reply to the trustee alone is not shown on the client\'s item; mail from the automations address is automation whatever its log row says', async () => {
+    test('an answer must reach THIS party: a thread reply to the trustee alone is not shown on the client\'s item; mail from the automations address is automation unless its log row names a staff member', async () => {
       answer = (o) => {
         const inp = JSON.parse(o.userInput);
         return { ok: true, json: V({ needs_reply: !inp.last_outbound.some((x) => x.by === 'staff') }) };
@@ -2103,11 +2103,24 @@ d('followup triage — real engine', () => {
       await mailSent({ thread: 'th-4', at: '2026-12-08 13:00:00', from: 'automations@4lsg.com', to: 'cy@example.com', body: 'We received your message.', messageId: 'auto-1@4lsg.com' });
       await q("INSERT INTO email_log (id, source, message_id, processed_at, sent_by) VALUES (1, 'outbound-smtp', '<auto-1@4lsg.com>', '2026-12-08 13:00:00', NULL)");
       const c = await item({ party: 'contact:603', contact: 603, refs: [['mail_messages', mC]] });
+      const autoMail = async (id, name, sentBy) => {                       // sentBy undefined = no log row
+        const addr = `${name.toLowerCase()}@example.com`;
+        await contact(id, { name: `${name} Client`, emails: [addr] });
+        const m = await mailIn({ from: `${name} Client <${addr}>`, thread: `th-${id}`, at: '2026-12-08 12:00:00' });
+        await mailSent({ thread: `th-${id}`, at: '2026-12-08 13:00:00', from: 'automations@4lsg.com', to: addr, body: 'Your hearing is Tuesday.', messageId: `auto-${id}@4lsg.com` });
+        if (sentBy !== undefined) await q("INSERT INTO email_log (id, source, message_id, processed_at, sent_by) VALUES (?, 'outbound-smtp', ?, '2026-12-08 13:00:00', ?)", [id, `<auto-${id}@4lsg.com>`, sentBy]);
+        return item({ party: `contact:${id}`, contact: id, refs: [['mail_messages', m]] });
+      };
+      const byStaff = await autoMail(604, 'Dov', 6);
+      const byZero = await autoMail(605, 'Eli', 0);
+      const unlogged = await autoMail(606, 'Gil');
       await tri();
       expect(sentFor(a).last_outbound).toEqual([]);
       expect(await row(a)).toMatchObject({ state: 'open', needs_reply: 1 });
       expect(sentFor(b).last_outbound).toEqual([expect.objectContaining({ channel: 'email', by: 'staff', text: 'Copying you.' })]);
       expect(sentFor(c).last_outbound).toEqual([expect.objectContaining({ channel: 'email', by: 'automation' })]);
+      expect(sentFor(byStaff).last_outbound).toEqual([expect.objectContaining({ channel: 'email', by: 'staff', text: 'Your hearing is Tuesday.' })]);
+      for (const id of [byZero, unlogged]) expect(sentFor(id).last_outbound).toEqual([expect.objectContaining({ channel: 'email', by: 'automation' })]);
     });
 
     test('no readable text is no content: an attachment-only or blank email, an empty text are kept open (a blank summary of a recording: held unheard); the input says no_text', async () => {

@@ -51,8 +51,8 @@
  *     rule: a thread reply to someone else is not one), newest first — the
  *     newest a person sent and up to two newer sends that are not one, each
  *     labelled by: staff | automation | unknown from F1's own attribution
- *     (the email_automations address first, then classifyPhone /
- *     classifyMail and sent_by 0) and after_newest_inbound (code: the send is
+ *     (classifyPhone / classifyMail, then the email_automations address
+ *     and sent_by 0) and after_newest_inbound (code: the send is
  *     later than F1's last_inbound_at — on an open item a person's send never
  *     is), a call with status and seconds. An inbound
  *     row with no readable text says no_text (a mail, its attachment count).
@@ -633,8 +633,8 @@ const OUTBOUND_SCAN = 10;     // newest outgoing rows read per party phone / mai
 /**
  * Who sent an outbound row and to whom, by F1's own code (followupSweepService classifyPhone /
  * classifyMail, its via_app fragments, mailRecipients):
- *   from the email_automations address → 'automation', whatever the log row says (F1's rule);
  *   F1 counts it as a person's send → 'staff' (out: true);
+ *   any other mail from the email_automations address → 'automation' (F1's From rule);
  *   YisraCase sent it with sent_by 0 → 'automation';
  *   anything else F1 refuses (a pre-F1b row with sent_by NULL, a call that did not connect or ran
  *   short, a backfilled or suppressed row) → 'unknown'.
@@ -645,8 +645,8 @@ function attribute(sweep, cfg, firm, r, isMail) {
   const scratch = { dropped: {}, text_ts_ignored: 0, dropped_senders: [], dropped_senders_total: 0, dropped_labels: {} };
   const ev = isMail ? sweep.classifyMail({ ...r, is_sent: 1 }, cfg, firm, scratch) : sweep.classifyPhone(r, cfg, firm, scratch);
   const to = ev.ids || (isMail ? sweep.mailRecipients(r, firm).map((a) => `email:${a}`) : [`phone:${String(r.other_party)}`]);
-  if (isMail && firm.automations && sweep.bareAddress(r.from_addr) === firm.automations) return { by: 'automation', out: false, at: ev.at, to };
   if (ev.kind === 'out') return { by: 'staff', out: true, at: ev.at, to };
+  if (isMail && firm.automations && sweep.bareAddress(r.from_addr) === firm.automations) return { by: 'automation', out: false, at: ev.at, to };
   return { by: Number(r.via_auto) === 1 ? 'automation' : 'unknown', out: false, at: ev.at, to };
 }
 
@@ -803,7 +803,8 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
       if (threadKeys.length) {
         const { SENT_WHERE, SENT_LABEL, SENT_FOLDER_SQL_RE } = require('./mailbox/mailReadService'); // lazy require (convention)
         const [rows] = await db.query(
-          `SELECT m.*, ${sweep.VIA_APP_MAIL_SQL()} AS via_app, ${sweep.VIA_APP_MAIL_SQL('e.sent_by = 0')} AS via_auto
+          `SELECT m.*, ${sweep.VIA_APP_MAIL_SQL()} AS via_app, ${sweep.VIA_APP_MAIL_SQL('e.sent_by = 0')} AS via_auto,
+                  ${sweep.VIA_APP_MAIL_SQL('e.sent_by >= 1')} AS via_staff
              FROM (SELECT m.id, m.thread_key, m.from_addr, m.to_addrs, m.cc_addrs, m.gmail_labels, m.in_inbox, m.provider_id, m.message_id,
                           LEAST(COALESCE(m.date, m.ingested_at), m.ingested_at) AS at, m.date, m.ingested_at, m.subject, m.body_text, m.snippet,
                           ROW_NUMBER() OVER (PARTITION BY m.thread_key ORDER BY m.id DESC) AS rn

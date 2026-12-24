@@ -576,7 +576,7 @@ d('followup sweep — real engine', () => {
       expect((await run()).replied).toBe(1);
     });
 
-    test('mail: From = the email_automations address never closes, even with no email_log row', async () => {
+    test('mail: From = the email_automations address with no email_log row never closes', async () => {
       await mail({ from: 'fay@example.com', agoS: 900 });
       await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'fay@example.com', agoS: 600 });
       const out = await run();
@@ -587,14 +587,17 @@ d('followup sweep — real engine', () => {
     // F1b: a log row's sent_by says who sent it — >= 1 a staff users.user (a person: closes),
     // 0 an automation or API key, NULL a row from before F1b (neither closes). Never IS NOT NULL.
     test('mail: sent through YisraCase closes only when its log row has sent_by >= 1 — on every id probe', async () => {
-      for (const p of ['m6', 'm0', 'mnull', 'mnone', 'msmtp', 'mmid', 'mauto', 'mtwo']) await mail({ from: `${p}@example.com`, agoS: 900 });
+      for (const p of ['m6', 'm0', 'mnull', 'mnone', 'msmtp', 'mmid', 'mauto', 'mauto0', 'mautonull', 'mautotwo', 'mtwo']) await mail({ from: `${p}@example.com`, agoS: 900 });
       await sent({ to: 'm6@example.com', agoS: 600, providerId: 'b006' });                     // gmail adapter, staff 6
       await sent({ to: 'm0@example.com', agoS: 600, providerId: 'b000' });                     // automation
       await sent({ to: 'mnull@example.com', agoS: 600, providerId: 'b0nu' });                  // before F1b
       await sent({ to: 'mnone@example.com', agoS: 600, providerId: 'b0no' });                  // no log row: typed in Gmail
       await sent({ to: 'msmtp@example.com', agoS: 600, messageId: 'smtp6@4lsg.com' });         // smtp adapter (bracketed), staff 6
       await sent({ to: 'mmid@example.com', agoS: 600, messageId: 'mid6@4lsg.com' });           // logged by bare Message-ID, staff 6
-      await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'mauto@example.com', agoS: 600, providerId: 'b0au' });
+      await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'mauto@example.com', agoS: 600, providerId: 'b0au' });       // automations@, staff 6
+      await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'mauto0@example.com', agoS: 600, providerId: 'b0a0' });      // automations@, automation
+      await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'mautonull@example.com', agoS: 600, providerId: 'b0an' });   // automations@, before F1b
+      await sent({ from: 'YisraCase <automations@4lsg.com>', to: 'mautotwo@example.com', agoS: 600, providerId: 'b0at' });    // automations@, two rows: staff and automation
       await sent({ to: 'mtwo@example.com', agoS: 600, providerId: 'b0tw' });                   // two rows: staff and automation
       await q(`INSERT INTO email_log (source, message_id, from_email, processed_at, sent_by) VALUES
         ('outbound-gmail', 'b006', 'stuart@4lsg.com', NOW(), 6),
@@ -603,14 +606,18 @@ d('followup sweep — real engine', () => {
         ('outbound-smtp', '<smtp6@4lsg.com>', 'stuart@4lsg.com', NOW(), 6),
         ('outbound-smtp', 'mid6@4lsg.com', 'stuart@4lsg.com', NOW(), 6),
         ('outbound-gmail', 'b0au', 'automations@4lsg.com', NOW(), 6),
+        ('outbound-gmail', 'b0a0', 'automations@4lsg.com', NOW(), 0),
+        ('outbound-gmail', 'b0an', 'automations@4lsg.com', NOW(), NULL),
+        ('outbound-gmail', 'b0at', 'automations@4lsg.com', NOW(), 6),
+        ('outbound-smtp', 'b0at', 'automations@4lsg.com', NOW(), 0),
         ('outbound-gmail', 'b0tw', 'stuart@4lsg.com', NOW(), 6),
         ('outbound-smtp', 'b0tw', 'stuart@4lsg.com', NOW(), 0)`);
       const out = await run();
       expect(Object.fromEntries((await items()).map((i) => [i.party_key.replace(/^email:|@example\.com$/g, ''), i.state]))).toEqual({
-        m6: 'done', m0: 'open', mnull: 'open', mnone: 'done', msmtp: 'done', mmid: 'done', mauto: 'open', mtwo: 'open' });
-      expect(out.replied).toBe(4);
-      expect(out.dropped['mail_messages.outbound_via_app']).toBe(3);        // m0, mnull, mtwo
-      expect(out.dropped['mail_messages.outbound_automations']).toBe(1);    // mauto: the From rule ignores sent_by
+        m6: 'done', m0: 'open', mnull: 'open', mnone: 'done', msmtp: 'done', mmid: 'done', mauto: 'done', mauto0: 'open', mautonull: 'open', mautotwo: 'open', mtwo: 'open' });
+      expect(out.replied).toBe(5);
+      expect(out.dropped['mail_messages.outbound_via_app']).toBe(6);        // m0, mnull, mtwo, mauto0, mautonull, mautotwo
+      expect(out.dropped['mail_messages.outbound_automations']).toBeUndefined();   // only unlogged automations@ mail is dropped by the From rule
     });
 
     test('text: sent through YisraCase closes only when its rc_messages_log row has sent_by >= 1', async () => {
