@@ -5,8 +5,9 @@
 // (is_secret credentials: internal_api_key and friends) and
 // email_ingest_sources (plaintext ingest bearer keys) — SECRET, no key ever —
 // plus SEC-3's SENSITIVE_TABLES (content; a sql.ro.sensitive key reads them —
-// tests/sensitiveTier.test.js has the two-tier matrix). The RO MySQL grant is
-// schema-wide, so this app-level deny is the only exclusion layer. The SU
+// tests/sensitiveTier.test.js has the two-tier matrix). This check
+// stands whatever the read-only account's MySQL grants are (lib/roGrants.js
+// keeps those, from the same SECRET list). The SU
 // dbConsole deliberately does NOT use it.
 
 const { touchesSecretTable, matchedSecretTable, SECRET_TABLES, SENSITIVE_TABLES } = require("../lib/sqlGuard");
@@ -15,7 +16,7 @@ describe("sqlGuard.touchesSecretTable", () => {
   test("registry holds exactly the reviewed set", () => {
     // Adding a table here is an access decision — review the consumers.
     // SEC-3 split the old list in two (ACCESS_CONTROL_DESIGN §5.7).
-    expect(SECRET_TABLES).toEqual(["app_settings", "email_ingest_sources", "mcp_tokens", "mcp_auth_requests", "user_secrets"]);
+    expect(SECRET_TABLES).toEqual(["app_settings", "app_settings_versions", "email_ingest_sources", "mcp_tokens", "mcp_auth_requests", "user_secrets"]);
     expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events", "cta_links", "cta_executions", "mcp_grants", "mcp_grant_levels", "mcp_call_log"]);
   });
 

@@ -77,6 +77,8 @@ const STATE = {
   'lib/operatorNotice.js': { spent: 'T' },
   'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
+  // looks — when each tenant's read-only pool was last looked at and what was alerted: a WeakMap keyed by that pool
+  'lib/roGrants.js': { looks: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
   // T8c: hostOwners — whose name is it, of the one registry

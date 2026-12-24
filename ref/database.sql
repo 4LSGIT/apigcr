@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T19:17:27.767Z
+-- Generated: 2026-12-24T23:22:22.023Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:aa9fa0cc2e214a4ec74bfc915d3caf5b
+-- Fingerprint: sha256:fb86d5af55190e1e60c533a9d82d99df
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4699,10 +4699,7 @@ CREATE TABLE `users` (
   `allow_sms` tinyint(1) NOT NULL DEFAULT '0',
   `ringcentral` tinyint(1) NOT NULL,
   `task_remind_freq` set('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `password_version` int unsigned NOT NULL DEFAULT '0' COMMENT 'Which password this person has: 0 until it first changes after the column was added (2026-12-24), +1 in the SAME statement that writes a new password_hash - services/mcpOauthTokens.replacePassword, the only writer of a new hash on an existing user (a change, an emailed reset, an admin set) - and when disabling an account clears the hash. Sign-in and the superuser step-up read it with the hash and carry it in their token (pwv); the AI-app consent approves only when the token''s equals this, read under a share lock. A counter, not a time: a sign-in racing a change is signed after it. Never shown to staff (USER_STRIP)',
-  `reset_token` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'password-reset bearer; 22-char base62 via lib/token, legacy 64-hex; _bin: case-sensitive',
-  `reset_expires` datetime DEFAULT NULL,
+  `password_version` int unsigned NOT NULL DEFAULT '0' COMMENT 'Which password this person has: 0 until it first changes after the column was added (2026-12-24), +1 with every new password (a change, an emailed reset, an admin set) and when disabling an account clears it - in the SAME transaction that writes user_secrets.password_hash, by lib/userSecrets.js alone, this row locked first. Sign-in and the superuser step-up read it together with the hash, in one statement, and carry it in their token (pwv); the AI-app consent approves only when the token''s equals this, read under a share lock. A counter, not a time: a sign-in racing a change is signed after it. Never shown to staff (USER_STRIP)',
   `does_appts` tinyint(1) NOT NULL DEFAULT '0',
   `freebusy_calendar_ids` json DEFAULT NULL,
   `user_gcal_id` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'provider secondary calendar id (firm Google account)',
@@ -6403,8 +6400,7 @@ ALTER TABLE `user_secrets`
 -- Indexes for table `users`
 --
 ALTER TABLE `users`
-  ADD PRIMARY KEY (`user`),
-  ADD KEY `idx_reset_token` (`reset_token`);
+  ADD PRIMARY KEY (`user`);
 
 --
 -- Indexes for table `video_slug_aliases`

@@ -44,11 +44,14 @@ const jwt = require('jsonwebtoken');
 const { JSDOM } = require('jsdom');
 
 const roCalls = [];
+let mockFail = null;       // what the engine answers a caller's statement with
 jest.mock('../startup/dbReadonly', () => ({
   getConnection: async () => ({
     query: async (sql, params) => {
-      if (/^SET SESSION/.test(sql)) { roCalls.push(String(sql)); return [{}]; }
+      if (/^SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'd', user: 'ro@%' }]];   // lib/roGrants.freshRights
+      if (/^(SET SESSION|USE )/.test(sql)) { roCalls.push(String(sql)); return [{}]; }
       roCalls.push(params === undefined ? String(sql) : `SENT WITH VALUES: ${sql}`);   // the route sends the checked text alone
+      if (mockFail) throw mockFail;
       return [[{ n: 1 }], [{ name: 'n', columnType: 8 }]];
     },
     release() {},
@@ -69,7 +72,7 @@ describe('lib/sqlGuard — two tiers', () => {
   const { deniedTable, SECRET_TABLES, SENSITIVE_TABLES, matchedSecretTable, touchesSecretTable } = guard;
 
   test('the registries hold exactly the ratified sets (§5.7) — adding one is an access decision', () => {
-    expect(SECRET_TABLES).toEqual(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets']);
+    expect(SECRET_TABLES).toEqual(['app_settings', 'app_settings_versions', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets']);
     expect(SENSITIVE_TABLES).toEqual([
       'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
@@ -183,7 +186,7 @@ describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
     app.use(router);
     const r = await listen(app, 'POST', '/api/readonly/sql', { headers: { 'x-readonly-api-key': 'ycro_test' }, body: params === undefined ? { sql } : { sql, params } });
     await flush();
-    return { ...r, logs, ran: roCalls.filter(q => !/^SET SESSION/.test(q)) };
+    return { ...r, logs, ran: roCalls.filter(q => !/^(SET SESSION|USE )/.test(q)), sent: roCalls.slice() };
   }
 
   const ORDINARY = ['sql.ro', 'scratch', 'alert'];
@@ -198,6 +201,24 @@ describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
     });
     expect(r.ran).toEqual([]);
     expect(r.logs).toEqual([expect.objectContaining({ api_key_id: 91, status: 'rejected_sensitive_table', sensitive_key: 0 })]);
+  });
+
+  test('the connection is brought up to the rights the account has now before anything runs on it', async () => {
+    const r = await ask(ORDINARY, 'SELECT 1');
+    expect(r.sent).toEqual(['USE `d`', 'SET SESSION MAX_EXECUTION_TIME = ?', 'SELECT 1']);
+  });
+
+  test('MySQL\'s refusal reaches the caller without the account\'s name, with what it means; the log keeps the original', async () => {
+    const refuse = async (errno, message) => {
+      mockFail = Object.assign(new Error(message), { errno, code: 'ER_X' });
+      try { return await ask(ORDINARY, 'SELECT * FROM t'); } finally { mockFail = null; }
+    };
+    const said = "SELECT command denied to user 'yc_ro'@'cloudsqlproxy~1.2.3.4' for table 't'";
+    const r = await refuse(1142, said);
+    expect([r.status, r.body]).toEqual([400, { error: "SELECT command denied for table 't' — a table created in the last minute becomes readable shortly; a withheld table never does", code: 'ER_X' }]);
+    expect(r.logs[0].error_text).toBe(said);
+    expect((await refuse(1044, "Access denied for user 'yc_ro'@'%' to database 'x'")).body.error).toBe("Access denied to database 'x'");
+    expect((await refuse(1054, "Unknown column 'user' in 'field list'")).body.error).toBe("Unknown column 'user' in 'field list'");
   });
 
   test('a legacy NULL-scopes key is an ordinary key here (the scope is explicit)', async () => {

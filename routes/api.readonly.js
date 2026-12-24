@@ -27,8 +27,9 @@
 // minute per root key; one readonly_query_log row per authenticated call.
 //
 // Safety layers (in order):
-//   1. DB user `yc_readonly` has only SELECT — hard guarantee, can't
-//      DDL/DML regardless of any bug above.
+//   1. DB user `yc_ro` has only SELECT — hard guarantee, can't
+//      DDL/DML regardless of any bug above. Which tables it is granted is
+//      lib/roGrants.js's; layer 7 stands whatever the grants are.
 //   2. multipleStatements: false on the RO pool — no batching.
 //   2a. The statement is checked as it will run: the values are written in
 //      first (lib/sqlGuard finalText) and that text is what is sent.
@@ -184,7 +185,10 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
 
   let conn;
   try {
+    // A table a migration just added is granted first (lib/roGrants.js: at most once a minute, bounded, never rejects).
+    await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));
     conn = await tenantDb.getRoDb(req.tenant).getConnection();
+    await require("../lib/roGrants").freshRights(conn);   // the rights the account has now, not when the connection was opened
     await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [timeout]);
     const [rows, fields] = await conn.query(text);   // the checked text, no values
 
@@ -217,11 +221,17 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
       duration_ms: Date.now() - started,
       status: "error", error_text: err.message,
     });
-    res.status(400).json({ error: err.message, code: err.code || null });
+    res.status(400).json({ error: callerText(err), code: err.code || null });
   } finally {
     if (conn) conn.release();
   }
 });
+
+/** MySQL's own words (the caller wrote the SQL), without the account it names; the log keeps the original. */
+function callerText(err) {
+  const s = String(err.message).replace(/ (?:to|for) user '[^']*'(?:@'[^']*')?/g, "");
+  return err.errno === 1142 ? `${s} — a table created in the last minute becomes readable shortly; a withheld table never does` : s;
+}
 
 // ─── GET /api/readonly/settings ──────────────────────────────────────
 // app_settings is a SECRET table to POST /api/readonly/sql (lib/sqlGuard):

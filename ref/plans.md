@@ -58,10 +58,17 @@ Deferred from the arc:
   both keys stay registered as secrets so their names are never reused.) Note:
   the RC renewal `REPLACE`s `rc_subscriptions` without `is_secret`, so its row
   flag reads 0 — the registry's kind is what keeps it secret.
+- **Take `GET /api/readonly/settings` off the read-only pool.** It reads
+  `app_settings` as `yc_ro`, which is why that table stays granted
+  (`lib/roGrants.js` `TEXT_CHECK_ONLY`). Serve it from the app's pool — the
+  registry already decides in code which rows leave — then empty
+  `TEXT_CHECK_ONLY` and run `scripts/roGrantsProvision.js --apply`, which takes
+  the table away. In that order: the route must be live first.
 - **Encrypt the remaining app_settings secrets in place** (deferred until the
-  RingCentral retirement, Fred 2026-10-28). Today the only barrier between a
-  session key and live credentials is lib/sqlGuard's word match: the read-only
-  MySQL grant is schema-wide. Encrypting the values (`lib/secretAtRest`, the
+  RingCentral retirement, Fred 2026-10-28). `app_settings` is the one
+  secret table kept from session keys by lib/sqlGuard's text check alone; the
+  others are not granted to the read-only account at all once
+  `scripts/roGrantsProvision.js` has run (`lib/roGrants.js`). Encrypting the values (`lib/secretAtRest`, the
   credentials pattern) makes a bypass yield ciphertext. After RC: five keys —
   `internal_api_key` + `_prev` (the dual slot: rotateInternal's CASE UPDATE,
   jwtOrApiKey's refresh-on-miss, taskQueue / hookSpool stamping at enqueue,
@@ -3313,15 +3320,15 @@ role-convention item were confirmed done and dropped).
 
 ## Report/assistant least-privilege DB user (ratified 2026-10-21, review Q1)
 
-The reports engine and Ask Casey run their SQL on `startup/dbReadonly` — the
-`yc_ro` MySQL user, which holds `SELECT` on the WHOLE schema. The app-layer
+The reports engine and Ask Casey ran their SQL on `startup/dbReadonly` — the
+`yc_ro` MySQL user, which then held `SELECT` on the WHOLE schema. The app-layer
 report validator (`lib/reportSchema/validator.js`) was hardened in the
 validator-containment arc (2026-10-21) so its table allowlist and `*` ban can
 no longer be side-stepped by alternative join/statement spellings, with a
 whole-statement word-scan belt over the sqlGuard SECRET/SENSITIVE tiers (plus
 `assistant_chats` / `assistant_chat_messages`, moved to SENSITIVE that day).
-That closes the known holes, but the validator is still the ONLY barrier — a
-future gap in it is a breach, not a failed query.
+That closed the known holes, but the validator was still the ONLY barrier — a
+future gap in it would have been a breach, not a failed query.
 
 Fred ratified the real fix: a MySQL user whose privileges are **per-table and
 per-column**, generated from the manifest, replacing `yc_ro`'s schema-wide

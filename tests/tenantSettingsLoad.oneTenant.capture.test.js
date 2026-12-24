@@ -233,10 +233,22 @@ async function boot(trace, maintenance, broken = {}) {
   trace.push(`-- settled; registry hooks added: ${registry._test().hooks - hooksBefore}; alerts raised: ${mockState.alerts.length}; ambient: ${amb()}`);
 }
 
+/**
+ * The base has no read-only grants step (lib/roGrants.js, added since). It is
+ * the LAST step of an ordinary boot and here asks for its two pools and nothing
+ * else (not the production service). Those two lines, there and nowhere else,
+ * are taken out; everything the base recorded is still compared whole.
+ */
+function lessGrantsStep(trace) {
+  const end = trace.indexOf('-- init() returned its promise');
+  expect(trace.slice(end - 2, end)).toEqual(['getDb(<tenant 1>) in tenant 1', 'getRoDb(<tenant 1>) in tenant 1']);
+  return [...trace.slice(0, end - 2), ...trace.slice(end)];
+}
+
 test('3a. startup/init: the ordinary boot — its steps, their order, what runs before init() returns, no settings read', async () => {
   const trace = [];
   await boot(trace, false);
-  check('bootOrdinary', trace);
+  check('bootOrdinary', lessGrantsStep(trace));
 });
 
 test('3b. startup/init: a maintenance boot', async () => {
@@ -251,7 +263,7 @@ test('3c. startup/init: a step that THROWS for the one tenant — reported where
     storageRead: () => { throw Object.assign(new Error('the storage read broke'), { code: 'ER_BAD_FIELD_ERROR' }); },
     reconcile: () => { throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }); },
   });
-  check('bootStepThrows', trace);
+  check('bootStepThrows', lessGrantsStep(trace));
 });
 
 test('3d. startup/init: a step that REJECTS for the one tenant — reported after init() returns; nothing unhandled', async () => {
@@ -265,7 +277,7 @@ test('3d. startup/init: a step that REJECTS for the one tenant — reported afte
     });
   } finally { process.removeListener('unhandledRejection', unhandled); }
   trace.push(`unhandled rejections: ${unhandled.mock.calls.length}`);
-  check('bootStepRejects', trace);
+  check('bootStepRejects', lessGrantsStep(trace));
 });
 
 test('3e. startup/init: a maintenance boot whose storage read throws — the spool is still warmed', async () => {

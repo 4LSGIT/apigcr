@@ -66,8 +66,9 @@ test('maintenance OFF: the ordinary boot — reconcile scheduled, spool not touc
   expect(recSpy).toHaveBeenCalledWith(pool, { trigger: 'boot' });
   expect(spoolSpy).not.toHaveBeenCalled();
   expect(warnSpy).not.toHaveBeenCalled();
-  // the read-only and report pools are created at boot (startup/dbReport's boot line is a deploy check)
-  expect(getRoDb).toHaveBeenCalledTimes(1);
+  // the read-only and report pools are created at boot (startup/dbReport's boot line is a deploy check);
+  // the read-only pool is asked for once more by the grants step (lib/roGrants.js), which a maintenance boot skips
+  expect(getRoDb).toHaveBeenCalledTimes(2);
   expect(getReportDb).toHaveBeenCalledTimes(1);
 });
 

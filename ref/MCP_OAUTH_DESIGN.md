@@ -155,7 +155,7 @@ Here YC is the **authorization server** and the protected resource.
 | A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
 | Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
 | **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | Emailed reset stays open to everyone (ruling R7). Whoever sets a staff email address to one YisraCase ingests is warned and their go-ahead is audited; the consent pane shows the same warning when the person connecting has such an address, and the grant records the acceptance (`mcp_grants.reset_risk_ack_at`). **The warning records a decision; it reduces nothing, and it does not cover everyone exposed:** the person at risk is the owner of an ingested address, who may never have seen a warning (the address was set before the warning existed) and may hold no connection — another user's `read` connection that reaches their mail can read their reset email. The one defence is applied where mail is written rather than at each reader, and it ships before the first read that can reach mail (P1b-1, §12): the forgotten-password link's token is cut out of every stored copy of a message — what a send logs and what ingest and the mailbox worker store — by its content, whichever way the message came, and received text that still carries a reset code that is live at that moment is not stored at all (`lib/accountMailScrub.js`). Only the reset mail carries a secret; the notices carry none and are stored as any mail is. A password change or reset still revokes the user's grants (§7.5). |
-| Whole-database SQL turned into a login through staff credentials or a stored reset link | The three credential columns of `users` (`password_hash`, `reset_token`, `reset_expires`) move to a table of their own, `user_secrets` (AI_CONTEXT §30), the only one the app reads and writes; `scripts/usersCredentialColumnsDrop.js` takes the columns out of `users`. The read-only account `yc_ro` then gets per-table grants that leave `user_secrets` out; the read-only endpoint refuses its name to every key (`lib/sqlGuard`). The second layer above keeps reset links out of `email_log`. Cost, stated for P1c: with per-table grants a new table is unreadable until granted. |
+| Whole-database SQL turned into a login through staff credentials or a stored reset link | The three credential columns of `users` (`password_hash`, `reset_token`, `reset_expires`) move to a table of their own, `user_secrets` (AI_CONTEXT §30), the only one the app reads and writes; `scripts/usersCredentialColumnsDrop.js` takes the columns out of `users`. Once `scripts/roGrantsProvision.js` has run (it refuses while `users` still has them), the read-only account `yc_ro` holds per-table grants that leave out `user_secrets` and the connector's own `mcp_tokens` and `mcp_auth_requests` (`lib/roGrants.js`); the read-only endpoint refuses its name to every key (`lib/sqlGuard`). The second layer above keeps reset links out of `email_log`. Cost: with per-table grants a new table is unreadable until granted, so the app grants it itself, at boot and before a read-only query (§12). |
 | A disabled, demoted or re-passworded user | The user row is read on every call and every refresh; disabling a user or changing a password revokes the grants in the same request. |
 | Token passthrough | The client's token is used for one lookup and dropped: loopback calls carry a token minted here (§4.2), never the client's. |
 | A forged host header choosing the issuer | Metadata, authorize and token answer only when `lib/frontDoor.kindOfHost(host)` is `'app'` (a host header alone is client-suppliable in the front door's `off` mode); otherwise 404. |
@@ -304,7 +304,8 @@ the grant rule.
   token response states the granted `scope`. `read` starts ticked; the rest
   start unticked; the `dev` rows are shown only to a superuser.
 - **`dev` is a grant a person holds, and needs the password at consent.**
-  `readonly_sql` runs as `yc_readonly` over the whole schema, SSNs included.
+  `readonly_sql` runs as `yc_ro` over every table but the credential and token
+  ones (`lib/roGrants.js`, once its script has run), SSNs included.
   Who may tick it: today a holder of the `su` role, which is the only place
   that power lives (its equivalents, `POST /api/readonly-keys` and
   `/api/casey/review`, are `superuserOnlyFor(…)` — role **and** step-up). By
@@ -544,7 +545,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave that table out, and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1521,6 +1522,51 @@ account mail is (`ref/plans.md`).
     evidence afterwards, not prevention. To be decided again before
     `mcp_oauth_enabled` goes from `su` to `1`: staff who cannot read code
     should not be sent snippets.
+- **P1c-1 — the read-only SQL account reads table by table.** Once
+  `scripts/roGrantsProvision.js` has run, `yc_ro` holds SELECT on each table
+  and view, whole, and nothing on `lib/roGrants.js` `WITHHELD`:
+  `user_secrets`, `mcp_tokens`, `mcp_auth_requests`, `email_ingest_sources`,
+  `app_settings_versions` — `lib/sqlGuard` `SECRET_TABLES` less
+  `app_settings`, which `GET /api/readonly/settings` reads on this pool and
+  the text check keeps from the SQL endpoint (`ref/plans.md`: moving that
+  route). No column grant anywhere: MySQL does not keep the values of the
+  columns left out of one from a join or an EXPLAIN.
+  - **The switch** is `scripts/roGrantsProvision.js`, once, as root, after the
+    old `users` columns are gone (it refuses while they are there) and after
+    this build is live. It grants the tables, gives the app account GRANT
+    OPTION, revokes the database-wide SELECT, closes the account's open
+    connections over the account's own sign-in (it needs no privilege for
+    that; GO-PENDING when one may be left), and proves the end state signed in
+    as the account: each withheld table refused with errno 1142 in every form
+    of read and EXPLAIN.
+  - **An open connection** keeps a revoked database-wide right until its next
+    `USE`, so the SQL route issues one on every connection it takes
+    (`freshRights`): no restart is needed for the switch to reach the pool.
+  - **Upkeep is the app's** (Fred, 2026-12-24), on the production
+    service only: `reconcile` at boot (`startup/init.js`), and
+    `reconcileSoon` before a read-only query, at most once a minute and never
+    holding the query longer than 1.5 s. It asks the read-only account for its
+    own grants and grants what is missing. It only adds. An account that holds more than it should is
+    `RO_GRANTS_OVER`: an alert, nothing granted at all until it is fixed, and
+    the script run again. A GRANT that is refused is one alert too.
+  - **Look-alikes are withheld too**, with one alert each per process: a table
+    with a column named like a withheld table's secret, or shaped like the
+    settings table; a view whose definition names a secret table or a withheld
+    object. By name only: a copy with renamed columns, a copy that leaves the
+    telling column out, or a view that calls a stored function, is not
+    recognised. `cta_links` is a reviewed exception
+    (`KNOWN_COLUMNS`: its `password_hash` belongs to a link).
+  - **GRANT OPTION:** MySQL has no "may pass on SELECT only". The app account
+    can pass on, or take away, any right it holds on its database, to and
+    from an existing account, and a GRANT typed in the SU database console
+    works too (accepted by Fred). It cannot create accounts.
+    `lib/roGrants.js` is the only code that issues a GRANT. The upkeep watches
+    the read-only account alone: a grant the app account makes to any other
+    account is not detected by it, and an over-grant to the read-only account
+    is found at a boot or at the next read-only query (looks run at most once
+    a minute), not on a timer. Each change of an over-grant is alerted, one
+    that is put right and comes back included; one that stays as it is, once
+    a day.
 
 ### Review record
 

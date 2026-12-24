@@ -46,6 +46,7 @@ const taskQueue = require('../lib/taskQueue');
 const guestCode = require('../lib/guestCode');
 const reconciler = require('../services/fieldDefReconciler');
 const documentSource = require('../services/documentSourceService');
+const roGrants = require('../lib/roGrants');
 const realInit = require('../startup/init');
 const { alert } = require('../lib/alerting');
 
@@ -80,7 +81,7 @@ const init = async (o) => {
 };
 
 let recSpy, refreshSpy, setAlertSpy, errSpy, savedMode;
-let reconciled, refreshed;
+let reconciled, refreshed, regranted;
 
 beforeEach(() => {
   settingsB.mode = 'ok'; settingsB.calls = 0; settingsB.pending = null;
@@ -89,12 +90,15 @@ beforeEach(() => {
   delete process.env.MAINTENANCE_MODE;
   reconciled = [];
   refreshed = [];
+  regranted = [];
   order.length = 0;
   getRoDb.mockClear();
   getReportDb.mockClear();
   alert.mockClear();
   jest.spyOn(taskQueue, 'warmup').mockImplementation(() => {});
   setAlertSpy = jest.spyOn(guestCode, 'setAlertDb').mockImplementation(() => {});
+  // the read-only grants step (lib/roGrants.js; its own behaviour: tests/roGrants.mysql.test.js)
+  jest.spyOn(roGrants, 'reconcile').mockImplementation(async (db, ro) => { regranted.push({ db, ro, ambient: tenant.current() }); return { granted: [] }; });
   recSpy = jest.spyOn(reconciler, 'scheduleReconcile').mockImplementation((db, opts) => {
     reconciled.push({ db, opts, ambient: tenant.current() });
   });
@@ -132,8 +136,10 @@ test('each step runs once per tenant, on that tenant\'s handle, inside that tena
 
 test('the read-only and report pools are created at boot for each tenant, in its ambient, before the storage read', async () => {
   await init({ getDb, platformDb: () => SINK });
-  expect(order).toEqual(['ro:1:1', 'report:1:1', 'ro:2:2', 'report:2:2', 'refresh:1', 'refresh:2']);
-  expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
+  // …and the read-only pool is asked for once more, last, by the grants step: each tenant's own two pools, in its ambient
+  expect(order).toEqual(['ro:1:1', 'report:1:1', 'ro:2:2', 'report:2:2', 'refresh:1', 'refresh:2', 'ro:1:1', 'ro:2:2']);
+  expect(regranted).toEqual([{ db: POOLS.get(A), ro: { ro: 1 }, ambient: A }, { db: POOLS.get(B), ro: { ro: 2 }, ambient: B }]);
+  expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B, A, B]);
   expect(getReportDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
 });
 
@@ -148,7 +154,7 @@ test('with the real lookups the pool modules are LOADED by init (their boot line
 test('a report-pool lookup that throws for tenant 1 is reported and does not stop tenant 2, nor the later steps', async () => {
   getReportDb.mockImplementationOnce(() => { throw new Error('report pool module broke'); });
   await init({ getDb, platformDb: () => SINK });
-  expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
+  expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B, A, B]);
   expect(getReportDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
   expect(refreshed.map((r) => r.db)).toEqual([POOLS.get(A), POOLS.get(B)]);
   expect(reconciled.map((r) => r.db)).toEqual([POOLS.get(A), POOLS.get(B)]);
@@ -262,6 +268,16 @@ test('a dead-socket failure of a boot step is a WARNING (first and only attempt 
   expect(alert.mock.calls.map(([, o]) => [o.context.tenant.id, o.severity, o.context.transient])).toEqual([[1, 'warning', true], [2, 'error', false]]);
 });
 
+test('a lock not had in time is a WARNING for the grants step, which looks again by itself — for no other step', async () => {
+  const late = async () => { throw Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT' }); };
+  roGrants.reconcile.mockImplementation(late);
+  recSpy.mockImplementation(late);
+  await init({ getDb, platformDb: () => SINK });
+  await settle();
+  expect(alert.mock.calls.map(([, o]) => [o.context.tenant.id, o.context.step, o.severity]).sort()).toEqual([
+    [1, 'custom-field reconcile', 'error'], [1, 'read-only grants', 'warning'], [2, 'custom-field reconcile', 'error'], [2, 'read-only grants', 'warning']]);
+});
+
 test('the alert sink is asked for when a step fails, and a sink that cannot be had does not stop the loop', async () => {
   let calls = 0;
   const platformDb = jest.fn(() => { calls += 1; if (calls > 1) throw new Error('no sink'); return SINK; });   // call 1: guestCode
@@ -316,10 +332,11 @@ describe('T8a: a tenant the registry adds after boot', () => {
     await init({ getDb, platformDb: () => SINK, onAdded: (fn) => hooks.push(fn) });
     await settle();
     expect(hooks).toHaveLength(1);
-    reconciled.length = 0; refreshed.length = 0; order.length = 0;
+    reconciled.length = 0; refreshed.length = 0; regranted.length = 0; order.length = 0;
     hooks[0](B);
     await settle();
-    expect(order).toEqual(['ro:2:2', 'report:2:2', 'refresh:2']);   // pools before the storage read, tenant 2 only
+    expect(order).toEqual(['ro:2:2', 'report:2:2', 'refresh:2', 'ro:2:2']);   // pools before the storage read, the grants step last, tenant 2 only
+    expect(regranted).toEqual([{ db: POOLS.get(B), ro: { ro: 2 }, ambient: B }]);
     expect(refreshed).toEqual([{ db: POOLS.get(B), ambient: B }]);
     expect(reconciled).toEqual([{ db: POOLS.get(B), opts: { trigger: 'boot' }, ambient: B }]);
     expect(alert).not.toHaveBeenCalled();
@@ -337,6 +354,7 @@ describe('T8a: a tenant the registry adds after boot', () => {
     expect(alert.mock.calls.map(([db, o]) => [db, o.kind, o.group_key, o.severity, o.context.tenant.id])).toEqual([
       [SINK, 'boot_step_failed', 'boot_step_failed:read-only and report pools:2', 'error', 2],
       [SINK, 'boot_step_failed', 'boot_step_failed:storage provider read:2', 'error', 2],
+      [SINK, 'boot_step_failed', 'boot_step_failed:read-only grants:2', 'error', 2],
       [SINK, 'boot_step_failed', 'boot_step_failed:custom-field reconcile:2', 'error', 2],
     ]);
     for (const [, o] of alert.mock.calls) {
@@ -350,11 +368,12 @@ describe('T8a: a tenant the registry adds after boot', () => {
     await init({ getDb, platformDb: () => SINK, onAdded: (fn) => hooks.push(fn) });
     await settle();
     process.env.MAINTENANCE_MODE = '1';
-    reconciled.length = 0; refreshed.length = 0;
+    reconciled.length = 0; refreshed.length = 0; regranted.length = 0;
     hooks[0](B);
     await settle();
     expect(refreshed).toEqual([{ db: POOLS.get(B), ambient: B }]);
     expect(reconciled).toEqual([]);
+    expect(regranted).toEqual([]);            // a GRANT is a write: not on a maintenance revision
   });
 
   test('with no seam the hook is registered with lib/tenantRegistry itself', async () => {
@@ -383,10 +402,11 @@ describe('T8d-3: another tenant\'s settings are read before its steps', () => {
   // The steps wait on ONE read and are reported as it fails, in whatever order their waits unwind: compared by step.
   const raised = () => alert.mock.calls.map(([, o]) => o).sort((a, b) => (a.group_key < b.group_key ? -1 : 1));
 
-  test('before init() returns: every step of tenant 1, and tenant 2\'s POOLS and STORAGE READ (neither reads a setting) — tenant 2\'s reconcile only after its settings read', async () => {
+  test('before init() returns: every step of tenant 1, and tenant 2\'s POOLS, STORAGE READ and GRANTS (none reads a setting) — tenant 2\'s reconcile only after its settings read', async () => {
     const p = realInit({ getDb, getRoDb, getReportDb, platformDb: () => SINK });
     // synchronously, before anything is awaited:
-    expect(order).toEqual(['ro:1:1', 'report:1:1', 'ro:2:2', 'report:2:2', 'refresh:1', 'refresh:2']);
+    expect(order).toEqual(['ro:1:1', 'report:1:1', 'ro:2:2', 'report:2:2', 'refresh:1', 'refresh:2', 'ro:1:1', 'ro:2:2']);
+    expect(regranted.map((r) => r.ambient)).toEqual([A, B]);
     expect(stepsOf(A)).toEqual({ refreshed: 1, reconciled: 1 });
     expect(stepsOf(B)).toEqual({ refreshed: 1, reconciled: 0 });
     expect(settingsB.calls).toBe(1);                // the read has started, for the one step that waits
@@ -406,7 +426,7 @@ describe('T8d-3: another tenant\'s settings are read before its steps', () => {
     expect(stepsOf(A)).toEqual({ refreshed: 1, reconciled: 1 });
     expect(stepsOf(B)).toEqual({ refreshed: 1, reconciled: 0 });
     expect(refreshed[1]).toEqual({ db: POOLS.get(B), ambient: B });
-    expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
+    expect(getRoDb.mock.calls.map((c) => c[0])).toEqual([A, B, A, B]);     // the pools step, then the grants step
     expect(getReportDb.mock.calls.map((c) => c[0])).toEqual([A, B]);
     expect(settingsB.calls).toBe(1);
     expect(alert.mock.calls.map(([db]) => db)).toEqual([SINK]);
@@ -444,6 +464,7 @@ describe('T8d-3: another tenant\'s settings are read before its steps', () => {
     await init({ getDb: noDb, platformDb: () => SINK });
     expect(alert.mock.calls.map(([, o]) => o.message).sort()).toEqual([
       'code TENANT_DB_UNAVAILABLE; step custom-field reconcile; tenant 2; reason no_credentials',
+      'code TENANT_DB_UNAVAILABLE; step read-only grants; tenant 2; reason no_credentials',
       'code TENANT_DB_UNAVAILABLE; step storage provider read; tenant 2; reason no_credentials',
     ]);
     expect(settingsB.calls).toBe(0);
@@ -456,7 +477,7 @@ describe('T8d-3: another tenant\'s settings are read before its steps', () => {
     firmConfig._test({ resetCache: true, tenant: B });
     settingsB.calls = 0; reconciled.length = 0; refreshed.length = 0; order.length = 0;
     hooks[0](B);
-    expect(order).toEqual(['ro:2:2', 'report:2:2', 'refresh:2']);   // the pools and the storage read at once; the reconcile waits
+    expect(order).toEqual(['ro:2:2', 'report:2:2', 'refresh:2', 'ro:2:2']);   // the pools and the storage read and the grants at once; the reconcile waits
     expect(stepsOf(B)).toEqual({ refreshed: 1, reconciled: 0 });
     await settle();
     expect(stepsOf(B)).toEqual({ refreshed: 1, reconciled: 1 });

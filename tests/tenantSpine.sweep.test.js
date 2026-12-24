@@ -20,13 +20,16 @@
  *                       routes/pageLanding.js, routes/api.readonly.js,
  *                       services/reportService.js, lib/firmConfig.js,
  *                       lib/publicHosts.js, lib/hookCredentialHeaders.js
- *                       (T4: tenantFor, whose union of header names)
+ *                       (T4: tenantFor, whose union of header names),
+ *                       lib/roGrants.js (tenantOf: whose read-only grants an
+ *                       alert is about)
  *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
  *                       lib/errorMiddleware.js, lib/appBuild.js (T3: the
  *                       build floor is a platform value), lib/healthProbe.js
  *                       (GET /api/healthz: is the platform database up),
  *                       lib/operatorNotice.js (T8d-3: a notice to the
- *                       platform operator is sent through its database)
+ *                       platform operator is sent through its database),
+ *                       lib/roGrants.js (its own alerts)
  * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
  *    lib/tenantDb.js, in tenantFor() (T4: the one "tenant of this handle"
  *    helper; services/reportService.js reportTenant() calls it strictly and
@@ -39,7 +42,8 @@
  * 3. WHO READS req.tenant — the handle that needs no require — line by line:
  *    routes/pageLanding.js (its pool lookup), lib/brandedPage.js (its pool
  *    lookup, for the one page sent before req.db exists), routes/api.readonly.js (the
- *    read-only pool, twice, and the front-door echo's `tenant` field),
+ *    read-only pool, twice, the two pools of its grants look, and the
+ *    front-door echo's `tenant` field),
  *    lib/responseObserver.js and
  *    lib/errorMiddleware.js (the alert's context), routes/api.assets.js (the
  *    re-entry), and since T6 the token sites: every mint, verify and MAC
@@ -100,11 +104,12 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
   tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
-  tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
+  tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
   // T8c: lib/frontDoor.js raises one alert there (a name tenant 1 and another tenant both hold) — ids only
-  platformDb: ['lib/alerting.js', 'lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/guestCode.js', 'lib/healthProbe.js', 'lib/operatorNotice.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  // lib/roGrants.js raises its own there (an object withheld that is not on the list, an account that holds too much) — table names, tenant id
+  platformDb: ['lib/alerting.js', 'lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/guestCode.js', 'lib/healthProbe.js', 'lib/operatorNotice.js', 'lib/responseObserver.js', 'lib/roGrants.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
@@ -132,6 +137,7 @@ const PROP_READERS = {
     "async function render(req, filePath, { getDb = (r) => require('./tenantDb').getDb(r.tenant) } = {}) {",
   ],
   'routes/api.readonly.js': [
+    'await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));',
     'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
     'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
     'tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,',

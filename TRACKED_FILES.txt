@@ -170,6 +170,7 @@ lib/reportSchema/validator.js
 lib/requestIdempotency.js
 lib/resetAddress.js
 lib/responseObserver.js
+lib/roGrants.js
 lib/routeCatalog.js
 lib/routeFamilies.js
 lib/safeCodeRunner.js
@@ -1273,6 +1274,7 @@ scripts/phoneDeliveryS1DeliveryColumns.js
 scripts/probe-db-connect.js
 scripts/reportGrantUserProvision.js
 scripts/reviveScalarReplacedValues.js
+scripts/roGrantsProvision.js
 scripts/sec2ScrubAuditShapes.js
 scripts/secret-scan.js
 scripts/seedRoleContacts.js
@@ -2459,6 +2461,8 @@ tests/requestIdempotency.mysql.test.js
 tests/requestIdempotency.test.js
 tests/requirementService.test.js
 tests/resolverPseudoTables.test.js
+tests/roGrants.mysql.test.js
+tests/roGrants.test.js
 tests/routeCatalog.test.js
 tests/safeCodeMode.test.js
 tests/scheduleResume.accel.test.js

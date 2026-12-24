@@ -43,11 +43,12 @@
 // database fails with that code and its fixed reason), then awaits
 // firmConfig.loadedWithin(t) (bounded), and only then runs; a tenant whose
 // settings cannot be read has that step SKIPPED and reported like any failed
-// step — boot_step_failed, code TENANT_SETTINGS_NOT_LOADED, no text. Two
-// steps do NOT wait (BEFORE_SETTINGS), because neither reads a firmConfig
+// step — boot_step_failed, code TENANT_SETTINGS_NOT_LOADED, no text. Three
+// steps do NOT wait (BEFORE_SETTINGS), because none of them reads a firmConfig
 // value, directly or through a callee: the creation of the read-only and
 // report pools (no tenant code at all; its boot line and its credential
-// faults belong in the boot log whatever the settings do), and the storage
+// faults belong in the boot log whatever the settings do), the read-only
+// grants (lib/roGrants.js: grants and information_schema only), and the storage
 // provider read (services/documentSourceService.refreshConfigured reads its
 // one row itself, through settingsService.getSetting on the handle it is
 // given — and a skip would leave that tenant on the default provider on this
@@ -55,6 +56,11 @@
 // wait. A reconcile skipped here is not run again by this instance: the next
 // field-definition change for that tenant, or the next instance to boot,
 // reconciles (ref/plans.md).
+
+const RO_GRANTS = 'read-only grants';
+
+/** A failure that goes away by itself: a dead socket; for the grants step a lock not had in time too (it looks again before a query). */
+const passes = (label, err) => require('../lib/dbTransientRetry').isTransient(err) || (label === RO_GRANTS && require('../lib/roGrants').passing(err));
 
 /**
  * One tenant's boot step failed: say so on stderr AND raise an alert on the
@@ -75,7 +81,7 @@ function stepFailed(label, t, err, platformDb) {
   if (t !== require('../lib/tenant').implicit()) return otherTenantStepFailed(label, t, err, platformDb);
   console.error(`[init] ${label} failed for tenant ${t.id} (${t.slug}):`, err && err.message);
   try {
-    const transient = require('../lib/dbTransientRetry').isTransient(err);
+    const transient = passes(label, err);
     require('../lib/alerting').alert(platformDb(), {
       source: 'app',
       kind: 'boot_step_failed',
@@ -99,7 +105,7 @@ function otherTenantStepFailed(label, t, err, platformDb) {
   console.error(`[init] ${label} failed for tenant ${t.id} (${code}${reason ? `: ${reason}` : ''})`);
   try {
     // a step skipped for settings that timed out or died on a socket is transient by lib/firmConfig's own word
-    const transient = require('../lib/dbTransientRetry').isTransient(err) || (code === 'TENANT_SETTINGS_NOT_LOADED' && err.transient === true);
+    const transient = passes(label, err) || (code === 'TENANT_SETTINGS_NOT_LOADED' && err.transient === true);
     require('../lib/alerting').alert(platformDb(), {
       source: 'app',
       kind: 'boot_step_failed',
@@ -116,7 +122,7 @@ function otherTenantStepFailed(label, t, err, platformDb) {
 
 // The steps that do NOT wait for a tenant's settings (header), by label — a
 // step's label is its identity everywhere else too (its alert, its log line).
-const BEFORE_SETTINGS = Object.freeze(['read-only and report pools', 'storage provider read']);
+const BEFORE_SETTINGS = Object.freeze(['read-only and report pools', 'storage provider read', RO_GRANTS]);
 
 /** Another tenant's step: its handle, its settings (bounded — throws TENANT_SETTINGS_NOT_LOADED), then the step. */
 async function settingsThen(t, step, getDb) {
@@ -183,7 +189,7 @@ module.exports = async function init({
     forEachTenant('read-only and report pools', platformDb, (x) => { getRoDb(x); getReportDb(x); }, [t]);
     forEachTenant('storage provider read', platformDb, (x) =>
       require('../services/documentSourceService').refreshConfigured(getDb(x)), [t]);
-    // a maintenance revision: this tenant's spool warmup (as the boot below does for the tenants it knows), no reconcile
+    // a maintenance revision: this tenant's spool warmup (as the boot below does for the tenants it knows), no reconcile, no grants
     const frozen = require('../lib/maintenance').isOn();
     if (frozen) {
       forEachTenant('hook spool warmup', platformDb, spoolWarmup, [t]);
@@ -191,6 +197,8 @@ module.exports = async function init({
     }
     forEachTenant('custom-field reconcile', platformDb, (x) =>
       require('../services/fieldDefReconciler').scheduleReconcile(getDb(x), { trigger: 'boot' }), [t]);
+    forEachTenant(RO_GRANTS, platformDb, (x) =>
+      require('../lib/roGrants').reconcile(getDb(x), getRoDb(x)), [t]);
   });
   // The read-only and report pools are CREATED here, at boot, for every
   // tenant — a require, no I/O. Before T2 routes/api.readonly.js and
@@ -229,6 +237,12 @@ module.exports = async function init({
   }
   forEachTenant('custom-field reconcile', platformDb, (t) =>
     require('../services/fieldDefReconciler').scheduleReconcile(getDb(t), { trigger: 'boot' }));
+  // The read-only SQL account reads table by table (lib/roGrants.js): a table a
+  // migration added is granted here, so no root step follows a migration. An
+  // account that holds more than it should, or a refused GRANT, rejects — and is
+  // reported like any boot step. Not on a maintenance revision: a GRANT is a write.
+  forEachTenant(RO_GRANTS, platformDb, (t) =>
+    require('../lib/roGrants').reconcile(getDb(t), getRoDb(t)));
 };
 
 // ── Legacy RingCentral cleanup checklist (still pending) ──

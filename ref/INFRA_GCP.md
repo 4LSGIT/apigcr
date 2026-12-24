@@ -289,8 +289,12 @@ Assumes fresh project or region. `P=lsg-api-425223 R=us-east1` (adjust if new pr
    **Accounts:** set a generated root password (`gcloud sql users set-password root
    --host=% --instance=yc-mysql --password=…`), then create the app and read-only
    accounts with SQL as root through the Auth Proxy (§10): `CREATE USER` + `GRANT ALL
-   PRIVILEGES ON <database>.*` for the app account, `GRANT SELECT ON <database>.*`
-   for the read-only one. **Not `gcloud sql users create`** — it makes an account with
+   PRIVILEGES ON <database>.*` for the app account, `CREATE USER` alone for the
+   read-only one (`yc_ro`). Its rights are table by table and come once the data is in:
+   `node scripts/roGrantsProvision.js`, then `--apply` (its header lists the
+   environment names) grants it each table except the withheld ones, and gives the app
+   account GRANT OPTION so the app grants later tables itself (`lib/roGrants.js`).
+   Never `GRANT SELECT ON <database>.*` to it (the script's header has the undo). **Not `gcloud sql users create`** — it makes an account with
    near-superuser rights on every database. Generate the passwords (alphanumeric:
    dotenv cuts a value at `#`); never type one into a prompt.
    **Data:** `scripts/dbmigrate/` — `dump.sh` from the source, `gcloud sql import sql`

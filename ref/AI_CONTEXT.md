@@ -3307,7 +3307,7 @@ New mints default to `sql.ro`+`scratch`+`alert` — a `temp.*` proxy must be
 named at mint. A miss is a 403 whose body names `missingScope`.
 
 **Table tiers (SEC-3, ACCESS_CONTROL_DESIGN §5.7, `lib/sqlGuard.js`):**
-`SECRET_TABLES` (`app_settings`, `email_ingest_sources`, `mcp_tokens`,
+`SECRET_TABLES` (`app_settings`, `app_settings_versions`, `email_ingest_sources`, `mcp_tokens`,
 `mcp_auth_requests`, `user_secrets`) — refused to every key (400). `SENSITIVE_TABLES` (`jwt_api_audit_log`, `ai_calls`,
 `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`,
 `admin_audit_log`, `readonly_query_log`, Casey's `casey_chats` /
@@ -3359,8 +3359,33 @@ allowlist, OUTFILE reject, the statement-form check (`sqlGuard.unsafeForm`:
 no `??`, plain-value params only; then `finalText` writes the values in and
 every text check — read-only, OUTFILE, no `/*!`, the table tiers — reads
 that text, which is what is sent, with no values), per-query MAX_EXECUTION_TIME (default 30s / max
-120s), row cap (default 5000 / max 20000, payload-truncating). The grant is
-SELECT-only (`yc_ro@%` on Cloud SQL), so `information_schema.TRIGGERS`,
+120s), row cap (default 5000 / max 20000, payload-truncating). The account is
+`yc_ro@%` on Cloud SQL, SELECT-only. Once `scripts/roGrantsProvision.js` has
+run on a database, what the account may read there is `lib/roGrants.js`: each
+table and view whole, except `WITHHELD` =
+`SECRET_TABLES` less `app_settings` (which `GET /api/readonly/settings` reads
+on this pool, so that one table is kept from the SQL endpoint by the text
+check). Never a column grant — it does not keep the other columns' values
+back. The script is root's, once per database (it handles the `.env` one; a
+further tenant's database needs its own run) and also gives the app account
+GRANT OPTION there; from then on the app keeps the grants: `reconcile` at boot
+and `reconcileSoon` before a query grant a table a migration added — on the
+Cloud Run service only, never from a developer's machine, and not for a
+tenant whose read-only credentials are unset. It only adds. **One over-grant
+stops all upkeep until it is fixed**: an alert, nothing granted, and the script
+run again, or a REVOKE by hand when what the account holds is not SELECT. Every
+query's connection does a `USE` first (`freshRights`): MySQL lets an open one
+keep a revoked database-wide right until then. **A new table or view is
+withheld, with an alert,** if it has a column named in `LOOKALIKE_COLUMNS`,
+looks like the settings table (named `app_settings_…`, `is_secret` beside a
+value column, or `key` beside `value`), or is a view of a secret or withheld one: a new table with an
+honest `api_key` or `token_hash` column needs a `KNOWN_COLUMNS` entry in the
+same slice, or it is unreadable here. Three things that rule cannot see: a copy
+whose columns were renamed, a copy that leaves the telling column out, and a
+view that calls a stored function which reads the table. **A new secret table's name goes into `SECRET_TABLES` in a build
+that is LIVE before the migration creates it** — SQL runs before the backend
+deploys, so the build still running would grant it as an ordinary table.
+SELECT-only also means `information_schema.TRIGGERS`,
 `ROUTINES` and `EVENTS` come back EMPTY to it — MySQL hides objects you hold
 no privilege on. An empty answer there is not "none exist": ask Fred to run
 the query in the SU db console, which connects as the app user.
@@ -3391,7 +3416,7 @@ data access".
 
 Targeted queries over table dumps — tokens cost. Files:
 `routes/api.readonly.js`, `routes/api.scratch.js`, `routes/api.alertIt.js`,
-`lib/sqlGuard.js`, `startup/dbReadonly.js`.
+`lib/sqlGuard.js`, `lib/roGrants.js`, `startup/dbReadonly.js`.
 
 ## 23. EVENTS SUBSYSTEM
 

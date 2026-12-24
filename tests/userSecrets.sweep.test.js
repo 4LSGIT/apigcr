@@ -148,6 +148,7 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
       'lib/internal_functions/db.js': 3,            // query_db cannot
       'lib/internal_functions/users.js': 3,         // never returned
       'lib/reportSchema/manifest.js': 3,            // a report cannot
+      'lib/roGrants.js': 1,                         // KNOWN_COLUMNS: cta_links' own, named as an exception
       'services/ctaService.js': 2,                  // cta_links.password_hash: a link's own password
     });
   });

@@ -41,8 +41,17 @@ The SQL surface, `POST /api/readonly/sql` with the key in the
 runs a **single read-only SQL statement** and returns the rows.
 It is safe by construction, in layers:
 
-1. Runs as the `yc_readonly` database user, which has **only SELECT** — it
-   physically cannot write or change schema.
+1. Runs as the `yc_ro` database user, which has **only SELECT** — it
+   physically cannot write or change schema. Once
+   `scripts/roGrantsProvision.js` has run, it is given SELECT table by table,
+   and the app gives it each new table by itself: when the app starts, and
+   before a query (at most once a minute). From then on it is not given the
+   tables of staff password hashes and reset links, of AI-connection tokens
+   and sign-in requests, of email-source keys and of the settings' history,
+   nor a table or view that looks like a copy of one of them (IT gets an
+   alert that names it; it goes by column names, so a copy with the columns
+   renamed, or with the telling column left out, is not recognised). A query on a table it was not given answers
+   "SELECT command denied".
 2. Multiple statements are disabled — no batching a write onto a read.
 3. App-level read-only check rejects non-reads early with a friendly error.
 4. `INTO OUTFILE` / `DUMPFILE` (file exfiltration) is rejected outright.
@@ -58,7 +67,7 @@ It is safe by construction, in layers:
 
 | Tables | Who can read them |
 |---|---|
-| `app_settings`, `email_ingest_sources` — live credentials — and `user_secrets`, the table of staff password hashes and reset links | **no key, ever**: a statement naming one of these tables is refused (400). Use the [DB Console](01-db-console.md). |
+| `app_settings`, `email_ingest_sources` — live credentials — `user_secrets`, the table of staff password hashes and reset links, `mcp_tokens`, `mcp_auth_requests`, the AI connections' token and request hashes, and `app_settings_versions`, the values settings had before | **no key, ever**: a statement naming one of these tables is refused (400). Use the [DB Console](01-db-console.md). |
 | `jwt_api_audit_log`, `ai_calls`, `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`, `admin_audit_log`, `readonly_query_log`, `casey_chats`, `casey_messages`, `casey_cards`, `casey_card_steps`, `comm_consent_events`, `followup_items`, `followup_events`, `cta_links`, `cta_executions` (and v1's dropped `assistant_chats` / `assistant_chat_messages`, still listed) — client communications, AI prompts and replies, Casey conversations and the writes they sent, audit trails, other sessions' SQL, the consent ledger's recipient evidence, who is waiting on the firm, live action-button links and who clicked them | only a key holding `sql.ro.sensitive`; any other key gets a 403 naming that scope |
 | `ai_spend` — `ai_calls` without its error / prompt / reply text | every key: use it for AI spend and volume questions |
 

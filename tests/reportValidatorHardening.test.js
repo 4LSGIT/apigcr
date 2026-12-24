@@ -2,7 +2,7 @@
 //
 // Hardening of lib/reportSchema/validator.js (validator-hardening arc,
 // 2026-10-21). The validator is the sole app-layer boundary on report + Ask
-// Casey SQL, which runs on the schema-wide-SELECT yc_ro pool. An independent
+// Casey SQL (the account under it, yc_report, has its own grants). An independent
 // review proved the table allowlist and the SELECT-* ban could both be
 // side-stepped with alternative join/statement spellings (comma joins,
 // STRAIGHT_JOIN, parenthesised tables, UNION TABLE, backtick-quoted table

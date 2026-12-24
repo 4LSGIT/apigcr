@@ -4,8 +4,8 @@
 /**
  * Report/assistant DB grant user — provision a MySQL user whose privileges are
  * PER-TABLE and PER-COLUMN, generated from lib/reportSchema/manifest, to
- * replace the schema-wide `SELECT` the reports + Ask Casey engines run on today
- * (the `yc_ro` user used by startup/dbReadonly).
+ * replace the schema-wide `SELECT` the reports + Ask Casey engines ran on before
+ * it (the `yc_ro` user of startup/dbReadonly; its own grants: lib/roGrants.js).
  *
  * ── WHY ──────────────────────────────────────────────────────────────────────
  * The report SQL validator (lib/reportSchema/validator.js) is an app-layer
@@ -182,7 +182,7 @@ function grantsToRevokes(lines, account) {
 // writes they sent — SENSITIVE in lib/sqlGuard.js; v1's assistant_chats /
 // assistant_chat_messages stay listed after their S6c drop, 2026-11-30, so a
 // restore is born covered). Pinned by tests/reportGrantEnsureAccount.test.js.
-const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets', 'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps',
+const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'app_settings_versions', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets', 'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps',
   'assistant_chats', 'assistant_chat_messages']);
 
 /**

@@ -28,7 +28,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'mcp-test-secret';
 const roQueries = [];
 jest.mock('../startup/dbReadonly', () => ({
   getConnection: async () => ({
-    query: async (sql, params) => { roQueries.push([String(sql), params]); if (/MAX_EXECUTION_TIME/.test(sql)) return [[]]; if (/FROM rw_scratch/.test(sql)) return [[{ ns: 'fred', k: 'x', v: '{"a":1}', meta: null, updated_at: new Date('2026-11-23T10:00:00Z') }], [{ name: 'ns' }]]; if (/BIG/.test(sql)) return [Array.from({ length: 2000 }, (_, i) => ({ i, pad: 'x'.repeat(100) })), [{ name: 'i' }, { name: 'pad' }]]; return [[{ one: 1 }], [{ name: 'one' }]]; },
+    query: async (sql, params) => { roQueries.push([String(sql), params]); if (/^SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'd', user: 'ro@%' }]]; if (/MAX_EXECUTION_TIME|^USE /.test(sql)) return [[]]; if (/FROM rw_scratch/.test(sql)) return [[{ ns: 'fred', k: 'x', v: '{"a":1}', meta: null, updated_at: new Date('2026-11-23T10:00:00Z') }], [{ name: 'ns' }]]; if (/BIG/.test(sql)) return [Array.from({ length: 2000 }, (_, i) => ({ i, pad: 'x'.repeat(100) })), [{ name: 'i' }, { name: 'pad' }]]; return [[{ one: 1 }], [{ name: 'one' }]]; },
     release: () => {},
   }),
 }));
