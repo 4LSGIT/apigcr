@@ -1,0 +1,971 @@
+// services/platform/provisionTenant.js
+//
+/**
+ * Creating a tenant (tenancy T8e): an ordered list of named, idempotent
+ * STEPS run on ONE admin connection, each recorded in the control plane's
+ * ledger (`<registry>.tenant_provisioning_steps`, made by
+ * scripts/ycMasterProvisioningLedger.js). scripts/tenants.js is the thin
+ * command line over it; a console button or a purchase flow would call the
+ * same functions. The request-serving app never calls this: it holds no
+ * account that may create a database (ref/TENANCY_RUNBOOK.md).
+ *
+ * A STEP is { name, check(ctx) → { state: 'done' | 'todo' | 'problem', text },
+ * run(ctx) → detail }. check() reads the REAL state, never the ledger alone,
+ * so a step is skipped only when its result is there; run() does only what is
+ * missing; after run() the check must answer 'done' or the run stops. The
+ * ledger is the record (and what tells "a schema this run started" from "a
+ * schema someone else owns"), not the authority.
+ *
+ *   validate   the request, by the rules lib/tenant.js enforces at every
+ *              registry load (its exported `rules` — one copy). Never tenant
+ *              1 (by its slug or its database), never a tenant whose ledger
+ *              says `abandoned`
+ *   registry   the `tenants` row, status 'provisioning', and its
+ *              `tenant_hosts` rows, status 'pending' (kept and ignored by the
+ *              loader until activate()). THE FIRST SECOND ROW ends the app's
+ *              one-tenant allowance on every running instance within a minute
+ *              (lib/tenant.js, currentOrOnly): a CHECK says so as a warning
+ *              and goes on; an apply is refused unless the caller says
+ *              allowSecondRow. A host name tenant 1's own `hosts` table
+ *              holds, in any status, is refused; so is a database name that
+ *              already exists as a schema
+ *   database   CREATE DATABASE (utf8mb4 / utf8mb4_general_ci). A schema of
+ *              that name this ledger did not start is a problem, never adopted
+ *   schema     the statements of services/platform/schemaTemplate.js, one by
+ *              one, the count written to the ledger after each — a run that
+ *              stopped is resumed at the statement it stopped at (the first
+ *              statement a run sends may be there already: it ran, and the
+ *              run died before the ledger counted it); a dump that
+ *              changed in between is a problem (the half-built schema is
+ *              dropped by hand)
+ *   seed       the rows a tenant cannot start without (SEED below) — typed
+ *              here or generated here, never read from another schema —
+ *              and the request's hosts in the tenant's OWN `hosts` table,
+ *              status 'active': lib/publicHosts.js reads that table, and a
+ *              tenant with no active row there is answered 503 on every
+ *              request whatever the registry says. They are active from this
+ *              step on; that serves nobody until activate() turns the
+ *              registry's rows live, the registry being what gives a host to
+ *              a tenant
+ *   verify     object counts against the template, no `test` table, every
+ *              seeded row, at least one active row in the tenant's own
+ *              `hosts`, the earlier steps' ledger rows
+ * An APPLY first runs every step's check and writes nothing when any of them
+ * says `problem` (the tenants row is not inserted ahead of a step that is
+ * known to fail), then takes a named lock (one apply per registry at a time).
+ * Then, each its own verb: accountStatements() PRINTS the CREATE USER / GRANT
+ * text of the tenant's three accounts (nothing here writes MySQL's grant
+ * tables); storeCredentials() proves that each account logs in to the
+ * tenant's database, then encrypts their passwords into `tenant_credentials`
+ * (lib/masterCredentials.js) and records step `credentials` — CHECK by
+ * default, like every verb; activate() turns the tenant and its hosts live
+ * and records `activate`; suspend() and reactivation through activate().
+ *
+ * Never: ALTER or DROP, a statement without a time limit, a secret in the
+ * ledger or in a log line (the ledger's `detail` is built from counts, ids
+ * and an error's CODE — never its text), a row copied from another schema.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { rules } = require('../../lib/tenant');
+const { createCredentials } = require('../../lib/userSecrets');
+const { buildTemplate, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE } = require('./schemaTemplate');
+// platform | custom for a host name: the registry script's own rule (it loads nothing but `path`)
+const { kindOf } = require('../../scripts/ycMasterCreate');
+
+const LEDGER = 'tenant_provisioning_steps';
+const STEP_NAMES = Object.freeze(['validate', 'registry', 'database', 'schema', 'seed', 'verify']);
+const CREDENTIAL_ROLES = Object.freeze(['app', 'ro', 'report']);
+const STATEMENT_MS = 60_000;
+const LOCK_WAIT_S = 5;
+const DEFAULT_MASTER = 'yc_master';
+const DUMP_PATH = path.join(__dirname, '..', '..', 'ref', 'database.sql');
+const SYSTEM_SCHEMAS = Object.freeze(['mysql', 'sys', 'information_schema', 'performance_schema']);
+const OPERATOR_USER = 1;
+const OPERATOR_USERNAME = 'operator';
+const ACCOUNT_RE = /^[A-Za-z0-9_]{1,32}$/;
+const ACCOUNT_HOST_RE = /^[A-Za-z0-9_.%~-]{1,255}$/;
+const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+// A statement of the template that ran before the run stopped, met again at the resume point.
+const ALREADY_THERE = Object.freeze(['ER_TABLE_EXISTS_ERROR', 'ER_TRG_ALREADY_EXISTS', 'ER_MULTIPLE_PRI_KEY', 'ER_DUP_KEYNAME', 'ER_FK_DUP_NAME', 'ER_CHECK_CONSTRAINT_DUP_NAME']);
+
+const SECOND_ROW_WARNING = 'this would be the registry\'s SECOND tenant row: within about a minute every running instance stops answering tenant 1 to code that names no tenant (NO_TENANT at every no-ambient site, for the life of each process). The no-ambient list must be empty first (AI_CONTEXT §40). To go on knowingly: --i-know-second-row';
+
+const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
+// In a database-level GRANT, `_` and `%` in the name are wildcards: `a_b`.* also covers `axb`.
+// The read-only account's grants are lib/roGrants.js's, and its alone: which tables it reads (classify), how a grant is
+// written (grantStatements). The accounts printed here leave a tenant's database in the state
+// scripts/roGrantsProvision.js --apply leaves the service's own, so the service's upkeep (roGrants.reconcile, at
+// boot and before a read-only query) finds nothing to do and nothing too much.
+const grantDb = (name) => '`' + String(name).replace(/`/g, '``').replace(/([_%])/g, '\\$1') + '`';
+const failure = (code, text) => Object.assign(new Error(text), { code });
+const LOCKED = 'another run holds the provisioning lock of this registry — wait for it, then run again';
+
+// fn() under the registry's named lock (not waited for) → { locked: true } when another connection holds it, else
+// { value }. The lock is the operator scripts' (scripts/ycMasterProvisioningLedger.js): a server-wide name on the
+// REGISTRY's schema, taken on a connection that has no default database — not one of the app's per-database locks
+// (lib/dbLock.js), which this code, never run by the app, does not take.
+const withLock = (ctx, fn) => require('../../scripts/ycMasterProvisioningLedger').withRegistryLock(ctx.send, ctx.masterDb, fn);
+
+function isTimeZone(zone) {
+  if (typeof zone !== 'string' || !/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(zone)) return false;
+  // never a zone lib/firmTime.js isValidZone would refuse: the app would then have no zone for this tenant (tests/tenantProvisioning.rules.test.js)
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return true; } catch (_) { return false; }
+}
+
+const coded = (code, text) => Object.assign(new Error(text), { code });
+
+/**
+ * Does the SERVER know the zone? A name JavaScript accepts is not a name
+ * MySQL accepts: CONVERT_TZ gives NULL for one its time-zone tables lack
+ * (a stock server has none loaded), and every statement that converts with
+ * the tenant's zone would then store or compare NULL.
+ */
+async function engineKnowsZone(ctx, zone) {
+  const [r] = await ctx.send("SELECT CONVERT_TZ(NOW(), '+00:00', ?) IS NOT NULL AS ok", [zone]);
+  return Number(r.ok) === 1;
+}
+const ZONE_UNKNOWN = (zone) => `the database server does not know the time zone ${zone} (CONVERT_TZ gives NULL) — are its named time zones loaded? Nothing is seeded with a zone the server cannot convert`;
+
+/** Of these names, one that is tenant 1's whatever the registry says: a row of its OWN `hosts` table (any status), or the host of its `app_url` setting. → problem text or null */
+async function ownedByTenantOne(ctx, hostnames) {
+  if (!hostnames.length) return null;
+  const [one] = await ctx.send(`SELECT db_name FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [rules.IMPLICIT_ID]);
+  if (!one) return 'the registry has no tenant 1 — create it first: node scripts/ycMasterCreate.js';
+  const [own] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [one.db_name, 'hosts']);
+  if (Number(own.n) !== 1) return 'tenant 1\'s database has no `hosts` table to check the host names against';
+  // a name stored with a trailing dot or in another case is the same name to a browser
+  const ownHosts = await ctx.send(`SELECT hostname FROM ${q(one.db_name)}.\`hosts\` WHERE TRIM(TRAILING '.' FROM LOWER(hostname)) IN (?)`, [hostnames]);
+  if (ownHosts.length) return `host ${String(ownHosts[0].hostname).toLowerCase().replace(/\.$/, '')} is one of tenant 1's own hosts (its \`hosts\` table)`;
+  // … and the host of its app_url setting, which it answers on whether or not a hosts row names it
+  const [settings] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [one.db_name, 'app_settings']);
+  if (Number(settings.n) !== 1) return 'tenant 1\'s database has no `app_settings` table to check the host names against';
+  const [appUrl] = await ctx.send(`SELECT \`value\` FROM ${q(one.db_name)}.\`app_settings\` WHERE \`key\` = ?`, ['app_url']);
+  const appHost = hostOfUrl(appUrl && appUrl.value);
+  if (appHost && hostnames.includes(appHost)) return `host ${appHost} is the host of tenant 1's app_url setting`;
+  return null;
+}
+
+/** The host of a URL, lower-cased and without a trailing dot; null when the value is not a URL (nothing to compare). */
+function hostOfUrl(value) {
+  try { return new URL(String(value == null ? '' : value).trim()).hostname.toLowerCase().replace(/\.$/, '') || null; } catch (_) { return null; }
+}
+
+/**
+ * Of these names, one ANOTHER tenant holds: a registry row of another tenant
+ * in any status, or a row of tenant 1's own `hosts` table. Asked again at
+ * every write that gives a tenant a name or turns one live — the request
+ * entry does not close this overlap on an instance whose tenant-1 list has
+ * not loaded, so the write paths must. → problem text or null
+ */
+async function heldElsewhere(ctx, hostnames, tenantId) {
+  if (!hostnames.length) return null;
+  const others = await ctx.send(`SELECT hostname, tenant_id FROM ${ctx.m}.\`tenant_hosts\` WHERE hostname IN (?) AND tenant_id <> ? ORDER BY hostname`, [hostnames, tenantId]);
+  if (others.length) return `host ${others[0].hostname} already belongs to tenant ${others[0].tenant_id}`;
+  return ownedByTenantOne(ctx, hostnames);
+}
+
+/**
+ * The request in checked form, or what is wrong with it. Nothing is guessed:
+ * a name that is not already in normal form is refused, not corrected.
+ * input: { slug, dbName, hosts: [{ hostname, role }], timezone, id?, alertRecipients? }
+ * → { request, problems: [text] }
+ */
+function validateRequest(input, { platformZone } = {}) {
+  const problems = [];
+  const r = input && typeof input === 'object' ? input : {};
+  const slug = r.slug;
+  if (typeof slug !== 'string' || !rules.SLUG_RE.test(slug)) problems.push('the slug is not one DNS label of lower-case [a-z0-9-] starting with a letter or digit');
+  else if (rules.RESERVED_SLUGS.includes(slug)) problems.push(`the slug "${slug}" is reserved (lib/tenant.js RESERVED_SLUGS)`);
+  const dbName = r.dbName;
+  if (typeof dbName !== 'string' || !rules.DB_NAME_RE.test(dbName)) problems.push('the database name is not lower-case [a-z0-9_]');
+  else if (dbName.length > rules.DB_NAME_MAX) problems.push(`the database name is longer than ${rules.DB_NAME_MAX} characters`);
+  else if (SYSTEM_SCHEMAS.includes(dbName)) problems.push(`"${dbName}" is a schema of the server itself`);
+  const zone = platformZone == null ? '' : String(platformZone);
+  if (!rules.HOST_RE.test(zone)) problems.push('the platform app zone (env PLATFORM_APP_ZONE) is not set to a host name in normal form — a host on it is kind \'platform\', any other \'custom\'');
+  const hosts = [];
+  const list = Array.isArray(r.hosts) ? r.hosts : [];
+  for (const h of list) {
+    const hostname = h && h.hostname;
+    const role = h && h.role;
+    if (typeof hostname !== 'string' || !rules.HOST_RE.test(hostname)) { problems.push(`host "${String(hostname).slice(0, 80)}" is not a host name in normal form (lower-case labels, two at least, no port, not an IP address)`); continue; }
+    if (!rules.HOST_ROLES.includes(role)) { problems.push(`host ${hostname}: role must be one of ${rules.HOST_ROLES.join(' / ')}`); continue; }
+    if (hosts.some((x) => x.hostname === hostname)) { problems.push(`host ${hostname} is named twice`); continue; }
+    hosts.push({ hostname, role, kind: rules.HOST_RE.test(zone) ? kindOf(hostname, zone) : null });
+  }
+  if (!hosts.some((h) => h.role === 'app')) problems.push('at least one host of role app is needed: the first one is the tenant\'s app_url');
+  if (!isTimeZone(r.timezone)) problems.push('the time zone is not an IANA zone name (Area/City) — there is no default: a default would be another firm\'s zone');
+  let id = null;
+  if (r.id !== undefined && r.id !== null) {
+    if (!Number.isSafeInteger(r.id) || r.id <= rules.IMPLICIT_ID) problems.push(`the tenant id must be a whole number above ${rules.IMPLICIT_ID}`);
+    else id = r.id;
+  }
+  const alertRecipients = r.alertRecipients == null ? '' : String(r.alertRecipients).trim();
+  if (alertRecipients !== '' && !alertRecipients.split(',').every((a) => EMAIL_RE.test(a.trim()))) problems.push('the alert recipients are not a comma-separated list of email addresses');
+  const request = problems.length ? null : Object.freeze({ slug, dbName, hosts: Object.freeze(hosts.map(Object.freeze)), timezone: r.timezone, id, alertRecipients, appUrl: `https://${hosts.find((h) => h.role === 'app').hostname}` });
+  return { request, problems };
+}
+
+// ── the connection: every statement bounded, every name written out ────────
+function sender(conn) {
+  return async (sql, params) => (await conn.query({ sql, values: params || [], timeout: STATEMENT_MS }))[0];
+}
+
+async function ledgerRows(ctx) {
+  if (ctx.tenantId == null) return new Map();
+  const rows = await ctx.send(`SELECT step, status, detail FROM ${ctx.m}.${q(LEDGER)} WHERE tenant_id = ?`, [ctx.tenantId]);
+  return new Map(rows.map((r) => [r.step, { status: r.status, detail: typeof r.detail === 'string' ? JSON.parse(r.detail) : r.detail }]));
+}
+
+/**
+ * Write one ledger row. `detail` is MERGED into what the row holds (a key set
+ * to null is removed), so a failure's code does not erase a resumed step's
+ * progress; null keeps it as it is.
+ */
+async function mark(ctx, step, status, detail = null) {
+  const done = status === 'running' ? null : 1;
+  await ctx.send(
+    `INSERT INTO ${ctx.m}.${q(LEDGER)} (tenant_id, step, status, started_at, finished_at, detail)
+     VALUES (?, ?, ?, UTC_TIMESTAMP(), IF(? IS NULL, NULL, UTC_TIMESTAMP()), ?)
+     ON DUPLICATE KEY UPDATE status = VALUES(status),
+       started_at = IF(VALUES(finished_at) IS NULL, VALUES(started_at), started_at),
+       finished_at = VALUES(finished_at), detail = IF(VALUES(detail) IS NULL, detail, JSON_MERGE_PATCH(COALESCE(detail, JSON_OBJECT()), VALUES(detail)))`,
+    [ctx.tenantId, step, status, done, detail == null ? null : JSON.stringify(detail)]);
+}
+
+/** The registry's tables this code needs, or the reason it cannot work. Read-only. */
+async function registryFault(ctx) {
+  const rows = await ctx.send(
+    'SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN (?)',
+    [ctx.masterDb, ['tenants', 'tenant_hosts', 'tenant_credentials', LEDGER]]);
+  const have = rows.map((r) => r.t);
+  if (!have.includes('tenants') || !have.includes('tenant_hosts') || !have.includes('tenant_credentials')) return `the registry ${ctx.masterDb} is not there — create it first: node scripts/ycMasterCreate.js`;
+  if (!have.includes(LEDGER)) return `the registry ${ctx.masterDb} has no ledger table — create it first: node scripts/ycMasterProvisioningLedger.js`;
+  return null;
+}
+
+async function tenantBySlug(ctx, slug) {
+  const rows = await ctx.send(`SELECT id, slug, db_name, status FROM ${ctx.m}.\`tenants\` WHERE slug = ?`, [slug]);
+  return rows.length ? { id: Number(rows[0].id), slug: rows[0].slug, db_name: rows[0].db_name, status: rows[0].status } : null;
+}
+
+async function schemaExists(ctx, name) {
+  const rows = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.schemata WHERE schema_name = ?', [name]);
+  return Number(rows[0].n) === 1;
+}
+
+async function objectCounts(ctx, name) {
+  const [t] = await ctx.send("SELECT COALESCE(SUM(table_type = 'BASE TABLE'), 0) AS tables, COALESCE(SUM(table_type = 'VIEW'), 0) AS views FROM information_schema.tables WHERE table_schema = ?", [name]);
+  const [g] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.triggers WHERE trigger_schema = ?', [name]);
+  return { tables: Number(t.tables), triggers: Number(g.n), views: Number(t.views) };
+}
+const sameCounts = (a, b) => !!a && !!b && a.tables === b.tables && a.triggers === b.triggers && a.views === b.views;
+
+// ── SEED: what a tenant's database holds before anyone has logged in ──────
+// Each value is typed here, taken from the request, a code default
+// (lib/settingsRegistry.js `default`) or generated — never another tenant's.
+function seedSettings(ctx) {
+  const registry = require('../../lib/settingsRegistry');                 // lazy: the registry pulls half of lib/
+  return [
+    // the tenant's own address: Cloud Tasks call back on it, every link is built on it
+    { key: 'app_url', value: ctx.request.appUrl, fixed: true },
+    // a FRESH app-to-self key: without a row a tenant other than 1 gets no Cloud Tasks (no env fallback)
+    { key: 'internal_api_key', secret: true, generate: () => require('../../lib/apiKeys').generateKey('yci_') },
+    { key: 'internal_api_key_prev', secret: true, value: '' },             // the rotation of routes/admin.apiKeys.js needs both rows
+    { key: 'storage_provider', value: String(registry.defaultOf('storage_provider') || '') },
+    { key: TIMEZONE_KEY, value: ctx.request.timezone, fixed: true },       // read by the contacts trigger of the template
+    { key: 'alert_recipients', value: ctx.request.alertRecipients },       // blank = alerts are recorded, nobody is mailed
+    { key: 'alert_from_email', value: '' },
+    { key: 'alert_critical_sms_to', value: '' },
+    { key: 'alert_cooldown_hours', value: '6' },
+    { key: 'alert_email_min_severity', value: 'error' },
+    { key: 'operator_access', value: '1' },                                // the firm's standing consent to operator support; read by nothing yet
+  ];
+}
+// users 0 = the Automations user (task_from 0 joins to it; the contacts trigger logs as it):
+// 'authorized' as in tenant 1, and unable to log in — no password, no email to reset one through.
+// users 1 = the OPERATOR superuser: seeded DISABLED and without a password — it cannot log
+// in until someone outside this code enables it (ref/TENANCY_RUNBOOK.md, P7).
+// Each has its user_secrets row (no hash, no link): a users row without one is what the
+// coming drop of the users copies refuses on.
+const SEED_USERS = Object.freeze([
+  Object.freeze({ user: SYSTEM_USER, username: 'automations', user_type: 1, user_real_name: 'Automations', user_name: 'Automations', user_fname: 'Automations', user_lname: '', user_initials: 'AU', user_auth: 'authorized', ringcentral: 0, roles: 'automation' }),
+  Object.freeze({ user: OPERATOR_USER, username: OPERATOR_USERNAME, user_type: 1, user_real_name: 'Platform Operator', user_name: 'Operator', user_fname: 'Platform', user_lname: 'Operator', user_initials: 'OP', user_auth: 'disabled', ringcentral: 0, roles: 'su' }),
+]);
+
+/**
+ * fn(conn) inside ONE transaction of the provisioning connection: committed
+ * when it returns, rolled back when it throws (and the throw goes on).
+ * `conn` is that connection in the shape lib/userSecrets.js writes on —
+ * query(sql, values) → [rows].
+ */
+async function withTransaction(ctx, fn) {
+  const conn = { query: async (sql, values) => [await ctx.send(sql, values)] };
+  await ctx.send('START TRANSACTION');
+  try {
+    const r = await fn(conn);
+    await ctx.send('COMMIT');
+    return r;
+  } catch (err) {
+    await ctx.send('ROLLBACK').catch(() => {});
+    throw err;
+  }
+}
+
+async function seedState(ctx) {
+  const db = ctx.request.dbName;
+  const missing = { settings: [], users: [], secrets: [], hosts: [] };
+  const problems = [];
+  const tables = await ctx.send("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN ('app_settings', 'users', 'user_secrets', 'hosts')", [db]);
+  if (tables.length !== 4) return { ready: false, missing, problems };
+  const wanted = seedSettings(ctx);
+  const rows = await ctx.send(`SELECT \`key\` AS k, \`value\` AS v FROM ${q(db)}.\`app_settings\` WHERE \`key\` IN (?)`, [wanted.map((s) => s.key)]);
+  const have = new Map(rows.map((r) => [r.k, r.v]));
+  for (const s of wanted) {
+    if (!have.has(s.key)) { missing.settings.push(s); continue; }
+    if (s.fixed && s.value !== undefined && have.get(s.key) !== s.value) problems.push(`setting ${s.key} holds another value than this request gives — this code never changes a row`);
+    if (s.generate && String(have.get(s.key) || '') === '') problems.push(`setting ${s.key} is blank`);
+  }
+  const users = await ctx.send(`SELECT \`user\` AS u, username FROM ${q(db)}.\`users\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)]);
+  const haveUser = new Map(users.map((r) => [Number(r.u), r.username]));
+  for (const u of SEED_USERS) {
+    if (!haveUser.has(u.user)) missing.users.push(u);
+    else if (haveUser.get(u.user) !== u.username) problems.push(`users row ${u.user} is not the seeded ${u.username} user`);
+  }
+  // Every users row has its user_secrets row (lib/userSecrets.js): the app reads credentials there, and a row with
+  // no hash is "no password — cannot sign in". The one statement here that names that table, and it only reads.
+  const withRow = new Set((await ctx.send(`SELECT \`user\` AS u FROM ${q(db)}.\`user_secrets\` WHERE \`user\` IN (?)`, [SEED_USERS.map((u) => u.user)])).map((r) => Number(r.u)));
+  for (const u of SEED_USERS) {
+    if (!withRow.has(u.user)) missing.secrets.push(u.user);
+    // a credentials row waiting for a user that is not there would become the seeded user's — whatever it holds
+    else if (!haveUser.has(u.user)) problems.push(`user_secrets holds a row for user ${u.user} and users has no such row — this code never changes a row`);
+  }
+  // the tenant's own `hosts` table (lib/publicHosts.js): a row per host of the request; a row someone switched off stays off
+  const wanted_hosts = ctx.request.hosts || [];
+  if (wanted_hosts.length) {
+    const own = await ctx.send(`SELECT hostname, role FROM ${q(db)}.\`hosts\` WHERE hostname IN (?)`, [wanted_hosts.map((h) => h.hostname)]);
+    const roleOf = new Map(own.map((r) => [String(r.hostname).toLowerCase(), r.role]));
+    for (const h of wanted_hosts) {
+      if (!roleOf.has(h.hostname)) missing.hosts.push(h);
+      else if (roleOf.get(h.hostname) !== h.role) problems.push(`the tenant's own hosts row ${h.hostname} has role ${roleOf.get(h.hostname)}, not ${h.role} — this code never changes a row`);
+    }
+  }
+  return { ready: true, missing, problems };
+}
+
+async function verifyFaults(ctx, { counts: compareCounts = true } = {}) {
+  const db = ctx.request.dbName;
+  const faults = [];
+  if (!await schemaExists(ctx, db)) return ['the schema does not exist'];
+  const led = await ledgerRows(ctx);
+  for (const name of STEP_NAMES.slice(0, -1)) if (!led.has(name) || led.get(name).status !== 'done') faults.push(`ledger: step ${name} is not done`);
+  const counts = await objectCounts(ctx, db);
+  const built = led.has('schema') && led.get('schema').detail ? led.get('schema').detail : null;
+  if (compareCounts && (!built || !sameCounts(counts, built))) faults.push(`the schema holds ${counts.tables} tables / ${counts.triggers} triggers / ${counts.views} views, not what the schema step built`);
+  const [left] = await ctx.send('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [db, LEFT_OUT_TABLE]);
+  if (Number(left.n) !== 0) faults.push(`the schema holds a \`${LEFT_OUT_TABLE}\` table`);
+  const seed = await seedState(ctx);
+  if (!seed.ready) faults.push('app_settings or users is missing');
+  for (const s of seed.missing.settings) faults.push(`setting ${s.key} is missing`);
+  for (const u of seed.missing.users) faults.push(`users row ${u.user} is missing`);
+  for (const id of seed.missing.secrets) if (!seed.missing.users.some((u) => u.user === id)) faults.push(`users row ${id} has no credentials row (user_secrets)`);
+  for (const h of seed.missing.hosts) faults.push(`host ${h.hostname} is missing from the tenant's own hosts table`);
+  faults.push(...seed.problems);
+  if (seed.ready) {
+    // what lib/publicHosts.js loads: with no such row the request entry answers 503 for this tenant on every host
+    const [live] = await ctx.send(`SELECT COUNT(*) AS n FROM ${q(db)}.\`hosts\` WHERE role IN ('public', 'app', 'portal') AND status = 'active'`);
+    if (Number(live.n) < 1) faults.push('the tenant\'s own hosts table holds no active row — every request on its hosts would be answered 503');
+    const [zone] = await ctx.send(`SELECT CONVERT_TZ(UTC_TIMESTAMP(), 'UTC', (SELECT \`value\` FROM ${q(db)}.\`app_settings\` WHERE \`key\` = ?)) IS NOT NULL AS ok`, [TIMEZONE_KEY]);
+    if (!Number(zone.ok)) faults.push(`the server does not know the tenant's time zone (setting ${TIMEZONE_KEY}) — are its named time zones loaded?`);
+  }
+  return faults;
+}
+
+const STEPS = Object.freeze([
+  {
+    name: 'validate',
+    what: () => 'validate the request',
+    async check(ctx) {
+      if (ctx.requestProblems.length) return { state: 'problem', text: ctx.requestProblems.join('; ') };
+      if (ctx.request.dbName === ctx.masterDb) return { state: 'problem', text: 'the tenant database and the registry schema are the same name' };
+      if (!await engineKnowsZone(ctx, ctx.request.timezone)) return { state: 'problem', text: ZONE_UNKNOWN(ctx.request.timezone) };
+      const [one] = await ctx.send(`SELECT slug, db_name FROM ${ctx.m}.\`tenants\` WHERE id = ?`, [rules.IMPLICIT_ID]);
+      if (one && (one.slug === ctx.request.slug || String(one.db_name).toLowerCase() === ctx.request.dbName)) return { state: 'problem', text: 'that slug or database is tenant 1\'s — tenant 1 is not created or changed here' };
+      if ((await ledgerRows(ctx)).has('abandoned')) return { state: 'problem', text: `tenant ${ctx.tenantId} was abandoned (its ledger says so): its slug and id stay used and it is not built again` };
+      if (ctx.validated) return { state: 'done' };       // this run judged it; its ledger row waits for the tenants row
+      const led = await ledgerRows(ctx);
+      return { state: led.has('validate') && led.get('validate').status === 'done' ? 'done' : 'todo' };
+    },
+    async run(ctx) { ctx.validated = true; return {}; },
+  },
+  {
+    name: 'registry',
+    what: (ctx) => `insert tenant ${ctx.tenantId} (${ctx.request.slug}, ${ctx.request.dbName}, provisioning) and ${ctx.request.hosts.length} host row(s), pending`,
+    async check(ctx) {
+      const { request } = ctx;
+      const rows = await ctx.send(`SELECT id, slug, db_name, status FROM ${ctx.m}.\`tenants\` ORDER BY id`);
+      const hostRows = await ctx.send(`SELECT hostname, tenant_id, role, kind, status FROM ${ctx.m}.\`tenant_hosts\` WHERE hostname IN (?)`, [request.hosts.map((h) => h.hostname)]);
+      const byName = new Map(hostRows.map((r) => [r.hostname, r]));
+      const mine = rows.find((r) => r.slug === request.slug);
+      const one = rows.find((r) => Number(r.id) === rules.IMPLICIT_ID);
+      if (!one) return { state: 'problem', text: 'the registry has no tenant 1 — create it first: node scripts/ycMasterCreate.js' };
+      if (mine && Number(mine.id) === rules.IMPLICIT_ID) return { state: 'problem', text: 'that slug is tenant 1\'s — tenant 1 is not created or changed here' };
+      // tenant 1 serves the hosts of its own `hosts` table whatever the registry says: none of them, in any status
+      const ownHost = await ownedByTenantOne(ctx, request.hosts.map((h) => h.hostname));
+      if (ownHost) return { state: 'problem', text: ownHost };
+      if (!mine) {
+        const taken = rows.find((r) => String(r.db_name).toLowerCase() === request.dbName);
+        if (taken) return { state: 'problem', text: `tenant ${taken.id} already holds the database name ${request.dbName}` };
+        if (request.id !== null && rows.some((r) => Number(r.id) === request.id)) return { state: 'problem', text: `tenant id ${request.id} is taken` };
+        if (hostRows.length) return { state: 'problem', text: `host ${hostRows[0].hostname} already belongs to tenant ${hostRows[0].tenant_id}` };
+        if (await schemaExists(ctx, request.dbName)) return { state: 'problem', text: `a schema named ${request.dbName} already exists — never adopted; pick another name or remove it by hand` };
+        if (rows.length === 1 && !ctx.allowSecondRow) {
+          if (ctx.apply) return { state: 'problem', text: SECOND_ROW_WARNING };
+          ctx.warn(SECOND_ROW_WARNING);
+        }
+        ctx.tenantId = request.id !== null ? request.id : Math.max(...rows.map((r) => Number(r.id))) + 1;
+        ctx.missingHosts = request.hosts;
+        ctx.insertTenant = true;
+        return { state: 'todo' };
+      }
+      if (mine.db_name !== request.dbName) return { state: 'problem', text: `tenant ${mine.id} (${mine.slug}) exists in database ${mine.db_name}, not ${request.dbName}` };
+      if (request.id !== null && Number(mine.id) !== request.id) return { state: 'problem', text: `the slug ${mine.slug} is tenant ${mine.id}, not ${request.id}` };
+      ctx.tenantId = Number(mine.id);
+      ctx.insertTenant = false;
+      ctx.missingHosts = [];
+      for (const h of request.hosts) {
+        const r = byName.get(h.hostname);
+        if (!r) { ctx.missingHosts.push(h); continue; }
+        if (Number(r.tenant_id) !== ctx.tenantId) return { state: 'problem', text: `host ${h.hostname} already belongs to tenant ${r.tenant_id}` };
+        if (r.role !== h.role || r.kind !== h.kind) return { state: 'problem', text: `host ${h.hostname} exists with other values (${r.role}, ${r.kind}); expected (${h.role}, ${h.kind})` };
+      }
+      return { state: ctx.missingHosts.length ? 'todo' : 'done' };
+    },
+    async run(ctx) {
+      await ctx.send('START TRANSACTION');
+      try {
+        // asked again at the write, inside its transaction: the check above ran before the first write of this run
+        const held = await heldElsewhere(ctx, ctx.missingHosts.map((h) => h.hostname), ctx.tenantId);
+        if (held) throw coded('HOST_HELD_ELSEWHERE', held);
+        if (ctx.insertTenant) await ctx.send(`INSERT INTO ${ctx.m}.\`tenants\` (id, slug, db_name, status) VALUES (?, ?, ?, 'provisioning')`, [ctx.tenantId, ctx.request.slug, ctx.request.dbName]);
+        for (const h of ctx.missingHosts) await ctx.send(`INSERT INTO ${ctx.m}.\`tenant_hosts\` (hostname, tenant_id, role, kind, status) VALUES (?, ?, ?, ?, 'pending')`, [h.hostname, ctx.tenantId, h.role, h.kind]);
+        await ctx.send('COMMIT');
+      } catch (err) {
+        await ctx.send('ROLLBACK').catch(() => {});
+        throw err;
+      }
+      return { tenant_id: ctx.tenantId, hosts: ctx.request.hosts.length };
+    },
+  },
+  {
+    name: 'database',
+    what: (ctx) => `create schema ${ctx.request.dbName}`,
+    async check(ctx) {
+      if (!await schemaExists(ctx, ctx.request.dbName)) return { state: 'todo' };
+      const led = await ledgerRows(ctx);
+      if (!led.has('database')) return { state: 'problem', text: `a schema named ${ctx.request.dbName} already exists and this ledger did not start it — never adopted; pick another name or remove it by hand` };
+      return { state: 'done' };
+    },
+    async run(ctx) {
+      await ctx.send(`CREATE DATABASE ${q(ctx.request.dbName)} DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
+      return {};
+    },
+  },
+  {
+    name: 'schema',
+    what: (ctx) => `load the schema template (${ctx.template.statements.length} statements: ${ctx.template.counts.tables} tables, ${ctx.template.counts.triggers} triggers, ${ctx.template.counts.views} view(s))`,
+    async check(ctx) {
+      const db = ctx.request.dbName;
+      if (!await schemaExists(ctx, db)) return { state: 'todo' };
+      const led = (await ledgerRows(ctx)).get('schema');
+      const counts = await objectCounts(ctx, db);
+      if (!led) {
+        if (counts.tables + counts.triggers + counts.views !== 0) return { state: 'problem', text: `schema ${db} holds objects this ledger did not create` };
+        return { state: 'todo' };
+      }
+      const detail = led.detail || {};
+      if (led.status === 'done') {
+        // a tenant that has been activated has had migrations since: its counts are its own, not the template's
+        if (!ctx.lived && !sameCounts(counts, detail)) return { state: 'problem', text: `schema ${db} no longer holds what the schema step built (${counts.tables} tables / ${counts.triggers} triggers / ${counts.views} views)` };
+        return { state: 'done' };
+      }
+      if (detail.hash && detail.hash !== ctx.template.hash) {
+        return { state: 'problem', text: `ref/database.sql changed after ${detail.applied || 0} of ${detail.of || '?'} statements had run — the half-built schema ${db} cannot be resumed: drop it by hand, delete its ledger rows (database, schema), run again` };
+      }
+      ctx.schemaApplied = Number(detail.applied) || 0;
+      return { state: 'todo' };
+    },
+    async run(ctx) {
+      const { statements, counts, hash } = ctx.template;
+      const from = ctx.schemaApplied || 0;
+      let first = true;                    // the first statement of the template this run really sends
+      const [before] = await ctx.send('SELECT @@SESSION.sql_mode AS mode, @@SESSION.time_zone AS zone, @@SESSION.collation_connection AS coll');
+      await ctx.send(`USE ${q(ctx.request.dbName)}`);
+      try {
+        for (let i = 0; i < statements.length; i += 1) {
+          const s = statements[i];
+          if (s.kind === 'set') { await ctx.send(s.sql); continue; }      // session state: every run needs it again
+          if (i < from) continue;
+          try {
+            await ctx.send(s.sql);
+          } catch (err) {
+            // only the ONE statement at the resume point may have run already (DDL is atomic; the ledger is written
+            // after it) — also when that is statement 0: the run died right after its first CREATE
+            if (!(first && ALREADY_THERE.includes(err && err.code))) throw err;
+          }
+          first = false;
+          await mark(ctx, 'schema', 'running', { applied: i + 1, of: statements.length, hash });
+        }
+      } finally {
+        await ctx.send('SET SESSION sql_mode = ?, time_zone = ?, foreign_key_checks = 1', [before.mode, before.zone]).catch(() => {});
+        await ctx.send(`SET NAMES utf8mb4 COLLATE ${String(before.coll).replace(/[^A-Za-z0-9_]/g, '')}`).catch(() => {});
+      }
+      return { applied: statements.length, of: statements.length, hash, ...counts };
+    },
+  },
+  {
+    name: 'seed',
+    what: () => `seed ${SEED_USERS.length} users (Automations 0, the operator ${OPERATOR_USER} — disabled, no password — each with its credentials row), the settings a tenant starts with and its own hosts rows`,
+    async check(ctx) {
+      const s = await seedState(ctx);
+      if (s.problems.length) return { state: 'problem', text: s.problems.join('; ') };
+      ctx.seedMissing = s.missing;
+      return { state: s.ready && !s.missing.settings.length && !s.missing.users.length && !s.missing.secrets.length && !s.missing.hosts.length ? 'done' : 'todo' };
+    },
+    async run(ctx) {
+      const db = ctx.request.dbName;
+      const { settings, users, secrets, hosts } = ctx.seedMissing;
+      const [before] = await ctx.send('SELECT @@SESSION.sql_mode AS mode');
+      // users.user is AUTO_INCREMENT: without this mode a row written as 0 is stored under the next number
+      await ctx.send("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
+      // lib/userSecrets.js names its tables without a schema: this connection's default is the tenant's from here on
+      await ctx.send(`USE ${q(db)}`);
+      try {
+        await withTransaction(ctx, async (conn) => {
+          for (const u of users) {
+            const cols = Object.keys(u);
+            await ctx.send(`INSERT INTO ${q(db)}.\`users\` (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => u[c]));
+          }
+          // the credentials row of each seeded user, made by the app's own writer: no hash, no link. Only for a
+          // user that has none — the writer would put NULL over a password someone has since been given.
+          for (const id of secrets) await createCredentials(conn, id, null);
+          if (settings.some((s) => s.key === TIMEZONE_KEY) && !await engineKnowsZone(ctx, ctx.request.timezone)) throw coded('ZONE_UNKNOWN_TO_SERVER', ZONE_UNKNOWN(ctx.request.timezone));
+          for (const s of settings) {
+            await ctx.send(`INSERT INTO ${q(db)}.\`app_settings\` (\`key\`, \`value\`, is_secret, is_editable) VALUES (?, ?, ?, 0)`, [s.key, s.generate ? s.generate() : s.value, s.secret ? 1 : 0]);
+          }
+          const held = await heldElsewhere(ctx, hosts.map((h) => h.hostname), ctx.tenantId);
+          if (held) throw coded('HOST_HELD_ELSEWHERE', held);
+          // the first public host of a tenant that has no primary yet is the one its links are minted on
+          let [{ n: primaries }] = await ctx.send(`SELECT COUNT(*) AS n FROM ${q(db)}.\`hosts\` WHERE role = 'public' AND is_primary = 1 AND brand_id IS NULL`);
+          for (const h of hosts) {
+            const primary = h.role === 'public' && Number(primaries) === 0 ? 1 : 0;
+            if (primary) primaries = 1;
+            await ctx.send(`INSERT INTO ${q(db)}.\`hosts\` (hostname, role, is_primary, redirect_to_primary, brand_id, status) VALUES (?, ?, ?, 0, NULL, 'active')`, [h.hostname, h.role, primary]);
+          }
+        });
+      } finally {
+        await ctx.send('SET SESSION sql_mode = ?', [before.mode]).catch(() => {});
+      }
+      return { settings: settings.map((s) => s.key), users: users.map((u) => u.user), credentials_rows: secrets.length, own_hosts: hosts.length };
+    },
+  },
+  {
+    name: 'verify',
+    what: () => 'verify the schema, the seeded rows and the ledger',
+    async check(ctx) {
+      // done only while it still holds: a tenant that lost something since is verified AGAIN
+      // (after the steps before this one have put back what they can), and that run says what is wrong
+      const led = (await ledgerRows(ctx)).get('verify');
+      if (!led || led.status !== 'done') return { state: 'todo' };
+      return (await verifyFaults(ctx, { counts: !ctx.lived })).length ? { state: 'todo' } : { state: 'done' };
+    },
+    async run(ctx) {
+      const faults = await verifyFaults(ctx, { counts: !ctx.lived });
+      if (faults.length) throw failure('VERIFY_FAILED', faults.join('; '));
+      return await objectCounts(ctx, ctx.request.dbName);
+    },
+  },
+]);
+
+function context(conn, { masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  if (!/^[a-z0-9_]{1,64}$/.test(String(masterDb))) throw failure('BAD_MASTER', `the registry schema name "${masterDb}" is not lower-case [a-z0-9_] (1-64)`);
+  return { conn, send: sender(conn), masterDb, m: q(masterDb), log, tenantId: null };
+}
+
+/**
+ * CHECK (default: SELECTs only) or apply. → { ok, tenantId, steps: [{ name,
+ * state }], ran: [names], pending: number of steps left, warnings: [text] }. Logs one line per
+ * step; the caller prints the GO / NO-GO line from the result (`problem` is
+ * the reason of a NO-GO).
+ */
+async function provision(conn, input, { apply = false, masterDb = DEFAULT_MASTER, platformZone = null, allowSecondRow = false, dumpPath = DUMP_PATH, log = console.log } = {}) {
+  const ctx = context(conn, { masterDb, log });
+  const v = validateRequest(input, { platformZone });
+  ctx.request = v.request;
+  ctx.requestProblems = v.problems;
+  ctx.allowSecondRow = !!allowSecondRow;
+  const out = { ok: false, tenantId: null, steps: [], ran: [], pending: 0, problem: null, warnings: [] };
+  if (v.problems.length) {
+    for (const p of v.problems) log(`  ✗ ${p}`);
+    out.problem = `${v.problems.length} problem(s) in the request`;
+    return out;
+  }
+  const notReady = await registryFault(ctx);
+  if (notReady) { log(`  ✗ ${notReady}`); out.problem = 'the registry is not ready'; return out; }
+  ctx.template = buildTemplate(fs.readFileSync(dumpPath, 'utf8'));
+  // the row may exist already (a run being resumed): the ledger is read by its id
+  const existing = await tenantBySlug(ctx, ctx.request.slug);
+  if (existing) ctx.tenantId = existing.id;
+  ctx.lived = !!existing && existing.status !== 'provisioning';      // active or suspended: it has been in use
+  ctx.apply = !!apply;
+  ctx.warn = (text) => { if (!out.warnings.includes(text)) { out.warnings.push(text); log(`  ! WARNING: ${text}`); } };
+  // EVERY step's check before anything is written: one that says `problem` stops the run here
+  for (const step of STEPS) {
+    const c = await step.check(ctx);
+    out.tenantId = ctx.tenantId;
+    if (c.state === 'problem') {
+      log(`  ✗ ${step.name}: ${c.text}`);
+      out.steps.push({ name: step.name, state: 'problem' });
+      out.problem = `step ${step.name}`;
+      return out;
+    }
+    if (apply) continue;
+    if (c.state === 'done') log(`  = ${step.name}: done`);
+    else { log(`  would: ${step.what(ctx)}`); out.pending += 1; }
+    out.steps.push({ name: step.name, state: c.state });
+  }
+  if (!apply) { out.ok = true; return out; }
+  const held = await withLock(ctx, () => applySteps(ctx, out, log));
+  if (held.locked) { log(`  ✗ ${LOCKED}`); out.problem = 'the provisioning lock is held'; }
+  return out;
+}
+
+/** The apply half of provision(): each step checked again, run when it is not done, checked again. Fills `out`. */
+async function applySteps(ctx, out, log) {
+  const apply = true;
+  const unrecorded = [];                 // steps finished before the tenants row existed (the ledger's foreign key)
+  let lockSet = false;
+  for (const step of STEPS) {
+    let c = await step.check(ctx);
+    out.tenantId = ctx.tenantId;
+    if (c.state === 'problem') {
+      log(`  ✗ ${step.name}: ${c.text}`);
+      out.steps.push({ name: step.name, state: 'problem' });
+      out.problem = `step ${step.name}`;
+      return out;
+    }
+    if (c.state === 'done') {
+      // a run that stopped between a step's result and its ledger row: the result is there, the record is written now
+      if (apply && ctx.tenantId != null && await tenantBySlug(ctx, ctx.request.slug)) {
+        const led = (await ledgerRows(ctx)).get(step.name);
+        if (!led || led.status !== 'done') await mark(ctx, step.name, 'done', { code: null });
+      }
+      log(`  = ${step.name}: done`);
+      out.steps.push({ name: step.name, state: 'done' });
+      continue;
+    }
+    if (!lockSet) { await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`); lockSet = true; }
+    const rowThere = !!(await tenantBySlug(ctx, ctx.request.slug));
+    try {
+      if (rowThere) await mark(ctx, step.name, 'running');
+      const detail = await step.run(ctx);
+      if (rowThere || await tenantBySlug(ctx, ctx.request.slug)) {
+        for (const u of unrecorded.splice(0)) await mark(ctx, u.name, 'done', u.detail);
+        await mark(ctx, step.name, 'done', { ...(detail || {}), code: null });
+      } else unrecorded.push({ name: step.name, detail: detail || {} });
+    } catch (err) {
+      const code = err && err.code ? String(err.code).slice(0, 64) : 'ERROR';
+      if (rowThere) await mark(ctx, step.name, 'failed', { code }).catch(() => {});
+      // these three build their own text (names and counts): an engine's text is never printed
+      log(`  ✗ ${step.name}: failed (${code})${['VERIFY_FAILED', 'HOST_HELD_ELSEWHERE', 'ZONE_UNKNOWN_TO_SERVER'].includes(code) ? ` — ${err.message}` : ''}`);
+      out.steps.push({ name: step.name, state: 'failed' });
+      out.problem = `step ${step.name} failed (${code})`;
+      out.failed = true;
+      return out;
+    }
+    c = await step.check(ctx);            // the end state, read again
+    if (c.state !== 'done') {
+      log(`  ✗ ${step.name}: ran, and its result is not there${c.text ? ` (${c.text})` : ''}`);
+      out.steps.push({ name: step.name, state: 'problem' });
+      out.problem = `step ${step.name} did not hold`;
+      out.failed = true;
+      return out;
+    }
+    log(`  ✓ ${step.name}: ${step.what(ctx)}`);
+    out.steps.push({ name: step.name, state: 'done' });
+    out.ran.push(step.name);
+  }
+  out.tenantId = ctx.tenantId;
+  out.ok = true;
+  return out;
+}
+
+/** The account names of a tenant: `<prefix><id>_<role>`. */
+function accountNames(tenantId, prefix = 'yc_t') {
+  const names = {};
+  for (const role of CREDENTIAL_ROLES) {
+    names[role] = `${prefix}${tenantId}_${role}`;
+    if (!ACCOUNT_RE.test(names[role])) throw failure('BAD_ACCOUNT', 'the account prefix must give names of 1-32 characters of [A-Za-z0-9_]');
+  }
+  return names;
+}
+
+/**
+ * `conn`, read as lib/roGrants.js reads a connection that has `dbName` selected: its one question about where it is
+ * (whoIs) is answered with `dbName`, every other statement goes to the server as it is. The operator's connection
+ * has no database selected and a CHECK sends SELECTs only, so it is not given one with USE. If roGrants asks in
+ * other words, the answer comes from the server (no database) and roGrants refuses: nothing is printed.
+ */
+function asDatabase(conn, dbName) {
+  return {
+    query: async (sql, values) => {
+      if (sql === 'SELECT DATABASE() AS db, CURRENT_USER() AS user') {
+        const [[me]] = await conn.query({ sql: 'SELECT CURRENT_USER() AS user', timeout: STATEMENT_MS });
+        return [[{ db: dbName, user: me.user }]];
+      }
+      return conn.query({ sql, values, timeout: STATEMENT_MS });
+    },
+  };
+}
+
+/**
+ * The CREATE USER / GRANT statements of a tenant's three accounts — TEXT, for
+ * a person to run as root; nothing here runs them. Each account is granted on
+ * the tenant's own schema only. The ro account is granted each table by name,
+ * the tables lib/roGrants.js withholds left out; the app account may pass its rights on this schema on. The report account's per-column grants are
+ * those of scripts/reportGrantUserProvision.js (the report manifest), built
+ * from the tenant's schema — so they exist only once the schema does.
+ * → { names: { app, ro, report }, statements: [text], notes: [text] }
+ */
+async function accountStatements(conn, { tenantId, dbName, userHost = '%', prefix = 'yc_t' }) {
+  if (!ACCOUNT_HOST_RE.test(userHost)) throw failure('BAD_ACCOUNT', 'the account host is not an account host');
+  const names = accountNames(tenantId, prefix);
+  const account = (role) => `'${names[role]}'@'${userHost}'`;
+  const statements = [];
+  const notes = [];
+  for (const role of CREDENTIAL_ROLES) statements.push(`CREATE USER ${account(role)} IDENTIFIED BY '<a new password for the ${role} account>';`);
+  // app: WITH GRANT OPTION — the service, signed in as this account, grants the read-only account a table a later
+  // migration adds (lib/roGrants.js reconcile). MySQL cannot limit the option to SELECT: the account can pass on any
+  // right it holds on THIS database, and holds none on another.
+  statements.push(`GRANT ALL PRIVILEGES ON ${grantDb(dbName)}.* TO ${account('app')} WITH GRANT OPTION;`);
+  // ro: SELECT on each table and view lib/roGrants.js classifies as readable, whole, from the schema AS IT IS (the
+  // classification reads column names and view definitions, which only a built schema has). Nothing on the database.
+  const roGrants = require('../../lib/roGrants');                         // lazy: its own requires load the guard's lists
+  const full = await roGrants.seenBy(asDatabase(conn, dbName));
+  if (full.db !== dbName) throw failure('RO_GRANTS_OTHER_DATABASE', `lib/roGrants.js looked at ${full.db}, not ${dbName}`);
+  const cls = roGrants.classify(full);
+  for (const sql of roGrants.grantStatements(cls.tables, dbName, account('ro'))) statements.push(`${sql};`);
+  if (!full.tables.length) notes.push(`the ro account has NO grant yet: ${dbName} has no tables — print again once the schema step is done`);
+  else {
+    notes.push(`the ro account is granted ${cls.tables.length} table(s) and view(s) one by one; not granted (lib/roGrants.js): ${cls.withheld.map((w) => (w.why === 'listed' ? w.name : `${w.name} (${w.why})`)).join(', ') || 'none'}. A table added to ${dbName} later is granted by the service itself, as the app account`);
+    const missing = roGrants.WITHHELD.filter((t) => !full.tables.some((n) => n.toLowerCase() === t));
+    if (missing.length) notes.push(`${dbName} has no table ${missing.join(', ')} — the schema step is not done: print again once it is`);
+  }
+  const report = require('../../scripts/reportGrantUserProvision');       // lazy: a script module, loaded for its two pure builders
+  const { plan, errors } = await report.buildPlan({ query: (sql, params) => conn.query({ sql, values: params, timeout: STATEMENT_MS }) }, dbName);
+  if (errors.length) notes.push(`the report account's grants are NOT complete: ${errors.length} table(s) of the report manifest are missing from ${dbName} — print again once the schema step is done`);
+  statements.push(...report.grantStatements(plan, dbName, account('report')));
+  return { names, statements, notes };
+}
+
+async function credentialRoles(ctx, tenantId) {
+  const rows = await ctx.send(`SELECT role FROM ${ctx.m}.\`tenant_credentials\` WHERE tenant_id = ? ORDER BY role`, [tenantId]);
+  return rows.map((r) => r.role);
+}
+
+/**
+ * Encrypt and store the three accounts' passwords. CHECK by default: the
+ * input is judged, each account is PROVEN to log in to the tenant's database
+ * (`login`, scripts/tenants.js connectLogin — a password that does not open the account is
+ * never stored), and what an apply would store or replace is said; nothing is
+ * written. credentials: { app: { username, password }, ro: {…}, report: {…} }
+ * — all three, each time. `cipher` is lib/masterCredentials.js (encrypt /
+ * decrypt bound to the row: tenant id, role, username). An apply upserts the
+ * three rows, reads them back and decrypts them INSIDE the transaction (a
+ * row that does not decrypt to what was given rolls all three back), and
+ * records ledger step `credentials`. → { ok, problem, tenantId, pending }
+ */
+async function storeCredentials(conn, { slug, credentials, cipher, login, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  const ctx = context(conn, { masterDb, log });
+  const t = await tenantBySlug(ctx, String(slug || ''));
+  if (!t) return { ok: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, problem: 'tenant 1 keeps its credentials in the service\'s environment — it has no row', tenantId: t.id };
+  if (!cipher || typeof cipher.encrypt !== 'function' || typeof cipher.decrypt !== 'function') return { ok: false, problem: 'no credential cipher (lib/masterCredentials.js)', tenantId: t.id };
+  if (typeof login !== 'function') return { ok: false, problem: 'no way to prove that the accounts log in', tenantId: t.id };
+  const given = credentials && typeof credentials === 'object' ? credentials : {};
+  for (const role of CREDENTIAL_ROLES) {
+    const c = given[role];
+    if (!c || typeof c.username !== 'string' || !ACCOUNT_RE.test(c.username)) return { ok: false, problem: `the ${role} account's name is missing or not 1-32 characters of [A-Za-z0-9_]`, tenantId: t.id };
+    if (typeof c.password !== 'string' || c.password === '') return { ok: false, problem: `the ${role} account's password is missing`, tenantId: t.id };
+  }
+  ctx.tenantId = t.id;
+  // the proof: each account, with the password given, opens the tenant's database
+  for (const role of CREDENTIAL_ROLES) {
+    try {
+      await login({ user: given[role].username, password: given[role].password, database: t.db_name });
+    } catch (err) {
+      return { ok: false, problem: `the ${role} account ${given[role].username} does not log in to ${t.db_name} with the password given (${err && err.code ? String(err.code).slice(0, 64) : 'ERROR'}) — nothing was written`, tenantId: t.id };
+    }
+    log(`  ✓ ${role}: account ${given[role].username} logs in to ${t.db_name}`);
+  }
+  const have = await credentialRoles(ctx, t.id);
+  for (const role of CREDENTIAL_ROLES) log(`  ${apply ? 'will' : 'would'}: ${have.includes(role) ? 'REPLACE the stored' : 'store the'} ${role} credential (account ${given[role].username})`);
+  log(`  tenant ${t.id} (${t.slug}) is ${t.status}${t.status === 'provisioning' ? '' : ' — the service takes the stored rows at its next registry load and then retires this tenant\'s open pools (also when the same password is stored again: each store writes a new ciphertext); a retired pool finishes its work and the next ask opens a new one'}`);
+  if (!apply) return { ok: true, problem: null, tenantId: t.id, pending: 1 };
+  const rows = [];
+  try {
+    for (const role of CREDENTIAL_ROLES) rows.push([role, given[role].username, cipher.encrypt(given[role].password, { tenantId: t.id, role, username: given[role].username })]);
+  } catch (err) {
+    return { ok: false, problem: `the cipher refused (${err && err.code ? err.code : 'ERROR'})`, tenantId: t.id };
+  }
+  const held = await withLock(ctx, async () => {
+    await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`);
+    await mark(ctx, 'credentials', 'running');
+    await ctx.send('START TRANSACTION');
+    let good = false;
+    try {
+      for (const [role, username, enc] of rows) {
+        await ctx.send(`INSERT INTO ${ctx.m}.\`tenant_credentials\` (tenant_id, role, username, password_enc) VALUES (?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE username = VALUES(username), password_enc = VALUES(password_enc)`, [t.id, role, username, enc]);
+      }
+      // read back before the commit: each row decrypts, for its own row, to what was given
+      const back = await ctx.send(`SELECT role, username, password_enc FROM ${ctx.m}.\`tenant_credentials\` WHERE tenant_id = ?`, [t.id]);
+      good = back.length === CREDENTIAL_ROLES.length;
+      for (const r of back) {
+        try { if (cipher.decrypt(r.password_enc, { tenantId: t.id, role: r.role, username: r.username }) !== (given[r.role] || {}).password) good = false; } catch (_) { good = false; }
+      }
+      await ctx.send(good ? 'COMMIT' : 'ROLLBACK');
+    } catch (err) {
+      await ctx.send('ROLLBACK').catch(() => {});
+      await mark(ctx, 'credentials', 'failed', { code: err && err.code ? String(err.code).slice(0, 64) : 'ERROR' }).catch(() => {});
+      return { ok: false, problem: `the rows were not written (${err && err.code ? err.code : 'ERROR'})`, tenantId: t.id };
+    }
+    if (!good) {
+      await mark(ctx, 'credentials', 'failed', { code: 'READ_BACK' }).catch(() => {});
+      return { ok: false, problem: 'the rows did not decrypt to what was given — rolled back, nothing was written', tenantId: t.id };
+    }
+    await mark(ctx, 'credentials', 'done', { roles: [...CREDENTIAL_ROLES] });
+    for (const role of CREDENTIAL_ROLES) log(`  ✓ ${role}: stored for account ${given[role].username}`);
+    return { ok: true, problem: null, tenantId: t.id, pending: 0 };
+  });
+  return held.locked ? { ok: false, problem: LOCKED, tenantId: t.id } : held.value;
+}
+
+/** What stands between a tenant and `active`: [] when nothing does. Read-only. */
+async function activationFaults(ctx, t) {
+  const faults = [];
+  const led = await ledgerRows(ctx);
+  if (led.has('abandoned')) faults.push('the tenant was abandoned (its ledger says so)');
+  for (const name of [...STEP_NAMES, 'credentials']) if (!led.has(name) || led.get(name).status !== 'done') faults.push(`ledger: step ${name} is not done`);
+  const roles = await credentialRoles(ctx, t.id);
+  for (const role of CREDENTIAL_ROLES) if (!roles.includes(role)) faults.push(`no stored credential for the ${role} account`);
+  const hosts = await ctx.send(`SELECT hostname, role, status FROM ${ctx.m}.\`tenant_hosts\` WHERE tenant_id = ?`, [t.id]);
+  if (!hosts.some((h) => h.role === 'app' && h.status !== 'off')) faults.push('no app host row');
+  // tenant 1 may have been given one of these names since they were reserved
+  const held = await heldElsewhere(ctx, hosts.filter((h) => h.status !== 'off').map((h) => h.hostname), t.id);
+  if (held) faults.push(held);
+  return { faults, hosts };
+}
+
+/**
+ * provisioning → active (its 'pending' hosts → active), or suspended → active.
+ * CHECK by default. Refuses unless the ledger is complete (every step and
+ * `credentials`) and all three credentials are stored. → { ok, changed, problem, tenantId }
+ */
+async function activate(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  const ctx = context(conn, { masterDb, log });
+  const t = await tenantBySlug(ctx, String(slug || ''));
+  if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 is not managed here', tenantId: t.id };
+  ctx.tenantId = t.id;
+  const { faults, hosts } = await activationFaults(ctx, t);
+  // the tenant's database as it is NOW (the request's own values are not known here: presence only)
+  ctx.request = { dbName: t.db_name, appUrl: undefined, timezone: undefined, alertRecipients: '' };
+  // the object counts are compared with what the schema step built for the FIRST activation only:
+  // a tenant that has lived has had migrations, and must still come back from suspended
+  if (!faults.length) faults.push(...await verifyFaults(ctx, { counts: t.status === 'provisioning' }));
+  if (faults.length) {
+    for (const f of faults) log(`  ✗ ${f}`);
+    return { ok: false, changed: false, problem: `${faults.length} thing(s) missing`, tenantId: t.id };
+  }
+  const pending = hosts.filter((h) => h.status === 'pending');
+  if (t.status === 'active' && !pending.length) { log('  = active already'); return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 0 }; }
+  log(`  ${apply ? 'will' : 'would'}: set tenant ${t.id} (${t.slug}) ${t.status} → active${pending.length ? ` and ${pending.length} host row(s) pending → active` : ''}`);
+  if (!apply) return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 1 };
+  const held = await withLock(ctx, async () => {
+    await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`);
+    await mark(ctx, 'activate', 'running');
+    await ctx.send('START TRANSACTION');
+    try {
+      const held = await heldElsewhere(ctx, hosts.filter((h) => h.status !== 'off').map((h) => h.hostname), t.id);
+      if (held) throw coded('HOST_HELD_ELSEWHERE', held);
+      await ctx.send(`UPDATE ${ctx.m}.\`tenants\` SET status = 'active' WHERE id = ? AND status = ?`, [t.id, t.status]);
+      await ctx.send(`UPDATE ${ctx.m}.\`tenant_hosts\` SET status = 'active' WHERE tenant_id = ? AND status = 'pending'`, [t.id]);
+      await ctx.send('COMMIT');
+    } catch (err) {
+      await ctx.send('ROLLBACK').catch(() => {});
+      await mark(ctx, 'activate', 'failed', { code: err && err.code ? String(err.code).slice(0, 64) : 'ERROR' }).catch(() => {});
+      return { ok: false, changed: false, problem: `not written (${err && err.code ? err.code : 'ERROR'})`, tenantId: t.id };
+    }
+    const now = await tenantBySlug(ctx, t.slug);
+    const left = await ctx.send(`SELECT COUNT(*) AS n FROM ${ctx.m}.\`tenant_hosts\` WHERE tenant_id = ? AND status = 'pending'`, [t.id]);
+    if (!now || now.status !== 'active' || Number(left[0].n) !== 0) {
+      await mark(ctx, 'activate', 'failed', { code: 'READ_BACK' }).catch(() => {});
+      return { ok: false, changed: true, problem: 'the end state is not active', tenantId: t.id };
+    }
+    await mark(ctx, 'activate', 'done', { hosts: pending.length });
+    log(`  ✓ tenant ${t.id} (${t.slug}) is active`);
+    return { ok: true, changed: true, problem: null, tenantId: t.id, pending: 0 };
+  });
+  return held.locked ? { ok: false, changed: false, problem: LOCKED, tenantId: t.id } : held.value;
+}
+
+/** active → suspended (live, its scheduled jobs do not run). CHECK by default. Never tenant 1: a load that finds it not active is refused whole. */
+async function suspend(conn, { slug, apply = false, masterDb = DEFAULT_MASTER, log = console.log } = {}) {
+  const ctx = context(conn, { masterDb, log });
+  const t = await tenantBySlug(ctx, String(slug || ''));
+  if (!t) return { ok: false, changed: false, problem: `no tenant with the slug "${String(slug || '').slice(0, 63)}"`, tenantId: null };
+  if (t.id === rules.IMPLICIT_ID) return { ok: false, changed: false, problem: 'tenant 1 cannot be suspended: every registry load would be refused (implicit_not_active)', tenantId: t.id };
+  if (t.status === 'suspended') { log('  = suspended already'); return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 0 }; }
+  if (t.status !== 'active') return { ok: false, changed: false, problem: `tenant ${t.id} is ${t.status}, not active`, tenantId: t.id };
+  log(`  ${apply ? 'will' : 'would'}: set tenant ${t.id} (${t.slug}) active → suspended`);
+  if (!apply) return { ok: true, changed: false, problem: null, tenantId: t.id, pending: 1 };
+  const held = await withLock(ctx, async () => {
+    await ctx.send(`SET SESSION lock_wait_timeout = ${LOCK_WAIT_S}`);
+    await ctx.send(`UPDATE ${ctx.m}.\`tenants\` SET status = 'suspended' WHERE id = ? AND status = 'active'`, [t.id]);
+    const now = await tenantBySlug(ctx, t.slug);
+    if (!now || now.status !== 'suspended') return { ok: false, changed: false, problem: 'the end state is not suspended', tenantId: t.id };
+    log(`  ✓ tenant ${t.id} (${t.slug}) is suspended`);
+    return { ok: true, changed: true, problem: null, tenantId: t.id, pending: 0 };
+  });
+  return held.locked ? { ok: false, changed: false, problem: LOCKED, tenantId: t.id } : held.value;
+}
+
+/** Every tenant row with its host count. Read-only. */
+async function list(conn, { masterDb = DEFAULT_MASTER } = {}) {
+  const ctx = context(conn, { masterDb });
+  return ctx.send(
+    `SELECT t.id, t.slug, t.db_name, t.status,
+            (SELECT COUNT(*) FROM ${ctx.m}.\`tenant_hosts\` h WHERE h.tenant_id = t.id AND h.status = 'active') AS active_hosts,
+            (SELECT COUNT(*) FROM ${ctx.m}.\`tenant_hosts\` h WHERE h.tenant_id = t.id) AS hosts
+       FROM ${ctx.m}.\`tenants\` t ORDER BY t.id`);
+}
+
+/** One tenant: its row, hosts, ledger and which credential roles are stored (never a value). Read-only. */
+async function status(conn, { slug, masterDb = DEFAULT_MASTER } = {}) {
+  const ctx = context(conn, { masterDb });
+  const t = await tenantBySlug(ctx, String(slug || ''));
+  if (!t) return null;
+  ctx.tenantId = t.id;
+  const hosts = await ctx.send(`SELECT hostname, role, kind, status FROM ${ctx.m}.\`tenant_hosts\` WHERE tenant_id = ? ORDER BY hostname`, [t.id]);
+  const led = await ledgerRows(ctx);
+  const steps = [...STEP_NAMES, 'credentials', 'activate'].map((name) => ({ name, status: led.has(name) ? led.get(name).status : 'not started' }));
+  return { tenant: t, hosts, steps, credentialRoles: await credentialRoles(ctx, t.id) };
+}
+
+module.exports = Object.freeze({
+  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, list, status,
+  STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, kindOf,
+});

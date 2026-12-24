@@ -53,6 +53,7 @@ const U = require('../lib/userSecrets');
 
 const ROOT = path.join(__dirname, '..');
 const HOME = 'lib/userSecrets.js';
+const PROVISION = 'services/platform/provisionTenant.js';   // a new tenant's seeded users (tenancy T8e)
 const dirWalk = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
   const rel = `${dir}/${e.name}`;
   if (e.isDirectory()) return e.name === 'node_modules' ? [] : dirWalk(rel);
@@ -88,7 +89,8 @@ const keyName = (n) => ((n.type === 'ObjectProperty' || n.type === 'ObjectMethod
 /** How often a source names one of the columns in a string or as an object key. */
 const named = (ns) => [...texts(ns), ...ns.map(([n]) => keyName(n))].reduce((k, s) => k + (s.match(NAMES) || []).length, 0);
 
-const T = '(?:`?\\w+`?\\.)?`?users`?(?![\\w$])';
+// a schema is a name or, in a template, whatever is put in (${…}): provisioning writes `${schema}`.`users`
+const T = '(?:(?:`?\\w+`?|\\$\\{…\\})\\.)?`?users`?(?![\\w$])';
 /** Statements that read whole users rows: a `*` (not COUNT(*)) before a FROM or JOIN of users. */
 const wholeRows = (ns) => texts(ns).filter((s) => {
   const m = new RegExp(`\\b(?:FROM|JOIN|,)\\s*${T}(?:\\s+(?:AS\\s+)?(?!WHERE|ON|SET|JOIN|LEFT|ORDER|LIMIT)(\\w+))?`, 'i').exec(s);
@@ -172,7 +174,16 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
   });
 
   test('only the helper names the table', () => {
-    expect(FILES.filter((f) => /\buser_secrets\b/.test(texts(AST[f]).join('\n'))).sort()).toEqual(['lib/sqlGuard.js', HOME]);
+    expect(FILES.filter((f) => /\buser_secrets\b/.test(texts(AST[f]).join('\n'))).sort()).toEqual(['lib/sqlGuard.js', HOME, PROVISION]);
+    // provisioning a tenant READS which seeded users have a row (its check sends SELECTs only, in a schema it names):
+    // these two statements and no other, and no statement of its own that changes the table or a row of it
+    const there = texts(AST[PROVISION]).filter((t) => /\buser_secrets\b/.test(t));
+    expect(there.filter((t) => /^\s*(?:SELECT|SHOW)\b/i.test(t))).toEqual([
+      "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN ('app_settings', 'users', 'user_secrets', 'hosts')",
+      'SELECT `user` AS u FROM ${…}.`user_secrets` WHERE `user` IN (?)',
+    ]);
+    expect(there.filter((t) => /\b(?:INSERT|REPLACE|UPDATE|DELETE|ALTER|DROP|RENAME|TRUNCATE|CREATE|GRANT)\b/i.test(t))).toEqual([]);
+    expect(there).toHaveLength(4);      // the two reads, and two messages that say a row is missing or has no person
   });
 
   test('whole users rows are read in three places, and each file strips them', () => {
@@ -212,6 +223,7 @@ describe('every write goes through the helper, inside a transaction', () => {
       'routes/auth.profile.js clearResetLink',         // one's own new address
       'routes/auth.recovery.js clearResetLink',        // writeAddress: the recovery address removed, confirmed
       'services/mcpOauthTokens.js setPasswordHash',    // replacePassword: every new password on an existing user
+      `${PROVISION} createCredentials`,                // a new tenant's seeded users: a row with no password
     ]);
   });
 
@@ -230,7 +242,10 @@ describe('every write goes through the helper, inside a transaction', () => {
   });
 
   test('a users row is inserted in one place, with its credentials row after it', () => {
-    expect(tally(OUTSIDE, inserts)).toEqual({ 'routes/admin.users.js': 1 });
+    expect(tally(OUTSIDE, inserts)).toEqual({ 'routes/admin.users.js': 1, [PROVISION]: 1 });
+    // provisioning writes the row with no password, and only for a seeded user that has none: this call, once
+    expect(SRC[PROVISION].match(/createCredentials\([^)]*\)/g)).toEqual(['createCredentials(conn, id, null)']);
+    expect(SRC[PROVISION]).toContain('for (const id of secrets) await createCredentials(conn, id, null);');
     expect(tally(OUTSIDE, bareInserts)).toEqual({});
   });
 });
@@ -243,7 +258,14 @@ describe('the ways around it', () => {
   test('a file that writes to a table it is handed by name does not hand it users', () => {
     const generic = OUTSIDE.filter((f) => /\b(?:UPDATE|INTO|DELETE FROM)\s+(?:\\?`)?(?:\$\{|\?\?)/i.test(SRC[f]));
     expect(generic).toContain('lib/internal_functions/db.js');
-    expect(generic.filter((f) => /(["'`])users\1/.test(SRC[f]))).toEqual(['lib/internal_functions/db.js']);
+    expect(generic.filter((f) => /(["'`])users\1/.test(SRC[f])).sort()).toEqual(['lib/internal_functions/db.js', PROVISION]);
+    // provisioning is handed a SCHEMA, never a table: each of its writes names its table itself (or the ledger's
+    // constant), users once — as an INSERT — and user_secrets never
+    const handed = SRC[PROVISION].match(/\b(?:UPDATE|INTO|DELETE FROM)\s+(?:\\?`)?(?:\$\{|\?\?)/gi);
+    const targets = [...SRC[PROVISION].matchAll(/\b(UPDATE|INTO|DELETE FROM)\s+\$\{(?:ctx\.m|q\(db\))\}\.(\\`\w+\\`|\$\{q\(LEDGER\)\})/g)].map((m) => `${m[1]} ${m[2].replace(/\\/g, '')}`);
+    expect(targets).toHaveLength(handed.length);
+    expect(targets.filter((t) => /users/.test(t))).toEqual(['INTO `users`']);
+    expect(targets.filter((t) => /user_secrets/.test(t))).toEqual([]);
     const policy = require('../lib/internal_functions/db').__WRITE_POLICY;
     expect(Object.keys(policy).length).toBeGreaterThan(0);
     expect(Object.keys(policy).filter((t) => /^user(s|_secrets)$/i.test(t))).toEqual([]);

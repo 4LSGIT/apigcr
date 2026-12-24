@@ -103,6 +103,9 @@ const SCAN_BLIND = {
   // Read only by an automation definition: the payment-failed workflow's
   // get_settings step (registered 2026-10-28; was an automation variable).
   payment_failed_cooldown_days: 'read by the payment-failed workflow, not by code',
+  // Seeded '1' in a new tenant's database by services/platform/provisionTenant.js
+  // (tenancy T8e); operator entry, its reader, is not built.
+  operator_access: 'no code reads it yet; seeded at tenant provisioning',
   // Read only by automation definitions through {{setting.KEY…}}
   // (lib/settingRefs.js — keys come from the definitions, never from code;
   // RG→SB routing arc, 2026-11-30).

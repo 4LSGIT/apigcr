@@ -129,7 +129,7 @@ describe('the test seam', () => {
     // and nothing else on the module can make a tenant — but claimRegistry(), which is the
     // registry loader's, once (T8a: tests/tenantRecords.test.js, tests/tenantSpine.sweep.test.js)
     expect(Object.keys(fresh({ NODE_ENV: 'production' })).sort())
-      .toEqual(['active', 'all', 'ambientOrSoleOrNull', 'byId', 'claimRegistry', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'ownerOfHost', 'probeNoAmbient', 'record', 'run', 'soleOrNull']);
+      .toEqual(['active', 'all', 'ambientOrSoleOrNull', 'byId', 'claimRegistry', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'ownerOfHost', 'probeNoAmbient', 'record', 'rules', 'run', 'soleOrNull']);
   });
 });
 

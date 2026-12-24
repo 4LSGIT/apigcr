@@ -103,7 +103,7 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
-  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'services/platform/provisionTenant.js', 'startup/init.js'],
   tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/roGrants.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
@@ -802,9 +802,9 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     });
     expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/masterCredentials(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['lib/tenantDb.js', 'lib/tenantRegistry.js']);
     expect(Object.keys(where(/process\.env\.MASTER_CREDENTIALS_KEY/))).toEqual(['lib/masterCredentials.js']);
-    // decrypt has one caller — at pool open; nothing in production encrypts (provisioning is T8e)
+    // decrypt has one caller in the app — at pool open; the one writer is provisioning (storeCredentials, run by hand, T8e)
     expect(where(/\.decrypt\(c\.passwordEnc/)).toEqual({ 'lib/tenantDb.js': ["password = require('./masterCredentials').decrypt(c.passwordEnc, { tenantId: tenant.id, role, username: c.username });   // lazy require"] });
-    expect(Object.keys(where(/\bpassword_enc\b/))).toEqual(['lib/tenantRegistry.js']);
+    expect(Object.keys(where(/\bpassword_enc\b/)).sort()).toEqual(['lib/tenantRegistry.js', 'services/platform/provisionTenant.js']);
   });
 
   test('tenant.active() has one caller: the tick fan-out', () => {

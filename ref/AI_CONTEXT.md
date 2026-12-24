@@ -5374,6 +5374,8 @@ T8b (12-24): a registry tenant other than the implicit one gets its own three
 pools, each its own MySQL account on its own schema (below); still behind
 that switch.
 T8c (12-24): the request entry — which tenant a request is entered as (below).
+T8e (12-24): a tenant's database can be created — service code with a step
+ledger, run by hand, never by the app (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5510,6 +5512,129 @@ COMMENTs are the schema's documentation).
   entry (T8c, below), so its pools are opened by requests as well as by the
   per-tenant boot steps and the tick fan-out. `lib/platformDb.js` is
   unchanged: the sink is the implicit tenant's main pool.
+
+**Creating a tenant (T8e)** — `services/platform/provisionTenant.js` (the
+steps; its header is the contract), `services/platform/schemaTemplate.js`
+(the schema a new tenant gets), `scripts/tenants.js` (the command line: `list`,
+`status`, `provision`, `store-credentials`, `activate`, `suspend`), the ledger
+`yc_master.tenant_provisioning_steps` (`scripts/ycMasterProvisioningLedger.js`;
+DDL in `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`). Who
+runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
+- **Never the app.** A person runs it as an account that may create a
+  database, on ONE connection; nothing under `routes/`, `server.js` or
+  `startup/` requires it. A console or a purchase flow calls the same
+  functions.
+- **A step is done when its check of the REAL state says so** — the ledger is
+  the record and what tells "a schema this run started" from "a schema someone
+  else owns" (never adopted). `provision` is CHECK by default; `--apply` runs
+  what is missing and resumes a run that stopped (the schema step at the
+  statement it stopped at). The ledger's `detail` holds counts, ids and an
+  error's code — never a secret, never an error's text.
+- **An apply checks everything first.** Every step's check runs before
+  anything is written, and one `problem` stops the run with nothing written —
+  the `tenants` row is never inserted ahead of a step known to fail. A verb
+  that writes then holds the named lock `yc_provision:<registry>` (not waited
+  for: a second run is refused). It is the operator scripts' lock
+  (`scripts/ycMasterProvisioningLedger.js` `withRegistryLock`): server-wide
+  on purpose, on a connection with no default database — not one of the
+  app's per-database locks of `lib/dbLock.js`.
+- **The second-row gate.** For the registry's second row a CHECK prints a
+  warning and shows the whole plan; an apply is refused unless told
+  `allowSecondRow` (CLI `--i-know-second-row`, which no `Next:` line ever
+  hands back) — the count above is why.
+- **Never tenant 1.** A request whose slug or database is tenant 1's is
+  refused, as is a host name tenant 1's own `hosts` table holds in any
+  status or that is the host of tenant 1's `app_url` setting (the one
+  database read besides the tenant's own; names compared lower-cased and
+  without a trailing dot), a database
+  name that already exists as a schema, and a tenant whose ledger holds an
+  `abandoned` row (how a half-made tenant is retired: its `tenants` row
+  stays, so its id and slug are never given out again).
+- **A host name another tenant holds is refused at every write**, not only
+  in the checks: a registry row of another tenant in any status, a row of
+  tenant 1's own `hosts` table, or the host of tenant 1's `app_url`. It is asked again inside the transaction
+  that inserts the registry rows, the one that seeds the tenant's own
+  `hosts` rows, and the one in `activate` that turns names live (code
+  `HOST_HELD_ELSEWHERE`). The request entry does not close that overlap on
+  an instance whose tenant-1 host list failed to load; these writes and the
+  Hosts page are where it is closed.
+- **The zone is checked on the server, not only in JavaScript.** The
+  `validate` step asks the target server `CONVERT_TZ(NOW(), '+00:00', ?) IS
+  NOT NULL` for the request's zone and refuses on 0 (a server without its
+  named time zones answers 0 for every name); the seed step asks again in
+  the transaction that writes `firm_timezone` (code `ZONE_UNKNOWN_TO_SERVER`).
+  A zone provisioning accepts is one `lib/firmTime.js` `isValidZone` accepts.
+- **Not live until activated.** The row is inserted `provisioning`, its hosts
+  `pending`; `activate` refuses unless every step and `credentials` are done in
+  the ledger, all three `tenant_credentials` rows exist and the database still
+  verifies. The object counts are held to what the schema step built for the
+  FIRST activation only — a tenant that has been `active` has had migrations,
+  and must still come back from `suspended` and take a new host. `suspend`
+  refuses tenant 1.
+- **One copy of the rules.** The request is checked with `lib/tenant.js`'s
+  exported `rules` — the objects its own row checks use; a new rule goes
+  there.
+- **The template is `ref/database.sql`, read at run time**, cut by its own
+  splitter (`DELIMITER`, quotes, comments), without the `test` table, and with
+  the contacts trigger `after_contact_update` reading the zone from the
+  tenant's `app_settings` key `firm_timezone` into a variable (UTC when the
+  row is missing or the zone unknown) and logging as user 0. The conversion
+  it replaces is found by its shape — one quoted zone name, whichever name —
+  so the file spells no zone. The template is
+  an ALLOWLIST: a statement kind it does not list (a routine, an event, a
+  second view), a `SET` that is not one of the dump's own to the letter, a
+  name with a schema in front of it, the words DROP / RENAME / GLOBAL /
+  PERSIST outside quoted text, a version-conditional comment inside a
+  statement, any other trigger that converts or sets a time zone (however
+  the zone is spelled) or writes a `log` row as a numbered user — each is
+  REFUSED (`SCHEMA_TEMPLATE_REFUSED` with a `rule`), so such a migration on
+  tenant 1 stops provisioning until `schemaTemplate.js` decides it. The
+  schema-name check reads where a table is named (after FROM, JOIN, INTO,
+  UPDATE, TABLE, REFERENCES, ON, VIEW, TRIGGER); it is not a SQL parser.
+  Tenant 1's own trigger is untouched and it holds no `firm_timezone` row.
+- **Seeded rows are typed, requested or generated — never copied from another
+  schema**: `app_url`, a fresh `internal_api_key` (+ empty `_prev`),
+  `storage_provider`, `firm_timezone`, the alert settings, `operator_access`
+  = `1` (registered; nothing reads it yet), users 0 (Automations) and 1 (the
+  operator superuser: `disabled`, no password — nothing built gives it one).
+  Each seeded user gets its `user_secrets` row — no hash, no reset link —
+  from `lib/userSecrets.js` `createCredentials`, in the seed's transaction
+  and only where the user has no row (the writer would put a password
+  given since back to none); verify fails on a seeded user without one. The
+  writer names no schema, so the seed step sends ``USE `<tenant db>` ``.
+- **The tenant's OWN `hosts` table is seeded too**, each host of the request
+  `active` (the first public one the primary): `lib/publicHosts.js` reads
+  that table, and a tenant with no active row there is answered 503 on every
+  request whatever the registry holds. The rows are active from the seed
+  step on, while the registry's `tenant_hosts` rows stay `pending` until
+  `activate` — the registry is what gives a host to a tenant, so an active
+  row in a database no host resolves to serves nobody. `verify` and
+  `activate` require at least one active row there.
+- **Accounts are printed, never created.** `accountStatements` returns the
+  `CREATE USER` / `GRANT` text of `<prefix><id>_app|ro|report` on the tenant's
+  schema only (`_` and `%` escaped in the schema name — in a database-level
+  GRANT they are wildcards). The `ro` account's grants are
+  `lib/roGrants.js`'s own — `classify()` over the schema as it is,
+  `grantStatements()` for the text: SELECT table by table, nothing on the
+  schema, the withheld tables and their look-alikes left out — and the app
+  account is granted WITH GRANT OPTION, so the state is the one
+  `scripts/roGrantsProvision.js --apply` leaves and `reconcile` finds
+  nothing to do; a table added later is granted by the service as the
+  tenant's app account, one that becomes withheld is `RO_GRANTS_OVER` until
+  the script is run for that tenant (runbook P5). No list of tables lives
+  in provisioning. The report account's grants are
+  `scripts/reportGrantUserProvision.js`'s, which takes `--database <schema>`
+  for a tenant (without it, tenant 1 as before). A report-manifest change is
+  re-granted per tenant. That script refuses `--apply` on the service's own
+  database for any account but env `user_report`, and on an existing account
+  that holds a grant on any OTHER schema: it revokes every grant line before
+  it grants, so a wrong account/schema pair would strip another tenant's
+  report access. `storeCredentials` is CHECK by default; it first proves
+  that each account logs in to the tenant's database with the password
+  given (a password that does not open its account is never stored), then
+  encrypts with `lib/masterCredentials.js`, bound to tenant id, role and
+  account name, and reads the rows back inside the transaction; passwords
+  arrive by stdin or env, never as arguments.
 
 **`lib/tenantDb.js`** (its header is the contract): `getDb` / `getRoDb` /
 `getReportDb(tenant)` — synchronous, refuse whatever `isTenant` rejects

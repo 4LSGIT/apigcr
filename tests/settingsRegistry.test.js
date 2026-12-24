@@ -141,6 +141,7 @@ describe('classification snapshot', () => {
     "followup_triage_enabled": "system system switches ui bool",
     "followup_triage_model": "firm firm followups ui enum",
     "followup_unknown_expire_days": "firm firm followups ui number",
+    "operator_access": "system system platform console bool",
     "storage_folders": "firm firm storage ui json",
     "dropbox_credential_id": "system system integrations ui credential",
     "storage_provider": "firm firm storage ui enum",

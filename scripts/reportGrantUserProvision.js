@@ -49,6 +49,24 @@
  *                            # (CREATE USER IF NOT EXISTS silently KEEPS the old
  *                            # one, so a plain --apply refuses an existing user)
  *
+ *   ... --database <schema>  # ANOTHER TENANT's schema (tenancy T8e): the grants
+ *                            # are built from and given on that schema, to the
+ *                            # account REPORT_DB_USER names — one account per
+ *                            # tenant, never tenant 1's. Without it: env
+ *                            # `database`, as always. admin_port, when set, is
+ *                            # the server's port. REPORT_DB_PASSWORD is then
+ *                            # THAT tenant's report password; after a --rotate
+ *                            # the new one is stored again
+ *                            # (scripts/tenants.js store-credentials).
+ *
+ * --apply on the service's own database (env `database`, tenant 1's) is a
+ * NO-GO for any account but env `user_report` — the account tenant 1's report
+ * pool logs in as — so `--database` forgotten on a tenant's run grants nothing.
+ * --apply on an EXISTING account that holds a grant on any schema other than
+ * the one being granted is a NO-GO with nothing written: every existing grant
+ * line is revoked before the new ones are given, so the wrong account name
+ * would strip another tenant's report access.
+ *
  * The connection is the admin `.env` login or the admin_* overrides — CREATE
  * USER / GRANT OPTION are global privileges the app user (`yc_app`) does not
  * hold, so point admin_user/admin_password at root through the Auth Proxy.
@@ -177,6 +195,26 @@ function grantsToRevokes(lines, account) {
   return out;
 }
 
+/**
+ * SHOW GRANTS lines → the schemas, other than `db`, that the account holds a
+ * privilege ON (`*` for a global one). An account is ONE tenant's: --apply
+ * revokes every grant line an existing account has before it grants on `db`,
+ * so pointed at another tenant's account (REPORT_DB_USER left over from the
+ * last run, or `--database` forgotten) it would strip that tenant's report
+ * access and hand its account this schema. A line that cannot be read counts.
+ */
+function grantsOnOtherSchemas(lines, db) {
+  const out = [];
+  for (const line of lines) {
+    const l = String(line).trim().replace(/;$/, '');
+    if (/^GRANT USAGE ON \*\.\*/i.test(l)) continue;
+    const m = /^GRANT .+ ON (?:(\*)\.\*|`((?:[^`]|``)*)`\.(?:\*|`(?:[^`]|``)*`)) TO /i.exec(l);
+    const schema = !m ? '(unreadable grant line)' : m[1] ? '*' : m[2].replace(/``/g, '`').replace(/\\([_%])/g, '$1');
+    if (schema.toLowerCase() !== String(db).toLowerCase() && !out.includes(schema)) out.push(schema);
+  }
+  return out;
+}
+
 // Denied table names that must never appear in the account's grants: the two
 // credential stores and Casey's chat tables (every user's conversations and the
 // writes they sent — SENSITIVE in lib/sqlGuard.js; v1's assistant_chats /
@@ -187,7 +225,7 @@ const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'app_settings_versions',
 
 /**
  * @param {object} conn  mysql2 promise connection (admin)
- * @param {object} opts  { apply, db, userName, userHost, password, rotate }
+ * @param {object} opts  { apply, db, userName, userHost, password, rotate, implicit? }
  */
 async function run(conn, opts) {
   const { apply, db, userName, userHost } = opts;
@@ -236,6 +274,25 @@ async function run(conn, opts) {
   if (!opts.password) {
     console.log('NO-GO — --apply needs REPORT_DB_PASSWORD in the environment (never on the CLI).');
     return { ok: false };
+  }
+
+  // The env database is tenant 1's: only tenant 1's configured report account (env user_report) is granted on it.
+  // An account that does not exist yet, or holds only USAGE, passes the check below — so a tenant's account
+  // named with `--database` forgotten would otherwise be given the manifest's columns of tenant 1's data.
+  if (opts.implicit && db === opts.implicit.db && userName !== opts.implicit.user) {
+    console.log(`NO-GO — ${q(db)} is the service's own database (env \`database\`), and ${account} is not its report account (env \`user_report\`${opts.implicit.user ? '' : ', which is not set'}). For another tenant's account, name that tenant's schema with --database. Nothing was changed.`);
+    return { ok: false };
+  }
+
+  // An existing account that holds anything on ANOTHER schema is another tenant's: nothing is written.
+  const [[seen]] = await conn.query('SELECT COUNT(*) AS n FROM mysql.user WHERE user = ? AND host = ?', [userName, userHost]);
+  if (Number(seen.n) > 0) {
+    const [held] = await conn.query(`SHOW GRANTS FOR ${account}`);
+    const elsewhere = grantsOnOtherSchemas(held.map((r) => Object.values(r)[0]), db);
+    if (elsewhere.length) {
+      console.log(`NO-GO — ${account} holds grants on ${elsewhere.map((x) => (x === '*' ? 'every schema (*.*)' : q(x))).join(', ')}, not only on ${q(db)}: it is another tenant's account (is REPORT_DB_USER this tenant's? is --database right?). Nothing was changed.`);
+      return { ok: false };
+    }
   }
 
   // Apply. Create or rotate, strip everything, re-grant the plan, flush.
@@ -293,27 +350,42 @@ async function run(conn, opts) {
 // ─────────────────────────────────────────────────────────────
 // CLI
 // ─────────────────────────────────────────────────────────────
+/**
+ * What the command line and the environment ask for. Without `--database`
+ * and `admin_port` — tenant 1's invocation — every value is what it was
+ * before those two existed: the schema is env `database`, the port the
+ * driver's default.
+ */
+function cliOptions(argv, env) {
+  const at = argv.indexOf('--database');
+  return {
+    apply: argv.includes('--apply'),
+    rotate: argv.includes('--rotate'),
+    userName: env.REPORT_DB_USER,
+    userHost: env.REPORT_DB_HOST || '%',   // account host half — see USAGE
+    password: env.REPORT_DB_PASSWORD || null,
+    // Admin connection: default to the .env app login; allow admin_* overrides for
+    // a privileged account that holds GRANT OPTION.
+    adminHost: env.admin_host || env.host,
+    adminPort: env.admin_port ? Number(env.admin_port) : undefined,
+    adminUser: env.admin_user || env.user,
+    adminPass: env.admin_password || env.password,
+    db: at >= 0 ? String(argv[at + 1] || '') : env.database,
+    // tenant 1's schema and the report account its pool logs in as (startup/dbReport.js): see run()
+    implicit: { db: env.database, user: env.user_report },
+  };
+}
+
 if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
   const mysql = require('mysql2');
-  const apply = process.argv.includes('--apply');
-
-  const rotate = process.argv.includes('--rotate');
-  const userName = process.env.REPORT_DB_USER;
-  const userHost = process.env.REPORT_DB_HOST || '%';   // account host half — see USAGE
-  const password = process.env.REPORT_DB_PASSWORD || null;
-
-  // Admin connection: default to the .env app login; allow admin_* overrides for
-  // a privileged account that holds GRANT OPTION.
-  const adminHost = process.env.admin_host || process.env.host;
-  const adminUser = process.env.admin_user || process.env.user;
-  const adminPass = process.env.admin_password || process.env.password;
-  const db = process.env.database;
+  const { apply, rotate, userName, userHost, password, adminHost, adminPort, adminUser, adminPass, db, implicit } = cliOptions(process.argv.slice(2), process.env);
 
   (async () => {
     let conn;
     try {
       if (!userName) throw new Error('set REPORT_DB_USER to the grant user name (env only, not a CLI arg)');
+      if (db !== process.env.database && !/^[a-z0-9_]{1,64}$/.test(String(db))) throw new Error('--database must be a schema name of lower-case [a-z0-9_]');
       for (const [k, v] of Object.entries({ host: adminHost, user: adminUser, password: adminPass, database: db })) {
         if (!v) throw new Error(`missing admin connection env "${k}" (is .env present?)`);
       }
@@ -328,11 +400,11 @@ if (require.main === module) {
       }
       conn = mysql
         .createConnection({
-          host: adminHost, user: adminUser, password: adminPass,
+          host: adminHost, ...(adminPort ? { port: adminPort } : {}), user: adminUser, password: adminPass,
           database: db, timezone: 'Z', connectTimeout: 15_000,
         })
         .promise();
-      const r = await run(conn, { apply, db, userName, userHost, password, rotate });
+      const r = await run(conn, { apply, db, userName, userHost, password, rotate, implicit });
       process.exitCode = r.ok ? 0 : 1;
     } catch (err) {
       console.log(`\n${err.message}\n\nNO-GO — could not ${conn ? 'finish' : 'start'}. Nothing was changed unless a ✓ line says so.`);
@@ -343,4 +415,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { buildPlan, grantStatements, grantsToRevokes, ensureAccount, run, FORBIDDEN_TABLES };
+module.exports = { buildPlan, grantStatements, grantsToRevokes, grantsOnOtherSchemas, ensureAccount, run, cliOptions, FORBIDDEN_TABLES };

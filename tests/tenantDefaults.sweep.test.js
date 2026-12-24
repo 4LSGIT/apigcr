@@ -121,6 +121,7 @@ const ALLOWED = {
   ],
   'services/emailIngestService.js': [['179eb5dafd', 'Ag', 'the implicit tenant\'s default domain set', 'IMPLICIT_DEFAULT']],
   'services/esignService.js': [['439021d3e6', 'C', 'the longest e-sign provider name stored — a length, nobody\'s id']],
+  'services/platform/provisionTenant.js': [['74112f6955', 'C', 'the users row provisioning seeds for the platform operator in every NEW tenant\'s database — not a default, and no user of 4LSG\'s']],
 };
 const CLASSES = ['C', 'D', 'D2', 'Ag', 'A-open'];
 

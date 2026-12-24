@@ -221,7 +221,9 @@ export command). Non-secret values inline.
   without its account stops the boot. Rollback = unset the switch. `PLATFORM_APP_ZONE`
   is read by `scripts/ycMasterCreate.js` alone (the platform's app zone, to tell a
   platform host from a custom one); the service does not read it.
-  `MASTER_CREDENTIALS_KEY` (secret) decrypts `yc_master.tenant_credentials`
+  `MASTER_CREDENTIALS_KEY` (secret; who uses it by hand when a tenant is made, and
+  why no command yet proves the operator's copy is the service's: `ref/TENANCY_RUNBOOK.md`
+  P6 / P6b) decrypts `yc_master.tenant_credentials`
   (`lib/masterCredentials.js`): canonical base64 of exactly 32 bytes. Unset, tenant 1
   is unaffected and every other tenant has no database (one alert); set but
   malformed, the boot stops; set to a wrong but well-formed key, each tenant and role

@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// scripts/tenants.js
+//
+/**
+ * The platform's command line over the tenant registry (tenancy T8e): a thin
+ * wrapper around services/platform/provisionTenant.js — the code a console
+ * button would call. Run by hand, as root through the Auth Proxy; the
+ * request-serving app never holds an account that can do this. The steps and
+ * who does each today: ref/TENANCY_RUNBOOK.md.
+ *
+ * ── VERBS ────────────────────────────────────────────────────────────────────
+ *   list                                 every tenant row
+ *   status <slug>                        one tenant: row, hosts, ledger, which
+ *                                        credentials are stored (never a value)
+ *   provision --slug <s> --db <schema> --app-host <name> --timezone <zone>
+ *             [--host <name>:<app|public|portal>]… [--id <n>]
+ *             [--alert-email <a,b>] [--i-know-second-row] [--apply]
+ *                                        CHECK by default (SELECTs only): the
+ *                                        plan; the registry's second row is a
+ *                                        WARNING there. --apply first checks
+ *                                        every step and writes nothing if one
+ *                                        cannot work, then runs the steps that
+ *                                        are not done and resumes a run that
+ *                                        stopped; it refuses the second row
+ *                                        without --i-know-second-row (typed by
+ *                                        the operator: no "Next:" line carries
+ *                                        it). Prints — never runs — the CREATE
+ *                                        USER / GRANT statements of the
+ *                                        tenant's three accounts.
+ *   store-credentials <slug> [--stdin] [--apply]
+ *                                        after the accounts exist. CHECK by
+ *                                        default: proves that each account
+ *                                        logs in to the tenant's database with
+ *                                        the password given and says what
+ *                                        would be stored or replaced. --apply
+ *                                        encrypts the three passwords into
+ *                                        tenant_credentials.
+ *   activate <slug> [--apply]            provisioning → active (and suspended →
+ *                                        active); refuses unless the ledger is
+ *                                        complete and all three credentials are
+ *                                        stored
+ *   suspend <slug> [--apply]             active → suspended
+ *   every verb: [--master <schema>]      the registry schema (default yc_master)
+ *
+ * ── INPUT THAT IS NOT AN ARGUMENT ────────────────────────────────────────────
+ *   PLATFORM_APP_ZONE      the platform's app zone (provision): a host on it is
+ *                          kind 'platform', any other 'custom'. In no committed
+ *                          file — this repository is public.
+ *   TENANT_APP_PASSWORD, TENANT_RO_PASSWORD, TENANT_REPORT_PASSWORD
+ *                          (store-credentials) — or `--stdin`: three lines, in
+ *                          that order. NEVER an argument (shell history), never
+ *                          printed. TENANT_APP_USER / _RO_USER / _REPORT_USER
+ *                          name the accounts when they are not the printed
+ *                          `<prefix><id>_<role>`; TENANT_ACCOUNT_PREFIX (default
+ *                          `yc_t`) and TENANT_ACCOUNT_HOST (default `%`) shape
+ *                          the printed statements.
+ *   MASTER_CREDENTIALS_KEY the key lib/masterCredentials.js encrypts with — the
+ *                          same value the service holds.
+ *   admin_host, admin_port, admin_user, admin_password
+ *                          the connection, as scripts/ycMasterCreate.js takes
+ *                          them (else the `.env` login). The first line printed
+ *                          names the server the run is talking to.
+ *
+ * ── CONVENTIONS ──────────────────────────────────────────────────────────────
+ * ONE connection, no default database (every name is written out); no
+ * prompts; every statement has a time limit; lock_wait_timeout is set low
+ * before anything is written; a verb that writes holds the registry's named
+ * lock while it does (a second operator's run is refused, not queued); each
+ * verb ends on ONE `GO — …` / `NO-GO — …`
+ * line that names the next command. Nothing is ever altered or dropped.
+ */
+'use strict';
+
+const path = require('path');
+
+const VERBS = ['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend'];
+const FLAGS = { '--master': 1, '--slug': 1, '--db': 1, '--app-host': 1, '--host': 1, '--timezone': 1, '--id': 1, '--alert-email': 1, '--apply': 0, '--i-know-second-row': 0, '--stdin': 0 };
+const SHOWN = /^[A-Za-z0-9_.:,@/+-]*$/;       // an argument is echoed in a "Next:" line only when it is plain
+
+/** argv → { verb, positional: [..], flags: { name: [values] } } or { error }. */
+function parseArgs(argv) {
+  const [verb, ...rest] = argv;
+  if (!VERBS.includes(verb)) return { error: `the verb must be one of: ${VERBS.join(', ')}` };
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const a = rest[i];
+    if (!a.startsWith('--')) { positional.push(a); continue; }
+    if (!(a in FLAGS)) return { error: `unknown option ${SHOWN.test(a) ? a : '(not shown)'} — a password is never an argument` };
+    if (FLAGS[a] === 0) { flags[a] = [true]; continue; }
+    if (i + 1 >= rest.length || rest[i + 1].startsWith('--')) return { error: `${a} needs a value` };
+    (flags[a] = flags[a] || []).push(rest[i + 1]);
+    i += 1;
+  }
+  return { verb, positional, flags };
+}
+
+const one = (flags, name) => (flags[name] ? flags[name][flags[name].length - 1] : undefined);
+const show = (v) => (SHOWN.test(String(v)) ? String(v) : '<value>');
+
+/** The command that comes next for a tenant in this state. */
+function nextFor(st, provisioning, base, tail, accountsPrinted) {
+  const slug = st.tenant.slug;
+  if (st.tenant.id === 1) return `${base} list${tail}`;
+  const undone = st.steps.find((s) => s.status !== 'done' && s.name !== 'credentials' && s.name !== 'activate');
+  if (undone) return `${base} provision … --apply (step ${undone.name} is ${undone.status})`;
+  if (st.credentialRoles.length < provisioning.CREDENTIAL_ROLES.length) {
+    return `${accountsPrinted ? 'create the three accounts above' : `create the three accounts (${base} provision … prints them)`}, then: ${base} store-credentials ${slug} --stdin${tail}`;
+  }
+  if (st.tenant.status !== 'active') return `${base} activate ${slug}${tail}`;
+  return `${base} status ${slug}${tail}`;
+}
+
+/**
+ * The login proof storeCredentials() uses: → async ({ user, password,
+ * database }) that connects to the server at host:port AS that account, on
+ * that database, reads one row and closes; it throws when the account cannot.
+ * Here and not in the service: nothing under services/ opens a connection of
+ * its own (tests/tenantSpine.sweep.test.js).
+ */
+function connectLogin({ host, port } = {}) {
+  return async ({ user, password, database }) => {
+    const c = await require('mysql2/promise').createConnection({ host, ...(port ? { port } : {}), user, password, database, connectTimeout: 10_000 });
+    try { await c.query({ sql: 'SELECT 1', timeout: 10_000 }); } finally { c.destroy(); }
+  };
+}
+
+/**
+ * Run one verb. io: { conn (ONE mysql2 promise connection), log, readStdin
+ * (→ Promise<string>), cipher (lib/masterCredentials.js or null), login (the
+ * proof that an account logs in: connectLogin below), env }.
+ * → { ok } — the last line logged is the GO / NO-GO line.
+ */
+async function main(argv, io) {
+  const { conn, log, env = {} } = io;
+  const provisioning = require('../services/platform/provisionTenant');
+  const args = parseArgs(argv);
+  const noGo = (text) => { log(`\nNO-GO — ${text}`); return { ok: false }; };
+  const go = (text) => { log(`\nGO — ${text}`); return { ok: true }; };
+  if (args.error) return noGo(`${args.error}. Nothing was changed.`);
+  const { verb, positional, flags } = args;
+  const masterDb = one(flags, '--master') || provisioning.DEFAULT_MASTER;
+  const base = 'node scripts/tenants.js';
+  const tail = masterDb === provisioning.DEFAULT_MASTER ? '' : ` --master ${show(masterDb)}`;
+  const apply = !!flags['--apply'];
+
+  if (verb === 'list') {
+    const rows = await provisioning.list(conn, { masterDb });
+    for (const r of rows) log(`  ${r.id}  ${r.slug}  ${r.db_name}  ${r.status}  hosts ${r.active_hosts} active of ${r.hosts}`);
+    return go(`${rows.length} tenant(s) in ${masterDb}. Next: ${base} status <slug>${tail}`);
+  }
+
+  if (verb === 'provision') {
+    const hosts = [];
+    for (const h of flags['--app-host'] || []) hosts.push({ hostname: h, role: 'app' });
+    for (const h of flags['--host'] || []) {
+      const at = h.lastIndexOf(':');
+      hosts.push(at < 0 ? { hostname: h, role: null } : { hostname: h.slice(0, at), role: h.slice(at + 1) });
+    }
+    const idRaw = one(flags, '--id');
+    const request = { slug: one(flags, '--slug'), dbName: one(flags, '--db'), hosts, timezone: one(flags, '--timezone'), alertRecipients: one(flags, '--alert-email') };
+    if (idRaw !== undefined) request.id = /^[0-9]{1,9}$/.test(idRaw) ? Number(idRaw) : NaN;
+    const again = [base, 'provision'];
+    for (const [name, values] of Object.entries(flags)) {
+      if (name === '--apply' || name === '--i-know-second-row') continue;   // the second-row word is typed by the operator, never handed back
+      for (const v of values) again.push(v === true ? name : `${name} ${show(v)}`);
+    }
+    const rerun = again.join(' ');
+    log(`provision — ${apply ? 'APPLY' : 'CHECK (read-only)'}; registry schema ${masterDb}`);
+    const r = await provisioning.provision(conn, request, {
+      apply, masterDb, log,
+      platformZone: String(env.PLATFORM_APP_ZONE || '').trim().toLowerCase() || null,
+      allowSecondRow: !!flags['--i-know-second-row'],
+    });
+    if (!r.ok) {
+      if (r.failed) return noGo(`${r.problem}. Steps marked ✓ above stay done. Run again to resume: ${rerun} --apply`);
+      return noGo(`${r.problem} (above); ${r.ran.length ? `${r.ran.length} step(s) ran before it` : 'nothing was changed'}. Fix it, then: ${rerun}`);
+    }
+    if (r.pending) return go(`${r.pending} step(s) to run, nothing changed yet${r.warnings.length ? `; ${r.warnings.length} WARNING above — read it: --apply is refused until you add the option it names` : ''}. Next: ${rerun} --apply`);
+    const accounts = await provisioning.accountStatements(conn, {
+      tenantId: r.tenantId, dbName: request.dbName,
+      userHost: env.TENANT_ACCOUNT_HOST || '%', prefix: env.TENANT_ACCOUNT_PREFIX || 'yc_t',
+    });
+    log('\nThe tenant\'s three accounts (run as root, once; this script does not — each password is a NEW one you generate):');
+    for (const s of accounts.statements) log(`  ${s}`);
+    for (const n of accounts.notes) log(`  note: ${n}`);
+    const now = await provisioning.status(conn, { slug: request.slug, masterDb });
+    return go(`tenant ${r.tenantId} (${request.slug}) is provisioned, status ${now.tenant.status} (${r.ran.length ? `${r.ran.length} step(s) ran, end state verified` : 'nothing to do'}). Next: ${nextFor(now, provisioning, base, tail, true)}`);
+  }
+
+  const slug = positional[0];
+  if (!slug || positional.length !== 1) return noGo(`${verb} takes one tenant slug. Nothing was changed.`);
+  const st = await provisioning.status(conn, { slug, masterDb });
+  if (!st) return noGo(`no tenant with the slug "${show(slug)}" in ${masterDb}. Next: ${base} list${tail}`);
+  const who = `tenant ${st.tenant.id} (${st.tenant.slug})`;
+
+  if (verb === 'status') {
+    log(`  ${who}: database ${st.tenant.db_name}, status ${st.tenant.status}`);
+    for (const h of st.hosts) log(`  host ${h.hostname}  ${h.role}  ${h.kind}  ${h.status}`);
+    for (const s of st.steps) log(`  step ${s.name}: ${s.status}`);
+    log(`  credentials stored for: ${st.credentialRoles.length ? st.credentialRoles.join(', ') : 'none'}`);
+    return go(`${who} is ${st.tenant.status}. Next: ${nextFor(st, provisioning, base, tail, false)}`);
+  }
+
+  if (verb === 'store-credentials') {
+    const { cipher } = io;
+    if (!cipher) return noGo('lib/masterCredentials.js is not in this build. Nothing was changed.');
+    if (typeof cipher.keyState === 'function' && cipher.keyState() !== 'ok') return noGo('MASTER_CREDENTIALS_KEY is not set to a usable key (base64 of 32 bytes — the value the service holds). Nothing was changed.');
+    let passwords;
+    if (flags['--stdin']) {
+      const lines = String(await io.readStdin()).split(/\r?\n/);
+      passwords = { app: lines[0], ro: lines[1], report: lines[2] };
+    } else passwords = { app: env.TENANT_APP_PASSWORD, ro: env.TENANT_RO_PASSWORD, report: env.TENANT_REPORT_PASSWORD };
+    let names;
+    try { names = provisioning.accountNames(st.tenant.id, env.TENANT_ACCOUNT_PREFIX || 'yc_t'); } catch (err) { return noGo(`${err.message}. Nothing was changed.`); }
+    const credentials = {};
+    for (const role of provisioning.CREDENTIAL_ROLES) {
+      credentials[role] = { username: env[`TENANT_${role.toUpperCase()}_USER`] || names[role], password: passwords[role] };
+    }
+    const how = flags['--stdin'] ? ' --stdin' : '';
+    log(`store-credentials — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
+    const r = await provisioning.storeCredentials(conn, { slug, credentials, cipher, login: io.login, apply, masterDb, log });
+    if (!r.ok) return noGo(`${r.problem}. Set TENANT_APP_PASSWORD, TENANT_RO_PASSWORD and TENANT_REPORT_PASSWORD (or --stdin: three lines), then: ${base} store-credentials ${st.tenant.slug}${how}${tail}`);
+    if (r.pending) return go(`the three accounts log in; nothing was written. Next: ${base} store-credentials ${st.tenant.slug}${how} --apply${tail}`);
+    return go(`the three credentials of ${who} are stored, encrypted, and read back. Next: ${st.tenant.status === 'provisioning' ? `${base} activate ${st.tenant.slug}${tail}` : `${base} status ${st.tenant.slug}${tail}`}`);
+  }
+
+  const act = verb === 'activate' ? provisioning.activate : provisioning.suspend;
+  const rerun = `${base} ${verb} ${st.tenant.slug}${tail}`;
+  log(`${verb} — ${apply ? 'APPLY' : 'CHECK (read-only)'}; ${who}; registry schema ${masterDb}`);
+  const r = await act(conn, { slug, apply, masterDb, log });
+  if (!r.ok) return noGo(`${r.problem}; ${r.changed ? 'the rows WERE written — read them' : 'nothing was changed'}. Next: ${base} status ${st.tenant.slug}${tail}`);
+  if (r.pending) return go(`1 change to make, nothing changed yet. Next: ${rerun} --apply`);
+  return go(`${who} is ${verb === 'activate' ? 'active' : 'suspended'}${r.changed ? ' (written and read back)' : ' (nothing to do)'}. Next: ${base} status ${st.tenant.slug}${tail}`);
+}
+
+/**
+ * lib/masterCredentials.js, or null when THAT file is not in this build. A
+ * module missing from INSIDE it (a dependency not installed) is an error,
+ * never "no cipher".
+ */
+function loadCipher(load) {
+  try { return load(); } catch (e) {
+    const first = String(e && e.message).split('\n')[0];
+    if (e && e.code === 'MODULE_NOT_FOUND' && /^Cannot find module '\.\.\/lib\/masterCredentials'$/.test(first)) return null;
+    throw e;
+  }
+}
+
+if (require.main === module) {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+  const mysql = require('mysql2');
+  const adminHost = process.env.admin_host || process.env.host;
+  const adminPort = process.env.admin_port ? Number(process.env.admin_port) : undefined;
+  const adminUser = process.env.admin_user || process.env.user;
+  const adminPass = process.env.admin_password !== undefined ? process.env.admin_password : process.env.password;
+  (async () => {
+    let conn;
+    try {
+      for (const [k, v] of Object.entries({ host: adminHost, user: adminUser })) {
+        if (!v) throw new Error(`missing connection env "${k}" (is .env present?)`);
+      }
+      try {
+        const { ensureSqlProxy } = require('./ensure-sql-proxy');
+        const proxy = await ensureSqlProxy();
+        if (proxy && proxy.status === 'failed') throw new Error(`the Cloud SQL proxy is not working: ${proxy.reason}`);
+      } catch (e) {
+        if (/proxy is not working/.test(e.message)) throw e;
+        // ensure-sql-proxy is inert without DEV_SQL_PROXY_INSTANCE — ignore.
+      }
+      console.log(`server ${adminHost}:${adminPort || 3306} as ${adminUser}`);
+      conn = mysql.createConnection({ host: adminHost, ...(adminPort ? { port: adminPort } : {}), user: adminUser, password: adminPass, timezone: 'Z', connectTimeout: 15_000 }).promise();
+      const cipher = loadCipher(() => require('../lib/masterCredentials'));
+      const readStdin = () => new Promise((resolve, reject) => {
+        let text = '';
+        const timer = setTimeout(() => reject(new Error('nothing arrived on stdin within 30 s')), 30_000);
+        process.stdin.setEncoding('utf8');
+        process.stdin.on('data', (d) => { text += d; });
+        process.stdin.on('end', () => { clearTimeout(timer); resolve(text); });
+        process.stdin.on('error', (e) => { clearTimeout(timer); reject(e); });
+      });
+      const login = connectLogin({ host: adminHost, port: adminPort });
+      const r = await main(process.argv.slice(2), { conn, log: console.log, readStdin, cipher, login, env: process.env });
+      process.exitCode = r.ok ? 0 : 1;
+    } catch (err) {
+      console.log(`\n${err && err.code ? `${err.code}: ` : ''}${err.message}\n\nNO-GO — could not ${conn ? 'finish' : 'start'}. Nothing was changed unless a ✓ line says so. Run again to resume.`);
+      process.exitCode = 1;
+    } finally {
+      if (conn) await conn.end().catch(() => {});
+    }
+  })();
+}
+
+module.exports = { main, parseArgs, loadCipher, connectLogin, VERBS };

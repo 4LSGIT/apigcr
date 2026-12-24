@@ -1,0 +1,277 @@
+// services/platform/schemaTemplate.js
+//
+/**
+ * The schema a NEW tenant's database is created with (tenancy T8e): the
+ * statements of ref/database.sql — the dump scripts/dump-schema.js writes
+ * from the live schema at every commit — read at run time, minus what a new
+ * firm must not get. Nothing here opens a connection.
+ *
+ *   splitSql(text)        the dump cut into statements, the way the mysql
+ *                         command-line client cuts it: `DELIMITER x` lines,
+ *                         quoted text ('…', "…", `…`, backslash escapes),
+ *                         `-- ` / `#` line comments and C comments (a
+ *                         delimiter inside any of them is not one). A comment
+ *                         BETWEEN statements is dropped; one inside a
+ *                         statement is kept (a trigger's body stays as it was
+ *                         written). → [text], each without its delimiter.
+ *   buildTemplate(text)   → { statements: [{ kind, name, sql }], counts:
+ *                         { tables, triggers, views }, hash }
+ *
+ * WHAT THE TEMPLATE LEAVES OUT OR CHANGES — each asserted, and a dump that no
+ * longer fits throws (code SCHEMA_TEMPLATE_REFUSED, with `rule`) instead of
+ * building something else:
+ *   - every `DROP TABLE / VIEW IF EXISTS` (the schema is new; provisioning never
+ *     drops), and START TRANSACTION / COMMIT (DDL commits by itself);
+ *   - the `test` table, its triggers and its ALTERs (a leftover of tenant 1);
+ *   - the contacts trigger `after_contact_update`, which in tenant 1 writes
+ *     its log row in a hard-coded zone as user 1: the template's version
+ *     reads the zone from the tenant's own setting into a variable
+ *     (app_settings key TIMEZONE_KEY, seeded at provisioning; a missing or
+ *     unknown zone gives UTC, never a NULL that would refuse the contact
+ *     update) and writes the row as user SYSTEM_USER (0, the seeded
+ *     Automations user). Four edits (TRIGGER_FIX.edits), each of which must
+ *     match that trigger exactly once.
+ * The rest is an allowlist, so a dump this code has not seen is refused:
+ *   - a statement of a kind not listed in KINDS (a routine, an event, a
+ *     second view, RENAME, a DROP that is not the dump's own);
+ *   - a SET that is not, to the letter, one of SETS (so no SET GLOBAL, no
+ *     other session state);
+ *   - the words DROP, RENAME, GLOBAL or PERSIST anywhere outside quoted text
+ *     and comments (an ALTER … DROP / RENAME), and a version-conditional
+ *     comment (slash, star, bang) inside a statement — text the server
+ *     runs that reads as a comment;
+ *   - a name with a schema in front of it (`other`.`table` after FROM, JOIN,
+ *     INTO, UPDATE, TABLE, REFERENCES, ON, VIEW or TRIGGER): every object of
+ *     the template is created in, and reads, the tenant's own schema;
+ *   - a trigger that converts time zones or touches `time_zone` other than
+ *     by the one edit above, whatever the zone is called (a name with a
+ *     slash or without one), and a trigger that writes a `log` row as a
+ *     numbered user other than SYSTEM_USER.
+ *
+ * `hash` is over the statements as they will run, so a run that stopped half
+ * way can tell that the dump changed before it is resumed.
+ */
+'use strict';
+
+const crypto = require('crypto');
+
+const TIMEZONE_KEY = 'firm_timezone';
+const SYSTEM_USER = 0;
+const LEFT_OUT_TABLE = 'test';
+
+// The one trigger whose text is edited. Each `from` (a text, or a pattern
+// without groups) must occur exactly once in that trigger.
+const ZONE_READ = "SET log_zone = (SELECT `value` FROM `app_settings` WHERE `key` = '" + TIMEZONE_KEY + "');";
+const ZONE_USE = "COALESCE(CONVERT_TZ(NOW(), 'UTC', log_zone), NOW())";
+// The conversion as tenant 1's trigger spells it: one quoted zone name,
+// whichever name — the template keeps none, so none is spelt here.
+const ZONE_LITERAL_USE = /CONVERT_TZ\(NOW\(\), 'UTC', '[A-Za-z][A-Za-z0-9_+\-/]{0,63}'\)/;
+const TRIGGER_FIX = Object.freeze({
+  trigger: 'after_contact_update',
+  edits: Object.freeze([
+    Object.freeze({ from: 'DECLARE log_data TEXT;', to: 'DECLARE log_data TEXT;\n    DECLARE log_zone VARCHAR(64);' }),
+    Object.freeze({ from: 'IF JSON_LENGTH(log_data) > 1 THEN', to: 'IF JSON_LENGTH(log_data) > 1 THEN\n        ' + ZONE_READ }),
+    Object.freeze({ from: ZONE_LITERAL_USE, to: ZONE_USE }),
+    Object.freeze({ from: ', NEW.contact_id, 1, log_data);', to: ', NEW.contact_id, ' + SYSTEM_USER + ', log_data);' }),
+  ]),
+});
+
+// Every SET the dump carries, to the letter.
+const SETS = Object.freeze([
+  'SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO"',
+  'SET time_zone = "+00:00"',
+  'SET FOREIGN_KEY_CHECKS = 0',
+  '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */',
+  '/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */',
+  '/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */',
+  '/*!40101 SET NAMES utf8mb4 */',
+  'SET FOREIGN_KEY_CHECKS = 1',
+  '/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */',
+  '/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */',
+  '/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */',
+]);
+
+const refused = (rule, text) => Object.assign(new Error(`schema template refused: ${rule}${text ? ` — ${text}` : ''}`), { code: 'SCHEMA_TEMPLATE_REFUSED', rule });
+
+/** See the header. */
+function splitSql(text) {
+  const src = String(text);
+  const out = [];
+  let delimiter = ';';
+  let buf = '';
+  let i = 0;
+  let lineStart = true;
+  const push = () => { const s = buf.trim(); if (s) out.push(s); buf = ''; };
+  while (i < src.length) {
+    const ch = src[i];
+    if (lineStart && buf.trim() === '') {
+      const eol = src.indexOf('\n', i);
+      const line = src.slice(i, eol === -1 ? src.length : eol);
+      const m = /^[ \t]*DELIMITER[ \t]+(\S+)[ \t\r]*$/i.exec(line);
+      if (m) { delimiter = m[1]; buf = ''; i = eol === -1 ? src.length : eol + 1; continue; }
+    }
+    lineStart = ch === '\n';
+    // a line comment: `-- ` (dash dash and a white-space character, or the end of the line) or `#`
+    if ((ch === '-' && src[i + 1] === '-' && (i + 2 >= src.length || /\s/.test(src[i + 2]))) || ch === '#') {
+      const eol = src.indexOf('\n', i);
+      const end = eol === -1 ? src.length : eol;
+      if (buf.trim() !== '') buf += src.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close === -1) throw refused('unclosed_comment');
+      // `/*! … */` is a statement the server runs: kept even at the start of one
+      if (buf.trim() !== '' || src[i + 2] === '!') buf += src.slice(i, close + 2);
+      i = close + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      let j = i + 1;
+      for (;;) {
+        if (j >= src.length) throw refused('unclosed_quote');
+        if (src[j] === '\\' && ch !== '`') { j += 2; continue; }
+        if (src[j] === ch) { j += 1; break; }       // a doubled quote closes and opens again: the same text
+        j += 1;
+      }
+      buf += src.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (src.startsWith(delimiter, i)) { push(); i += delimiter.length; continue; }
+    buf += ch;
+    i += 1;
+  }
+  push();
+  return out;
+}
+
+/** A statement without its quoted text and its comments ('…' and "…" become '', comments a space); with `names`, without its `…` names too. */
+function bare(sql, { names = false } = {}) {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if ((ch === '-' && sql[i + 1] === '-' && (i + 2 >= sql.length || /\s/.test(sql[i + 2]))) || ch === '#') {
+      const eol = sql.indexOf('\n', i);
+      i = eol === -1 ? sql.length : eol;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      const close = sql.indexOf('*/', i + 2);
+      i = close === -1 ? sql.length : close + 2;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === '\\' && ch !== '`') { j += 2; continue; }
+        if (sql[j] === ch) { j += 1; break; }
+        j += 1;
+      }
+      out += ch === '`' && !names ? sql.slice(i, j) : ch + ch;
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+// a name with a schema in front of it, where a table is named (NEW.x / OLD.x are a trigger's rows, not schemas)
+const QUALIFIED = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES|ON|VIEW|TRIGGER)\s+(?!(?:NEW|OLD)\s*\.)(?:`[^`]*`|[A-Za-z0-9_$]+)\s*\.\s*(?:`|[A-Za-z_$])/i;
+const FORBIDDEN_WORD = /\b(?:DROP|RENAME|GLOBAL|PERSIST|PERSIST_ONLY)\b/i;
+
+/** The value written to `log_by` by each `INSERT INTO log (…) VALUES (…)` of a statement, as text. */
+function logByValues(sql) {
+  const found = [];
+  const re = /INSERT\s+INTO\s+`?log`?\s*\(([^)]*)\)\s*VALUES\s*\(/gi;
+  let m;
+  while ((m = re.exec(sql)) !== null) {
+    const at = m[1].split(',').map((c) => c.replace(/[`\s]/g, '').toLowerCase()).indexOf('log_by');
+    if (at < 0) continue;
+    const args = [];
+    let depth = 0;
+    let cur = '';
+    let quote = null;
+    for (let i = re.lastIndex; i < sql.length; i += 1) {
+      const ch = sql[i];
+      if (quote) { cur += ch; if (ch === '\\') { cur += sql[i + 1] || ''; i += 1; } else if (ch === quote) quote = null; continue; }
+      if (ch === "'" || ch === '"' || ch === '`') { quote = ch; cur += ch; continue; }
+      if (ch === '(') depth += 1;
+      if (ch === ')') { if (depth === 0) { args.push(cur); break; } depth -= 1; }
+      if (ch === ',' && depth === 0) { args.push(cur); cur = ''; continue; }
+      cur += ch;
+    }
+    found.push(String(args[at] === undefined ? '' : args[at]).trim());
+  }
+  return found;
+}
+
+// kind → how a statement of that kind starts; `name` is the first capture.
+const KINDS = Object.freeze([
+  ['set', /^(?:SET\s|\/\*!\d+\s+SET\s)/i],
+  ['table', /^CREATE TABLE `([^`]+)` \(/],
+  ['trigger', /^CREATE TRIGGER `([^`]+)` (?:BEFORE|AFTER) (?:INSERT|UPDATE|DELETE) ON `([^`]+)` /],
+  ['view', /^CREATE VIEW `([^`]+)` AS /],
+  ['alter', /^ALTER TABLE `([^`]+)`\s/],
+]);
+
+/** See the header. */
+function buildTemplate(text) {
+  const statements = [];
+  let leftOutTables = 0;
+  let fixes = 0;
+  for (const raw of splitSql(text)) {
+    if (/^DROP (?:TABLE|VIEW) IF EXISTS `[^`]+`$/.test(raw)) continue;
+    if (/^(START TRANSACTION|COMMIT)$/i.test(raw)) continue;
+    let kind = null;
+    let m = null;
+    for (const [k, re] of KINDS) { m = re.exec(raw); if (m) { kind = k; break; } }
+    if (!kind) throw refused('unknown_statement', raw.slice(0, 40).replace(/\s+/g, ' '));
+    const name = kind === 'set' ? null : m[1];
+    const table = kind === 'trigger' ? m[2] : name;
+    if (kind !== 'set' && kind !== 'view' && table === LEFT_OUT_TABLE) {
+      if (kind === 'table') leftOutTables += 1;
+      continue;
+    }
+    let sql = raw;
+    if (kind === 'set' && !SETS.includes(raw)) throw refused('set_statement', raw.slice(0, 40).replace(/\s+/g, ' '));
+    if (kind === 'trigger' && name === TRIGGER_FIX.trigger) {
+      for (const e of TRIGGER_FIX.edits) {
+        if (sql.split(e.from).length !== 2) throw refused('trigger_fix', `expected ${TRIGGER_FIX.trigger} to carry "${String(e.from.source || e.from).slice(0, 30)}" once`);
+        sql = sql.replace(e.from, () => e.to);
+      }
+      fixes += 1;
+    }
+    statements.push(Object.freeze({ kind, name, sql }));
+  }
+  if (leftOutTables !== 1) throw refused('left_out_table', `expected one \`${LEFT_OUT_TABLE}\` table, found ${leftOutTables}`);
+  if (fixes !== 1) throw refused('trigger_fix', `expected one ${TRIGGER_FIX.trigger} trigger, found ${fixes}`);
+  // what must not have survived, read back from the result
+  for (const s of statements) {
+    if (s.kind === 'set') continue;                      // to the letter, above
+    if (s.sql.includes('/*!')) throw refused('conditional_comment', s.name);   // text the server runs and bare() would skip
+    if (FORBIDDEN_WORD.test(bare(s.sql, { names: true }))) throw refused('forbidden_word', s.name);
+    if (QUALIFIED.test(bare(s.sql))) throw refused('schema_qualified', s.name);
+    if (s.kind !== 'trigger') continue;
+    // time zones: the one edit, and nothing else that names or converts one
+    const fixed = s.name === TRIGGER_FIX.trigger;
+    const conversions = (s.sql.match(/CONVERT_TZ/gi) || []).length;
+    if (conversions !== (fixed ? 1 : 0) || (fixed && s.sql.split(ZONE_USE).length !== 2) || (fixed && s.sql.split(ZONE_READ).length !== 2)) throw refused('trigger_zone', s.name);
+    if (/time_zone/i.test(s.sql) || /'[A-Z][A-Za-z]+\/[A-Za-z_]+'/.test(s.sql)) throw refused('trigger_zone', s.name);
+    for (const v of logByValues(s.sql)) if (/^[0-9]+$/.test(v) && v !== String(SYSTEM_USER)) throw refused('trigger_user_literal', s.name);
+    if (fixed && logByValues(s.sql).join('|') !== String(SYSTEM_USER)) throw refused('trigger_user_literal', s.name);
+  }
+  const count = (k) => statements.filter((s) => s.kind === k).length;
+  const counts = Object.freeze({ tables: count('table'), triggers: count('trigger'), views: count('view') });
+  if (!counts.tables) throw refused('no_tables');
+  const hash = crypto.createHash('sha256').update(statements.map((s) => s.sql).join('\n\u0000\n')).digest('hex');
+  return Object.freeze({ statements: Object.freeze(statements), counts, hash });
+}
+
+module.exports = Object.freeze({ splitSql, buildTemplate, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE, TRIGGER_FIX, SETS });

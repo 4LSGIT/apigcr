@@ -188,9 +188,8 @@ const SHAPE = {
 /** information_schema hands a CHECK clause back with its quotes escaped and charset introducers added: undo both. */
 const plainClause = (text) => String(text).replace(/\\'/g, "'").replace(/_utf8mb4/g, '').replace(/\s+/g, '');
 
-/** How an existing table differs from SHAPE[table]: [] when it does not. Read-only. */
-async function shapeFaults(conn, masterDb, table) {
-  const want = SHAPE[table];
+/** How an existing table differs from SHAPE[table] (or the shape a sibling script passes): [] when it does not. Read-only. */
+async function shapeFaults(conn, masterDb, table, want = SHAPE[table]) {
   const out = [];
   const [checks] = await conn.query(
     `SELECT tc.CONSTRAINT_NAME AS name, tc.ENFORCED AS enforced, cc.CHECK_CLAUSE AS clause

@@ -1,0 +1,413 @@
+# Tenancy runbook — creating a tenant
+
+How a new firm's database comes to exist and is turned on, step by step: who
+does each step today, the exact command, and what would do it without a
+person. The code is `services/platform/provisionTenant.js` (the steps),
+`services/platform/schemaTemplate.js` (the schema a new tenant gets) and
+`scripts/tenants.js` (the command line over both). Contracts and invariants:
+`ref/AI_CONTEXT.md` §40. Host names in the examples are placeholders
+(`*.example.test`); the platform's app zone and every account name are
+deliberately in no committed file.
+
+## What must be true before the first tenant is created
+
+1. **The no-ambient list is empty** (AI_CONTEXT §40, "THE COUNT THAT ENDS THE
+   ONE-TENANT ANSWER"). Inserting a second `tenants` row — in any status,
+   `provisioning` included — ends tenant 1's one-tenant allowance on every
+   running instance within a minute. `provision` refuses to insert that row
+   unless it is given `--i-know-second-row`, and prints why. The flag is
+   needed once, for the second row only.
+2. **The registry exists**: `node scripts/ycMasterCreate.js` answers GO,
+   nothing to do.
+3. **The ledger table exists**: `node scripts/ycMasterProvisioningLedger.js`
+   (CHECK), then `--apply`. DDL of record:
+   `ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql`.
+4. **The service can open a tenant's pool from stored credentials** (the pool
+   factory and `lib/masterCredentials.js`). Without it `store-credentials`
+   answers NO-GO and an activated tenant has no database handle.
+5. **The server's named time zones are loaded.** The first step asks the
+   server itself whether it can convert to the tenant's zone and refuses
+   when it cannot, before anything is written; the seed and `verify` steps
+   ask again.
+6. **`SELECT @@partial_revokes;` answers 0.** The printed database-level
+   `GRANT`s escape `_` in the schema name (unescaped, `_` is a wildcard and the
+   grant also covers a neighbour whose name fits the pattern). With
+   `partial_revokes` on, a server reads the name literally and the escaped
+   grant matches no schema. The proof either way is P6: `store-credentials`
+   logs in as each account on the tenant's database and refuses to store a
+   password that does not open it — a NO-GO there means stop, not edit the
+   grant by hand.
+7. **The whole run has been rehearsed on a clone of the production
+   instance.** Its flags (sql_mode, the flags above, its version) differ from
+   any scratch server; the schema load, the three accounts and the login
+   proof are run there first, end to end, and the clone deleted.
+
+## The connection
+
+Every command below is run by a person, from a checkout of the deployed
+commit, as an account that may create a database (root through the Auth
+Proxy). The request-serving service holds no such account and never runs this
+code. The connection comes from `admin_host`, `admin_port`, `admin_user`,
+`admin_password` in the environment — exported in the shell session, not typed
+on the command line — else the `.env` login. The first line each command
+prints names the server it is talking to: read it.
+
+Every verb is CHECK (read-only) unless `--apply` is given, asks nothing, puts
+a time limit on every statement, sets `lock_wait_timeout` low before it
+writes, never alters or drops anything, and ends on one `GO — …` or
+`NO-GO — …` line that names the next command. A run that stopped is run again
+with the same arguments: it resumes at the first step that is not done. A
+verb that writes holds a named lock on the registry while it does: a second
+operator's `--apply` at the same moment is refused (NO-GO), not queued.
+
+```
+node scripts/tenants.js list
+node scripts/tenants.js status <slug>
+```
+
+## The steps
+
+P = a platform step, T = a step inside the tenant, X = outside both. "Today"
+is who does it now.
+
+### P1 — take the order
+
+- **Today:** nobody; there is no purchase flow. A person collects the firm's
+  name, a slug, the app host name, the firm's IANA time zone and the address
+  alerts go to.
+- **Automates it:** a purchase site calling a console API that calls
+  `provisionTenant.provision()`.
+
+### P2 — validate the request, reserve the slug
+
+- **Today:** the person running P3; the code decides.
+- **Command** (CHECK — prints the plan, changes nothing):
+  ```
+  PLATFORM_APP_ZONE=<the app zone> node scripts/tenants.js provision \
+    --slug firm --db yc_firm --app-host firm.example.test \
+    --timezone America/Chicago --alert-email office@example.test
+  ```
+  Further hosts: `--host <name>:<app|public|portal>`, repeated. A fixed id:
+  `--id <n>` (otherwise the highest id + 1). For the registry's second row
+  the CHECK prints a WARNING and still shows the whole plan.
+- **What it checks:** the slug, database name and host names by the rules
+  `lib/tenant.js` enforces at every registry load (its exported `rules` — the
+  same objects, not a copy); a reserved slug; a server-owned schema name; a
+  database name, id or host another tenant holds; a real IANA zone (there is
+  no default zone) that the database server also knows; a host name tenant
+  1's own `hosts` table holds, in any status, or that is the host of
+  tenant 1's `app_url` setting; a schema of that name that already exists. A host name is checked again at each write that gives it
+  to the tenant or turns it live — a run that stops on
+  `HOST_HELD_ELSEWHERE` names the host: free it, or ask for another, and
+  run again. Tenant 1 itself — its
+  slug or its database — is refused: nothing here creates or changes it. A
+  name that is not already in normal form is refused, never corrected.
+- **Automates it:** already code; the console calls the same function.
+
+### P3 — the registry row and the database
+
+- **Today:** a person with root.
+- **Command:** the P2 command with `--apply` (and `--i-know-second-row` for
+  the registry's second row — the operator types it; no `Next:` line carries
+  it). An apply first runs every step's check and writes NOTHING if any of
+  them cannot work: the `tenants` row is not inserted ahead of a step that
+  is known to fail. Steps `registry` (the `tenants` row,
+  `provisioning`; its `tenant_hosts` rows, `pending` — the loader keeps and
+  ignores both) and `database` (`CREATE DATABASE`, utf8mb4 /
+  utf8mb4_general_ci). A schema of that name the ledger did not start is a
+  NO-GO, never adopted.
+- **Automates it:** a provisioner job under its own identity — the same code.
+
+### P4 — load the schema
+
+- **Today:** the same `--apply` run, step `schema`.
+- **What it does:** runs the statements of `ref/database.sql` as
+  `schemaTemplate.buildTemplate()` cuts them — without the `test` table, and
+  with the contacts trigger reading the zone from the tenant's own
+  `firm_timezone` setting and logging as user 0. The count of statements done
+  and the template's hash go to the ledger after each statement; a run that
+  stopped resumes at that statement. If `ref/database.sql` changed in between,
+  the run is a NO-GO: drop the half-built schema by hand, delete its
+  `database` and `schema` ledger rows, run again.
+- **The version recorded** is the template's hash (ledger, step `schema`,
+  `detail.hash`). There is no migration runner: a migration applied to
+  tenant 1 after a tenant was created is applied to that tenant by hand.
+- **Automates it:** a migration runner that walks every tenant.
+
+### P7 — seed the rows a tenant starts with
+
+(Ahead of P5 because it is part of the same `--apply` run.)
+
+- **Today:** the same run, step `seed`; then step `verify`.
+- **What it writes:** `app_settings` — `app_url` (the first app host), a
+  freshly generated `internal_api_key` and an empty `internal_api_key_prev`,
+  `storage_provider` (the code default), `firm_timezone`, the alert settings
+  (`alert_recipients` from `--alert-email`, the rest blank or the code
+  defaults), `operator_access` = `1`; `users` — row 0, the Automations user,
+  and row 1, the operator superuser, DISABLED and without a password, each
+  with its `user_secrets` row (no hash, no reset link; a run again leaves a
+  row that is there alone, so a password given since is kept); the
+  tenant's own `hosts` table — one row per host of the request, `active`,
+  the first public one the primary (the app reads a tenant's hosts from its
+  own table: with no active row there every request for the tenant is
+  answered 503). Every
+  value is typed in the code, taken from the request or generated; none is
+  read from another tenant's database.
+- **The operator's password:** not built. The operator row cannot log in
+  until a person with root sets its password hash and `user_auth` by hand.
+  What replaces that is the console's "enter as operator".
+- **Automates it:** already code.
+
+### P5 — the three MySQL accounts
+
+- **Today:** a person with root. `provision` PRINTS the `CREATE USER` and
+  `GRANT` statements when the six steps are done (run it again without
+  `--apply` to print them again); nothing in this code writes MySQL's grant
+  tables.
+- **What is printed:** three accounts named `<prefix><id>_<role>`
+  (`TENANT_ACCOUNT_PREFIX`, default `yc_t`; host `TENANT_ACCOUNT_HOST`,
+  default `%`): `app` — all privileges on the tenant's schema only, WITH
+  GRANT OPTION (below); `ro` — SELECT on each table and view BY NAME, one
+  `GRANT` a table, whole, and nothing on the schema: the list is
+  `lib/roGrants.js`'s (`classify`), built from the schema as it is — every
+  table and view except the ones it withholds (`user_secrets`,
+  `mcp_tokens`, `mcp_auth_requests`, `email_ingest_sources`,
+  `app_settings_versions`, and anything that looks like a copy or a view of
+  one; `app_settings` is granted — `GET /api/readonly/settings` reads it on
+  that account and blanks the secret rows itself). A note under the
+  statements names what is not granted. Before the schema step is done there
+  is nothing to classify: the print says the `ro` account has NO grant yet
+  (or names the tables still missing) — print again once the six steps are
+  done, and create the accounts from THAT text; `report` — the per-column
+  grants of the report manifest,
+  built from the tenant's schema. Each password is a new one the person
+  generates — letters and digits only, 24 or more (no quote, backslash or
+  space to mistype or to break the statement); the printed text holds a
+  placeholder.
+- **Where to run them:** in the `mysql` command-line client, as root through
+  the Auth Proxy — NEVER the app's SU database console, which records every
+  statement it runs, passwords included. Start the client with its history
+  off (`MYSQL_HISTFILE=/dev/null`).
+- **The state this leaves is the one `scripts/roGrantsProvision.js --apply`
+  leaves tenant 1's database in** — the read-only account holds SELECT table
+  by table and nothing else; the app account holds its rights on the schema
+  with GRANT OPTION — so the service's own upkeep (`lib/roGrants.js`
+  `reconcile`: at every boot and before a read-only query, per tenant, on
+  the production service only) finds nothing to do. That script handles ONE
+  database, named by its environment; for a tenant it is run with the
+  tenant's names in front of it (as root through the Auth Proxy):
+  ```
+  database=<schema> user_ro=<prefix><id>_ro password_ro=<its password> APP_DB_USER=<prefix><id>_app \
+    admin_user=root admin_password=<root pw> node scripts/roGrantsProvision.js            # CHECK
+  ```
+  After the accounts are created its CHECK ends `GO — … the grants are in
+  place`; with `--apply` it also proves, signed in as the read-only
+  account, that every withheld table is refused. It is not needed to create
+  a tenant; it is the check that the accounts were created from the printed
+  text, and the repair below.
+- **WITH GRANT OPTION on the app account — what it can now do.** MySQL
+  cannot limit the option to SELECT: the tenant's app account can grant, and
+  revoke, ANY right it holds on ITS OWN schema to any account that exists on
+  the server (another tenant's account included — that hands the tenant's
+  own data out, never another tenant's in — though a grant on this schema
+  handed to ANOTHER tenant's read-only account is, for that tenant, a grant
+  on another database: its upkeep reports `RO_GRANTS_OVER` and stops until
+  root revokes it), and can revoke its own rights (a
+  mistyped REVOKE in the SU database console locks the tenant's service out;
+  root grants them again from the printed text). It holds no right on any
+  other schema, so the option reaches no other tenant's schema and not the
+  registry, and it cannot create accounts. The only app code that issues a
+  GRANT is `lib/roGrants.js`: SELECT on one table to the read-only account.
+- **After a table is added to a tenant's schema** nobody runs anything: the
+  service grants it to that tenant's read-only account itself, signed in as
+  the tenant's app account, at the next boot or the next read-only query (at
+  most a minute apart). If the app account has lost its GRANT OPTION the
+  table stays unreadable and the service says so (a failed boot step at
+  boot, alert `ro_grants_failed` on the request path): run
+  the script above for that tenant with `--apply`.
+- **A table that looks like a withheld one** (a column named as a secret
+  column is, a name starting `app_settings_`, a view of one) is NOT granted,
+  with one `ro_grants_withheld` alert naming it: drop it, or have its column
+  added to `lib/roGrants.js` `KNOWN_COLUMNS`.
+- **After a table BECOMES withheld** (its name joins `lib/sqlGuard.js`
+  `SECRET_TABLES`, or a look-alike was granted by hand) every tenant whose
+  read-only account already holds it is over-granted: the service reports
+  `RO_GRANTS_OVER` for that tenant (a failed boot step at boot, alert
+  `ro_grants_over` on the request path) and grants that
+  tenant NOTHING new until root puts it right — it never revokes by itself.
+  Per tenant: the script above with `--apply`, which takes the grant back,
+  grants what was held up meanwhile, closes the account's open connections
+  and proves the end state. Never give a read-only account a grant on the
+  whole schema: it covers `user_secrets`, nothing takes one table back out
+  of it, and it is the same `RO_GRANTS_OVER`.
+- **After a change to the report manifest** the report account of EVERY
+  tenant is re-granted, one tenant at a time:
+  `REPORT_DB_USER=<prefix><id>_report node scripts/reportGrantUserProvision.js --database <schema>`
+  (CHECK), then `--apply --rotate` with `REPORT_DB_PASSWORD` in the
+  environment. `--rotate` SETS the account's password to that value: give
+  it a new password for THAT tenant's report account (never tenant 1's),
+  and afterwards run `store-credentials <slug> --apply` again with all three
+  passwords, or the service keeps a password that no longer opens the
+  account. `REPORT_DB_USER` and `--database` must name the same tenant: an
+  existing account that holds a grant on any other schema is a NO-GO with
+  nothing written (the script revokes every grant an account has before it
+  grants, so the wrong pair would strip another tenant's report access).
+  Tenant 1's invocation, without `--database`, is as before — and on
+  tenant 1's schema (env `database`) the script refuses every account but
+  env `user_report`, the one tenant 1's report pool logs in as, so a
+  tenant's run with `--database` forgotten grants nothing.
+- **Automates it:** the provisioner job, generating the passwords itself.
+
+### P6 — store the credentials
+
+- **Today:** the same person, right after P5.
+- **Command:**
+  ```
+  node scripts/tenants.js store-credentials <slug> --stdin            # CHECK
+  node scripts/tenants.js store-credentials <slug> --stdin --apply
+  ```
+  with three lines on standard input — the app, ro and report passwords, in
+  that order — or `TENANT_APP_PASSWORD`, `TENANT_RO_PASSWORD`,
+  `TENANT_REPORT_PASSWORD` in the environment. A password is never an
+  argument and never printed. `MASTER_CREDENTIALS_KEY` is the value the
+  service holds. Account names other than the printed ones:
+  `TENANT_APP_USER`, `TENANT_RO_USER`, `TENANT_REPORT_USER`.
+- **What it does:** first PROVES each account: it connects as that account,
+  with the password given, to the tenant's database on the same server and
+  port as the admin connection, reads one row and closes. One that does not
+  log in is a NO-GO and nothing is stored. The CHECK stops there and says
+  which credentials an apply would store or REPLACE and what status the
+  tenant is in. `--apply` then encrypts each password bound to its row
+  (tenant id, role, account name), upserts `tenant_credentials`, reads the
+  rows back and decrypts them inside the same transaction (a mismatch rolls
+  all three back), and records ledger step `credentials`.
+- **On an active tenant** it replaces the stored credentials. The service
+  takes the rows at its next registry load (within a minute) and retires
+  that tenant's open pools then — also when the SAME password is stored
+  again, because every store writes a new ciphertext. A retired pool
+  finishes its work and the next ask opens a new one.
+- **Automates it:** the provisioner job.
+
+### P6b — the key is the service's key (OWED: no command proves it)
+
+- **Why:** `store-credentials` encrypts with the `MASTER_CREDENTIALS_KEY` of
+  the shell it runs in, and its read-back decrypts with that same key. It
+  cannot tell that key from the one the service holds. Rows stored under
+  another well-formed key look stored and are useless to the service.
+- **What proves it today:** nothing before P11. The registry loader hands
+  the service no credentials for a tenant that is still `provisioning`, and
+  nothing decrypts a row until a pool is opened for a live tenant
+  (`lib/tenantDb.js`). A wrong key shows only AFTER `activate`, at that
+  tenant's first request or tick: the platform alert
+  `tenant_db_bad_credentials` (one per role, code
+  `MASTER_CREDENTIALS_DECRYPT_FAILED`) and no database for the tenant.
+- **Until a probe exists:** take the key from the same secret version the
+  service mounts, in the same shell session as P6, never from a note. After
+  P11, wait one registry refresh (a minute), open the tenant's app host, and
+  confirm no `tenant_db_bad_credentials` alert for its id. If there is one:
+  `suspend`, run P6 again with the right key, `activate`.
+- **Automates it:** a check that asks the running service to decrypt one
+  stored row before activation (`ref/plans.md`).
+
+### P8 — storage
+
+- **Today:** a person with gcloud; which of bucket or prefix per tenant is an
+  open decision (`ref/plans.md`). The seed writes only `storage_provider`.
+- **Automates it:** the provisioner job, once decided.
+
+### P9 — the host
+
+- **Two writes, not one transaction.** The registry's `tenant_hosts` rows
+  are written by step `registry` and the tenant's own `hosts` rows by step
+  `seed` — on the one connection, in separate transactions, with the schema
+  load between them. A run that stops between the two leaves the registry
+  rows `pending` and the tenant's own table without them: nothing is
+  served (no registry row is `active`, and `activate` refuses a tenant
+  whose own table holds no active row). Running `provision … --apply`
+  again writes the missing rows; the same holds for a host added later to
+  a tenant that exists.
+- **Today:** the registry's `tenant_hosts` rows exist from P3, `pending`,
+  and the tenant's own `hosts` rows from P7, `active`. The registry decides
+  which tenant a host belongs to, so nothing is served on a host until P11
+  turns its registry row `active`. Whether DNS
+  needs a step per tenant depends on a wildcard record on the app zone
+  (`ref/FRONT_DOOR_RUNBOOK.md`).
+- **Automates it:** with a wildcard, nothing is left: the registry row is the
+  gate.
+
+### P10 — verify
+
+- **Today:** step `verify` of the `--apply` run checks from inside: the
+  object counts against the template, no `test` table, every seeded row, at
+  least one active row in the tenant's own `hosts` table, the earlier steps'
+  ledger rows, and that the server converts to the tenant's
+  zone. `activate` checks the same again. Checks from OUTSIDE — the host
+  answers, health per tenant, a tick visited it, a doorbell was delivered, a
+  test alert landed in its own alerts — are done by a person after P11; no
+  code does them.
+- **Automates it:** verify steps that call the running service.
+
+### P11 — activate, invite the first admin
+
+- **Today:** a person with root.
+- **Command:**
+  ```
+  node scripts/tenants.js activate <slug>           # CHECK
+  node scripts/tenants.js activate <slug> --apply
+  ```
+  Refuses unless every ledger step and `credentials` are done, all three
+  credential rows exist and the database still verifies. The FIRST
+  activation also requires the schema to hold exactly the objects the schema
+  step built; a later one (from `suspended`, or for a host added to an
+  active tenant) does not — a tenant that has been in use has had
+  migrations. Sets the tenant `active` and its `pending` hosts `active`;
+  every instance picks it up within a minute. The invitation of the first
+  admin is not built.
+- **Automates it:** the console; the invitation needs a platform sender
+  (open).
+
+### T1–T9 — inside the tenant
+
+| # | Step | Today | Automates it |
+|---|---|---|---|
+| T1 | First admin sets a password, confirms the firm profile and time zone | a person with root creates the first user by hand | a set-up wizard |
+| T2 | Users and roles | in the app, by the firm's admin | the wizard |
+| T3 | Email: sending identity and the firm's DNS records, verified | a person, per domain | a wizard with a verify loop; the firm edits its own DNS |
+| T4 | Mailboxes and ingest | a person | the wizard's OAuth connect |
+| T5 | Phone / SMS provider | a person | the wizard's OAuth connect |
+| T6 | Calendar | a person | the wizard's OAuth connect |
+| T7 | Document storage: the firm's own or the platform's (P8) | a person | the wizard |
+| T8 | The firm's own domain for the app or its public pages (optional) | the hosts script; a further `tenant_hosts` row is added by running that tenant's `provision` command again with one more `--host` and `--apply` (the row is `pending`), then `activate <slug> --apply` (it turns `active`). Never tenant 1: its hosts are its own `hosts` table | the wizard |
+| T9 | Data import (optional) | nobody | later |
+
+### X1 — billing and suspension
+
+- **Today:** no billing. Suspension exists:
+  ```
+  node scripts/tenants.js suspend <slug>            # CHECK
+  node scripts/tenants.js suspend <slug> --apply
+  ```
+  A suspended tenant stays live and its scheduled jobs do not run;
+  `activate <slug> --apply` turns it back. Tenant 1 cannot be suspended.
+- **Automates it:** a billing arc calling `suspend()`.
+
+## When a run stops
+
+- `status <slug>` shows each step as `not started`, `running`, `done` or
+  `failed`. The ledger's `detail` holds counts, ids and an error's CODE —
+  never a secret and never an error's text.
+- Run the same `provision … --apply` again. A step is skipped only when its
+  result is really there; the ledger is the record, not the authority.
+- Nothing is ever dropped by this code. To abandon a tenant that was never
+  activated, a person with root:
+  1. marks it, so that it is never built again or activated:
+     `INSERT INTO yc_master.tenant_provisioning_steps (tenant_id, step, status) VALUES (<id>, 'abandoned', 'done');`
+  2. deletes its rows from `tenant_credentials` and `tenant_hosts`;
+  3. drops its three accounts and its schema.
+  The `tenants` row and its ledger rows STAY, status `provisioning` (not
+  live). That is what keeps the id and the slug used: a new tenant is
+  numbered after the highest id in the table, so deleting the row of the
+  last tenant would hand its id — and the account names, ledger rows and
+  encrypted credentials bound to it — to the next one; and a slug is never
+  used twice (AI_CONTEXT §40, "Slugs are per process"). The registry stays
+  at two rows or more as far as running instances are concerned.

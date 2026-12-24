@@ -1,0 +1,330 @@
+// tests/tenantProvisioning.rules.test.js
+//
+/**
+ * Tenancy T8e, without a database: the request rules of
+ * services/platform/provisionTenant.js against the registry loader's own
+ * (lib/tenant.js apply() — a row provisioning accepts must be a row a load
+ * accepts, and the reverse), the command line's argument reading, the report
+ * grant script's options, and the ledger's DDL against its filed record.
+ * The engine side is tests/tenantProvisioning.mysql.test.js.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+describe('validateRequest and lib/tenant.js apply() judge a row alike', () => {
+  const ZONE = 'platform.example.test';
+  const GOOD = { slug: 'acme', dbName: 'yc_acme', host: 'acme.platform.example.test', role: 'app' };
+  const SAMPLES = [
+    ['a good row', {}],
+    ['slug: one character', { slug: 'a' }],
+    ['slug: 63 characters', { slug: 'a'.repeat(63) }],
+    ['slug: 64 characters', { slug: 'a'.repeat(64) }],
+    ['slug: upper case', { slug: 'Acme' }],
+    ['slug: an underscore', { slug: 'ac_me' }],
+    ['slug: starts with a hyphen', { slug: '-acme' }],
+    ['slug: a dot', { slug: 'ac.me' }],
+    ['slug: empty', { slug: '' }],
+    ['slug: reserved www', { slug: 'www' }],
+    ['slug: reserved admin', { slug: 'admin' }],
+    ['slug: reserved autoconfig', { slug: 'autoconfig' }],
+    ['db: 32 characters', { dbName: 'a'.repeat(32) }],
+    ['db: 33 characters', { dbName: 'a'.repeat(33) }],
+    ['db: upper case', { dbName: 'Yc_acme' }],
+    ['db: a hyphen', { dbName: 'yc-acme' }],
+    ['db: a colon', { dbName: 'yc:acme' }],
+    ['db: empty', { dbName: '' }],
+    ['host: a port', { host: 'acme.example.test:8443' }],
+    ['host: upper case', { host: 'Acme.example.test' }],
+    ['host: one label', { host: 'localhost' }],
+    ['host: an IP address', { host: '10.0.0.7' }],
+    ['host: a trailing dot', { host: 'acme.example.test.' }],
+    ['host: a scheme', { host: 'https://acme.example.test' }],
+    ['host: a custom domain', { host: 'office.example.test' }],
+    ['role: unknown', { role: 'weird' }],
+    ['role: portal', { role: 'portal' }],
+  ];
+
+  test.each(SAMPLES)('%s', (_name, change) => {
+    const row = { ...GOOD, ...change };
+    // the loader, on a fresh registry: tenant 1 and this row as tenant 2
+    jest.resetModules();
+    const saved = process.env.database;
+    delete process.env.database;
+    let accepted;
+    try {
+      const port = require('../lib/tenant').claimRegistry();
+      const r = port.apply({
+        tenants: [{ id: 1, slug: '4lsg', db_name: 'yc_one', status: 'active', credential_ref: null }, { id: 2, slug: row.slug, db_name: row.dbName, status: 'provisioning', credential_ref: null }],
+        hosts: [{ hostname: row.host, tenant_id: 2, role: row.role, kind: 'custom', status: 'pending' }],
+      });
+      accepted = r.quarantined.length === 0;
+    } catch (err) {
+      if (err.code !== 'TENANT_REGISTRY_REFUSED') throw err;
+      accepted = false;
+    } finally {
+      if (saved === undefined) delete process.env.database; else process.env.database = saved;
+    }
+    const { validateRequest } = require('../services/platform/provisionTenant');
+    // an app host is always present, so the "needs an app host" rule (provisioning's own) never decides
+    const hosts = [{ hostname: row.host, role: row.role }];
+    if (row.role !== 'app') hosts.push({ hostname: 'app.acme.example.test', role: 'app' });
+    const v = validateRequest({ slug: row.slug, dbName: row.dbName, hosts, timezone: 'America/Chicago' }, { platformZone: ZONE });
+    expect(v.problems.length === 0).toBe(accepted);
+    expect(v.request === null).toBe(!accepted);
+  });
+
+  test('it reads the loader\'s own rule objects, not copies', () => {
+    jest.resetModules();
+    const tenant = require('../lib/tenant');
+    expect(Object.keys(tenant.rules).sort()).toEqual(['DB_NAME_MAX', 'DB_NAME_RE', 'HOST_KINDS', 'HOST_RE', 'HOST_ROLES', 'HOST_STATUSES', 'IMPLICIT_ID', 'LIVE_STATUSES', 'RESERVED_SLUGS', 'SLUG_RE', 'STATUSES']);
+    expect(Object.isFrozen(tenant.rules)).toBe(true);
+    const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'platform', 'provisionTenant.js'), 'utf8');
+    // no rule is spelt again in the service: no slug / schema / host pattern of its own
+    expect(src).not.toMatch(/\[a-z0-9\]\[a-z0-9-\]/);
+    expect(src).not.toMatch(/RESERVED_SLUGS\s*=/);
+    expect(src.match(/rules\.(SLUG_RE|DB_NAME_RE|DB_NAME_MAX|HOST_RE|HOST_ROLES|RESERVED_SLUGS|IMPLICIT_ID)/g).length).toBeGreaterThan(8);
+  });
+
+  test('a zone provisioning accepts is a zone lib/firmTime.js accepts — or the tenant would be seeded a zone the app refuses', () => {
+    const { validateRequest } = require('../services/platform/provisionTenant');
+    const { isValidZone } = require('../lib/firmTime');
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const req = (timezone) => ({ slug: 'acme', dbName: 'yc_acme', hosts: [{ hostname: 'acme.platform.example.test', role: 'app' }], timezone });
+    const names = ['America/Chicago', 'Europe/London', 'Asia/Tokyo', 'UTC', 'Etc/UTC', 'EST5EDT', 'US/Eastern', 'america/chicago', 'Etc/GMT+5', 'GMT',
+      'Mars/Olympus_Mons', 'America/Nowhere', 'Chicago', '', ' UTC', 'UTC ', '+05:00', '-05:00', 'UTC+5', 'America/Chicago/', '/UTC', 'America//Chicago', 'local', 'system', null, 5];
+    const accepted = names.filter((z) => validateRequest(req(z), { platformZone: ZONE }).problems.length === 0);
+    for (const z of accepted) expect({ z, app: isValidZone(z) }).toEqual({ z, app: true });
+    expect(accepted).toEqual(expect.arrayContaining(['America/Chicago', 'Europe/London', 'Asia/Tokyo', 'UTC']));
+    for (const z of ['Mars/Olympus_Mons', 'America/Nowhere', '', ' UTC', '+05:00', 'system', null, 5]) expect(accepted).not.toContain(z);
+    jest.restoreAllMocks();
+  });
+
+  test('provisioning\'s own rules: an app host, a real time zone, the zone that says platform / custom, an id above 1', () => {
+    const { validateRequest } = require('../services/platform/provisionTenant');
+    const ok = { slug: 'acme', dbName: 'yc_acme', hosts: [{ hostname: 'acme.platform.example.test', role: 'app' }, { hostname: 'office.example.test', role: 'public' }], timezone: 'America/Chicago' };
+    const v = validateRequest(ok, { platformZone: ZONE });
+    expect(v.problems).toEqual([]);
+    expect(v.request).toEqual({ slug: 'acme', dbName: 'yc_acme', timezone: 'America/Chicago', id: null, alertRecipients: '', appUrl: 'https://acme.platform.example.test',
+      hosts: [{ hostname: 'acme.platform.example.test', role: 'app', kind: 'platform' }, { hostname: 'office.example.test', role: 'public', kind: 'custom' }] });
+    const bad = (change, opts = { platformZone: ZONE }) => validateRequest({ ...ok, ...change }, opts).problems.join(' | ');
+    expect(bad({ hosts: [{ hostname: 'office.example.test', role: 'public' }] })).toMatch(/at least one host of role app/);
+    expect(bad({ hosts: [ok.hosts[0], ok.hosts[0]] })).toMatch(/named twice/);
+    expect(bad({ timezone: undefined })).toMatch(/time zone is not an IANA zone name/);
+    expect(bad({ timezone: 'Mars/Olympus' })).toMatch(/time zone/);
+    expect(bad({ timezone: "UTC'); DROP" })).toMatch(/time zone/);
+    expect(bad({}, {})).toMatch(/PLATFORM_APP_ZONE/);
+    expect(bad({ id: 1 })).toMatch(/above 1/);
+    expect(bad({ id: 2.5 })).toMatch(/above 1/);
+    expect(bad({ dbName: 'mysql' })).toMatch(/schema of the server itself/);
+    expect(bad({ alertRecipients: 'not an address' })).toMatch(/alert recipients/);
+    expect(validateRequest({ ...ok, id: 7, alertRecipients: 'it@example.test, ops@example.test' }, { platformZone: ZONE }).request).toMatchObject({ id: 7, alertRecipients: 'it@example.test, ops@example.test' });
+    expect(validateRequest(null, { platformZone: ZONE }).request).toBeNull();
+  });
+});
+
+describe('scripts/tenants.js reads its arguments', () => {
+  const cli = require('../scripts/tenants');
+  const dead = { query() { throw new Error('a refused command line must not reach the database'); } };
+
+  test('verbs, repeated options, flags', () => {
+    expect(cli.parseArgs(['provision', '--slug', 'acme', '--host', 'a.example.test:public', '--host', 'b.example.test:portal', '--apply'])).toEqual({
+      verb: 'provision', positional: [], flags: { '--slug': ['acme'], '--host': ['a.example.test:public', 'b.example.test:portal'], '--apply': [true] } });
+    expect(cli.parseArgs(['status', 'acme'])).toEqual({ verb: 'status', positional: ['acme'], flags: {} });
+    expect(cli.VERBS).toEqual(['list', 'status', 'provision', 'store-credentials', 'activate', 'suspend']);
+  });
+
+  test.each([
+    [['destroy', 'acme'], /^\nNO-GO — the verb must be one of: list, status, provision, store-credentials, activate, suspend\. Nothing was changed\.$/],
+    [[], /^\nNO-GO — the verb must be one of/],
+    [['store-credentials', 'acme', '--password', 'SENTINEL-pw'], /^\nNO-GO — unknown option --password — a password is never an argument\. Nothing was changed\.$/],
+    [['provision', '--slug'], /^\nNO-GO — --slug needs a value\. Nothing was changed\.$/],
+    [['provision', '--slug', '--apply'], /^\nNO-GO — --slug needs a value/],
+  ])('%j: one NO-GO line, and the database is never reached', async (argv, want) => {
+    const lines = [];
+    const r = await cli.main(argv, { conn: dead, log: (l) => lines.push(String(l)), env: {} });
+    expect(r).toEqual({ ok: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(want);
+    expect(lines.join('\n')).not.toContain('SENTINEL-pw');
+  });
+
+  test('an option that is not plain text is never echoed', async () => {
+    const lines = [];
+    await cli.main(['list', '--pass=`x`;'], { conn: dead, log: (l) => lines.push(String(l)), env: {} });
+    expect(lines).toEqual(['\nNO-GO — unknown option (not shown) — a password is never an argument. Nothing was changed.']);
+  });
+});
+
+describe('scripts/reportGrantUserProvision.js takes a schema; tenant 1\'s invocation is what it was', () => {
+  const { cliOptions } = require('../scripts/reportGrantUserProvision');
+  const ENV = { host: 'db.example.test', user: 'app_login', password: 'app-pw', database: 'yc_one', REPORT_DB_USER: 'yc_report', REPORT_DB_PASSWORD: 'report-pw' };
+
+  test('no --database, no admin_port: every value is the expression the script used before', () => {
+    // the right-hand sides are the lines this function replaced, verbatim
+    const argv = ['--apply'];
+    const was = {
+      apply: argv.includes('--apply'),
+      rotate: argv.includes('--rotate'),
+      userName: ENV.REPORT_DB_USER,
+      userHost: ENV.REPORT_DB_HOST || '%',
+      password: ENV.REPORT_DB_PASSWORD || null,
+      adminHost: ENV.admin_host || ENV.host,
+      adminUser: ENV.admin_user || ENV.user,
+      adminPass: ENV.admin_password || ENV.password,
+      db: ENV.database,
+    };
+    // added beside them: tenant 1's schema and report account, for run()'s own-database rule
+    const implicit = { db: ENV.database, user: ENV.user_report };
+    expect(cliOptions(argv, ENV)).toEqual({ ...was, adminPort: undefined, implicit });
+    expect(cliOptions(argv, ENV)).toEqual({ apply: true, rotate: false, userName: 'yc_report', userHost: '%', password: 'report-pw', adminHost: 'db.example.test', adminPort: undefined, adminUser: 'app_login', adminPass: 'app-pw', db: 'yc_one', implicit: { db: 'yc_one', user: undefined } });
+    expect(cliOptions(['--database', 'yc_acme'], { ...ENV, user_report: 'yc_report' }).implicit).toEqual({ db: 'yc_one', user: 'yc_report' });
+    expect(cliOptions(['--apply', '--rotate'], { ...ENV, admin_user: 'root', admin_password: 'root-pw', REPORT_DB_HOST: 'localhost' }))
+      .toMatchObject({ rotate: true, adminUser: 'root', adminPass: 'root-pw', userHost: 'localhost', db: 'yc_one', adminPort: undefined });
+  });
+
+  test('--database names another tenant\'s schema; admin_port the server\'s port', () => {
+    expect(cliOptions(['--database', 'yc_acme'], { ...ENV, admin_port: '3379' })).toMatchObject({ db: 'yc_acme', adminPort: 3379, apply: false });
+    expect(cliOptions(['--database'], ENV).db).toBe('');           // a missing value is not env `database`: the CLI refuses it
+  });
+
+  test('the connection takes a port only when one was given, and a bad --database is refused before connecting', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'reportGrantUserProvision.js'), 'utf8');
+    expect(src).toContain('host: adminHost, ...(adminPort ? { port: adminPort } : {}), user: adminUser, password: adminPass,');
+    expect(src.indexOf("--database must be a schema name")).toBeGreaterThan(0);
+    expect(src.indexOf("--database must be a schema name")).toBeLessThan(src.indexOf('.createConnection({'));
+  });
+});
+
+describe('scripts/reportGrantUserProvision.js: an existing account that holds grants on another schema is another tenant\'s', () => {
+  const { grantsOnOtherSchemas } = require('../scripts/reportGrantUserProvision');
+  test('only USAGE, or grants on the schema being granted: nothing', () => {
+    expect(grantsOnOtherSchemas(['GRANT USAGE ON *.* TO `r`@`%`'], 'yc_firm')).toEqual([]);
+    expect(grantsOnOtherSchemas(['GRANT USAGE ON *.* TO `r`@`%`', 'GRANT SELECT (`a`, `b`) ON `yc_firm`.`cases` TO `r`@`%`', 'GRANT SELECT ON `yc\\_firm`.* TO `r`@`%`'], 'yc_firm')).toEqual([]);
+  });
+  test('a grant on any other schema, a global one, or a line that cannot be read: named', () => {
+    expect(grantsOnOtherSchemas(['GRANT USAGE ON *.* TO `r`@`%`', 'GRANT SELECT (`a`) ON `lsg`.`cases` TO `r`@`%`', 'GRANT SELECT (`a`) ON `lsg`.`tasks` TO `r`@`%`'], 'yc_firm')).toEqual(['lsg']);
+    expect(grantsOnOtherSchemas(['GRANT SELECT (`a`) ON `yc_firm`.`cases` TO `r`@`%`', 'GRANT SELECT ON `yc\\_firm2`.* TO `r`@`%`'], 'yc_firm')).toEqual(['yc_firm2']);
+    expect(grantsOnOtherSchemas(['GRANT SELECT ON *.* TO `r`@`%`'], 'yc_firm')).toEqual(['*']);
+    expect(grantsOnOtherSchemas(['GRANT `some_role`@`%` TO `r`@`%`'], 'yc_firm')).toEqual(['(unreadable grant line)']);
+    // a schema whose name only LOOKS like this one under the wildcard reading is another schema
+    expect(grantsOnOtherSchemas(['GRANT SELECT ON `ycXfirm`.* TO `r`@`%`'], 'yc_firm')).toEqual(['ycXfirm']);
+  });
+});
+
+describe('scripts/tenants.js loads the cipher, or says it is not in this build — never hides a broken one', () => {
+  const { loadCipher } = require('../scripts/tenants');
+  const missing = (text) => Object.assign(new Error(text), { code: 'MODULE_NOT_FOUND' });
+  test('the module itself is absent: null', () => {
+    expect(loadCipher(() => { throw missing("Cannot find module '../lib/masterCredentials'\nRequire stack:\n- /x/scripts/tenants.js"); })).toBeNull();
+    const real = { encrypt() {} };
+    expect(loadCipher(() => real)).toBe(real);
+  });
+  test('a module missing from INSIDE it, or any other failure, is thrown', () => {
+    expect(() => loadCipher(() => { throw missing("Cannot find module 'some-dependency'\nRequire stack:\n- /x/lib/masterCredentials.js\n- /x/scripts/tenants.js"); })).toThrow(/some-dependency/);
+    expect(() => loadCipher(() => { throw missing("Cannot find module './masterCredentialsHelper'\nRequire stack:\n- /x/lib/masterCredentials.js"); })).toThrow(/masterCredentialsHelper/);
+    expect(() => loadCipher(() => { throw new SyntaxError('Unexpected token'); })).toThrow(SyntaxError);
+  });
+  test('the real require of a path that is not there gives the message this reads', () => {
+    let err;
+    try { require('../lib/masterCredentials_not_there'); } catch (e) { err = e; }
+    expect(err.code).toBe('MODULE_NOT_FOUND');
+    expect(String(err.message).split('\n')[0]).toBe("Cannot find module '../lib/masterCredentials_not_there' from 'tests/tenantProvisioning.rules.test.js'");
+  });
+});
+
+describe('the ledger\'s DDL', () => {
+  const ledger = require('../scripts/ycMasterProvisioningLedger');
+  test('the filed record is the statement the script runs', () => {
+    const filed = fs.readFileSync(path.join(__dirname, '..', 'ref', 'migrations', '2026-12-24_yc_master_provisioning_ledger.sql'), 'utf8');
+    expect(filed.endsWith(`${ledger.ddl('`yc_master`')};\n`)).toBe(true);
+    expect(filed.split('CREATE TABLE')).toHaveLength(2);
+  });
+  test('every column carries a COMMENT; the collation is written out; the enumerations are case-sensitive CHECKs', () => {
+    const sql = ledger.ddl('`m`');
+    for (const c of ledger.COLUMNS) expect(sql).toMatch(new RegExp(`\\n  \`${c}\` [^\\n]* COMMENT '`));
+    expect(sql).toContain('DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci');
+    expect(sql).toContain("CHECK (regexp_like(`status`, '^(running|done|failed)$', 'c'))");
+    expect(sql).toContain("CHECK (regexp_like(`step`, '^[a-z][a-z_]{0,31}$', 'c'))");
+    const prov = require('../services/platform/provisionTenant');
+    for (const name of [...prov.STEP_NAMES, 'credentials', 'activate']) expect(name).toMatch(/^[a-z][a-z_]{0,31}$/);
+    expect(prov.STEPS.map((s) => s.name)).toEqual(['validate', 'registry', 'database', 'schema', 'seed', 'verify']);
+  });
+});
+
+describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked for a database this connection has not selected', () => {
+  const prov = require('../services/platform/provisionTenant');
+  const roGrants = require('../lib/roGrants');
+  const ROOT = path.join(__dirname, '..');
+  const walk = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' ? [] : walk(`${dir}/${e.name}`)) : e.name.endsWith('.js') ? [`${dir}/${e.name}`] : []));
+  const SRC = fs.readFileSync(path.join(ROOT, 'services/platform/provisionTenant.js'), 'utf8');
+
+  /** A server with one schema `firm_db`, nothing selected: answers lib/roGrants.js seenBy()'s four reads. */
+  const server = (tables, { columns = [], views = [], sent = [] } = {}) => ({
+    sent,
+    query: async (a) => {
+      const sql = typeof a === 'string' ? a : a.sql;
+      const values = typeof a === 'string' ? [] : a.values || [];
+      sent.push([sql, values]);
+      if (sql === 'SELECT DATABASE() AS db, CURRENT_USER() AS user') return [[{ db: null, user: 'root@%' }]];
+      if (sql === 'SELECT CURRENT_USER() AS user') return [[{ user: 'root@%' }]];
+      if (/FROM information_schema\.TABLES /.test(sql)) return [values[0] === 'firm_db' ? tables.map((name) => ({ name })) : []];
+      if (/FROM information_schema\.COLUMNS /.test(sql)) return [values[0] === 'firm_db' ? columns : []];
+      if (/FROM information_schema\.VIEWS /.test(sql)) return [values[0] === 'firm_db' ? views : []];
+      if (/FROM information_schema\.(tables|columns)/.test(sql)) return [[]];          // the report manifest's reads: no table of it is there
+      throw new Error(`not expected: ${sql}`);
+    },
+  });
+
+  test('the question lib/roGrants.js asks of a connection — where am I — is the one this code answers for it', async () => {
+    const asked = [];
+    await roGrants.whoIs({ query: async (sql) => { asked.push(sql); return [[{ db: 'x', user: 'u@%' }]]; } });
+    expect(asked).toEqual(['SELECT DATABASE() AS db, CURRENT_USER() AS user']);
+    expect(SRC.match(/sql === '([^']+)'/g)).toEqual(["sql === 'SELECT DATABASE() AS db, CURRENT_USER() AS user'"]);
+  });
+
+  test('the printed grants are classify()\'s and grantStatements()\' own, for the named schema; the app account may pass its rights on', async () => {
+    const c = server(['app_settings', 'cases', 'cases_copy', 'user_secrets', 'users'], { columns: [{ name: 'cases_copy', col: 'token_hash' }] });
+    const a = await prov.accountStatements(c, { tenantId: 7, dbName: 'firm_db' });
+    expect(a.statements.filter((x) => /yc_t7_(app|ro)'@'%';$|WITH GRANT OPTION;$/.test(x) && /^GRANT/.test(x))).toEqual([
+      "GRANT ALL PRIVILEGES ON `firm\\_db`.* TO 'yc_t7_app'@'%' WITH GRANT OPTION;",
+      ...roGrants.grantStatements(['app_settings', 'cases', 'users'], 'firm_db', "'yc_t7_ro'@'%'").map((x) => `${x};`),
+    ]);
+    expect(a.statements).toContain("GRANT SELECT ON `firm_db`.`cases` TO 'yc_t7_ro'@'%';");
+    expect(a.notes[0]).toBe('the ro account is granted 3 table(s) and view(s) one by one; not granted (lib/roGrants.js): cases_copy (column token_hash), user_secrets. A table added to firm_db later is granted by the service itself, as the app account');
+    expect(a.notes[1]).toBe(`firm_db has no table ${roGrants.WITHHELD.filter((t) => t !== 'user_secrets').join(', ')} — the schema step is not done: print again once it is`);
+    // every read named the schema asked for, and nothing but SELECTs went out
+    expect(c.sent.filter(([sql]) => !/^\s*SELECT\b/.test(sql))).toEqual([]);
+    expect(c.sent.filter(([sql]) => /information_schema\.(TABLES|COLUMNS|VIEWS) /.test(sql)).map(([, v]) => v[0])).toEqual(['firm_db', 'firm_db', 'firm_db']);
+    // no list of its own: the names come from lib/roGrants.js
+    expect(prov.roDeniedTables).toBeUndefined();
+    expect(prov.RO_POOL_READS).toBeUndefined();
+    for (const t of require('../lib/sqlGuard').SECRET_TABLES) if (t !== 'user_secrets' && t !== 'app_settings') expect([t, SRC.includes(t)]).toEqual([t, false]);
+  });
+
+  test('a schema with no table: said, and no grant printed for the ro account', async () => {
+    const a = await prov.accountStatements(server([]), { tenantId: 7, dbName: 'firm_db' });
+    expect(a.notes[0]).toBe('the ro account has NO grant yet: firm_db has no tables — print again once the schema step is done');
+    expect(a.statements.filter((x) => /_ro'@/.test(x))).toEqual(["CREATE USER 'yc_t7_ro'@'%' IDENTIFIED BY '<a new password for the ro account>';"]);
+  });
+
+  test('who reads on that pool, exactly: the read-only routes — the upkeep before a query, the guarded statement, the settings list', () => {
+    const callers = ['server.js', ...['routes', 'services', 'lib'].flatMap(walk)].filter((f) => f !== 'lib/tenantDb.js' && /\bgetRoDb\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
+    expect(callers).toEqual(['routes/api.readonly.js']);
+    const src = fs.readFileSync(path.join(ROOT, 'routes/api.readonly.js'), 'utf8');
+    expect(src.split('\n').filter((l) => /\bgetRoDb\(/.test(l)).map((l) => l.trim())).toEqual([
+      'await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));',
+      'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+      'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+    ]);
+    // the guarded statement's connection takes the rights the account holds NOW, on the line after it is taken
+    expect(src).toContain('conn = await tenantDb.getRoDb(req.tenant).getConnection();\n    await require("../lib/roGrants").freshRights(conn);');
+    // the one table of the guard's secret list the pool reads, secrets blanked in SQL — and lib/roGrants.js grants it for that
+    expect(src).toContain('"SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at " +\n  "FROM app_settings ORDER BY `key`"');
+    expect(roGrants.TEXT_CHECK_ONLY).toEqual(['app_settings']);
+    for (const t of roGrants.WITHHELD) expect([t, new RegExp(`\\b(?:FROM|JOIN)\\s+\`?${t}\\b`, 'i').test(src)]).toEqual([t, false]);
+    // the boot upkeep is per tenant too
+    expect(fs.readFileSync(path.join(ROOT, 'startup/init.js'), 'utf8').match(/require\('\.\.\/lib\/roGrants'\)\.reconcile\(getDb\((\w)\), getRoDb\(\1\)\)/g)).toHaveLength(2);
+  });
+});

@@ -548,6 +548,7 @@ ref/PHONE_DELIVERY_DESIGN.md
 ref/README.md
 ref/SCHEMA_CONVENTIONS.md
 ref/SETUP_cloud_tasks.md
+ref/TENANCY_RUNBOOK.md
 ref/THEME-CHEATSHEET.md
 ref/THEME-HANDOFF-v2.md
 ref/TOKEN-MAP.md
@@ -838,6 +839,7 @@ ref/migrations/2026-12-24_user_recovery_pending.sql
 ref/migrations/2026-12-24_user_secrets_create.sql
 ref/migrations/2026-12-24_users_credential_columns_drop.sql
 ref/migrations/2026-12-24_users_password_version.sql
+ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1292,6 +1294,7 @@ scripts/storageSeamD3d3Drop.js
 scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
 scripts/taskEmailModeMigrate.js
+scripts/tenants.js
 scripts/test_availability.js
 scripts/test_court_revert.js
 scripts/test_email_ingest.sh
@@ -1314,6 +1317,7 @@ scripts/usersRecoveryEmailAdd.js
 scripts/verifyTrusteeReadthrough.js
 scripts/verify_strictstring_live.js
 scripts/ycMasterCreate.js
+scripts/ycMasterProvisioningLedger.js
 scripts/yisramailC1Migrate.js
 scripts/yisramailC2Migrate.js
 scripts/yisramailC3Migrate.js
@@ -1510,6 +1514,8 @@ services/phoneIngestSuppressionService.js
 services/phoneService.js
 services/pipelineAdminService.js
 services/pipelineService.js
+services/platform/provisionTenant.js
+services/platform/schemaTemplate.js
 services/portalAuthService.js
 services/portalCallbackService.js
 services/portalCaseService.js
@@ -2475,6 +2481,7 @@ tests/scheduledJobs.doorbell.test.js
 tests/scheduledJobs.sequenceStepGuard.test.js
 tests/schemaCollationBin.test.js
 tests/schemaConventions.test.js
+tests/schemaTemplate.test.js
 tests/scratchWritePolicy.test.js
 tests/scriptGuard.setup.js
 tests/scriptGuardCoverage.test.js
@@ -2585,6 +2592,8 @@ tests/tenantKeys.chain.test.js
 tests/tenantNotices.test.js
 tests/tenantOwnerOfHost.test.js
 tests/tenantPools.mysql.test.js
+tests/tenantProvisioning.mysql.test.js
+tests/tenantProvisioning.rules.test.js
 tests/tenantRecords.test.js
 tests/tenantRegistry.chain.test.js
 tests/tenantRegistry.test.js

@@ -632,6 +632,53 @@ time-limited), never a bypass account.
   8, read 2026-12-19), so a task dispatches to its own tenant's `app_url` —
   and must stay unset: set, every task reaches one host and every other
   tenant's is refused there.
+- **Provisioning a tenant (T8e) — what is not built, and what is owed before
+  the first real provision.** Built: `scripts/tenants.js` and
+  `services/platform/provisionTenant.js`, run by hand (`ref/TENANCY_RUNBOOK.md`).
+  Landing it creates no tenant; the ledger table
+  (`scripts/ycMasterProvisioningLedger.js --apply`) is Fred's and needed
+  only before the first provision. Owed BEFORE a first real provision:
+  a write freeze that covers a tenant — `ref/INFRA_GCP.md` §9 swaps env
+  `user`/`password`, which is tenant 1's pool only, so a tenant's pool keeps
+  its write account through a freeze, and a tenant's read-only account
+  cannot stand in for it (it is not granted `user_secrets`, which login
+  reads); a way to run `scripts/roGrantsProvision.js` over EVERY tenant when
+  a table joins `lib/sqlGuard.js` `SECRET_TABLES` (today it is one run per
+  tenant with the tenant's names in the environment, runbook P5; until it
+  has run for a tenant the service reports `RO_GRANTS_OVER` for it and
+  grants it no new table); the GRANT OPTION a tenant's app account holds on
+  its own schema (it must, for `lib/roGrants.js` to grant a later table; it
+  can therefore grant or revoke any right on that schema to any existing
+  account, and a grant handed to another tenant's read-only account stops
+  THAT tenant's upkeep with `RO_GRANTS_OVER`. A narrower grantor account
+  per tenant would not be enough: a grant line that another account can
+  impose on a read-only account stops that account's upkeep, and it must
+  alert without stopping it — `lib/roGrants.js`, the MCP session's lane,
+  accepted there as owed before a real second tenant);
+  the read-only upkeep's switch reads tenant 1's env (`user_ro` /
+  `password_ro` unset skips every tenant's upkeep — `lib/roGrants.js`
+  `reconcile`, the MCP session's file);
+  the three runbook prerequisites — `SELECT @@partial_revokes` answers 0 on
+  the instance, a full rehearsal on a clone of the production instance, and
+  the printed `CREATE USER` run in the `mysql` command-line client only
+  (never the SU console, which records statements); a way to prove the
+  operator's `MASTER_CREDENTIALS_KEY` is the service's before `activate`
+  (today a wrong key stores rows the service cannot decrypt and shows only
+  after activation, as `tenant_db_bad_credentials` — runbook stage P6b; the
+  fix is a check that asks the running service to decrypt one stored row);
+  the reverse direction of the host overlap — the Hosts page refusing a
+  name another tenant's `tenant_hosts` row holds (HOSTS_MAN's slice
+  hosts-s8; provisioning already refuses a name tenant 1 holds in its
+  `hosts` table or as its `app_url` host, at every write). Not built: a
+  password for the seeded operator user (it is `disabled`; nothing gives it
+  one); the first admin's invitation (needs a platform sender); an
+  `abandon` verb (hand SQL in the runbook). Undecided:
+  `MAX_USER_CONNECTIONS` on the three printed accounts (the number per
+  role). Known and left: the `registry` step inserts the `tenants` row
+  before the `database` step creates the schema, so a run that stops
+  between them leaves a `provisioning` row with no schema — not live,
+  finished by running it again, and the id stays used either way; the
+  other order would create a schema nobody has reserved.
 - **Isolation completion — prerequisite for any usable tenant 2.** Per-tenant
   integration credentials (the audit's ~27 CRITICAL flush items: Dropbox
   credential 8 + 4 folder paths, Google credential 11 + `'primary'` calendars
