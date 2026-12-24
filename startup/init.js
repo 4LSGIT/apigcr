@@ -44,8 +44,16 @@
  * that. Severity by the house convention: a dead-socket error on this, the
  * instance's first and only attempt, is a warning; anything else an error.
  * Never throws (alert() does not; a sink that cannot be resolved is logged).
+ *
+ * For a tenant OTHER than the implicit one the line and the alert carry the
+ * step, the tenant id and the error's CODE (its constructor's name when it
+ * has none) — never its message or stack: the platform sink is tenant 1's
+ * database, and a database error's text names the other tenant's account
+ * ("Access denied for user …") and can quote its data. Tenant 1's own alert
+ * is what it always was.
  */
 function stepFailed(label, t, err, platformDb) {
+  if (t !== require('../lib/tenant').implicit()) return otherTenantStepFailed(label, t, err, platformDb);
   console.error(`[init] ${label} failed for tenant ${t.id} (${t.slug}):`, err && err.message);
   try {
     const transient = require('../lib/dbTransientRetry').isTransient(err);
@@ -60,6 +68,29 @@ function stepFailed(label, t, err, platformDb) {
     });
   } catch (e) {
     console.error(`[init] could not raise the alert for "${label}" (tenant ${t.id}):`, e && e.message);
+  }
+}
+
+// lib/tenantDb.js's four reasons for "no database" — fixed words, the only part of an error's `reason` that is ever reported
+const NO_DATABASE_REASONS = Object.freeze(['not_live', 'no_credentials', 'no_key', 'bad_credentials']);
+
+function otherTenantStepFailed(label, t, err, platformDb) {
+  const code = String((err && (err.code || (err.constructor && err.constructor.name))) || 'error');
+  const reason = NO_DATABASE_REASONS.find((r) => err && err.reason === r) || null;
+  console.error(`[init] ${label} failed for tenant ${t.id} (${code}${reason ? `: ${reason}` : ''})`);
+  try {
+    const transient = require('../lib/dbTransientRetry').isTransient(err);
+    require('../lib/alerting').alert(platformDb(), {
+      source: 'app',
+      kind: 'boot_step_failed',
+      group_key: `boot_step_failed:${label}:${t.id}`,
+      severity: transient ? 'warning' : 'error',
+      title: `Boot step "${label}" failed for tenant ${t.id}`,
+      message: `code ${code}; step ${label}; tenant ${t.id}${reason ? `; reason ${reason}` : ''}`,
+      context: reason ? { step: label, code, reason, tenant: { id: t.id }, transient } : { step: label, code, tenant: { id: t.id }, transient },
+    });
+  } catch (e) {
+    console.error(`[init] could not raise the alert for "${label}" (tenant ${t.id}):`, e && e.code);
   }
 }
 
@@ -84,7 +115,7 @@ function forEachTenant(label, platformDb, step, only) {
 }
 
 // The five options are test seams (a second registry tenant has no pool
-// before T8b, and no test may open a real one). A pool passed the old way is
+// without its credential rows, and no test may open a real one). A pool passed the old way is
 // refused rather than ignored.
 module.exports = async function init({
   getDb = require('../lib/tenantDb').getDb,

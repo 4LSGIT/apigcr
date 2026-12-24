@@ -83,7 +83,7 @@ describe.each([
 test('the module is frozen: no getter can be replaced', () => {
   expect(Object.isFrozen(tenantDb)).toBe(true);
   expect(() => { 'use strict'; tenantDb.getDb = () => ({}); }).toThrow(TypeError);
-  expect(Object.keys(tenantDb).sort()).toEqual(['getDb', 'getReportDb', 'getRoDb', 'tenantFor', 'tenantOf']);
+  expect(Object.keys(tenantDb).sort()).toEqual(['RETIRE_CAP_MS', 'RETIRE_MIN_MS', 'RETIRE_POLL_MS', '_test', 'claimCredentials', 'getDb', 'getReportDb', 'getRoDb', 'tenantFor', 'tenantOf']);
   expect(() => { 'use strict'; tenantDb.tenantOf = () => T; }).toThrow(TypeError);
 });
 

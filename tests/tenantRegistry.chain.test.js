@@ -15,7 +15,7 @@
  *     as before it; the main pool saw exactly the statements it sees unset.
  *   set, a second tenant — it is live before listen(), its boot hooks ran
  *     (server.js's host prime among them) and their failure — it has no
- *     database before T8b — stopped nothing.
+ *     database (no credential rows) — stopped nothing.
  *   set, the registry cannot be read — three attempts, then process.exit(1);
  *     listen() never runs.
  *
@@ -48,7 +48,7 @@ const mockReport = mockPool('report');
 
 // The control plane: what the two registry reads answer, and how often the
 // module was loaded at all.
-const mockMaster = { loads: 0, tenants: [], hosts: [], fail: null, queries: [], released: 0, destroyed: 0, real: false };
+const mockMaster = { loads: 0, tenants: [], hosts: [], credentials: [], fail: null, queries: [], released: 0, destroyed: 0, real: false };
 
 jest.mock('dotenv', () => ({ config: () => ({}) }));
 jest.mock('../startup/db', () => mockDb);
@@ -65,6 +65,7 @@ jest.mock('../startup/dbMaster', () => {
     if (/^START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY$|^COMMIT$/.test(arg.sql)) return [{}, undefined];
     if (/FROM tenant_hosts ORDER BY hostname$/.test(arg.sql)) return [mockMaster.hosts.map((r) => ({ ...r })), []];
     if (/FROM tenants ORDER BY id$/.test(arg.sql)) return [mockMaster.tenants.map((r) => ({ ...r })), []];
+    if (/FROM tenant_credentials ORDER BY tenant_id, role$/.test(arg.sql)) return [mockMaster.credentials.map((r) => ({ ...r })), []];
     throw new Error('unscripted registry statement');
   };
   // the loader reads on ONE connection; the pool's own query() is not what it uses
@@ -87,7 +88,7 @@ let logs, exits;
 
 beforeEach(() => {
   for (const k of ENV) { kept[k] = process.env[k]; delete process.env[k]; }
-  Object.assign(mockMaster, { loads: 0, tenants: [], hosts: [], fail: null, queries: [], released: 0, destroyed: 0, real: false });
+  Object.assign(mockMaster, { loads: 0, tenants: [], hosts: [], credentials: [], fail: null, queries: [], released: 0, destroyed: 0, real: false });
   mockDb.queries.length = 0;
   mockAlerts.length = 0;
   logs = [];
@@ -159,7 +160,7 @@ test('switch unset: no control-plane pool, no timer, no registry log line, liste
   expect(exits).toEqual([]);
 });
 
-test('switch set, registry = tenant 1: listen() waits for the load; one snapshot, two reads; the same implicit object; the main pool sees what it sees unset', async () => {
+test('switch set, registry = tenant 1: listen() waits for the load; one snapshot, three reads; the same implicit object; the main pool sees what it sees unset', async () => {
   const unset = loadServer();
   await until(() => unset.listens === 1);
   await new Promise((r) => setImmediate(r));
@@ -178,6 +179,7 @@ test('switch set, registry = tenant 1: listen() waits for the load; one snapshot
     { sql: 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY', timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: s.reg.HOSTS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: s.reg.TENANTS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
+    { sql: s.reg.CREDENTIALS_SQL, timeout: s.reg.QUERY_TIMEOUT_MS },
     { sql: 'COMMIT', timeout: s.reg.QUERY_TIMEOUT_MS },
   ]);
   expect([mockMaster.released, mockMaster.destroyed]).toEqual([1, 0]);
@@ -209,7 +211,7 @@ test('switch set, a second tenant: live before listen(); its boot hook ran and i
   expect(mockAlerts).toEqual([]);                      // the hook did not fail: prime never throws
   // server.js's hook primed tenant 2's host list: its first load attempt is over (it has no database to ask)
   expect(s.publicHosts.forTenant(acme).isReady()).toBe(true);
-  expect(() => s.tenantDb.getDb(acme)).toThrow(expect.objectContaining({ code: 'TENANT_DB_UNAVAILABLE' }));
+  expect(() => s.tenantDb.getDb(acme)).toThrow(expect.objectContaining({ code: 'TENANT_DB_UNAVAILABLE', reason: 'no_credentials', tenantId: 2, role: 'app' }));
   let code = null;
   try { s.tenant.currentOrOnly('chain'); } catch (e) { code = e.code; }
   expect(code).toBe('NO_TENANT');

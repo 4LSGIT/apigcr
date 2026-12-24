@@ -66,6 +66,7 @@ lib/ctaLinks.js
 lib/customCodeHarden.js
 lib/customCodeRunner.js
 lib/dbLock.js
+lib/dbPoolFactory.js
 lib/dbTarget.js
 lib/dbTransientRetry.js
 lib/deepLinks.js
@@ -140,6 +141,7 @@ lib/legacyTrap.js
 lib/logMeta.js
 lib/logWriteAlert.js
 lib/maintenance.js
+lib/masterCredentials.js
 lib/mcpGrantContext.js
 lib/mcpGrantRule.js
 lib/mcpInternalToken.js
@@ -1829,6 +1831,7 @@ tests/dbLock.test.js
 tests/dbMaster.test.js
 tests/dbPoolIdleRecycling.test.js
 tests/dbPoolRetry.behaviour.test.js
+tests/dbPools.capture.test.js
 tests/dbReportPool.test.js
 tests/dbTarget.test.js
 tests/dbTransientRetry.test.js
@@ -2268,6 +2271,7 @@ tests/manualSearch.test.js
 tests/manualsRoute.test.js
 tests/mapperRules.test.js
 tests/mascotSkins.test.js
+tests/masterCredentials.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
 tests/mcpConnectionsPane.test.js
@@ -2490,6 +2494,7 @@ tests/tenantCaches.freebusy.test.js
 tests/tenantCaches.sweep.test.js
 tests/tenantChain.test.js
 tests/tenantConfigCaches.test.js
+tests/tenantDb.pools.test.js
 tests/tenantDb.test.js
 tests/tenantDefaults.fixes.test.js
 tests/tenantDefaults.sites.test.js
@@ -2497,6 +2502,7 @@ tests/tenantDefaults.sweep.test.js
 tests/tenantDefaults.test.js
 tests/tenantFor.test.js
 tests/tenantKeys.chain.test.js
+tests/tenantPools.mysql.test.js
 tests/tenantRecords.test.js
 tests/tenantRegistry.chain.test.js
 tests/tenantRegistry.test.js

@@ -128,10 +128,12 @@ describe('retryDecision — transient AND (never written OR a read)', () => {
   });
 });
 
-describe('startup/db.js uses the module (source pin — the module opens a pool at load)', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'startup', 'db.js'), 'utf8');
+// T8b: the wrapper moved, with the pool it wraps, from startup/db.js to lib/dbPoolFactory.js's buildMain
+describe('lib/dbPoolFactory.js buildMain uses the module (source pin — startup/db.js opens a pool at load)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'dbPoolFactory.js'), 'utf8');
   test('the wrapper asks retryDecision with the statement, re-runs only on retry:true, and declares no TRANSIENT set of its own', () => {
-    expect(src).toContain('const { retryDecision } = require("../lib/dbTransientRetry");');
+    expect(src).toContain("const { retryDecision } = require('./dbTransientRetry');");
+    expect(fs.readFileSync(path.join(__dirname, '..', 'startup', 'db.js'), 'utf8')).toContain('const promisePool = buildMain({');
     expect(src).toContain('const d = retryDecision(err, args[0]);');
     expect(src).toContain('if (d.retry) {');
     expect(src).not.toMatch(/const TRANSIENT = new Set/);

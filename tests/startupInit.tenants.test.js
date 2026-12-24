@@ -161,6 +161,70 @@ test('tenant 1\'s reconcile THROWING does not stop tenant 2\'s; the failure is l
   expect(o.message).toMatch(/tenant one is broken/);
 });
 
+test.each([['not_live'], ['no_credentials'], ['no_key'], ['bad_credentials']])('T8b: an error\'s reason is reported for another tenant when it is the fixed word %s', async (reason) => {
+  recSpy.mockImplementation((db) => { if (db === POOLS.get(B)) throw Object.assign(new Error("no database for 'acct_sentinel_app'"), { code: 'TENANT_DB_UNAVAILABLE', reason }); });
+  await init({ getDb, platformDb: () => SINK });
+  await settle();
+  expect(alert.mock.calls.map(([, o]) => o)).toEqual([{
+    source: 'app', kind: 'boot_step_failed', group_key: 'boot_step_failed:custom-field reconcile:2', severity: 'error',
+    title: 'Boot step "custom-field reconcile" failed for tenant 2',
+    message: `code TENANT_DB_UNAVAILABLE; step custom-field reconcile; tenant 2; reason ${reason}`,
+    context: { step: 'custom-field reconcile', code: 'TENANT_DB_UNAVAILABLE', reason, tenant: { id: 2 }, transient: false },
+  }]);
+  expect(errSpy.mock.calls.map((c) => c.join(' '))).toEqual([`[init] custom-field reconcile failed for tenant 2 (TENANT_DB_UNAVAILABLE: ${reason})`]);
+});
+
+test.each([
+  ['any other text', "acct_sentinel_app refused"],
+  ['a fixed word inside other text', 'no_key acct_sentinel_app'],
+  ['an array holding a fixed word', ['no_key']],
+  ['an object that prints as one', { toString: () => 'no_key' }],
+])('T8b: a reason that is not one of the four fixed words is dropped whole (%s)', async (_n, reason) => {
+  recSpy.mockImplementation((db) => { if (db === POOLS.get(B)) throw Object.assign(new Error('x'), { code: 'E_OTHER', reason }); });
+  await init({ getDb, platformDb: () => SINK });
+  await settle();
+  expect(alert.mock.calls.map(([, o]) => o)).toEqual([expect.objectContaining({
+    message: 'code E_OTHER; step custom-field reconcile; tenant 2',
+    context: { step: 'custom-field reconcile', code: 'E_OTHER', tenant: { id: 2 }, transient: false },
+  })]);
+  expect(JSON.stringify(alert.mock.calls)).not.toMatch(/acct_sentinel|no_key/);
+  expect(errSpy.mock.calls.map((c) => c.join(' '))).toEqual(['[init] custom-field reconcile failed for tenant 2 (E_OTHER)']);
+});
+
+test('T8b: a database error of ANOTHER tenant reaches the platform sink as step + tenant id + code — never its text; tenant 1\'s alert is what it always was', async () => {
+  // what MySQL says when it refuses an account: the text names the account and where it came from
+  const denied = () => Object.assign(new Error("Access denied for user 'acct_sentinel_app'@'10.9.8.7' (using password: YES)"), { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045 });
+  const errs = new Map();
+  recSpy.mockImplementation((db) => { const e = denied(); errs.set(db, e); throw e; });
+  refreshSpy.mockImplementation(async (db) => { if (db === POOLS.get(B)) throw new TypeError('acct_sentinel_app is not a function'); return false; });
+  await init({ getDb, platformDb: () => SINK });
+  await settle();
+  const byKey = Object.fromEntries(alert.mock.calls.map(([, o]) => [o.group_key, o]));
+  expect(Object.keys(byKey).sort()).toEqual(['boot_step_failed:custom-field reconcile:1', 'boot_step_failed:custom-field reconcile:2', 'boot_step_failed:storage provider read:2']);
+  // tenant 2: nothing of the error but its code (or, with no code, its constructor's name)
+  expect(byKey['boot_step_failed:custom-field reconcile:2']).toEqual({
+    source: 'app', kind: 'boot_step_failed', group_key: 'boot_step_failed:custom-field reconcile:2', severity: 'error',
+    title: 'Boot step "custom-field reconcile" failed for tenant 2',
+    message: 'code ER_ACCESS_DENIED_ERROR; step custom-field reconcile; tenant 2',
+    context: { step: 'custom-field reconcile', code: 'ER_ACCESS_DENIED_ERROR', tenant: { id: 2 }, transient: false },
+  });
+  expect(byKey['boot_step_failed:storage provider read:2']).toMatchObject({ message: 'code TypeError; step storage provider read; tenant 2', context: { code: 'TypeError', tenant: { id: 2 } } });
+  const two = JSON.stringify([byKey['boot_step_failed:custom-field reconcile:2'], byKey['boot_step_failed:storage provider read:2']]);
+  expect(two).not.toMatch(/acct_sentinel|10\.9\.8\.7|Access denied|not a function/);
+  const logged = errSpy.mock.calls.map((c) => c.join(' '));
+  expect(logged.filter((l) => /tenant 2/.test(l)).sort()).toEqual(['[init] custom-field reconcile failed for tenant 2 (ER_ACCESS_DENIED_ERROR)', '[init] storage provider read failed for tenant 2 (TypeError)']);
+  // tenant 1: byte for byte the alert and the line it had before
+  const e1 = errs.get(POOLS.get(A));
+  expect(byKey['boot_step_failed:custom-field reconcile:1']).toEqual({
+    source: 'app', kind: 'boot_step_failed', group_key: 'boot_step_failed:custom-field reconcile:1', severity: 'error',
+    title: `Boot step "custom-field reconcile" failed for tenant ${A.slug}`,
+    message: e1.stack,
+    context: { step: 'custom-field reconcile', tenant: { id: 1, slug: A.slug }, transient: false },
+  });
+  expect(e1.stack).toContain('acct_sentinel_app');
+  expect(logged.filter((l) => /tenant 1/.test(l))).toEqual([`[init] custom-field reconcile failed for tenant 1 (${A.slug}): Access denied for user 'acct_sentinel_app'@'10.9.8.7' (using password: YES)`]);
+});
+
 test('a dead-socket failure of a boot step is a WARNING (first and only attempt of this instance); anything else an error', async () => {
   recSpy.mockImplementation((db) => {
     const e = new Error(db === POOLS.get(A) ? 'socket hang up' : 'bad column');
@@ -215,8 +279,8 @@ test('the REAL lookup: the implicit tenant boots on the pool startup/db exports;
   expect(reconciled[0].db).toBe(require('../startup/db'));
   expect(refreshed).toEqual([{ db: mockMain, ambient: A }]);
   const logged = errSpy.mock.calls.map((c) => c.join(' ')).join('\n');
-  expect(logged).toMatch(/custom-field reconcile failed for tenant 2 \(second\): .*no database for tenant 2/);
-  expect(logged).toMatch(/storage provider read failed for tenant 2 \(second\)/);
+  expect(logged).toMatch(/custom-field reconcile failed for tenant 2 \(TENANT_DB_UNAVAILABLE: no_credentials\)/);
+  expect(logged).toMatch(/storage provider read failed for tenant 2 \(TENANT_DB_UNAVAILABLE: no_credentials\)/);
 });
 
 describe('T8a: a tenant the registry adds after boot', () => {
@@ -248,7 +312,10 @@ describe('T8a: a tenant the registry adds after boot', () => {
       [SINK, 'boot_step_failed', 'boot_step_failed:storage provider read:2', 'error', 2],
       [SINK, 'boot_step_failed', 'boot_step_failed:custom-field reconcile:2', 'error', 2],
     ]);
-    for (const [, o] of alert.mock.calls) expect(o.message).toMatch(/no database for tenant 2/);
+    for (const [, o] of alert.mock.calls) {
+      expect(o.message).toMatch(/^code TENANT_DB_UNAVAILABLE; step .+; tenant 2; reason no_credentials$/);
+      expect(o.context).toMatchObject({ code: 'TENANT_DB_UNAVAILABLE', reason: 'no_credentials' });
+    }
   });
 
   test('maintenance: the added tenant gets its pools and storage read, no reconcile', async () => {

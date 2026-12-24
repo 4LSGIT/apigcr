@@ -22,8 +22,12 @@
 //
 // connectionLimit deliberately small — this pool is for human/Claude
 // interactive use, not app traffic.
+//
+// Built ONCE at load by lib/dbPoolFactory.js's buildReadonly (the option set
+// lives there, the same for every tenant's read-only pool); what this file
+// passes is pinned by tests/dbPools.capture.test.js.
 
-const mysql = require("mysql2");
+const { buildReadonly, roleTarget } = require("../lib/dbPoolFactory");
 
 const roUser = process.env.user_ro;
 const roPass = process.env.password_ro;
@@ -32,63 +36,15 @@ if (!roUser || !roPass) {
   console.warn("[dbReadonly] user_ro / password_ro not set — /api/readonly/sql will fail until configured.");
 }
 
-const target = require("../lib/dbTarget").dbTarget({
-  instance: process.env.INSTANCE_CONNECTION_NAME_RO || process.env.INSTANCE_CONNECTION_NAME,
-  host:     process.env.host_ro     || process.env.host,
-  port:     process.env.port_ro     || process.env.port || 3306,
-});
+const target = roleTarget("readonly");
 if (target.warning) console.error(`[dbReadonly] ${target.warning}`);
 
-const pool = mysql.createPool({
-  ...target.config,
+const promisePool = buildReadonly({
+  target,
   user:     roUser     || "MISSING_USER_RO",
   password: roPass     || "MISSING_PASSWORD_RO",
   database: process.env.database_ro || process.env.database,
-  timezone: "Z",
-  connectionLimit: 3,
-  waitForConnections: true,
-  queueLimit: 0,
-
-  // Explicit safety: no batching, no implicit file ops.
-  multipleStatements: false,
-
-  // Return BIGINT and DECIMAL columns as strings so JSON.stringify
-  // doesn't choke. JSON columns come through as parsed objects (mysql2
-  // default).
-  supportBigNumbers: true,
-  bigNumberStrings: true,
-
-  // TCP keepalive guards NAT / firewall idle drops only — it does NOT stop
-  // MySQL's wait_timeout, which counts idle time at the protocol layer.
-  enableKeepAlive: true,
-  keepAliveInitialDelay: 10_000,
-
-  // maxIdle MUST be < connectionLimit or mysql2 never arms its idle recycler
-  // and idleTimeout is inert — see the long note in startup/db.js. Sized for
-  // a 60s server wait_timeout (the previous host); kept on Cloud SQL, where it
-  // is merely conservative.
-  maxIdle: 2,
-  idleTimeout: 30_000,
 });
-
-// Same guard as startup/db.js — the sweeper is armed once, in the constructor.
-try {
-  if (!pool._removeIdleTimeoutConnectionsTimer) {
-    console.error(
-      "[dbReadonly] idle-connection sweeper NOT armed (maxIdle must be < connectionLimit)."
-    );
-  }
-} catch (_) { /* upstream shape changed; not worth failing boot */ }
-
-// Keep the sweeper's self-rearming timer from holding test/script processes
-// open — see lib/unrefPoolIdleSweeper.js.
-require("../lib/unrefPoolIdleSweeper").unrefPoolIdleSweeper(pool);
-
-pool.on("error", err => {
-  console.error("MySQL RO pool error:", err);
-});
-
-const promisePool = pool.promise();
 
 if (process.env.ENVIRONMENT === "development" && roUser && roPass) {
   promisePool.query("SELECT 1")

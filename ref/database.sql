@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T17:03:12.900Z
+-- Generated: 2026-12-24T17:08:12.648Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:4c04534a5a3559af99e7cd1d646e6643
+-- Fingerprint: sha256:656d4bad9b7204526b0fbcdfd530bd64
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -4607,6 +4607,20 @@ CREATE TABLE `user_recovery_pending` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `user_secrets`
+--
+
+DROP TABLE IF EXISTS `user_secrets`;
+CREATE TABLE `user_secrets` (
+  `user` tinyint NOT NULL COMMENT 'users.user - whose credentials these are',
+  `password_hash` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'bcrypt hash of the password; NULL = none set, cannot sign in. Compared by bcrypt, never by SQL (the collation ignores case)',
+  `reset_token` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'password-reset bearer; 22-char base62 via lib/token, legacy 64-hex; _bin: case-sensitive. NULL = no link outstanding',
+  `reset_expires` datetime DEFAULT NULL COMMENT 'UTC. The reset link works until then'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Staff credentials, kept apart from the staff directory (users). One row per users.user, written only through lib/userSecrets.js. No read-only or report account is to be granted it; the read-only endpoint refuses its name (lib/sqlGuard.js SECRET_TABLES)';
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `users`
 --
 
@@ -6303,6 +6317,13 @@ ALTER TABLE `user_availability`
 --
 ALTER TABLE `user_recovery_pending`
   ADD PRIMARY KEY (`user`);
+
+--
+-- Indexes for table `user_secrets`
+--
+ALTER TABLE `user_secrets`
+  ADD PRIMARY KEY (`user`),
+  ADD KEY `idx_reset_token` (`reset_token`);
 
 --
 -- Indexes for table `users`

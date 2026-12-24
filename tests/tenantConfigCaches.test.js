@@ -319,7 +319,7 @@ describe('lib/firmConfig.js', () => {
       firmConfig._test({ viaTenantDb: true });
       await firmConfig.prime(A);
       expect(inB(() => firmConfig.cfg('firm_name'))).toBe(null);
-      expect(errors('[firmConfig]')).toEqual(['[firmConfig] db module unavailable: tenantDb.getDb: no database for tenant 2']);
+      expect(errors('[firmConfig]')).toEqual(['[firmConfig] db module unavailable: tenantDb.getDb: no database for tenant 2 (app: no_credentials)']);
       expect(mockMainPool.queries).toHaveLength(1);                         // A's load; B's lookup never reached a pool
       expect(inA(() => firmConfig.cfg('firm_name'))).toBe('Via TenantDb');
       NOW += 4999; inB(() => firmConfig.cfg('firm_name'));
@@ -599,7 +599,7 @@ describe('lib/publicHosts.js', () => {
       expect(inA(() => publicHosts.list())).toEqual(['via-tenantdb.test']);
       expect(mockMainPool.queries).toEqual([publicHosts.SELECT_SQL]);
       expect(inB(() => publicHosts.list())).toEqual([]);
-      expect(errors('[publicHosts]')).toEqual(['[publicHosts] db module unavailable: tenantDb.getDb: no database for tenant 2']);
+      expect(errors('[publicHosts]')).toEqual(['[publicHosts] db module unavailable: tenantDb.getDb: no database for tenant 2 (app: no_credentials)']);
       expect(publicHosts.isReady(B)).toBe(true);              // nothing can be waited for: a request is not held
       expect(mockMainPool.queries).toHaveLength(1);
       expect(inA(() => publicHosts.list())).toEqual(['via-tenantdb.test']);

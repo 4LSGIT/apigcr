@@ -507,8 +507,32 @@ time-limited), never a bypass account.
   before that row and not before activation); and a row the loader cannot
   accept sets that one tenant aside with an alert, while a fault in tenant 1's
   row or one no single tenant owns refuses the whole load — running instances
-  keep the last good registry, a cold start exits. Left for the next slices:
-  the pool factory reading `tenant_credentials` (T8b), the resolver (T8c: it
+  keep the last good registry, a cold start exits. The pools are built (T8b, dark with the
+  registry): `lib/dbPoolFactory.js` is the one place a pool is made, and a
+  tenant other than the implicit one gets a lazy pool per role on its own
+  schema, its own MySQL account per role, from `tenant_credentials` decrypted
+  with env `MASTER_CREDENTIALS_KEY` (`lib/masterCredentials.js`); no
+  credentials, no key or a row that will not decrypt is
+  `TENANT_DB_UNAVAILABLE` for that tenant and role, never another tenant's
+  pool or another role's account. A changed row retires the old pool: kept
+  at least 30 s, ended when idle, cut at 120 s — so nothing may keep a
+  non-implicit tenant's handle beyond one unit of work
+  (`services/fieldDefReconciler.js`'s queued follow-up does;
+  `services/closedHours.js` keys state by handle identity;
+  `services/esign/zohoSignProvider.js`'s `this.db` is untraced). Open from
+  its review: a changed row retires the working pool before the new row is
+  known to decrypt, so whatever writes credentials must decrypt-verify (and
+  should prove a login) before it commits; a wrong but well-formed key is
+  found per tenant and role, not at boot (a key-check value in `yc_master`
+  would make it one refusal); a busy holder stays on the old account up to
+  120 s after a change; each instance may hold up to 16 connections per
+  tenant (10 + 3 + 3), unmeasured against `max_connections`; stderr lines in
+  `lib/firmConfig.js`, `lib/publicHosts.js`, `lib/tickFanOut.js` and
+  `services/fieldDefReconciler.js` print an error's text for any tenant, and
+  the request-path 5xx alert carries another tenant's error text to the
+  platform sink once requests route to it; the table COMMENT of
+  `tenant_credentials` still says nothing reads it. Left for the next slices:
+  the resolver (T8c: it
   must await a tenant's `prime` before routing to it; the run.app host is its
   to map, not a registry row), and the registry account `yc_registry`, which
   Fred creates. Decided along the way: `yc_master` comes LAST of P0 — until

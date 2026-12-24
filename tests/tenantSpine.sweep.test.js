@@ -48,6 +48,12 @@
  * 4. WHO REQUIRES A POOL MODULE (startup/db, dbReadonly, dbReport): only
  *    lib/tenantDb.js (and startup/dbReport.js its own read-only fallback).
  *    server.js requires none and holds no pool.
+ *    T8b: WHO BUILDS A POOL — lib/dbPoolFactory.js, required by those three
+ *    startup modules and lib/tenantDb.js alone; mysql2's createPool is called
+ *    there and in startup/dbMaster.js, nowhere else under lib/ routes/
+ *    services/ startup/. A tenant's credentials come from lib/tenantRegistry.js
+ *    alone (tenantDb.claimCredentials), the cipher (lib/masterCredentials.js)
+ *    is required by those two, and its key env is named in that one file.
  *    PLATFORM CONFIG (T3): firmConfig.platformCfg() has one caller,
  *    lib/frontDoor.js; the three front_door_* keys are named by three files;
  *    and no test or script reads one through cfg() — it throws, and a gated
@@ -84,9 +90,10 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
-  tenantDb: ['lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
+  tenantDb: ['lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
-  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
+  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
@@ -520,8 +527,9 @@ test('lib/tenantDb.js: the getters never read the ambient — the tenant is thei
   const src = codeOf('lib/tenantDb.js');
   const getters = between(src, 'function check(tenant, fnName) {', 'function mismatch(');
   expect(getters).not.toMatch(/\.(current|must|currentOrOnly)\s*\(/);
-  expect(getters.match(/tenants\.\w+/g).sort()).toEqual(['tenants.implicit', 'tenants.isTenant']);
-  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must']);
+  // T8b: byId / record — is this tenant live, and which database is its own (the registry's answer, never a caller's)
+  expect(getters.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.record', 'tenants.record', 'tenants.record']);
+  expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record']);
 });
 
 test('server.js resolves once and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
@@ -700,9 +708,44 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     expect(where(/\.apply\(\{/)).toEqual({ 'lib/tenantRegistry.js': ['const res = port.apply({ tenants, hosts });'] });
   });
 
-  test('NOTHING in production reads tenant.record() yet (T8b\'s pool factory is its first reader)', () => {
-    expect(where(/\b(?:tenant|tenants)\.record\(/)).toEqual({});
+  test('tenant.record() has ONE production reader: lib/tenantDb.js (T8b) — is the tenant live, and which database is its own', () => {
+    expect(where(/\b(?:tenant|tenants)\.record\(/)).toEqual({
+      'lib/tenantDb.js': [
+        'const liveTenant = (tenant) => tenants.byId(tenant.id) === tenant && tenants.record(tenant) !== null;',
+        'const rec = t ? tenants.record(t) : null;',
+        'const dbName = tenants.record(tenant).dbName;',
+      ],
+    });
     expect(where(/\brecord\(/)['lib/tenant.js']).toEqual(['function record(t) {']);
+  });
+
+  test('T8b: a pool is BUILT in lib/dbPoolFactory.js alone (and the control-plane pool in startup/dbMaster.js); the factory has four requirers', () => {
+    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/dbPoolFactory(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['lib/tenantDb.js', 'startup/db.js', 'startup/dbReadonly.js', 'startup/dbReport.js']);
+    expect(Object.keys(where(/\bcreatePool\s*\(/)).sort()).toEqual(['lib/dbPoolFactory.js', 'startup/dbMaster.js']);
+    // lib/sqlGuard.js takes mysql2's format() to write a statement's values in — it builds nothing and connects to nothing
+    expect(Object.keys(where(/require\(\s*['"`]mysql2(?:\/promise)?['"`]\s*\)/)).sort()).toEqual(['lib/dbPoolFactory.js', 'lib/sqlGuard.js', 'startup/dbMaster.js']);
+    expect(where(/require\(\s*['"`]mysql2(?:\/promise)?['"`]\s*\)/)['lib/sqlGuard.js']).toEqual(['return require("mysql2").format(String(sql || ""), Array.isArray(params) ? params : []);']);
+    expect(where(/\bcreateConnection\s*\(/)['lib/sqlGuard.js']).toBeUndefined();
+    // each startup module calls ITS builder once; lib/tenantDb.js picks one by role
+    expect(where(/\bbuild(?:Main|Readonly|Report)\(/)).toEqual({
+      'lib/dbPoolFactory.js': ['function buildMain({ target, user, password, database, tag = \'\', onConnectError } = {}) {', 'function buildReadonly(settings = {}) {', 'function buildReport(settings = {}) {'],
+      'startup/db.js': ['const promisePool = buildMain({'],
+      'startup/dbReadonly.js': ['const promisePool = buildReadonly({'],
+      'startup/dbReport.js': ['const promisePool = buildReport({'],
+    });
+    expect(where(/factory\[build\]\(/)).toEqual({ 'lib/tenantDb.js': ['const handle = factory[build]({'] });
+  });
+
+  test('T8b: a tenant\'s credentials have one source (the loader) and one cipher; the key env is named in one file', () => {
+    expect(where(/claimCredentials\(/)).toEqual({
+      'lib/tenantDb.js': ['function claimCredentials() {'],
+      'lib/tenantRegistry.js': ["const credentialPort = require('./tenantDb').claimCredentials();"],
+    });
+    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/masterCredentials(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['lib/tenantDb.js', 'lib/tenantRegistry.js']);
+    expect(Object.keys(where(/process\.env\.MASTER_CREDENTIALS_KEY/))).toEqual(['lib/masterCredentials.js']);
+    // decrypt has one caller — at pool open; nothing in production encrypts (provisioning is T8e)
+    expect(where(/\.decrypt\(c\.passwordEnc/)).toEqual({ 'lib/tenantDb.js': ["password = require('./masterCredentials').decrypt(c.passwordEnc, { tenantId: tenant.id, role, username: c.username });   // lazy require"] });
+    expect(Object.keys(where(/\bpassword_enc\b/))).toEqual(['lib/tenantRegistry.js']);
   });
 
   test('tenant.active() has one caller: the tick fan-out', () => {

@@ -66,16 +66,19 @@ const STATE = {
   'lib/hookCredentialHeaders.js': { unions: 'T' },
   'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
   'lib/internal_functions/db.js': { _schemaCache: 'T' },
+  // T8b: the control plane's ONE key, read once — it encrypts every tenant's database password, and is no tenant's
+  'lib/masterCredentials.js': { state: 'P', key: 'P' },
   'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
   'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', registryClaimed: 'P', counting: 'P' },
-  'lib/tenantDb.js': { handedOut: 'P' },
+  // T8b: credentials / pools / deniedAlerted are KEYED by tenant id (one entry per tenant, read by that id alone); the rest is the platform's
+  'lib/tenantDb.js': { handedOut: 'P', credentials: 'P', pools: 'P', retiring: 'P', deniedAlerted: 'P', noKey: 'P', credentialsClaimed: 'P', retireTimer: 'P', installFailed: 'P' },
   // T8d-1: `${tenant id}:${what}` already logged as having no default
   'lib/tenantDefaults.js': { warned: 'T' },
   // T8a: ONE registry per process — which tenants exist is the platform's, not a tenant's
-  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
+  'lib/tenantRegistry.js': { hooks: 'P', hooked: 'P', aside: 'P', credentialFaults: 'P', implicitRowsAlerted: 'P', noKeyAlerted: 'P', siftFailed: 'P', timer: 'P', inflight: 'P', failures: 'P', loads: 'P', testDb: 'P', viaMaster: 'P' },
   'lib/tickFanOut.js': { failures: 'T' },
   'routes/admin.apiTester.js': { schemaReady: 'T' },
   'routes/admin.dbConsole.js': { schemaReady: 'T' },

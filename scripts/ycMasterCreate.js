@@ -32,7 +32,8 @@
  *      already among the copied rows: no row, and the reason is printed;
  *   4. it PRINTS — never runs — the CREATE USER / GRANT SELECT statements of
  *      the registry account the app reads the schema with.
- * `tenant_credentials` is created EMPTY; nothing reads it before T8b.
+ * `tenant_credentials` is created EMPTY (lib/tenantRegistry.js reads it with
+ * every load since T8b; tenant 1 never has a row).
  *
  * `tenant_hosts.kind` (platform | custom) cannot be read from a `hosts` row:
  * it says whether the name is on the platform's own app zone. The zone comes

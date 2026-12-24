@@ -5227,6 +5227,9 @@ tenant (below). T4b (12-20): so do the data caches, the in-flight slots and
 the id-keyed route limiters (below).
 T8a (12-22): the registry can be read from a control-plane database
 (`yc_master`), behind a switch that is off (below).
+T8b (12-24): a registry tenant other than the implicit one gets its own three
+pools, each its own MySQL account on its own schema (below); still behind
+that switch.
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5266,8 +5269,9 @@ COMMENTs are the schema's documentation).
   changes or goes away, so identity (`=== implicit()`, WeakMap keys, `t.id`
   cache keys) survives every reload. The mutable part is `tenant.record(t)`:
   a frozen snapshot `{dbName, status, credentialRef, hosts:[{hostname, role,
-  kind}]}`, new per load, null once the row is gone or set aside. Nothing in production
-  reads `record()` yet (sweep-pinned; T8b's pool factory is first). Only the
+  kind}]}`, new per load, null once the row is gone or set aside. It never
+  carries a credential. Its ONE production reader is `lib/tenantDb.js` (is
+  the tenant live; which database is its own — sweep-pinned). Only the
   loader can write: `tenant.claimRegistry()` hands `{apply}` to one caller per
   process.
 - **Live.** `active` and `suspended` rows are live (`all()`, `byId()`);
@@ -5330,15 +5334,19 @@ COMMENTs are the schema's documentation).
   `startup/init.js` registers its per-tenant steps and `server.js` its
   `publicHosts.prime`; registering after a load is installed throws
   (`TENANT_REGISTRY_HOOK_LATE`). A hook that throws or rejects is
-  `tenant_added_hook_failed`. Until T8b such a tenant has no database:
-  init's steps each report `boot_step_failed` themselves and the process
-  goes on; `server.js`'s prime does not go through that — it never rejects,
-  and fails as a host list that did not load.
-- **Expected noise if the switch is set with a second live tenant before
-  T8b**: `boot_step_failed` once per init step (three; two under
-  maintenance) for that tenant at every process start, and — while it is
-  `active` — `tick_tenant_failed` each minute. Not a fault to chase; the
-  reason not to do it.
+  `tenant_added_hook_failed`. A tenant with no usable database (no
+  credential rows, no key, a refused account) fails soft: init's steps each
+  report `boot_step_failed` themselves and the process goes on; `server.js`'s
+  prime does not go through that — it never rejects, and fails as a host
+  list that did not load. For a tenant OTHER than the implicit one
+  `boot_step_failed` carries the step, the tenant id and the error's CODE
+  (and, of its `reason`, only `tenantDb`'s four fixed words) —
+  never its message or stack: the sink is tenant 1's database, and MySQL's
+  text names the other tenant's account. Tenant 1's alert is unchanged.
+- **Expected noise for a live tenant with no usable database**:
+  `boot_step_failed` once per init step (three; two under maintenance) at
+  every process start, and — while it is `active` — `tick_tenant_failed`
+  each minute. Give a tenant its credential rows before its row goes live.
 - **THE COUNT THAT ENDS THE ONE-TENANT ANSWER** (`currentOrOnly`,
   `ambientOrSoleOrNull`, below) is tenant OBJECTS ever made in the process —
   not live tenants — and never goes back to one. So inserting a `tenants` row
@@ -5347,18 +5355,76 @@ COMMENTs are the schema's documentation).
   The no-ambient list must be empty, and its log proven to fire, BEFORE the
   first second row is inserted — not before that tenant is activated.
   Instances refresh on their own timers, so for up to 60 s they differ.
-- `resolveHost` does not read the host records yet (T8c), `lib/tenantDb.js`
-  still refuses every tenant but the implicit one (T8b), and nothing reads
-  `tenant_credentials`. `lib/platformDb.js` is unchanged: the sink is the
-  implicit tenant's main pool.
+- `resolveHost` does not read the host records yet (T8c), so no request
+  reaches a tenant other than the implicit one: its pools are opened only by
+  the per-tenant boot steps and the tick fan-out. `lib/platformDb.js` is
+  unchanged: the sink is the implicit tenant's main pool.
 
-**`lib/tenantDb.js`**: `getDb` / `getRoDb` / `getReportDb(tenant)` — refuse
-whatever `isTenant` rejects (invariant 4); for the implicit tenant the SAME
-object as `startup/db`, `startup/dbReadonly`, `startup/dbReport`, required
-lazily; any other registry tenant throws `TENANT_DB_UNAVAILABLE` (no pool
-factory yet, and never the implicit pool as a fallback). `tenantOf(handle)`:
-the tenant a handle was handed out FOR (a WeakMap filled by the getters), else
-null — null for a test fake and for a transaction connection.
+**`lib/tenantDb.js`** (its header is the contract): `getDb` / `getRoDb` /
+`getReportDb(tenant)` — synchronous, refuse whatever `isTenant` rejects
+(invariant 4). For the implicit tenant the SAME object as `startup/db`,
+`startup/dbReadonly`, `startup/dbReport`, required lazily — built once from
+the service's env, exactly as before (`tests/dbPools.capture.test.js` pins
+every `createPool` argument against the commit before the factory); no
+credential row is ever used for it. `tenantOf(handle)`: the tenant a handle
+was handed out FOR (a WeakMap filled by the getters), else null — null for a
+test fake and for a transaction connection.
+
+**A tenant's own pools (T8b)** — `lib/dbPoolFactory.js` (the one place a pool
+is built: `buildMain` / `buildReadonly` / `buildReport`, the option sets and
+the idle-policy note that were in the startup modules; no option is
+configurable), `lib/masterCredentials.js` (the cipher).
+- **What a pool is made of.** Database = `tenant.record(t).dbName`. Account =
+  the tenant's row in `yc_master.tenant_credentials` for that role (`app` |
+  `ro` | `report`), read by the loader as a THIRD statement in the same
+  snapshot and handed to `tenantDb` through `claimCredentials()` — a port
+  taken once, at the loader's module load, installed in the same synchronous
+  step as `apply()` (a refused load installs none; a tenant set aside or not
+  live gets none; rows naming tenant 1 are ignored with one warning). Where
+  = wherever tenant 1's SAME role connects (`dbPoolFactory.roleTarget`: that
+  role's instance / host / port env), same limits (main 10, read-only 3,
+  report 3 per tenant per instance).
+- **Lazy.** A pool is opened the first time that (tenant, role) is asked
+  for, and is the same object afterwards. The loader and `tenantDb` open
+  nothing themselves; the `onAdded` boot steps and the tick ask.
+- **The password** is stored encrypted — `MCv1:` + base64(iv | tag | body),
+  AES-256-GCM, bound to (tenant id, role, username) so a ciphertext copied to
+  another row does not decrypt — under env `MASTER_CREDENTIALS_KEY` (base64
+  of exactly 32 bytes; NOT `CREDENTIALS_ENCRYPTION_KEY`), read once, only
+  when the switch is set. Decrypted at pool open; the plain text exists only
+  in mysql2's pool config. Key SET but malformed: `boot()` rejects at once
+  (`MASTER_CREDENTIALS_KEY_INVALID`, exit 1), rows or none. UNSET: the
+  process serves, tenants with rows have no database, one error alert.
+- **No database = `TENANT_DB_UNAVAILABLE`** with `reason` (`not_live`,
+  `no_credentials`, `no_key`, `bad_credentials`), `tenantId`, `role` — never
+  another tenant's pool, never another role's account: a tenant without a
+  report row has NO report pool (the report → read-only fallback is tenant
+  1's alone). A row that cannot be used costs that role only and is one
+  error alert; it never refuses a load.
+- **A wrong password** is found at the first connection: the engine's error
+  reaches the caller unchanged, and the first `ER_ACCESS_DENIED_ERROR` /
+  `ER_DBACCESS_DENIED_ERROR` of a (tenant, role) raises
+  `tenant_db_access_denied` — once, until that role's pool is retired (a
+  rotation arms it again).
+- **Rotation / leaving.** A changed username, ciphertext or database name,
+  or a tenant no longer live, RETIRES the open pool: the next ask opens a new
+  one (or throws). The retired pool is never ended in its first 30 s
+  (`RETIRE_MIN_MS`), idle or not — a caller holding the handle between two
+  statements has nothing checked out; after that it is ended when nothing is
+  checked out and nothing queued (polled each second), or at 120 s regardless
+  with a warning (`tenant_db_retired_pool_cut`): mysql2's `end()` fails the
+  next statement on a checked-out connection and rolls its transaction back.
+  THE RULE THIS RESTS ON: no code keeps a non-implicit tenant's handle beyond
+  one unit of work; a kept handle answers "Pool is closed." 30–120 s after a
+  rotation.
+- **Credentials that cannot be put into use** — a throw while the loader
+  sifts the rows (`tenant_registry_credentials_not_sifted`) or while
+  `tenantDb` builds the set (`tenant_db_credentials_not_installed`) — change
+  nothing: the last installed set and every open pool stay. One error alert
+  each (code and a count), again only after a good one.
+- Every alert and log line here carries a code, a tenant id and a role —
+  never a username, a ciphertext, the key, or the engine's text; a pool
+  error of another tenant's pool is logged as its code.
 
 **What reads the spine (T2)** — the exact lists are
 `tests/tenantSpine.sweep.test.js`:

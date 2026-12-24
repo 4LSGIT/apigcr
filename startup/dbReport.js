@@ -21,8 +21,11 @@
 //   absent from boot logs (verification step in ref/plans.md).
 //   host_report / database_report / port_report → the _ro / main-pool values.
 //   INSTANCE_CONNECTION_NAME_REPORT → _RO → the main instance (Unix socket).
-
-const mysql = require("mysql2");
+//
+// Built ONCE at load by lib/dbPoolFactory.js's buildReport (the option set
+// lives there, the same for every tenant's report pool); what this file
+// passes is pinned by tests/dbPools.capture.test.js. The fallback below is
+// tenant 1's alone: another tenant without a report account has no report pool.
 
 const rpUser = process.env.user_report;
 const rpPass = process.env.password_report;
@@ -33,48 +36,17 @@ if (!rpUser || !rpPass) {
   );
   module.exports = require("./dbReadonly");
 } else {
-  const target = require("../lib/dbTarget").dbTarget({
-    instance:
-      process.env.INSTANCE_CONNECTION_NAME_REPORT ||
-      process.env.INSTANCE_CONNECTION_NAME_RO ||
-      process.env.INSTANCE_CONNECTION_NAME,
-    host: process.env.host_report || process.env.host_ro || process.env.host,
-    port: process.env.port_report || process.env.port_ro || process.env.port || 3306,
-  });
+  const { buildReport, roleTarget } = require("../lib/dbPoolFactory");
+  const target = roleTarget("report");
   if (target.warning) console.error(`[dbReport] ${target.warning}`);
 
-  const pool = mysql.createPool({
-    ...target.config,
+  const promisePool = buildReport({
+    target,
     user: rpUser,
     password: rpPass,
     database: process.env.database_report || process.env.database_ro || process.env.database,
-    timezone: "Z",
-    connectionLimit: 3,
-    waitForConnections: true,
-    queueLimit: 0,
-    multipleStatements: false,
-    supportBigNumbers: true,
-    bigNumberStrings: true,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 10_000,
-    // maxIdle MUST be < connectionLimit or mysql2 never arms its idle
-    // recycler — see the long note in startup/db.js.
-    maxIdle: 2,
-    idleTimeout: 30_000,
-  });
-
-  try {
-    if (!pool._removeIdleTimeoutConnectionsTimer) {
-      console.error("[dbReport] idle-connection sweeper NOT armed (maxIdle must be < connectionLimit).");
-    }
-  } catch (_) { /* mysql2 internals moved — the recycling test pins this */ }
-
-  // Same lifecycle guards as dbReadonly: unref'd sweeper, logged pool errors.
-  require("../lib/unrefPoolIdleSweeper").unrefPoolIdleSweeper(pool);
-  pool.on("error", (err) => {
-    console.error("MySQL report pool error:", err);
   });
 
   console.log(`[dbReport] reports+assistant pool on least-privilege account ${rpUser}`);
-  module.exports = pool.promise();
+  module.exports = promisePool;
 }

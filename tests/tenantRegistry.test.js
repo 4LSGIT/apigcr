@@ -23,7 +23,7 @@ const SINK = { sink: true };
 const mockAlert = jest.fn();
 jest.mock('../lib/alerting', () => ({ alert: (...args) => mockAlert(...args) }));
 jest.mock('../lib/platformDb', () => ({ platformDb: () => ({ sink: true }) }));
-const ENV = ['MASTER_DATABASE', 'TENANT_SLUG', 'database'];
+const ENV = ['MASTER_DATABASE', 'MASTER_CREDENTIALS_KEY', 'TENANT_SLUG', 'database'];
 const kept = {};
 
 beforeEach(() => {
@@ -73,6 +73,7 @@ function stubDb(state) {
     if (state.hang) return new Promise(() => {});
     if (/^SELECT hostname, tenant_id, role, kind, status FROM tenant_hosts ORDER BY hostname$/.test(sql)) return state.notRows ? { not: 'rows' } : [state.hosts.map((r) => ({ ...r })), []];
     if (/^SELECT id, slug, db_name, status, credential_ref FROM tenants ORDER BY id$/.test(sql)) return [state.tenants.map((r) => ({ ...r })), []];
+    if (/^SELECT tenant_id, role, username, password_enc FROM tenant_credentials ORDER BY tenant_id, role$/.test(sql)) return [(state.credentials || []).map((r) => ({ ...r })), []];
     throw new Error('unscripted statement: ' + sql);
   });
   const make = () => {
@@ -132,7 +133,7 @@ describe('the switch', () => {
 });
 
 describe('a load', () => {
-  test('one connection, one read-only snapshot: hosts, then tenants, then COMMIT — each with a timeout — installed whole, the connection released', async () => {
+  test('one connection, one read-only snapshot: hosts, then tenants, then credentials, then COMMIT — each with a timeout — installed whole, the connection released', async () => {
     const { reg, tenant, alert } = fresh();
     const db = stubDb({ tenants: [ONE, row(2, 'acme', 'yc_acme')], hosts: [host('acme.example.test', 2)] });
     reg._test({ db });
@@ -142,6 +143,7 @@ describe('a load', () => {
       { sql: reg.SNAPSHOT_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: reg.HOSTS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: reg.TENANTS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
+      { sql: reg.CREDENTIALS_SQL, timeout: reg.QUERY_TIMEOUT_MS },
       { sql: 'COMMIT', timeout: reg.QUERY_TIMEOUT_MS },
     ]);
     expect(db.getConnection).toHaveBeenCalledTimes(1);
@@ -169,9 +171,9 @@ describe('a load', () => {
     const [a, b] = await Promise.all([reg.refresh(), reg.refresh()]);
     expect([a, b]).toEqual([true, true]);
     expect(db.getConnection).toHaveBeenCalledTimes(1);
-    expect(db.query).toHaveBeenCalledTimes(4);
+    expect(db.query).toHaveBeenCalledTimes(5);
     await reg.refresh();
-    expect(db.query).toHaveBeenCalledTimes(8);
+    expect(db.query).toHaveBeenCalledTimes(10);
     expect(fate(db)).toEqual([[1, 0], [1, 0]]);
   });
 

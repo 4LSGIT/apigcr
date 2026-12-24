@@ -186,7 +186,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'phoneDelivery.mysql.test.js', 'phoneSPH.mysql.test.js', 'requestIdempotency.mysql.test.js',
       'secretsAtRest.mysql.test.js', 'sendGate.mysql.test.js', 'sensitiveTier.mysql.test.js', 'sequences.enrollHardening.mysql.test.js',
       'sequences.expectedBase.mysql.test.js', 'sharedValues.mysql.test.js', 'staffName.mysql.test.js', 'storageReplay.mysql.test.js',
-      'storageSeamD1fStorageFunctions.mysql.test.js', 'taskEmailMode.mysql.test.js', 'tasksEmailLink.mysql.test.js', 'uiConfig.mysql.test.js',
+      'storageSeamD1fStorageFunctions.mysql.test.js', 'taskEmailMode.mysql.test.js', 'tasksEmailLink.mysql.test.js', 'tenantPools.mysql.test.js', 'uiConfig.mysql.test.js',
       'uiConfigS32.mysql.test.js', 'uiConfigS4a.mysql.test.js', 'uiConfigS5a.mysql.test.js',
       'uiConfigS6c.mysql.test.js', 'uiCustomS5e.mysql.test.js', 'uiCustomS5e3.mysql.test.js',
       'unsubService.mysql.test.js', 'userRecoveryPending.mysql.test.js', 'usersPasswordColumnDrop.mysql.test.js', 'usersPasswordVersionAdd.mysql.test.js', 'usersRecoveryEmailAdd.mysql.test.js', 'videoService.mysql.test.js', 'ycMasterCreate.mysql.test.js', 'yisramailC1Migrate.mysql.test.js',

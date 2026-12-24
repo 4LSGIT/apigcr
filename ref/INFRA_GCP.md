@@ -221,6 +221,12 @@ export command). Non-secret values inline.
   without its account stops the boot. Rollback = unset the switch. `PLATFORM_APP_ZONE`
   is read by `scripts/ycMasterCreate.js` alone (the platform's app zone, to tell a
   platform host from a custom one); the service does not read it.
+  `MASTER_CREDENTIALS_KEY` (secret) decrypts `yc_master.tenant_credentials`
+  (`lib/masterCredentials.js`): canonical base64 of exactly 32 bytes. Unset, tenant 1
+  is unaffected and every other tenant has no database (one alert); set but
+  malformed, the boot stops; set to a wrong but well-formed key, each tenant and role
+  alerts for itself at first use — there is no check of the key at boot. Losing it
+  means re-entering every tenant's passwords; it is not derivable from anything else.
 - **Alerting:** `ALERT_LAST_RESORT_URL` (secret — the URL is the credential) — the
   last-resort webhook `lib/alertLastResort.js` posts a fixed, content-free JSON to when a
   CRITICAL alert's email and SMS both failed (the database down is the main case). A
