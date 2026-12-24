@@ -261,3 +261,38 @@ describe('sqlGuard: Casey chat tables', () => {
     });
   }
 });
+
+// The scan has to end a comment, and read a name, where the server does.
+describe('the scan agrees with the server on comments and letters', () => {
+  const { validateSql } = require('../lib/reportSchema/validator');
+  const rules = require('../lib/caseySqlRules');
+  const DEL = '\x7f', NBSP = '\u00A0', Q = "'";
+
+  test('a block comment is not closed by its own opening star', () => {
+    const r = validateSql(`SELECT user_name /*/ ${Q} */ , password_hash /* ${Q} */ FROM users LIMIT 5`);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/password_hash/);
+    expect(validateSql('SELECT user_name /* a comment */ FROM users /**/ LIMIT 5').ok).toBe(true);
+  });
+
+  test('-- followed by DEL heads a comment, as a control character does', () => {
+    const r = validateSql(`SELECT user_name --${DEL}${Q}\n, password_hash --${DEL}${Q}\nFROM users LIMIT 5`);
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/password_hash/);
+    expect(validateSql(`SELECT user_name FROM users --${DEL}password_hash\nLIMIT 5`).ok).toBe(true);
+  });
+
+  test('a letter that lower-cases to an ASCII one is read as that letter, bare or backticked', () => {
+    for (const sql of ['SELECT user_name, reset_to\u212Aen FROM users LIMIT 5', 'SELECT user_name, `reset_to\u212Aen` FROM users LIMIT 5', 'SELECT user_name, password_hash AS x FROM users LIMIT 5'.replace('password_hash', 'reset_expires').replace('reset_expires', 'reset_exp\u0130res')]) {
+      const r = validateSql(sql);
+      expect(r.ok).toBe(false);
+      expect(r.error).toMatch(/reset_(token|expires)/);
+    }
+  });
+
+  test("Casey's rules: DEL heads a -- comment, a no-break space does not", () => {
+    expect(rules.blankComments(`a --${DEL}x\nb --${NBSP}y\nc`)).toBe(`a     \nb --${NBSP}y\nc`);
+    expect(rules.checkSql(`SELECT contact_id --${DEL}${Q}\n, contact_ssn --${DEL}${Q}\nFROM contacts LIMIT 5`, ['contacts'])).toEqual({ ok: false, error: expect.stringMatching(/contact_ssn/) });
+    expect(rules.blankStringLiterals(`a --${NBSP}'x'\nb`)).toBe(rules.blankStringLiterals(`a - - 'x'\nb`).replace('- - ', `--${NBSP}`));
+  });
+});

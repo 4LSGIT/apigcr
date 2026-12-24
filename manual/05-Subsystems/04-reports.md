@@ -291,8 +291,9 @@ whatever a report says. On top of that:
   enormous — an accidental cross join, say — the report is refused before it can
   slow anything down for anyone else.
 - Every query is capped at 20 seconds.
-- Filter values are always bound as parameters, never pasted into the SQL, so
-  nothing you type in a filter box can change what the query does.
+- A filter value is written into the query as a quoted value, and the query
+  is then checked again with your values in it before it runs, so nothing
+  you type in a filter box can make it read something a report may not.
 
 ### Every run is recorded
 

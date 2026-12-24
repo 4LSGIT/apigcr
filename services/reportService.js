@@ -12,9 +12,11 @@
 //
 // ── PARAMETER BINDING ───────────────────────────────────────────────────────
 // A report's `params` array is an ORDERED declaration matching the `?`
-// placeholders in sql_text left-to-right. Values are always bound through
-// mysql2 placeholders — never interpolated — so a parameter cannot alter the
-// statement's structure no matter what the user types into the UI.
+// placeholders in sql_text left-to-right. execute() writes the values in with
+// the driver's own formatter, validates THAT text by the same rules as the
+// statement, and sends it — so what a user types into the UI is read by the
+// rules before the server reads it, and a value cannot bring in anything the
+// rules refuse.
 //
 // Relative date defaults ('-90d', 'today', 'month_start') are resolved here,
 // server-side, so a saved report means the same thing every time it runs
@@ -68,6 +70,7 @@
 // user_report / password_report env vars are set — see startup/dbReport.js.
 // It is asked for BY TENANT, per execute() call (tenancy T2) — reportTenant().
 const tenantDb = require("../lib/tenantDb");
+const { finalText } = require("../lib/sqlGuard");   // the driver's own formatter — execute() validates and sends its output
 
 /**
  * Whose report pool execute(db, …) reads. Called as execute()'s FIRST
@@ -426,6 +429,27 @@ async function execute(db, opts = {}) {
     });
     throw err(400, v.error, v.detail);
   }
+  // …and validated AGAIN as it will run: the values are written in by the
+  // driver's own formatter, the same rules read that text, and that text is
+  // what is sent, with no values (the rule of lib/sqlGuard finalText). The
+  // statement above is the template; a value is part of what the server reads.
+  let text = sql;
+  if (values.length) {
+    let tv;
+    try {
+      text = finalText(sql, values);
+      tv = validateSql(text);
+    } catch (e) {
+      tv = { ok: false, error: "Report SQL could not be prepared with its values", detail: e.message };
+    }
+    if (!tv.ok) {
+      logRun(db, {
+        ...logMeta, sql_text: loggedSql, duration_ms: Date.now() - started,
+        status: "rejected_validation", error_text: `with its values: ${tv.error}${tv.detail ? " — " + tv.detail : ""}`,
+      });
+      throw err(400, tv.error, tv.detail);
+    }
+  }
 
   let conn;
   try {
@@ -437,7 +461,7 @@ async function execute(db, opts = {}) {
     // statements don't plan usefully — so we only act on a confident estimate.
     let estimatedRows = null;
     try {
-      const [plan] = await conn.query(`EXPLAIN ${sql}`, values);
+      const [plan] = await conn.query(`EXPLAIN ${text}`);
       if (Array.isArray(plan) && plan.length) {
         estimatedRows = estimateRowsExamined(plan);
         if (estimatedRows > MAX_ESTIMATED_ROWS) {
@@ -460,7 +484,7 @@ async function execute(db, opts = {}) {
       // produce the real error message, which will be far more useful.
     }
 
-    const [rows, fields] = await conn.query(sql, values);
+    const [rows, fields] = await conn.query(text);   // the validated text, no values
 
     const isArray = Array.isArray(rows);
     const fullCount = isArray ? rows.length : null;

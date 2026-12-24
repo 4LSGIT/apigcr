@@ -2384,6 +2384,7 @@ tests/refreshonmiss.k3.test.js
 tests/reportGrantEnsureAccount.test.js
 tests/reportSchemaDenylist.test.js
 tests/reportServiceAssistantLog.test.js
+tests/reportServiceFinalText.test.js
 tests/reportServiceTenant.test.js
 tests/reportValidatorHardening.test.js
 tests/reportsDeepLink.test.js

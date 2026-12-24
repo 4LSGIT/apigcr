@@ -724,7 +724,7 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
     expect(Object.keys(where(/\bcreatePool\s*\(/)).sort()).toEqual(['lib/dbPoolFactory.js', 'startup/dbMaster.js']);
     // lib/sqlGuard.js takes mysql2's format() to write a statement's values in — it builds nothing and connects to nothing
     expect(Object.keys(where(/require\(\s*['"`]mysql2(?:\/promise)?['"`]\s*\)/)).sort()).toEqual(['lib/dbPoolFactory.js', 'lib/sqlGuard.js', 'startup/dbMaster.js']);
-    expect(where(/require\(\s*['"`]mysql2(?:\/promise)?['"`]\s*\)/)['lib/sqlGuard.js']).toEqual(['return require("mysql2").format(String(sql || ""), Array.isArray(params) ? params : []);']);
+    expect(where(/require\(\s*['"`]mysql2(?:\/promise)?['"`]\s*\)/)['lib/sqlGuard.js']).toEqual(['return require("mysql2").format(String(sql || ""), Array.isArray(params) ? params : [], false, "Z");']);
     expect(where(/\bcreateConnection\s*\(/)['lib/sqlGuard.js']).toBeUndefined();
     // each startup module calls ITS builder once; lib/tenantDb.js picks one by role
     expect(where(/\bbuild(?:Main|Readonly|Report)\(/)).toEqual({
