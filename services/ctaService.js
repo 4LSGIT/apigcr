@@ -172,6 +172,9 @@ const CTA_FN_DENYLIST = Object.freeze([
   // MCP OAuth P1a-4: deletes dead connector token rows — engine plumbing
   // driven by its daily job, never a public link.
   'mcp_oauth_sweep',
+  // court-docs S2: moves files in the firm's storage and writes the filing
+  // log — engine plumbing driven by its recurring job, never a public link.
+  'court_docs_sweep',
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */

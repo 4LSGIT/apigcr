@@ -71,7 +71,7 @@ Of the 119: **20** are `uiHidden` (internal plumbing and the recurring sweepers,
 | connections | `refresh_expiring_oauth_credentials`, `rc_renew_subscriptions`, `gcontacts_sync_pending` |
 | general | `query_db`, `update_db`, `insert_db` |
 | ai | `query_ai`, `ai_match` |
-| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_activity_summary`, `lead_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
+| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_docs_sweep`, `court_activity_summary`, `lead_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
 | dev | `set_test_var`*† |
 
 `court_extract` carries only a minimal `uiHidden` meta: its params are envelope dot-paths that exist only in the email-ingest pipeline, so it must never appear in the step editors.
@@ -1852,6 +1852,15 @@ Re-run court review-queue rows (case_not_found) whose docket now resolves. No AI
 |---|---|---|---|
 | `limit` | number | optional, default `100` | Max open case_not_found rows to scan per run (capped at 500). |
 | `dry_run` | boolean | optional, default false | Plan only — scan + resolve but do not execute. Distinct from court_ingest_live. |
+
+#### `court_docs_sweep`
+
+One sweep of the court documents to-sort folder: each PDF is named from its court stamp and moved to its case folder's Docket subfolder, or left in place with the reason recorded. No AI call. It only reports — moves nothing, records nothing — unless `dry_run` is false **and** the setting `court_docs_filing_enabled` is 1. Not offered to CTA links. See [Filing downloaded court documents](../05-Subsystems/10-court-pipeline.md#filing-downloaded-court-documents).
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `dry_run` | boolean | optional, default `true` | true = report what the sweep would do. false = file, when `court_docs_filing_enabled` is 1. |
+| `limit` | number | optional, default `25` | Max files evaluated per run (capped at 100), oldest first. |
 
 ### Connections and sync jobs
 

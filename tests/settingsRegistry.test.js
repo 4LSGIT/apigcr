@@ -146,6 +146,8 @@ describe('classification snapshot', () => {
     "storage_provider": "firm firm storage ui enum",
     "dropbox_unsorted_esign_path": "firm firm storage ui string",
     "dropbox_unsorted_court_docs_path": "firm firm storage ui string",
+    "court_docs_inbox_path": "firm firm storage ui string",
+    "court_docs_filing_enabled": "firm firm storage ui bool",
     "dropbox_unsorted_forms_path": "firm firm storage ui string",
     "dropbox_unsorted_generated_path": "firm firm storage ui string",
     "dropbox_unsorted_uploads_path": "firm firm storage ui string",

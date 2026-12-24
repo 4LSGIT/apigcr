@@ -61,6 +61,11 @@ const BIN_COLUMNS = [
   ['mcp_grants',        'redirect_uri'],
   ['mcp_grants',        'resource'],
   ['mcp_tokens',        'token_hash'],
+  // Court document filing (ref/migrations/2026-12-24_court_docs_tables.sql):
+  // the storage handle a file is known by (case-sensitive, as documents.external_id)
+  // and the provider's content hash.
+  ['court_doc_files',   'inbox_external_id'],
+  ['court_doc_files',   'content_hash'],
 ];
 
 /**

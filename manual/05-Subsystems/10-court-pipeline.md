@@ -11,6 +11,7 @@ alongside.
 | **The executor** | Turns an extraction into case / appointment / event writes |
 | **The review queue** | Where anything uncertain waits for a person |
 | **Court Preview** | Try a prompt or model against real mail, with no writes |
+| **Filing downloaded documents** | A sweep that names court PDFs saved to one folder and moves each to its case |
 | **Parser v2** | A registry-driven replacement for the extraction half — in progress |
 
 ---
@@ -189,6 +190,71 @@ Normal `jwtOrApiKey` auth. Default page size 200, max 1000.
 `court_review_retry` and `court_activity_summary` both run nightly at 13:00 UTC
 — see [the recurring-jobs roster](../03-YisraFlow/05-internal-functions.md).
 `validate_case_trustee` checks a case's trustee against the docket.
+
+---
+
+## Filing downloaded court documents
+
+The notices above are email. The documents themselves are PDFs somebody
+downloads from the court and saves into one folder. A sweep reads that folder,
+works out which docket entry each PDF is, gives it the firm's file name and
+moves it into the case folder's Docket subfolder.
+
+### For operators
+
+Two settings, both under **Firm settings → Storage**:
+
+| Setting | What it does |
+|---|---|
+| **Court documents to-sort folder** | The folder people save downloads into. Blank: the sweep does nothing. Only PDFs directly in it are read, not its subfolders. |
+| **File court documents automatically** | Off: the sweep only reports what it would do. On: it moves files. |
+
+What happens to a file:
+
+| Outcome | When | Where the file ends up |
+|---|---|---|
+| Filed | It carries a court stamp, the case is in YisraCase, and the case has a folder | `<case folder>/<Docket folder>/<case no> - <doc no> - <title>.pdf` |
+| Duplicate | The same bytes were already filed for that docket entry | `<to-sort folder>/Already filed/` |
+| Left for a person | Anything else | Stays where it is; the reason is recorded |
+
+Reasons a file is left: `no_stamp` (a scan, a state-court paper), `empty_file`
+(a download that saved nothing — download it again), `no_case` (no case with
+that number yet), `no_case_folder` (the case has no folder on record),
+`no_notice` (the court's notice email for that entry is not in yet, or gives
+this document no title), `docket_folder_ambiguous` (more than one Docket folder
+could be the one),
+`name_taken`, `key_taken` (a different file is already filed as that entry),
+`mixed` (several documents in one PDF, or a district-court copy), `too_large`,
+`parse_failed`, `storage_error`. A file waiting on `no_case`, `no_case_folder`,
+`no_notice`, `parse_failed` or `storage_error` is tried again after six hours,
+up to twelve times; the others wait for a person.
+
+The sweep never deletes anything, never replaces a file that is already there,
+and never creates a case folder — only the Docket subfolder inside one. An
+adversary proceeding is filed once its case is linked to its own folder.
+
+The title comes from the court's notice email for that entry. A file is never
+filed under a made-up title: with no notice it waits (`no_notice`).
+
+### Technical reference — the sweep
+
+`services/courtDocFilingService.js` `sweep(db, { dryRun, limit })`, run by the
+internal function `court_docs_sweep`. Identity and names are
+`lib/courtDocName.js`: the docket key is `<case no>#<doc no>[-<attachment>]`,
+read from the footer stamp whose "Page 1 of N" equals the PDF's own page count
+(a re-filed document carries older stamps too). The same key is built from a
+notice email (`parseNef`), which is how a file finds its notice.
+
+Tables: `court_docket_entries` (one row per docket key, `file_id` = the filed
+copy) and `court_doc_files` (one row per file seen, keyed on the storage
+handle: `status`, `reason`, `from_path`, `to_path`, `filed_name`, and the
+reviewer columns). To undo a move, move the file back from `to_path`.
+
+A file's row is written `moving`, with its destination, before the move; a run
+that dies in between is settled by the next one from where storage says the
+file is. A move that fails is settled the same way at once: the file is where
+storage says it is, whatever the error said (`move_unconfirmed` when storage
+cannot say yet). One sweep runs at a time (`lib/dbLock`, `court_docs_sweep`).
 
 ---
 

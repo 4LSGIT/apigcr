@@ -59,6 +59,7 @@ lib/codeStepGate.js
 lib/complianceFooter.js
 lib/contactMirror.js
 lib/courtCitation.js
+lib/courtDocName.js
 lib/courtResolve.js
 lib/credentialCrypto.js
 lib/credentialInjection.js
@@ -828,6 +829,7 @@ ref/migrations/2026-12-23_quiet_holidays.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/2026-12-23_users_recovery_email.sql
 ref/migrations/2026-12-24_closed_days_editor.sql
+ref/migrations/2026-12-24_court_docs_tables.sql
 ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/2026-12-24_user_recovery_pending.sql
 ref/migrations/2026-12-24_user_secrets_create.sql
@@ -1088,6 +1090,7 @@ scripts/commsTranscribeS2Migrate.js
 scripts/contactSingleNameMigrate.js
 scripts/courtBacktest.js
 scripts/courtCitationTest.js
+scripts/courtDocsS2Tables.js
 scripts/courtReviewTest.js
 scripts/courtSummaryTest.js
 scripts/courtTitleMatchTest.js
@@ -1389,6 +1392,7 @@ services/contactPhoneService.js
 services/contactRelationService.js
 services/contactRoleService.js
 services/contactService.js
+services/courtDocFilingService.js
 services/courtExecutor.js
 services/courtRerun.js
 services/credentialService.js
@@ -1798,6 +1802,10 @@ tests/contactSubrecordConcurrency.test.js
 tests/contactTransferShapes.test.js
 tests/contactUi.sync.test.js
 tests/control.flow.test.js
+tests/courtDocFiling.mysql.test.js
+tests/courtDocFilingService.test.js
+tests/courtDocName.test.js
+tests/courtDocsSweepFn.test.js
 tests/courtExtract.dedupe.mysql.test.js
 tests/courtExtract.dedupe.test.js
 tests/courtResolve.test.js

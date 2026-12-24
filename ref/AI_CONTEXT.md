@@ -28,6 +28,31 @@
 gaps above); everything else from the September delta pass is folded into the
 body. Governing migrations in `ref/migrations/`.*
 
+- **Court document filing (12-24; court-docs arc S1–S2 — manual 05-Subsystems/10
+  "Filing downloaded court documents" is the operator view):** `services/courtDocFilingService.js`
+  `sweep()` (internal function `court_docs_sweep`, CTA-denied) reads the PDFs directly in
+  `court_docs_inbox_path`, identifies each by `lib/courtDocName.js` and moves it to its case
+  folder's Docket subfolder, logging to `court_docket_entries` / `court_doc_files`
+  (`ref/migrations/2026-12-24_court_docs_tables.sql`). Invariants: (1) live only when the
+  caller passes `dryRun:false` AND `court_docs_filing_enabled` is exactly `'1'` — a dry run
+  moves nothing and writes no row; (2) nothing is deleted, a filing move never autorenames
+  (a taken name is `name_taken`, a person's call), and the sweep never creates a CASE
+  folder — an unbound case is `no_case_folder` (adversary proceedings live in a subfolder
+  no record names); (3) the file row is `moving` with `to_path` BEFORE the move and the
+  next run settles it from the provider's `stat` (the handle is move-stable) — a move that
+  THROWS is settled by `stat` too, since a lost answer is not a failed move; (4) identity
+  is the docket key `case#doc[-att]`, taken from the footer stamp whose "Page 1 of N"
+  equals the file's page count — extracted text does not keep a re-filed document's stamps
+  in order, so "last stamp on page one" is only the fallback, and another entry stamped
+  later than the winner, or district-court `PageID.` text, makes it `mixed`; the same key comes from a
+  notice email (`parseNef`) and `court_docket_entries.docket_key` is UNIQUE, which is the
+  dedup between the email pipeline and the files; (5) one run at a time, `lib/dbLock`
+  base `court_docs_sweep` on one pinned connection. Titles are rule-made from the notice's
+  docket text (no AI); no notice or no title = `no_notice`, retried, never a made-up name. The
+  notice lookup reads all of `email_log` (no usable index, ~0.1 s at 55k rows), once per case
+  and window per sweep. Tests: `tests/courtDocName.test.js`, `tests/courtDocFilingService.test.js`
+  (fakes), `tests/courtDocFiling.mysql.test.js` (the SQL on a real engine, gated).
+
 - **Alerting — the last-resort webhook (12-20; no alerting section yet — manual
   08-Admin-Tools/04 is authoritative):** when a CRITICAL `alert()`'s immediate email
   AND its SMS fallback both fail (an SMS skipped for no number / no line counts as
