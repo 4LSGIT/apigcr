@@ -652,6 +652,9 @@ the tenancy work. `yisrapage.com` is registered (2026-12-07, a Cloudflare zone)
 adding a tenant or a tenant's domain must never touch Cloud Run.
 - Platform hosts: one proxied wildcard record per platform domain
   (`*.yisracase.com`, `*.yisrapage.com`). A new tenant is a registry row.
+  The first is in place as a Worker route with its Cache Rule
+  (`ref/FRONT_DOOR_RUNBOOK.md`, "The app zone's wildcard"); the origin does
+  not resolve a second tenant's name yet, and the second wildcard is not made.
 - Custom domains: Cloudflare for SaaS custom hostnames, created by API at
   signup; the tenant adds a CNAME, we poll until active. 100 hostnames are
   included on the Free plan, $0.10/mo each beyond (checked 2026-11-29).

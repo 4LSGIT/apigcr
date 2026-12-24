@@ -438,7 +438,9 @@ day removes this; what makes a rotation seamless is in the app
 
 ### Another host
 
-Steps 5 → 6 → 7 → 8 with the new `<host>` — for another APP host. `prove`
+Steps 5 → 6 → 7 → 8 with the new `<host>` — for another APP host. A name one
+label under the app zone (`<label>.<app zone>`) skips 6 and 7: "The app zone's
+wildcard", below, already covers it. `prove`
 picks its proofs by the role of the host's active `hosts` row. For an app row
 (and for the app's own host) it requires the origin to call the host `app`
 (`host_kind`) and `/scripts.js` through the Worker to equal the app's own,
@@ -457,6 +459,60 @@ public row (`--public` without `--brand` is refused). `check` and `prove`
 tell a firm's public row (no brand, no custom hostname id) from a brand's by
 that row and judge it as a whole hostname; a brand's row keeps the path-route
 proofs of the next section.
+
+### The app zone's wildcard
+
+The zone that holds the first app host (`4lsg.yisracase.com`) sends every name
+one label under it to the Worker, so an app host there needs no Cloudflare
+step of its own: once the origin knows the name it is served, and until then
+it is refused. Set up by hand in the dashboard, 2026-12-24. What is on the
+zone:
+
+- **A proxied wildcard DNS record** (`*`). It was there already, as a Custom
+  Domain record of the Worker that serves the product's own site on the apex
+  and `www`. A Custom Domain answers its exact hostname only, so that record
+  resolves every name and serves none: before the routes below, any other
+  name answered 522.
+- **Route `www.<app zone>/*` → the product site's Worker**, fail closed —
+  created FIRST. A route runs before a Custom Domain of the same hostname, so
+  without it the wildcard route would take `www` away from the product site.
+  The most specific pattern wins.
+- **Route `*.<app zone>/*` → `yc-front-door`**, fail closed. The apex is not
+  matched by it.
+- **The Cache Rule `front door: bypass`**, widened from "Hostname equals the
+  first app host" to the expression
+  `(ends_with(http.host, ".<app zone>") and http.host ne "www.<app zone>")`,
+  Bypass cache. The product site (apex and `www`) stays cached.
+
+Measured after (2026-12-24): `www` and the apex still serve the product site
+(`cf-cache-status: HIT`); a name nobody registered answers the origin's 421
+with `x-yc-refused: unknown-host`, `DYNAMIC`; `check` and `prove` read GO on
+`4lsg.yisracase.com`, whose own Custom Domain is untouched, and `check` lists
+both routes; a name TWO labels under the zone fails the TLS handshake —
+Universal SSL covers the apex and one level, so an app host there is one
+label deep, never deeper.
+
+What follows from it:
+
+- The origin's host list is the only gate for these names. A name the origin
+  does not know is a 421 in every mode, as long as the host list is readable:
+  in `accept` the gate fails open while the list has not loaded, and that now
+  applies to any name under the zone.
+- A label with its own DNS record goes where that record points, not to the
+  Worker: `www`, the mail names, anything added later. Such a label must
+  never be handed out as an app host.
+- Every request for any name under the zone now runs the Worker and reaches
+  the origin, where a 522 used to stop it at Cloudflare. They count against
+  the plan's daily Worker requests, and the routes fail closed.
+- `check --host <host>` lists both routes under the zone's Worker routes. The
+  script counts a wildcard hostname's `/*` route naming the Worker as taking
+  the whole host; no host covered by the wildcard ALONE exists yet, so its
+  `check` and `prove` verdicts have not been seen on a real one.
+
+- Undo: Workers Routes of the zone → delete `*.<app zone>/*`, then
+  `www.<app zone>/*`, in that order; set the Cache Rule's expression back to
+  Hostname equals `4lsg.yisracase.com`. Names other than the first app host
+  answer 522 again.
 
 ### A brand's public host on someone else's site (path routes)
 
