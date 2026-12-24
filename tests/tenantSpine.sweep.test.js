@@ -24,7 +24,9 @@
  *      lib/platformDb ← server.js, startup/init.js, lib/responseObserver.js,
  *                       lib/errorMiddleware.js, lib/appBuild.js (T3: the
  *                       build floor is a platform value), lib/healthProbe.js
- *                       (GET /api/healthz: is the platform database up)
+ *                       (GET /api/healthz: is the platform database up),
+ *                       lib/operatorNotice.js (T8d-3: a notice to the
+ *                       platform operator is sent through its database)
  * 2. WHO READS THE AMBIENT: tenant.current() / must() — only
  *    lib/tenantDb.js, in tenantFor() (T4: the one "tenant of this handle"
  *    helper; services/reportService.js reportTenant() calls it strictly and
@@ -97,12 +99,12 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
-  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/operatorNotice.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
   tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
   // T8c: lib/frontDoor.js raises one alert there (a name tenant 1 and another tenant both hold) — ids only
-  platformDb: ['lib/alerting.js', 'lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/guestCode.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  platformDb: ['lib/alerting.js', 'lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/guestCode.js', 'lib/healthProbe.js', 'lib/operatorNotice.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
@@ -411,7 +413,7 @@ const between = (code, from, to) => {
   return code.slice(a, b);
 };
 
-test('tenant.currentOrOnly is called by the two config caches, tenantDb.tenantFor and tenantDefaults alone, at exactly these lines', () => {
+test('tenant.currentOrOnly is called by the two config caches, tenantDb.tenantFor, tenantDefaults and operatorNotice alone, at exactly these lines', () => {
   const callers = {};
   for (const rel of files) {
     if (rel === 'lib/tenant.js') continue;
@@ -435,6 +437,7 @@ test('tenant.currentOrOnly is called by the two config caches, tenantDb.tenantFo
     'lib/tenantDb.js': [
       "return opts && opts.strict ? tenants.must() : tenants.currentOrOnly('tenantFor:' + what, opts && (opts.caller || opts.from));",
     ],
+    'lib/operatorNotice.js': ["const t = tenant.currentOrOnly('operatorNotice', asOperator);"],   // T8d-3: whose notice it is — the operator's own, or another tenant's to name
     // T8d-1: whose literal default — the same call as the cfg() read beside the literal
     'lib/tenantDefaults.js': [
       "return tenant.currentOrOnly('default:' + what, entry);",

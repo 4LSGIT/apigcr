@@ -152,6 +152,7 @@ lib/mcpOauthClients.js
 lib/mcpOauthUserRevoke.js
 lib/multipartBody.js
 lib/noteLimits.js
+lib/operatorNotice.js
 lib/ownPassword.js
 lib/pageBrand.js
 lib/parseName.js
@@ -2558,6 +2559,7 @@ tests/tenantEntry.test.js
 tests/tenantEntry.unset.capture.test.js
 tests/tenantFor.test.js
 tests/tenantKeys.chain.test.js
+tests/tenantNotices.test.js
 tests/tenantOwnerOfHost.test.js
 tests/tenantPools.mysql.test.js
 tests/tenantRecords.test.js

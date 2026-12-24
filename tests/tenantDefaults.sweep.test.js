@@ -6,11 +6,14 @@
  * A source sweep over lib/, routes/, services/, startup/ and server.js for
  * the first firm's own values in CODE lines (comment lines are skipped): its
  * domain, its site, its name, its attorney's name, its second domain, its
- * built-in logo host, its two phone numbers, and a credential id written as
- * `…CREDENTIAL_ID = <n>`.
+ * built-in logo host, its two phone numbers, a credential id written as
+ * `…CREDENTIAL_ID = <n>`, and a user id written as a default — a name ending
+ * `_to`, `_user`, `user_id`, `assignee`, `_by` or `_provider` set to a number above zero
+ * (`dry_run_alert_to = 6,` — T8d-3).
  *
  * A line that carries one is fine when the literal is handed to
- * lib/tenantDefaults.js on that same line — implicitOnly( / implicitOrThrow( —
+ * lib/tenantDefaults.js on that same line — implicitOnly( / implicitOrThrow( /
+ * implicitElse( —
  * because then it answers the implicit tenant only. Every OTHER line is listed
  * below, by file, as [hash, class, why]; the list is EXACT. A slice that adds a
  * literal fails here until it puts the literal behind the helper or adds its
@@ -23,14 +26,17 @@
  *   Ag     guarded: a named constant whose ONLY reader is an implicitOnly /
  *          implicitOrThrow call (asserted below — `id` is the constant)
  *   A-open a default or recipient NOT yet behind the helper: a second tenant
- *          would inherit it. Open work, each named in the T8d-1 report.
+ *          would inherit it. T8d-3 closed the sixteen of T8d-1; the user-id
+ *          shape it added found two more, in services/courtExecutor.js. They
+ *          are counted by the last test: closing one means deleting its row.
  *
  * A row is the first 10 hex of sha256(trimmed line): the list then holds no
  * second copy of any address or number. On a failure the test prints each
  * unlisted line with its hash.
  *
  * WHAT THIS IS NOT. It finds the literals it knows the shape of. A bare number
- * used as a user or credential id under another name, a new domain, or a value
+ * used as a user or credential id under another name (or in an object literal,
+ * `to: 6`, or a catalog `default: 6`), a new domain, or a value
  * built from parts passes — the inventory behind this list was read by hand
  * (local/2026-12-24_TEN_T8D1_INVENTORY.md), and the next one must be too.
  *
@@ -54,8 +60,8 @@ function walk(dir) {
 }
 const FILES = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'server.js'].sort();
 
-const LITERAL = /4lsg|legalsolutions\.group|Legal Solutions Group|Sandweiss|metrodetroit|iili\.io|559-?2400|417-?9800|CREDENTIAL_ID\s*=\s*\d/i;
-const GUARD = /\bimplicit(Only|OrThrow)\(/;
+const LITERAL = /4lsg|legalsolutions\.group|Legal Solutions Group|Sandweiss|metrodetroit|iili\.io|559-?2400|417-?9800|CREDENTIAL_ID\s*=\s*\d|(?:_to|_user|user_id|assignee|_by|_provider)\s*=\s*[1-9]\d*\s*[,;)]/i;
+const GUARD = /\bimplicit(Only|OrThrow|Else)\(/;
 const isCommentLine = (l) => /^\s*(\/\/|\*|\/\*)/.test(l);
 const hashOf = (line) => crypto.createHash('sha256').update(line.trim()).digest('hex').slice(0, 10);
 const linesOf = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n');
@@ -81,12 +87,7 @@ const ALLOWED = {
   'lib/internal_functions/communication.js': [
     ['9d3f2d8d54', 'D2', EXAMPLE], ['748bbd4325', 'D2', EXAMPLE], ['3713745cc0', 'D2', EXAMPLE], ['6b7a562503', 'D2', EXAMPLE],
   ],
-  'lib/internal_functions/connections.js': [
-    ['2de9e920af', 'A-open', 'rc_renew: the sender of the "subscription removed" notice to IT'],
-    ['13e835ce51', 'A-open', 'rc_renew: the IT recipient of that notice'],
-  ],
   'lib/internal_functions/court.js': [
-    ['f92bd64854', 'A-open', 'court_activity_summary: the IT recipient'],
     ['5494b5c19f', 'D2', EXAMPLE], ['927eaff926', 'D2', EXAMPLE],
   ],
   'lib/internal_functions/emailAttachments.js': [['d272a9be4f', 'D2', EXAMPLE], ['8687fea6cc', 'D2', EXAMPLE]],
@@ -96,32 +97,16 @@ const ALLOWED = {
   'lib/internal_functions/reports.js': [['ec62c4963c', 'D2', EXAMPLE], ['1441d403c9', 'D2', EXAMPLE]],
   'lib/internal_functions/trackingCheck.js': [['37645688ae', 'D2', EXAMPLE], ['0d8600a8d4', 'D2', EXAMPLE]],
   'lib/internal_functions/trustee.js': [
-    ['9c73acb36d', 'A-open', 'validate_case_trustee: the dry-run summary\'s recipient'],
-    ['5d095a2525', 'A-open', 'validate_case_trustee: the dry-run summary\'s sender'],
     ['2b460d162f', 'D2', EXAMPLE], ['966ebc87f8', 'D2', EXAMPLE],
   ],
   'lib/internal_functions/users.js': [['0fafd098ec', 'D', 'an example in a trailing comment'], ['f07da8ab2f', 'D', 'an example in a trailing comment']],
   'lib/reportSchema/manifest.js': [['75dcb95381', 'D2', 'an example in a column note Casey reads']],
+  'lib/requestIdempotency.js': [['648fb938fa', 'C', 'the largest user id an idempotency key can carry — a bound, nobody\'s id']],
   'lib/tenant.js': [['3f385227e4', 'C', 'the implicit tenant\'s own slug — the registry\'s name for tenant 1']],
-  'routes/api.alertIt.js': [['1278924046', 'A-open', 'POST /api/alert/it: the IT recipient']],
-  'routes/api.featureRequests.js': [
-    ['cf7b35890d', 'A-open', 'feature requests: the sender'],
-    ['1695cee6e0', 'A-open', 'feature requests: the IT recipient'],
-  ],
-  'routes/api.issueReports.js': [
-    ['cf7b35890d', 'A-open', 'issue reports: the sender'],
-    ['1695cee6e0', 'A-open', 'issue reports: the IT recipient'],
-    ['df058a8d69', 'A-open', 'issue reports: the app URL in the mail'],
-  ],
   'routes/api.oauth.js': [['8f296cb3aa', 'D2', 'an example in the error an admin reads when app_url is unset']],
   'routes/api.temp.clio.js': [['0c15e7151e', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
   'routes/api.temp.dropbox.js': [['d49b8fec20', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
   'routes/api.temp.zohosign.js': [['fc314ba174', 'Ag', 'the pinned credential row', 'PINNED_CREDENTIAL_ID']],
-  'routes/auth.password.js': [
-    ['13ebe473eb', 'A-open', 'password reset: the sender'],
-    ['84bfd3ca30', 'A-open', 'password reset: the IT recipient of the "reset requested" notice'],
-    ['107f6ffee4', 'A-open', 'password reset: the app URL of the reset link'],
-  ],
   'routes/pages.js': [['861d7e9a94', 'D2', 'the GET /api greeting']],
   'routes/videoLanding.js': [
     ['8d1899cc20', 'Ag', 'the firm\'s head icons', 'FIRM_HEAD_ICONS'], ['3e4c50072a', 'Ag', 'the same constant, line 2'], ['eab9a2df58', 'Ag', 'the same constant, line 3'],
@@ -130,11 +115,12 @@ const ALLOWED = {
   'services/commsSummaryGround.js': [
     ['1b75b1e687', 'D', 'an example in a trailing comment'], ['fc718b19b2', 'D', 'an example in a trailing comment'], ['fc8548018e', 'D', 'an example in a trailing comment'],
   ],
-  'services/emailIngestService.js': [['179eb5dafd', 'Ag', 'the implicit tenant\'s default domain set', 'IMPLICIT_DEFAULT']],
-  'services/mcpOauthNotice.js': [
-    ['a9552fe530', 'A-open', 'new AI-app connection notice: the sender'],
-    ['3bee569f09', 'A-open', 'new AI-app connection notice: the IT recipient'],
+  'services/courtExecutor.js': [
+    ['cbaa901068', 'A-open', 'court events: the provider whose calendar a court event blocks — a users.user of 4LSG\'s'],
+    ['2489f407c5', 'A-open', 'Show Cause reminder task: the assignee when billing_tasks_to is unset — a users.user of 4LSG\'s'],
   ],
+  'services/emailIngestService.js': [['179eb5dafd', 'Ag', 'the implicit tenant\'s default domain set', 'IMPLICIT_DEFAULT']],
+  'services/esignService.js': [['439021d3e6', 'C', 'the longest e-sign provider name stored — a length, nobody\'s id']],
 };
 const CLASSES = ['C', 'D', 'D2', 'Ag', 'A-open'];
 
@@ -206,6 +192,14 @@ test('the sweep sees what it claims to: a planted literal is found, a guarded on
   expect(probe("const u = cfg('app_url') || 'https://app.4lsg.com';")).toBe(true);
   expect(probe("const n = cfg('firm_name') || 'Legal Solutions Group';")).toBe(true);
   expect(probe('const DEFAULT_CREDENTIAL_ID = 11;')).toBe(true);
+  // T8d-3: a user id as a default
+  expect(probe('    dry_run_alert_to = 6,                  // someone')).toBe(true);
+  expect(probe('const { assignee = 12 } = params;')).toBe(false);   // not followed by , ; or ) — the shape has limits
+  expect(probe('function f(reviewed_by = 3) {')).toBe(true);
+  expect(probe('let ALERT_USER = 41;')).toBe(true);
+  expect(probe('    sent_by = 0,')).toBe(false);                    // 0 is the automations pseudo-user, nobody's own
+  expect(probe("    dry_run_alert_to = implicitOnly(6, 'dry_run_alert_to'),")).toBe(false);
+  expect(probe("    debug_email_to = implicitElse('x@4lsg.com', 'email_it', () => cfg('email_it')),")).toBe(false);
   expect(probe("const u = cfg('app_url') || implicitOrThrow('https://app.4lsg.com', 'app_url');")).toBe(false);
   expect(probe("  // the firm's host is 4lsg.com")).toBe(false);
   expect(probe("const u = cfg('app_url');")).toBe(false);
@@ -213,5 +207,5 @@ test('the sweep sees what it claims to: a planted literal is found, a guarded on
 
 test('open rows are counted: closing one means deleting its row here', () => {
   const open = Object.entries(ALLOWED).flatMap(([rel, rows]) => rows.filter(([, c]) => c === 'A-open').map(([h]) => `${rel}:${h}`));
-  expect(open).toHaveLength(16);
+  expect(open).toHaveLength(2);
 });

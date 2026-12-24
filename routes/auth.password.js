@@ -33,6 +33,7 @@ const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { setPassword } = require("../lib/mcpOauthUserRevoke");
 const { personWithHash, personByResetToken, setResetLink } = require("../lib/userSecrets");
 const { withTransaction } = require("../lib/withTransaction");
+const { implicitOnly, implicitOrThrow, ownAppUrl } = require("../lib/tenantDefaults");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -45,9 +46,31 @@ const RESET_TOKEN_RE = /^(?:[A-Za-z0-9]{22}|[0-9a-f]{64})$/;
 const RESET_EXPIRY_MINUTES = 60;
 // Read per call (not module-load consts) so live edits of the
 // email_automations / email_it / app_url settings apply without a redeploy.
-const FROM_EMAIL = () => cfg("email_automations") || "automations@4lsg.com";
-const IT_EMAIL = () => cfg("email_it") || "IT@4lsg.com";
-const BASE_URL = () => cfg("app_url") || "https://app.4lsg.com";
+// The literals are 4LSG's and answer the implicit tenant only
+// (lib/tenantDefaults.js). Another tenant with no sender or no app_url gets a
+// throw — resetRoute() below turns it into "no reset" — and with no IT
+// address, no "reset requested" notice: never the first firm's mailbox.
+const FROM_EMAIL = () => cfg("email_automations") || implicitOrThrow("automations@4lsg.com", "email_automations");
+const IT_EMAIL = () => cfg("email_it") || implicitOnly("IT@4lsg.com", "email_it");
+// ownAppUrl: the implicit tenant's app_url exactly as set; another tenant's
+// must be a plain https address and is used as its ORIGIN, else it throws
+// TENANT_SETTING_INVALID — a link carrying a live token is never built on
+// text that is not one.
+const BASE_URL = () => ownAppUrl(cfg("app_url")) || implicitOrThrow("https://app.4lsg.com", "app_url");
+
+/**
+ * Where a reset mail comes from, where its link opens and who is told —
+ * decided BEFORE a token exists, so a tenant that cannot be mailed correctly
+ * has no live token stored. The link's host is the tenant's own app_url
+ * setting (for a tenant other than the implicit one: its https origin, see
+ * ownAppUrl), never the request's Host header. Throws TENANT_SETTING_MISSING
+ * for such a tenant with no sender or no app_url, TENANT_SETTING_INVALID for
+ * an app_url that is not a plain https address; the implicit tenant's answer
+ * is what it always was.
+ */
+function resetRoute() {
+  return { from: FROM_EMAIL(), base: BASE_URL(), it: IT_EMAIL() };
+}
 
 // 5 requests per IP per 15 minutes — prevent reset-email spam and token brute-forcing
 const resetLimiter = rateLimit({
@@ -74,6 +97,30 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     status: "success",
     message: "If an account matches, a reset link has been sent."
   };
+
+  // Sender, link base and IT address first (resetRoute): a tenant whose reset
+  // mail cannot be built gets no token, no mail and the same generic answer.
+  // Its own alert list is told once a day (code and setting name only).
+  let route;
+  try {
+    route = resetRoute();
+  } catch (err) {
+    const known = err && (err.code === "TENANT_SETTING_MISSING" || err.code === "TENANT_SETTING_INVALID");
+    console.error(`forgot-password refused: ${(err && err.code) || "error"}${known ? ` (${err.setting}, tenant ${err.tenantId})` : ""}`);
+    if (known) {
+      require("../lib/alerting").alert(req.db, {   // lazy; never throws
+        source: "auth",
+        kind: "password_reset_unavailable",
+        severity: "error",
+        group_key: "password_reset_unavailable",
+        dedup_key: `password_reset_unavailable:${err.setting}:${new Date().toISOString().slice(0, 10)}`,
+        title: "Password reset emails cannot be sent: a setting is missing or not usable",
+        message: `A password reset was asked for and refused (${err.code}): the setting "${err.setting}" is ${err.code === "TENANT_SETTING_INVALID" ? "not a plain https address (https://host, no username or password)" : "not set"}. No reset link was created. Set it, then ask for the reset again.`,
+        context: { code: err.code, setting: err.setting },
+      });
+    }
+    return res.json(genericOk);
+  }
 
   try {
     // Look up by username OR email
@@ -110,14 +157,14 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       return res.json(genericOk);
     }
 
-    const resetLink = `${BASE_URL()}/reset-password?token=${token}`;
+    const resetLink = `${route.base}/reset-password?token=${token}`;
 
     // Send reset email to user (fire-and-forget after response)
     res.json(genericOk);
 
     // ── Post-response emails ──
     emailService.sendEmail(req.db, {
-      from: FROM_EMAIL(),
+      from: route.from,
       to: sendTo,
       subject: "Password Reset Request",
       sent_by: 0,
@@ -131,10 +178,10 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
       `
     }).catch(err => console.error("Failed to send reset email:", err.message));
 
-    // Notify IT
-    emailService.sendEmail(req.db, {
-      from: FROM_EMAIL(),
-      to: IT_EMAIL(),
+    // Notify IT — the tenant's own (route.it is null for a tenant that named none)
+    if (route.it) emailService.sendEmail(req.db, {
+      from: route.from,
+      to: route.it,
       subject: `Password Reset Requested: ${user.username}`,
       sent_by: 0,
       text: `User "${user.username}" (email: ${user.email || "none"}) requested a password reset at ${new Date().toISOString()}. The link was sent to their ${user.recovery_email ? "recovery address" : "staff address"}.`

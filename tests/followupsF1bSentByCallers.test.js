@@ -167,7 +167,7 @@ const INVENTORY = {
   'routes/api.emailCredentials.js': [A('sendEmail', 'sender test: canned text (ruled 0)')],
   'routes/api.featureRequests.js': [
     A('sendEmail', 'the file-local sendEmail wrapper'),
-    { v: 'WRAPPER', fn: 'sendEmail', why: 'via the wrapper' }, { v: 'WRAPPER', fn: 'sendEmail', why: 'via the wrapper' },
+    { v: 'WRAPPER', fn: 'sendEmail', why: 'via the wrapper — notifyOperator, the two operator notices (T8d-3)' },
     { v: 'WRAPPER', fn: 'sendEmail', why: 'via the wrapper' }, { v: 'WRAPPER', fn: 'sendEmail', why: 'via the wrapper' },
   ],
   'routes/api.issueReports.js': [A('sendEmail', 'issue report notice')],
@@ -311,9 +311,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 89 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 88 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(89);   // (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(88);   // (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

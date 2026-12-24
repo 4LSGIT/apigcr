@@ -3348,7 +3348,8 @@ against `rw_scratch`. Live namespaces: `fred` (manager session state),
 text), severity: info|warn|critical}` — same key/header. No `channel` param
 (a 400): delivery DERIVES from severity — info/warn email IT, critical also
 SMS. Reuses the `email_it`/`alert_from_email`/`alert_critical_sms_to`/
-`sms_staff_from` settings; 10/hr per ROOT key (a child shares its parent's —
+`sms_staff_from` settings — the platform operator's (tenant 1's), whichever
+tenant's key called (§40, `lib/operatorNotice.js`); 10/hr per ROOT key (a child shares its parent's —
 §30); audits to `admin_audit_log`
 tool=it_alert. Synchronous — a send that throws is a 502, but
 `sent.email:true` only means the relay took the handoff; confirm real
@@ -5644,10 +5645,61 @@ host list's time limit are per tenant and unchanged.
   so the process entry primes `firmConfig` for a tenant before serving it.
   Tenant 1 is unchanged byte for byte. `tests/tenantDefaults.sweep.test.js` fails on a new 4LSG
   literal in a code line under `lib/ routes/ services/ startup/ server.js` that
-  is neither behind the helper nor a classified row; its `A-open` rows are the
-  lines still unguarded — the files that write to the IT address, with the
-  sender addresses and the two app URLs those same files default — a count
-  that only goes down.
+  is neither behind the helper nor a classified row. `implicitElse(LITERAL, k,
+  own)` is for a site whose literal was the WHOLE default (no setting was read
+  there, and for tenant 1 none is read now — `validate_case_trustee`'s dry-run
+  addresses): the literal, or for another tenant what `own()` answers, else
+  null. The sweep also knows a user id written as a default (`…_to = 6,`); its
+  `A-open` rows — lines still unguarded, a count that only goes down — are two
+  user ids in `services/courtExecutor.js` (the court-event provider, the Show
+  Cause task's fallback assignee).
+- **A notice carrying a tenant's data goes to that tenant or nowhere** (T8d-3).
+  The password reset (`routes/auth.password.js`) resolves its sender, link
+  base and IT address BEFORE it looks anyone up or stores a token: a tenant
+  other than the implicit one with no `email_automations` or no `app_url`
+  gets the generic answer, no token, no mail, and one row a day in its own
+  alert list (`password_reset_unavailable`); the link's host is the `app_url`
+  setting, never a request header — and for another tenant only its ORIGIN
+  (`tenantDefaults.ownAppUrl`: parsed, https only, no user or password; a
+  path is dropped; anything else is `TENANT_SETTING_INVALID`, refused the
+  same way as a missing one; the issue report's Support Inbox link uses the
+  same helper; the implicit tenant's value is used as written); with no
+  `email_it` the "reset requested" notice is not sent. The new-AI-app-connection notice and `rc_renew`'s
+  "subscription removed" notice write the same text to the tenant's own
+  `system_alerts` when it has no sender or no IT address; the court digest
+  leaves the IT copy out; a `validate_case_trustee` dry run has no default
+  task recipient and mails no summary. Never tenant 1's mailbox, sender, host
+  or user id.
+- **A notice to the platform operator** (`lib/operatorNotice.js`, T8d-3; Fred
+  2026-12-24): `POST /api/alert/it`, a new feature request or a staff comment
+  on one, and an issue report go to the operator for EVERY tenant. The
+  operator is the implicit tenant — no separate platform identity or setting
+  exists: its `email_it`, its `email_automations` (`alert_from_email` first for
+  the alert route), its SMS line and list, its mail credentials and
+  `email_log`. `asOperator(db, fn)` runs `fn(db, null)` in place for tenant 1
+  (unchanged byte for byte) and, for another tenant,
+  `fn(platformDb(), origin)` inside `tenant.run(implicit)`, so every read in
+  `fn` answers for the operator and none of the caller's settings decides
+  where the notice goes; `mark(origin, mail)` puts `[tenant <id> <slug>]` in
+  the subject and "From tenant <id> (<slug>)." at the top of the body. What is
+  the caller's own stays outside `fn`: its audit row, its stored report, its
+  rate limit, the Support Inbox link (built from ITS `app_url`; none → the
+  report is filed and `emailed:false`). A feature request's mail to its
+  SUBMITTER is the tenant's own (its sender, or no mail). A throw — no
+  platform handle, no tenant in context — sends nothing and never falls back
+  to the caller's settings (`/api/alert/it` → 502). Two limits on another
+  tenant, neither on tenant 1's own calls. BUDGET: 30 notices an hour per
+  origin tenant and kind (`alert` / `feature` / `issue`), counted in memory
+  per instance before `fn` runs; over it `asOperator` throws
+  `OPERATOR_NOTICE_BUDGET`, nothing is sent, the request itself still
+  succeeds where it did (a filed report says `emailed:false`; the alert route
+  is a 502). NOTHING OF THE OPERATOR'S COMES BACK: what another tenant's
+  caller is told and what is written to ITS `admin_audit_log` / its report
+  row are fixed sentences ("email to the operator failed", "sms to the
+  operator failed", "sms to the operator skipped", "held", "the operator
+  could not be reached") — the provider's error, the operator's numbers,
+  which of its settings is missing and its closed hours go to the server log
+  only.
   The helper lives beside `lib/tenant`, not in `firmConfig`, because suites mock
   `firmConfig` with partial factories.
 - `invalidate()` / `prime()` (and `publicHosts.ready()` / `isReady()`) act on

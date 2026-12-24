@@ -20,9 +20,17 @@
 // caller sending channel expects channel semantics, and teaching the caller
 // the contract via the error beats delivering something it didn't ask for.
 //
+// WHO IS TOLD — THE PLATFORM OPERATOR, for every tenant (lib/operatorNotice.js;
+//   Fred's ruling 2026-12-24): a session key is the operator's tool. Every
+//   setting below is the OPERATOR's — the implicit tenant's — whichever
+//   tenant's key called; the send goes through the operator's database and
+//   mail / phone lines, and for another tenant the subject, the body and the
+//   text name the tenant it came from. The caller's own settings decide
+//   nothing here. Its audit row and its rate limit stay its own.
+//
 // Recipients — settings, not code (reusing EXISTING settings; no new rows):
 //   email to    cfg('email_it')  (app_settings email_it → IT_EMAIL env),
-//               fallback 'it@4lsg.com' — same chain as api.issueReports.
+//               then 4LSG's own IT address — same chain as api.issueReports.
 //   email from  alert_from_email setting → cfg('email_automations')
 //               (→ AUTO_EMAIL env). Same chain as lib/alerting's
 //               sendAlertEmail, for the same delivery-independence reason.
@@ -64,6 +72,8 @@ const { auditAdminAction }   = require("../lib/auth.superuser");
 const { getSetting }         = require("../services/settingsService");
 const { cfg }                = require("../lib/firmConfig");
 const { tenantKey }          = require("../lib/rateLimiter");
+const { implicitOnly }       = require("../lib/tenantDefaults");
+const { asOperator }         = require("../lib/operatorNotice");
 
 const SUBJECT_MAX    = 200;
 const MESSAGE_MAX    = 10_000;
@@ -190,65 +200,90 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
   const notes    = [];
   const failures = [];
   let heldUntil = null;
-  const prefixed = `[YC-ALERT:${severity.toUpperCase()}] ${subject}`;
+  let held = false;
+  let smsState = "not_applicable";
+  // For a caller that is NOT the operator, what comes back — the 502, the
+  // notes, the audit row in the CALLER's database — carries fixed sentences
+  // only: the operator's numbers, provider errors, missing settings and
+  // closed hours are the operator's. The detail goes to the server log.
+  let forOther = false;
+  const fail = (fixed, detail) => {
+    if (!forOther) return failures.push(detail);
+    console.error(`[api.alertIt] ${fixed}:`, detail);
+    return failures.push(fixed);
+  };
+  const note = (fixed, detail) => {
+    if (!forOther) return notes.push(detail);
+    return notes.includes(fixed) ? 0 : notes.push(fixed);
+  };
+
+  // Steps 3 and 4 run AS THE OPERATOR (lib/operatorNotice.js): for the implicit
+  // tenant exactly where and as they always did (opDb is req.db, origin null);
+  // for another tenant inside the operator's context on the operator's handle,
+  // so every setting read below is the operator's, and `origin` names the caller.
+  try {
+  await asOperator(db, async (opDb, origin) => {
+  forOther = !!origin;
+  const prefixed = `${origin ? origin.tag : ""}[YC-ALERT:${severity.toUpperCase()}] ${subject}`;
+  const text = origin ? `${origin.line}\n\n${message}` : message;
 
   // 3. Email — every severity.
   try {
     const from =
-      ((await getSetting(db, "alert_from_email")) || "").trim() ||
+      ((await getSetting(opDb, "alert_from_email")) || "").trim() ||
       cfg("email_automations") || "";
     if (!from) {
       throw new Error(
         "no sender configured (alert_from_email setting / email_automations / AUTO_EMAIL env)"
       );
     }
-    const to = cfg("email_it") || "it@4lsg.com";
+    const to = cfg("email_it") || implicitOnly("it@4lsg.com", "email_it");   // read as the operator: always the implicit tenant's
     // Lazy require — circular-dep safety convention (see lib/alerting.js).
     const emailService = require("../services/emailService");
     // text-only: textToHtml escapes, so message markup renders inert.
     // Critical goes even while the firm is closed; the rest then waits for it to reopen (services/sendGate.js).
-    const out = await emailService.sendEmail(db, { from, to, subject: prefixed, text: message, sent_by: 0, purpose: severity === "critical" ? "alert" : "later" });
+    const out = await emailService.sendEmail(opDb, { from, to, subject: prefixed, text, sent_by: 0, purpose: severity === "critical" ? "alert" : "later" });
     if (out && out.held) {
-      heldUntil = out.until;
-      notes.push(`email not sent yet: ${out.reason}; it goes at ${out.until}`);
+      held = forOther || !!out.until;   // the operator's own: "held" exactly when it has a time, as before
+      heldUntil = forOther ? null : out.until;
+      note("held", `email not sent yet: ${out.reason}; it goes at ${out.until}`);
     } else {
       sent.email = true;
     }
   } catch (err) {
-    failures.push(`email: ${err.message}`);
+    fail("email to the operator failed", `email: ${err.message}`);
   }
 
   // 4. SMS — critical only. Unset config = skip + note; attempted-and-failed
   //    = loud failure.
-  let smsState = "not_applicable";
   if (severity === "critical") {
     try {
-      const toSetting = ((await getSetting(db, "alert_critical_sms_to")) || "").trim();
+      const toSetting = ((await getSetting(opDb, "alert_critical_sms_to")) || "").trim();
       if (!toSetting) {
-        smsState = "skipped_unset";
-        notes.push("sms skipped: alert_critical_sms_to unset");
+        smsState = forOther ? "skipped" : "skipped_unset";
+        note("sms to the operator skipped", "sms skipped: alert_critical_sms_to unset");
       } else {
         const from =
-          (await getSetting(db, "sms_staff_from")) ||
-          (await getSetting(db, "sms_default_from")) ||
+          (await getSetting(opDb, "sms_staff_from")) ||
+          (await getSetting(opDb, "sms_default_from")) ||
           null;
         if (!from) {
-          smsState = "skipped_no_from";
-          notes.push("sms skipped: no sms_staff_from / sms_default_from line configured");
+          smsState = forOther ? "skipped" : "skipped_no_from";
+          note("sms to the operator skipped", "sms skipped: no sms_staff_from / sms_default_from line configured");
         } else {
           const phoneService = require("../services/phoneService");
-          const smsBody = trunc(`${prefixed} — ${message}`, SMS_BODY_MAX);
+          const smsBody = trunc(`${prefixed} — ${message}`, SMS_BODY_MAX);   // prefixed already names another tenant
           const recipients = toSetting.split(",").map((s) => s.trim()).filter(Boolean);
           const smsErrors = [];
           for (const to of recipients) {
             try {
-              await phoneService.sendSms(db, from, to, smsBody, { sentBy: 0, purpose: "alert" });
+              await phoneService.sendSms(opDb, from, to, smsBody, { sentBy: 0, purpose: "alert" });
             } catch (err) {
               smsErrors.push(`${to}: ${err.message}`);
             }
           }
           if (smsErrors.length) {
-            failures.push(`sms: ${smsErrors.join("; ")}`);
+            fail("sms to the operator failed", `sms: ${smsErrors.join("; ")}`);
             sent.sms = smsErrors.length < recipients.length; // partial truth
             smsState = sent.sms ? "partial" : "failed";
           } else {
@@ -258,9 +293,18 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
         }
       }
     } catch (err) {
-      failures.push(`sms: ${err.message}`);
+      fail("sms to the operator failed", `sms: ${err.message}`);
       smsState = "failed";
     }
+  }
+  }, { kind: "alert" });
+  } catch (err) {
+    // The operator could not be reached at all (no tenant in context, the
+    // platform handle unavailable): nothing went out, and nothing falls back
+    // to the caller's own settings. A fixed sentence (the implicit tenant's
+    // own call cannot get here); the detail is logged.
+    console.error("[api.alertIt] the operator could not be reached:", err && err.message);
+    failures.push(err && err.code === "OPERATOR_NOTICE_BUDGET" ? "too many notices to the operator this hour" : "the operator could not be reached");
   }
 
   // 5. Respond + audit.
@@ -281,7 +325,7 @@ router.post("/api/alert/it", readonlyApiKeyAuth, requireKeyScope("alert"), async
     });
   }
 
-  await audit(req, heldUntil ? "held" : "sent", details, null, Date.now() - started);
+  await audit(req, held ? "held" : "sent", details, null, Date.now() - started);
   return res.json({ ok: true, severity, sent, ...(heldUntil ? { held_until: heldUntil } : {}), ...(notes.length ? { notes } : {}) });
 });
 

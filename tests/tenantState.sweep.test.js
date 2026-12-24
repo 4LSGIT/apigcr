@@ -73,6 +73,8 @@ const STATE = {
   'lib/internal_functions/db.js': { _schemaCache: 'T' },
   // T8b: the control plane's ONE key, read once — it encrypts every tenant's database password, and is no tenant's
   'lib/masterCredentials.js': { state: 'P', key: 'P' },
+  // T8d-3: another tenant's budget of operator notices — keyed `t<tenant id>:<kind>`
+  'lib/operatorNotice.js': { spent: 'T' },
   'lib/portalCardEngine.js': { _alertedCardKeys: 'T' },
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },

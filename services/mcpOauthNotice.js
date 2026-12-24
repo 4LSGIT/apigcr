@@ -13,13 +13,22 @@
  * the person was already sent back to. Failures are logged, not thrown.
  *
  * Plain text only, and nothing secret: no code, no token, no request id.
+ *
+ * WHOSE MAILBOX. The sender and the IT address are the TENANT's own settings
+ * (email_automations, email_it); the literals below are 4LSG's and answer the
+ * implicit tenant only (lib/tenantDefaults.js). A tenant that has not named a
+ * sender gets no mail, one that has not named an IT address no IT copy — and
+ * in either case the same text is written to that tenant's OWN alert list
+ * (system_alerts through the handle given), so the connection is still
+ * reported to whoever that firm named. Never another firm's mailbox.
  */
 'use strict';
 
 const { cfg } = require('../lib/firmConfig');
+const { implicitOnly } = require('../lib/tenantDefaults');
 
-const FROM_EMAIL = () => cfg('email_automations') || 'automations@4lsg.com';
-const IT_EMAIL = () => cfg('email_it') || 'IT@4lsg.com';
+const FROM_EMAIL = () => cfg('email_automations') || implicitOnly('automations@4lsg.com', 'email_automations');
+const IT_EMAIL = () => cfg('email_it') || implicitOnly('IT@4lsg.com', 'email_it');
 
 // One line, no control characters: the client's name and id are a stranger's text.
 const oneLine = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -48,9 +57,25 @@ function notifyNewGrant(db, g) {
   const emailService = require('./emailService');   // lazy (convention)
   const text = bodyOf(g);
   const who = oneLine(g.username, 64) || `user ${g.userId}`;
-  if (g.email) {
+  const from = FROM_EMAIL();
+  const it = IT_EMAIL();
+  if (!from || !it) {
+    // This tenant has no sender or no IT address: its own alert list carries the notice.
+    const missing = [!from && 'email_automations', !it && 'email_it'].filter(Boolean);
+    require('../lib/alerting').alert(db, {   // lazy (convention); never throws
+      source: 'mcp_oauth',
+      kind: 'new_connection_notice_not_mailed',
+      severity: 'warning',
+      group_key: 'mcp_oauth_new_connection',
+      dedup_key: `mcp_oauth_new_connection:${g.grantId}`,
+      title: `AI app connected: ${who} — ${from ? 'IT was not emailed' : 'nobody was emailed'} (${missing.join(', ')} not set)`,
+      message: text,
+      context: { grantId: g.grantId, userId: g.userId, missing },
+    });
+  }
+  if (from && g.email) {
     emailService.sendEmail(db, {
-      from: FROM_EMAIL(),
+      from,
       to: g.email,
       subject: 'An AI app was connected to your YisraCase account',
       text,
@@ -58,9 +83,9 @@ function notifyNewGrant(db, g) {
       purpose: 'reply',
     }).catch((err) => console.error('[mcpOauth] new-connection email to the user failed:', err && err.message));
   }
-  emailService.sendEmail(db, {
-    from: FROM_EMAIL(),
-    to: IT_EMAIL(),
+  if (from && it) emailService.sendEmail(db, {
+    from,
+    to: it,
     subject: `AI app connected: ${who}`,
     text,
     sent_by: 0,

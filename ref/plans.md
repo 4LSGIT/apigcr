@@ -326,14 +326,23 @@ time-limited), never a bypass account.
   loaded yet": `cfg()` is a synchronous cache read, so the entry must prime
   `lib/firmConfig` for a tenant before serving it (`server.js` primes only
   `publicHosts` today; `lib/tickFanOut.js`'s per-tenant run does not await
-  it) — owed before a second tenant is served. Still OPEN in that sweep, 16
-  rows in eight files, all a notice to or from the platform's operator
-  (`rc_renew`, `court_activity_summary`, `validate_case_trustee`'s dry-run
-  summary, `POST /api/alert/it`, feature requests, issue reports, the
-  password-reset sender / "reset requested" notice / reset link's app URL,
-  the new AI-app connection notice): they need a platform-operator notice
-  path, not a per-tenant default, and close with the alerts slice — the
-  password-reset link above all, before any second tenant has a user. Left
+  it) — owed before a second tenant is served. The 16 rows that were open in
+  that sweep closed in T8d-3 (the tenant's own data → the tenant's own
+  setting or nothing; `POST /api/alert/it`, feature requests and issue
+  reports → the platform operator, `lib/operatorNotice.js`). Owed from it:
+  two tenant-1 user ids the widened sweep found in
+  `services/courtExecutor.js` (`COURT_EVENT_PROVIDER`, the Show Cause task's
+  fallback assignee) — its two open rows; the reset link is the https origin
+  of the tenant's `app_url`, but WHOSE host that is goes unchecked —
+  requiring it to be a name the registry gives that tenant
+  (`tenant.ownerOfHost`, today read by `lib/frontDoor.js` alone), at
+  provisioning and wherever `app_url` is written, would keep a live token off
+  any other origin; the operator has no identity of its own — another
+  tenant's operator notices leave from tenant 1's firm sender and are logged
+  in tenant 1's `email_log`; the per-tenant budget of operator notices is in
+  memory per instance (N instances allow N times it); the function catalog still shows
+  4LSG's addresses and user 6 as `validate_case_trustee`'s defaults to every
+  tenant's editor. Left
   as product decisions, none blocking a demo tenant: a tenant with no public
   address gets bare short-link, dead-link and video pages (path-only
   canonical) and an e-sign request with a blank firm / attorney name (refuse

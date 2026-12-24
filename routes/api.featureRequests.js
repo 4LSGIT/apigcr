@@ -19,6 +19,8 @@ const { isSuperuser } = require('../lib/auth.superuser');
 const { cfg }      = require('../lib/firmConfig');
 const emailService = require('../services/emailService');
 const { goesBy }   = require('../lib/staffName');
+const { implicitOnly } = require('../lib/tenantDefaults');
+const { asOperator, mark } = require('../lib/operatorNotice');
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
@@ -27,8 +29,15 @@ const { goesBy }   = require('../lib/staffName');
 // If a real admin-tier need appears this becomes can(req.auth, <capability>).
 // Read per call (not module-load consts) so live edits of the
 // email_automations / email_it settings apply without a redeploy.
-const FROM_ADDR   = () => cfg('email_automations') || 'automations@4lsg.com';
-const ADMIN_EMAIL = () => cfg('email_it') || 'IT@4lsg.com';
+// The literals are 4LSG's and answer the implicit tenant only
+// (lib/tenantDefaults.js). Two kinds of mail leave here:
+//   - to the SUBMITTER (an update, a reply): the tenant's own staff, from the
+//     tenant's own sender — a tenant with none gets no mail (logged);
+//   - to the PLATFORM OPERATOR (a new request, a staff comment): for every
+//     tenant, through notifyOperator() below — lib/operatorNotice.js, where
+//     both readers answer for the operator and never for the caller.
+const FROM_ADDR   = () => cfg('email_automations') || implicitOnly('automations@4lsg.com', 'email_automations');
+const ADMIN_EMAIL = () => cfg('email_it') || implicitOnly('IT@4lsg.com', 'email_it');
 
 const STAGE_LABELS = {
   considering:    'Considering',
@@ -62,8 +71,21 @@ function userId(req) {
  * Fire-and-forget email. Never throws — logs failures to console only.
  */
 function sendEmail(db, opts) {
-  emailService.sendEmail(db, { from: FROM_ADDR(), ...opts, sent_by: 0 })
+  const from = FROM_ADDR();
+  if (!from) return console.error('[feature-requests] email not sent: email_automations is not set');
+  emailService.sendEmail(db, { from, ...opts, sent_by: 0 })
     .catch(err => console.error('[feature-requests] email failed:', err.message));
+}
+
+/**
+ * The same, to the platform operator (lib/operatorNotice.js): the operator's
+ * mailbox and sender, the operator's database; for a tenant other than the
+ * implicit one the subject and the body name the tenant it came from.
+ * A throw (no operator reachable, or another tenant past its hourly budget
+ * of operator notices) is the caller's catch — nothing is sent.
+ */
+function notifyOperator(db, opts) {
+  asOperator(db, (opDb, origin) => sendEmail(opDb, { to: ADMIN_EMAIL(), ...mark(origin, opts) }), { kind: 'feature' });
 }
 
 /**
@@ -145,8 +167,7 @@ router.post('/api/feature-requests', jwtOrApiKey, async (req, res) => {
         const name  = submitter?.user_name || `User #${uid}`;
         const label = type === 'bug' ? '🐛 Bug' : '✨ Feature Request';
 
-        sendEmail(req.db, {
-          to:      ADMIN_EMAIL(),
+        notifyOperator(req.db, {
           subject: `[YisraCase] New ${label}: ${title.trim()}`,
           text:    `${name} submitted a new ${type} request.\n\nTitle: ${title.trim()}\n\n${description.trim()}`,
           html:    `<p><strong>${esc(name)}</strong> submitted a new <strong>${label}</strong>.</p>
@@ -369,8 +390,7 @@ router.post('/api/feature-requests/:id/comments', jwtOrApiKey, async (req, res) 
             `SELECT user_name FROM users WHERE user = ? LIMIT 1`, [uid]
           );
           const name = commenter?.user_name || `User #${uid}`;
-          sendEmail(req.db, {
-            to:      ADMIN_EMAIL(),
+          notifyOperator(req.db, {
             subject: `[YisraCase] New comment on "${fr.title}"`,
             text:    `${name} commented on "${fr.title}":\n\n"${comment.trim()}"`,
             html:    `<p><strong>${esc(name)}</strong> commented on <strong>"${esc(fr.title)}"</strong>:</p>

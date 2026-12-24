@@ -53,6 +53,8 @@ const emailService = require('../services/emailService');
 const { escapeLike } = require('../lib/escapeLike');
 const issueReportService = require('../services/issueReportService');
 const { sentByOf } = require('../lib/sentBy');
+const { implicitOnly, implicitOrThrow, ownAppUrl } = require('../lib/tenantDefaults');
+const { asOperator, mark } = require('../lib/operatorNotice');
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
@@ -63,9 +65,17 @@ const { sentByOf } = require('../lib/sentBy');
 // Read per call (not module-load consts) so live edits of the email_automations
 // / email_it settings apply without a redeploy — same convention as
 // api.featureRequests.js.
-const FROM_ADDR   = () => cfg('email_automations') || 'automations@4lsg.com';
-const ADMIN_EMAIL = () => cfg('email_it') || 'IT@4lsg.com';
-const APP_URL     = () => (cfg('app_url') || 'https://app.4lsg.com').replace(/\/+$/, '');
+// The literals are 4LSG's and answer the implicit tenant only
+// (lib/tenantDefaults.js). FROM_ADDR and ADMIN_EMAIL are read ONLY inside
+// asOperator() (lib/operatorNotice.js): a report goes to the platform
+// operator for every tenant, so both answer for the operator, never for the
+// caller. APP_URL is the opposite: the Support Inbox link opens the REPORTING
+// tenant's own shell, so it is read in that tenant's context, before the
+// operator call — and a tenant with no app_url has no link to give: the
+// report is filed, not mailed, and says so (`emailed: false`).
+const FROM_ADDR   = () => cfg('email_automations') || implicitOnly('automations@4lsg.com', 'email_automations');
+const ADMIN_EMAIL = () => cfg('email_it') || implicitOnly('IT@4lsg.com', 'email_it');
+const APP_URL     = () => (ownAppUrl(cfg('app_url')) || implicitOrThrow('https://app.4lsg.com', 'app_url')).replace(/\/+$/, '');   // ownAppUrl: another tenant's must be a plain https address, used as its origin
 
 const VALID_KINDS = ['problem', 'idea', 'question', 'casey', 'from_casey'];   // casey: Casey v2 S4b — a Casey answer flagged for review (the page's flag button or Casey's flag_for_review tool); from_casey: Casey v2 S7 — a message Casey itself sends IT (its message_it tool), not shown in the user's chat
 const CASEY_KINDS = ['casey', 'from_casey'];   // both name their chat (context.casey.chat_id) and link to Admin → Casey Admin → Chats
@@ -354,18 +364,30 @@ router.post('/api/issue-reports', jwtOrApiKey, async (req, res) => {
     let emailed = false;
     let emailErr = null;
     try {
-      const to = ADMIN_EMAIL();
-      if (!to) throw new Error('no email_it setting configured');
-
+      // To the platform operator, for every tenant (lib/operatorNotice.js). The
+      // mail is BUILT here, in the reporting tenant's context (its inbox link);
+      // recipient, sender and the send are the operator's.
       let parsedCtx = null;
       try { parsedCtx = contextJson ? JSON.parse(contextJson) : null; } catch (_) { }
 
-      const { subject, html, text } = buildEmail({
+      const mail = buildEmail({
         id, kind, note: noteClamped, userLabel, userEmail,
         pageUrl, context: parsedCtx,
       });
 
-      await emailService.sendEmail(db, { from: FROM_ADDR(), to, subject, html, text, sent_by: 0 });
+      await asOperator(db, async (opDb, origin) => {
+        try {
+          const to = ADMIN_EMAIL();
+          if (!to) throw new Error('no email_it setting configured');
+          const { subject, html, text } = mark(origin, mail);
+          await emailService.sendEmail(opDb, { from: FROM_ADDR(), to, subject, html, text, sent_by: 0 });
+        } catch (e) {
+          if (!origin) throw e;
+          // Another tenant's row and answer never carry the operator's own error text.
+          console.error(`[issue-reports] operator notice for tenant ${origin.id} failed:`, e.message || String(e));
+          throw new Error('the notice to the platform operator could not be sent');
+        }
+      }, { kind: 'issue' });
       emailed = true;
       await db.query('UPDATE issue_reports SET emailed_at = NOW() WHERE id = ?', [id])
         .catch((e) => console.error('[issue-reports] emailed_at stamp failed:', e.message));
