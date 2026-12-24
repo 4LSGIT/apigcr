@@ -17,7 +17,7 @@
 const READ = /^SELECT ((?:u\.\w+, )+)s\.password_hash FROM users u LEFT JOIN user_secrets s ON s\.user = u\.user WHERE u\.(user|username) = \?$/;
 const WRITE = /^INSERT INTO user_secrets \(user, ([\w, ]+)\) VALUES \(\?(?:, \?)+\) ON DUPLICATE KEY UPDATE /;
 const LINK = /^UPDATE user_secrets SET reset_token = \?, reset_expires = \? WHERE user = \?$/;
-const BACK = /^UPDATE users SET (password_version = password_version \+ 1, )?((?:(?:, )?(\w+) = \(SELECT s\.\3 FROM user_secrets s WHERE s\.user = users\.user\))+) WHERE user = \?$/;
+const BUMP = 'UPDATE users SET password_version = password_version + 1 WHERE user = ?';
 
 function handleSecrets(d, f, params) {
   const all = () => (d.users instanceof Map ? [...d.users.values()] : Object.values(d.users || {}));
@@ -61,23 +61,13 @@ function handleSecrets(d, f, params) {
     d.credentialWrites.push({ user: params[2], values, bump: false });
     return [{ affectedRows: 1 }, []];
   }
-  m = BACK.exec(f);
-  if (m) {
-    // the copy back is of the columns just written, and no other
-    const copied = [...m[2].matchAll(/(\w+) = \(SELECT/g)].map((x) => x[1]);
-    const wrote = Object.keys(d.credentialWrites[d.credentialWrites.length - 1].values);
-    if (copied.join() !== wrote.join()) throw new Error(`copied back ${copied}, wrote ${wrote}`);
-    if (m[1]) {
-      const u = get(params[0]);
-      u.password_version = (u.password_version || 0) + 1;
-      d.credentialWrites[d.credentialWrites.length - 1].bump = true;
-    }
+  if (f === BUMP) {
+    const u = get(params[0]);
+    u.password_version = (u.password_version || 0) + 1;
+    d.credentialWrites[d.credentialWrites.length - 1].bump = true;
     return [{ affectedRows: 1 }, []];
   }
   return null;
 }
 
-/** For a real-engine twin that seeds its people in `users`, credentials included: the same in user_secrets. */
-const FILL_SQL = 'INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) SELECT u.user, u.password_hash, u.reset_token, u.reset_expires FROM users u';
-
-module.exports = { handleSecrets, FILL_SQL };
+module.exports = { handleSecrets };

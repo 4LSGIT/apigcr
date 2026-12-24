@@ -119,7 +119,7 @@ function call(method, urlPath, { as = 6, roles = ['it', 'admin', 'form_dev', 'su
 }
 
 // the route's own edits; what lib/userSecrets.js writes is db.credentialWrites
-const updates = db => db.calls.filter(c => /^UPDATE users SET /.test(c.sql) && !/\(SELECT s\./.test(c.sql));
+const updates = db => db.calls.filter(c => /^UPDATE users SET /.test(c.sql) && !/ password_version = password_version \+ 1 /.test(c.sql));   // lib/userSecrets.js's: db.credentialWrites[].bump
 const GONE = { password_hash: null, reset_token: null, reset_expires: null };
 const inserts = db => db.calls.filter(c => /^INSERT INTO users/.test(c.sql));
 const flush = () => new Promise(r => setImmediate(r));

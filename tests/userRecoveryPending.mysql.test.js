@@ -117,10 +117,10 @@ suite('user_recovery_pending — real engine', () => {
       const conn = await pool.getConnection();
       try { await script.run(conn, { apply: true, log: quiet }); } finally { conn.release(); }
       const hash = bcrypt.hashSync(PW, 4);
-      await q(`INSERT INTO users (user, username, user_auth, roles, email, password_hash, reset_token) VALUES
-        (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', ?, NULL),
-        (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', ?, 'a-link-already-mailed')`, [hash, hash]);
-      await q(require('./helpers/secretsFake').FILL_SQL);
+      await q(`INSERT INTO users (user, username, user_auth, roles, email) VALUES
+        (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test'),
+        (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test')`);
+      await q("INSERT INTO user_secrets (user, password_hash, reset_token) VALUES (6, ?, NULL), (7, ?, 'a-link-already-mailed')", [hash, hash]);
       env = { JWT_SECRET: process.env.JWT_SECRET, JWT_VERSION: process.env.JWT_VERSION };
       process.env.JWT_SECRET = 'recovery-pending-twin-secret';
       process.env.JWT_VERSION = '1';

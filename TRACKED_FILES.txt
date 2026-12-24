@@ -2145,6 +2145,7 @@ tests/helpers/twinUrl.js
 tests/helpers/u6aEventsDb.js
 tests/helpers/uiConfigStore.js
 tests/helpers/unsubWorld.js
+tests/helpers/usersLegacyColumns.js
 tests/hookAsyncReceiverS0.test.js
 tests/hookCredentialHeaders.test.js
 tests/hookDedupPath.routes.test.js

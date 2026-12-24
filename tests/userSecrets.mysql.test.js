@@ -2,20 +2,19 @@
 // drops and rebuilds users, user_secrets, the mcp_* tables, the audit tables
 // and user_recovery_pending):
 //
-//   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_usersecrets_b_test npx jest tests/userSecrets.mysql.test.js
+//   YC_TEST_MYSQL_URL=mysql://root@127.0.0.1:3379/yc_usersecrets_c1_test npx jest tests/userSecrets.mysql.test.js
 //
-// Staff credentials live in `user_secrets`; every write is copied back to the
-// three old columns of `users` until those are dropped (lib/userSecrets.js).
-// On a real MySQL 8.4:
-//   1. scripts/userSecretsCreate.js — a CHECK that writes nothing: GO at zero
-//      rows apart, a letter case included; NO-GO otherwise; --apply refuses;
-//      no hash or token is ever printed. The recorded SQL builds the table.
-//   2. every reader follows user_secrets when `users` holds something else.
-//   3. every writer, through the real routers on a real pool: after it, both
-//      tables hold the same three values for every person — the values that
-//      write should have left — and the copy the previous release makes
-//      (users → user_secrets) then changes nothing.
-//   4. a write that fails, in either table, is the request's failure, and
+// Staff credentials live in `user_secrets` (lib/userSecrets.js). On a real
+// MySQL 8.4:
+//   1. scripts/userSecretsCreate.js — a CHECK that writes nothing: GO when
+//      every user has a user_secrets row, however many rows differ; NO-GO
+//      otherwise; --apply refuses; no hash or token is ever printed. The
+//      recorded SQL builds the table.
+//   2. the app, through the real routers on a real pool, twice over: with the
+//      three old columns still in `users`, holding OTHER values — every reader
+//      follows user_secrets, no writer touches the old columns — and with
+//      `users` without them: everything works the same.
+//   3. a write that fails, in either table, is the request's failure, and
 //      undoes the whole.
 //
 // users is built from ref/database.sql as it stands. Stubbed: the mail sender
@@ -28,6 +27,7 @@ const mysql = require('mysql2/promise');
 
 const { checkTwinUrl } = require('./helpers/twinUrl');
 const { schemaFor } = require('./helpers/commsArchiveSchema');
+const { withLegacyColumns, withoutLegacyColumns } = require('./helpers/usersLegacyColumns');
 
 // Everything here runs on the twin's own pool. A module that reached for an app
 // pool instead would dial the default port: refused at the require.
@@ -56,20 +56,6 @@ suite('user_secrets — real engine', () => {
   const COPY = /^INSERT INTO user_secrets [\s\S]*?;$/m.exec(RECORD)[0].slice(0, -1);
   /** The table as the migration left it: created, and filled from users. */
   const migrate = async () => { await q(script.DDL); await q(COPY); };
-  /** What a release that still reads `users` does after each of its own writes (b8f5222, syncUserSecrets). */
-  const OLD_SYNC = 'INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) '
-    + 'SELECT u.user, u.password_hash, u.reset_token, u.reset_expires FROM users u WHERE u.user = ? '
-    + 'ON DUPLICATE KEY UPDATE password_hash = u.password_hash, reset_token = u.reset_token, reset_expires = u.reset_expires';
-  /** Both tables, whole, are the same; returns one person's row. */
-  const both = async (id) => {
-    const a = await q(`SELECT ${COLS} FROM users ORDER BY user`);
-    const b = await q(`SELECT ${COLS} FROM user_secrets ORDER BY user`);
-    expect(b).toEqual(a);
-    await q(OLD_SYNC, [id]);                                  // the previous release, still running during a deploy
-    expect(await q(`SELECT ${COLS} FROM user_secrets ORDER BY user`)).toEqual(a);
-    expect(await q(`SELECT ${COLS} FROM users ORDER BY user`)).toEqual(a);
-    return a.find((r) => r.user === id);
-  };
   const dropAll = async () => {
     for (const t of [...MCP.TABLES.slice().reverse(), ...OTHERS, 'user_secrets', 'users']) await q(`DROP TABLE IF EXISTS \`${t}\``);
   };
@@ -84,10 +70,11 @@ suite('user_secrets — real engine', () => {
     await dropAll();
     const s = schemaFor(['users']);
     for (const sql of [...s.creates, ...s.alters]) await q(sql);
-    await q(`INSERT INTO users (user, username, user_auth, roles, email, recovery_email, password_hash, reset_token, reset_expires) VALUES
-      (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', 'root@home.example.test', ?, NULL, NULL),
-      (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', 'staff@home.example.test', ?, ?, NOW() + INTERVAL 30 MINUTE),
-      (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test', NULL, NULL, NULL, NULL)`, [HASH(6), HASH(7), LINK]);
+    await withLegacyColumns(q);
+    await q(`INSERT INTO users (user, username, user_auth, roles, email, recovery_email) VALUES
+      (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', 'root@home.example.test'),
+      (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', 'staff@home.example.test'),
+      (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test', NULL)`);
   });
 
   describe('the script', () => {
@@ -97,40 +84,58 @@ suite('user_secrets — real engine', () => {
       const spy = { query: (sql, params) => { sent.push(String(sql)); return conn.query(sql, params); } };
       try { return { r: await script.run(spy, { log: (l) => log.push(l), ...opts }), log: log.join('\n'), sent }; } finally { conn.release(); }
     };
+    beforeEach(async () => {                                   // as `users` stood when the recorded SQL ran
+      await q('UPDATE users SET password_hash = ? WHERE user = 6', [HASH(6)]);
+      await q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE WHERE user = 7', [HASH(7), LINK]);
+    });
     const everything = async () => [await q('SELECT * FROM users ORDER BY user'), await q('SELECT * FROM user_secrets ORDER BY user')];
 
     test('the recorded SQL creates the table in the types users has, and copies everyone; CHECK is GO', async () => {
       expect(RECORD).toContain(script.DDL + ';');
       await migrate();
-      expect(await both(7)).toMatchObject({ password_hash: HASH(7), reset_token: LINK, reset_expires: expect.any(Date) });
-      expect(await both(8)).toEqual({ user: 8, password_hash: null, reset_token: null, reset_expires: null });
+      const rows = await q(`SELECT ${COLS} FROM user_secrets ORDER BY user`);
+      expect(rows).toEqual(await q(`SELECT ${COLS} FROM users ORDER BY user`));
+      expect(rows[1]).toMatchObject({ user: 7, password_hash: HASH(7), reset_token: LINK, reset_expires: expect.any(Date) });
       const cols = (t) => q(`SELECT COLUMN_NAME AS n, COLUMN_TYPE AS t, COLLATION_NAME AS c, IS_NULLABLE AS nul, COLUMN_DEFAULT AS d FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN ('user', 'password_hash', 'reset_token', 'reset_expires') ORDER BY COLUMN_NAME`, [t]);
       expect(await cols('user_secrets')).toEqual(await cols('users'));
       expect(await cols('users')).toHaveLength(4);
       const c = await run();
-      expect(c.r).toEqual({ ok: true, drift: 0 });
-      expect(c.log).toMatch(/3 user\(s\): 0 with no user_secrets row, 0 that differ; 0 row\(s\) with no user[\s\S]*GO — the two tables agree \(0 rows apart\)\.$/);
+      expect(c.r).toEqual({ ok: true, missing: 0 });
+      expect(c.log).toMatch(/3 user\(s\): 0 with no user_secrets row, 0 that differ; 0 row\(s\) with no user\n\nGO — every user has a user_secrets row\.$/);
       expect(c.log).not.toMatch(/NO-GO/);
     });
 
-    test.each([
-      ['one row missing', 'DELETE FROM user_secrets WHERE user = 8'],
-      ['one that differs', "UPDATE user_secrets SET reset_token = 'SomeOtherLink000000001' WHERE user = 6"],
-      ['a hash that differs in letter case only', 'UPDATE users SET password_hash = UPPER(password_hash) WHERE user = 6'],
-      ['a token that differs in letter case only', 'UPDATE users SET reset_token = LOWER(reset_token) WHERE user = 7'],
-      ['another expiry', 'UPDATE users SET reset_expires = reset_expires + INTERVAL 1 SECOND WHERE user = 7'],
-      ['one with no user', 'INSERT INTO user_secrets (user) VALUES (55)'],
-    ])('NO-GO over two tables that differ, and it writes nothing: %s', async (_n, sql) => {
+    test('a user with no row: NO-GO with the number, and it writes nothing', async () => {
       await migrate();
-      await q(sql);
+      await q('DELETE FROM user_secrets WHERE user IN (6, 8)');
       const before = await everything();
       const c = await run();
-      expect(c.r).toEqual({ ok: false, drift: 1 });
-      expect(c.log).toMatch(/\nNO-GO — 1 row\(s\) apart, nothing written\./);
+      expect(c.r).toEqual({ ok: false, missing: 2 });
+      expect(c.log).toMatch(/\nNO-GO — 2 user\(s\) with no user_secrets row, nothing written\./);
       expect(c.log).not.toMatch(/(?<!NO-)GO\b/);
       expect(c.sent.filter((x) => !/^\s*(?:SELECT|SET SESSION lock_wait_timeout)\b/.test(x))).toEqual([]);
       expect(await everything()).toEqual(before);
+    });
+
+    test.each([
+      ['another password', 'UPDATE user_secrets SET password_hash = ? WHERE user = 6', [HASH(66)], 1],
+      ['letter case alone', 'UPDATE user_secrets SET password_hash = UPPER(password_hash), reset_token = LOWER(reset_token)', [], 2],
+      ['another expiry', 'UPDATE user_secrets SET reset_expires = reset_expires + INTERVAL 1 SECOND WHERE user = 7', [], 1],
+    ])('rows that differ are counted, as information: %s — still GO', async (_n, sql, params, differ) => {
+      await migrate();
+      await q(sql, params);
+      const c = await run();
+      expect(c.r).toEqual({ ok: true, missing: 0 });
+      expect(c.log).toContain(`, ${differ} that differ;`);
+      expect(c.log).toMatch(/are expected\)\n\nGO — every user has a user_secrets row\.$/);
+    });
+
+    test('a row with no user is counted, as information', async () => {
+      await migrate();
+      await q('INSERT INTO user_secrets (user) VALUES (55)');
+      const c = await run();
+      expect([c.r.ok, /; 1 row\(s\) with no user/.test(c.log)]).toEqual([true, true]);
     });
 
     test('--apply refuses: not one statement is sent', async () => {
@@ -165,20 +170,38 @@ suite('user_secrets — real engine', () => {
     });
   });
 
-  describe('the app, through its real routes', () => {
+  describe.each([
+    ['users still has the three columns, and they hold other values', true],
+    ['users no longer has the three columns', false],
+  ])('the app, through its real routes: %s', (_state, legacy) => {
     const bcrypt = require('bcrypt');
     const jwt = require('jsonwebtoken');
     const express = require('express');
     const PW = 'correct horse';
-    let server; let base; let mail; let env; let elevation; let realHash;
+    const OTHER = 'a password users still holds';
+    const OTHER_LINK = 'TheLinkUsersStillHolds';
+    let server; let base; let mail; let env; let elevation; let realHash; let otherHash; let seeded;
 
-    beforeAll(() => { realHash = bcrypt.hashSync(PW, 4); });
+    /** One person's credentials — and nobody's old columns in users have moved: a new person's are empty. */
+    const cred = async (id) => {
+      if (legacy) {
+        const now = await q(`SELECT ${COLS} FROM users ORDER BY user`);
+        expect(now.slice(0, seeded.length)).toEqual(seeded);
+        for (const r of now.slice(seeded.length)) expect(r).toEqual({ user: r.user, password_hash: null, reset_token: null, reset_expires: null });
+      }
+      return (await q(`SELECT ${COLS} FROM user_secrets WHERE user = ?`, [id]))[0];
+    };
+
+    beforeAll(() => { realHash = bcrypt.hashSync(PW, 4); otherHash = bcrypt.hashSync(OTHER, 4); });
     beforeEach(async () => {
       const s = schemaFor(OTHERS);
       for (const sql of [...s.creates, ...s.alters]) await q(sql);
       for (const { sql } of MCP.plan()) await q(sql);
-      await q('UPDATE users SET password_hash = ? WHERE user IN (6, 7)', [realHash]);
-      await migrate();
+      await q(script.DDL);
+      await q('INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) VALUES (6, ?, NULL, NULL), (7, ?, ?, NOW() + INTERVAL 30 MINUTE), (8, NULL, NULL, NULL)', [realHash, realHash, LINK]);
+      if (legacy) await q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE', [otherHash, OTHER_LINK]);
+      else await withoutLegacyColumns(q);
+      seeded = legacy ? await q(`SELECT ${COLS} FROM users ORDER BY user`) : [];
       env = { JWT_SECRET: process.env.JWT_SECRET, JWT_VERSION: process.env.JWT_VERSION };
       process.env.JWT_SECRET = 'user-secrets-twin-secret';
       process.env.JWT_VERSION = '1';
@@ -219,86 +242,80 @@ suite('user_secrets — real engine', () => {
 
     test('a reset asked for: the token and its expiry; then the reset completed: the new hash, the link gone', async () => {
       expect((await call('POST', '/auth/forgot-password', { identifier: 'idle.person' })).status).toBe(200);
-      const asked = await both(8);
+      const asked = await cred(8);
       expect(asked.reset_token).toMatch(/^[A-Za-z0-9]{22}$/);
       expect(asked.reset_expires.getTime()).toBeGreaterThan(Date.now() + 55 * 60e3);
       expect(asked.password_hash).toBe(null);
       expect(mail).toHaveBeenCalled();
       expect((await call('POST', '/auth/reset-password', { token: asked.reset_token, new_password: 'a new password' })).status).toBe(200);
-      const done = await both(8);
+      const done = await cred(8);
       expect(done).toMatchObject(CLEARED);
       expect(await bcrypt.compare('a new password', done.password_hash)).toBe(true);
     });
 
     test('one\'s own password changed', async () => {
       expect((await call('POST', '/api/auth/change-password', { current_password: PW, new_password: 'another one' }, 7)).status).toBe(200);
-      const row = await both(7);
+      const row = await cred(7);
       expect(row).toMatchObject(CLEARED);
       expect(await bcrypt.compare('another one', row.password_hash)).toBe(true);
     });
 
     test('an admin sets a password', async () => {
       expect((await call('POST', '/api/admin/users/7/set-password', { password: 'set by an admin' }, 6)).status).toBe(200);
-      const row = await both(7);
+      const row = await cred(7);
       expect(row).toMatchObject(CLEARED);
       expect(await bcrypt.compare('set by an admin', row.password_hash)).toBe(true);
     });
 
     test('an admin disables an account: by the button, and by the Edit form', async () => {
       expect((await call('POST', '/api/admin/users/7/disable', {}, 6)).status).toBe(200);
-      expect(await both(7)).toEqual({ user: 7, password_hash: null, ...CLEARED });
+      expect(await cred(7)).toEqual({ user: 7, password_hash: null, ...CLEARED });
       await call('POST', '/api/admin/users/8/set-password', { password: 'set by an admin' }, 6);
-      expect((await both(8)).password_hash).not.toBe(null);
+      expect((await cred(8)).password_hash).not.toBe(null);
       expect((await call('PATCH', '/api/admin/users/8', { user_auth: 'disabled' }, 6)).status).toBe(200);
-      expect(await both(8)).toEqual({ user: 8, password_hash: null, ...CLEARED });
+      expect(await cred(8)).toEqual({ user: 8, password_hash: null, ...CLEARED });
     });
 
-    test('a staff address changed — by an admin, or by the person — clears the link in both', async () => {
+    test('a staff address changed — by an admin, or by the person — clears the link', async () => {
       expect((await call('PATCH', '/api/admin/users/7', { email: 'moved@firm.example.test' }, 6)).status).toBe(200);
-      expect(await both(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
+      expect(await cred(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
       await call('POST', '/auth/forgot-password', { identifier: 'staff.person' });
-      expect((await both(7)).reset_token).not.toBe(null);
+      expect((await cred(7)).reset_token).not.toBe(null);
       expect((await profile({ email: 'again@firm.example.test', current_password: PW })).status).toBe(200);
-      expect(await both(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
+      expect(await cred(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
     });
 
-    test('the recovery address removed, and a new one confirmed: the link is cleared in both', async () => {
+    test('the recovery address removed, and a new one confirmed: the link is cleared', async () => {
       expect((await call('POST', '/api/auth/recovery-email', { recovery_email: '', current_password: PW }, 7)).status).toBe(200);
-      expect(await both(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
+      expect(await cred(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
       await call('POST', '/api/auth/recovery-email', { recovery_email: 'new@home.example.test', current_password: PW }, 7);
       await call('POST', '/auth/forgot-password', { identifier: 'staff.person' });
-      expect((await both(7)).reset_token).not.toBe(null);
+      expect((await cred(7)).reset_token).not.toBe(null);
       const code = /([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})/.exec(mail.mock.calls.filter((c) => /^Confirm your/.test(c[1].subject)).pop()[1].text)[1];
       expect((await call('POST', '/api/auth/recovery-email/confirm', { code }, 7)).status).toBe(200);
-      expect(await both(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
+      expect(await cred(7)).toEqual({ user: 7, password_hash: realHash, ...CLEARED });
     });
 
     test('a user created, with a password and without: each has a row', async () => {
       const make = (username, extra) => call('POST', '/api/admin/users', { username, user_fname: 'New', user_lname: 'Person', user_initials: 'NP', email: `${username}@firm.example.test`, ...extra }, 6);
       const a = await make('first.new', { password: 'a first password' });
       expect(a.status).toBe(200);
-      const row = await both(a.json.user);
+      const row = await cred(a.json.user);
       expect(await bcrypt.compare('a first password', row.password_hash)).toBe(true);
       const b = await make('second.new');
-      expect(await both(b.json.user)).toEqual({ user: b.json.user, password_hash: null, ...CLEARED });
+      expect(await cred(b.json.user)).toEqual({ user: b.json.user, password_hash: null, ...CLEARED });
       expect(b.json.user).toBeGreaterThan(8);
     });
 
     // ── the readers ──
-    /** From here `users` holds other credentials than user_secrets: whoever still reads users answers wrongly. */
-    const OTHER = 'a password users still holds';
-    const OTHER_LINK = 'TheLinkUsersStillHolds';
-    const part = () => q('UPDATE users SET password_hash = ?, reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE', [bcrypt.hashSync(OTHER, 4), OTHER_LINK]);
-
     test('sign-in and step-up check the password in user_secrets', async () => {
-      await part();
       const login = async (username, password) => (await call('POST', '/login', { username, password })).status;
       expect([await login('staff.person', PW), await login('staff.person', OTHER), await login('idle.person', OTHER), await login('nobody', PW)]).toEqual([200, 401, 403, 401]);
       const up = async (password) => (await call('POST', '/admin/elevate', { password }, 6)).status;
       expect([await up(PW), await up(OTHER)]).toEqual([200, 401]);
     });
 
-    test('a person with no user_secrets row cannot sign in: "not enabled", whatever users holds', async () => {
+    test('a person with no user_secrets row cannot sign in: "not enabled"', async () => {
       await q('DELETE FROM user_secrets WHERE user = 7');
       expect((await call('POST', '/login', { username: 'staff.person', password: PW })).status).toBe(403);
       expect((await call('POST', '/api/auth/change-password', { current_password: PW, new_password: 'another one' }, 7)).status).toBe(400);
@@ -310,21 +327,19 @@ suite('user_secrets — real engine', () => {
       expect(jwt.decode(r.json.token).pwv).toBe(1);
     });
 
-    test('an emailed link is looked up in user_secrets: one that only users holds opens nothing', async () => {
-      await part();
+    test('an emailed link is looked up in user_secrets: another opens nothing', async () => {
       expect((await call('POST', '/auth/reset-password', { token: OTHER_LINK, new_password: 'another one' })).status).toBe(400);
       expect((await call('POST', '/auth/reset-password', { token: LINK.toLowerCase(), new_password: 'another one' })).status).toBe(400);
       expect((await call('POST', '/auth/reset-password', { token: LINK, new_password: 'another one' })).status).toBe(200);
       expect((await call('POST', '/login', { username: 'staff.person', password: 'another one' })).status).toBe(200);
     });
 
-    test('an expired link in user_secrets is dead, whatever users says', async () => {
+    test('an expired link is dead', async () => {
       await q('UPDATE user_secrets SET reset_expires = NOW() - INTERVAL 1 MINUTE WHERE user = 7');
       expect((await call('POST', '/auth/reset-password', { token: LINK, new_password: 'another one' })).status).toBe(400);
     });
 
     test('"your current password" is the one in user_secrets: change, profile, recovery address, archive purge', async () => {
-      await part();
       const archive = require('../services/commsArchiveAdmin');
       const who = (userId) => ({ userId, type: 'jwt', sub: userId });
       const purge = async (id, pw) => archive.verifyOwnPassword(pool, who(id), pw);
@@ -341,7 +356,6 @@ suite('user_secrets — real engine', () => {
     });
 
     test('the admin list\'s flags, and the links kept out of stored mail, are user_secrets\'', async () => {
-      await part();
       const list = async () => {
         const r = await fetch(`${base}/api/admin/users`, { signal: AbortSignal.timeout(8000), headers: { authorization: 'Bearer ' + jwt.sign({ sub: 6, username: 'u6', user_type: 1, user_auth: 'authorized', roles: ['it', 'su'], aud: 'staff', ver: 1 }, process.env.JWT_SECRET, { expiresIn: '5m' }), 'x-su-elevation': elevation } });
         const text = await r.text();
@@ -360,12 +374,12 @@ suite('user_secrets — real engine', () => {
       expect(JSON.stringify(r.json)).not.toMatch(/password_hash|password_version|reset_token|reset_expires|\$2[ab]\$|AnOutstandingLink/);
     });
 
-    test('a body naming the three columns changes neither table', async () => {
-      const before = await both(7);
+    test('a body naming the three columns changes nothing', async () => {
+      const before = await cred(7);
       const extra = { password_hash: 'not-a-real-hash-x', reset_token: 'SomeOtherLink000000001', reset_expires: '2030-01-01', password_version: 9 };
       await profile({ user_fname: 'Stef', ...extra });
       await call('PATCH', '/api/admin/users/7', { user_fname: 'Steve', ...extra }, 6);
-      expect(await both(7)).toEqual(before);
+      expect(await cred(7)).toEqual(before);
       expect((await q('SELECT password_version AS v FROM users WHERE user = 7'))[0].v).toBe(0);
     });
 
@@ -378,83 +392,23 @@ suite('user_secrets — real engine', () => {
     });
 
     // ── a person in users with no user_secrets row ──
-    const check = async () => {
-      const conn = await pool.getConnection();
-      try { return await script.run(conn, { log: () => {} }); } finally { conn.release(); }
-    };
-    const usersHash = async (id) => (await q('SELECT password_hash AS h FROM users WHERE user = ?', [id]))[0].h;
-    const secretsRows = async (id) => (await q('SELECT COUNT(*) AS n FROM user_secrets WHERE user = ?', [id]))[0].n;
+    const rowsOf = async (id) => (await q('SELECT COUNT(*) AS n FROM user_secrets WHERE user = ?', [id]))[0].n;
 
-    test('no user_secrets row, a reset asked for: no link, the usual answer, the hash in users untouched, the CHECK still says so', async () => {
+    test('no user_secrets row, a reset asked for: no link, the usual answer, no row made, one line in the log', async () => {
       const nobody = await call('POST', '/auth/forgot-password', { identifier: 'nobody' });
       await q('DELETE FROM user_secrets WHERE user = 7');
-      const before = await q('SELECT * FROM users ORDER BY user');
       console.error.mockClear();
       expect(await call('POST', '/auth/forgot-password', { identifier: 'staff.person' })).toEqual(nobody);
       expect(mail).not.toHaveBeenCalled();
-      expect(await q('SELECT * FROM users ORDER BY user')).toEqual(before);
-      expect([await secretsRows(7), await check()]).toEqual([0, { ok: false, drift: 1 }]);
+      expect([await cred(7), await rowsOf(7)]).toEqual([undefined, 0]);
       const lines = console.error.mock.calls.map((c) => c.join(' ')).filter((l) => /userSecrets/.test(l));
       expect(lines).toEqual(['[userSecrets] user 7 has no user_secrets row: no reset link was issued']);
     });
 
-    test('no user_secrets row, an address changed by an admin, a recovery address removed: the hash in users stays, no row is made, the CHECK still says so', async () => {
+    test('no user_secrets row, an address changed by an admin: saved, and no row is made', async () => {
       await q('DELETE FROM user_secrets WHERE user = 7');
-      const left = async () => { expect([await usersHash(7), await secretsRows(7), await check()]).toEqual([realHash, 0, { ok: false, drift: 1 }]); };
       expect((await call('PATCH', '/api/admin/users/7', { email: 'moved@firm.example.test' }, 6)).status).toBe(200);
-      await left();
-      expect((await q('SELECT reset_token AS t FROM users WHERE user = 7'))[0].t).toBe(null);    // the old link is dead there too
-      const U = require('../lib/userSecrets');
-      const { withTransaction } = require('../lib/withTransaction');
-      await withTransaction(pool, async (conn) => { await U.clearResetLink(conn, 7); });           // what the person's own routes call; those need a sign-in this person has not
-      await left();
-    });
-
-    test('a row that differs: a link stored or cleared copies back the link alone, and the difference still shows', async () => {
-      await q("UPDATE users SET password_hash = 'not-a-real-hash-other' WHERE user = 7");
-      await call('POST', '/auth/forgot-password', { identifier: 'staff.person' });
-      expect([await usersHash(7), await check()]).toEqual(['not-a-real-hash-other', { ok: false, drift: 1 }]);
-      await call('PATCH', '/api/admin/users/7', { email: 'moved@firm.example.test' }, 6);
-      expect([await usersHash(7), await check()]).toEqual(['not-a-real-hash-other', { ok: false, drift: 1 }]);
-    });
-
-    // ── the deploy: servers of the release before write too ──
-    // Frozen from b8f5222: the write of `users`, then its copy, in one transaction.
-    const old = async (sql, params) => {
-      const conn = await pool.getConnection();
-      try {
-        await conn.beginTransaction();
-        await conn.query(sql, params);
-        await conn.query(OLD_SYNC, [7]);
-        await conn.commit();
-      } finally { conn.release(); }
-    };
-    let n = 0;
-    const STEPS = {
-      oldSet: async (s) => { s.pw = `old release ${++n}`; s.link = null; await old('UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?', [bcrypt.hashSync(s.pw, 4), 7]); s.v++; },
-      oldLink: async (s) => { s.link = `OldReleaseLink${String(++n).padStart(8, '0')}`; await old('UPDATE users SET reset_token = ?, reset_expires = NOW() + INTERVAL 30 MINUTE WHERE user = ?', [s.link, 7]); },
-      oldClear: async (s) => { s.link = null; await old('UPDATE users SET reset_token = NULL, reset_expires = NULL WHERE user = ?', [7]); },
-      newSet: async (s) => { s.pw = `new release ${++n}`; s.link = null; expect((await call('POST', '/api/admin/users/7/set-password', { password: s.pw }, 6)).status).toBe(200); s.v++; },
-      newLink: async (s) => { await call('POST', '/auth/forgot-password', { identifier: 'staff.person' }); s.link = (await q('SELECT reset_token AS t FROM user_secrets WHERE user = 7'))[0].t; expect(s.link).toMatch(/^[A-Za-z0-9]{22}$/); },
-      newReset: async (s) => { s.pw = `new reset ${++n}`; expect((await call('POST', '/auth/reset-password', { token: s.link, new_password: s.pw })).status).toBe(200); s.link = null; s.v++; },
-    };
-    test.each([
-      ['oldSet newSet oldSet newSet'],
-      ['newLink oldSet newLink newReset oldSet'],
-      ['oldLink newReset oldLink newSet oldClear'],
-      ['newSet oldLink newLink oldClear newLink newReset'],
-      ['oldLink newLink oldSet oldLink newReset newSet'],
-    ])('old and new servers taking turns: %s — no drift, and both read the same latest password and link', async (order) => {
-      const s = { pw: PW, link: LINK, v: 0 };
-      for (const step of order.split(' ')) {
-        await STEPS[step](s);
-        expect([step, await check()]).toEqual([step, { ok: true, drift: 0 }]);
-        const [byOld] = await q('SELECT password_hash, reset_token, password_version FROM users WHERE user = 7');
-        const byNew = await require('../lib/userSecrets').personWithHash(pool, { user: 7 }, ['password_version']);
-        for (const row of [byOld, byNew]) expect([step, await bcrypt.compare(s.pw, row.password_hash), row.password_version]).toEqual([step, true, s.v]);
-        expect([step, byOld.reset_token, (await q('SELECT reset_token AS t FROM user_secrets WHERE user = 7'))[0].t]).toEqual([step, s.link, s.link]);
-      }
-      expect((await call('POST', '/login', { username: 'staff.person', password: s.pw })).status).toBe(200);
+      expect([await cred(7), await rowsOf(7)]).toEqual([undefined, 0]);
     });
 
     // ── races ──
@@ -464,7 +418,7 @@ suite('user_secrets — real engine', () => {
       const pws = ['first password', 'second password', 'third password'];
       const rs = await Promise.all(pws.map((new_password) => call('POST', '/auth/reset-password', { token: LINK, new_password })));
       expect(rs.map((r) => r.status).sort()).toEqual([200, 400, 400]);
-      const row = await both(7);
+      const row = await cred(7);
       expect(row).toMatchObject(CLEARED);
       expect(await bcrypt.compare(pws[rs.findIndex((r) => r.status === 200)], row.password_hash)).toBe(true);
       expect(await version(7)).toBe(1);
@@ -474,7 +428,7 @@ suite('user_secrets — real engine', () => {
       const pws = ['first password', 'second password'];
       const rs = await Promise.all(pws.map((new_password) => call('POST', '/api/auth/change-password', { current_password: PW, new_password }, 7)));
       expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
-      expect(await bcrypt.compare(pws[rs.findIndex((r) => r.status === 200)], (await both(7)).password_hash)).toBe(true);
+      expect(await bcrypt.compare(pws[rs.findIndex((r) => r.status === 200)], (await cred(7)).password_hash)).toBe(true);
       expect(await version(7)).toBe(1);
     });
 
@@ -490,14 +444,14 @@ suite('user_secrets — real engine', () => {
     test('a person with no row gets one from a new password', async () => {
       await q('DELETE FROM user_secrets WHERE user = 7');
       expect((await call('POST', '/api/admin/users/7/set-password', { password: 'set by an admin' }, 6)).status).toBe(200);
-      expect((await both(7)).password_hash).not.toBe(null);
+      expect((await cred(7)).password_hash).not.toBe(null);
     });
 
-    test('an edit that touches none of the three leaves them alone in both', async () => {
-      const before = await both(7);
+    test('an edit that touches none of the three leaves them alone', async () => {
+      const before = await cred(7);
       expect((await profile({ user_fname: 'Stef' })).status).toBe(200);
       expect((await call('PATCH', '/api/admin/users/7', { user_fname: 'Steve' }, 6)).status).toBe(200);
-      expect(await both(7)).toEqual(before);
+      expect(await cred(7)).toEqual(before);
     });
 
     const all = async () => [await q('SELECT * FROM users ORDER BY user'), await q('SELECT * FROM user_secrets ORDER BY user')];
@@ -531,15 +485,12 @@ suite('user_secrets — real engine', () => {
       });
     });
 
-    test('the copy back to users cannot be written: user_secrets is undone with it', async () => {
+    test('password_version cannot be written: the new password is undone with it', async () => {
       const before = await all();
       await failing(['UPDATE'], 'users', async () => {
         expect((await call('POST', '/api/admin/users/7/set-password', { password: 'another one' }, 6)).status).toBe(500);
         expect((await call('POST', '/auth/reset-password', { token: LINK, new_password: 'another one' })).status).toBe(500);
-        expect((await call('POST', '/api/admin/users', { username: 'x.new', user_fname: 'X', user_lname: 'New', user_initials: 'XN', password: 'a first password' }, 6)).status).toBe(500);
-        mail.mockClear();
-        await call('POST', '/auth/forgot-password', { identifier: 'staff.person' });
-        expect(mail).not.toHaveBeenCalled();
+        expect((await call('POST', '/api/auth/change-password', { current_password: PW, new_password: 'another one' }, 7)).status).toBe(500);
       });
       expect(await all()).toEqual(before);
     });
@@ -549,7 +500,7 @@ suite('user_secrets — real engine', () => {
       await failing(['INSERT', 'UPDATE'], 'user_secrets', async () => { expect((await make()).status).toBe(500); });
       const again = await make();
       expect(again.status).toBe(200);
-      expect((await both(again.json.user)).password_hash).not.toBe(null);
+      expect((await cred(again.json.user)).password_hash).not.toBe(null);
     });
   });
 });

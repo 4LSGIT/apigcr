@@ -35,9 +35,12 @@
  *     + from) is not recognised as one of users;
  *   - a real condition is not judged: `if (clearsReset)` is trusted;
  *   - that a write is for the right person is the twin's to show;
+ *   - inside lib/userSecrets.js a read of users is recognised by the aliases
+ *     `u.` and `users.` only: another alias is the twin's to catch, which runs
+ *     every statement with the columns absent;
  *   - server.js, routes/, services/, lib/ and startup/ are read; scripts/ is not;
  *   - a statement a superuser types into the database console has no code to
- *     read: `node scripts/userSecretsCreate.js` compares the two tables.
+ *     read: ref/AI_CONTEXT.md §30 says how.
  *
  *   npx jest tests/userSecrets.sweep.test.js
  */
@@ -149,6 +152,24 @@ describe('the three columns are read and written in lib/userSecrets.js only', ()
     });
   });
 
+  test('the helper itself takes none of the three from users: every statement of both tables names them on user_secrets', () => {
+    const of = (sql) => texts(nodes(`q(\`${sql}\`)`));
+    const usersColumn = (list) => list.filter((t) => new RegExp(`\\b(?:users|u)\\.\`?(?:${U.SECRET_COLUMNS.join('|')})\\b`, 'i').test(t)
+      || (/\busers\b/i.test(t) && !/\buser_secrets\b/.test(t) && (t.match(NAMES) || []).length > 0)
+      || (/^\s*UPDATE\s+`?users\b/i.test(t) && !/^UPDATE users SET password_version = password_version \+ 1 WHERE user = \?$/.test(t)));
+    expect(usersColumn(texts(AST[HOME]))).toEqual([]);
+    expect(texts(AST[HOME]).filter((t) => /\bUPDATE users\b/.test(t))).toHaveLength(1);
+    for (const bad of ['SELECT u.password_hash FROM users u LEFT JOIN user_secrets s ON s.user = u.user', 'SELECT reset_token FROM users WHERE user = ?', 'UPDATE users SET ${x} WHERE user = ?',
+      'UPDATE users SET password_hash = (SELECT s.password_hash FROM user_secrets s WHERE s.user = users.user) WHERE user = ?']) expect([bad, usersColumn(of(bad.replace('${x}', '${1}'))).length]).toEqual([bad, 1]);
+  });
+
+  test('the pages name one in one place: the Sequences reference, as a column a template cannot use', () => {
+    const pages = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? pages(`${dir}/${e.name}`) : /\.(?:html|js)$/.test(e.name) ? [`${dir}/${e.name}`] : []));
+    const found = {};
+    for (const f of pages('public')) { const k = (fs.readFileSync(path.join(ROOT, f), 'utf8').match(NAMES) || []).length; if (k) found[f] = k; }
+    expect(found).toEqual({ 'public/automation/sequences.html': 1 });
+  });
+
   test('only the helper names the table', () => {
     expect(FILES.filter((f) => /\buser_secrets\b/.test(texts(AST[f]).join('\n'))).sort()).toEqual(['lib/sqlGuard.js', HOME]);
   });
@@ -239,31 +260,30 @@ describe('the helper', () => {
       return [{ affectedRows: /^UPDATE user_secrets/.test(sql) && !row ? 0 : 1 }];
     }) };
   };
+  const BUMP = 'UPDATE users SET password_version = password_version + 1 WHERE user = ?';
   const kinds = (c) => c.sent.map(([sql]) => /^(?:SELECT \w+ FROM \w+|INSERT INTO \w+|UPDATE \w+)/.exec(sql)[0]);
 
-  test('every write: the users row locked first, then user_secrets, then the copy back — one table a statement', async () => {
+  test('every write: the users row locked first, then user_secrets, and no credential to users — one table a statement', async () => {
     const whole = 'INSERT INTO user_secrets'; const link = 'UPDATE user_secrets';
     const writes = [[whole, (c) => U.setPasswordHash(c, 7, 'h')], [whole, (c) => U.clearCredentials(c, 7)], [whole, (c) => U.createCredentials(c, 7, null)],
       [link, (c) => U.setResetLink(c, 7, 't', new Date())], [link, (c) => U.clearResetLink(c, 7)]];
     for (const [second, w] of writes) {
       const c = fake();
       await w(c);
-      expect(kinds(c)).toEqual(['SELECT password_version FROM users', second, 'UPDATE users']);
-      const back = [...c.sent[2][0].matchAll(/(\w+) = \(SELECT s\.(\w+)/g)].map((m) => [m[1], m[2]]);
-      const wrote = second === whole ? U.SECRET_COLUMNS : ['reset_token', 'reset_expires'];
-      expect(back.sort()).toEqual(wrote.map((x) => [x, x]).sort());                 // only what this write wrote
+      expect(kinds(c).slice(0, 2)).toEqual(['SELECT password_version FROM users', second]);
+      expect(c.sent.slice(2).every(([sql]) => sql === BUMP)).toBe(true);
       expect(c.sent[0][0]).toMatch(/ FOR UPDATE$/);
       for (const [sql, params] of c.sent) { expect(sql).not.toMatch(/\bJOIN\b/); expect(params.flat()).toContain(7); }
     }
   });
 
   test('password_version moves with another password and with a closed account, and with nothing else', async () => {
-    const bumps = async (w) => { const c = fake(); await w(c); return /^UPDATE users SET password_version = password_version \+ 1, /.test(c.sent.pop()[0]); };
-    expect(await bumps((c) => U.setPasswordHash(c, 7, 'h'))).toBe(true);
-    expect(await bumps((c) => U.clearCredentials(c, 7))).toBe(true);
-    expect(await bumps((c) => U.setResetLink(c, 7, 't', new Date()))).toBe(false);
-    expect(await bumps((c) => U.clearResetLink(c, 7))).toBe(false);
-    expect(await bumps((c) => U.createCredentials(c, 7, 'h'))).toBe(false);
+    const bumps = async (w) => { const c = fake(); await w(c); return c.sent.filter(([sql]) => sql === BUMP).length; };
+    expect(await bumps((c) => U.setPasswordHash(c, 7, 'h'))).toBe(1);
+    expect(await bumps((c) => U.clearCredentials(c, 7))).toBe(1);
+    expect(await bumps((c) => U.setResetLink(c, 7, 't', new Date()))).toBe(0);
+    expect(await bumps((c) => U.clearResetLink(c, 7))).toBe(0);
+    expect(await bumps((c) => U.createCredentials(c, 7, 'h'))).toBe(0);
   });
 
   test('what the caller\'s check rested on is tested under the locks; gone → false, nothing written', async () => {
@@ -280,7 +300,7 @@ describe('the helper', () => {
     await expect(U.createCredentials(fake({ person: null }), 7, 'h')).rejects.toThrow('no such person');
   });
 
-  test('no user_secrets row: a link is refused with one line naming the id; clearing makes no row and touches no hash', async () => {
+  test('no user_secrets row: a link is refused with one line naming the id; clearing makes no row', async () => {
     const err = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const c = fake({ row: false });
@@ -289,8 +309,7 @@ describe('the helper', () => {
       expect(err.mock.calls).toEqual([['[userSecrets] user 7 has no user_secrets row: no reset link was issued']]);
       const d = fake({ row: false });
       expect(await U.clearResetLink(d, 7)).toBe(true);
-      expect(kinds(d)).toEqual(['SELECT password_version FROM users', 'UPDATE user_secrets', 'UPDATE users']);
-      expect(d.sent[2][0]).not.toMatch(/password_hash/);
+      expect(kinds(d)).toEqual(['SELECT password_version FROM users', 'UPDATE user_secrets']);
     } finally { err.mockRestore(); }
   });
 

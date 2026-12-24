@@ -74,7 +74,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     for (const { sql } of M.plan()) await q(sql);
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, password_hash varchar(255) DEFAULT NULL, reset_token varchar(64) DEFAULT NULL, reset_expires datetime DEFAULT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
+    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
     await q(require('../scripts/userSecretsCreate').DDL);   // replacePassword writes both
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');

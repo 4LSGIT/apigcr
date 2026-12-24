@@ -4125,15 +4125,17 @@ belongs to the hash it came with), `personByResetToken`, `credentialFlags`,
 through `setPassword`, never straight here), `clearCredentials`, `setResetLink`,
 `clearResetLink` — are awaited on the connection of a `withTransaction`; each
 locks the users row first, then writes `user_secrets`, never both in one
-statement. Until the three old columns are dropped from `users` (`ref/plans.md`)
-each write also copies the columns IT wrote back to them; nothing in the app
-reads that copy. A person with no `user_secrets` row has no credentials: they
+statement; on `users` only `password_version` moves, with the hash. No app code
+reads or writes the three columns on `users` (the strip and deny lists still
+name them); they are dropped there next
+(`ref/plans.md`). A person with no `user_secrets` row has no credentials: they
 cannot sign in, a reset request issues them no link (one `[userSecrets]` line in
 the log names the id), and only a new password makes the row.
 `tests/userSecrets.sweep.test.js` holds every file to this. A hand edit in the
-database console changes `user_secrets` and then the same values in `users`;
+database console changes `user_secrets` alone, and adds 1 to
+`users.password_version` when it changes a hash.
 `node scripts/userSecretsCreate.js` (read-only; `--apply` refuses) says GO when
-the two agree.
+every user has a `user_secrets` row.
 
 **Entitlements (launcher denies).** `entitlement_denies` (deny-only rows;
 scope firm(''), role, user; UNIQUE over the triple), resolver

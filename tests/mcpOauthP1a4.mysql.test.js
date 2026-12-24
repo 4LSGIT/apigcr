@@ -95,7 +95,7 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     await buildMcp();
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, username varchar(50) DEFAULT NULL, user_auth varchar(20) NOT NULL, password_hash varchar(255) DEFAULT NULL, reset_token varchar(64) DEFAULT NULL, reset_expires datetime DEFAULT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
+    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, username varchar(50) DEFAULT NULL, user_auth varchar(20) NOT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
     const jobs = schemaFor(['scheduled_jobs', 'app_settings', 'app_settings_versions']);
     expect(jobs.creates).toHaveLength(3);
     for (const s of [...jobs.creates, ...jobs.alters]) await q(s);

@@ -10,18 +10,19 @@
  * more after it was live. The SQL it ran is recorded in
  * ref/migrations/2026-12-24_user_secrets_create.sql.
  *
- * WHAT IT DOES NOW: a read-only CHECK that the two tables agree. The app reads
- * user_secrets, which is the authority, and copies each write back to the old
- * columns of `users` (lib/userSecrets.js); copying users → user_secrets again
- * would put old values over new ones, so --apply REFUSES before it connects.
+ * WHAT IT DOES NOW: a read-only CHECK of the one thing that must hold before
+ * the three old columns are dropped from `users` (ref/plans.md): every users
+ * row has a user_secrets row. The app reads and writes user_secrets alone
+ * (lib/userSecrets.js), so the values in the old columns fall behind with each
+ * new password: how many rows differ is printed as information and decides
+ * nothing. Copying users → user_secrets again would put old values over new
+ * ones, so --apply REFUSES before it connects.
  *
  *   node scripts/userSecretsCreate.js
  *
- * It ends on ONE verdict line: GO (0 rows apart — what the deploy that stops
- * the copy waits for, ref/plans.md; after that deploy the tables differ by
- * design) or NO-GO with the number of rows apart
- * (exit code 1). It writes nothing, and prints counts only — never a hash, a
- * token or a name.
+ * It ends on ONE verdict line: GO, or NO-GO with the number of people who have
+ * no row (exit code 1). It writes nothing, and prints counts only — never a
+ * hash, a token or a name.
  */
 'use strict';
 
@@ -92,8 +93,6 @@ async function compare(conn) {
   const [[o]] = await conn.query(SQL.orphans);
   return { people: Number(c.people), missing: Number(c.missing), differing: Number(c.differing), orphans: Number(o.n) };
 }
-/** Rows that keep the two tables from being equal. */
-const drift = (c) => c.missing + c.differing + c.orphans;
 const say = (c) => `${c.people} user(s): ${c.missing} with no ${TABLE} row, ${c.differing} that differ; ${c.orphans} row(s) with no user`;
 
 const REFUSED = `NO-GO — --apply is retired, nothing written: the app reads ${TABLE}, and copying users over it would bring old passwords back. Run it without --apply to compare the two tables.`;
@@ -110,10 +109,10 @@ async function run(conn, { apply = false, log = console.log } = {}) {
   assertShape(live);
   const now = await compare(conn);
   log(say(now));
-  const n = drift(now);
-  log(n ? `\nNO-GO — ${n} row(s) apart, nothing written. ${TABLE} is the authority: find out what wrote to one table alone before anything is dropped.`
-    : '\nGO — the two tables agree (0 rows apart).');
-  return { ok: !n, drift: n };
+  if (now.differing) log('(the old columns of users are no longer written: rows that differ are expected)');
+  log(now.missing ? `\nNO-GO — ${now.missing} user(s) with no ${TABLE} row, nothing written. They cannot sign in; a password set for them in Admin → Users makes the row.`
+    : `\nGO — every user has a ${TABLE} row.`);
+  return { ok: !now.missing, missing: now.missing };
 }
 
 module.exports = { run, compare, TABLE, DDL, SHAPE, SQL };

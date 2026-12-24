@@ -72,11 +72,13 @@ suite('the reset route on a real engine', () => {
     do { tokenA = generateToken(); } while (!/^[A-Za-z]/.test(tokenA));
     do { tokenD = generateToken(); } while (!/^[1-9]/.test(tokenD));
     await conn.query(
-      `INSERT INTO users (user, username, user_auth, roles, email, password_hash, reset_token, reset_expires) VALUES
-         (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', 'old-hash-6', ?, NOW() + INTERVAL 30 MINUTE),
-         (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', 'old-hash-7', ?, NOW() + INTERVAL 30 MINUTE),
-         (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test', 'old-hash-8', NULL, NULL)`, [tokenA, tokenD]);
-    await conn.query(require('./helpers/secretsFake').FILL_SQL);
+      `INSERT INTO users (user, username, user_auth, roles, email) VALUES
+         (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test'),
+         (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test'),
+         (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test')`);
+    await conn.query(
+      `INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) VALUES
+         (6, 'old-hash-6', ?, NOW() + INTERVAL 30 MINUTE), (7, 'old-hash-7', ?, NOW() + INTERVAL 30 MINUTE), (8, 'old-hash-8', NULL, NULL)`, [tokenA, tokenD]);
     jest.resetModules();
     const app = express();
     app.use(express.json());

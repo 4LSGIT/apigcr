@@ -182,14 +182,14 @@ maybe('comms archive S4 on real MySQL', () => {
     }
     await q(`INSERT INTO phone_lines (id, phone_number, provider, active, provider_id, credential_id) VALUES
       (1, ?, 'ringcentral', 1, NULL, 9), (4, ?, 'ringcentral', 1, NULL, 9), (6, ?, 'quo', 1, 'PNb', 10)`, [L1, L4, L6]);
-    await q(`INSERT INTO users (user, username, user_name, user_fname, user_lname, user_initials, user_auth, roles, password_hash, ringcentral) VALUES
-      (1, 'ss', 'SS', 'S', 'S', 'SS', 'authorized', 'staff', ?, 0),
-      (2, 'att', 'Att', 'A', 'T', 'AT', 'authorized', 'staff,attorney', ?, 0),
-      (3, 'grant', 'Granted', 'G', 'R', 'GR', 'authorized', 'staff', ?, 0),
-      (4, 'nobody', 'Nobody', 'N', 'B', 'NB', 'authorized', 'staff', ?, 0),
-      (6, 'su', 'Fred', 'F', 'S', 'FS', 'authorized', 'it,admin,su', ?, 0),
-      (8, 'nohash', 'NoHash', 'N', 'H', 'NH', 'authorized', 'staff', NULL, 0)`, [HASH, HASH, HASH, HASH, HASH]);
-    await q(require('./helpers/secretsFake').FILL_SQL);
+    await q(`INSERT INTO users (user, username, user_name, user_fname, user_lname, user_initials, user_auth, roles, ringcentral) VALUES
+      (1, 'ss', 'SS', 'S', 'S', 'SS', 'authorized', 'staff', 0),
+      (2, 'att', 'Att', 'A', 'T', 'AT', 'authorized', 'staff,attorney', 0),
+      (3, 'grant', 'Granted', 'G', 'R', 'GR', 'authorized', 'staff', 0),
+      (4, 'nobody', 'Nobody', 'N', 'B', 'NB', 'authorized', 'staff', 0),
+      (6, 'su', 'Fred', 'F', 'S', 'FS', 'authorized', 'it,admin,su', 0),
+      (8, 'nohash', 'NoHash', 'N', 'H', 'NH', 'authorized', 'staff', 0)`);
+    await q('INSERT INTO user_secrets (user, password_hash) VALUES (1, ?), (2, ?), (3, ?), (4, ?), (6, ?), (8, NULL)', [HASH, HASH, HASH, HASH, HASH]);
     await q(`INSERT INTO channel_grants (id, user, channel_type, channel_id, can_read, can_send, can_manage, granted_by) VALUES
       (1, 3, 'phone_line', 1, 1, 0, 0, 6), (2, 1, 'phone_line', 1, 1, 0, 0, 6), (3, 8, 'phone_line', 1, 1, 0, 0, 6)`);
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_admins'");
