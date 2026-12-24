@@ -985,6 +985,25 @@ async function walk(page, W, record) {
       if (!drawn) throw new Error('mcpConnectDiv: the consent pane did not draw the fixture request');
       await record('panel:mcpConnectDiv:request', await measure(page, fr), await shot('panel_mcp_connect_request'));
     }
+    // AI connections (the connector's connections page, P1a-4b). In no layout either: opened by
+    // its deep link. fixtures/api/mcp-oauth/connections.json — a superuser looking at everyone's:
+    // long unbroken names and addresses, a connection that no longer works, an ended one, and
+    // the settings card with a long approved address. Measured as drawn, and again with an
+    // ending half-confirmed (its two buttons side by side).
+    {
+      if (!await page.evaluate(() => wsRestoreDrill('tabPanel', 'mcpConnections'))) throw new Error('mcpConnectionsDiv: the deep link did not open the connections page');
+      await sleep(2500);
+      const fr = await frameOf(page, `document.querySelector('#mcpConnectionsDiv iframe')`);
+      const drawn = fr && await fr.evaluate(() => document.querySelectorAll('#list .conn').length === 4 && !document.getElementById('settings').hidden
+        && document.getElementById('redirects').value.split('\n').length === 3);
+      if (!drawn) throw new Error('mcpConnectionsDiv: the connections page did not draw the fixture');
+      await record('panel:mcpConnectionsDiv:list', await measure(page, fr), await shot('panel_mcp_connections_list'));
+      await fr.evaluate(() => { document.querySelector('#list .conn button.end').click(); });
+      await sleep(400);
+      const asked = await fr.evaluate(() => [...document.querySelectorAll('#list .conn button')].filter((b) => !b.hidden && b.textContent === 'Yes, end it').length === 1);
+      if (!asked) throw new Error('mcpConnectionsDiv: the End button did not ask for a second click');
+      await record('panel:mcpConnectionsDiv:confirm', await measure(page, fr), await shot('panel_mcp_connections_confirm'));
+    }
   }
 
   if (ONLY.has('files')) {

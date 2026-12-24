@@ -423,6 +423,14 @@ window.FEATURE_REGISTRY = {
     label: 'Connect an AI app', icon: 'plug', target: 'mcpConnectDiv', group: 'admin',
     gate: 'su',
   },
+  // The connector's connections page (§7.5, P1a-4b): one's own connected AI
+  // apps, each with a way to end it; for a superuser, everyone's and the
+  // connector's settings. Gated like mcpConnect, and lifted with it; its
+  // routes enforce who may do what whatever this says. In no default layout.
+  mcpConnections: {
+    label: 'AI connections', icon: 'plug', target: 'mcpConnectionsDiv', group: 'admin',
+    gate: 'su',
+  },
 
   // ── In no default layout: "More actions" (ui-custom S6b) ─────────────────
   // Launcher items for things the shell already does from fixed chrome, and

@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI connections</title>
+<link rel="stylesheet" href="/theme.css">
+<script src="/themeSync.js"></script>
+<!--
+  The connections page of the MCP OAuth connector (ref/MCP_OAUTH_DESIGN.md
+  §7.5): the AI apps a person has connected to YisraCase as themselves, each
+  with a way to end it; for a superuser, everyone's, and the connector's three
+  settings. Routes: routes/api.mcpOauthConnections.js.
+
+  Rules this page keeps (the consent pane's, public/mcpConnect.html):
+    - it leads with the VERIFIED return address; the app's own name is a
+      stranger's text, shown small and marked unverified;
+    - every value from the server is written with textContent, never as HTML;
+    - no inline handlers — listeners only;
+    - it acts only when the shell is the top window;
+    - ending a connection takes a second click in another place: "Keep it" is the button
+      that appears under the pointer.
+-->
+<style>
+  body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
+  .card { max-width: 720px; margin: 0 auto 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px; box-sizing: border-box; overflow-wrap: anywhere; }   /* a stranger's name or address may hold no break at all */
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+  .addr { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; background: var(--page-bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-all; }
+  .conn { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 12px 0 0; }
+  .conn.ended { opacity: .75; }
+  .conn .state { font-weight: 600; }
+  .conn .state.off { color: var(--text-muted); }
+  .facts { margin: 8px 0 0; font-size: 14px; }
+  .facts div { margin: 2px 0; }
+  .stop { border: 1px solid var(--danger); border-radius: 6px; padding: 10px 12px; margin: 14px 0 0; }
+  .pick { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+  .pick input { margin-top: 3px; flex: 0 0 auto; width: auto; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+  button { min-height: var(--ctl-h-lg, 40px); padding: 0 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
+  button.go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.end { border-color: var(--danger); color: var(--danger); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  textarea { display: block; width: 100%; box-sizing: border-box; min-height: 110px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page-bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; resize: vertical; }
+  .status { min-height: 20px; margin-top: 10px; font-size: 14px; }
+  .status.err { color: var(--danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>AI connections</h1>
+  <p class="muted" id="intro">The AI apps that can use YisraCase as you. End one here at any time; it stops working at once and cannot be brought back — the app would have to be connected again.</p>
+
+  <label class="pick" id="everyoneRow" hidden><input type="checkbox" id="everyone"> <span>Show everyone's connections, not only mine</span></label>
+
+  <div id="list"></div>
+  <p id="none" hidden>No AI app is connected.</p>
+  <p class="muted" id="foot" hidden></p>
+
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+</div>
+
+<div class="card" id="settings" hidden>
+  <h1>The connector</h1>
+  <p class="muted">Superusers only. A change here needs your password (asked again after 15 minutes) and is recorded.</p>
+
+  <h2>Who may connect an AI app</h2>
+  <p id="modeNow"></p>
+  <div class="row">
+    <button type="button" id="modeSu">Superusers only</button>
+    <button type="button" id="modeOff">Off</button>
+  </div>
+  <p class="muted">Off: no AI app can sign anyone in, and the sign-in addresses do not exist. Turning it off does not end the connections already made — end those above. Opening it to all staff is not offered here yet.</p>
+
+  <h2>Approved return addresses</h2>
+  <p class="muted">Where a person may be sent back to after approving, one address per line, exactly as the AI app gives it. An app is connected only if its address is on this list.</p>
+  <textarea id="redirects" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Approved return addresses, one per line"></textarea>
+  <p class="muted" id="redirectsNote"></p>
+  <div class="row">
+    <button type="button" class="go" id="redirectsSave">Save addresses</button>
+    <button type="button" id="redirectsDefault">Use the built-in list</button>
+  </div>
+
+  <h2>Approved app hosts</h2>
+  <p class="muted">The sites an AI app's own description may be fetched from, one host per line (for example claude.ai). A subdomain is its own line.</p>
+  <textarea id="hosts" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Approved app hosts, one per line"></textarea>
+  <p class="muted" id="hostsNote"></p>
+  <div class="row">
+    <button type="button" class="go" id="hostsSave">Save hosts</button>
+    <button type="button" id="hostsDefault">Use the built-in list</button>
+  </div>
+
+  <div class="status" id="setStatus" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+  const P = window.parent;
+  const TOP = window.top;
+  const E = (id) => document.getElementById(id);
+
+  const ENDED_WHY = {
+    user: 'ended by its owner',
+    admin: 'ended by a superuser',
+    client: 'ended by the app itself',
+    password_change: 'ended because the password changed',
+    user_disabled: 'ended because the account was disabled',
+    idle: 'ended after going unused',
+    code_replay: 'ended for safety: its sign-in code was used twice',
+    refresh_reuse: 'ended for safety: an old key was used again',
+    jwt_version: 'ended when everyone was signed out',
+  };
+  const LEVEL_WORDS = { read: 'Look things up', write: 'Make changes', send: 'Send messages', dev: 'Developer' };
+
+  let state = null;          // the last answer of GET /api/mcp-oauth/connections
+  let busy = false;
+
+  function say(id, text, bad) {
+    const el = E(id);
+    el.textContent = text || '';
+    el.className = 'status' + (bad ? ' err' : '');
+  }
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function when(v) {
+    if (!v) return null;
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  function hostOf(url) {
+    const m = /^https?:\/\/([^/?#]+)/i.exec(String(url || ''));
+    return m ? m[1] : null;
+  }
+  function fact(box, label, value) {
+    const row = el('div');
+    row.appendChild(el('span', 'muted', label + ' '));
+    row.appendChild(document.createTextNode(value));
+    box.appendChild(row);
+  }
+
+  function drawOne(c) {
+    const off = !!c.endedAt || !c.live || !!c.lapsed;
+    const box = el('div', 'conn' + (off ? ' ended' : ''));
+    box.dataset.id = String(c.id);
+
+    const stateLine = el('div', 'state' + (off ? ' off' : ''));
+    if (c.endedAt) stateLine.textContent = 'Ended ' + (when(c.endedAt) || '') + ' — ' + (ENDED_WHY[c.endedReason] || 'ended');
+    else if (c.lapsed) stateLine.textContent = 'No longer works: it was never finished, or went unused for too long. Connect again from the app.';
+    else if (!c.live) stateLine.textContent = 'No longer works (the account was signed out everywhere, or is disabled)';
+    else stateLine.textContent = 'Connected';
+    box.appendChild(stateLine);
+
+    if (state.everyone) fact(box, 'Whose:', c.username || ('user ' + c.userId));
+
+    box.appendChild(el('p', 'muted', 'It is sent back to'));
+    box.appendChild(el('div', 'addr', c.redirectUri));
+
+    const facts = el('div', 'facts');
+    fact(facts, 'The app:', (hostOf(c.clientId) || 'unknown') + ' — calls itself “' + (c.clientName || 'no name given') + '” (unverified)');
+    fact(facts, 'May:', c.levels.length ? c.levels.map((l) => (LEVEL_WORDS[l.level] || l.level) + (l.expiresAt ? ' (until ' + when(l.expiresAt) + ')' : '')).join(', ') : 'nothing');
+    fact(facts, 'Connected:', when(c.createdAt) || 'unknown');
+    fact(facts, 'Last used:', when(c.lastUsedAt) || 'not yet');
+    fact(facts, 'On:', c.host);
+    box.appendChild(facts);
+
+    if (!c.endedAt) {
+      const row = el('div', 'row');
+      const end = el('button', 'end', 'End this connection');
+      end.type = 'button';
+      const sure = el('button', 'end', 'Yes, end it');
+      sure.type = 'button';
+      sure.hidden = true;
+      const keep = el('button', '', 'Keep it');
+      keep.type = 'button';
+      keep.hidden = true;
+      end.addEventListener('click', () => { end.hidden = true; sure.hidden = false; keep.hidden = false; });
+      keep.addEventListener('click', () => { end.hidden = false; sure.hidden = true; keep.hidden = true; });
+      sure.addEventListener('click', () => endOne(c.id, sure));
+      // "Keep it" comes first: it appears where the first button was, so the second click of a
+      // double click (or a double tap) keeps the connection. Ending needs a click somewhere else.
+      row.appendChild(end); row.appendChild(keep); row.appendChild(sure);
+      box.appendChild(row);
+    }
+    return box;
+  }
+
+  function draw() {
+    const list = E('list');
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const c of state.connections) list.appendChild(drawOne(c));
+    E('none').hidden = state.connections.length > 0;
+    E('none').textContent = state.everyone ? 'Nobody has an AI app connected.' : 'No AI app is connected.';
+    E('foot').hidden = false;
+    E('foot').textContent = 'A connection that goes unused for ' + state.idleDays + ' days stops working by itself. Ended ones are listed for ' + state.endedDays + ' days. Changing your password ends all of yours.'
+      + (state.capped ? ' Only the newest ' + state.connections.length + ' are shown.' : '');
+    E('everyoneRow').hidden = !state.me.superuser;
+    E('everyone').checked = !!state.everyone;
+    const shown = !E('settings').hidden;
+    E('settings').hidden = !state.settings;
+    if (state.settings) drawSettings(state.settings, shown ? ['redirects', 'hosts'] : []);
+  }
+
+  const lines = (arr) => arr.join('\n');
+  // keep: the list boxes to leave as they are — text typed there and not yet saved is not thrown away.
+  function drawSettings(s, keep = []) {
+    E('modeNow').textContent = s.mode === 'off' ? 'Now: off. Nobody can connect an AI app.'
+      : s.mode === 'su' ? 'Now: superusers only.'
+        : 'Now: all staff.';
+    E('modeSu').disabled = s.mode === 'su';
+    E('modeOff').disabled = s.mode === 'off';
+    if (!keep.includes('redirects')) E('redirects').value = lines(s.redirectUris.inForce);
+    if (!keep.includes('hosts')) E('hosts').value = lines(s.clientHosts.inForce);
+    const note = (v, word) => (v.unreadable ? 'The stored list cannot be read, so NOTHING is approved. Save a new list or use the built-in one.'
+      : v.defaults ? 'This is the built-in list (' + word + '). Saving a list of your own replaces it.'
+        : v.inForce.length ? '' : 'The list is empty: nothing is approved.');
+    E('redirectsNote').textContent = note(s.redirectUris, 'Claude');
+    E('hostsNote').textContent = note(s.clientHosts, 'Claude');
+  }
+
+  async function load(everyone) {
+    say('status', 'Loading…');
+    try {
+      const r = await P.apiSend('/api/mcp-oauth/connections' + (everyone ? '?all=1' : ''), 'GET');
+      if (!r || r.status !== 'ok' || !Array.isArray(r.connections) || !r.me) throw new Error('The list could not be read.');
+      state = r;
+      draw();
+      say('status', '');
+    } catch (e) {
+      say('status', (e && e.message) || 'The list could not be read.', true);
+    }
+  }
+
+  async function endOne(id, btn) {
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    say('status', 'Ending it…');
+    try {
+      await P.apiSend('/api/mcp-oauth/connections/' + id + '/revoke', 'POST', {});
+      await load(state.everyone);
+      say('status', 'Ended. That app can no longer use YisraCase.');
+    } catch (e) {
+      btn.disabled = false;
+      say('status', (e && e.message) || 'It could not be ended. Try again.', true);
+    } finally { busy = false; }
+  }
+
+  async function saveSetting(setting, value, done) {
+    if (busy) return;
+    busy = true;
+    say('setStatus', 'Saving…');
+    try {
+      const r = await P.apiSend('/api/mcp-oauth/settings', 'PUT', { setting, value });
+      if (!r || r.status !== 'ok' || !r.settings) throw new Error('It could not be saved.');
+      state.settings = Object.assign({}, state.settings, r.settings);
+      drawSettings(state.settings, setting === 'redirectUris' ? ['hosts'] : setting === 'clientHosts' ? ['redirects'] : ['redirects', 'hosts']);
+      say('setStatus', r.changed ? done : 'Nothing to change.');
+    } catch (e) {
+      say('setStatus', (e && e.message) || 'It could not be saved.', true);
+    } finally { busy = false; }
+  }
+  const entries = (id) => E(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+  function init() {
+    if (!P || P === window || P !== TOP) { say('status', 'Open this page from inside YisraCase.', true); return; }
+    E('everyone').addEventListener('change', () => load(E('everyone').checked));
+    E('modeSu').addEventListener('click', () => saveSetting('mode', 'su', 'Saved: superusers may now connect an AI app.'));
+    E('modeOff').addEventListener('click', () => saveSetting('mode', '0', 'Saved: the connector is off.'));
+    E('redirectsSave').addEventListener('click', () => saveSetting('redirectUris', entries('redirects'), 'Saved.'));
+    E('redirectsDefault').addEventListener('click', () => saveSetting('redirectUris', null, 'Saved: the built-in list is in force.'));
+    E('hostsSave').addEventListener('click', () => saveSetting('clientHosts', entries('hosts'), 'Saved.'));
+    E('hostsDefault').addEventListener('click', () => saveSetting('clientHosts', null, 'Saved: the built-in list is in force.'));
+    load(false);
+  }
+
+  (function waitForParent() {
+    if (!P || P === window) return init();
+    let ready = false;
+    try { ready = typeof P.apiSend === 'function'; } catch (_) { return; }   // a parent on another origin: do nothing
+    if (ready) return init();
+    setTimeout(waitForParent, 100);
+  })();
+</script>
+</body>
+</html>

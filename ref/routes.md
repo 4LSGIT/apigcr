@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-24T01:56:43.016Z_  
-_910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL: 3_
+_Generated 2026-12-24T02:57:15.806Z_  
+_913 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 353, PUT: 44, _ALL: 3_
 
 ## Global middleware chain
 
@@ -549,8 +549,11 @@ _910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL:
 | GET | `/api/mailboxes/:id/messages/:mid/emit-preview` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mailboxes/:id/messages/:mid/parts/:part` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/manage-config` | — | — |
+| GET | `/api/mcp-oauth/connections` | `staffAuth` | — |
+| POST | `/api/mcp-oauth/connections/:id/revoke` | `staffAuth` | — |
 | POST | `/api/mcp-oauth/consent` | `staffAuth` | — |
 | GET | `/api/mcp-oauth/request/:id` | `staffAuth` | — |
+| PUT | `/api/mcp-oauth/settings` | `staffAuth` | — |
 | GET | `/api/me/signatures` | `jwtOrApiKey` | — |
 | PUT | `/api/me/signatures/:id` | `jwtOrApiKey` | — |
 | GET | `/api/pages` | `jwtOrApiKey` | — |
@@ -1175,4 +1178,4 @@ _910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL:
 
 ---
 
-_910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL: 3_
+_913 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 353, PUT: 44, _ALL: 3_

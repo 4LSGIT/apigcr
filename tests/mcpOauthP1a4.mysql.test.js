@@ -30,7 +30,14 @@
  *   - the migration: CHECK writes nothing; --apply rewrites the one column
  *     comment (definition otherwise unchanged) and adds exactly ONE job row;
  *     a rerun does nothing; a backend that does not register the function
- *     writes nothing; a job row of another shape is a stop.
+ *     writes nothing; a job row of another shape is a stop;
+ *   - the connections page (P1a-4b): revokeOne ends one's own (`user`) or,
+ *     with `any`, another's (`admin`), never a stranger's, and is told apart
+ *     from an already-ended one; listGrants shows live and recently ended
+ *     grants, whose they are, their live levels, and whether each still
+ *     works — and reads no token; writeSetting stores only what the
+ *     registry's validator passes, with a version row, and readSettingsView
+ *     says what is in force.
  *
  * lib/credentialCrypto is real; its key here is random, made at run time.
  */
@@ -70,6 +77,8 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
     for (const t of M.TABLES.slice().reverse()) await q(`DROP TABLE IF EXISTS \`${t}\``);
     await q('DROP TABLE IF EXISTS users');
     await q('DROP TABLE IF EXISTS scheduled_jobs');
+    await q('DROP TABLE IF EXISTS app_settings_versions');
+    await q('DROP TABLE IF EXISTS app_settings');
   };
   const buildMcp = async () => {
     for (const t of M.TABLES.slice().reverse()) await q(`DROP TABLE IF EXISTS \`${t}\``);
@@ -86,9 +95,9 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     await buildMcp();
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL)');
-    const jobs = schemaFor(['scheduled_jobs']);
-    expect(jobs.creates).toHaveLength(1);
+    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, username varchar(50) DEFAULT NULL, user_auth varchar(20) NOT NULL)');
+    const jobs = schemaFor(['scheduled_jobs', 'app_settings', 'app_settings_versions']);
+    expect(jobs.creates).toHaveLength(3);
     for (const s of [...jobs.creates, ...jobs.alters]) await q(s);
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');
@@ -100,8 +109,8 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
     if (pool) { await dropAll(); await pool.end(); }
   });
   beforeEach(async () => {
-    for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users', 'scheduled_jobs']) await q(`DELETE FROM ${t}`);
-    await q("INSERT INTO users (user, user_auth) VALUES (6, 'authorized - SU'), (7, 'authorized')");
+    for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users', 'scheduled_jobs', 'app_settings_versions', 'app_settings']) await q(`DELETE FROM ${t}`);
+    await q("INSERT INTO users (user, username, user_auth) VALUES (6, 'root.person', 'authorized - SU'), (7, 'staff.person', 'authorized')");
     const r = await q("INSERT INTO mcp_clients (client_id, client_name, redirect_uris, fetched_at) VALUES (?, 'Example AI', ?, UTC_TIMESTAMP())", [CLIENT, JSON.stringify([CB])]);
     clientRow = r.insertId;
   });
@@ -389,6 +398,202 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
       await q("ALTER TABLE mcp_tokens MODIFY COLUMN successor_enc text COLLATE utf8mb4_general_ci NULL COMMENT 'something else'");
       await expect(run({ apply: true })).rejects.toThrow(/another shape/);
       expect(await jobs()).toEqual([]);
+    });
+  });
+
+  // ── the connections page (P1a-4b) ─────────────────────────────────────────
+  describe('revokeOne', () => {
+    test('one\'s own ends as `user`; a second time is "already" and the first reason stands; the app is then refused', async () => {
+      const a = await connected(7);
+      expect(await T.revokeOne(pool, a.grantId, { userId: 7 })).toEqual({ ok: true, grantId: a.grantId, userId: 7, already: false });
+      const g = await grantRow(a.grantId);
+      expect([g.revoked_reason, g.revoked_by, g.revoked_at !== null]).toEqual(['user', 7, true]);
+      expect((await ref(a.refresh_token)).ok).toBe(false);
+      expect(await T.revokeOne(pool, a.grantId, { userId: 6, any: true })).toEqual({ ok: true, grantId: a.grantId, userId: 7, already: true });
+      expect((await grantRow(a.grantId)).revoked_reason).toBe('user');
+    });
+
+    test('a stranger\'s is not_found — the same answer as no such grant — and stays live; with `any` it ends as `admin`', async () => {
+      const a = await connected(7);
+      expect(await T.revokeOne(pool, a.grantId, { userId: 6 })).toEqual({ ok: false, reason: 'not_found' });
+      expect(await T.revokeOne(pool, a.grantId, { userId: 6, any: 1 })).toEqual({ ok: false, reason: 'not_found' });     // `any` is exactly true
+      expect(await T.revokeOne(pool, a.grantId + 999, { userId: 7 })).toEqual({ ok: false, reason: 'not_found' });
+      expect((await grantRow(a.grantId)).revoked_at).toBeNull();
+      expect((await ref(a.refresh_token)).ok).toBe(true);
+      expect(await T.revokeOne(pool, a.grantId, { userId: 6, any: true })).toEqual({ ok: true, grantId: a.grantId, userId: 7, already: false });
+      const g = await grantRow(a.grantId);
+      expect([g.revoked_reason, g.revoked_by]).toEqual(['admin', 6]);
+      expect(await ids('SELECT id FROM mcp_tokens WHERE grant_id = ? AND successor_enc IS NOT NULL', [a.grantId])).toEqual([]);
+    });
+
+    test('an id or a caller that is not a whole number throws', async () => {
+      const a = await connected(7);
+      for (const [id, who] of [['1', { userId: 7 }], [[a.grantId], { userId: 7 }], [0, { userId: 7 }], [1.5, { userId: 7 }], [a.grantId, null], [a.grantId, {}], [a.grantId, { userId: '7' }]]) {
+        await expect(T.revokeOne(pool, id, who)).rejects.toThrow(/revokeOne/);
+      }
+      expect((await grantRow(a.grantId)).revoked_at).toBeNull();
+    });
+  });
+
+  describe('listGrants', () => {
+    test('one person\'s, or everyone\'s: live first, then those ended in the last 30 days; no token in it', async () => {
+      const a = await connected(7);
+      const b = await connected(6);
+      const recent = await grant(7, 29 * DAY);
+      await grant(7, 31 * DAY);                              // too long ago: not listed
+      await q('UPDATE mcp_grants SET last_used_at = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE id = ?', [a.grantId]);
+
+      const mine = await T.listGrants(pool, 7);
+      expect(mine.map((g) => g.id)).toEqual([a.grantId, recent]);
+      expect(mine[0]).toEqual({
+        id: a.grantId, userId: 7, username: 'staff.person', clientName: 'Example AI', clientId: CLIENT, redirectUri: CB, host: APP,
+        createdAt: expect.any(Date), lastUsedAt: expect.any(Date), endedAt: null, endedReason: null, live: true, lapsed: false,
+        levels: [{ level: 'read', expiresAt: null }],
+      });
+      expect([mine[1].live, mine[1].lapsed, mine[1].endedReason, mine[1].endedAt instanceof Date, mine[1].levels]).toEqual([false, false, 'user', true, []]);
+
+      const all = await T.listGrants(pool, null);
+      expect(all.map((g) => [g.id, g.username])).toEqual([[b.grantId, 'root.person'], [a.grantId, 'staff.person'], [recent, 'staff.person']]);
+      expect(await T.listGrants(pool, 5)).toEqual([]);
+      const text = JSON.stringify(all);
+      for (const secret of [a.access_token, a.refresh_token, b.refresh_token]) expect(text).not.toContain(secret.slice(5));
+      expect(text).not.toMatch(/token_hash|successor|ENCv1/);
+      await expect(T.listGrants(pool, '7')).rejects.toThrow(/listGrants/);
+      await expect(T.listGrants(pool, [7])).rejects.toThrow(/listGrants/);
+    });
+
+    test('`live` is false for a grant nobody ended that can no longer be used; a removed or lapsed level is not shown', async () => {
+      const a = await connected(7);
+      expect((await T.listGrants(pool, 7))[0].live).toBe(true);
+      await q("UPDATE users SET user_auth = 'disabled' WHERE user = 7");
+      expect((await T.listGrants(pool, 7))[0].live).toBe(false);
+      await q("UPDATE users SET user_auth = 'authorized' WHERE user = 7");
+      process.env.JWT_VERSION = '2';                           // everyone was signed out since
+      try { expect((await T.listGrants(pool, 7))[0].live).toBe(false); } finally { delete process.env.JWT_VERSION; }
+      expect((await T.listGrants(pool, 7))[0].live).toBe(true);
+
+      await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 7, UTC_TIMESTAMP() + INTERVAL 5 DAY)", [a.grantId]);
+      expect((await T.listGrants(pool, 7))[0].levels).toEqual([{ level: 'read', expiresAt: null }, { level: 'dev', expiresAt: expect.any(Date) }]);
+      await q("UPDATE mcp_grant_levels SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE grant_id = ? AND level = 'dev'", [a.grantId]);
+      await q("UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE grant_id = ? AND level = 'read'", [a.grantId]);
+      expect((await T.listGrants(pool, 7))[0].levels).toEqual([]);
+    });
+
+    test('`lapsed`: no key of it is left to present — the refresh token ran out, or the code was never exchanged; an ended one is never lapsed', async () => {
+      const state = async () => (await T.listGrants(pool, 7)).map((g) => [g.id, g.live, g.lapsed]);
+      const a = await connected(7);
+      expect(await state()).toEqual([[a.grantId, true, false]]);
+      // every key expired but one access token: it still works for the hour
+      await q("UPDATE mcp_tokens SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE grant_id = ? AND kind <> 'access'", [a.grantId]);
+      expect(await state()).toEqual([[a.grantId, true, false]]);
+      await q('UPDATE mcp_tokens SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE grant_id = ?', [a.grantId]);
+      expect(await state()).toEqual([[a.grantId, false, true]]);
+      // a spent key is not a key, however long it has left
+      await q('UPDATE mcp_tokens SET expires_at = UTC_TIMESTAMP() + INTERVAL 1 DAY, spent_at = UTC_TIMESTAMP() WHERE grant_id = ?', [a.grantId]);
+      expect(await state()).toEqual([[a.grantId, false, true]]);
+      // approved, the code never exchanged: nothing at all behind it
+      const bare = await grant(7);
+      expect((await state())[0]).toEqual([bare, false, true]);
+      // another grant's key does not count for this one
+      const other = await grant(6);
+      await token('refresh', other);
+      expect((await state())[0]).toEqual([bare, false, true]);
+      expect((await T.listGrants(pool, 6)).map((g) => [g.id, g.live, g.lapsed])).toEqual([[other, true, false]]);
+      await T.revokeOne(pool, bare, { userId: 7 });
+      expect((await state()).find((r) => r[0] === bare)).toEqual([bare, false, false]);
+    });
+
+    test('a grant whose person is gone from users is still listed for a superuser, and does not work', async () => {
+      const a = await connected(7);
+      await q('DELETE FROM users WHERE user = 7');
+      expect((await T.listGrants(pool, null)).map((g) => [g.id, g.userId, g.username, g.live])).toEqual([[a.grantId, 7, null, false]]);
+    });
+  });
+
+  describe('the connector\'s settings from the page', () => {
+    const stored = async (k) => { const r = await q('SELECT `value` FROM app_settings WHERE `key` = ?', [k]); return r.length ? r[0].value : undefined; };
+    const versions = () => q('SELECT setting_key, old_value, new_value, changed_by, changed_via FROM app_settings_versions ORDER BY id');
+
+    test('the switch: off or superusers only, nothing else; a first write, a change, an unchanged save', async () => {
+      expect((await svc.readSettingsView(pool)).mode).toBe('off');
+      expect(await svc.writeSetting(pool, 'mcp_oauth_enabled', 'su', 6)).toEqual({ ok: true, changed: true, was: null });
+      expect([await stored('mcp_oauth_enabled'), (await svc.readSettingsView(pool)).mode, await svc.readMode(pool)]).toEqual(['su', 'su', 'su']);
+      expect(await svc.writeSetting(pool, 'mcp_oauth_enabled', 'su', 6)).toEqual({ ok: true, changed: false });
+      expect(await svc.writeSetting(pool, 'mcp_oauth_enabled', '0', 6)).toEqual({ ok: true, changed: true, was: 'su' });
+      expect(await svc.readMode(pool)).toBe('off');
+      for (const no of ['1', 'on', 'SU', ' su', 'su ', '', 'true']) {
+        expect([no, (await svc.writeSetting(pool, 'mcp_oauth_enabled', no, 6)).ok]).toEqual([no, false]);
+      }
+      for (const no of [1, null, undefined, ['su'], { toString: () => 'su' }]) expect((await svc.writeSetting(pool, 'mcp_oauth_enabled', no, 6)).ok).toBe(false);
+      expect(await stored('mcp_oauth_enabled')).toBe('0');
+      expect(await versions()).toEqual([
+        { setting_key: 'mcp_oauth_enabled', old_value: null, new_value: 'su', changed_by: 6, changed_via: 'ui' },
+        { setting_key: 'mcp_oauth_enabled', old_value: 'su', new_value: '0', changed_by: 6, changed_via: 'ui' },
+      ]);
+    });
+
+    test('a list: what the registry\'s validator passes is stored and is then in force; anything else changes nothing', async () => {
+      const C = require('../lib/mcpOauthClients');
+      let v = await svc.readSettingsView(pool);
+      expect([v.redirectUris, v.clientHosts]).toEqual([
+        { inForce: C.DEFAULT_REDIRECT_URIS, defaults: true, unreadable: false }, { inForce: C.DEFAULT_CLIENT_HOSTS, defaults: true, unreadable: false }]);
+
+      const mine = JSON.stringify(['https://ai.example.test/callback', 'http://localhost/callback']);
+      expect((await svc.writeSetting(pool, 'mcp_oauth_redirect_uris', mine, 6)).changed).toBe(true);
+      expect((await svc.writeSetting(pool, 'mcp_oauth_client_hosts', '["ai.example.test"]', 6)).changed).toBe(true);
+      v = await svc.readSettingsView(pool);
+      expect([v.redirectUris, v.clientHosts]).toEqual([
+        { inForce: ['https://ai.example.test/callback', 'http://localhost/callback'], defaults: false, unreadable: false },
+        { inForce: ['ai.example.test'], defaults: false, unreadable: false }]);
+      expect(await svc.readConfig(pool)).toMatchObject({ redirectUris: v.redirectUris.inForce, clientHosts: v.clientHosts.inForce });
+
+      for (const [k, bad] of [
+        ['mcp_oauth_redirect_uris', '["ftp://ai.example.test/cb"]'], ['mcp_oauth_redirect_uris', 'https://ai.example.test/callback'], ['mcp_oauth_redirect_uris', '{"0":"https://ai.example.test/callback"}'],
+        ['mcp_oauth_redirect_uris', JSON.stringify(Array.from({ length: 51 }, (_, i) => `https://ai.example.test/cb${i}`))], ['mcp_oauth_redirect_uris', '["https://ai.example.test/callback","https://ai.example.test/callback"]'],
+        ['mcp_oauth_client_hosts', '["AI.example.test"]'], ['mcp_oauth_client_hosts', '["https://ai.example.test"]'], ['mcp_oauth_client_hosts', '[7]'],
+      ]) {
+        const r = await svc.writeSetting(pool, k, bad, 6);
+        expect([bad.slice(0, 40), r.ok, typeof r.message]).toEqual([bad.slice(0, 40), false, 'string']);
+      }
+      expect(await stored('mcp_oauth_redirect_uris')).toBe(mine);
+
+      // [] approves none; blank goes back to the built-in list
+      expect((await svc.writeSetting(pool, 'mcp_oauth_client_hosts', '[]', 6)).changed).toBe(true);
+      expect((await svc.readSettingsView(pool)).clientHosts).toEqual({ inForce: [], defaults: false, unreadable: false });
+      expect((await svc.writeSetting(pool, 'mcp_oauth_client_hosts', '', 6)).changed).toBe(true);
+      expect((await svc.readSettingsView(pool)).clientHosts).toEqual({ inForce: C.DEFAULT_CLIENT_HOSTS, defaults: true, unreadable: false });
+      expect((await versions()).length).toBe(4);
+    });
+
+    test('a list written some other way that cannot be read is shown as approving nothing; another key is refused outright', async () => {
+      await q("INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES ('mcp_oauth_redirect_uris', 'not json', 0, 1)");
+      expect((await svc.readSettingsView(pool)).redirectUris).toEqual({ inForce: [], defaults: false, unreadable: true });
+      for (const k of ['jwt_secret', 'email_it', 'mcp_oauth_other', '', undefined]) await expect(svc.writeSetting(pool, k, '0', 6)).rejects.toThrow(/not a connector setting/);
+      expect((await q('SELECT COUNT(*) AS n FROM app_settings'))[0].n).toBe(1);
+    });
+
+    test('a row stored under another spelling of the key is refused, not written: the readers would never see the write', async () => {
+      await q("INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES ('MCP_OAUTH_CLIENT_HOSTS', '[\"old.example.test\"]', 0, 1)");
+      const r = await svc.writeSetting(pool, 'mcp_oauth_client_hosts', '["new.example.test"]', 6);
+      expect([r.ok, r.message]).toEqual([false, expect.stringMatching(/another spelling \(MCP_OAUTH_CLIENT_HOSTS\)/)]);
+      expect((await q('SELECT `key`, `value` FROM app_settings'))).toEqual([{ key: 'MCP_OAUTH_CLIENT_HOSTS', value: '["old.example.test"]' }]);
+      expect((await q('SELECT COUNT(*) AS n FROM app_settings_versions'))[0].n).toBe(0);
+    });
+
+    test('checkSetting is the same judgment with no database: true, or the refusal in words', async () => {
+      expect(svc.checkSetting('mcp_oauth_enabled', 'su')).toBe(true);
+      expect(svc.checkSetting('mcp_oauth_client_hosts', '')).toBe(true);
+      for (const [k, v] of [['mcp_oauth_enabled', '1'], ['mcp_oauth_enabled', 7], ['mcp_oauth_client_hosts', '["Not A Host"]'], ['mcp_oauth_redirect_uris', 'x'.repeat(20001)]]) {
+        expect([k, typeof svc.checkSetting(k, v)]).toEqual([k, 'string']);
+      }
+      expect(() => svc.checkSetting('jwt_secret', '0')).toThrow(/not a connector setting/);
+    });
+
+    test('two first writes at once: one row, both answered', async () => {
+      const r = await Promise.all([svc.writeSetting(pool, 'mcp_oauth_enabled', 'su', 6), svc.writeSetting(pool, 'mcp_oauth_enabled', 'su', 7)]);
+      expect(r.every((x) => x.ok)).toBe(true);
+      expect((await q("SELECT COUNT(*) AS n FROM app_settings WHERE `key` = 'mcp_oauth_enabled'"))[0].n).toBe(1);
+      expect(await stored('mcp_oauth_enabled')).toBe('su');
     });
   });
 });

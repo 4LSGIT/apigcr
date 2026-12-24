@@ -136,6 +136,79 @@ async function revokeUserGrants(db, userId, reason, by = null) {
   }, { retries: 1 }));
 }
 
+/**
+ * End ONE connection from the connections page (P1a-4b).
+ * who: { userId, any } — `any` (a superuser, stepped up) may end anyone's; otherwise only their own.
+ * → { ok: true, grantId, userId, already } | { ok: false, reason: 'not_found' }
+ * Someone else's grant answers not_found, the same as no grant: the page never
+ * confirms that an id exists. A grant already ended is ok (already: true) and
+ * keeps its first reason. The reason is 'user' for one's own, 'admin' otherwise.
+ */
+async function revokeOne(db, grantId, who) {
+  if (!Number.isInteger(grantId) || grantId < 1) throw new Error('revokeOne: a grant id is required');
+  if (!who || !Number.isInteger(who.userId)) throw new Error('revokeOne: who is required');
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    const [[g]] = await conn.query(`SELECT id, user_id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [grantId]);
+    if (!g || (g.user_id !== who.userId && who.any !== true)) return { ok: false, reason: 'not_found' };
+    if (g.revoked_at) return { ok: true, grantId: g.id, userId: g.user_id, already: true };
+    await revokeGrant(conn, g.id, g.user_id === who.userId ? 'user' : 'admin', who.userId);
+    return { ok: true, grantId: g.id, userId: g.user_id, already: false };
+  }, { retries: 1 }));
+}
+
+const LIST_ENDED_DAYS = 30;
+const LIST_MAX = 200;
+
+/**
+ * The connections page's list (P1a-4b): live grants, and those ended in the
+ * last 30 days, newest first. userId: whose; null = everyone's (a superuser).
+ * No token, hash or ciphertext is read. `live` is false for a grant that is
+ * not marked ended but can no longer be used: signed out everywhere since, its
+ * person disabled (the tests a token request makes of the grant), or no key of
+ * it left that could be presented — `lapsed`: its refresh token ran out
+ * unused, or its code was never exchanged. A lapsed grant row is not marked
+ * ended (§12 P1a-4a), so the page says so itself.
+ */
+async function listGrants(db, userId = null) {
+  if (userId !== null && !Number.isInteger(userId)) throw new Error('listGrants: userId is a whole number or null');
+  const [rows] = await db.query(
+    `SELECT g.id, g.user_id, u.username, u.user_auth, g.host, g.redirect_uri, g.jwt_version,
+            g.created_at, g.last_used_at, g.revoked_at, g.revoked_reason,
+            c.client_id, c.client_name,
+            EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.grant_id = g.id AND t.spent_at IS NULL
+                       AND t.expires_at > UTC_TIMESTAMP()) AS has_key
+       FROM mcp_grants g
+       JOIN mcp_clients c ON c.id = g.mcp_client_id
+       LEFT JOIN users u ON u.user = g.user_id
+      WHERE (g.revoked_at IS NULL OR g.revoked_at > UTC_TIMESTAMP() - INTERVAL ${LIST_ENDED_DAYS} DAY)
+        ${userId === null ? '' : 'AND g.user_id = ?'}
+      ORDER BY (g.revoked_at IS NULL) DESC, g.id DESC
+      LIMIT ${LIST_MAX}`,
+    userId === null ? [] : [userId]);
+  if (!rows.length) return [];
+  const [levels] = await db.query(
+    `SELECT grant_id, level, expires_at FROM mcp_grant_levels
+      WHERE grant_id IN (?) AND removed_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())
+      ORDER BY grant_id, id`, [rows.map((r) => r.id)]);
+  const version = currentJwtVersion();
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    username: r.username == null ? null : String(r.username),
+    clientName: r.client_name == null ? null : String(r.client_name),
+    clientId: String(r.client_id),
+    redirectUri: String(r.redirect_uri),
+    host: String(r.host),
+    createdAt: r.created_at,
+    lastUsedAt: r.last_used_at,
+    endedAt: r.revoked_at,
+    endedReason: r.revoked_reason,
+    live: !r.revoked_at && !!r.has_key && (version === null || Number(r.jwt_version) === version) && String(r.user_auth || '').startsWith('authorized'),
+    lapsed: !r.revoked_at && !r.has_key,
+    levels: levels.filter((l) => l.grant_id === r.id).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
+  }));
+}
+
 /** Lock the grant, with its client's id. → row | null */
 async function lockGrant(conn, grantId) {
   const [[g]] = await conn.query(`SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE`, [grantId]);
@@ -434,5 +507,5 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
-  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, readRequest, approveRequest, declineRequest,
+  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

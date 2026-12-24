@@ -383,7 +383,8 @@ All dark until `mcp_oauth_enabled` is set (registered in
 value but the next two are off; then `'su'` for superusers only, then `'1'`
 for all staff): while off, the metadata and authorize routes 404 and `/mcp`
 behaves exactly as today. The setting and the two approved lists are changed
-from the superuser database console until the connections page ships.
+on the connections page (a stepped-up superuser; §12 P1a-4b) or from the
+superuser database console.
 
 ### 7.1 Metadata (public; app hosts only)
 
@@ -488,8 +489,8 @@ Ruling R1 decides. As designed:
 
 In the shell: each user lists and revokes their own grants (client, return
 address, levels and their expiries, created, last used, host), narrows levels,
-and re-ticks an expired one. A superuser sees everyone's and edits the approved
-lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
+and re-ticks an expired one (both once a second level ships — §12, P1a-4b). A
+superuser sees everyone's and edits the switch and the approved lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
 a user's password, and disabling a user, revoke that user's grants in the same
 request — first, so a password is never changed while its connections stand.
 
@@ -1052,8 +1053,8 @@ account mail is (`ref/plans.md`).
     `mcp_oauth_sweep`; then it rewrites the `successor_enc` column comment
     (comment only) and adds the one job row. Until it runs, nothing is
     swept — harmless while the connector is dark.
-  - **Framing** (`lib/shellFraming.js`): `public/index.html` and
-    `public/mcpConnect.html` are sent with `Content-Security-Policy:
+  - **Framing** (`lib/shellFraming.js`): `public/index.html`,
+    `public/mcpConnect.html` and `public/mcpConnections.html` are sent with `Content-Security-Policy:
     frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. Decided by
     the FILE being sent, by the two senders of a file of `public/` —
     `publicStatic()` and `publicPage`, moved out of `server.js` into that
@@ -1062,7 +1063,7 @@ account mail is (`ref/plans.md`).
     than a list can hold (`/`, `/index`, percent-encoding, doubled slashes;
     `routes/pageLanding.js` guards against the same thing). Nothing frames
     the shell today (checked: no route or page of ours does). Only these
-    two files: the booking widget and external
+    three files: the booking widget and external
     forms are meant to be framed by other sites; the other panes are left
     as they were (`ref/plans.md`).
   - **Not in this slice:** the connections page, and a superuser's controls
@@ -1076,6 +1077,63 @@ account mail is (`ref/plans.md`).
     refresh (about 24 a day for a client refreshing hourly); pruning the
     chain safely needs a rule for how old a replay can still be a signal
     (`ref/plans.md`).
+
+- **P1a-4b — the connections page** (`public/mcpConnections.html`, registry
+  item `mcpConnections`, gated `su` like `mcpConnect` and lifted with it;
+  routes `routes/api.mcpOauthConnections.js`).
+  - `GET /api/mcp-oauth/connections` — one's own grants: live ones, and
+    those ended in the last 30 days (at most 200), with the client's host
+    and unverified name, the return address, the live levels, created, last
+    used, the app host, and whether it still works (`live` is false for a
+    grant nobody ended whose person is disabled or was signed out
+    everywhere since). `?all=1`, exactly, is everyone's and a superuser's
+    only. No token, hash or ciphertext is read (`listGrants`). A grant with
+    no key left that could be presented — its refresh token ran out unused,
+    or its code was never exchanged — is `lapsed` and shown as no longer
+    working: the row is not marked ended (P1a-4a), so the page works it out.
+    The list holds 200; the page says when it has been cut.
+  - `POST /api/mcp-oauth/connections/:id/revoke` — one's own ends as `user`,
+    with no step-up; a superuser ends anyone's as `admin`, with the password
+    step-up. Someone else's grant, a missing one and a malformed id are one
+    404 to staff. `revokeOne` locks the grant by primary key and decides
+    again under the lock; ending twice is fine and keeps the first reason.
+    Audited `grant_revoked`.
+  - `PUT /api/mcp-oauth/settings` — a superuser with the step-up changes ONE
+    of the switch and the two approved lists per request. The three keys
+    stay `edit: 'console'` in the registry: the general settings route still
+    refuses them to everyone, every `system.settings` holder included; this
+    route is their one editor in the app. The value is checked by the
+    registry's own validator (the rule the lists are read by), written in a
+    transaction holding the row, with an `app_settings_versions` row, and
+    audited `setting_changed` with before and after (`setting_refused` for
+    a value the validator rejects — judged BEFORE the password is asked
+    for). A row stored under another spelling of the key is refused, not
+    written: the column compares without case and the readers do not. A list is sent as an array and stored as
+    JSON; `null` stores blank — the built-in list; `[]` approves none.
+    **From this page the switch goes to off or superusers only.** "All
+    staff" is not offered until the consent route asks staff for their
+    password (above); the SU db console can still set it.
+  - **These routes answer whatever the setting says** — the consent routes
+    are 404 while it is off. Ending a connection must work after the
+    connector is turned off, and this page is where it is turned on.
+  - Who: a staff login of one's own — no machine key, no View-as — and the
+    users row re-read, so "superuser" is what the row says now. The one 401
+    is the step-up's (`elevation_required`). Sixty calls a minute a person.
+  - The pane keeps the consent pane's rules: the verified return address
+    leads, the app's own name is marked unverified, every server value is
+    written as text, no inline handler, it acts only with the shell as the
+    top window; ending takes a second click in ANOTHER place — "Keep it"
+    is the button that appears where the first was, so a double click
+    keeps the connection. It is sent `frame-ancestors
+    'self'` like the consent pane (`lib/shellFraming.js`).
+  - The mobile survey opens it by its deep link with a worst-case fixture
+    (`panel:mcpConnectionsDiv:list`, `…:confirm`).
+  - **Not in this slice:** narrowing a grant's levels and re-ticking an
+    expired one (§5, §7.5) — only `read` has shipped and it never expires,
+    so there is nothing to narrow to or re-tick; they come with the second
+    level. A page for what a superuser did here (the audit rows are in
+    `admin_audit_log`, tool `mcpOauth`). An open Config → System tab does
+    not repaint when these settings change here (no `yc-sync` matcher).
 
 ### Review record
 

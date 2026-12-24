@@ -33,6 +33,7 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const CSP = "frame-ancestors 'self'";
 const SHELL = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
 const PANE = fs.readFileSync(path.join(PUBLIC, 'mcpConnect.html'), 'utf8');
+const PAGE = fs.readFileSync(path.join(PUBLIC, 'mcpConnections.html'), 'utf8');   // the connections page (P1a-4b)
 
 let server; let port;
 
@@ -112,12 +113,12 @@ describe('every page of public/', () => {
         const r = await get(u);
         if (r.status === 301) continue;          // a folder of the same name: static redirects to it, with its own headers
         expect([u, r.status]).toEqual([u, 200]);
-        const is = r.body === SHELL || r.body === PANE;
+        const is = r.body === SHELL || r.body === PANE || r.body === PAGE;
         expect([u, r.csp, r.xfo]).toEqual(is ? [u, CSP, 'SAMEORIGIN'] : [u, null, null]);
         if (is) framed.push(u);
       }
     }
-    expect(framed.sort()).toEqual(['/index', '/index.html', '/mcpConnect', '/mcpConnect.html']);
+    expect(framed.sort()).toEqual(['/index', '/index.html', '/mcpConnect', '/mcpConnect.html', '/mcpConnections', '/mcpConnections.html']);
   });
 
   test('the pages other sites frame are left alone, and so is another index.html', async () => {
@@ -131,7 +132,7 @@ describe('every page of public/', () => {
 
 describe('isSelfOnly', () => {
   test('the two files by absolute path, any case, any spelling; nothing else', () => {
-    expect(FILES).toEqual(['index.html', 'mcpConnect.html']);
+    expect(FILES).toEqual(['index.html', 'mcpConnect.html', 'mcpConnections.html']);
     for (const f of FILES) expect(fs.existsSync(path.join(PUBLIC, f))).toBe(true);
     expect(isSelfOnly(path.join(PUBLIC, 'index.html'))).toBe(true);
     expect(isSelfOnly(path.join(PUBLIC, 'INDEX.HTML'))).toBe(true);
@@ -176,6 +177,6 @@ describe('server.js', () => {
       .filter((f) => /sendFile\(|express\.static\(/.test(fs.readFileSync(path.join(dir, f), 'utf8'))).sort();
     // Each sends ONE fixed file of its own (book.html, manage.html, appt.html / docs.html). A new name here: read what it sends.
     expect(senders).toEqual(['booking.js', 'manage.js', 'pages.js']);
-    for (const f of senders) expect(fs.readFileSync(path.join(dir, f), 'utf8')).not.toMatch(/['"](index|mcpConnect)\.html['"]/);
+    for (const f of senders) expect(fs.readFileSync(path.join(dir, f), 'utf8')).not.toMatch(/['"](index|mcpConnect|mcpConnections)\.html['"]/);
   });
 });

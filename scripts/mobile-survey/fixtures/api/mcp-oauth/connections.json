@@ -1,0 +1,128 @@
+{
+  "status": "ok",
+  "me": {
+    "userId": 6,
+    "superuser": true
+  },
+  "everyone": true,
+  "endedDays": 30,
+  "idleDays": 30,
+  "connections": [
+    {
+      "id": 44,
+      "userId": 7,
+      "username": "a.long.staff.username",
+      "clientName": "An Example Desktop App With A Rather Long Self-Given Name (unbrokenunbrokenunbrokenunbrokenunbroken)",
+      "clientId": "https://a-very-long-client-host-name.subdomain.example.test/oauth/client-metadata-document-with-a-long-unbroken-name.json",
+      "redirectUri": "http://localhost:53124/callback/a-long-path-segment-with-no-break-anywhere-in-it-at-all-0123456789",
+      "host": "app.example.test",
+      "createdAt": "2026-12-20T10:00:00.000Z",
+      "lastUsedAt": null,
+      "endedAt": null,
+      "endedReason": null,
+      "live": true,
+      "levels": [
+        {
+          "level": "read",
+          "expiresAt": null
+        }
+      ],
+      "lapsed": false
+    },
+    {
+      "id": 43,
+      "userId": 6,
+      "username": "root.person",
+      "clientName": "Claude",
+      "clientId": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      "redirectUri": "https://claude.ai/api/mcp/auth_callback",
+      "host": "app.example.test",
+      "createdAt": "2026-12-20T10:00:00.000Z",
+      "lastUsedAt": "2026-12-23T18:30:00.000Z",
+      "endedAt": null,
+      "endedReason": null,
+      "live": false,
+      "levels": [
+        {
+          "level": "read",
+          "expiresAt": null
+        },
+        {
+          "level": "dev",
+          "expiresAt": "2027-01-20T10:00:00.000Z"
+        }
+      ],
+      "lapsed": true
+    },
+    {
+      "id": 42,
+      "userId": 7,
+      "username": "a.long.staff.username",
+      "clientName": "An Example Desktop App With A Rather Long Self-Given Name (unbrokenunbrokenunbrokenunbrokenunbroken)",
+      "clientId": "https://a-very-long-client-host-name.subdomain.example.test/oauth/client-metadata-document-with-a-long-unbroken-name.json",
+      "redirectUri": "http://localhost:53124/callback/a-long-path-segment-with-no-break-anywhere-in-it-at-all-0123456789",
+      "host": "app.example.test",
+      "createdAt": "2026-12-20T10:00:00.000Z",
+      "lastUsedAt": null,
+      "endedAt": null,
+      "endedReason": null,
+      "live": false,
+      "levels": [
+        {
+          "level": "read",
+          "expiresAt": null
+        }
+      ],
+      "lapsed": false
+    },
+    {
+      "id": 41,
+      "userId": 7,
+      "username": "a.long.staff.username",
+      "clientName": "An Example Desktop App With A Rather Long Self-Given Name (unbrokenunbrokenunbrokenunbrokenunbroken)",
+      "clientId": "https://a-very-long-client-host-name.subdomain.example.test/oauth/client-metadata-document-with-a-long-unbroken-name.json",
+      "redirectUri": "http://localhost:53124/callback/a-long-path-segment-with-no-break-anywhere-in-it-at-all-0123456789",
+      "host": "app.example.test",
+      "createdAt": "2026-12-20T10:00:00.000Z",
+      "lastUsedAt": null,
+      "endedAt": "2026-12-21T09:00:00.000Z",
+      "endedReason": "refresh_reuse",
+      "live": false,
+      "levels": [],
+      "lapsed": false
+    }
+  ],
+  "settings": {
+    "mode": "su",
+    "modes": [
+      "0",
+      "su"
+    ],
+    "maxEntries": 50,
+    "defaultRedirectUris": [
+      "https://claude.ai/api/mcp/auth_callback",
+      "http://localhost/callback",
+      "http://127.0.0.1/callback"
+    ],
+    "defaultClientHosts": [
+      "claude.ai"
+    ],
+    "redirectUris": {
+      "inForce": [
+        "https://claude.ai/api/mcp/auth_callback",
+        "http://localhost/callback",
+        "https://a-very-long-client-host-name.subdomain.example.test/oauth/callback/with-a-long-path-segment-that-has-no-break-anywhere-in-it-0123456789abcdefghijklmnopqrstuvwxyz"
+      ],
+      "defaults": false,
+      "unreadable": false
+    },
+    "clientHosts": {
+      "inForce": [
+        "claude.ai"
+      ],
+      "defaults": true,
+      "unreadable": false
+    }
+  },
+  "capped": true
+}

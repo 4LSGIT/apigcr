@@ -464,6 +464,7 @@ public/mailboxAdmin.html
 public/manage.html
 public/manuals.html
 public/mcpConnect.html
+public/mcpConnections.html
 public/pageManager.html
 public/pipelineBoard.html
 public/portal/callback.html
@@ -912,6 +913,7 @@ routes/api.leads.js
 routes/api.log.js
 routes/api.mail.js
 routes/api.mailboxes.js
+routes/api.mcpOauthConnections.js
 routes/api.mcpOauthConsent.js
 routes/api.mySignatures.js
 routes/api.oauth.js
@@ -1208,6 +1210,7 @@ scripts/mobile-survey/fixtures/api/mail/views/counts.json
 scripts/mobile-survey/fixtures/api/mailboxes.json
 scripts/mobile-survey/fixtures/api/mailboxes.staff.json
 scripts/mobile-survey/fixtures/api/mailboxes/1/grants.json
+scripts/mobile-survey/fixtures/api/mcp-oauth/connections.json
 scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json
 scripts/mobile-survey/fixtures/api/pages.json
 scripts/mobile-survey/fixtures/api/pages/4.json
@@ -2250,9 +2253,11 @@ tests/mapperRules.test.js
 tests/mascotSkins.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
+tests/mcpConnectionsPane.test.js
 tests/mcpOauthAuthorize.mysql.test.js
 tests/mcpOauthAuthorize.test.js
 tests/mcpOauthClients.test.js
+tests/mcpOauthConnections.test.js
 tests/mcpOauthConsent.test.js
 tests/mcpOauthP1a1Migrate.mysql.test.js
 tests/mcpOauthP1a1Migrate.test.js

@@ -50,6 +50,70 @@ async function readConfig(db) {
   };
 }
 
+/**
+ * What the connections page shows a superuser (P1a-4b): the switch and both
+ * lists, each as STORED (null = no row, '' = blank: the shipped defaults are
+ * in force) and as in force.
+ */
+async function readSettingsView(db) {
+  const s = await getSettings(db, [MODE_SETTING, REDIRECTS_SETTING, HOSTS_SETTING]);
+  const stored = (k) => (s[k] === undefined || s[k] === null ? null : String(s[k]));
+  const usesDefaults = (k) => stored(k) === null || stored(k).trim() === '';
+  return {
+    mode: modeOf(s[MODE_SETTING]),
+    redirectUris: { inForce: clients.redirectListInForce(s[REDIRECTS_SETTING]), defaults: usesDefaults(REDIRECTS_SETTING), unreadable: !usesDefaults(REDIRECTS_SETTING) && clients.checkRedirectListSetting(stored(REDIRECTS_SETTING)) !== true },
+    clientHosts: { inForce: clients.hostListInForce(s[HOSTS_SETTING]), defaults: usesDefaults(HOSTS_SETTING), unreadable: !usesDefaults(HOSTS_SETTING) && clients.checkHostListSetting(stored(HOSTS_SETTING)) !== true },
+  };
+}
+
+// What the connections page may store in the switch. '1' (every staff member)
+// is not offered here until the consent route asks staff for their password
+// (ref/MCP_OAUTH_DESIGN.md §12); the SU db console can still set it.
+const PAGE_MODES = Object.freeze(['0', 'su']);
+
+/**
+ * writeSetting(db, key, value, by) — the connections page's write of one of
+ * the three settings (P1a-4b). value: the exact text to store ('' = back to
+ * the shipped defaults, for a list). Checked by the registry's own validator
+ * (lib/settingsRegistry.js — the same rule the lists are read by), written
+ * with a version row like every settings write, in one transaction holding
+ * the row. → { ok: true, changed } | { ok: false, message }
+ * The caller has already established a stepped-up superuser.
+ */
+/** May this text be stored under this key from the page? No database. → true | the refusal, in words */
+function checkSetting(key, value) {
+  if (![MODE_SETTING, REDIRECTS_SETTING, HOSTS_SETTING].includes(key)) throw new Error('writeSetting: not a connector setting');
+  if (typeof value !== 'string') return 'The value must be text.';
+  if (value.length > 20000) return 'The value is too long.';
+  if (key === MODE_SETTING && !PAGE_MODES.includes(value)) return 'The connector can be set to off or to superusers only from this page.';
+  const check = require('../lib/settingsRegistry').validate(key, value);   // lazy require (convention)
+  return check === true ? true : String(check);
+}
+
+async function writeSetting(db, key, value, by) {
+  const check = checkSetting(key, value);
+  if (check !== true) return { ok: false, message: check };
+  const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
+  const span = () => withTransaction(db, async (conn) => {
+    const [[cur]] = await conn.query('SELECT `key`, `value` FROM app_settings WHERE `key` = ? FOR UPDATE', [key]);
+    // The column compares without case, the readers by exact name: a row under another spelling would take
+    // the write and change nothing that is read.
+    if (cur && cur.key !== key) return { ok: false, message: `This setting is stored under another spelling (${String(cur.key).slice(0, 60)}). Rename the row in the database console first.` };
+    if (cur && cur.value === value) return { ok: true, changed: false };
+    if (cur) await conn.query('UPDATE app_settings SET `value` = ? WHERE `key` = ?', [value, key]);
+    else await conn.query('INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 1)', [key, value]);
+    await conn.query('INSERT INTO app_settings_versions (setting_key, old_value, new_value, changed_by, changed_via) VALUES (?, ?, ?, ?, ?)',
+      [key, cur ? cur.value : null, value, by, 'ui']);
+    return { ok: true, changed: true, was: cur ? cur.value : null };
+  }, { retries: 1 });
+  try {
+    return await retryOnDeadlock(span);
+  } catch (err) {
+    if (!err || err.code !== 'ER_DUP_ENTRY') throw err;   // two first writes of a missing row: the loser UPDATEs
+    return span();
+  }
+}
+
 /** Only the switch — the metadata routes need nothing else. */
 async function readMode(db) {
   const s = await getSettings(db, [MODE_SETTING]);
@@ -171,6 +235,10 @@ module.exports = {
   modeOf,
   readConfig,
   readMode,
+  readSettingsView,
+  writeSetting,
+  checkSetting,
+  PAGE_MODES,
   resolveClient,
   createAuthRequest,
   sha256,

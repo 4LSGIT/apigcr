@@ -88,9 +88,9 @@ const EGG_CSS = (() => { const h = STYLES.filter((s) => s.includes('.home-egg-ro
 
 const HOME_ALL = '<div class="home-egg-row"><button type="button" id="homeAll" class="home-egg" onclick="openMainTab(\'tabAll\')" title="All features" aria-label="All features"><i class="fa-solid fa-table-cells" aria-hidden="true"></i></button></div>';
 const SU_TILES = ['adminReadonlyKeys', 'adminApiKeys', 'adminCtaLinks', 'adminDbConsole', 'adminConnections', 'adminApiTester', 'adminTools',
-  'adminScratch', 'adminSystemAlerts', 'adminSupportInbox', 'adminMailboxes', 'mcpConnect'];   // mcpConnect: the MCP OAuth consent pane — su while the connector is superusers-only, in no layout
+  'adminScratch', 'adminSystemAlerts', 'adminSupportInbox', 'adminMailboxes', 'mcpConnect', 'mcpConnections'];   // mcpConnect: the MCP OAuth consent pane — su while the connector is superusers-only, in no layout
 const CAP_TILES = ['adminUsers', 'adminSharedValues', 'adminCasey'];   // S12: Casey Admin (system.settings) — registered and gated, but NOT in the frozen Admin layout (HISTORIC is a record): the live page gets it by a data step, the tests list it among the extras
-const UNPLACED = ['adminCasey', 'mcpConnect'];
+const UNPLACED = ['adminCasey', 'mcpConnect', 'mcpConnections'];
 const GATED_ELSEWHERE = ['followups'];   // Follow-ups F4: a gated Home/sidebar item, not an Admin tile
 const SURFACES = ['home', 'sidebar', 'homeIcons'];   // the mounted ones; More and Admin are pages (C4)
 const FIRM_URL = { id: 'firm:payroll', label: 'Payroll', icon: 'money-check', action: { type: 'url', href: 'https://payroll.example.com/', present: 'window' } };
@@ -235,7 +235,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
 
   test('the effective registry: casey is placed (group More Features, after its grid); all is placed (group Settings, the sidebar wins); the extras are myTasks, logout and code', () => {
     const eff = VL.computeEffective({ ...SU, ui: hub() });
-    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
+    expect(ids(eff.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'myTasks', 'logout', 'code']);   // S12: the Casey Admin tile until the live Admin page places it (a data step)
     expect(ids(eff.filter((e) => e.group === 'More Features'))).toEqual([...hubTiles('firm:more'), 'casey']);
     expect(eff.find((e) => e.id === 'all').group).toBe('Settings');
     expect(eff.groups).toEqual(['Home', 'Records', 'Actions', 'Settings', 'More actions', 'More Features', 'Admin']);   // no Firm: both page items sit in Settings (L3)
@@ -245,7 +245,7 @@ describe('2. icon rows: the surfaces and their markup', () => {
     const e2 = VL.computeEffective({ ...SU, ui: hub({ layout: { pages: { 'firm:admin': { ...pages['firm:admin'], icons: [{ item: 'myTasks' }] } } } }) }, REG, lay);
     expect(e2.find((e) => e.id === 'myTasks').group).toBe('Admin');
     expect(e2.find((e) => e.id === 'logout').group).toBe('Home');
-    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'code']);   // S12: the unplaced tile
+    expect(ids(e2.filter((e) => e.group === 'More actions'))).toEqual(['adminCasey', 'mcpConnect', 'mcpConnections', 'code']);   // S12: the unplaced tile
   });
 });
 
