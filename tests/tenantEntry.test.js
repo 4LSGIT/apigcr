@@ -234,6 +234,8 @@ beforeEach(() => {
 afterEach(() => { warnSpy.mockRestore(); errSpy.mockRestore(); logSpy.mockRestore(); });
 
 const refused = (r) => { expect(bytes(r)).toEqual(REF_421); };
+/** every name a tenant's own list holds, any role */
+const listed = (t) => { const l = publicHosts.forTenant(t); return [...l.list(), ...l.appHosts(), ...l.portalHosts()]; };
 const servedAs = (r, id, extra = {}) => {
   expect(r.status).toBe(200);
   expect(r.json).toEqual(expect.objectContaining({ served: true, tenant: id, ambient: id, isRegistryObject: true, leaked: [], ...extra }));
@@ -279,7 +281,9 @@ describe.each(['accept', 'enforce'])('mode %s', (word) => {
     servedAs(await call('two.example.test', { 'x-original-host': '4lsg.com', ...door }), 1, { host: '4lsg.com' });
     servedAs(await call('4lsg.com', { 'x-original-host': 'two.example.test', ...door }), 2);
     servedAs(await call('4lsg.com', { 'x-original-host': 'five.example.test', ...door }), 5);
-    servedAs(await viaDoor('two.example.test.'), 2);                 // a trailing dot is the same name
+    // a trailing dot is the same name to the REGISTRY, and no row of tenant 2's own list (T8d-3): nobody's
+    expect(tenant.ownerOfHost('two.example.test.')).toEqual({ kind: 'tenant', tenant: TWO });
+    refused(await viaDoor('two.example.test.'));
   });
 
   test.each(TENANT_NAMES)('NOT from the door, the raw Host is tenant 2\'s %s: never served — by the gate and by the entry alone', async (name) => {
@@ -620,6 +624,172 @@ describe.each(['accept', 'enforce'])('mode %s', (word) => {
     });
   });
 
+  // T8d-3: the registry gives a NAME to a tenant; the tenant's own `hosts` table says what the name is there.
+  // A registry row left active after the tenant's own row went off or away must enter nobody — that tenant's
+  // pageLanding has no row for the name and would send it to the staff shell.
+  describe('a tenant is entered BY NAME only for a name ITS OWN list holds, any role', () => {
+    const GONE = 'gone.two.example.test';           // registry: active, tenant 2's — tenant 2's own list: no such row
+    const PORTAL = 'portal.two.example.test';
+    const LIST_TWO = [...ROWS_TWO, { id: 3, hostname: PORTAL, role: 'portal', is_primary: 0, redirect_to_primary: 0 }];
+    const row2 = (hostname, role, id = 9) => ({ id, hostname, role, is_primary: 0, redirect_to_primary: 0 });
+    const setList = (rows) => publicHosts._test({ tenant: TWO, rows });
+    /** The entry ALONE entered it (it deletes no header: the tap's `leaked` is not its business). */
+    const enteredAlone = (r, id) => { expect([r.status, r.json && r.json.tenant, r.json && r.json.ambient]).toEqual([200, id, id]); };
+    const GONE_LINE = `[frontDoor] refused (421) at the entry: host_not_in_tenant_list, tenant 2, host ${GONE}`;
+    /** tenant 2's settings read is out; land() finishes it. The wait for it is bounded by the entry (WAIT_MS). */
+    async function slowSettings() {
+      let land;
+      const out = new Promise((resolve) => { land = () => resolve([[]]); });
+      const db = { query: jest.fn(() => out) };
+      firmConfig._test({ tenant: TWO, db, resetCache: true });
+      const asked = async () => {
+        for (let i = 0; i < 100 && db.query.mock.calls.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+        expect(db.query).toHaveBeenCalled();
+      };
+      return { land, asked };
+    }
+    beforeEach(() => {
+      const next = BASE();
+      next.hosts.push(host(GONE, 2, 'active', 'public', 'custom'), host(PORTAL, 2, 'active', 'portal', 'custom'));
+      registryPort.apply(next);
+      setList(LIST_TWO);
+    });
+
+    test('the fixture: the registry gives all four names to tenant 2; its own list holds three, one of each role', () => {
+      for (const name of ['two.example.test', 'pages.two.example.test', PORTAL, GONE]) expect(tenant.ownerOfHost(name)).toEqual({ kind: 'tenant', tenant: TWO });
+      const list = publicHosts.forTenant(TWO);
+      expect([list.list(), list.appHosts(), list.portalHosts()]).toEqual([['pages.two.example.test'], ['two.example.test'], [PORTAL]]);
+    });
+
+    test('registry active, the tenant\'s own row gone, another row held: the unknown-host 421 to the byte, from the ENTRY — no handler, not tenant 2, not tenant 1', async () => {
+      const t0 = Date.now();
+      refused(await viaDoor(GONE));
+      refused(await call(GONE, door));                                   // the door sending the name as the Host itself
+      refused(await viaDoor(GONE, {}, { app: 'entryOnly' }));            // the entry alone refuses it
+      expect(Date.now() - t0).toBeLessThan(WAIT_MS - 100);               // at once: there is nothing to wait for
+      expect(reached).toEqual([]);
+      expect(lines(warnSpy).filter((l) => l.includes('host_not_in_tenant_list'))).toEqual([GONE_LINE]);   // one line a minute
+      // the gate alone passes it on: it reads tenant 1's list only, never another tenant's
+      passedOn(await viaDoor(GONE, {}, { app: 'gateOnly' }));
+      // every other tenant, and tenant 2's own names, in the same breath
+      reached = [];
+      servedAs(await viaDoor('two.example.test'), 2);
+      servedAs(await viaDoor('five.example.test'), 5);
+      servedAs(await viaDoor('4lsg.com'), 1, { host: '4lsg.com' });
+      servedAs(await viaDoor('4lsg.yisracase.com'), 1);
+      refused(await viaDoor(UNKNOWN));
+      // tenant 1 on a name nobody holds, not from the door: as it always was
+      if (word === 'accept') servedAs(await call(UNKNOWN), 1, { host: UNKNOWN, fromDoor: false }); else forbidden(await call(UNKNOWN));
+      servedAs(await call(UNKNOWN, {}, { app: 'entryOnly' }), 1);
+    });
+
+    test.each([['public', 'pages.two.example.test'], ['app', 'two.example.test'], ['portal', PORTAL]])('a %s row of its own list: entered as tenant 2', async (role, name) => {
+      servedAs(await viaDoor(name), 2, { host: name, fromDoor: true });
+      enteredAlone(await viaDoor(name, {}, { app: 'entryOnly' }), 2);
+      expect(lines(warnSpy)).toEqual([]);
+      // …and only because of THAT row: without it the name is nobody's, whatever else the list holds
+      setList(LIST_TWO.filter((r) => r.hostname !== name));
+      expect(listed(TWO)).toHaveLength(2);
+      refused(await viaDoor(name));
+      expect(reached).toHaveLength(2);
+    });
+
+    test('the name is compared exactly, as that tenant\'s pageLanding will read it: any case and a port are the same name; a trailing dot is no row\'s, whatever the role', async () => {
+      servedAs(await viaDoor('Pages.Two.EXAMPLE.test:443'), 2, { host: 'pages.two.example.test' });
+      servedAs(await viaDoor('PORTAL.two.example.test'), 2, { host: PORTAL });
+      servedAs(await viaDoor('TWO.example.test:8443'), 2, { host: 'two.example.test' });
+      expect(reached).toHaveLength(3);
+      // pageLanding would not find the row under the dotted spelling: nobody's — as tenant 1's gate answers its own names dotted
+      for (const dotted of ['two.example.test.', 'pages.two.example.test.', `${PORTAL}.`, 'Pages.Two.Example.Test..:443', 'TWO.example.test.:8443']) {
+        expect(tenant.ownerOfHost(dotted)).toEqual({ kind: 'tenant', tenant: TWO });      // the registry drops the dots
+        refused(await viaDoor(dotted));
+      }
+      refused(await viaDoor('4lsg.com.'));
+      for (const name of [`${GONE}.`, 'GONE.two.example.test', `${GONE}:443`]) refused(await viaDoor(name));
+      expect(reached).toHaveLength(3);
+    });
+
+    test('every way in but a proven self-call is asked: the check is spelled so that a way added later is asked by default', () => {
+      const code = require('fs').readFileSync(require.resolve('../lib/frontDoor'), 'utf8');
+      // the two ways tenantVerdict knows today; behaviour for each is the tests around this one
+      expect([...new Set(code.match(/via: '\w+'/g))].sort()).toEqual(["via: 'host'", "via: 'loopback'"]);
+      expect(code.match(/again\.via [!=]== '\w+'/g)).toEqual(["again.via !== 'loopback'"]);
+    });
+
+    test('judged after the SECOND verdict: a name the registry moved while the request waited is the 503 of a changed tenant — not this 421', async () => {
+      const { land, asked } = await slowSettings();
+      const pending = viaDoor(GONE);                     // tenant 2's by the registry, in no list of tenant 2's
+      await asked();
+      const next = BASE();
+      next.hosts.push(host(GONE, 5, 'active', 'public', 'custom'), host(PORTAL, 2, 'active', 'portal', 'custom'));
+      registryPort.apply(next);
+      expect(tenant.ownerOfHost(GONE)).toEqual({ kind: 'tenant', tenant: FIVE });
+      land();
+      unavailable(await pending);
+      expect(reached).toEqual([]);
+      expect(lines(warnSpy)).toEqual(['[frontDoor] refused (503) at the entry: tenant_changed_while_waiting, tenant 2']);
+    });
+
+    test('a proven loopback self-call names no host and is not asked for one: entered as tenant 2 on the loopback address', async () => {
+      const self = { ...loop, ...loopbackTenant.headersFor(TWO) };
+      servedAs(await call('127.0.0.1:8080', self), 2, { host: '127.0.0.1', fromDoor: false });
+      enteredAlone(await call('127.0.0.1:8080', self, { app: 'entryOnly' }), 2);
+      servedAs(await call(GONE, self), 2);               // its Host is not what enters it
+      expect(lines(warnSpy)).toEqual([]);
+    });
+
+    test('the list LOADED EMPTY is still the 503 (it may be a failed read); a list that holds other rows is the 421 (it is not a matter of time)', async () => {
+      setList([]);
+      unavailable(await viaDoor(GONE));
+      unavailable(await viaDoor('two.example.test'));
+      setList([row2('other.two.example.test', 'portal')]);
+      refused(await viaDoor(GONE));
+      refused(await viaDoor('two.example.test'));
+      expect(reached).toEqual([]);
+    });
+
+    test('judged LAST, on the list as it stands then: a row that goes while the request waits is refused', async () => {
+      const { land, asked } = await slowSettings();
+      const pending = viaDoor('pages.two.example.test');
+      await asked();
+      expect(reached).toEqual([]);                       // it is WAITING, past the list checks
+      setList(LIST_TWO.filter((r) => r.hostname !== 'pages.two.example.test'));
+      land();
+      refused(await pending);
+      expect(reached).toEqual([]);
+      expect(lines(warnSpy)).toContain('[frontDoor] refused (421) at the entry: host_not_in_tenant_list, tenant 2, host pages.two.example.test');
+    });
+
+    test('…and a row that arrives while the request waits is entered', async () => {
+      const { land, asked } = await slowSettings();
+      const pending = viaDoor(GONE);
+      await asked();
+      expect(reached).toEqual([]);
+      setList([...LIST_TWO, row2(GONE, 'public')]);
+      land();
+      servedAs(await pending, 2, { host: GONE });
+      expect(lines(warnSpy)).toEqual([]);
+    });
+
+    test('the list lands inside the wait WITHOUT the name: the 421 — not the 503 of a list that did not load', async () => {
+      const { land, asked } = slowList(TWO, LIST_TWO);
+      const pending = viaDoor(GONE);
+      await asked();
+      expect(reached).toEqual([]);
+      land();
+      refused(await pending);
+      expect(reached).toEqual([]);
+      expect(lines(warnSpy)).toEqual([GONE_LINE]);
+    });
+
+    test('the settings still come first when they cannot be read: 503 for a name the list does not hold, as for one it does', async () => {
+      firmConfig._test({ tenant: TWO, db: { query: jest.fn(async () => { throw new Error('connect refused'); }) }, resetCache: true });
+      unavailable(await viaDoor(GONE));
+      unavailable(await viaDoor('two.example.test'));
+      expect(reached).toEqual([]);
+    });
+  });
+
   describe('a name tenant 1\'s own list holds too', () => {
     test('tenant 1 keeps it — from the door and not — with ONE error alert per claiming tenant, ids only', async () => {
       servedAs(await viaDoor('shared.example.test'), 1, { host: 'shared.example.test' });
@@ -659,6 +829,10 @@ describe.each(['accept', 'enforce'])('mode %s', (word) => {
 
     test('once tenant 1\'s list no longer holds it, the registry\'s answer stands', async () => {
       seedHosts({ one: ROWS_ONE.filter((r) => r.hostname !== 'shared.example.test') });
+      // …and the registry's answer is tenant 5 — whose OWN list has no such row: nobody's (T8d-3), never tenant 1's again
+      refused(await viaDoor('shared.example.test'));
+      expect(reached).toEqual([]);
+      publicHosts._test({ tenant: FIVE, rows: [...ROWS_FIVE, { id: 2, hostname: 'shared.example.test', role: 'public', is_primary: 1, redirect_to_primary: 0 }] });
       servedAs(await viaDoor('shared.example.test'), 5);
       expect(alerting.alert).not.toHaveBeenCalled();
     });

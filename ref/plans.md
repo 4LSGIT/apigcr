@@ -577,12 +577,24 @@ time-limited), never a bypass account.
   process's proof (`lib/loopbackTenant.js`); a name tenant 1 and another
   tenant both hold stays tenant 1's, with one alert; the entry waits, in one
   bound, for that tenant's host list (loaded and holding a row) and settings,
-  and answers 503 past it — never tenant 1. Refusals are the unknown-host
+  and answers 503 past it — never tenant 1; entered by name, only for a name
+  that is an active row of that tenant's own list (T8d-3), else the 421.
+  An instance sees a row newly added to a tenant's `hosts` table only when
+  its copy of that list turns over (60 s), so a new name whose registry row
+  is already active can answer 421 on that instance for up to a minute.
+  Refusals are the unknown-host
   421; in `enforce` a direct caller gets the 403 first; in `accept`, once a
   second tenant exists, a request that claims the door with a secret that
   does not verify is a 503. Mode `off` serves no other tenant by name, and a
   Cloud Run domain mapping for a tenant's name does not serve it. Open from
-  its review, all before a second tenant: a name both hold is served as the
+  its review, all before a second tenant: a tenant's app row is load-bearing
+  for Cloud Tasks delivery since T8d-3 — a task goes to the tenant's `app_url`
+  through the door, so that host must be an active `app` row of the tenant's
+  own `hosts` list or every task is answered 421, and nothing alerts when it
+  is not; one request per instance can pass the entry's own-list check on a
+  stale copy of the list and reach `pageLanding` after the refresh (the staff
+  login page on a name just removed) — fix shape: carry the judged role on
+  the request and have `pageLanding` refuse a mismatch; a name both hold is served as the
   other tenant on an instance whose tenant-1 list load FAILED (closed at the
   write paths, not in the entry, which would otherwise take every tenant down
   with tenant 1's list: `scripts/frontDoor.js` — the only writer of a `hosts`

@@ -478,8 +478,9 @@ test('the front door reads PLATFORM config by name: platformCfg and forTenant(im
   expect([...new Set(fd.match(/\b(?:hosts\(\)|ph)\.\w+/g))].sort())
     .toEqual(['hosts().isReady', 'hosts().ready', 'ph.appHosts', 'ph.isPortal', 'ph.list', 'ph.portalHosts']);
   // T8c: ONE read of another tenant's reader, by name — the entry asks whether THAT tenant's first load is
-  // over (isReady / ready) and whether the list holds a row at all (listKnown: list / appHosts / portalHosts,
-  // counted, never compared with the request); the tenant comes from the verdict, never the ambient. Its
+  // over (isReady / ready), whether the list holds a row at all (listKnown: list / appHosts / portalHosts,
+  // counted) and, T8d-3, whether the request's own name is a row of it (listHolds: the same three readers,
+  // compared with the name the entry was entered by); the tenant comes from the verdict, never the ambient. Its
   // settings are asked for by name too: firmConfig.ensureLoaded(t), nothing read from them here.
   expect(fd.match(/publicHosts\(\)\.forTenant\(.*?\);/g)).toEqual(["publicHosts().forTenant(require('./tenant').implicit());", 'publicHosts().forTenant(t);']);
   expect(fd).toContain('const list = publicHosts().forTenant(t);       // THAT tenant\'s list, by name');
@@ -862,7 +863,7 @@ describe('T8c: who decides which tenant a request is entered as', () => {
       ],
     });
     expect(where(/\btenantHostOf\(/)).toEqual({
-      'lib/frontDoor.js': ['function tenantHostOf(req) {', 'const name = tenantHostOf(req);'],
+      'lib/frontDoor.js': ['function tenantHostOf(req) {', 'const name = tenantHostOf(req);', 'const name = tenantHostOf(req);'],   // tenantVerdict, and the entry's own-list check (T8d-3)
     });
     // every tenant refusal is the ONE answer: the unknown-host 421 (and it is the only writer of that header)
     expect(where(/res\.set\(REFUSAL_HEADER\b/)).toEqual({

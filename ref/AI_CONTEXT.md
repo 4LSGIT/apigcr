@@ -6085,7 +6085,17 @@ credential scrub lists, `lib/hookCredentialHeaders.js` and
 `publicHosts` list is loaded AND holds an active row and
 `firmConfig.ensureLoaded(tenant)` resolved true — one 3 s bound per request,
 else 503 + `Retry-After: 2`, an empty list or a failed settings read at once
-— never the implicit tenant instead. A name both tenant 1's own host list and
+— never the implicit tenant instead. Entered by NAME, it is entered only when
+the request's name is an ACTIVE row of that tenant's own list, any role (the
+name exactly as its `pageLanding` reads it: a trailing dot is no row's, for
+any role) — else the unknown-host 421, reason `host_not_in_tenant_list`,
+judged last and by the entry alone (the gate reads no other tenant's list): a
+`tenant_hosts` row left active after the tenant's own `hosts` row went off or
+away enters nobody, where it used to show that tenant's staff shell. A proven
+self-call is not asked for a name. A row added to a tenant's `hosts` table is
+seen by an instance within the list's 60 s, so a new name can answer 421 for
+that long where its registry row is already active.
+A name both tenant 1's own host list and
 another tenant's `tenant_hosts` row hold stays tenant 1's, with one
 `tenant_host_overlap` error alert per process and claiming tenant; that needs
 tenant 1's list, so while its first load is not over a registry-claimed name is
