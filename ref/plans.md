@@ -780,6 +780,17 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
     reports moved or deleted until `check` or `hostname status` is run: the
     row stays active and the app goes on counting the name as a host. Signup
     by API needs both as a job.
+  - **No screen.** A client's hostname is added, watched and removed only by
+    `scripts/frontDoor.js hostname …` from a developer's machine. Once firms
+    other than this one sign up, an admin needs it in the app: enter a domain
+    they own, see the exact DNS records to create, watch the status go
+    pending → active or failed with a reason they can read, remove it later.
+    It rests on the polling job above. What it must do that the script leaves
+    to the operator: refuse a name another tenant holds (the tenant registry's
+    host names, not this tenant's own list); say plainly what an apex needs
+    and what `www` needs; show a name whose DNS records the customer later
+    took away as no longer serving; and expect the certificate to take a
+    while. Not planned into a slice (noted 2026-12-24).
   - **The proof before activation is a fixed answer, not a secret.**
     `hostname status --apply` turns a row on only after the name, asked
     without a key, answers the app's `421` for an unknown host through
