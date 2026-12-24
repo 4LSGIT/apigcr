@@ -276,7 +276,38 @@ describe('the staff gates ask the rule — a real request to every staff and sup
     // …and whatever the call is named: these are all the files that load the token library at all (the other two only SIGN)
     const loaders = ['lib', 'routes', 'services'].flatMap((d) => fs.readdirSync(path.join(__dirname, '..', d), { recursive: true }).filter((n) => String(n).endsWith('.js')).map((n) => `${d}/${n}`))
       .concat(['server.js']).filter((f) => /jsonwebtoken|['"]jose['"]|jwt-decode/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))).sort();
-    expect(loaders).toEqual(['lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'services/portalAuthService.js']);
+    // lib/mcpInternalToken.js (P1b-5) signs the one token that carries the grant claim: 120 seconds, for a connection's own loopback read
+    expect(loaders).toEqual(['lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'lib/mcpInternalToken.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'services/portalAuthService.js']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('a grant token is this process\'s own: taken on a loopback socket only (P1b-5)', () => {
+  const rule = require('../lib/mcpGrantRule');
+  const payload = { sub: 7, username: 'staff.person', mcp_grant: { id: 42, levels: ['read'] } };
+  const ask = (remoteAddress, headers = {}) => {
+    const sent = []; const logged = [];
+    const res = { status(c) { sent.push(c); return this; }, json(b) { sent.push(b); return this; } };
+    const req = { method: 'GET', path: '/zz-grant-test/plain', baseUrl: '', app, socket: { remoteAddress }, headers, ip: '127.0.0.1' };
+    const out = rule.judgeGrantToken(req, res, payload, (_req, type, who, status) => logged.push([type, who, status]));
+    return { out, sent, logged };
+  };
+
+  test.each([['127.0.0.1'], ['::1'], ['::ffff:127.0.0.1']])('from %s it is judged by the rule', (addr) => {
+    const r = ask(addr);
+    expect([r.out, r.sent, r.logged]).toEqual([{ grant: { id: 42, levels: ['read'] } }, [], []]);
+  });
+
+  test.each([['203.0.113.9'], ['10.0.0.4'], ['::ffff:203.0.113.9'], [undefined]])('from %s it is refused, whatever the forwarding headers say, and the refusal is logged', (addr) => {
+    const r = ask(addr, { 'x-forwarded-for': '127.0.0.1', host: '127.0.0.1' });
+    expect(r.out).toEqual({ refused: true });
+    expect(r.sent).toEqual([403, { error: 'This connection may not do that: a connection\'s token is used only inside the app.', code: 'mcp_grant_refused' }]);
+    expect(r.logged).toEqual([['jwt_mcp', 'staff.person [grant#42]', 'forbidden_mcp_grant']]);
+  });
+
+  test('a token without the claim is not asked where it came from', () => {
+    const res = { status() { throw new Error('answered'); } };
+    expect(rule.judgeGrantToken({ socket: { remoteAddress: '203.0.113.9' } }, res, { sub: 7 }, null)).toBeNull();
   });
 });
 

@@ -58,7 +58,8 @@ module.exports = {
         sql,
         rowLimit: c.limit,
         expectedParams: 0,
-        logMeta: { report_key: 'casey_v2', run_by: userId, log_sql: true, params_json: input.purpose ? { purpose: String(input.purpose) } : null },
+        logMeta: { report_key: ctx.reportKey || 'casey_v2', run_by: userId,   // ctx.reportKey: set only by the server for a connected AI app (services/mcp/grantTools.js)
+           log_sql: true, params_json: input.purpose ? { purpose: String(input.purpose) } : null },
       });
     } catch (e) {
       throw new ToolError('SQL_FAILED', e.message, e.detail ? { detail: e.detail } : null);

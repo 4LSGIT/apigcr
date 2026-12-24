@@ -191,6 +191,10 @@ const PROP_READERS = {
   'services/casey/tools/whoami.js': [
     "const elevated = su && (!stepupEnabled() || verifyElevationToken((ctx.headers || {})['x-su-elevation'], auth.userId, ctx.tenant));",
   ],
+  // MCP OAuth P1b-5: the internal token of a connection's loopback read is minted for the request's tenant
+  'services/mcp/grantTools.js': [
+    "return { ...ctx, headers: { authorization: `Bearer ${mint(ctx.auth, ctx.tenant)}`, 'user-agent': String(ctx.userAgent || 'yisracase-mcp').slice(0, 255) } };",
+  ],
 };
 // Files that may NAME req.tenant in comments (checked line by line; code lines there still count).
 const PROP_IN_COMMENTS = ['lib/tenant.js', 'lib/tokenTenant.js', 'lib/platformDb.js', 'lib/responseObserver.js', 'lib/errorMiddleware.js', 'routes/pageLanding.js', 'routes/api.readonly.js', 'services/reportService.js'];

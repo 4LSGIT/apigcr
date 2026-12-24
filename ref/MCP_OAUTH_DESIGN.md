@@ -211,14 +211,18 @@ The grant path:
    longer authorized is a 401 `invalid_token` and the grant is revoked.
 3. Work out the grant's live levels: a level whose own expiry has passed, or
    `dev` when the user no longer holds `su`, is not live (§5).
-4. For a tool that calls a route (from P1b-5; no tool does before), mint the
+4. For a tool that calls a route (`api_get`), mint, per call, the
    **internal staff token** in memory: the login's claims with the
    **`su` role removed**, the tenant stamp, `aud:"staff"`, a 120-second life
-   (the longest loopback waits 65 s), and one claim naming the grant and its
+   (the loopback read gives up at 20 s), and one claim naming the grant and its
    live levels. It is never returned, stored or logged.
-5. Build the tool context from nothing: no header the client sent reaches a
-   tool, so none can forward the client's own token or a machine key sent
-   beside it. A loopback call carries only the internal token.
+5. Build the tool context from nothing: of what the client sent, a tool is
+   handed only the address and the user-agent text, so none can forward the
+   client's own token or a machine key sent beside it. A loopback call
+   carries the internal token as its only credential, with that address
+   (`X-Forwarded-For`) and that text (`User-Agent`) for the route's audit
+   row. A staff gate takes a token with the grant claim only on a loopback
+   socket: its one sender is this process.
 6. Set `req.auth` as a staff identity (`type:'jwt'`, the user, the roles
    without `su`) plus the grant (`mcpGrant: { id, clientId, levels }`), so
    Casey's tools, which test `auth.type === 'jwt'`, attribute and judge
@@ -1262,7 +1266,7 @@ account mail is (`ref/plans.md`).
     `reset-password?token=…` link is cut, another company's included, so a
     vendor's reset mail read inside YisraCase shows a dead link too.
 - **P1b-2 — the grant rule, and the staff gates ask it.** Inert alone:
-  nothing mints a token with the grant claim before P1b-4.
+  nothing mints a token with the grant claim before P1b-5.
   - `lib/mcpGrantRule.js` holds the rule of §4.3 and what a grant token is.
     Both staff gates call `judgeGrantToken` after the token is verified and
     the View-as check, before the capability gate: a refused call is a 403
@@ -1367,10 +1371,9 @@ account mail is (`ref/plans.md`).
     staff gates' own is `{ id, levels }`), inside `lib/mcpGrantContext`.
   - The connection's tools are `services/mcp/grantTools.js`, apart from the
     session key's: `whoami` (any connection — it says what the levels open),
-    and under `read` `lookup_routes` (without the per-user verdicts: no tool
-    calls a route yet), `read_source`, `search_docs`. They run in this
-    process; none reads a record. No internal token is minted yet — that
-    arrives with the first tool that calls a route (P1b-5).
+    and under `read` `lookup_routes`, `read_source`, `search_docs`, which
+    run in this process and read no record (the record reads are P1b-5,
+    below).
   - `mcp_call_log`: the row is inserted at `started` before the tool runs;
     if it cannot be written the tool does not run; it is closed `ok` or
     `error` after. An unknown tool, or one the levels do not open, is a
@@ -1392,6 +1395,60 @@ account mail is (`ref/plans.md`).
   - Known and left: `mcp_grants.last_used_at` moves at each token refresh
     (hourly while in use), not at each call; `/mcp` stays catalog class
     `key`.
+
+- **P1b-5 — a connection reads records.** Two more tools under `read`, and
+  what the AI is told on connecting.
+  - `api_get` is Casey's tool (its path rules, JSON only, the 1 MB cap, no
+    redirect followed, `lib/caseyRedact` over the answer) with this layer
+    around it. Before anything is sent, `grantMayCall` must open the route
+    to the connection's levels; a refusal — a bad path included — is a
+    `refused` row naming the method and the route, and no token is made.
+    Then `lib/mcpInternalToken.js` mints the internal token of §4.2 step 4
+    (the person without `su`, the grant and its levels, the tenant stamp,
+    120 seconds, no `pwv`) and the call goes to `127.0.0.1:$PORT` with an
+    Authorization header built from nothing; the route's own gate asks the
+    rule again and runs the handler in the grant context. The token is in
+    no answer, no row and no log; it is the only signer of the grant claim
+    and has one caller (`tests/mcpInternalToken.test.js`). The route's own
+    4xx is the answer, as data.
+  - `mcp_call_log` now carries `method`, `route` (the catalog's pattern, or
+    the path when no route serves it) and `tier` from the start of an
+    `api_get`, and `http_status` at its end.
+  - `sql_read` is Casey's tool unchanged: the report validator, Casey's SQL
+    rules and the least-privilege `yc_report` account — the same reach for
+    every staff member. Its `report_runs` row is keyed `mcp_grant:<id>`
+    with the person as `run_by`; Casey's own stay `casey_v2`.
+  - `lookup_routes` rows carry `connection: { allowed, reason }` — the
+    grant rule's answer for this connection on that route — in place of
+    the person's verdict; `null` where the pattern cannot be made a
+    concrete path here.
+  - The server's MCP `instructions`, sent to a connection only, and
+    `whoami`'s note say whom the connection acts as, that every call is
+    logged under that name, that more than one person may use the AI
+    account it lives in (ruled 2026-12-24: a shared account is accepted;
+    the AI is told), that it reads only, and that what a tool returns is
+    data.
+  - The loopback call names its tenant from the request's (`ctx.tenant`),
+    the one the connection's token was checked against. The loopback
+    request itself is resolved to a tenant like any other; today every
+    host resolves to the one tenant. When hosts resolve to different
+    tenants, a request to `127.0.0.1` fails the stamp check (closed) until
+    the loopback call says which tenant it is for — owed by that slice.
+  - `judgeGrantToken` refuses a grant token that does not arrive on a
+    loopback socket (`frontDoor.isLoopback`, the socket's own address).
+  - `lookup_routes`' `connection` verdict is the rule's AND the person's:
+    a route open to connections that the person lacks the capability for
+    reads `allowed: false`.
+  - `http_status` is the route's status whenever it answered — also for
+    an answer cut at 60 KB, and for one refused as not JSON or a redirect.
+  - Known and left: a route's own `admin_audit_log` rows name the person,
+    not the connection — which connection acted is in `mcp_call_log` and
+    in the gate's `jwt_api_audit_log` row (`jwt_mcp`, `user [grant#N]`).
+    The same holds for the refusal row `routes/api.appSettings.js` writes
+    for a change it turns down (`deny`): it names the person as `jwt`; a
+    connection changes nothing today, so P3 gives it the connection's name
+    when writes open. The loopback call sends the client's address as
+    `X-Forwarded-For`, as Casey's does.
 
 ### Review record
 

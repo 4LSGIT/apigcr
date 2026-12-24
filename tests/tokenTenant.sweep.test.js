@@ -142,6 +142,7 @@ describe('the claim has one owner', () => {
       'lib/apiKeys.js',            // T4: ofHolder only — whose api_keys table a key is looked up in, minted in
       'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js',
       'lib/doorbellTenant.js',     // T7: ofHolder only — a request's tenant where no token is judged
+      'lib/mcpInternalToken.js',   // MCP OAuth P1b-5: the 120-second token of a connection's own loopback read
       'lib/rateLimiter.js',        // T4: ofHolder only — tenantKey(req, key), the tenant of a throttle bucket
       'lib/uploadTicket.js',
       'routes/api.documents.js', 'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js', 'services/portalAuthService.js',
@@ -169,7 +170,7 @@ describe('the pins below match `jwt.sign(` / `jwt.verify(` literally — so the 
   test('exactly these files load jsonwebtoken, each as `const jwt = require(…)`', () => {
     const users = WIDER.filter((f) => /jsonwebtoken/.test(wide(f))).sort();
     expect(users).toEqual([
-      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js',
+      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'lib/mcpInternalToken.js',
       'routes/api.impersonation.js', 'routes/auth.login.js', 'services/portalAuthService.js',
     ]);
     for (const f of users) {
@@ -204,9 +205,9 @@ describe('the pins below match `jwt.sign(` / `jwt.verify(` literally — so the 
 describe('every mint is stamped and expires', () => {
   const signs = everywhere('jwt.sign');
 
-  test('the five mints, where they are', () => {
+  test('the six mints, where they are', () => {
     expect(where(signs)).toEqual([
-      'lib/auth.superuser.js', 'routes/api.impersonation.js', 'routes/api.impersonation.js',
+      'lib/auth.superuser.js', 'lib/mcpInternalToken.js', 'routes/api.impersonation.js', 'routes/api.impersonation.js',
       'routes/auth.login.js', 'services/portalAuthService.js',
     ]);
   });
@@ -221,7 +222,7 @@ describe('every mint is stamped and expires', () => {
 
   test('the stamp\'s tenant is the request\'s or the function\'s argument — resolved by the module', () => {
     const stamps = everywhere('tokenTenant.stamp');
-    expect(stamps).toHaveLength(5);
+    expect(stamps).toHaveLength(6);
     const tenantArg = (s) => {
       // what follows the payload object's closing brace
       const m = /\}\s*,\s*([^)]*\)?)\s*\)$/.exec(s.text.replace(/\s+/g, ' '));
@@ -229,6 +230,7 @@ describe('every mint is stamped and expires', () => {
     };
     expect(stamps.map((s) => [s.file, tenantArg(s)]).sort()).toEqual([
       ['lib/auth.superuser.js', 'tokenTenant.ofArgument(tenant)'],
+      ['lib/mcpInternalToken.js', 'tokenTenant.ofArgument(tenant)'],
       ['routes/api.impersonation.js', 'tokenTenant.ofRequest(req)'],
       ['routes/api.impersonation.js', 'tokenTenant.ofRequest(req)'],
       ['routes/auth.login.js', 'tokenTenant.ofRequest(req)'],
@@ -359,7 +361,7 @@ describe('MACs keyed on the app secret', () => {
   test('no other file in lib/ routes/ services/ reads JWT_SECRET', () => {
     const readers = FILES.filter((f) => /JWT_SECRET/.test(SRC.get(f)));
     expect(readers).toEqual([
-      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'lib/uploadTicket.js',
+      'lib/auth.jwtOrApiKey.js', 'lib/auth.requireAuth.js', 'lib/auth.superuser.js', 'lib/mcpInternalToken.js', 'lib/uploadTicket.js',
       'routes/api.impersonation.js', 'routes/auth.login.js', 'routes/booking.js',
       'services/portalAuthService.js', 'services/videoService.js',
     ]);

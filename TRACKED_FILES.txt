@@ -141,6 +141,7 @@ lib/logWriteAlert.js
 lib/maintenance.js
 lib/mcpGrantContext.js
 lib/mcpGrantRule.js
+lib/mcpInternalToken.js
 lib/mcpOauthClients.js
 lib/mcpOauthUserRevoke.js
 lib/multipartBody.js
@@ -2268,6 +2269,7 @@ tests/mcpGrantContext.test.js
 tests/mcpGrantGate.mysql.test.js
 tests/mcpGrantGate.test.js
 tests/mcpGrantRule.test.js
+tests/mcpInternalToken.test.js
 tests/mcpOauthAuthorize.mysql.test.js
 tests/mcpOauthAuthorize.test.js
 tests/mcpOauthClients.test.js

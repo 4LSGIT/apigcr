@@ -241,6 +241,15 @@ d('/mcp for a connected AI app on real MySQL', () => {
     await G.logFinish(ctx, failedId, { outcome: 'error', error: 'NOT_FOUND: ' + 'y'.repeat(900), durationMs: 3 });
     [row] = await q('SELECT outcome, error FROM mcp_call_log WHERE id = ?', [failedId]);
     expect([row.outcome, row.error.length]).toEqual(['error', 500]);
+    // a tool that calls a route (P1b-5): the method, the route, its tier at the start; the route's status at the end — each cut or dropped to its column
+    const getId = await G.logStart(ctx, { tool: 'api_get', args: { path: '/api/cases/5' }, method: 'GET', route: '/api/cases/:id', tier: 0 });
+    await G.logFinish(ctx, getId, { outcome: 'ok', durationMs: 40, httpStatus: 403 });
+    [row] = await q('SELECT * FROM mcp_call_log WHERE id = ?', [getId]);
+    expect(row).toMatchObject({ tool: 'api_get', method: 'GET', route: '/api/cases/:id', tier: 0, outcome: 'ok', http_status: 403, duration_ms: 40 });
+    const longId = await G.logStart(ctx, { tool: 'api_get', args: {}, method: 'M'.repeat(40), route: '/' + 'r'.repeat(900), tier: 'zero', outcome: 'refused', error: 'no' });
+    await G.logFinish(ctx, longId, { outcome: 'refused', durationMs: 0, httpStatus: '200' });
+    [row] = await q('SELECT * FROM mcp_call_log WHERE id = ?', [longId]);
+    expect([row.method.length, row.route.length, row.tier, row.http_status]).toEqual([8, 255, null, null]);
     // closing a row never throws, even with the database gone: the tool has already run
     const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
     await expect(G.logFinish({ db: { query: async () => { throw new Error('gone'); } } }, id, { outcome: 'ok', durationMs: 1 })).resolves.toBeUndefined();

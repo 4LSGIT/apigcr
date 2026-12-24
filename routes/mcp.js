@@ -73,7 +73,7 @@ function toolCtx(req) {
   };
 }
 
-/** The tool context of a CONNECTION: nothing of the client's request but its address and its user-agent text (for the log). */
+/** The tool context of a CONNECTION: nothing of the client's request but its address and its user-agent text — for the log, and named on api_get's loopback call (X-Forwarded-For, User-Agent). */
 function grantCtx(req) {
   return {
     db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, ip: getClientIp(req) || null,   // the address the audit rows use (front-door aware)
@@ -89,7 +89,7 @@ router.post("/mcp", mcpAuth, async (req, res) => {
   // A JSON-RPC BATCH (an array body) would run up to 100 calls at once past the limiter (review r1 S1); protocol
   // 2025-06-18 dropped batching and Claude Code sends none. One message per request.
   if (Array.isArray(req.body)) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'One JSON-RPC message per request — batches are not accepted' }, id: null });
-  const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
+  const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, ...(grant ? { instructions: grantTools.instructionsFor(req.auth) } : {}) });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: grant ? grantTools.definitionsFor(req.auth) : mcpTools.definitionsFor(req.auth) }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => (grant
     ? grantTools.callFor(req.auth, grantCtx(req), r.params.name, r.params.arguments)
