@@ -1805,6 +1805,7 @@ tests/createTaskDedupe.test.js
 tests/csvSafe.test.js
 tests/ctaActions.routes.test.js
 tests/ctaCreateFn.test.js
+tests/ctaEmailSender.test.js
 tests/ctaInputs.test.js
 tests/ctaManager.pane.test.js
 tests/ctaService.test.js

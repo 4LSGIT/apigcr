@@ -428,6 +428,7 @@ router.post('/api/cta/:id/send', guard, require('../services/sendGate').confirmC
 
     let msg;
     try {
+      await ctaLinks.primeSender();   // the default email names the firm
       msg = ctaLinks.composeSend({
         channel,
         token: row.token,
