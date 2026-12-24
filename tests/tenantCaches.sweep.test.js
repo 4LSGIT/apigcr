@@ -74,6 +74,7 @@ test('the sweep reads real files, and its comment stripper keeps code', () => {
 describe('lib/tenantDb.tenantFor', () => {
   test('exactly these callers', () => {
     expect(callers(/tenantFor\(/)).toEqual({
+      'lib/alerting.js': ['return tenantDb.tenantFor(db, what);'],   // T8d-3: whose delivery an alert on a handle nobody handed out is (_ownerOf)
       'lib/hookCredentialHeaders.js': ["const t = require('./tenantDb').tenantFor(db, 'hookCredentialHeaders.configuredHeaderNames', { tenant, caller: configuredHeaderNames });"],
       'lib/internal_functions/db.js': ["return require('../tenantDb').tenantFor(db, fnName, { caller });"],
       'lib/portalCardEngine.js': ["try { slot = `${require('./tenantDb').tenantFor(db, 'portalCardEngine.fireRefusalAlert').id}:${cardKey}`; }"],

@@ -1,0 +1,1348 @@
+{
+ "a route answers 500 as JSON": {
+  "status": 500,
+  "text": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/json/:n",
+     "severity": "error",
+     "title": "500 on GET /seen/json/:n",
+     "message": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen/json/41?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "the same route, another id: the same group": {
+  "status": 500,
+  "text": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/json/:n",
+     "severity": "error",
+     "title": "500 on GET /seen/json/:n",
+     "message": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen/json/42?who=id",
+      "status": 500,
+      "user": 12,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "a route answers 503 as text, an API key": {
+  "status": 503,
+  "text": "plain text 503 (invented)",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/text",
+     "severity": "error",
+     "title": "503 on GET /seen/text",
+     "message": "plain text 503 (invented)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/text?who=key",
+      "status": 503,
+      "user": null,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "a route answers 502 with no body": {
+  "status": 502,
+  "text": "",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/empty",
+     "severity": "error",
+     "title": "502 on GET /seen/empty",
+     "message": "(no body captured)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/empty",
+      "status": 502,
+      "user": null,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "a route throws: the stack, one alert": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/throws/:n",
+     "severity": "error",
+     "title": "500 on GET /seen/throws/:n",
+     "message": "seen boom (invented)\nError: seen boom (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at param (index.js)\n    at param (index.js)\n    at router.process_params (index.js)\n    at next (index.js)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/throws/7?who=user&secret=in-the-query",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "a route calls next(err)": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/next",
+     "severity": "error",
+     "title": "500 on GET /seen/next",
+     "message": "passed on (invented)\nError: passed on (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at next (responseObserver.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/next",
+      "status": 500,
+      "user": null,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "an error after the headers went: both emitters": {
+  "status": 500,
+  "text": "partial",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/sent",
+     "severity": "error",
+     "title": "500 on GET /seen/sent",
+     "message": "after headers (invented)\nError: after headers (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at next (responseObserver.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/sent?who=key",
+      "status": 500,
+      "user": "api_key",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/sent",
+     "severity": "error",
+     "title": "500 on GET /seen/sent",
+     "message": "after headers (invented)\nError: after headers (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at next (responseObserver.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/seen/sent?who=key",
+      "status": 500,
+      "user": null,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "healthz down: not an alert": {
+  "status": 503,
+  "text": "{\"status\":\"down\"}",
+  "alerts": [],
+  "lines": []
+ },
+ "a 4xx error: not an alert": {
+  "status": 418,
+  "text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>Error: not for us<br> &nbsp; &nbsp;at alertTenant1.sites.capture.test.js<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at next (route.js)<br> &nbsp; &nbsp;at Route.dispatch (route.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at next (responseObserver.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at trim_prefix (index.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at jsonParser (json.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at trim_prefix (index.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at next (alertTenant1.sites.capture.test.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at trim_prefix (index.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at expressInit (init.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at trim_prefix (index.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at query (query.js)<br> &nbsp; &nbsp;at Layer.handle [as handle_request] (layer.js)<br> &nbsp; &nbsp;at trim_prefix (index.js)<br> &nbsp; &nbsp;at index.js<br> &nbsp; &nbsp;at router.process_params (index.js)<br> &nbsp; &nbsp;at next (index.js)<br> &nbsp; &nbsp;at router.handle (index.js)<br> &nbsp; &nbsp;at app.handle (application.js)<br> &nbsp; &nbsp;at Server.app (express.js)<br> &nbsp; &nbsp;at Server.emit (node:events)<br> &nbsp; &nbsp;at parserOnIncoming (node:_http_server)<br> &nbsp; &nbsp;at HTTPParser.parserOnHeadersComplete (node:_http_common)</pre>\n</body>\n</html>\n",
+  "alerts": [],
+  "lines": []
+ },
+ "a 200: nothing": {
+  "status": 200,
+  "text": "{\"ok\":true}",
+  "alerts": [],
+  "lines": []
+ },
+ "a malformed JSON body: 400, a log line, no alert": {
+  "status": 400,
+  "text": "{\"error\":\"Unexpected end of JSON input\"}",
+  "alerts": [],
+  "lines": [
+   [
+    "warn",
+    "{\"severity\":\"WARNING\",\"message\":\"[client-body] 400 entity.parse.failed POST /seen/body\",\"clientBodyError\":{\"status\":400,\"type\":\"entity.parse.failed\",\"method\":\"POST\",\"path\":\"/seen/body\",\"contentType\":\"application/json\",\"contentEncoding\":null,\"contentLength\":null,\"userAgent\":null,\"ip\":\"127.0.0.1\"}}"
+   ]
+  ]
+ },
+ "a throw before the observer: errorMiddleware alerts": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early/:n",
+     "severity": "error",
+     "title": "500 on GET /early/:n",
+     "message": "early boom (invented)\nError: early boom (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at param (index.js)\n    at param (index.js)\n    at router.process_params (index.js)\n    at next (index.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early/9?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "the same, by an API key": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early/:n",
+     "severity": "error",
+     "title": "500 on GET /early/:n",
+     "message": "early boom (invented)\nError: early boom (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at param (index.js)\n    at param (index.js)\n    at router.process_params (index.js)\n    at next (index.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early/10?who=key",
+      "status": 500,
+      "user": "api_key",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "a 503 thrown by a mounted middleware, a numeric segment": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/gate/:id/abc",
+     "severity": "error",
+     "title": "500 on GET /gate/:id/abc",
+     "message": "gate boom (invented)\nError: gate boom (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at trim_prefix (index.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at trim_prefix (index.js)\n    at index.js",
+     "context": {
+      "method": "GET",
+      "path": "/gate/123/abc?who=id",
+      "status": 503,
+      "user": 12,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "no tenant on the request: a route answers 500": {
+  "status": 500,
+  "text": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen/json/:n",
+     "severity": "error",
+     "title": "500 on GET /seen/json/:n",
+     "message": "{\"error\":\"nope\",\"detail\":\"invented detail\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen/json/43?t=none",
+      "status": 500,
+      "user": null,
+      "tenant": null
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "no tenant on the request: a throw before the observer": {
+  "status": 500,
+  "text": "{\"error\":\"internal error\"}",
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early/:n",
+     "severity": "error",
+     "title": "500 on GET /early/:n",
+     "message": "early boom (invented)\nError: early boom (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at param (index.js)\n    at param (index.js)\n    at router.process_params (index.js)\n    at next (index.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early/11?t=none",
+      "status": 500,
+      "user": null,
+      "tenant": null
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "the observer's storm": {
+  "statuses": [
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500
+  ],
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500 on GET /seen-storm",
+     "message": "{\"error\":\"storm\"}",
+     "context": {
+      "method": "GET",
+      "path": "/seen-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500_suppressed",
+     "group_key": "route_500:/seen-storm",
+     "severity": "error",
+     "title": "500s on GET /seen-storm suppressed",
+     "message": "further 500s on this route suppressed this hour (per-instance cap)",
+     "context": {
+      "method": "GET",
+      "routeKey": "/seen-storm",
+      "cap": 20,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "errorMiddleware's storm": {
+  "statuses": [
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500
+  ],
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500 on GET /early-storm",
+     "message": "early storm (invented)\nError: early storm (invented)\n    at alertTenant1.sites.capture.test.js\n    at Layer.handle [as handle_request] (layer.js)\n    at next (route.js)\n    at Route.dispatch (route.js)\n    at Layer.handle [as handle_request] (layer.js)\n    at index.js\n    at router.process_params (index.js)\n    at next (index.js)\n    at jsonParser (json.js)\n    at Layer.handle [as handle_request] (layer.js)",
+     "context": {
+      "method": "GET",
+      "path": "/early-storm?who=user",
+      "status": 500,
+      "user": "jdoe",
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   },
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "route_500_suppressed",
+     "group_key": "route_500:/early-storm",
+     "severity": "error",
+     "title": "500s on GET /early-storm suppressed",
+     "message": "further 500s on this route suppressed this hour (per-instance cap)",
+     "context": {
+      "method": "GET",
+      "routeKey": "/early-storm",
+      "cap": 20,
+      "tenant": {
+       "id": 1,
+       "slug": "4lsg"
+      }
+     }
+    }
+   }
+  ],
+  "lines": []
+ },
+ "the observer's storm with no tenant shares the route's budget: already silent": {
+  "statuses": [
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500,
+   500
+  ],
+  "alerts": [],
+  "lines": []
+ }
+}

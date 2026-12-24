@@ -511,11 +511,14 @@ time-limited), never a bypass account.
   tick then meets the ingest lock and skips). The process log is the
   platform's and holds every tenant's error text and, for a refused spooled
   hook event, its payload. For the
-  async and `yc_master` slices: the 5xx alert `group_key` and storm cap are
-  per route, not per tenant; another tenant's 5xx alert (response body, path,
-  stack) lands in the platform sink, which is 4LSG's database until
-  `yc_master`, so no second tenant before that; `guestCode` keeps the sink it
-  was handed at boot; `tenantDb.tenantOf` is last-write-wins, so the pool
+  async and `yc_master` slices (the alert items closed by T8d-3: a 5xx or a
+  process fault met for another tenant reaches the platform sink as a code,
+  its text goes to that tenant's own database, the storm cap is per tenant,
+  and `guestCode` asks for the sink at each alert — AI_CONTEXT §40. Left from
+  it: one last-resort page per tenant per 15 min has no cap across tenants;
+  the page's body cannot say which tenant; `sendGate.check` still answers a
+  `later` send "go" when a tenant's zone throws, for every caller but the
+  alert digest): `tenantDb.tenantOf` is last-write-wins, so the pool
   factory must refuse to hand one handle to two tenants (today
   `startup/dbReport.js` exports the read-only pool itself when its account is
   unset); a read-only or report pool module that throws at require is an

@@ -50,7 +50,7 @@ const FILES = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'serve
 const DECL = /^(?:const|let|var) ([A-Za-z_$][\w$]*)\s*=\s*new (?:Map|Set|WeakMap|WeakSet)\(\s*\)|^let ([A-Za-z_$][\w$]*)\s*(?:=|;)/gm;
 
 const STATE = {
-  'lib/alertLastResort.js': { lastSentAt: 'P', unsetLogged: 'P' },
+  'lib/alertLastResort.js': { lastSentAt: 'P', tenantSentAt: 'T', unsetLogged: 'P' },   // T8d-3: the platform's slot, and one per tenant id (tests/alertLastResort.tenants.test.js)
   'lib/apiKeys.js': { cache: 'T', touched: 'T' },
   'lib/appBuild.js': { mtime: 'P', minCache: 'P', minInflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
   'lib/auth.jwtOrApiKey.js': { lastForcedRefreshAt: 'T' },
@@ -58,13 +58,13 @@ const STATE = {
   'lib/bookShell.js': { cached: 'P' },
   'lib/caseyPrompt.js': { built: 'P' },
   'lib/caseyWebLookup.js': { defaultsCompiled: 'P' },
-  'lib/errorMiddleware.js': { stormState: 'O' },
+  'lib/errorMiddleware.js': { stormState: 'T' },   // T8d-3: keyed `t<id>:<route code>` for every tenant but the implicit one, whose key stays the bare routeKey (tests/alertSplit.twoTenants.test.js)
   'lib/firmConfig.js': { states: 'T', viaTenantDb: 'P' },
   'lib/firmTime.js': { known: 'P' },   // which zone STRINGS are valid — a fact about the runtime, the same for every tenant; never a tenant's zone
   // T8c: overlapAlerted — claiming tenant ids already alerted (the platform's alert, once per process);
   // refusalLogged — the throttle of the gate's own refusal log line
   'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P', overlapAlerted: 'P', refusalLogged: 'P' },
-  'lib/guestCode.js': { activeTotal: 'P', alertDb: 'O' },
+  'lib/guestCode.js': { activeTotal: 'P', alertSink: 'P' },   // T8d-3: a resolver asked at each alert, not a handle kept from boot; the alert is the platform's fact — lane, counts, thresholds (tests/guestCodeAlertSink.test.js)
   'lib/healthProbe.js': { last: 'P', inflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
   'lib/hookCredentialHeaders.js': { unions: 'T' },
   'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
@@ -161,8 +161,6 @@ test('the OPEN rows are exactly these — one more is a report, one fewer is a c
   const open = [];
   for (const [f, o] of Object.entries(STATE)) for (const [n, c] of Object.entries(o)) if (c === 'O') open.push(`${f}:${n}`);
   expect(open.sort()).toEqual([
-    'lib/errorMiddleware.js:stormState',                 // 5xx storm counters by route, all tenants together (T4 spec: not in T4b)
-    'lib/guestCode.js:alertDb',                          // set once at boot to platformDb(): every tenant's sandbox alerts land in the implicit tenant's system_alerts
     'routes/badge-ask-route.js:lastWav',                 // the last capture, served back to whoever asks
     'services/videoService.js:_jsonOverlapsSupported',   // a fact about ONE database's engine, asked once per process (T4 spec: not in T4b)
   ]);

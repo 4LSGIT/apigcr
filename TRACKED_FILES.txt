@@ -1540,8 +1540,13 @@ tests/aiService.stream.test.js
 tests/aiService.wai.test.js
 tests/aiServiceConverse.test.js
 tests/aimatch.service.test.js
+tests/alertDelivery.twoTenants.test.js
+tests/alertLastResort.tenants.test.js
 tests/alertLastResort.test.js
 tests/alertSink.tenant.test.js
+tests/alertSplit.twoTenants.test.js
+tests/alertTenant1.delivery.capture.test.js
+tests/alertTenant1.sites.capture.test.js
 tests/alertingDigestCta.test.js
 tests/alertingLastResort.test.js
 tests/alertingSmsCooldown.test.js
@@ -1953,6 +1958,8 @@ tests/firmTime.test.js
 tests/firmTimeSql.mysql.test.js
 tests/firmTimeSql.test.js
 tests/firmZone.sweep.test.js
+tests/fixtures/alertTenant1.delivery.base.json
+tests/fixtures/alertTenant1.sites.base.json
 tests/fixtures/apptColumns.s3b.json
 tests/fixtures/calendar_item_types.seed.json
 tests/fixtures/caseColumns.s3a.json
@@ -1973,6 +1980,7 @@ tests/fixtures/ingestRuleTestRoutes.golden.json
 tests/fixtures/intake_cards_definition.json
 tests/fixtures/noAmbientProbe.fixture.js
 tests/fixtures/noAmbientSites.fixture.js
+tests/fixtures/processGuards.base.json
 tests/fixtures/quick_notes_slice2_definition.json
 tests/fixtures/ses-events/bounce-multi.assumed.json
 tests/fixtures/ses-events/bounce-permanent.json
@@ -2081,6 +2089,7 @@ tests/frontDoorScript.test.js
 tests/frontDoorWorker.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
+tests/guestCodeAlertSink.test.js
 tests/guestCodeLanes.test.js
 tests/healthProbe.test.js
 tests/healthz.chain.test.js
@@ -2384,6 +2393,7 @@ tests/pipelineMoveCandidates.test.js
 tests/pipelineR15RuleSeeds.test.js
 tests/pipelineRequirementsRoute.test.js
 tests/pipelineService.test.js
+tests/platformDb.provisioning.test.js
 tests/platformDb.test.js
 tests/portalAccessAdmin.test.js
 tests/portalAuth.test.js
@@ -2401,6 +2411,8 @@ tests/portalHome.test.js
 tests/portalNextSteps.test.js
 tests/prefillFieldsUi.test.js
 tests/processAlertMeta.test.js
+tests/processGuards.capture.test.js
+tests/processGuards.twoTenants.test.js
 tests/processJobs.longJobConnection.test.js
 tests/processJobs.settingRefs.test.js
 tests/processJobs.targeted.test.js

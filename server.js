@@ -241,31 +241,58 @@ app.use(require("./lib/responseObserver")());
 // Process-level guards — registered once. unhandledRejection is the ONLY
 // thing that catches async route handlers without try/catch (Express 4
 // never routes those rejections to error middleware).
+//
+// WHAT THE PLATFORM SINK IS TOLD (T8d-3, lib/platformDb.js about()): a guard
+// runs in whatever tenant the fault surfaced in, or in none. Met in the
+// implicit tenant — or in none while the registry holds one tenant — the alert
+// carries the stack, as it always did. Met in any other tenant, or in none
+// while two exist, the sink gets a CODE and that tenant's id, in a group of
+// its own, and the stack stays in the process log below (the two
+// console.error lines): it can quote that firm's rows.
+// Nothing is written to that tenant's own database from here: a guard's
+// ambient can be another request's (lib/tenant.js, THE OTHER HAZARD). An
+// exception is thrown from a callback — a timer, a socket, a child — and a
+// rejection handler runs in the context where the promise was REJECTED, so a
+// promise made for one tenant and rejected from another's callback names the
+// wrong one (measured, node 24). The platform's alert is raised on the
+// platform's handle whatever the ambient is, and lib/alerting.js delivers a
+// critical as the handle's owner: an uncaught exception pages the operator
+// with two tenants as with one.
 if (!global.__ycProcessGuards) {
   global.__ycProcessGuards = true;
   const processMeta = processAlertMeta({ build: appBuild.build });
+  const platformSink = require("./lib/platformDb");
+  const codedFault = (kind, severity, what, fault, who) => ({
+    source: "app", kind, severity,
+    group_key: `${processMeta.groupKey(kind)}:t${who.tenantId === null ? "-" : who.tenantId}`,
+    title: `[${processMeta.environment}] ${what} (${who.tenantId === null ? "no tenant in context" : `tenant ${who.tenantId}`})`,
+    message: `code ${platformSink.codeOf(fault)}; ${who.tenantId === null ? "no tenant in context" : `tenant ${who.tenantId}`}. The text of the fault is in the process log, not here.`,
+    context: { ...processMeta.context, code: platformSink.codeOf(fault), tenant_id: who.tenantId },
+  });
   process.on("unhandledRejection", (reason) => {
     try {
-      alert(platformDb(), {
+      const who = platformSink.about(tenant.current());
+      alert(platformDb(), who.full ? {
         source: "app", kind: "unhandled_rejection", severity: "error",
         group_key: processMeta.groupKey("unhandled_rejection"),
         title: `[${processMeta.environment}] Unhandled promise rejection`,
         message: reason?.stack || String(reason),
         context: processMeta.context,
-      });
+      } : codedFault("unhandled_rejection", "error", "Unhandled promise rejection", reason, who));
     } catch (_) {}
     console.error("[unhandledRejection]", reason);
     // do NOT exit — the process is still coherent; the request just hangs.
   });
   process.on("uncaughtException", (err) => {
     try {
-      alert(platformDb(), {
+      const who = platformSink.about(tenant.current());
+      alert(platformDb(), who.full ? {
         source: "app", kind: "uncaught_exception", severity: "critical",
         group_key: processMeta.groupKey("uncaught_exception"),
         title: `[${processMeta.environment}] Uncaught exception`,
         message: err?.stack || String(err),
         context: processMeta.context,
-      });
+      } : codedFault("uncaught_exception", "critical", "Uncaught exception", err, who));
     } catch (_) {}
     console.error("[uncaughtException]", err);
     // Continuing after an uncaught exception is unsafe; Cloud Run restarts

@@ -97,12 +97,12 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
-  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
-  tenantDb: ['lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
+  tenant: ['lib/alerting.js', 'lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  tenantDb: ['lib/alerting.js', 'lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
   // T8c: lib/frontDoor.js raises one alert there (a name tenant 1 and another tenant both hold) — ids only
-  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  platformDb: ['lib/alerting.js', 'lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/guestCode.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
@@ -134,11 +134,11 @@ const PROP_READERS = {
     'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
     'tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,',
   ],
-  'lib/responseObserver.js': [
-    'const tenantOfReq = (req) => (req.tenant ? { id: req.tenant.id, slug: req.tenant.slug } : null);',
-  ],
+  // T8d-3: one place raises a 5xx for both emitters (raise5xx) — whose request it was decides what the platform sink is told
   'lib/errorMiddleware.js': [
     'const tenantOfReq = (req) => (req.tenant ? { id: req.tenant.id, slug: req.tenant.slug } : null);',
+    'const who = sink.about(req.tenant);',
+    "sink.raise(req.tenant, verdict === 'final' ? suppressed : full, coded, seams);",
   ],
   // T3: the upload's busboy callbacks run in the connection's context — the route re-enters the tenant itself
   'routes/api.assets.js': [
@@ -381,7 +381,9 @@ test('the ambient is read by lib/tenantDb.js alone, in tenantFor() — and servi
     const hits = code.match(/\btenants?\.(current|must)\s*\(/g);
     if (hits) readers.push([rel, hits]);
   }
-  expect(readers).toEqual([['lib/tenantDb.js', ['tenants.current(', 'tenants.must(']]]);
+  // T8d-3: server.js's two process guards read it too — a guard has no request and no handle, and what the
+  // platform sink may be told depends on whose work the fault surfaced in (lib/platformDb.js about())
+  expect(readers).toEqual([['lib/tenantDb.js', ['tenants.current(', 'tenants.must(']], ['server.js', ['tenant.current(', 'tenant.current(']]]);
   const tdb = fs.readFileSync(path.join(ROOT, 'lib/tenantDb.js'), 'utf8');
   const helper = tdb.slice(tdb.indexOf('function tenantFor(handle, what, opts) {'), tdb.indexOf('\n}\n', tdb.indexOf('function tenantFor(handle, what, opts) {')));
   expect(helper).toMatch(/const ambient = tenants\.current\(\);/);
@@ -570,12 +572,16 @@ test('lib/tenantDb.js: the getters never read the ambient — the tenant is thei
   expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record']);
 });
 
-test('server.js is handed the tenant once (the entry) and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
+test('server.js is handed the tenant once (the entry) and enters twice; it reads the ambient in its two process guards alone; every database it touches is asked for by tenant or is the platform sink', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   // tenant.all: the host list is primed per registry tenant at load (T3)
   // T8c: no tenant.resolveHost — the tenant is what lib/frontDoor.js's entry hands in
-  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.countNoAmbient', 'tenant.run', 'tenant.run', 'tenant.all']);
+  // T8d-3: tenant.current — the two process guards, each once
+  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.countNoAmbient', 'tenant.run', 'tenant.run', 'tenant.all', 'tenant.current', 'tenant.current']);
+  expect(code.match(/tenant\.current\(\)/g)).toHaveLength(2);
+  expect(code).toContain('process.on("unhandledRejection", (reason) => {\n    try {\n      const who = platformSink.about(tenant.current());');
+  expect(code).toContain('process.on("uncaughtException", (err) => {\n    try {\n      const who = platformSink.about(tenant.current());');
   expect(code.match(/\bfrontDoor\.\w+/g)).toEqual(['frontDoor.tenantEntry']);
   expect(code).toContain('const enterTenant = frontDoor.tenantEntry();\napp.use((req, res, next) => {\n  enterTenant(req, res, (t) => {\n    req.tenant = t;\n    tenant.run(req.tenant, next);\n  });\n});');
   expect(code).toContain('for (const t of tenant.all()) require("./lib/publicHosts").prime(t);');
@@ -589,14 +595,16 @@ test('server.js is handed the tenant once (the entry) and enters twice; it reads
   expect(code.match(/\btenantDb\.\w+\([^)]*\)/g)).toEqual(['tenantDb.getDb(req.tenant)']);
   // the build floor is a platform value: no handle is passed (T3)
   expect(code.match(/appBuild\.refreshMinBuild\([^)]*\)/g)).toEqual(['appBuild.refreshMinBuild()']);
-  // platformDb(): the two process guards (`alert(platformDb(), {`) and ONE bare
+  // platformDb(): the two process guards (`alert(platformDb(), who.full ? {` — T8d-3: the alert with its
+  // text, or the coded one; neither guard writes to a tenant's own database, so no platformSink.raise) and ONE bare
   // statement at load, above everything, so a pool module that throws stops
   // the boot (tests/serverBoot.failFast.test.js). Its value is never kept.
-  expect(code.match(/[^\n]*platformDb\(\)[^\n]*/g)).toEqual(['platformDb();', '      alert(platformDb(), {', '      alert(platformDb(), {']);
+  expect(code.match(/[^\n]*platformDb\(\)[^\n]*/g)).toEqual(['platformDb();', '      alert(platformDb(), who.full ? {', '      alert(platformDb(), who.full ? {']);
+  expect(code.match(/platformSink\.\w+/g)).toEqual(['platformSink.codeOf', 'platformSink.codeOf', 'platformSink.about', 'platformSink.about']);
   expect(code.indexOf('\nplatformDb();\n')).toBeGreaterThan(-1);
   expect(code.indexOf('\nplatformDb();\n')).toBeLessThan(code.indexOf('const app = express();'));
   expect(code).not.toMatch(/=\s*platformDb\(/);
-  expect(code).not.toMatch(/\.(current|must)\s*\(/);
+  expect(code.match(/\.(current|must)\s*\(/g)).toEqual(['.current(', '.current(']);   // T8d-3: the two guards, above
   // req.db: assigned once, from the request's tenant
   expect(code.match(/req\.db\s*=[^;]*;/g)).toEqual(['req.db = tenantDb.getDb(req.tenant);']);
 });
@@ -820,7 +828,7 @@ describe('T8c: who decides which tenant a request is entered as', () => {
     expect(where(/resolveHost/)).toEqual({});
   });
 
-  test('the registry\'s answer for a name (ownerOfHost) and the one-tenant answer (soleOrNull) are read by lib/frontDoor.js alone', () => {
+  test('the registry\'s answer for a name (ownerOfHost) is read by lib/frontDoor.js alone; the one-tenant answer (soleOrNull) by it and lib/platformDb.js about()', () => {
     expect(where(/\bownerOfHost\(/)).toEqual({
       'lib/frontDoor.js': ['const owner = registry().ownerOfHost(name);'],
       'lib/tenant.js': ['function ownerOfHost(host) {'],
@@ -830,6 +838,8 @@ describe('T8c: who decides which tenant a request is entered as', () => {
         "if (st.claimedDoor && reg.soleOrNull() === null) return { kind: 'unavailable', reason: 'door_claim_unverified' };",
         "if (reg.soleOrNull() === null && onLoopback()) return refusal('loopback_call_names_no_tenant');",
       ],
+      // T8d-3: what the platform sink may be told of a fault nobody owns — the same count currentOrOnly uses, asked without the tally
+      'lib/platformDb.js': ['if (t === null || t === undefined) return { full: tenant.soleOrNull() !== null, tenantId: null };'],
       'lib/tenant.js': ['function soleOrNull() {'],
     });
   });

@@ -1,0 +1,4036 @@
+{
+ "alert | an error: a row and its state, nothing sent": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "app",
+     "route_500",
+     "route_500:/api/cases/:id",
+     "error",
+     "500 on GET /api/cases/:id",
+     "Error: boom\n    at handler",
+     "{\"method\":\"GET\",\"path\":\"/api/cases/7\",\"status\":500,\"user\":\"jdoe\",\"tenant\":{\"id\":1,\"slug\":\"4lsg\"}}",
+     null,
+     null,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "route_500:/api/cases/:id"
+    ]
+   ]
+  ]
+ },
+ "alert | a warning whose dedup_key is already there: nothing more": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "app",
+     "route_500",
+     "route_500:/api/cases/:id",
+     "warning",
+     "500 on GET /api/cases/:id",
+     "Error: boom\n    at handler",
+     "{\"method\":\"GET\",\"path\":\"/api/cases/7\",\"status\":500,\"user\":\"jdoe\",\"tenant\":{\"id\":1,\"slug\":\"4lsg\"}}",
+     null,
+     null,
+     "app:route_500:once"
+    ]
+   ]
+  ]
+ },
+ "alert | a row missing its title: logged, nothing written": {
+  "returned": null,
+  "events": [
+   [
+    "error",
+    "[alerting] alert() insert failed: alert() requires source, kind, group_key, title"
+   ]
+  ]
+ },
+ "alert | a critical: buttons minted, emailed, stamped": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "critical workflow:12",
+     "prompt": "Critical alert — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1867 chars, sha256 9b3116bc834f43e1e2cabf080c6c4c5f6934b3e88f8776995f9ce46b7702d60a> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 1, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "workflow:12"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical with no SU: emailed without buttons": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1187 chars, sha256 8479c337d6bc90c3c51d01fa673b1b8ec701bd3674cd0fc5dd4c22caa8edbdbf> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 1, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "workflow:12"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical with no alert_from_email: the automations sender": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "critical workflow:12",
+     "prompt": "Critical alert — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "auto@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1867 chars, sha256 9b3116bc834f43e1e2cabf080c6c4c5f6934b3e88f8776995f9ce46b7702d60a> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 1, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "workflow:12"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical, email fails: texted": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "critical workflow:12",
+     "prompt": "Critical alert — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1867 chars, sha256 9b3116bc834f43e1e2cabf080c6c4c5f6934b3e88f8776995f9ce46b7702d60a> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "error",
+    "[alerting] sendAlertEmail failed: connect ETIMEDOUT (invented relay)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_critical_sms_to"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "sms_staff_from"
+    ]
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550100",
+    "YisraCase CRITICAL: Workflow 12 looped <fast> (workflow:12)",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550101",
+    "YisraCase CRITICAL: Workflow 12 looped <fast> (workflow:12)",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 1, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "workflow:12"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical, email and text fail: the last resort": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "critical workflow:12",
+     "prompt": "Critical alert — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1867 chars, sha256 9b3116bc834f43e1e2cabf080c6c4c5f6934b3e88f8776995f9ce46b7702d60a> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "error",
+    "[alerting] sendAlertEmail failed: connect ETIMEDOUT (invented relay)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_critical_sms_to"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "sms_staff_from"
+    ]
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550100",
+    "YisraCase CRITICAL: Workflow 12 looped <fast> (workflow:12)",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "error",
+    "[alerting] SMS fallback to +12485550100 failed: provider 503 (invented)"
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550101",
+    "YisraCase CRITICAL: Workflow 12 looped <fast> (workflow:12)",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "error",
+    "[alerting] SMS fallback to +12485550101 failed: provider 503 (invented)"
+   ],
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "email_and_sms_failed",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": false
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] email_and_sms_failed: sent status=200"
+   ]
+  ]
+ },
+ "alert | a critical with no recipients and no number: the last resort": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT created_at FROM system_alerts WHERE id = ?",
+    [
+     77
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "critical workflow:12",
+     "prompt": "Critical alert — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-critical"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "warn",
+    "[alerting] alert_recipients is empty — cannot send alert email"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_critical_sms_to"
+    ]
+   ],
+   [
+    "warn",
+    "[alerting] alert_critical_sms_to is empty — SMS fallback skipped"
+   ],
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "email_and_sms_failed",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": false
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] email_and_sms_failed: sent status=200"
+   ]
+  ]
+ },
+ "alert | a critical alerted ten minutes ago: throttled": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "workflow:12"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT last_alerted_at FROM alert_state WHERE group_key = ?",
+    [
+     "workflow:12"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical whose dedup_key is already there: nothing sent": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     "workflow:runaway:345"
+    ]
+   ]
+  ]
+ },
+ "alert | a critical whose insert throws: still emailed, not stamped": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "error",
+    "[alerting] alert() insert failed: system_alerts is locked (invented)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] CRITICAL: Workflow 12 looped <fast>",
+     "html": "<1187 chars, sha256 8479c337d6bc90c3c51d01fa673b1b8ec701bd3674cd0fc5dd4c22caa8edbdbf> \n      <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:640px\">\n        <h2 style=\"margin:0 0 8px;font-size:",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ]
+  ]
+ },
+ "alert | a critical on a database that is down: the last resort": {
+  "returned": null,
+  "events": [
+   [
+    "q",
+    "platform",
+    "INSERT INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "workflow",
+     "runaway_loop",
+     "workflow:12",
+     "critical",
+     "Workflow 12 looped <fast>",
+     "Invented client \"Jane Roe\" — 480 steps",
+     "{\"workflow_id\":12,\"execution_id\":345}",
+     "workflow_executions",
+     345,
+     null
+    ]
+   ],
+   [
+    "error",
+    "[alerting] alert() insert failed: connect ECONNREFUSED (invented)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "error",
+    "[alerting] sendAlertEmail failed: connect ECONNREFUSED (invented)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_critical_sms_to"
+    ]
+   ],
+   [
+    "error",
+    "[alerting] smsFallback failed: connect ECONNREFUSED (invented)"
+   ],
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "email_and_sms_failed",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": false
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] email_and_sms_failed: sent status=200"
+   ]
+  ]
+ },
+ "sweep | scan, record, digest, stamp, heartbeat": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 2,
+   "groups_suppressed": 1,
+   "warnings_included": 1,
+   "email_sent": true,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":10,\"job_result_id\":20,\"seq_log_id\":30,\"hook_exec_id\":41,\"email_ingest_id\":50,\"phone_ingest_id\":60,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id IN (?)",
+    [
+     [
+      501,
+      502,
+      503
+     ]
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "hook:intake-form",
+     "workflow:12",
+     "guest_code_saturated:hooks"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "alert_last_sweep_at",
+     "<iso>"
+    ]
+   ]
+  ]
+ },
+ "sweep | the digest email fails: one text, its stamp, no heartbeat": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 0,
+   "groups_suppressed": 1,
+   "warnings_included": 0,
+   "email_sent": false,
+   "sms_fallback_used": true,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":10,\"job_result_id\":20,\"seq_log_id\":30,\"hook_exec_id\":41,\"email_ingest_id\":50,\"phone_ingest_id\":60,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "error",
+    "[alerting] sendAlertEmail failed: connect ETIMEDOUT (invented relay)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_sms_fallback_last_at"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_critical_sms_to"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "sms_staff_from"
+    ]
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550100",
+    "YisraCase: alert email delivery failed. 2 alerts pending.",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "sms",
+    "platform",
+    "+12485550199",
+    "+12485550101",
+    "YisraCase: alert email delivery failed. 2 alerts pending.",
+    {
+     "sentBy": 0,
+     "purpose": "alert"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "alert_sms_fallback_last_at",
+     "<iso>"
+    ]
+   ]
+  ]
+ },
+ "sweep | the digest email fails within the text cooldown: no text": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 0,
+   "groups_suppressed": 1,
+   "warnings_included": 0,
+   "email_sent": false,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": true,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":10,\"job_result_id\":20,\"seq_log_id\":30,\"hook_exec_id\":41,\"email_ingest_id\":50,\"phone_ingest_id\":60,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "error",
+    "[alerting] sendAlertEmail failed: connect ETIMEDOUT (invented relay)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_sms_fallback_last_at"
+    ]
+   ],
+   [
+    "warn",
+    "[alerting] digest email failed (2 pending); SMS fallback sent 5 min ago — not texting again yet"
+   ]
+  ]
+ },
+ "sweep | the firm is closed: the digest is held": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 0,
+   "groups_suppressed": 1,
+   "warnings_included": 0,
+   "email_sent": false,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   },
+   "digest_held_until": "<iso>"
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":10,\"job_result_id\":20,\"seq_log_id\":30,\"hook_exec_id\":41,\"email_ingest_id\":50,\"phone_ingest_id\":60,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "alert_last_sweep_at",
+     "<iso>"
+    ]
+   ]
+  ]
+ },
+ "sweep | the closed-day question fails: the digest goes": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 2,
+   "groups_suppressed": 1,
+   "warnings_included": 1,
+   "email_sent": true,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":10,\"job_result_id\":20,\"seq_log_id\":30,\"hook_exec_id\":41,\"email_ingest_id\":50,\"phone_ingest_id\":60,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "error",
+    "[alerting] closed-day check failed (sending): the closed-day question failed (invented)"
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id IN (?)",
+    [
+     [
+      501,
+      502,
+      503
+     ]
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "hook:intake-form",
+     "workflow:12",
+     "guest_code_saturated:hooks"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "alert_last_sweep_at",
+     "<iso>"
+    ]
+   ]
+  ]
+ },
+ "sweep | a scanner throws: a scan_error row, the rest goes on": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": null,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 0,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 2,
+   "groups_suppressed": 1,
+   "warnings_included": 1,
+   "email_sent": true,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "error",
+    "[alerting] scan for source 'hook' failed: hook_executions is gone (invented)"
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "sweep",
+     "scan_error",
+     "sweep:hook",
+     "error",
+     "Error sweep: 'hook' scan failed",
+     "hook_executions is gone (invented)",
+     "{\"source\":\"hook\",\"watermark_key\":\"hook_exec_id\",\"watermark_value\":40}",
+     null,
+     null,
+     "sweep:scan_error:hook:<day>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "sweep:hook"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id IN (?)",
+    [
+     [
+      501,
+      502,
+      503
+     ]
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "hook:intake-form",
+     "workflow:12",
+     "guest_code_saturated:hooks"
+    ]
+   ]
+  ]
+ },
+ "sweep | a dry run: nothing written, nothing sent": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 2,
+   "groups_suppressed": 1,
+   "warnings_included": 1,
+   "email_sent": false,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": true,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     10
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     20
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     30
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     40
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     50
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     60
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ]
+  ]
+ },
+ "sweep | no watermark yet: initialized and persisted": {
+  "returned": {
+   "scanned": {
+    "workflow": 0,
+    "scheduled_job": 0,
+    "sequence": 0,
+    "hook": 1,
+    "email_ingest": 0,
+    "phone_ingest": 0,
+    "campaign": 0,
+    "oauth": 0,
+    "stuck_executions": 0,
+    "stuck_enrollments": 0,
+    "start_latency": 0
+   },
+   "new_alerts": 1,
+   "opened": 0,
+   "closed": 0,
+   "groups_digested": 2,
+   "groups_suppressed": 1,
+   "warnings_included": 1,
+   "email_sent": true,
+   "sms_fallback_used": false,
+   "sms_fallback_suppressed": false,
+   "dry_run": false,
+   "start_latency": {
+    "opened": 0,
+    "closed": 0,
+    "breachRate": null,
+    "sampleSize": 0,
+    "breaches": 0,
+    "skipped": "below_min_sample",
+    "alreadyOpen": false
+   }
+  },
+  "events": [
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "error_sweep_state"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `workflow_execution_steps`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `job_results`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `sequence_step_log`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `hook_executions`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `email_ingest_executions`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT COALESCE(MAX(id), 0) AS m FROM `phone_ingest_executions`",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":7,\"job_result_id\":7,\"seq_log_id\":7,\"hook_exec_id\":7,\"email_ingest_id\":7,\"phone_ingest_id\":7,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 597913ead5b9452fbcbe5017fb35f7a0acc0d05e81b17c7e90492c7c643b1871> SELECT s.id, s.workflow_execution_id, s.step_number, s.error_message, s.executed_at, e.workflow_id, e.status AS exec_sta",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<397 chars, sha256 3b7557a881d973302f92ef0d1e28a9a8918cb3641b512043ec329aa0e95e3246> SELECT r.id, r.job_id, r.attempt, r.error_message, r.executed_at, j.name AS job_name, j.status AS job_status, j.max_atte",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT MAX(id) AS m FROM ( SELECT id FROM job_results WHERE status='failed' AND id > ? ORDER BY id LIMIT 500 ) t",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<316 chars, sha256 476967ce8e7144850e0dc6d409020e3ea826383525e964d68991cc6f31fab380> SELECT l.id, l.enrollment_id, l.step_number, l.error_message, l.executed_at, en.template_id, t.name AS template_name FRO",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, hook_id, slug, status, error, created_at FROM hook_executions WHERE status IN ('failed','partial') AND id > ? ORDER BY id LIMIT 500",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT IGNORE INTO system_alerts (source, kind, group_key, severity, title, message, context, ref_table, ref_id, dedup_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [
+     "hook",
+     "delivery_failed",
+     "hook:intake-form",
+     "error",
+     "Hook 'intake-form' delivery failed",
+     "target 2: HTTP 500",
+     "{\"hook_id\":3,\"slug\":\"intake-form\",\"status\":\"failed\"}",
+     "hook_executions",
+     41,
+     "hook:delivery_failed:hook_executions:41"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count) VALUES (?, NOW(), NOW(), 1) ON DUPLICATE KEY UPDATE last_seen = NOW(), occurrence_count = occurrence_count + 1",
+    [
+     "hook:intake-form"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "error_sweep_state",
+     "{\"wf_step_id\":7,\"job_result_id\":7,\"seq_log_id\":7,\"hook_exec_id\":41,\"email_ingest_id\":7,\"phone_ingest_id\":7,\"campaign_sent_at\":\"<ts>\"}"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, source_id, message_id, status, error, metadata, remote_ip, created_at FROM email_ingest_executions WHERE id > ? AND (status IN ('error','auth_failed','validation_failed') OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, event_log_id, status, error, metadata, created_at FROM phone_ingest_executions WHERE id > ? AND (status = 'error' OR action_failure_count > 0) ORDER BY id LIMIT 500",
+    [
+     7
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT result_id, campaign_id, contact_id, status, error, sent_at FROM campaign_results WHERE status = 'failed' AND sent_at >= ? ORDER BY sent_at LIMIT 500",
+    [
+     "<ts>"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, name, oauth_last_error, oauth_last_error_at FROM credentials WHERE type = 'oauth2' AND oauth_status = 'refresh_failed'",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'oauth' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<478 chars, sha256 4a78f9c52804cc0a5fa148fdd3295b5cf828261b601a5f5580f0dca3be2eb05e> SELECT e.id, e.workflow_id, e.status, e.current_step_number, e.steps_executed_count, e.updated_at, w.name AS workflow_na",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'workflow' AND kind = 'execution_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<864 chars, sha256 9c221d4d76a7bc0f14ff04f2139eefcfbb8ea074ac34efbb697c3ec3a90b80e3> SELECT s.* FROM ( SELECT e.id, e.template_id, e.contact_id, e.appt_id, e.current_step, e.total_steps, t.name AS template",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id, group_key FROM system_alerts WHERE source = 'sequence' AND kind = 'enrollment_stuck' AND resolved_at IS NULL",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "<633 chars, sha256 3ccfa855ad11b7ec5f25eb9941572797253c173532b5ef575baa1f306f3ee265> SELECT t.workflow_id, COALESCE(w.name, CONCAT('workflow ', t.workflow_id)) AS workflow_name, COUNT(*) AS n, SUM(t.lat > ",
+    []
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT id FROM system_alerts WHERE source = 'workflow' AND kind = 'start_latency' AND group_key = ? AND resolved_at IS NULL",
+    [
+     "wf_start_latency:global"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_cooldown_hours"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_email_min_severity"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "<345 chars, sha256 8e93864ab23cd4b9d7d539ff505a22302fa46eae1f17ed753bb26a36f4d63bbb> SELECT a.id, a.source, a.kind, a.group_key, a.severity, a.title, a.message, a.ref_table, a.ref_id, a.context, a.created_",
+    []
+   ],
+   [
+    "gate",
+    "platform",
+    {
+     "purpose": "later"
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `user`, user_auth, roles FROM users",
+    []
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest hook:intake-form",
+     "prompt": "Failure digest — alert group \"hook:intake-form\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "hook:intake-form",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "mint",
+    "platform",
+    {
+     "name": "digest workflow:12",
+     "prompt": "Failure digest — alert group \"workflow:12\" (1 new failure(s), latest <iso>).\nAcknowledge clears it from the open-alerts banner; Resolve marks it handled. Only this email's rows (and older open ones in the group) are touched — new failures will still alert.",
+     "options": [
+      {
+       "value": "ack",
+       "label": "Acknowledge",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "ack",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      },
+      {
+       "value": "resolve",
+       "label": "Resolve",
+       "plan": [
+        {
+         "fn": "set_system_alert_status",
+         "params": {
+          "action": "resolve",
+          "group_key": "workflow:12",
+          "before": "<iso>",
+          "by": "email-digest"
+         }
+        }
+       ]
+      }
+     ],
+     "mode": "repeatable",
+     "max_uses": 4,
+     "timeout": "7d",
+     "protection": "none",
+     "mint_source": "su",
+     "minted_by": 6
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_recipients"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "SELECT `value` FROM app_settings WHERE `key` = ? LIMIT 1",
+    [
+     "alert_from_email"
+    ]
+   ],
+   [
+    "email",
+    "platform",
+    {
+     "from": "alerts@4lsg.com",
+     "to": "it@4lsg.com",
+     "subject": "[YisraCase] 3 failure(s) across 3 source(s)",
+     "html": "<4070 chars, sha256 e658e1fdfc15dfe832c50b97db735a320f5c7eeede5c19286e351e8f2d4448ab> \n        <div style=\"font-family:Arial,Helvetica,sans-serif;max-width:680px\">\n          <h2 style=\"margin:0 0 14px;font-",
+     "purpose": "alert",
+     "sent_by": 0
+    }
+   ],
+   [
+    "q",
+    "platform",
+    "UPDATE system_alerts SET digested_at = NOW() WHERE id IN (?)",
+    [
+     [
+      501,
+      502,
+      503
+     ]
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO alert_state (group_key, first_seen, last_seen, occurrence_count, last_alerted_at) VALUES (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()), (?, NOW(), NOW(), 0, NOW()) ON DUPLICATE KEY UPDATE last_alerted_at = NOW()",
+    [
+     "hook:intake-form",
+     "workflow:12",
+     "guest_code_saturated:hooks"
+    ]
+   ],
+   [
+    "q",
+    "platform",
+    "INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 0) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+    [
+     "alert_last_sweep_at",
+     "<iso>"
+    ]
+   ]
+  ]
+ },
+ "lastResort | the slot": {
+  "returned": [
+   {
+    "sent": true,
+    "status": 200
+   },
+   {
+    "sent": false,
+    "skipped": "rate_limited"
+   },
+   {
+    "sent": true,
+    "status": 200
+   },
+   {
+    "sent": false,
+    "skipped": "bad_reason"
+   },
+   {
+    "sent": true,
+    "status": 200
+   },
+   {
+    "sent": false,
+    "skipped": "rate_limited"
+   }
+  ],
+  "events": [
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "email_and_sms_failed",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": false
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] email_and_sms_failed: sent status=200"
+   ],
+   [
+    "warn",
+    "[alert-last-resort] rate limited (one per 15 min per process): delivery_path_threw"
+   ],
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "test",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": true
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] test: sent status=200"
+   ],
+   [
+    "error",
+    "[alert-last-resort] refused: unknown reason"
+   ],
+   [
+    "fetch",
+    "<the fake url>",
+    {
+     "method": "POST",
+     "headers": {
+      "content-type": "application/json"
+     },
+     "redirect": "error",
+     "body": {
+      "source": "yisracase",
+      "event": "critical_alert_undelivered",
+      "reason": "delivery_path_threw",
+      "at": "<iso>",
+      "revision": "<rev>",
+      "commit": "<commit>",
+      "test": false
+     }
+    }
+   ],
+   [
+    "log",
+    "[alert-last-resort] delivery_path_threw: sent status=200"
+   ],
+   [
+    "warn",
+    "[alert-last-resort] rate limited (one per 15 min per process): email_and_sms_failed"
+   ]
+  ]
+ },
+ "lastResort | unset": {
+  "returned": [
+   {
+    "sent": false,
+    "skipped": "unset"
+   },
+   {
+    "sent": false,
+    "skipped": "unset"
+   }
+  ],
+  "events": [
+   [
+    "warn",
+    "[alert-last-resort] ALERT_LAST_RESORT_URL is not set — inert"
+   ]
+  ]
+ }
+}

@@ -65,7 +65,9 @@ body. Governing migrations in `ref/migrations/`.*
   test}` — alerts quote client data and the receiver is a third party; (3) target is env
   `ALERT_LAST_RESORT_URL` (platform-level, never per tenant, not a settings key), https
   only, unset = inert; never logged or returned, in any part; (4) at most one real request
-  per 15 min per PROCESS (the window starts when a request is made, answered or not; a
+  per 15 min per PROCESS for the platform's slot, and one per other tenant (§40, T8d-3:
+  `fire({reason, tenantId})` — a tenant's undelivered critical never spends the platform's)
+  (the window starts when a request is made, answered or not; a
   test fire bypasses it and does not start it); POST, `redirect:'error'`, 5 s bound,
   never throws; (5) never for the digest (it has its own SMS fallback), nor for a critical
   the once/hour throttle or its dedup_key held back — nothing was attempted. `tests/jest.setup.js`
@@ -2344,7 +2346,8 @@ answers what a person just did passes `purpose:'reply'`, a notice to staff
   as `while_closed`); the job asks again (`later`) unless that is set.
 - A critical alert never waits (Fred, 2026-12-23). The digest does (`later`; rows
   stay undigested, first sweep after), unless it carries a critical group or the
-  days are unknown.
+  days are unknown — except that a tenant other than the implicit one whose
+  time zone is not known has its digest held, not sent (§40, T8d-3).
 - A sequence whose next time cannot be chosen (`CLOSED_DAYS_UNKNOWN`) keeps its
   enrollment: a `sequence_step` job with `place_from` runs `placeStep` every 10 min.
 - A failed send whose outcome is unclear (`mayHaveGone`) keeps its claim: never resent.
@@ -5507,14 +5510,53 @@ configurable), `lib/masterCredentials.js` (the cipher).
 - **Platform sink — `lib/platformDb.js`**: `platformDb()` is where faults of
   the APPLICATION are written, whichever tenant's request tripped them: the
   implicit tenant's main pool until T8. Each caller asks at the moment it
-  alerts — except `lib/guestCode.js`, which KEEPS the handle `startup/init.js`
-  gives it once at boot (`setAlertDb`). Users (exact): `server.js` (the two
+  alerts — `lib/guestCode.js` too: handed the sink at boot (`setAlertDb`), it
+  keeps a resolver, not the handle. Users (exact): `server.js` (the two
   process guards, and one bare `platformDb()` at load so a pool module that
   throws stops the boot instead of leaving a revision that answers 500),
   `startup/init.js` (`guestCode.setAlertDb`, and the alert for a failed boot
-  step), `lib/responseObserver.js` and `lib/errorMiddleware.js` — those two
-  put `tenant: {id, slug}` in the alert's `context`; the storm cap and
-  `group_key` stay per route, not per tenant. Not for a tenant's own data.
+  step), `lib/responseObserver.js` and `lib/errorMiddleware.js` (a 5xx),
+  `lib/alerting.js` (a tenant's held digest, below) and `lib/guestCode.js`.
+  Not for a tenant's own data.
+- **What the sink may be told (T8d-3)** — it is a tenant's database (the
+  implicit one's), so the TEXT of a fault met for any other tenant never goes
+  into it. `platformDb.about(t)` → `{full, tenantId}`: `full` for the implicit
+  tenant, and for "no tenant" while the process has made one tenant object
+  (`tenant.soleOrNull()` — a `provisioning` second row already counts);
+  anything else gets a CODE. `platformDb.raise(t, full, coded)`: one row with the text on the
+  sink when `full` (every alert of production today, byte for byte); otherwise
+  the coded alert on the sink and the full one on THAT tenant's own handle,
+  best effort, not awaited; a text that reaches no database (nobody's, or
+  that tenant's handle cannot be had) is printed to the process log. Sites: a 5xx (`errorMiddleware.raise5xx`, both
+  emitters, tenant = `req.tenant`) — coded row: status, method, the route's
+  own pattern (`routeCode`: `(unmatched)` for a path no route matched,
+  `(mounted)` for a router's mount point), tenant id, `group_key`
+  `route_500:t<id>:<route code>`; the tenant's own row keeps
+  `route_500:<routeKey>`; the storm cap is one budget per tenant and route
+  (the implicit tenant's key is the bare routeKey). The process guards read
+  the AMBIENT tenant (the only readers outside `tenantDb.tenantFor`) and, for
+  any tenant but the implicit one, raise the coded alert ALONE — no copy to
+  that tenant's database: the ambient can be another request's (an exception
+  thrown from a timer or socket callback; a rejection handler runs in the
+  context where the promise was REJECTED) — group `…:t<id>`, the error's code
+  or class (`platformDb.codeOf`: `/^[A-Z][A-Z0-9_]{1,59}$/`, else an Error's
+  class name, else `error`), the stack in the process log only. A request or a
+  fault with no tenant, while two exist: codes on the sink, the text nowhere.
+- **Alert delivery follows the handle (T8d-3)**: `alert(db, …)` and
+  `runErrorSweep(db)` deliver as the tenant that OWNS `db`
+  (`tenantDb.tenantOf`), inside `tenant.run(owner, …)` — sender, recipients,
+  links, CTA mint, closed hours — whatever tenant the caller is in. A handle
+  nobody handed out: the ambient tenant, else the only tenant, else
+  `ALERT_HANDLE_UNOWNED` (the row is still inserted; a critical pages the last
+  resort; `runErrorSweep` rejects before any query). The last-resort slot is
+  one for the platform (the implicit tenant's criticals and unowned ones) and
+  one PER other tenant (`fire({reason, tenantId})`), same content-free body.
+  Closed hours: a tenant other than the implicit one whose zone is not known
+  (`FIRM_TZ_UNSET` / `FIRM_TZ_NOT_LOADED`) has its digest HELD — nothing sent,
+  no heartbeat, `digest_held_reason` in the result — and the sink gets
+  `tenant_digest_held` (code + tenant id, one a day; warning for NOT_LOADED);
+  a digest carrying a critical still goes. The check is in `alerting.closedNow`
+  because `sendGate.check` answers a `later` send "go" when the zone throws.
 - **Boot, per tenant — `startup/init.js`** takes no pool. Once per
   `tenant.all()`, inside `tenant.run(t, …)`: the read-only and report pools
   are created (`getRoDb(t)`, `getReportDb(t)` — a require, no I/O; this is
@@ -5982,7 +6024,7 @@ an explicit tenant, never `current()` inside the loader (`lib/tenant.js`
 header). (3) Access to the spine is by exact lists:
 `tests/tenantSpine.sweep.test.js` holds who requires `lib/tenant` /
 `lib/tenantDb` / `lib/platformDb`, who reads the ambient
-(`tenantDb.tenantFor` alone reads `current()` / `must()`; `currentOrOnly` is
+(`tenantDb.tenantFor` reads `current()` / `must()`, and `server.js`'s two process guards `current()`; `currentOrOnly` is
 read by the two config caches, `tenantFor`'s last line and `lib/tenantDefaults.js`), every line under `lib/ routes/ services/ startup/` that reads
 `req.tenant`, who calls `platformCfg`, and who requires a pool module
 (`lib/tenantDb.js` alone) — a slice adding a consumer edits the list in the

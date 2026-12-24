@@ -533,8 +533,12 @@ describe('T2: a tenant with no database fails closed on a request', () => {
     expect(mine).toHaveLength(1);
     expect(mine[0].db).toBe(mockDb);             // the platform sink
     expect(mine[0].o.kind).toBe('route_500');
-    expect(mine[0].o.message).toMatch(/no database for tenant 2/);
-    expect(mine[0].o.context.tenant).toEqual({ id: 2, slug: 'second' });
+    // T8d-3: the platform is told whose request it was as a CODE — the id, the status, the route — and none of
+    // the failure's text; the text would go to that tenant's own database, which is the thing that is missing
+    expect(mine[0].o.group_key).toBe('route_500:t2:(unmatched)');
+    expect(mine[0].o.message).toBe("status 500; " + (init.method || 'GET') + " (unmatched); tenant 2. The text of the failure is in tenant 2's own alerts, not here.");
+    expect(mine[0].o.context).toEqual({ method: init.method || 'GET', routeKey: '(unmatched)', status: 500, tenant: { id: 2 } });
+    expect(JSON.stringify(mine[0].o)).not.toMatch(/no database|second/);
   });
 
   test('a static file needs no database: it is served on that tenant\'s host, no pool asked, no alert', async () => {

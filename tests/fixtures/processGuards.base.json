@@ -1,0 +1,466 @@
+{
+ "unhandledRejection | an Error | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | a string | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "a bare string reason (invented)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] a bare string reason (invented)"
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | nothing | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "undefined",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] undefined"
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | an Error with a code | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": []
+ },
+ "uncaughtException | an Error | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ },
+ "uncaughtException | a TypeError with a code | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "TypeError: invented type fault\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] TypeError: invented type fault"
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ },
+ "uncaughtException | not an Error | no ambient tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "[object Object]",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] [object Object]"
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ },
+ "unhandledRejection | an Error | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | a string | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "a bare string reason (invented)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] a bare string reason (invented)"
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | nothing | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "undefined",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] undefined"
+   ]
+  ],
+  "timers": []
+ },
+ "unhandledRejection | an Error with a code | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "unhandled_rejection",
+     "severity": "error",
+     "group_key": "app:test:unhandled_rejection",
+     "title": "[test] Unhandled promise rejection",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[unhandledRejection] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": []
+ },
+ "uncaughtException | an Error | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "Error: invented fault: client \"Jane Roe\"\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] Error: invented fault: client \"Jane Roe\""
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ },
+ "uncaughtException | a TypeError with a code | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "TypeError: invented type fault\n    at inventedHandler (x.js)\n    at inventedCaller (y.js)",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] TypeError: invented type fault"
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ },
+ "uncaughtException | not an Error | inside the implicit tenant": {
+  "alerts": [
+   {
+    "to": "platform",
+    "o": {
+     "source": "app",
+     "kind": "uncaught_exception",
+     "severity": "critical",
+     "group_key": "app:test:uncaught_exception",
+     "title": "[test] Uncaught exception",
+     "message": "[object Object]",
+     "context": {
+      "environment": "test",
+      "service": "<object>",
+      "revision": "<object>",
+      "instance": "<object>",
+      "build": "<string>",
+      "pid": "<number>",
+      "node_version": "<string>"
+     }
+    }
+   }
+  ],
+  "lines": [
+   [
+    "error",
+    "[uncaughtException] [object Object]"
+   ]
+  ],
+  "timers": [
+   {
+    "ms": 2000,
+    "does": "() => process.exit(1)"
+   }
+  ]
+ }
+}
