@@ -92,11 +92,13 @@ async function everythingIn(res) {
 }
 
 describe('the header names', () => {
-  test('are exported, lower-case, and the stripped list is the three it sets plus x-forwarded-host', () => {
+  test('are exported, lower-case, and the stripped list is the three it sets, x-forwarded-host and the origin\'s two tenant headers', () => {
     expect(worker.SECRET_HEADER).toBe('x-yc-front-door');
     expect(worker.HOST_HEADER).toBe('x-original-host');
     expect(worker.CLIENT_IP_HEADER).toBe('x-yc-client-ip');
-    expect([...worker.STRIPPED_HEADERS].sort()).toEqual(['x-forwarded-host', 'x-original-host', 'x-yc-client-ip', 'x-yc-front-door']);
+    expect(worker.TENANT_HEADER).toBe('x-yc-tenant');
+    expect(worker.TENANT_PROOF_HEADER).toBe('x-yc-tenant-proof');
+    expect([...worker.STRIPPED_HEADERS].sort()).toEqual(['x-forwarded-host', 'x-original-host', 'x-yc-client-ip', 'x-yc-front-door', 'x-yc-tenant', 'x-yc-tenant-proof']);
     expect([...worker.NOT_FORWARDED]).toEqual(['host']);
   });
   test('each side names its headers once, and the two sides agree', () => {
@@ -280,14 +282,18 @@ describe('the headers it sends', () => {
         'x-original-host': 'app.4lsg.com',
         'x-yc-client-ip': '198.51.100.1',
         'x-forwarded-host': 'app.4lsg.com',
+        'x-yc-tenant': '2',
+        'x-yc-tenant-proof': 'forged-proof',
       },
     }));
     expect(h.get('x-yc-front-door')).toBe(SECRET);
     expect(h.get('x-original-host')).toBe('4lsg.yisracase.com');
     expect(h.get('x-yc-client-ip')).toBe(VISITOR_IP);
     expect(h.has('x-forwarded-host')).toBe(false);
+    expect(h.has('x-yc-tenant')).toBe(false);
+    expect(h.has('x-yc-tenant-proof')).toBe(false);
     const all = [...h].map(([k, v]) => `${k}: ${v}`).join('\n');
-    expect(all).not.toMatch(/forged-secret|app\.4lsg\.com|198\.51\.100\.1/);
+    expect(all).not.toMatch(/forged-secret|forged-proof|app\.4lsg\.com|198\.51\.100\.1/);
   });
 
   test('mixed-case and repeated forged names are all removed', async () => {
@@ -300,11 +306,17 @@ describe('the headers it sends', () => {
     headers.append('x-yc-client-ip', '198.51.100.2');
     headers.append('X-Forwarded-Host', 'app.4lsg.com');
     headers.append('x-forwarded-host', 'evil.example');
+    headers.append('X-YC-Tenant', '2');
+    headers.append('x-yc-tenant', '3');
+    headers.append('X-Yc-Tenant-Proof', 'forged-a');
+    headers.append('x-yc-tenant-proof', 'forged-b');
     const h = await sent(visitor('https://4lsg.yisracase.com/', { headers }));
     expect(h.get('x-yc-front-door')).toBe(SECRET);
     expect(h.get('x-original-host')).toBe('4lsg.yisracase.com');
     expect(h.get('x-yc-client-ip')).toBe(VISITOR_IP);
     expect(h.has('x-forwarded-host')).toBe(false);
+    expect(h.has('x-yc-tenant')).toBe(false);
+    expect(h.has('x-yc-tenant-proof')).toBe(false);
     expect([...h].map(([k, v]) => `${k}: ${v}`).join('\n')).not.toMatch(/forged|evil|app\.4lsg|198\.51/);
   });
 

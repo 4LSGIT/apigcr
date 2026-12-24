@@ -166,8 +166,9 @@ body. Governing migrations in `ref/migrations/`.*
   handler rewrites nothing, but the `fetch` it hands that string to parses it (node sends
   `/a/../b` as `/b`; `%2F` stays; the Workers runtime is unverified). It SETS three headers — `x-yc-front-door` (the secret), `x-original-host` (the
   visitor's URL host, lower-case, no port), `x-yc-client-ip` (the incoming `CF-Connecting-IP`;
-  none when there is none) — after STRIPPING four from the visitor's request: those three and
-  `x-forwarded-host`; `host` is not copied; every other header passes untouched. Why its own
+  none when there is none) — after STRIPPING six from the visitor's request: those three,
+  `x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (reserved for the origin's loopback self-calls to
+  name their tenant with; nothing at the origin reads them yet); `host` is not copied; every other header passes untouched. Why its own
   client-IP header and not `cf-connecting-ip`: what an origin receives there on a Worker
   subrequest depends on the origin's kind (a non-Cloudflare origin gets what the Worker
   forwards, another Cloudflare zone a fixed Worker address). The body is handed on as the
@@ -197,7 +198,7 @@ body. Governing migrations in `ref/migrations/`.*
   `readonly_query_log` row per AUTHENTICATED call (a 401 / 403 writes `admin_audit_log`, as on
   every key route), `Cache-Control: no-store, no-transform` on every answer
   (`compression()` honours `no-transform`, so the answer leaves as written). It echoes the caller's OWN request as the origin judged it: `mode`,
-  `from_front_door`, `host` / `host_kind`, `client_ip`, `req_ip`, `socket.address` /
+  `from_front_door`, `host` / `host_kind`, `tenant` (`{id, slug}` of the tenant the request was entered as — the key's own; null when the request carries none), `client_ip`, `req_ip`, `socket.address` /
   `socket.loopback`, the forwarding headers under `seen` (header values and the values derived from
   them cut at 300 characters, `seen.path` at 2000; never a credential;
   `secret_header_present` must read false), the build `commit`, and for a POST the body's

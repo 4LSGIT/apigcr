@@ -14,8 +14,8 @@
 //
 // GET | POST /api/readonly/front-door — what the origin saw of THIS request:
 // the front-door mode, whether the request proved itself, the host and client
-// IP the app derives, the socket address, the forwarding headers as they
-// arrived, and (POST, sent as `Content-Type: application/vnd.yisracase.proof`)
+// IP the app derives, the tenant the request was entered as, the socket
+// address, the forwarding headers as they arrived, and (POST, sent as `Content-Type: application/vnd.yisracase.proof`)
 // the byte count and SHA-256 of the body (below). Header
 // values and the values derived from them are cut at 300 characters, the path
 // at 2000.
@@ -42,6 +42,7 @@ const crypto  = require("crypto");
 const express = require("express");
 const router  = express.Router();
 const tenantDb = require("../lib/tenantDb");   // the read-only pool is asked for per request, by tenant
+const tenant = require("../lib/tenant");
 const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
 const { isReadOnlyQuery, hasFileExfilClause, deniedTable } = require("../lib/sqlGuard");
 const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
@@ -292,6 +293,8 @@ router.get("/api/readonly/whoami", readonlyApiKeyAuth, (req, res) => {
 // caller's OWN request back: every `seen` value is a header or request line
 // the caller (or the proxies it came through) sent, and host / client_ip /
 // req_ip are derived from those alone. The infrastructure facts it adds are
+// the tenant's id and slug (the tenant whose database holds the caller's own
+// key — no other tenant's key authenticates here),
 // the build commit (public at GET /api/version), the mode (observable from
 // outside: in `enforce` a direct request is a 403), the host's kind (the
 // public surface answers differently per host already) and the socket's peer
@@ -485,6 +488,8 @@ async function frontDoorEcho(req, res) {
     from_front_door: frontDoor.isFromFrontDoor(req),
     host: cutHeader(String(host)),
     host_kind: frontDoor.kindOfHost(host),
+    // the tenant this request was entered as (server.js) — the key's own: null when the request carries none
+    tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,
     client_ip: cutHeader(String(frontDoor.clientIpOf(req))),
     req_ip: cutHeader(req.ip == null ? null : String(req.ip)),
     socket: { address: req.socket?.remoteAddress ?? null, loopback: frontDoor.isLoopback(req) },

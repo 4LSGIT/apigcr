@@ -706,8 +706,8 @@ adding a tenant or a tenant's domain must never touch Cloud Run.
   door", `cloudflare/front-door/README.md`):** the Worker. It forwards every
   request to `ORIGIN_URL` with the secret, `x-original-host` and
   `x-yc-client-ip` (the visitor's address, from the incoming
-  `CF-Connecting-IP`), strips a visitor's own copies of those and of
-  `x-forwarded-host`, streams the body and never follows a redirect. The
+  `CF-Connecting-IP`), strips a visitor's own copies of those, of
+  `x-forwarded-host` and of `x-yc-tenant` / `x-yc-tenant-proof`, streams the body and never follows a redirect. The
   origin reads `x-yc-client-ip` before `cf-connecting-ip`, and the four
   throttles that keyed on `req.ip` (hooks receiver, e-sign webhook, email
   ingest, the legacy RingCentral alert) key on `getClientIp`. Proven in jest

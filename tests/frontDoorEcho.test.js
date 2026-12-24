@@ -18,6 +18,7 @@
  *   - mode off / accept, with and without the secret; enforce through the door;
  *   - through the Worker: from_front_door, the visitor's host and address,
  *     secret_header_present false;
+ *   - tenant: the request's own tenant object, id and slug; null for none or a look-alike;
  *   - the body: streamed bytes + sha256, the cap (413), the idle bound (408),
  *     an aborted upload (also one that happened while auth was waiting), the
  *     content types a parser upstream consumed or buffered, and the proof
@@ -48,6 +49,7 @@ jest.mock('../startup/dbReadonly', () => ({
 const frontDoor = require('../lib/frontDoor');
 const firmConfig = require('../lib/firmConfig');
 const appBuild = require('../lib/appBuild');
+const tenantLib = require('../lib/tenant');
 const worker = require('../cloudflare/front-door/src/handler');
 const { seedPublicHosts, resetPublicHosts } = require('./helpers/publicHostsSeed');
 const router = require('../routes/api.readonly');
@@ -105,6 +107,8 @@ const liveKey = () => ({
 let server;
 let port;
 let base;
+// what server.js puts on req.tenant; a test swaps it for one request
+let entered = () => tenantLib.implicit();
 const savedEnv = {};
 
 async function setMode(mode, extra = {}) {
@@ -162,7 +166,7 @@ beforeAll(async () => {
   app.use(require('compression')());
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
-  app.use((req, _res, next) => { req.db = db; captured.push(req); next(); });
+  app.use((req, _res, next) => { req.db = db; req.tenant = entered(); captured.push(req); next(); });
   app.use(router);
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -186,7 +190,7 @@ beforeEach(async () => {
   await setMode('accept');
 });
 
-const TOP_KEYS = ['ok', 'commit', 'mode', 'from_front_door', 'host', 'host_kind', 'client_ip', 'req_ip', 'socket', 'seen', 'body'];
+const TOP_KEYS = ['ok', 'commit', 'mode', 'from_front_door', 'host', 'host_kind', 'tenant', 'client_ip', 'req_ip', 'socket', 'seen', 'body'];
 const SEEN_KEYS = ['method', 'path', 'host_header', 'x_original_host', 'x_forwarded_host', 'x_yc_client_ip', 'cf_connecting_ip',
   'x_forwarded_for', 'x_forwarded_proto', 'cf_worker', 'cf_ray_present', 'content_length', 'transfer_encoding', 'content_type',
   'secret_header_present'];
@@ -207,6 +211,20 @@ describe('the contract', () => {
     expect(routes).toBeGreaterThan(form);
   });
 
+  test.each([
+    ['no tenant on the request', undefined],
+    ['an object a caller typed, which is not a tenant', { id: 2, slug: 'other' }],
+  ])('tenant is null for %s', async (_label, value) => {
+    const was = entered;
+    entered = () => value;
+    try {
+      const r = await call({ headers: keyed() });
+      expect(r.status).toBe(200);
+      expect(Object.keys(r.json)).toEqual(TOP_KEYS);
+      expect(r.json.tenant).toBeNull();
+    } finally { entered = was; }
+  });
+
   test('GET, a bare request: every key, in order, with its exact value', async () => {
     const r = await call({ headers: keyed({ 'x-forwarded-for': '198.51.100.9' }), urlPath: PATH + '?a=1' });
     expect(r.status).toBe(200);
@@ -220,6 +238,7 @@ describe('the contract', () => {
       from_front_door: false,
       host: 'probe.example',
       host_kind: 'unknown',
+      tenant: { id: 1, slug: tenantLib.implicit().slug },
       client_ip: '198.51.100.9',
       req_ip: '198.51.100.9',
       socket: { address: '127.0.0.1', loopback: true },
@@ -968,4 +987,21 @@ describe('what is never echoed, and how long a value may be', () => {
       await new Promise((resolve) => { s.closeAllConnections(); s.close(resolve); });
     }
   }, 20000);   // above the request's own 8 s limit: under load jest's 5 s default ended the test first and the request outlived it
+});
+
+// LAST IN THIS FILE, and it must stay last: a tenant object, once made, cannot
+// be unmade, and with two of them every request above (which runs outside any
+// tenant's ambient, as this harness has none) would no longer be the one
+// tenant's.
+describe('the tenant field with a second tenant in the registry', () => {
+  test('tenant is the request\'s own: a second registry tenant reads as itself, not as the implicit one', async () => {
+    const second = tenantLib._test({ add: { id: 2, slug: 'second' } });
+    const was = entered;
+    entered = () => second;
+    try {
+      const r = await call({ headers: keyed() });
+      expect(r.status).toBe(200);
+      expect(r.json.tenant).toEqual({ id: 2, slug: 'second' });
+    } finally { entered = was; }
+  });
 });

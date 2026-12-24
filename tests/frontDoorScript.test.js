@@ -859,6 +859,7 @@ describe('prove', () => {
       }
       const j = {
         ok: true, commit: 'c'.repeat(40), mode: 'accept', from_front_door: through, host: through ? TARGET : u.host, host_kind: through && over.kind ? over.kind : 'app',
+        tenant: { id: 1, slug: '4lsg' },
         client_ip: MY_V4, req_ip: through ? CF_V4 : MY_V4, socket: { address: '169.254.1.1', loopback: false },
         seen: {
           method: opts.method || 'GET', path: p, host_header: 'svc-abc123-ue.a.run.app', x_original_host: through ? TARGET : null, x_forwarded_host: null,

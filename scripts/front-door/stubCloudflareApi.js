@@ -388,6 +388,7 @@ function createStub({ accountId, otherAccountId, zoneName = 'example-platform.te
         status: 200, raw: true,
         body: {
           ok: true, commit: appCommit, mode: a.mode, from_front_door: through, host: through ? a.host : headers.host, host_kind: through ? a.kind : 'app',
+          tenant: { id: 1, slug: '4lsg' },
           client_ip: '198.51.100.7', req_ip: '198.51.100.7', socket: { address: '169.254.1.1', loopback: false },
           seen: {
             method, path: url, host_header: through ? 'origin.invalid' : headers.host, x_original_host: through ? a.host : null, x_forwarded_host: null,

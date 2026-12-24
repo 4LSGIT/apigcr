@@ -24,8 +24,8 @@
  *                     fixed 2a06:98c0:3600::103 — developers.cloudflare.com/
  *                     fundamentals/reference/http-headers, read 2026-12-08).
  * WHAT IT STRIPS from the visitor's request first — everything a visitor
- * could forge that the origin gives meaning to: those three, and
- * x-forwarded-host. `host` is not copied (fetch derives the origin's from
+ * could forge that the origin gives meaning to: those three,
+ * x-forwarded-host, and the two tenant headers below. `host` is not copied (fetch derives the origin's from
  * the URL). Every other header goes through untouched.
  *
  * WHAT IT DOES NOT DO: read or buffer the body (it is handed on as the stream
@@ -62,8 +62,17 @@ const HOST_HEADER = 'x-original-host';
 const CLIENT_IP_HEADER = 'x-yc-client-ip';
 /** Cloudflare's own header on the INCOMING request: the visitor's address. */
 const CF_CLIENT_IP_HEADER = 'cf-connecting-ip';
+/**
+ * Reserved for the origin's own loopback self-calls, which will name their
+ * tenant with these two (the id and a per-process proof). Nothing at the
+ * origin reads either yet. They are removed here so that a visitor's copy
+ * never travels through this Worker at all; a request that does not come
+ * through it is the origin's to deal with.
+ */
+const TENANT_HEADER = 'x-yc-tenant';
+const TENANT_PROOF_HEADER = 'x-yc-tenant-proof';
 /** Removed from the visitor's request before anything is set. */
-const STRIPPED_HEADERS = Object.freeze([SECRET_HEADER, HOST_HEADER, CLIENT_IP_HEADER, 'x-forwarded-host']);
+const STRIPPED_HEADERS = Object.freeze([SECRET_HEADER, HOST_HEADER, CLIENT_IP_HEADER, 'x-forwarded-host', TENANT_HEADER, TENANT_PROOF_HEADER]);
 /**
  * Not copied either: the subrequest's Host is the origin's, derived by fetch
  * from the URL. A copied visitor Host would, on a runtime that sends it, ask
@@ -169,5 +178,5 @@ async function handle(request, env, fetchImpl = fetch) {
 
 module.exports = {
   handle, readConfig, pathAndQuery,
-  SECRET_HEADER, HOST_HEADER, CLIENT_IP_HEADER, CF_CLIENT_IP_HEADER, STRIPPED_HEADERS, NOT_FORWARDED,
+  SECRET_HEADER, HOST_HEADER, CLIENT_IP_HEADER, CF_CLIENT_IP_HEADER, TENANT_HEADER, TENANT_PROOF_HEADER, STRIPPED_HEADERS, NOT_FORWARDED,
 };
