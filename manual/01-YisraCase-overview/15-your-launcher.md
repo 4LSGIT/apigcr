@@ -491,6 +491,9 @@ developer tools: handy when IT sends you a line to run, or for a quick
   to you in an email or a text, found on a website, or read to you by a
   caller. Someone asking you to do that is trying to scam you: code run here
   can read your login and send it, or your clients' data, anywhere.
+- **Code your own connected AI app wrote** for something you asked it is the
+  one exception: read it first, and run it only if it does that one thing. If
+  you cannot tell what it does, ask IT.
 - **Every run is recorded** (who ran it, when, and the code itself) before it
   runs. If the record can't be saved, the code does not run. After execution,
   the browser reports success or a thrown error and elapsed time on that record.

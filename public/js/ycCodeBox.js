@@ -235,6 +235,7 @@
       'Code here runs as you, with everything your login can do — like the browser console. '
       + 'Only run code from someone you trust at the firm. Never paste code sent in an email or text, '
       + 'found on a website, or read to you by a caller: anyone asking you to do that is attempting a scam. '
+      + 'Code your own connected AI app wrote for something you asked it: read it first, and run it only if it does that one thing — if you cannot tell, ask IT. '
       + 'Every run is recorded.'));
     var body = el('div', 'ycb-body');
     var ta = el('textarea', 'ycb-code');

@@ -174,6 +174,8 @@ describe('the Code dialog', () => {
     expect(t.q('textarea').value).toBe('');
     expect(t.d.activeElement).toBe(t.q('textarea'));
     expect(t.q('[role="note"]').textContent).toMatch(/runs as you/i);
+    // the one named exception to "never paste code": what the person's own connected AI app wrote, read first
+    expect(t.q('[role="note"]').textContent).toMatch(/Never paste code sent in an email.*Code your own connected AI app wrote for something you asked it: read it first, and run it only if it does that one thing/);
     t.q('.ycb-close').click();
     expect(t.w.ycCodeBox.isOpen()).toBe(false);
     expect(t.d.activeElement).toBe(t.d.getElementById('before'));   // focus goes back

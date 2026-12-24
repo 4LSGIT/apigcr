@@ -1497,6 +1497,29 @@ account mail is (`ref/plans.md`).
     session.
   - The consent screen says, under the levels: anyone who uses the AI
     account will act as you.
+- **A change is handed to the person as code** (Fred, 2026-12-24). While a
+  connection only reads, the AI is told on connecting (`HANDOFF_NOTE`,
+  `services/mcp/grantTools.js`) to answer a request for a change with one
+  short `apiSend` snippet and to ask the person to run it in the shell's
+  Code window (`public/js/ycCodeBox.js`), whose warning now names this case.
+  The connection gains no access: the snippet runs on the session of whoever
+  pastes it and the server judges each request. But what it writes can reach
+  routes the grant rule closes to a connection, superuser routes included,
+  if the person runs it. The note therefore names what a snippet is never
+  written for (routes `lookup_routes` marks `proposable:false` or superuser,
+  sign-in, access, keys, credentials, settings, automations) and limits its
+  form to `apiSend` calls. It is sent only while the connection lacks
+  `write`.
+  - **Known and left:** this is advice to a model, not a gate. Text an AI
+    read in a client's email could shape a snippet, and the person who
+    pastes it runs it with their whole access, the superuser role included.
+    The note forbids writing one on a record's say-so, sending anything
+    outside YisraCase, and touching secrets; the person reading the snippet
+    is the only control before it runs. The Code window's audit row
+    (`admin_audit_log`, which keeps the code, client data in it included) is
+    evidence afterwards, not prevention. To be decided again before
+    `mcp_oauth_enabled` goes from `su` to `1`: staff who cannot read code
+    should not be sent snippets.
 
 ### Review record
 
