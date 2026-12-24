@@ -18,7 +18,7 @@ const service = require('../services/closedDaysService');
 const router = require('../routes/api.closedDays');
 
 const HOURS = [['09:00', '18:00'], ['09:00', '18:00'], ['09:00', '18:00'], ['09:00', '18:00'], ['09:00', '18:00'], ['09:00', '18:00'], null];
-const LIST = { rules: FIRM, hours: HOURS, before: 40, after: 72, calendars: ['jewish'] };
+const LIST = { rules: FIRM, hours: HOURS, night: ['21:00', '08:00'], before: 40, after: 72, calendars: ['jewish'] };
 const realFetch = global.fetch;
 let settings, db, sun, writes;
 function firm(more = {}) {
@@ -49,6 +49,7 @@ describe('what the page is shown', () => {
   test('the stored list, the year it makes, the next date of each day, the catalog', async () => {
     const v = await service.view(db);
     expect(v).toMatchObject({ rules: FIRM, before: 40, after: 72, calendars: ['jewish'], broken: null, warning: null, today: '2026-12-24', zip: '48075', stamp: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(v.night).toEqual(['21:00', '08:00']);
     expect(v.hours).toEqual(cd.DEFAULT_HOURS);                                   // none stored yet
     expect(v.days['2026-12-25']).toMatchObject({ effect: 'quiet', name: 'Christmas', id: 'christmas' });
     expect(v.days['2026-12-26']).toMatchObject({ effect: 'closed', name: 'Shabbos', eve: '16:20', end: '18:12' });
@@ -128,6 +129,12 @@ describe('a draft', () => {
     ['a bad rule', { ...LIST, rules: [{ ...SHABBOS, effect: 'shut' }] }, /closed or quiet/],
     ['a firm that closes before it opens', { ...LIST, hours: [['18:00', '09:00'], ...HOURS.slice(1)] }, /closes before it opens/],
     ['six days of hours', { ...LIST, hours: HOURS.slice(1) }, /seven days/],
+    ['a night with one end', { ...LIST, night: ['21:00'] }, /Night hours: must be an evening time and a morning time/],
+    ['no night at all', { ...LIST, night: undefined }, /Load the page again/],
+    ['a night that begins in the morning', { ...LIST, night: ['09:00', '11:00'] }, /must begin in the afternoon/],
+    ['a night that ends after noon', { ...LIST, night: ['21:00', '13:00'] }, /must end in the morning/],
+    ['a night that never ends', { ...LIST, night: ['12:00', '12:00'] }, /different times/],
+    ['a night in words', { ...LIST, night: ['nine', 'eight'] }, /HH:MM/],
     ['181 minutes', { ...LIST, before: 181 }, /0 to 180/],
     ['minutes as text', { ...LIST, after: '72' }, /0 to 180/],
     ['a calendar nobody has', { ...LIST, calendars: ['jewish', 'constructor'] }, /not a holiday calendar/],

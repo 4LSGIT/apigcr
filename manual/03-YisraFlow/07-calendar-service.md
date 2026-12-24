@@ -30,22 +30,40 @@ The list is checked again at the moment anything is sent, whatever set the time.
 | A **critical** system alert | goes | goes |
 | Other system alerts | collected, sent together after the firm reopens | go |
 
-- Reopening late at night (9pm to 8am) means the next morning, when the firm opens by its **Firm hours** (9am if it has none that day).
+- When the firm reopens at night, "reopens" means the next morning (see the next section).
+- What waited for a reopening goes out over its first ten minutes, not all at once. Each person has a fixed place in them, so two messages to one person keep their order.
+- A workflow message that waited is judged again before it goes: the checks right before it (a condition, a lookup, "has this person called or texted?", a webhook that only reads) are asked again. A client who paid or answered over Shabbos is not written to. A step that does something, and custom code, is never run twice.
 - A step can choose for itself with **When closed** (`when_closed`): `reopen`, `next_day`, `quiet` (fine on a quiet day), `skip`, or `send` (only for an instant answer). See [internal functions](05-internal-functions.md#communication-both-engines).
-- A waiting sequence or workflow simply shows its next step at the later time. Any other held message is in **Scheduled Jobs** as "Held until the firm reopens"; delete it there to stop it. If the person opts out meanwhile, it is not sent.
+- A waiting sequence or workflow simply shows its next step at the later time. Any other held message is in **Scheduled Jobs** as "Held until the firm reopens" or "Held until morning"; delete it there to stop it. If the person opts out meanwhile, it is not sent.
 - A closed rule over part of a quiet day: what is left of the day after the firm reopens is still quiet.
 - **Not covered:** what leaves without the firm's own senders. A signature request a person sends through Zoho gets no warning; a webhook, hook target or custom code step that calls an outside service is not held; Google emails attendees itself when a calendar step asks it to.
+
+### At night
+
+From 9pm to 8am, on any day, an automated message to a client waits until the firm opens in the morning by its **Firm hours** (9am if it has none that day). That includes the text a few minutes after a booking, workflow messages and campaigns.
+
+These go at any hour: an answer to what someone just did, anything a staff member sends, email or text to the firm's own staff, system alerts, and a reminder whose time is counted from the appointment ("2 hours before"). A step with **When closed** set to `send` goes too.
+
+A sequence text that would wait past a reminder counted from the appointment is left out, so the reminder still goes: somebody who books at 10pm for 10am gets the "2 hours before" text at 8, not a welcome text at 9. The step shows as skipped, `firm_closed`.
+
+Between 8am and opening time new messages go at once, so one from 8:30 can arrive before one held overnight.
+
+"The firm's own staff" means the email and phone on a user's record, and the firm's own mailboxes. A staff member's other address counts as a client's.
+
+The hours are set under **Firm hours**, or turned off there.
 
 ### Changing the days
 
 Everyone who can open Availability Manager sees the list. Changing it needs permission to edit the firm's settings.
 
-- **Firm hours**: when the firm opens and closes on an ordinary day. They decide when a message held overnight goes out. They do not limit bookings; each person's own hours do.
+- **Firm hours**: when the firm opens and closes on an ordinary day. They decide when a message held overnight goes out. They do not limit bookings; each person's own hours do. The night hours are under them.
 - **Closed & quiet days**: **Add day**, or **Edit** / **Remove** beside one. The window shows the next dates before you accept it.
 - **The coming year**: every day as it will be with your changes. Click a day to see why it is closed or quiet, and its hours.
 - **Holiday calendars**: turn one on to pick holidays from it. Its dates are looked up and kept two years ahead by themselves. The Jewish calendar has Yom Tov, Chol Hamoed, minor holidays, fast days and eves; pick only the ones the firm keeps. To close on some and be quiet on others, add them as two days.
 
 Nothing changes until **Save**. The bar at the bottom says first how many days open or close. Appointments already booked stay booked. If someone else saved meanwhile, nothing of yours is stored; press **Undo changes** to see the list as it is now.
+
+IT is told when a closed day is taken off the list or turned into a quiet one, when sunset times or holiday dates are missing, and when the firm's address moves to another ZIP code: open this page, change anything and save, and the sunset times are looked up for the new place.
 
 If the outside calendar (hebcal.com) cannot be reached, a change that needs new dates is refused and nothing is saved.
 

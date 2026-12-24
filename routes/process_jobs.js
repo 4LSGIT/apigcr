@@ -351,14 +351,14 @@ async function runJobPass(db, { jobId = null, batchSize = 10 } = {}) {
       // past, and a pump doorbell arriving meanwhile would lose its claim.
       const [others] = await connection.query(
         `SELECT id FROM scheduled_jobs WHERE ${CLAIMABLE} AND (name IS NULL OR name NOT LIKE ${CAMPAIGN_SEND_NAME})
-          ORDER BY scheduled_time LIMIT ?`,
+          ORDER BY scheduled_time, id LIMIT ?`,
         [batchSize]
       );
       const room = Math.min(CAMPAIGN_SEND_QUOTA, batchSize - others.length);
       const [sends] = room > 0
         ? await connection.query(
             `SELECT id FROM scheduled_jobs WHERE ${CLAIMABLE} AND name LIKE ${CAMPAIGN_SEND_NAME}
-              ORDER BY scheduled_time LIMIT ?`,
+              ORDER BY scheduled_time, id LIMIT ?`,
             [room]
           )
         : [[]];

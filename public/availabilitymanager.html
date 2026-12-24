@@ -147,7 +147,7 @@
   .badge.quiet{background:var(--warn-soft);color:var(--warn-on-soft);border-color:var(--warn)}
   #fd-rows td:first-child{min-width:150px;overflow-wrap:anywhere}table.list td .badge{margin-left:7px}
   .sunset{margin-top:10px;font-size:12.5px;line-height:2.1}
-  .sunset input{width:58px;margin:0 3px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 6px;font-size:12.5px}
+  .sunset label{display:inline}.sunset input:not([type=checkbox]){width:58px;margin:0 3px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 6px;font-size:12.5px}.sunset input[type=time]{width:114px;font-family:inherit}
   .savebar{position:sticky;bottom:0;z-index:40;box-shadow:0 -4px 14px rgba(0,0,0,.18);border:1px solid var(--accent);background:var(--surface);padding:9px 12px;display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;font-size:12.5px;line-height:1.5}
   .savebar[hidden]{display:none}.savebar .right{display:flex;gap:6px}
   .legend{font-size:11.5px;color:var(--text-muted);gap:14px!important}.legend span{display:inline-flex;gap:5px;align-items:center}
@@ -197,8 +197,11 @@
       <div id="fd-body" hidden>
         <div class="section">
           <div class="section-header"><h2>Firm hours</h2></div>
-          <p class="section-note">When the firm opens and closes on an ordinary day. A message held in the evening goes out at opening time. These hours don't limit bookings; each person's own hours do that.</p>
+          <p class="section-note">When the firm opens and closes on an ordinary day. A message held at night goes out at opening time. These hours don't limit bookings; each person's own hours do that.</p>
           <div class="hrs" id="fd-hours"></div>
+          <div class="sunset"><label><input type="checkbox" id="fd-night"> At night, automated messages to clients wait for the morning.</label>
+            <span id="fd-nighthours">From <input type="time" id="fd-dusk" aria-label="Night begins"> to <input type="time" id="fd-dawn" aria-label="Night ends">.</span>
+            <span class="muted">Instant replies, appointment reminders and staff emails still go.</span></div>
         </div>
 
         <div class="section">
@@ -738,7 +741,7 @@ async function deleteAB(id) {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const NTH = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', 5: 'fifth', '-1': 'last' };
 const fd = { saved: null, view: null, cur: null, problem: null, retry: false, picked: null, editing: null, turn: 0, peekTurn: 0, busy: false };
-const LIST = ['rules', 'hours', 'before', 'after', 'calendars'];
+const LIST = ['rules', 'hours', 'night', 'before', 'after', 'calendars'];
 const listOf = (v) => JSON.parse(JSON.stringify(Object.fromEntries(LIST.map(k => [k, v[k]]))));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const dateOf = (s) => new Date(s + 'T12:00:00Z');
@@ -822,6 +825,10 @@ function drawFirm() {
     }).join('');
     if (at !== undefined) E('fd-hours').querySelector(`[data-open="${at}"]`).focus();
   }
+
+  E('fd-night').checked = c.night.length > 0; E('fd-night').disabled = !mayEdit();
+  E('fd-nighthours').hidden = !c.night.length;
+  ['fd-dusk', 'fd-dawn'].forEach((id, i) => { if (document.activeElement !== E(id)) E(id).value = c.night[i] || ''; E(id).disabled = !mayEdit(); });
 
   E('fd-rows').innerHTML = c.rules.map((r, i) => {
     const n = v.next[r.id];
@@ -1039,6 +1046,8 @@ function initFirm() {
     if (d.open !== undefined) change(l => { l.hours[d.open] = e.target.checked ? ['09:00', '18:00'] : null; });
     else if (e.target.value) { const [i, k] = d.hour.split(','); change(l => { l.hours[i][k] = e.target.value; }); }
   });
+  E('fd-night').addEventListener('change', e => change(l => { l.night = e.target.checked ? ['21:00', '08:00'] : []; }));
+  ['fd-dusk', 'fd-dawn'].forEach((id, i) => E(id).addEventListener('change', e => { if (e.target.value) change(l => { l.night[i] = e.target.value; }); }));
   for (const k of ['before', 'after']) E('fd-' + k).addEventListener('change', e => { if (e.target.value !== '') change(l => { l[k] = Number(e.target.value); }); });
   E('fd-calendars').addEventListener('change', e => { const k = e.target.dataset.cal; change(l => { l.calendars = e.target.checked ? [...l.calendars, k].sort() : l.calendars.filter(x => x !== k); }); });
   E('fd-rows').addEventListener('click', e => {

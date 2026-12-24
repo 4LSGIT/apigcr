@@ -17,11 +17,12 @@ function useRules(value, firmConfig = require('../../lib/firmConfig')) {
 /**
  * app_settings `firm_calendar_data` as services/closedDaysService.js writes it.
  * `suns` { date: 'HH:MM' }: a date left out has no sunset, which the real data
- * never lacks; the rule's own hours show there. holidays: [[date, title]].
+ * never lacks; the rule's own hours show there. `fill`: the sunset of every
+ * date left out. holidays: [[date, title]].
  */
-function calendarData({ from, to, suns = {}, holidays = [] }) {
+function calendarData({ from, to, suns = {}, fill = null, holidays = [] }) {
   const sunsets = [];
-  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) sunsets.push(suns[new Date(t).toISOString().slice(0, 10)] || null);
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) sunsets.push(suns[new Date(t).toISOString().slice(0, 10)] || fill);
   return JSON.stringify({ from, to, zip: '48075', sunsets, holidays: { jewish: holidays } });
 }
 const clearRules = (firmConfig = require('../../lib/firmConfig')) => firmConfig._test({ db: null, resetCache: true });

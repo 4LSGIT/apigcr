@@ -40,7 +40,7 @@ async function apiSend(url, method, body) {
     else out = await service.view(db, { draft: body.list, rule: body.rule });
     if (method === 'PUT') {
       const l = body.list;
-      Object.assign(settings, { firm_closed_days: JSON.stringify(l.rules), firm_hours: JSON.stringify(l.hours), firm_calendars: JSON.stringify(l.calendars), shabbos_lead_min: String(l.before), shabbos_end_min: String(l.after) });
+      Object.assign(settings, { firm_closed_days: JSON.stringify(l.rules), firm_hours: JSON.stringify(l.hours), firm_night: JSON.stringify(l.night), firm_calendars: JSON.stringify(l.calendars), shabbos_lead_min: String(l.before), shabbos_end_min: String(l.after) });
       out = await service.view(db);
     }
     return JSON.parse(JSON.stringify({ status: 'success', can_edit: can, ...out }));
@@ -119,6 +119,24 @@ test('editing a day keeps what was not touched; set hours are marked as set', as
   expect(rows()[0][2]).toBe('4:00 PM the day before to 8:00 PM');
   $('fd-save').click(); await until(() => bar() === null);
   expect(JSON.parse(settings.firm_closed_days)[0]).toEqual({ ...FIRM[0], eve: '16:00', end: '20:00', fixed: true });
+});
+test('the night: shown, changed, turned off; a time that makes no sense is said', async () => {
+  await open();
+  const see = () => [$('fd-night').checked, $('fd-nighthours').hidden, $('fd-dusk').value, $('fd-dawn').value];
+  expect(see()).toEqual([true, false, '21:00', '08:00']);
+  put($('fd-dusk'), '22:00');
+  await until(() => bar() !== null);
+  put($('fd-dawn'), '13:00');
+  await until(() => /must end in the morning/.test(D.body.textContent));
+  put($('fd-dawn'), '07:30');
+  await until(() => !/must end in the morning/.test(D.body.textContent));
+  $('fd-save').click(); await until(() => bar() === null);
+  expect(JSON.parse(settings.firm_night)).toEqual(['22:00', '07:30']);
+  $('fd-night').checked = false; fire($('fd-night'), 'change');
+  await until(() => bar() !== null && $('fd-nighthours').hidden);
+  expect(see().slice(0, 2)).toEqual([false, true]);
+  $('fd-save').click(); await until(() => bar() === null);
+  expect(settings.firm_night).toBe('[]');
 });
 test('removing Shabbos says how many days open before anything is saved; Undo puts it back', async () => {
   await open();

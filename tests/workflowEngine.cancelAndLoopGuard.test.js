@@ -288,6 +288,67 @@ describe('cancel landing mid-invocation', () => {
   });
 });
 
+// ── A send put off (services/sendGate.js) goes back to the checks before it ──
+describe('a message step put off while the firm is closed', () => {
+  const sendGate = require('../services/sendGate');
+  const SEND = fn('send_sms', { to: '2485550123', message: 'x' });
+  const IF = (then, otherwise) => fn('evaluate_condition', { variable: 'paid', operator: '==', value: 'yes', then, else: otherwise });
+  const until = new Date(Date.now() + 86400000);
+  let gate, sent;
+  beforeEach(() => {
+    sent = 0;
+    // closed until W.open; when open the send step itself is let through as skipped, so nothing real is sent
+    gate = jest.spyOn(sendGate, 'beforeStep').mockImplementation(async (_db, { fn: name }) => {
+      if (name !== 'send_sms') return null;
+      if (!gate.open) return { state: 'closed', name: 'Shabbos', until };
+      sent++; return { state: 'closed', name: 'x', skip: true, until: null };
+    });
+    gate.open = false;
+  });
+  afterEach(() => gate.mockRestore());
+  const resume = (W) => { const j = W.jobs.find((x) => x.status === 'pending'); j.status = 'completed'; W.exec.status = 'active'; W.exec.current_step_number = j.nextStep; };
+
+  test('they are asked again: a client who paid meanwhile is not written to', async () => {
+    for (const [paid, want] of [['yes', 0], ['no', 1]]) {
+      const { W, db } = makeWorld([SIDE('a'), fn('noop', {}), IF('end', 4), fn('set_next', { value: 5 }), SEND], { variables: { paid: 'no' } });
+      gate.open = false; sent = 0;
+      expect((await advanceWorkflow(EXEC_ID, db)).status).toBe('delayed');
+      expect(W.jobs.map((j) => j.nextStep)).toEqual([2]);        // the first check after SIDE, not the send
+      gate.open = true; W.exec.variables.paid = paid; resume(W);
+      await advanceWorkflow(EXEC_ID, db);
+      expect([sent, ranStep(W, 1), W.exec.status]).toEqual([want, 1, 'completed']);
+    }
+  });
+  test.each([
+    ['a step that does something', SIDE('b')],
+    ['custom code', { type: 'custom_code', config: { code: 'return {}' } }],
+    ['a webhook that writes', { type: 'webhook', config: { url: 'http://127.0.0.1:9/', method: 'POST' } }],
+    ['asking the provider itself', fn('esign_get_status', { envelope_id: 1, live: true })],
+    ['taking the first mark', fn('inbound_since', { phone: '2485550123', since: '' })],
+    ['a webhook that does not say', { type: 'webhook', config: { url: 'http://127.0.0.1:9/' } }],
+  ])('%s is never run twice: the run parks after it', async (_n, step) => {
+    const { W, db } = makeWorld([IF(2, 2), step, IF(4, 4), SEND]);
+    await advanceWorkflow(EXEC_ID, db);
+    expect(W.jobs.map((j) => j.nextStep)).toEqual([3]);
+    const { W: W2, db: db2 } = makeWorld([IF(2, 2), step, SEND]);
+    await advanceWorkflow(EXEC_ID, db2);
+    expect(W2.jobs.map((j) => j.nextStep)).toEqual([3]);          // nothing to ask: the send itself
+  });
+  test('being put off is a pause: checks that jump back are not a loop', async () => {
+    const { W, db } = makeWorld([fn('set_next', { value: 3 }), fn('set_next', { value: 4 }), fn('set_next', { value: 2 }), SEND]);
+    for (let i = 0; i < 30; i++) {
+      expect((await advanceWorkflow(EXEC_ID, db)).status).toBe('delayed');
+      expect(W.jobs.filter((x) => x.status === 'pending').map((j) => j.nextStep)).toEqual([1]);
+      resume(W);
+    }
+  });
+  test('a webhook that reads is a check', async () => {
+    const { W, db } = makeWorld([SIDE('a'), { type: 'webhook', config: { url: 'http://127.0.0.1:9/', method: 'get' } }, SEND]);
+    await advanceWorkflow(EXEC_ID, db);
+    expect(W.jobs.map((j) => j.nextStep)).toEqual([2]);
+  });
+});
+
 // ── 2. Hand-off ordering ────────────────────────────────────────────────────
 describe('hand-off parks the status before the resume job exists', () => {
   test('self-continue: the job is inserted only after the row is already active', async () => {

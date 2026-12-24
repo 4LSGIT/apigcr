@@ -8,6 +8,8 @@
  *   firm_closed_days                    the rules
  *   firm_calendars                      the holiday calendars turned on
  *   firm_hours                          when the firm opens and closes
+ *   firm_night                          when automated messages to clients wait
+ *                                       for the morning
  *   shabbos_lead_min, shabbos_end_min   minutes before / after sunset, for
  *                                       every rule that follows the sun
  *   firm_calendar_data                  WRITTEN HERE: holiday dates and sunset
@@ -41,7 +43,7 @@ const firmConfig = require('../lib/firmConfig');
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 
 const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
-const KEYS = Object.freeze(['firm_calendars', 'firm_closed_days', 'firm_hours', 'shabbos_end_min', 'shabbos_lead_min']);
+const KEYS = Object.freeze(['firm_calendars', 'firm_closed_days', 'firm_hours', 'firm_night', 'shabbos_end_min', 'shabbos_lead_min']);
 const DATA_KEY = 'firm_calendar_data';
 const MONTHS = 24, LEAST_MONTHS = 14;      // the least must outlast ENOUGH_DAYS
 const TIMEOUT_MS = 10000;
@@ -112,11 +114,7 @@ async function sunsets(zip, from, to) {
   return out;
 }
 
-/** The ZIP code at the end of an address (a list of lines), or null. */
-function zipOf(a) {
-  const m = /\b(\d{5})(?:-\d{4})?\s*$/.exec(Array.isArray(a) && a.length ? String(a[a.length - 1]) : '');
-  return m ? m[1] : null;
-}
+const { zipOf } = closedHours;
 const firmZip = () => zipOf(firmConfig.cfgJson('firm_address'));
 
 // The last answer: a draft is previewed several times and then saved.
@@ -163,9 +161,11 @@ function stored(raw) {
   }
   const hours = json(raw.firm_hours, null);
   const on = json(raw.firm_calendars, null);
+  const night = json(raw.firm_night, null);
   return {
     broken, rules,
     hours: hours && !closedDays.hoursProblem(hours) ? hours : closedDays.DEFAULT_HOURS,
+    night: closedDays.nightProblem(night) ? closedDays.DEFAULT_NIGHT : night,
     before: closedHours.minutes(raw.shabbos_lead_min, 'before'), after: closedHours.minutes(raw.shabbos_end_min, 'after'),
     calendars: Array.isArray(on) ? on.filter((c) => closedDays.CALENDARS[c]) : usedBy(rules),
   };
@@ -179,13 +179,16 @@ function sent(b) {
   if (bad) no(`The list of days ${bad}.`);
   const h = closedDays.hoursProblem(b.hours);
   if (h) no(`Firm hours: ${h}.`);
+  if (b.night === undefined) no('This page is older than the app: it does not know the night hours. Nothing was saved. Load the page again and make your change there.');
+  const n = closedDays.nightProblem(b.night);
+  if (n) no(`Night hours: ${n}.`);
   for (const k of ['before', 'after']) if (!Number.isInteger(b[k]) || b[k] < 0 || b[k] > 180) no('Minutes around sunset must be a whole number from 0 to 180.');
   if (!Array.isArray(b.calendars) || !b.calendars.every((c) => typeof c === 'string' && Object.prototype.hasOwnProperty.call(closedDays.CALENDARS, c))) no('That is not a holiday calendar.');
   const off = usedBy(b.rules).find((c) => !b.calendars.includes(c));
   if (off) no(`Turn on the ${closedDays.CALENDARS[off].title} first: a day in the list uses it.`);
   const rules = b.rules.map(closedDays.clean);
   if (Buffer.byteLength(JSON.stringify(rules)) > MAX_BYTES) no('The list of days is too long to store.');
-  return { rules, hours: b.hours, before: b.before, after: b.after, calendars: [...new Set(b.calendars)].sort() };
+  return { rules, hours: b.hours, night: b.night, before: b.before, after: b.after, calendars: [...new Set(b.calendars)].sort() };
 }
 
 const expandOver = (list, data, from, to) =>
@@ -260,20 +263,38 @@ async function ensureJob(conn) {
       JSON.stringify({ type: 'internal_function', function_name: 'generate_firm_blocks', params: { horizon_months: MONTHS } }), JOB_CRON]);
 }
 
+/** Tell IT which closed days are closed no more. Never throws: the list is saved. */
+async function sayReopened(db, old, now, by) {
+  const gone = old.filter((r) => r.effect === 'closed' && !now.some((x) => x.id === r.id && x.effect === 'closed'));
+  if (!gone.length) return;
+  const names = gone.map((r) => r.name).join(', ');
+  try {
+    const [[who]] = await db.query('SELECT user_name FROM users WHERE user = ?', [by]);
+    await require('../lib/alerting').alert(db, {   // lazy: alerting reaches the senders, and they ask calendarService
+      source: 'app', kind: 'closed_day_removed', group_key: 'app:closed_day_removed', severity: 'error',
+      title: `No longer a closed day: ${names}`,
+      message: `${(who && who.user_name) || 'Somebody'} changed the firm's list of closed days. On ${names} the firm can now be booked and automated messages go out. If that is a mistake, put it back in Availability Manager → The firm.`,
+    });
+  } catch (err) { console.error('[closedDays] could not report a removed closed day:', err.message); }
+}
+
 /** Store a draft. `was` = the stamp of the list it was made from. `by` = users.user. */
 async function save(db, draft, { was, by }) {
   const list = sent(draft);
   const data = await gather({ rules: list.rules, calendars: list.calendars, have: json((await readRaw(db))[DATA_KEY], null) });
   const want = {
-    firm_closed_days: JSON.stringify(list.rules), firm_hours: JSON.stringify(list.hours), firm_calendars: JSON.stringify(list.calendars),
+    firm_closed_days: JSON.stringify(list.rules), firm_hours: JSON.stringify(list.hours), firm_night: JSON.stringify(list.night), firm_calendars: JSON.stringify(list.calendars),
     shabbos_lead_min: String(list.before), shabbos_end_min: String(list.after),
   };
+  let old;
   await retryOnDeadlock(() => withTransaction(db, async (conn) => {
     const raw = await readRaw(conn, true);
+    old = stored(raw).rules;
     if (!list.rules.length && stored(raw).broken) throw new RefusedError(400, 'The stored list cannot be read, and saving this one would leave the firm open every day of the year. Add the firm\'s closed days first.', 'EMPTY_OVER_BROKEN');
     if (stamp(raw) !== was) throw new RefusedError(409, 'Somebody else changed this list since you opened it. Nothing was saved. Press Undo changes to see the list as it is now, and make your change again.', 'LIST_CHANGED');
     for (const k of KEYS) {
-      if (raw[k] === want[k]) continue;
+      // Not set means the usual night, so storing that would only be noise in the history.
+      if (raw[k] === want[k] || (raw[k] == null && k === 'firm_night' && want[k] === JSON.stringify(closedDays.DEFAULT_NIGHT))) continue;
       await conn.query('INSERT INTO app_settings (`key`, `value`, is_secret, is_editable) VALUES (?, ?, 0, 1) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)', [k, want[k]]);
       await conn.query('INSERT INTO app_settings_versions (setting_key, old_value, new_value, changed_by, changed_via) VALUES (?, ?, ?, ?, ?)',
         [k, raw[k] == null ? null : raw[k], want[k], by, 'ui']);
@@ -283,6 +304,7 @@ async function save(db, draft, { was, by }) {
     await ensureJob(conn);
   }, { retries: 1 }));
   firmConfig.invalidate();
+  await sayReopened(db, old, list.rules, by);
   return view(db);
 }
 

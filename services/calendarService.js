@@ -84,7 +84,8 @@ async function jewishHolidays(startStr, endStr, data) {
   if (closedHours.covers(data, startStr, endStr) && data.holidays && data.holidays.jewish) return closedHours.itemsOf(data, 'jewish');
   const key = `${startStr}|${endStr}`;
   if (asked.key === key && Date.now() - asked.at < ASKED_TTL_MS) return asked.items;
-  const items = await fetchHebcalEvents(startStr, endStr);
+  let items;
+  try { items = await fetchHebcalEvents(startStr, endStr); } catch (err) { await closedHours.sayNoDates(err.message); throw err; }
   asked = { key, items, at: Date.now() };
   return items;
 }
@@ -139,7 +140,10 @@ async function daysOff(startDate, endDate) {
   const data   = closedHours.stored();
   const events = closedDays.usesCalendar(rules, 'jewish') ? await jewishHolidays(dayStr(startDate), dayStr(endDate), data) : [];
   const sun    = closedHours.sunOf(data);
-  if (closedHours.sunRunsOut(data) && rules.some(closedDays.followsSun)) await closedHours.sayNoSun();
+  if (rules.some(closedDays.followsSun)) {
+    if (closedHours.sunRunsOut(data)) await closedHours.sayNoSun();
+    else await closedHours.sayMoved(data);
+  }
   return buildRestrictedSet(startDate, endDate, events, rules, sun);
 }
 
@@ -148,6 +152,18 @@ function opensAt(d) {
   const week = firmConfig.cfgJson('firm_hours');
   const h = Array.isArray(week) ? week[d.weekday % 7] : null;
   return Array.isArray(h) && /^([01]\d|2[0-3]):[0-5]\d$/.test(h[0]) ? h[0] : null;
+}
+
+/**
+ * The hours in which nothing automated goes to a client: ['HH:MM' evening,
+ * 'HH:MM' morning], or null for a firm that keeps none. Not set, or not
+ * readable: the usual ones. (Under jest with no settings injected: none.)
+ */
+function nightHours() {
+  if (!firmConfig.dbHandle()) return null;
+  const v = firmConfig.cfgJson('firm_night');
+  if (closedDays.nightProblem(v)) return closedDays.DEFAULT_NIGHT;
+  return v.length ? v : null;
 }
 
 /**
@@ -765,5 +781,6 @@ module.exports = {
   nextFriendlyTime,
   loadRules,
   opensAt,
+  nightHours,
   _reset: () => { asked = { key: null, items: null, at: 0 }; },   // tests
 };

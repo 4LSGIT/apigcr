@@ -2260,8 +2260,9 @@ booking cannot disagree. These keys have registry posture `edit:'page'`: the
 App Settings API refuses them, because a write that skips `save()` leaves old
 closures. Never write `firm_blocks` or the keys by SQL for the same reason; if
 you must, run `generate_firm_blocks` (monthly job: later dates, same rebuild).
-`firm_hours` limits no booking: it is the time a message held in the evening
-goes out. A holiday calendar is an entry of `CALENDARS` (`lib/closedDays.js`) plus
+`firm_hours` limits no booking: it is the time a message held at night goes out.
+`firm_night` is when automated messages to clients wait for it: `["21:00","08:00"]`,
+the default when unset or unreadable; `[]` = never (`calendarService.nightHours`). A holiday calendar is an entry of `CALENDARS` (`lib/closedDays.js`) plus
 one of `SOURCES` (the service). Rolling back past this code: see the header of
 `scripts/closedDaysEditorMigrate.js` (old code reads `rule` closures as no Yom Tov). Routes: `GET /isWorkday` (no auth),
 `POST /nextBusinessDay`, `POST /prevBusinessDay` (attempts ladder).
@@ -2269,7 +2270,8 @@ one of `SOURCES` (the service). Rolling back past this code: see the header of
 **The block at sending** (`services/sendGate.js`; its header has the table of
 purposes). `phoneService.sendSms` / `sendMms` and `emailService.sendEmail` ask on
 EVERY call, and a caller that names no `purpose` is `automated`: held on closed
-and quiet days. So a new sender is held until someone decides otherwise; one that
+and quiet days, and at night (state `night`) unless every recipient is staff
+(`isStaff`: `users.email` / `phone`, `email_credentials`). So a new sender is held until someone decides otherwise; one that
 answers what a person just did passes `purpose:'reply'`, a notice to staff
 `'staff'`. `tests/followupsF1bSentByCallers.test.js` pins which calls name one.
 - A held message becomes a `scheduled_jobs` row (`data.type` `held_message`), the
@@ -2283,7 +2285,15 @@ answers what a person just did passes `purpose:'reply'`, a notice to staff
   its `{{setting.…}}` filled again, in text an outsider may have typed.
 - Both engines ask BEFORE the step (`beforeStep`): it is put off whole, nothing is
   recorded, and its conditions are judged when it runs. Sequence: the same job goes
-  back to pending (`deferred`). Workflow: a new resume at the same step.
+  back to pending (`deferred`). Workflow: a new resume at the start of the unbroken
+  run of checks before the step (`onlyAsks` in `lib/workflow_engine.js`: a fixed list
+  of functions that only read, and GET webhooks), else at the step. A new function
+  that only reads joins that list; one that writes must never.
+- A sequence step of a `pre_appt` template goes at night only when its timing is
+  `before_appt*`; at another timing it passes `nightToo`.
+- A reopening is spread over ten minutes by recipient (`placeOf`), never the very
+  second a stretch ends: a job due then could find the firm still closed, and its
+  new resume would have the running job's own key and be dropped as a duplicate.
 - `emailService.sendEmailDirect` does NOT ask (comms hub = a person; campaigns ask
   per recipient before the reservation).
 - A person: the four staff send routes carry `confirmClosed` → 409 `FIRM_CLOSED`,

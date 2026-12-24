@@ -454,7 +454,9 @@ Every text-sending function (`send_sms`, `send_mms`, `forward_as_sms`) refuses a
 | `next_day` | The next allowed day, same hour |
 | `quiet` | Goes on a quiet day; waits only while the firm is closed |
 | `skip` | Not sent; the automation goes on |
-| `send` | Goes anyway. Only for an instant answer to what someone just did |
+| `send` | Goes anyway, at night too. Only for an instant answer to what someone just did |
+
+[At night](07-calendar-service.md#at-night) a message to a client waits for the morning, whichever of the others is chosen.
 
 In a workflow or sequence the step itself waits. From a trigger, hook or scheduled job the call is stored as a job and the output is `{held: true, reason, until, job_id}`.
 

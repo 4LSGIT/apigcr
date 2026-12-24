@@ -36,7 +36,7 @@ maybe('the closed-days editor on MySQL', () => {
   const clock = (s) => jest.setSystemTime(DateTime.fromISO(s, { zone: 'America/Detroit' }).toMillis());
   const setting = async (k) => { const [r] = await q('SELECT `value` v FROM app_settings WHERE `key` = ?', [k]); return r ? r.v : null; };
   const blocks = () => q("SELECT DATE_FORMAT(block_start, '%Y-%m-%dT%H:%i') s, DATE_FORMAT(block_end, '%Y-%m-%dT%H:%i') e, label, source, active FROM firm_blocks ORDER BY block_start, block_id");
-  const draft = (v, more) => ({ rules: v.rules, hours: v.hours, before: v.before, after: v.after, calendars: v.calendars, ...more });
+  const draft = (v, more) => ({ rules: v.rules, hours: v.hours, night: v.night, before: v.before, after: v.after, calendars: v.calendars, ...more });
   const jobs = () => q("SELECT * FROM scheduled_jobs WHERE JSON_UNQUOTE(JSON_EXTRACT(data, '$.function_name')) = 'generate_firm_blocks'");
   const migrateRun = async (apply) => {
     const c = await pool.getConnection(), lines = [];
@@ -125,6 +125,16 @@ maybe('the closed-days editor on MySQL', () => {
       // in force at once
       expect((await calendar.isWorkday('2027-08-12T12:00:00')).workday).toBe(false);
       expect((await calendar.isWorkday('2027-04-22T12:00:00')).workday).toBe(true);
+    });
+    test('the night is stored only when it is not the usual one; a closed day taken off the list is told to IT', async () => {
+      const said = async () => (await q("SELECT severity s, title t, message m FROM system_alerts WHERE kind = 'closed_day_removed' ORDER BY id")).map((r) => [r.s, r.t]);
+      let v = await service.view(pool);
+      v = await service.save(pool, draft(v, { rules: v.rules.filter((r) => r.id !== 'christmas') }), { was: v.stamp, by: 6 });
+      expect([await setting('firm_night'), await said()]).toEqual([null, []]);                  // a quiet day is not a closed one
+      v = await service.save(pool, draft(v, { night: [], rules: v.rules.map((r) => (r.id === 'shabbos' ? { ...r, effect: 'quiet' } : r)) }), { was: v.stamp, by: 6 });
+      expect([await setting('firm_night'), v.night, await said()]).toEqual(['[]', [], [['error', 'No longer a closed day: Shabbos']]]);
+      v = await service.save(pool, draft(v, { night: ['21:00', '08:00'] }), { was: v.stamp, by: 6 });
+      expect([await setting('firm_night'), (await said()).length]).toEqual(['["21:00","08:00"]', 1]);
     });
     test('a holiday next to Shabbos is one closure, first day to last; the same save again changes nothing', async () => {
       const v = await service.view(pool);

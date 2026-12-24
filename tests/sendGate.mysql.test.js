@@ -69,7 +69,7 @@ maybe('across a closed stretch, on the real engines', () => {
       await c.query("INSERT INTO phone_lines (id, phone_number, provider, display_name, credential_id, active) VALUES (1, '2485550199', 'ringcentral', 'Main', 7, 1)");
       await c.query("INSERT INTO email_credentials (id, email, provider, from_name) VALUES (1, 'office@firm.example', 'smtp', 'Firm')");
       await c.query("INSERT INTO app_settings (`key`, `value`) VALUES ('firm_closed_days', ?), ('firm_calendar_data', ?), ('alert_recipients', 'it@firm.example'), ('alert_from_email', 'office@firm.example')", [JSON.stringify(FIRM),
-        calendarData({ from: '2026-11-01', to: '2028-12-31', suns: { '2026-11-06': '17:20', '2026-11-07': '17:18', '2026-12-25': '17:05', '2026-12-26': '17:06' } })]);
+        calendarData({ from: '2026-11-01', to: '2028-12-31', fill: '18:00', suns: { '2026-11-06': '17:20', '2026-11-07': '17:18', '2026-12-25': '17:05', '2026-12-26': '17:06' } })]);
     } finally { c.release(); }
     require('../services/closedHours')._reset();
     firmConfig._test({ resetCache: true, db: pool });
@@ -120,8 +120,59 @@ maybe('across a closed stretch, on the real engines', () => {
     await run(await sequence('pre_appt', DAY, { appt_time: '2026-12-26T12:20:00-05:00' }));
     expect(mockOut).toEqual([]); expect(await log()).toEqual([[1, 'skipped', 'firm_closed']]);
   });
+  test('at night the text after a booking waits for the morning; a reminder timed by the appointment goes', async () => {
+    const appt = { appt_time: '2026-12-23T15:00:00-05:00' };
+    setClock('2026-12-22T22:30');
+    await run(await sequence('pre_appt', { type: 'open_delay', delay: { unit: 'minutes', value: 11 } }, appt));
+    expect(mockOut).toEqual([]); expect(await pending()).toMatchObject([{ type: 'sequence_step', when: '12-23T09:04' }]);
+  });
+  describe('booked at 10 PM for 10 AM: the welcome text would wait past the reminder due at 8', () => {
+    const night = async ({ now = '2026-12-22T22:30', appt = '2026-12-23T10:00:00-05:00', timing = { type: 'before_appt_fixed', hoursBack: 2 }, condition = null, guard = null, action = sms('step 2'), between = null } = {}) => {
+      setClock(now);
+      const id = await sequence('pre_appt', { type: 'delay', unit: 'minutes', value: 11 }, { appt_time: appt });
+      const n = between ? 3 : 2;
+      await q('UPDATE sequence_steps SET step_number = ?, timing = ?, `condition` = ?, fire_guard = ?, action_config = ? WHERE id = 2', [n, JSON.stringify(timing), condition && JSON.stringify(condition), guard && JSON.stringify(guard), action]);
+      if (between) {
+        await q("INSERT INTO sequence_steps (id, template_id, version, step_number, action_type, action_config, timing) VALUES (9, 5, 1, 2, 'internal_function', ?, ?)", [sms('between'), JSON.stringify(between)]);
+        await q('UPDATE sequence_enrollments SET total_steps = 3');
+      }
+      await run(id);
+    };
+    test('it is passed over, and the reminder goes in its time', async () => {
+      await night({ condition: { query: 'SELECT 1 AS x', assert: { x: 1 } }, guard: { min_hours_before_appt: 1.5 } });
+      expect(await log()).toEqual([[1, 'skipped', 'firm_closed']]);
+      const [job] = await pending(); expect(job).toMatchObject({ type: 'sequence_step', when: '12-23T08:00' });
+      setClock('2026-12-23T08:00'); await run(job.id);
+      expect(mockOut).toEqual(['sms step 2']);
+    });
+    test('a second text minutes later is passed over with it', async () => {
+      await night({ between: { type: 'delay', unit: 'minutes', value: 11 } });
+      const [job] = await pending(); expect(job).toMatchObject({ when: '12-22T22:41' });
+      setClock('2026-12-22T22:41'); await run(job.id);
+      expect(await log()).toEqual([[1, 'skipped', 'firm_closed'], [2, 'skipped', 'firm_closed']]);
+      expect(await pending()).toMatchObject([{ when: '12-23T08:00' }]); expect(mockOut).toEqual([]);
+    });
+    test.each([
+      ['a step that writes to nobody', { action: JSON.stringify({ function_name: 'noop', params: {} }) }],
+      ['a notice to the staff', { action: JSON.stringify({ function_name: 'send_email', params: { from: 'office@firm.example', to: 'office@firm.example', subject: 's', text: 't' } }) }],
+      ['one its fire guard would stop', { guard: { min_hours_before_appt: 3 } }],
+      ['one that a step in between comes after', { between: { type: 'delay', unit: 'hours', value: 10 } }],
+      ['a reminder due after the morning', { appt: '2026-12-23T15:00:00-05:00' }],
+      ['one whose condition does not hold', { condition: { query: 'SELECT 1 AS x', assert: { x: 2 } } }],
+      ['one that would wait for the firm as well', { now: '2026-12-25T20:00', appt: '2026-12-27T10:00:00-05:00', timing: { type: 'before_appt_fixed', hoursBack: 24 } }],
+      ['one whose time cannot be told', { timing: { type: 'before_appt_whenever' } }],
+    ])('%s is no reason: the welcome text waits', async (_n, o) => {
+      await night(o);
+      expect(await log()).toEqual([]); expect(await pending()).toHaveLength(1); expect(mockOut).toEqual([]);
+    });
+  });
+  test('at night a reminder timed by the appointment goes', async () => {
+    setClock('2026-12-22T22:30');
+    await run(await sequence('pre_appt', { type: 'before_appt_fixed', hoursBack: 1 }, { appt_time: '2026-12-22T23:30:00-05:00' }));
+    expect(mockOut).toEqual(['sms step 1']);
+  });
 
-  test('a workflow parks at its message step, unrecorded, and sends once the firm reopens', async () => {
+  test('a workflow parks at the check before its message, asks it again, and sends once the firm reopens', async () => {
     await q("INSERT INTO workflows (id, name, active, current_version) VALUES (8, 'w', 1, 1)");
     await q("INSERT INTO workflow_steps (workflow_id, version, step_number, type, config) VALUES (8, 1, 1, 'internal_function', ?), (8, 1, 2, 'internal_function', ?), (8, 1, 3, 'internal_function', ?)",
       [JSON.stringify({ function_name: 'noop', params: {} }), sms('from the workflow'), sms('left out', { when_closed: 'skip' })]);
@@ -129,13 +180,14 @@ maybe('across a closed stretch, on the real engines', () => {
     await engine.advanceWorkflow(ex, pool);
     const row = async () => (await q('SELECT status s, current_step_number n FROM workflow_executions WHERE id = ?', [ex]))[0];
     const steps = async () => (await q('SELECT step_number n, status s FROM workflow_execution_steps ORDER BY id')).map((x) => [x.n, x.s]);
-    expect(await row()).toMatchObject({ s: 'delayed', n: 2 });
+    expect(await row()).toMatchObject({ s: 'delayed', n: 2 });          // the pointer stays; the job says where
     expect((await steps()).map((x) => x[0])).toEqual([1]);
     const [job] = await pending();
-    expect(job).toMatchObject({ type: 'workflow_resume', when: '12-26T18:18' });
-    setClock('2026-12-26T18:18');
+    expect(job).toMatchObject({ type: 'workflow_resume', when: '12-26T18:22' });
+    setClock('2026-12-26T18:23');
     await run(job.id);
     expect(mockOut).toEqual(['sms from the workflow', 'sms left out']);
+    expect((await steps()).map((x) => x[0])).toEqual([1, 1, 2, 3]);
     expect(await q("SELECT step_number, status, error_message FROM workflow_execution_steps WHERE status <> 'success'")).toEqual([]);
     expect((await row()).s).toBe('completed');
     expect(await pending()).toEqual([]);
@@ -164,9 +216,9 @@ maybe('across a closed stretch, on the real engines', () => {
 
   test('a message held at the sender goes once; a second delivery of its job sends nothing', async () => {
     await phoneService.sendSms(pool, '2485550199', '2485550123', 'notice', { sentBy: 0 });
-    const [job] = await pending(); expect(job.when).toBe('12-26T18:18');
+    const [job] = await pending(); expect(job.when).toBe('12-26T18:22');
     await run(job.id);                                     // too early: back it goes, no attempt used
-    expect(await pending()).toMatchObject([{ id: job.id, when: '12-26T18:18', attempts: 0 }]);
+    expect(await pending()).toMatchObject([{ id: job.id, when: '12-26T18:22', attempts: 0 }]);
     setClock('2026-12-26T18:18');
     await run(job.id); expect(mockOut).toEqual(['sms notice']);
     await q("UPDATE scheduled_jobs SET status = 'pending' WHERE id = ?", [job.id]);
@@ -196,7 +248,7 @@ maybe('across a closed stretch, on the real engines', () => {
     const add = (n, severity) => alerting.alert(pool, { source: 'app', kind: 'k', group_key: `g${n}`, severity, title: `t${n}` });
     await add(1, 'error'); await add(3, 'error');
     const out = await alerting.runErrorSweep(pool, {});
-    expect(out.digest_held_until).toBe('2026-12-26T23:18:00.000Z');
+    expect(out.digest_held_until).toBe('2026-12-26T23:18:01.000Z');
     expect(mockOut).toEqual([]);
     await add(2, 'critical');
     expect(mockOut).toEqual([expect.stringMatching(/^email .*CRITICAL: t2/)]);

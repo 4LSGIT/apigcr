@@ -1,9 +1,10 @@
 // services/sendGate.js
 //
 /**
- * The block at sending. Nothing automated leaves while the firm is closed, and
- * on a quiet day only what that day allows (lib/closedDays.js says which days;
- * services/calendarService.js openStates says when). Scheduling already keeps
+ * The block at sending. Nothing automated leaves while the firm is closed, on
+ * a quiet day only what that day allows, and in the night nothing automated to
+ * a client (lib/closedDays.js says which days; services/calendarService.js
+ * openStates and nightHours say when). Scheduling already keeps
  * off those days; this is for everything that fires on its own clock.
  *
  * WHO ASKS
@@ -18,21 +19,27 @@
  *   set to go LATER is asked about when they set it, and again by the job
  *   ('later', services/mailbox/mailboxScheduledSendService.js).
  *
- * PURPOSE        closed   quiet
- *   automated    waits    waits     the default
- *   staff        waits    goes      a notice to the firm's own people
- *   reminder     waits    goes      about an appointment that is coming
- *   later        waits    goes      set by a person, or gathered for one; goes
- *                                   when the days are unknown
- *   alert        goes     goes      something is broken now (a critical alert)
- *   reply        goes     goes      answers what someone did just now (a login
- *                                   code, a booking confirmation)
- *   person       goes     goes      a signed-in person sent it (sentBy > 0);
- *                                   the routes ask them first (confirmClosed)
+ * PURPOSE        closed   quiet    night
+ *   automated    waits    waits    waits    the default
+ *   staff        waits    goes     goes     a notice to the firm's own people
+ *   reminder     waits    goes     goes     about an appointment that is coming;
+ *                                           waits at night unless its hour is
+ *                                           counted from the appointment's
+ *   later        waits    goes     goes     set by a person, or gathered for
+ *                                           one; goes when the days are unknown
+ *   alert        goes     goes     goes     something is broken now (critical)
+ *   reply        goes     goes     goes     answers what someone did just now (a
+ *                                           login code, a booking confirmation)
+ *   person       goes     goes     goes     a signed-in person sent it (sentBy
+ *                                           > 0); the routes ask them first
+ *                                           (confirmClosed)
  *
  * WHEN IT GOES
- *   'reopen'    as soon as the stretch ends; after 9 in the evening, when the
- *               firm opens the next morning (app_settings `firm_hours`)
+ *   'reopen'    as soon as the stretch ends; in the night (app_settings
+ *               `firm_night`), when the firm opens the next morning
+ *               (`firm_hours`). Not all in one minute: each recipient has a
+ *               place of their own in the first SPREAD_S seconds, the same for
+ *               every message, so two to one person keep their order.
  *   'next_day'  the next allowed day at the same hour
  * If the days cannot be known, or the question itself fails, everything but
  * later, alert, reply and person waits, and is tried again every few minutes.
@@ -44,7 +51,8 @@ const calendar = require('./calendarService');
 
 const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 const UNKNOWN_RETRY_MS = 10 * 60 * 1000;
-const NIGHT_FROM = 21, MORNING = '09:00', DAY_FROM = 8;
+const MORNING = '09:00';
+const SPREAD_S = 600;
 const DAYS = 45;
 const PURPOSES = Object.freeze(['automated', 'staff', 'reminder', 'later', 'alert', 'reply', 'person']);
 const WHEN_CLOSED = Object.freeze(['', 'reopen', 'next_day', 'quiet', 'skip', 'send']);
@@ -71,30 +79,49 @@ async function isStaff(db, to) {
   return mails.every((m) => known.has(m)) && phones.every((p) => lines.has(p));
 }
 
+const hhmm = (t) => t.toFormat('HH:mm');
+/** Is this wall-clock time in the night? `night` = calendar.nightHours(); it crosses midnight. */
+const inNight = (time, night) => !!night && (time >= night[0] || time < night[1]);
+
+/** A recipient's place in the first minutes, 1..SPREAD_S seconds; 1 with nobody named. Never 0: a job due in the very second a stretch ends could find it not over yet. */
+function placeOf(to) {
+  if (to == null || to === '') return 1;
+  const s = String(to);
+  const key = s.includes('@') ? s.toLowerCase().trim() : digits(s) || s;
+  return 1 + parseInt(require('crypto').createHash('sha256').update(key).digest('hex').slice(0, 8), 16) % SPREAD_S;
+}
+
 /** The first moment after `now` that `blocked` lets through, and not in the night. */
-function releaseAt(at, now, blocked, how) {
+function releaseAt(at, now, blocked, how, { night = null, to = null } = {}) {
   let t = DateTime.fromJSDate(now, { zone: FIRM_TZ });
   const last = t.plus({ days: DAYS - 1 });
-  // Opening time, or MORNING where the firm has none that day or opens in the night.
+  // Opening time, or MORNING where the firm has none that day or opens in the
+  // night, or the night's own end where that is later.
   const morning = (d) => {
     const opens = calendar.opensAt(d);
-    const [hour, minute] = (opens && +opens.slice(0, 2) >= DAY_FROM && +opens.slice(0, 2) < NIGHT_FROM ? opens : MORNING).split(':').map(Number);
+    const time = [opens, MORNING].find((x) => x && !inNight(x, night)) || night[1];
+    const [hour, minute] = time.split(':').map(Number);
     return d.set({ hour, minute, second: 0, millisecond: 0 });
   };
+  // Their place after `d`, unless it falls into the next stretch or the night.
+  const placed = (d) => {
+    const mine = d.plus({ seconds: placeOf(to) });
+    return blocked(at(mine.toJSDate())) || inNight(hhmm(mine), night) ? d.plus({ seconds: 1 }) : mine;
+  };
   if (how === 'next_day') {
-    const night = t.hour >= NIGHT_FROM || t.hour < DAY_FROM;
+    const dark = inNight(hhmm(t), night);
     for (let d = t.plus({ days: 1 }); d < last; d = d.plus({ days: 1 })) {
-      const slot = night ? morning(d) : d;
-      if (!blocked(at(slot.toJSDate()))) return slot.toJSDate();
+      const slot = dark ? morning(d) : d;
+      if (blocked(at(slot.toJSDate()))) continue;
+      return (dark ? placed(slot) : slot).toJSDate();
     }
     return last.toJSDate();   // asked again then
   }
   while (t < last) {
     const s = at(t.toJSDate());
     if (blocked(s)) { t = DateTime.fromJSDate(s.until, { zone: FIRM_TZ }); continue; }
-    if (t.hour >= NIGHT_FROM) { t = morning(t.plus({ days: 1 })); continue; }
-    if (t.hour < DAY_FROM) { t = morning(t); continue; }
-    return t.toJSDate();
+    if (inNight(hhmm(t), night)) { t = morning(hhmm(t) >= night[0] ? t.plus({ days: 1 }) : t); continue; }
+    return placed(t).toJSDate();
   }
   return last.toJSDate();
 }
@@ -102,8 +129,10 @@ function releaseAt(at, now, blocked, how) {
 /**
  * May this go now? null = yes; else { until, state, name }.
  * A purpose of 'automated' to the firm's own people counts as 'staff'.
+ *   nightToo  a reminder whose hour is not counted from the appointment's: to a
+ *             client it waits for the morning like anything else
  */
-async function check(db, { purpose = 'automated', to = null, how = 'reopen', now = new Date() } = {}) {
+async function check(db, { purpose = 'automated', to = null, how = 'reopen', nightToo = false, now = new Date() } = {}) {
   if (!PURPOSES.includes(purpose)) throw new Error(`sendGate: unknown purpose "${purpose}"`);
   if (purpose === 'reply' || purpose === 'person' || purpose === 'alert') return null;
   let at;
@@ -114,17 +143,21 @@ async function check(db, { purpose = 'automated', to = null, how = 'reopen', now
     if (purpose === 'later') return null;
     return { state: 'unknown', name: null, until: new Date(now.getTime() + UNKNOWN_RETRY_MS) };
   }
-  const s = at(now);
-  if (s.state === 'open') return null;
-  const quietWaits = purpose === 'automated' && !(s.state === 'quiet' && await isStaff(db, to).catch((err) => { console.error('[sendGate] staff check failed (waiting):', err.message); return false; }));
+  const s = at(now), night = calendar.nightHours();
+  const dark = inNight(hhmm(DateTime.fromJSDate(now, { zone: FIRM_TZ })), night);
+  if (s.state === 'open' && !dark) return null;
+  const staff = (purpose === 'automated' || nightToo) && await isStaff(db, to).catch((err) => { console.error('[sendGate] staff check failed (waiting):', err.message); return false; });
+  const quietWaits = purpose === 'automated' && !staff;
   const blocked = (x) => x.state === 'closed' || (x.state === 'quiet' && quietWaits);
-  if (!blocked(s)) return null;
-  return { state: s.state, name: s.name, until: releaseAt(at, now, blocked, how) };
+  if (blocked(s)) return { state: s.state, name: s.name, until: releaseAt(at, now, blocked, how, { night, to }) };
+  if (dark && (quietWaits || (nightToo && !staff))) return { state: 'night', name: null, until: releaseAt(at, now, blocked, 'reopen', { night, to }) };
+  return null;
 }
 
 /** The words for a log line or a stored result. */
 const why = (held) => (held.state === 'unknown'
   ? 'the firm\'s closed days could not be read'
+  : held.state === 'night' ? 'it is night'
   : `the firm ${held.state === 'closed' ? 'is closed' : 'keeps a quiet day'} (${held.name})`);
 
 /**
@@ -132,20 +165,24 @@ const why = (held) => (held.state === 'unknown'
  * over it; else { until } = put it off.
  *   step      { fn, params } — resolved
  *   reminder  it belongs to an appointment that is coming
+ *   nightToo  such a reminder, at an hour not counted from the appointment's
  *   before    that appointment: putting the step off past it means skipping it
  *   how       the engine's own choice when the step names none
  */
-async function beforeStep(db, { fn, params, reminder = false, before = null, how = 'reopen', now = new Date() }) {
+async function beforeStep(db, { fn, params, reminder = false, nightToo = false, before = null, how = 'reopen', now = new Date() }) {
   if (!STEP_SENDS.includes(fn)) return null;
   const choice = String((params && params.when_closed) || '');
   if (choice === 'send') return null;
-  const staff = fn === 'request_decision' && params && params.recipient_kind === 'user';
+  const asks = fn === 'request_decision' && params ? params : null;
+  const staff = !!asks && asks.recipient_kind === 'user';
+  const to = asks ? [asks.recipient_email, asks.recipient_phone].filter(Boolean).join(',') : params && params.to;
   const held = await check(db, {
-    purpose: reminder || choice === 'quiet' ? 'reminder' : staff ? 'staff' : 'automated', to: params && params.to,
+    purpose: reminder || choice === 'quiet' ? 'reminder' : staff ? 'staff' : 'automated', to,
+    nightToo: !staff && (nightToo || (choice === 'quiet' && !reminder)),
     how: choice === 'next_day' || choice === 'reopen' ? choice : how, now,
   });
   if (!held) return null;
-  if (held.state !== 'unknown' && (choice === 'skip' || (before && held.until >= new Date(before)))) return { ...held, skip: true, until: null };
+  if (held.state !== 'unknown' && ((choice === 'skip' && held.state !== 'night') || (before && held.until >= new Date(before)))) return { ...held, skip: true, until: null };
   return held;
 }
 
@@ -157,6 +194,7 @@ async function storeJob(db, name, data, until, attempts = 3) {
   return r.insertId;
 }
 
+const heldName = (held, what) => `Held until ${held.state === 'night' ? 'morning' : 'the firm reopens'}: ${what}`;
 const heldResult = (held, jobId) => ({ held: true, reason: why(held), until: held.until.toISOString(), job_id: jobId });
 
 /**
@@ -172,7 +210,7 @@ async function holdCall(db, fn, params) {
   if (!held) return null;
   if (held.skip) return { skipped: true, reason: why(held) };
   const clean = Object.fromEntries(Object.entries(params).filter(([k]) => k === '_send_purpose' || !k.startsWith('_')));
-  const id = await storeJob(db, `Held until the firm reopens: ${fn}`, { type: 'held_call', function_name: fn, params: clean }, held.until, isSend(fn) ? 3 : 1);
+  const id = await storeJob(db, heldName(held, fn), { type: 'held_call', function_name: fn, params: clean }, held.until, isSend(fn) ? 3 : 1);
   console.log(`[sendGate] ${fn} held until ${held.until.toISOString()} — ${why(held)} (job ${id})`);
   return heldResult(held, id);
 }
@@ -189,7 +227,7 @@ async function holdMessage(db, { channel, to, args, purpose, sentBy }) {
   const p = purpose || (Number(sentBy) > 0 ? 'person' : 'automated');
   const held = await check(db, { purpose: p, to });
   if (!held) return null;
-  const id = await storeJob(db, `Held until the firm reopens: ${channel}`, { type: 'held_message', channel, purpose: p, args: packed(args) }, held.until);
+  const id = await storeJob(db, heldName(held, channel), { type: 'held_message', channel, purpose: p, args: packed(args) }, held.until);
   console.log(`[sendGate] ${channel} held until ${held.until.toISOString()} — ${why(held)} (job ${id})`);
   return heldResult(held, id);
 }

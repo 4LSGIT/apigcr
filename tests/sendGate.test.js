@@ -36,6 +36,8 @@ const comm = require('../lib/internal_functions/communication');
 const at = (s) => DateTime.fromISO(s, { zone: 'America/Detroit' }).toJSDate();
 const local = (d) => DateTime.fromJSDate(new Date(d), { zone: 'America/Detroit' }).toFormat("yyyy-LL-dd'T'HH:mm");
 // Far enough either side that a 45-day look ahead is covered by what is stored.
+// The place 2485550123 has in the ten minutes after a reopening (18:18 on Dec 26).
+const SOON = '2026-12-26T18:22:26';
 const RANGE = { from: '2026-05-01', to: '2028-12-31' };
 // Real sunsets, 48075. The firm closes 40 minutes before and reopens 72 after.
 const SUNS = { '2026-06-12': '21:10', '2026-06-13': '21:11', '2026-12-18': '17:02', '2026-12-19': '17:02', '2026-12-25': '17:05', '2026-12-26': '17:06' };
@@ -125,7 +127,7 @@ describe('when the firm is closed', () => {
   });
   test('sunset times that end within 45 days are said while there is still time', async () => {
     for (const [to, n] of [['2027-02-08', 0], ['2027-02-07', 1]]) {
-      firm({ data: calendarData({ ...RANGE, to, suns: SUNS }), rules: [SHABBOS] }); mockAlert.mockClear(); clock('2026-12-24T12:00');
+      firm({ data: calendarData({ ...RANGE, to, fill: '18:00' }), rules: [SHABBOS] }); mockAlert.mockClear(); clock('2026-12-24T12:00');
       await state('2026-12-22T10:00');
       expect(mockAlert).toHaveBeenCalledTimes(n);
     }
@@ -231,7 +233,7 @@ describe('who waits, and until when', () => {
   test('the firm\'s own people count as staff on a quiet day; one outsider on the line does not', async () => {
     const q = (to) => until('2026-12-25T12:00', { to });
     for (const to of ['it@FIRM.example', 'IT <it@firm.example>', 'it@firm.example, office@firm.example', '+12485550100']) expect(await q(to)).toBe(null);
-    for (const to of ['client@example.com', 'it@firm.example,client@example.com', '2485550101', '', null]) expect(await q(to)).toBe('2026-12-26T18:18');
+    for (const to of ['client@example.com', 'it@firm.example,client@example.com', '2485550101', '', null]) expect(await q(to)).toMatch(/^2026-12-26T18:(18|19|2[0-8])$/);
   });
   test('reopening at night waits for the morning; a next-day message keeps its hour', async () => {
     expect(await until('2026-06-13T12:00', {})).toBe('2026-06-14T09:00');
@@ -258,7 +260,7 @@ describe('who waits, and until when', () => {
   test('a step may say it is fine on a quiet day; a decision asked of staff is', async () => {
     const step = async (now, fn, params) => { const h = await gate.beforeStep(db, { fn, params, now: at(now) }); return h && local(h.until); };
     expect(await step('2026-12-25T12:00', 'send_sms', { to: '2485550123', when_closed: 'quiet' })).toBe(null);
-    expect(await step('2026-12-26T12:00', 'send_sms', { to: '2485550123', when_closed: 'quiet' })).toBe('2026-12-26T18:18');
+    expect(await step('2026-12-26T12:00', 'send_sms', { to: '2485550123', when_closed: 'quiet' })).toBe('2026-12-26T18:22');
     expect(await step('2026-12-25T12:00', 'request_decision', { recipient_kind: 'user' })).toBe(null);
     expect(await step('2026-12-25T12:00', 'request_decision', { recipient_kind: 'contact' })).toBe('2026-12-26T18:18');
     for (const fn of ['request_decision', 'esign_send_from_template', 'esign_recall', 'esign_remind']) expect(await step('2026-12-26T12:00', fn, { recipient_kind: 'user' })).toBe('2026-12-26T18:18');
@@ -270,11 +272,11 @@ describe('who waits, and until when', () => {
   });
   test('not knowing who is staff waits', async () => {
     const q = db.query; db.query = async (s, p) => { if (/FROM users/.test(s)) throw new Error('gone'); return q(s, p); };
-    expect(await until('2026-12-25T12:00', { to: 'it@firm.example' })).toBe('2026-12-26T18:18');
+    expect(await until('2026-12-25T12:00', { to: 'it@firm.example' })).toMatch(/^2026-12-26T18:/);
   });
   test('a stretch that ends before the working day waits for the morning', () => {
     const ends = at('2026-12-24T05:00'), states = (t) => (t < ends ? { state: 'closed', until: ends } : { state: 'open' });
-    expect(local(gate.releaseAt(states, at('2026-12-23T22:00'), (x) => x.state === 'closed', 'reopen'))).toBe('2026-12-24T09:00');
+    expect(local(gate.releaseAt(states, at('2026-12-23T22:00'), (x) => x.state === 'closed', 'reopen', { night: ['21:00', '08:00'] }))).toBe('2026-12-24T09:00');
   });
   test('a step set to skip is put off, not passed over, while the days are unknown', async () => {
     firm({ rules: null }); clock('2026-12-23T12:00');
@@ -284,6 +286,118 @@ describe('who waits, and until when', () => {
   test('a firm with no closed days sends always', async () => {
     firm({ rules: [] });
     expect(await until('2026-12-26T10:00', {})).toBe(null);
+  });
+});
+
+describe('at night', () => {
+  const NIGHT = '2026-12-22T22:30', SMALL = '2026-12-23T02:00', NEXT = '2026-12-23T09:00';
+  const until = async (now, o) => { const h = await gate.check(db, { now: at(now), ...o }); return h && [h.state, local(h.until)]; };
+  test.each([['automated', true], ['staff', false], ['reminder', false], ['later', false], ['alert', false], ['reply', false], ['person', false]])('%s waits: %s', async (purpose, waits) => {
+    for (const now of [NIGHT, SMALL]) expect(await until(now, { purpose })).toEqual(waits ? ['night', NEXT] : null);
+  });
+  test('from nine to eight, to the minute; then to when the firm opens', async () => {
+    expect(await until('2026-12-22T20:59')).toBe(null); expect(await until('2026-12-22T21:00')).toEqual(['night', NEXT]);
+    expect(await until('2026-12-23T07:59')).toEqual(['night', NEXT]); expect(await until('2026-12-23T08:00')).toBe(null);
+    expect(await until(NIGHT, { how: 'next_day' })).toEqual(['night', NEXT]);          // tomorrow, not the day after
+    expect(await until(SMALL, { how: 'next_day' })).toEqual(['night', NEXT]);          // today
+  });
+  test('Thursday night runs into Christmas and Shabbos: a client hears after them, staff at once', async () => {
+    expect(await until('2026-12-24T22:00')).toEqual(['night', '2026-12-26T18:18']);
+    expect(await until('2026-12-24T22:00', { to: 'it@firm.example' })).toBe(null);
+  });
+  test('the firm sets the hours, or none; what cannot be read is the usual night', async () => {
+    const night = (v) => firm({ more: { firm_night: v } });
+    night('["22:00","10:00"]');
+    expect(await until('2026-12-22T21:30')).toBe(null); expect(await until('2026-12-23T09:30')).toEqual(['night', '2026-12-23T10:00']);
+    night('[]'); expect(await until(NIGHT)).toBe(null);
+    expect(await until('2026-06-13T12:00')).toEqual(['closed', '2026-06-13T22:23']);   // and Shabbos then ends when it ends
+    for (const v of ['x', '["21:00"]', '["09:00","17:00"]', 'null', '']) { night(v); expect(await until(NIGHT)).toEqual(['night', NEXT]); }
+  });
+  test('a step: a reminder at an hour of its own waits, one counted from the appointment goes', async () => {
+    const step = async (o, params) => gate.beforeStep(db, { fn: 'send_sms', params: { to: '2485550123', ...params }, now: at(NIGHT), ...o });
+    expect(await step({ reminder: true })).toBe(null);
+    expect(await step({ reminder: true, nightToo: true })).toMatchObject({ state: 'night' });
+    expect(await step({ reminder: true, nightToo: true, before: '2026-12-23T08:30:00-05:00' })).toMatchObject({ skip: true });
+    expect(await step({}, { when_closed: 'skip' })).toMatchObject({ state: 'night', until: expect.any(Date) });   // skip is about closed days
+    expect((await step({}, { when_closed: 'skip' })).skip).toBeUndefined();
+    expect(await step({}, { when_closed: 'quiet' })).toMatchObject({ state: 'night' });
+    expect(await step({}, { when_closed: 'send' })).toBe(null);
+  });
+  test('the firm\'s own people hear at night, whoever the step is about', async () => {
+    const step = async (o, params, fn = 'send_email') => gate.beforeStep(db, { fn, params, now: at(NIGHT), ...o });
+    expect(await step({ reminder: true, nightToo: true }, { to: 'it@firm.example' })).toBe(null);
+    expect(await step({}, { to: 'it@firm.example', when_closed: 'quiet' })).toBe(null);
+    expect(await step({}, { to: 'c@example.com', when_closed: 'quiet' })).toMatchObject({ state: 'night' });
+    const ask = (params) => step({}, params, 'request_decision');
+    expect(await ask({ recipient_kind: 'raw', recipient_email: 'it@firm.example' })).toBe(null);
+    expect(await ask({ recipient_kind: 'user', recipient_id: 6, when_closed: 'quiet' })).toBe(null);
+    for (const p of [{ recipient_email: 'it@firm.example', recipient_phone: '2485550123' }, { recipient_phone: '2485550123' }]) expect(await ask({ recipient_kind: 'raw', ...p })).toMatchObject({ state: 'night' });
+    expect(await ask({ recipient_kind: 'contact', recipient_id: 9 })).toMatchObject({ state: 'night' });
+  });
+  test('held on a closed night for the next open day: spread too', async () => {
+    const many = await Promise.all(['2485550123', '2485550124', '2485550125'].map(async (to) => (await gate.check(db, { now: at('2026-12-18T23:10'), how: 'next_day', to })).until.getTime()));
+    expect(new Set(many).size).toBe(3);
+    for (const t of many) { expect(t).toBeGreaterThan(at('2026-12-20T09:00').getTime()); expect(t).toBeLessThanOrEqual(at('2026-12-20T09:00').getTime() + 600000); }
+  });
+  test('a place that would fall into the next stretch is the first second instead', () => {
+    const open = at('2026-12-23T12:00').getTime(), shut = open + 5000;     // open for five seconds
+    const state = (d) => (d < open ? { state: 'closed', until: new Date(open) } : d < shut ? { state: 'open' } : { state: 'closed', until: at('2026-12-24T12:00') });
+    expect(gate.releaseAt(state, at('2026-12-23T11:00'), (s) => s.state === 'closed', 'reopen', { to: '2485550123' }).getTime()).toBe(open + 1000);
+  });
+  test('the stored message says morning, and goes then', async () => {
+    clock(NIGHT);
+    await phone.sendSms(db, '2485550199', '2485550123', 'hi', { sentBy: 0 });
+    expect([mockOut.length, jobs[0].name, jobs[0].when]).toEqual([0, 'Held until morning: sms', '2026-12-23T09:04']);
+    clock('2026-12-23T09:04'); await gate.release(db, jobs[0]); expect(mockOut).toHaveLength(1);
+  });
+});
+
+describe('a reopening is not one minute', () => {
+  const when = async (to, now = '2026-12-26T10:00', o) => (await gate.check(db, { to, now: at(now), ...o })).until.getTime();
+  test('everybody has a place in ten minutes, the same for each of their messages', async () => {
+    const people = Array.from({ length: 60 }, (_, i) => `24855501${String(i).padStart(2, '0')}`);
+    const t = []; for (const p of people) t.push(await when(p));
+    expect(Math.min(...t)).toBeGreaterThan(at('2026-12-26T18:18').getTime());
+    expect(Math.max(...t)).toBeLessThanOrEqual(at('2026-12-26T18:28').getTime());
+    expect(new Set(t).size).toBeGreaterThan(50);
+    expect(await when('+1 (248) 555-0123')).toBe(await when('2485550123'));
+    expect(await when('A@x.example')).toBe(await when('a@x.example'));
+    expect(await when(null)).toBe(at('2026-12-26T18:18:01').getTime());                // never the very second it ends
+  });
+  test('a place that would fall into the night, or the next closure, is given up', async () => {
+    firm({ more: { shabbos_end_min: '220' } });                                          // reopens 20:46 that night
+    expect(await when('2485550123')).toBe(at('2026-12-26T20:50:26').getTime());
+    firm({ more: { shabbos_end_min: '230' } });                                          // 20:56, and 21:00:26 is night
+    expect(await when('2485550123')).toBe(at('2026-12-26T20:56:01').getTime());
+  });
+});
+
+describe('what cannot be used is said', () => {
+  const kinds = () => mockAlert.mock.calls.map(([, a]) => [a.kind, a.severity]);
+  const FULL = JSON.parse(calendarData({ ...RANGE, fill: '18:00' }));
+  test('sunset times with a hole, or fewer than they claim', async () => {
+    clock('2026-12-22T12:00');
+    firm({ data: JSON.stringify(FULL) }); await gate.check(db); expect(kinds()).toEqual([]);
+    const upTo = (day) => (Date.parse(day) - Date.parse(RANGE.from)) / 86400000;
+    for (const sunsets of [FULL.sunsets.slice(0, upTo('2027-01-10')), FULL.sunsets.map((x, i) => (i === upTo('2027-01-08') ? null : x)), FULL.sunsets.map((x, i) => (i === upTo('2027-01-08') ? '25:00' : x))]) {
+      mockAlert.mockClear(); firm({ data: JSON.stringify({ ...FULL, sunsets }) });
+      await gate.check(db); await gate.check(db);
+      expect(kinds()).toEqual([['closed_days_no_sunset', 'critical']]);
+    }
+  });
+  test('sunset times of another ZIP code', async () => {
+    clock('2026-12-22T12:00');
+    for (const [address, n] of [['["1 Main","Southfield, MI 48075"]', 0], ['["1 Main"]', 0], ['["1 Main","Miami, FL 33101-0001"]', 1]]) {
+      mockAlert.mockClear(); firm({ data: JSON.stringify(FULL), more: { firm_address: address } });
+      await gate.check(db); await gate.check(db);
+      expect(kinds()).toEqual(n ? [['closed_days_zip', 'error']] : []);
+    }
+  });
+  test('holiday dates that are not stored and cannot be looked up', async () => {
+    clock('2026-12-22T12:00'); firm({ data: JSON.stringify({ ...FULL, holidays: {} }) });
+    for (let i = 0; i < 3; i++) expect(await gate.check(db)).toMatchObject({ state: 'unknown' });
+    expect(kinds()).toEqual([['closed_days_no_dates', 'critical']]);
+    clock('2026-12-22T13:01'); await gate.check(db); expect(mockAlert).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -297,10 +411,10 @@ describe('the two senders', () => {
   });
   test('closed: held unless a person sent it or it answers someone; an unlabelled caller is held', async () => {
     clock('2026-12-26T10:00');
-    for (const o of [undefined, {}, { sentBy: 0 }, { sentBy: 0, purpose: 'staff' }]) expect(await sms(o)).toMatchObject({ held: true, until: at('2026-12-26T18:18').toISOString() });
+    for (const o of [undefined, {}, { sentBy: 0 }, { sentBy: 0, purpose: 'staff' }]) expect(await sms(o)).toMatchObject({ held: true, until: at(SOON).toISOString() });
     expect(await mail({})).toMatchObject({ held: true }); expect(await mail({ sent_by: 0 })).toMatchObject({ held: true });
     expect(await phone.sendMms(db, '2485550199', '2485550123', 'pic', 'https://x.example/a.png', { sentBy: 0 })).toMatchObject({ held: true });
-    expect(mockOut).toEqual([]); expect(jobs).toHaveLength(7); expect(new Set(jobs.map((j) => j.when))).toEqual(new Set(['2026-12-26T18:18']));
+    expect(mockOut).toEqual([]); expect(jobs).toHaveLength(7); for (const j of jobs) expect(j.when).toMatch(/^2026-12-26T18:(18|19|2[0-8])$/);
     await sms({ sentBy: 6 }); await sms({ sentBy: 0, purpose: 'reply' }); await mail({ sent_by: 6 }); await mail({ sent_by: 0, purpose: 'reply' });
     expect(mockOut).toHaveLength(4); expect(jobs).toHaveLength(7);
   });
@@ -308,7 +422,7 @@ describe('the two senders', () => {
     clock('2026-12-26T10:00');
     await sms({ sentBy: 0 }); await mail({ sent_by: 0, attachments: [{ filename: 'a', content: Buffer.from('xyz') }] });
     expect(JSON.parse(jobs[1].data).args[0].attachments).toEqual([{ filename: 'a', content: 'eHl6', encoding: 'base64' }]);
-    expect(await gate.release(db, jobs[0])).toMatchObject({ deferred: true, retryAtMs: at('2026-12-26T18:18').getTime() });
+    expect(await gate.release(db, jobs[0])).toMatchObject({ deferred: true, retryAtMs: at(SOON).getTime() });
     expect(mockOut).toEqual([]);
     clock('2026-12-26T18:18');
     for (const j of jobs) expect(await gate.release(db, j)).toMatchObject({ sent: true });
@@ -394,7 +508,7 @@ describe('send functions run outside an engine', () => {
     test('closed still: the same job, later', async () => {
       clock('2026-12-26T10:00'); await comm.send_sms(P, db);
       const out = await go();
-      expect([out[JOB_DEFER], out.retryAtMs, jobs.length]).toEqual([true, at('2026-12-26T18:18').getTime(), 1]);
+      expect([out[JOB_DEFER], out.retryAtMs, jobs.length]).toEqual([true, at(SOON).getTime(), 1]);
     });
     test('a text that may have gone is not sent again; one that surely did not is', async () => {
       clock('2026-12-26T10:00'); await comm.send_sms(P, db); clock('2026-12-26T18:18');
@@ -432,7 +546,7 @@ describe('send functions run outside an engine', () => {
   test('a reminder that would come after its appointment is passed over', async () => {
     const ask = (before) => gate.beforeStep(db, { fn: 'send_sms', params: P, reminder: true, before, now: at('2026-12-26T10:00') });
     expect(await ask('2026-12-26T17:00:00-05:00')).toMatchObject({ skip: true });
-    expect(await ask('2026-12-27T17:00:00-05:00')).toMatchObject({ until: at('2026-12-26T18:18') });
+    expect(await ask('2026-12-27T17:00:00-05:00')).toMatchObject({ until: at(SOON) });
     expect(await gate.beforeStep(db, { fn: 'create_task', params: {}, now: at('2026-12-26T10:00') })).toBe(null);
   });
 });

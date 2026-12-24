@@ -140,6 +140,10 @@
   ],
   null
  ],
+ "night": [
+  "21:00",
+  "08:00"
+ ],
  "before": 18,
  "after": 72,
  "calendars": [
