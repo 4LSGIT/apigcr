@@ -32,6 +32,8 @@ const { cfg } = require("../lib/firmConfig");
 const { resetAddressOf } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { setPassword } = require("../lib/mcpOauthUserRevoke");
+const { syncUserSecrets } = require("../lib/userSecrets");
+const { withTransaction } = require("../lib/withTransaction");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -97,10 +99,15 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     // Stored only if the reset's home is still the one just read: a recovery
     // address or staff address changed in between would leave a live link
     // at the old home. Nothing stored → nothing sent, same generic answer.
-    const [stored] = await req.db.query(
-      "UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ? AND recovery_email <=> ? AND email <=> ?",
-      [token, expires, user.user, user.recovery_email, user.email]
-    );
+    // The mail goes only after this has committed.
+    const stored = await withTransaction(req.db, async (conn) => {
+      const [w] = await conn.query(
+        "UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ? AND recovery_email <=> ? AND email <=> ?",
+        [token, expires, user.user, user.recovery_email, user.email]
+      );
+      if (w && w.affectedRows === 1) await syncUserSecrets(conn, user.user);
+      return w;
+    });
     if (!stored || stored.affectedRows !== 1) {
       return res.json(genericOk);
     }

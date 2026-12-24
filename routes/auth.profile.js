@@ -39,6 +39,8 @@ const { cleanMode } = require("../lib/taskEmailMode");
 const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
 const { norm, isOneAddress, superuserResetInside } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
+const { syncUserSecrets } = require("../lib/userSecrets");
+const { withTransaction } = require("../lib/withTransaction");
 const { cfg } = require("../lib/firmConfig");
 
 // Fields that must never leave the server in a user-row response.
@@ -287,10 +289,12 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     // A reset link already mailed to the old address dies with the change.
     if (emailChanged) sets.push("reset_token = NULL", "reset_expires = NULL");
     vals.push(userId);
-    await req.db.query(
+    const write = (db) => db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,
       vals
     );
+    if (emailChanged) await withTransaction(req.db, async (conn) => { await write(conn); await syncUserSecrets(conn, currentUser.user); });
+    else await write(req.db);
 
     if (emailChanged) {
       await auditOwn(req, currentUser, "email_changed", { from: currentUser.email || null, to: email });

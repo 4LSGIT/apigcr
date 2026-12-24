@@ -59,6 +59,8 @@ const router  = express.Router();
 const { superuserOnlyFor, auditAdminAction, isSuperuser, rowIsSuperuser } = require('../lib/auth.superuser');
 const { norm, superuserResetInside } = require('../lib/resetAddress');
 const { endConnections, setPassword } = require('../lib/mcpOauthUserRevoke');
+const { syncUserSecrets } = require('../lib/userSecrets');
+const { withTransaction } = require('../lib/withTransaction');
 
 const TOOL = 'users';
 const BCRYPT_ROUNDS = 12;
@@ -378,8 +380,11 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
     // scripts/uiCustomS5e3DropCustomTab.js drops it. Until then the relaxed
     // mode fills it with its implicit default, the JSON null scalar — what
     // this INSERT wrote explicitly before (measured on 8.4.11).
-    const [r] = await req.db.query(
-      `INSERT INTO users
+    // One transaction with the person's credentials row: a create that fails
+    // leaves nobody behind, so it can simply be tried again.
+    const r = await withTransaction(req.db, async (conn) => {
+      const [ins] = await conn.query(
+        `INSERT INTO users
          (username, user_type, user_real_name, user_name, user_fname, user_lname,
           user_initials, user_auth, roles, email, phone, default_phone, default_email,
           allow_sms, ringcentral, does_appts, user_gcal_id,
@@ -387,14 +392,17 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ?)
       `,
-      [
-        clean.username, clean.user_type, clean.user_real_name, clean.user_name,
-        clean.user_fname, clean.user_lname, clean.user_initials, clean.user_auth,
-        clean.roles, clean.email, clean.phone, clean.default_phone, clean.default_email,
-        clean.allow_sms, clean.ringcentral, clean.does_appts, clean.user_gcal_id,
-        hash,
-      ]
-    );
+        [
+          clean.username, clean.user_type, clean.user_real_name, clean.user_name,
+          clean.user_fname, clean.user_lname, clean.user_initials, clean.user_auth,
+          clean.roles, clean.email, clean.phone, clean.default_phone, clean.default_email,
+          clean.allow_sms, clean.ringcentral, clean.does_appts, clean.user_gcal_id,
+          hash,
+        ]
+      );
+      await syncUserSecrets(conn, ins.insertId);
+      return ins;
+    });
 
     audit(req, 'user_created', {
       new_user_id: r.insertId,
@@ -486,11 +494,14 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
     const vals = keys.map(k => clean[k]);
     // A reset link already mailed to the old staff address dies with the
     // change — moving someone off an address is often WHY it is changed.
-    if (disabling || (clean.email !== undefined && norm(clean.email) !== norm(existing.email))) {
+    const clearsReset = disabling || (clean.email !== undefined && norm(clean.email) !== norm(existing.email));
+    if (clearsReset) {
       sets += ', reset_token = NULL, reset_expires = NULL';
     }
     if (disabling) sets += ', password_hash = NULL, password_version = password_version + 1';
-    await req.db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
+    const write = (db) => db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
+    if (clearsReset) await withTransaction(req.db, async (conn) => { await write(conn); await syncUserSecrets(conn, id); });
+    else await write(req.db);
 
     audit(req, 'user_updated', { target_user_id: id, changed: clean });
     res.json({ status: 'success', user: id, updated: keys });
@@ -541,16 +552,20 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
     await endConnections(req, id, 'user_disabled');
     // Wipe the password hash: kills future JWT logins for this user.
     // NOTE: a JWT the user already holds remains valid up to 24h.
-    const [r] = await req.db.query(
-      `UPDATE users
+    const r = await withTransaction(req.db, async (conn) => {
+      const [w] = await conn.query(
+        `UPDATE users
        SET user_auth = 'disabled',
            password_hash = NULL,
            password_version = password_version + 1,
            reset_token = NULL,
            reset_expires = NULL
        WHERE user = ?`,
-      [id]
-    );
+        [id]
+      );
+      if (w.affectedRows) await syncUserSecrets(conn, id);
+      return w;
+    });
     if (!r.affectedRows) return res.status(404).json({ status: 'error', message: 'User not found' });
 
     audit(req, 'user_disabled', { target_user_id: id });

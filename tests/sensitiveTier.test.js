@@ -69,7 +69,7 @@ describe('lib/sqlGuard — two tiers', () => {
   const { deniedTable, SECRET_TABLES, SENSITIVE_TABLES, matchedSecretTable, touchesSecretTable } = guard;
 
   test('the registries hold exactly the ratified sets (§5.7) — adding one is an access decision', () => {
-    expect(SECRET_TABLES).toEqual(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests']);
+    expect(SECRET_TABLES).toEqual(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets']);
     expect(SENSITIVE_TABLES).toEqual([
       'jwt_api_audit_log', 'ai_calls', 'comms_transcripts', 'comms_no_transcribe', 'comms_summary_guides', 'admin_audit_log', 'readonly_query_log',
       'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps', 'assistant_chats', 'assistant_chat_messages', 'comm_consent_events',
@@ -82,7 +82,7 @@ describe('lib/sqlGuard — two tiers', () => {
     expect(deniedTable('SELECT source, last_id FROM followup_cursors')).toBeNull();
   });
 
-  test.each(['app_settings', 'email_ingest_sources'])('SECRET %s: refused with and without the scope', (t) => {
+  test.each(['app_settings', 'email_ingest_sources', 'user_secrets'])('SECRET %s: refused with and without the scope', (t) => {
     for (const sql of [`SELECT * FROM ${t}`, `select x from \`${t.toUpperCase()}\` a`]) {
       expect(deniedTable(sql)).toEqual({ table: t, tier: 'secret' });
       expect(deniedTable(sql, { sensitive: true })).toEqual({ table: t, tier: 'secret' });

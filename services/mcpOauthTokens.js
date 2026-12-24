@@ -40,6 +40,7 @@
 const crypto = require('crypto');
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { generateToken } = require('../lib/token');
+const { syncUserSecrets } = require('../lib/userSecrets');
 const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
 
 const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
@@ -181,6 +182,7 @@ async function replacePassword(db, userId, hash, by = null, only = {}) {
       `UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?${cond}`,
       [hash, userId, ...extra]);
     if (!w.affectedRows) return { found: false, ended: [] };
+    await syncUserSecrets(conn, userId);            // the same transaction: both tables or neither
     const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
     const ended = [];
     for (const r of rows) {

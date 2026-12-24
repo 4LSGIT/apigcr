@@ -182,7 +182,7 @@ function grantsToRevokes(lines, account) {
 // writes they sent — SENSITIVE in lib/sqlGuard.js; v1's assistant_chats /
 // assistant_chat_messages stay listed after their S6c drop, 2026-11-30, so a
 // restore is born covered). Pinned by tests/reportGrantEnsureAccount.test.js.
-const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps',
+const FORBIDDEN_TABLES = Object.freeze(['app_settings', 'email_ingest_sources', 'mcp_tokens', 'mcp_auth_requests', 'user_secrets', 'casey_chats', 'casey_messages', 'casey_cards', 'casey_card_steps',
   'assistant_chats', 'assistant_chat_messages']);
 
 /**

@@ -201,6 +201,7 @@ lib/unplacehold.js
 lib/unrefPoolIdleSweeper.js
 lib/uploadTicket.js
 lib/userRefs.js
+lib/userSecrets.js
 lib/versionDiff.js
 lib/webhookExecutor.js
 lib/withTransaction.js
@@ -827,6 +828,7 @@ ref/migrations/2026-12-23_users_recovery_email.sql
 ref/migrations/2026-12-24_closed_days_editor.sql
 ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/2026-12-24_user_recovery_pending.sql
+ref/migrations/2026-12-24_user_secrets_create.sql
 ref/migrations/2026-12-24_users_password_version.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -1293,6 +1295,7 @@ scripts/uiCustomS5eCustomTabsToButtons.js
 scripts/uiCustomS6cConfigKeyComment.js
 scripts/updateRoutes.js
 scripts/userRecoveryPendingCreate.js
+scripts/userSecretsCreate.js
 scripts/usersPasswordColumnDrop.js
 scripts/usersPasswordVersionAdd.js
 scripts/usersRecoveryEmailAdd.js
@@ -2581,6 +2584,8 @@ tests/unsubService.deadlockRetry.test.js
 tests/unsubService.mysql.test.js
 tests/updateContactFnDelegation.test.js
 tests/userRecoveryPending.mysql.test.js
+tests/userSecrets.mysql.test.js
+tests/userSecrets.sweep.test.js
 tests/usersFreebusyOwnership.test.js
 tests/usersPageTaskEmailMode.test.js
 tests/usersPasswordColumnDrop.mysql.test.js

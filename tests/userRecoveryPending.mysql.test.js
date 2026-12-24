@@ -1,5 +1,6 @@
 // Own local *_test DB only (YC_TEST_MYSQL_URL; give this twin its own DB — it
-// drops and rebuilds users, user_recovery_pending and jwt_api_audit_log).
+// drops and rebuilds users, user_secrets, user_recovery_pending and
+// jwt_api_audit_log).
 //
 // Two things on a real MySQL 8.4:
 //   1. scripts/userRecoveryPendingCreate.js — CHECK, --apply, the rerun, a
@@ -57,8 +58,9 @@ suite('user_recovery_pending — real engine', () => {
 
   beforeEach(async () => {
     await q('SET FOREIGN_KEY_CHECKS = 0');
-    for (const t of [script.TABLE, 'users', 'jwt_api_audit_log']) await q(`DROP TABLE IF EXISTS ${t}`);
+    for (const t of [script.TABLE, 'users', 'user_secrets', 'jwt_api_audit_log']) await q(`DROP TABLE IF EXISTS ${t}`);
     await q(ddlOf('users'));
+    await q(require('../scripts/userSecretsCreate').DDL);      // removing or confirming an address clears the reset link in both
     await q(ddlOf('jwt_api_audit_log'));
   });
 
@@ -133,7 +135,14 @@ suite('user_recovery_pending — real engine', () => {
       app.use(express.json());
       // The route's database: the pool, with one seam — `hold(sql)` may return a promise the statement waits on first.
       hold = null;
-      const routeDb = { query: async (sql, params) => { const wait = hold && hold(String(sql)); if (wait) await wait; return pool.query(sql, params); } };
+      const seam = (on) => async (sql, params) => { const wait = hold && hold(String(sql)); if (wait) await wait; return on.query(sql, params); };
+      const routeDb = {
+        query: seam(pool),
+        getConnection: async () => {                          // the write's transaction goes through the same seam
+          const c = await pool.getConnection();
+          return { query: seam(c), beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(), destroy: () => c.destroy() };
+        },
+      };
       app.use((req, _res, next) => { req.db = routeDb; next(); });
       app.use(require('../routes/auth.recovery'));
       app.use((err, _req, res, _next) => { res.status(500).json({ error: String(err && err.message) }); });
@@ -238,6 +247,25 @@ suite('user_recovery_pending — real engine', () => {
       expect([r.status, r.json.code]).toEqual([403, 'bad_code']);
       expect((await rows()).map((x) => [x.user, x.tries])).toEqual([[6, 1], [7, 0]]);
       expect((await userRow(6)).recovery_email).toBeNull();
+    });
+
+    test('the write fails: the request is still there, untouched, and the same code works on the next try', async () => {
+      await ask();
+      const code = lastCode();
+      const asked = (await rows())[0];
+      let failed = 0;
+      hold = (sql) => {
+        if (failed || !sql.startsWith('UPDATE users SET recovery_email')) return null;
+        failed++;
+        return Promise.reject(new Error('db down'));
+      };
+      expect((await confirm(code)).status).toBe(500);
+      expect(failed).toBe(1);
+      expect((await rows()).map((x) => [x.user, x.address, x.code_hash])).toEqual([[7, HOME, asked.code_hash]]);
+      expect(await userRow()).toEqual({ recovery_email: null, reset_token: 'a-link-already-mailed' });
+      const again = await confirm(code);
+      expect([again.status, again.json.recovery_email]).toEqual([200, HOME]);
+      expect(await rows()).toEqual([]);
     });
 
     test('the same code entered twice at once takes effect once', async () => {

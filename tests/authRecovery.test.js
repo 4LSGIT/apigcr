@@ -47,7 +47,7 @@ let server; let base; let db; let mail;
 
 function makeDb() {
   const d = {
-    audits: [], statements: [], mailboxes: ['shared@mail.example.test'], writes: [], pending: {},
+    audits: [], statements: [], mailboxes: ['shared@mail.example.test'], writes: [], synced: [], pending: {},
     users: {
       6: { user: 6, username: 'root.person', user_auth: 'authorized', roles: 'it,admin,su', email: 'root.person@4lsg.com', recovery_email: null, password_hash: HASH },
       7: { user: 7, username: 'staff.person', user_auth: 'authorized', roles: 'staff', email: 'staff.person@4lsg.com', recovery_email: null, password_hash: HASH },
@@ -59,6 +59,7 @@ function makeDb() {
       d.statements.push(f);
       if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [d.users[params[0]] ? [{ ...d.users[params[0]] }] : [], []];
       if (f === 'UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?') { d.writes.push([...params]); Object.assign(d.users[params[1]], { recovery_email: params[0], reset_token: null }); return [{ affectedRows: 1 }, []]; }
+      if (f === require('../lib/userSecrets').SYNC_SQL) { d.synced.push(params[0]); return [{ affectedRows: 1 }, []]; }   // the copy itself is the .mysql twin's
       // user_recovery_pending — an address asked for and not yet confirmed. (Its clock and its SQL are the .mysql twin's;
       // here a row is live until a test says otherwise with `expired`.)
       const live = (id, max) => { const p = d.pending[id]; return p && !p.expired && p.tries < max ? p : null; };
@@ -92,6 +93,8 @@ function makeDb() {
       }
       throw new Error('unexpected SQL: ' + f.slice(0, 100));
     },
+    // a transaction's connection: the same scripted database (a rollback is the .mysql twin's subject)
+    getConnection: async () => ({ beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {}, release() {}, destroy() {}, query: (sql, params) => d.query(sql, params) }),
   };
   return d;
 }

@@ -11,7 +11,8 @@
 //
 // Since MCP OAuth P1a-4 a new password ends the account's AI-app connections
 // in a transaction, so the routes get a POOL (as in production) and this twin
-// builds the six mcp_* tables and admin_audit_log too.
+// builds the six mcp_* tables and admin_audit_log too — and user_secrets, which
+// every one of these writes also keeps (tests/userSecrets.mysql.test.js).
 //
 // users is built from ref/database.sql as it stands. Every name, address and
 // token is made up; tokens are minted at run time.
@@ -63,8 +64,9 @@ suite('the reset route on a real engine', () => {
 
   beforeEach(async () => {
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
-    await conn.query('DROP TABLE IF EXISTS users');
+    await conn.query('DROP TABLE IF EXISTS users, user_secrets');
     await conn.query(usersDdl());
+    await conn.query(require('../scripts/userSecretsCreate').DDL);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
     // one token that starts with a letter (numerically 0), one that starts with a digit 1–9
     do { tokenA = generateToken(); } while (!/^[A-Za-z]/.test(tokenA));
@@ -158,10 +160,18 @@ suite('the reset route on a real engine', () => {
       between = null;
       mail = jest.spyOn(require('../services/emailService'), 'sendEmail').mockResolvedValue({});
       // The route's own connection, with one seam: a statement run just before its token write.
-      const db = { query: async (sql, params) => {
-        if (/^\s*UPDATE users SET reset_token = \?/.test(String(sql)) && between) { const b = between; between = null; await conn.query(b[0], b[1]); }
-        return conn.query(sql, params);
-      } };
+      // The write runs in a transaction, so the pool's connection carries the seam; the change between is another session's.
+      const db = {
+        query: (sql, params) => pool.query(sql, params),
+        getConnection: async () => {
+          const c = await pool.getConnection();
+          const query = async (sql, params) => {
+            if (/^\s*UPDATE users SET reset_token = \?/.test(String(sql)) && between) { const b = between; between = null; await conn.query(b[0], b[1]); }
+            return c.query(sql, params);
+          };
+          return { query, beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(), destroy: () => c.destroy() };
+        },
+      };
       app2 = express();
       app2.use(express.json());
       app2.use((req, _res, next) => { req.db = db; next(); });

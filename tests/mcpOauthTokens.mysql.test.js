@@ -62,7 +62,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   let pool; let svc; let T; let clientRow;
   const savedEnv = { key: process.env.CREDENTIALS_ENCRYPTION_KEY, ver: process.env.JWT_VERSION };
   const q = async (sql, p) => (await pool.query(sql, p))[0];
-  const dropAll = async () => { for (const t of M.TABLES.slice().reverse()) await q(`DROP TABLE IF EXISTS \`${t}\``); await q('DROP TABLE IF EXISTS users'); };
+  const dropAll = async () => { for (const t of M.TABLES.slice().reverse()) await q(`DROP TABLE IF EXISTS \`${t}\``); await q('DROP TABLE IF EXISTS users, user_secrets'); };
   const grantRow = async (id) => (await q('SELECT * FROM mcp_grants WHERE id = ?', [id]))[0];
   const tok = async (raw) => (await q('SELECT *, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), expires_at) AS ttl, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), successor_until) AS win FROM mcp_tokens WHERE token_hash = ?', [sha(raw)]))[0];
 
@@ -75,6 +75,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     await dropAll();
     for (const { sql } of M.plan()) await q(sql);
     await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, password_hash varchar(255) DEFAULT NULL, reset_token varchar(64) DEFAULT NULL, reset_expires datetime DEFAULT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
+    await q(require('../scripts/userSecretsCreate').DDL);   // replacePassword writes both
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');
   });

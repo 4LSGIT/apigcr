@@ -2864,6 +2864,14 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
+- **Staff credentials move to `user_secrets` — the two steps left** (`lib/userSecrets.js`; AI_CONTEXT §30).
+  - **Slice B: the reads move and `user_secrets` becomes the authority.** Starts from a zero-drift GO of `scripts/userSecretsCreate.js` after slice A's deploy. The readers: `routes/auth.login.js`, `routes/admin.elevate.js`, `routes/auth.password.js` (the change, the reset link), `routes/auth.recovery.js` and `routes/auth.profile.js` (each selects the hash itself and hands it to `lib/ownPassword.js`), `services/commsArchiveAdmin.js` (its own `verifyOwnPassword` SELECT), `routes/admin.users.js` (the list's flags), `services/mcpOauthTokens.js` `replacePassword` (the re-test of the link), `lib/accountMailScrub.js`.
+    - B still writes BOTH tables: slice-A instances may be serving while it rolls out.
+    - Lock order stays users first, then `user_secrets`: lock the users row `FOR UPDATE`, then test `reset_token` / `reset_expires` and write. No multi-table UPDATE.
+    - `password_version` stays on `users`, so sign-in, the step-up and the password change read the hash and the version in one JOIN.
+    - B retires `scripts/userSecretsCreate.js` or reverses its direction — between B and C its `--apply` would copy old `users` values over new ones — and changes the AI_CONTEXT §30 sentence that says to run it after a console edit.
+  - **Slice C: the three columns leave `users`**, in two deploys: first the code that no longer names them, then the DROP (the DROP COLUMN sweep in CLAUDE.md first: code, triggers, stored definitions, column grants).
+
 - **`password` in the strip lists** (`lib/internal_functions/db.js`, `lib/internal_functions/users.js`, `services/resolverService.js`, `lib/caseySqlRules.js`) names a column `users` no longer has (dropped 2026-12-23, `scripts/usersPasswordColumnDrop.js`) — harmless, optional tidying; `query_log` still has a column of that name.
 
 - **`// TODO: REMOVE` markers** scattered across the codebase — clean sweep at the same time.

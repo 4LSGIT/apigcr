@@ -15,7 +15,7 @@ describe("sqlGuard.touchesSecretTable", () => {
   test("registry holds exactly the reviewed set", () => {
     // Adding a table here is an access decision — review the consumers.
     // SEC-3 split the old list in two (ACCESS_CONTROL_DESIGN §5.7).
-    expect(SECRET_TABLES).toEqual(["app_settings", "email_ingest_sources", "mcp_tokens", "mcp_auth_requests"]);
+    expect(SECRET_TABLES).toEqual(["app_settings", "email_ingest_sources", "mcp_tokens", "mcp_auth_requests", "user_secrets"]);
     expect(SENSITIVE_TABLES).toEqual(["jwt_api_audit_log", "ai_calls", "comms_transcripts", "comms_no_transcribe", "comms_summary_guides", "admin_audit_log", "readonly_query_log", "casey_chats", "casey_messages", "casey_cards", "casey_card_steps", "assistant_chats", "assistant_chat_messages", "comm_consent_events", "followup_items", "followup_events", "cta_links", "cta_executions", "mcp_grants", "mcp_grant_levels", "mcp_call_log"]);
   });
 
@@ -29,6 +29,9 @@ describe("sqlGuard.touchesSecretTable", () => {
     ["SELECT name, api_key FROM email_ingest_sources"],
     ["SELECT e.status, s.api_key FROM email_ingest_executions e JOIN `email_ingest_sources` s ON s.id = e.source_id"],
     ["select * from EMAIL_INGEST_SOURCES"],
+    // staff credentials, apart from the staff directory
+    ["SELECT user FROM user_secrets"],
+    ["SELECT u.username FROM users u JOIN `USER_SECRETS` s ON s.user = u.user"],
     // comms archive S2: transcript text and the never-transcribe list
     ["SELECT full_text FROM comms_transcripts WHERE media_id = 1"],
     ["SELECT m.id, t.segments FROM comms_media m JOIN `comms_transcripts` t ON t.media_id = m.id"],

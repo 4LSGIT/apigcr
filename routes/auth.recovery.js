@@ -54,6 +54,8 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const { getClientIp } = require('../lib/rateLimiter');
 const { verifyOwnPassword } = require('../lib/ownPassword');
+const { syncUserSecrets } = require('../lib/userSecrets');
+const { withTransaction } = require('../lib/withTransaction');
 const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
 const { cfg } = require('../lib/firmConfig');
 const { norm, resetAddressOf, isOneAddress, landsInside } = require('../lib/resetAddress');
@@ -86,6 +88,24 @@ async function pendingOf(db, userId) {
   const [rows] = await db.query(
     'SELECT address, expires_at FROM user_recovery_pending WHERE user = ? AND expires_at > UTC_TIMESTAMP() AND tries < ?', [userId, CODE_TRIES]);
   return rows[0] ? { address: rows[0].address, expires_at: rows[0].expires_at } : null;
+}
+
+/**
+ * The address in force (null = none), and any reset link mailed to the old home cleared: one transaction.
+ * codeHash: the request being confirmed, consumed in the same transaction — one use, and only the caller that
+ * deletes it writes the address; a write that fails leaves the request and its code as they were.
+ * → false when that request was already gone (nothing written).
+ */
+async function writeAddress(db, userId, address, codeHash = null) {
+  return withTransaction(db, async (conn) => {
+    if (codeHash !== null) {
+      const [gone] = await conn.query('DELETE FROM user_recovery_pending WHERE user = ? AND code_hash = ?', [userId, codeHash]);
+      if (!gone.affectedRows) return false;
+    }
+    await conn.query('UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?', [address, userId]);
+    await syncUserSecrets(conn, userId);
+    return true;
+  });
 }
 
 const staff = requireAuth({ audience: 'staff' });
@@ -187,7 +207,7 @@ router.post('/api/auth/recovery-email', staff, async (req, res, next) => {
     }
 
     // Removed: at once. A link already mailed to the reset's old home dies with the change, and so does a request in waiting.
-    await req.db.query('UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?', [null, user.user]);
+    await writeAddress(req.db, user.user, null);
     await req.db.query('DELETE FROM user_recovery_pending WHERE user = ?', [user.user]);
     await audit('recovery_email_cleared', { had_one: !!before, address: null });
 
@@ -249,11 +269,8 @@ router.post('/api/auth/recovery-email/confirm', staff, async (req, res, next) =>
     }
     const before = norm(user.recovery_email);
     const beforeTo = resetAddressOf(user);
-    // The request is consumed first (one use): only the caller that deletes it writes the address.
-    const [gone] = await req.db.query('DELETE FROM user_recovery_pending WHERE user = ? AND code_hash = ?', [user.user, row.code_hash]);
-    if (!gone.affectedRows) return fail(res, 400, 'no_request', 'That code was already used.');
-    // A link already mailed to the reset's old home dies with the change.
-    await req.db.query('UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?', [wanted, user.user]);
+    // The request consumed, the address written, a link already mailed to the reset's old home dead: together.
+    if (!await writeAddress(req.db, user.user, wanted, row.code_hash)) return fail(res, 400, 'no_request', 'That code was already used.');
     await audit('recovery_email_set', { had_one: !!before, address: wanted, confirmed: true });
 
     // Post-commit, not awaited: tell every place that could have been the reset's home, and IT.

@@ -3220,8 +3220,8 @@ New mints default to `sql.ro`+`scratch`+`alert` — a `temp.*` proxy must be
 named at mint. A miss is a 403 whose body names `missingScope`.
 
 **Table tiers (SEC-3, ACCESS_CONTROL_DESIGN §5.7, `lib/sqlGuard.js`):**
-`SECRET_TABLES` (`app_settings`, `email_ingest_sources`) — refused to every
-key (400). `SENSITIVE_TABLES` (`jwt_api_audit_log`, `ai_calls`,
+`SECRET_TABLES` (`app_settings`, `email_ingest_sources`, `mcp_tokens`,
+`mcp_auth_requests`, `user_secrets`) — refused to every key (400). `SENSITIVE_TABLES` (`jwt_api_audit_log`, `ai_calls`,
 `comms_transcripts`, `comms_no_transcribe`, `comms_summary_guides`,
 `admin_audit_log`, `readonly_query_log`, Casey's `casey_chats` /
 `casey_messages` / `casey_cards` / `casey_card_steps` (v1's `assistant_chats` /
@@ -4074,6 +4074,19 @@ rule POST/PUT + test-draft (lib/triggerCodeGate) it gates only an API key
 carrying a code body — any staff JWT passes; CLAUDE.md lists the sites), users.impersonate (View-as start, §3). app-settings decides the capability PER KEY from its
 registry home (§32). Roles UI: users pane
 (su grants/revokes need an SU caller; nobody removes their own su).
+
+**Staff credentials.** `password_hash`, `reset_token` and `reset_expires` are
+being moved out of the staff directory into `user_secrets` (one row per
+`users.user`; no read-only or report account is to be granted it, and the
+read-only endpoint refuses its name, §22's SECRET tier). During the move
+`users` is the authority and `user_secrets` is kept equal to it. A statement
+that creates a users row or sets one of the three runs in a `withTransaction`
+with `await syncUserSecrets(conn, userId)` after it (`lib/userSecrets.js`, the
+only APP code that reads or writes the table; `scripts/userSecretsCreate.js`
+fills it): both tables change or neither, the users row locked first;
+`tests/userSecrets.sweep.test.js` holds every writer to it. Until the reads
+move (`ref/plans.md`), a hand edit of the three in the database console is
+followed by `node scripts/userSecretsCreate.js --apply`.
 
 **Entitlements (launcher denies).** `entitlement_denies` (deny-only rows;
 scope firm(''), role, user; UNIQUE over the triple), resolver
