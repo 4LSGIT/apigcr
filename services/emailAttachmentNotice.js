@@ -33,7 +33,7 @@
 
 'use strict';
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /** Message text shown, after quoted history is cut. */
 const MAX_BODY = 4000;
@@ -64,7 +64,7 @@ function fmtWhen(date) {
   const d = date instanceof Date ? date : (date ? new Date(date) : null);
   if (!d || isNaN(d.getTime())) return '';
   return d.toLocaleString('en-US', {
-    timeZone: FIRM_TZ, weekday: 'short', month: 'short', day: 'numeric',
+    timeZone: firmTz(), weekday: 'short', month: 'short', day: 'numeric',
     year: 'numeric', hour: 'numeric', minute: '2-digit',
   }) + ' ET';
 }
@@ -73,12 +73,12 @@ function fmtWhen(date) {
 function fmtDay(date) {
   const d = date instanceof Date ? date : (date ? new Date(date) : null);
   if (!d || isNaN(d.getTime())) return '';
-  return d.toLocaleString('en-US', { timeZone: FIRM_TZ, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  return d.toLocaleString('en-US', { timeZone: firmTz(), weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 function fmtTime(date) {
   const d = date instanceof Date ? date : (date ? new Date(date) : null);
   if (!d || isNaN(d.getTime())) return '';
-  return d.toLocaleString('en-US', { timeZone: FIRM_TZ, hour: 'numeric', minute: '2-digit' }) + ' ET';
+  return d.toLocaleString('en-US', { timeZone: firmTz(), hour: 'numeric', minute: '2-digit' }) + ' ET';
 }
 
 /** The sender's own words: quoted history cut (emailCaseMatchService.ownText), length capped. */

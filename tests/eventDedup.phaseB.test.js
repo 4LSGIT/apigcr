@@ -54,7 +54,7 @@ afterAll(() => calendarTypeService.invalidate());
 const taskService   = require('../services/taskService');
 const logService    = require('../services/logService');
 const gcalService   = require('../services/gcalService');
-const { FIRM_TZ }   = require('../services/timezoneService');
+const FIRM_TZ   = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 
 // ─────────────────────────────────────────────────────────────
 // In-memory events/cases db stub.

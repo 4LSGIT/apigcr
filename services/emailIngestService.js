@@ -101,6 +101,7 @@ function _parseDomainList(raw) {
 // EMAIL_DOMAIN env), memoized on the raw value — live-editable, parsed once
 // per distinct value.
 const { cfg } = require('../lib/firmConfig');
+const { firmTz } = require('../lib/firmTime');
 
 // NO_SETTING stands for "the setting is blank". What that means is decided per
 // call, never memoized: 4LSG's own domain for the implicit tenant, an EMPTY set
@@ -580,8 +581,8 @@ async function ingestEmail(db, source, envelope, remoteIp, rawInputSnapshot) {
   const [insRes] = await db.query(
     `INSERT IGNORE INTO email_log
        (source, message_id, from_email, to_email, subject, body, attachments, processed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, CONVERT_TZ(NOW(), @@session.time_zone, 'EST5EDT'))`,
-    [source.name, messageId, fromEmail, toEmailFirst, subject, body, attachmentsStr]
+     VALUES (?, ?, ?, ?, ?, ?, ?, CONVERT_TZ(NOW(), @@session.time_zone, ?))`,
+    [source.name, messageId, fromEmail, toEmailFirst, subject, body, attachmentsStr, firmTz()]
   );
 
   let emailLogId;

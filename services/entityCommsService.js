@@ -23,7 +23,8 @@ const logService = require('./logService');
 const archiveView = require('./commsArchiveView');
 const { inferDirection, firmDomains } = require('./emailIngestService');
 const { DateTime } = require('luxon');
-const { utcToLocal, localToUTC, FIRM_TZ } = require('./timezoneService');
+const { utcToLocal, localToUTC } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 const KINDS = new Set(['all', 'direct', 'email', 'phone', 'sms', 'call', 'court']);
 const DIRECTIONS = new Set(['incoming', 'outgoing']);
@@ -62,7 +63,7 @@ function parseQuery(query = {}) {
     const v = query[name];
     if (v == null || v === '') return null;
     const s = String(v).trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !DateTime.fromISO(s, { zone: FIRM_TZ }).isValid) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !DateTime.fromISO(s, { zone: firmTz() }).isValid) {
       throw httpError(400, `${name} must be a date (YYYY-MM-DD)`);
     }
     return s;

@@ -79,7 +79,7 @@
 
 const { DateTime } = require('luxon');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 const SNIPPET_CHARS = 600;
 const EVENTS_MAX = 100;
 /**
@@ -161,9 +161,9 @@ function assertNotChanged(row, expect) {
 /** 'YYYY-MM-DD' (firm-local) → the UTC instant that day starts; must be after firm-local today. */
 function snoozeUntil(dateStr, now) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) throw err(400, 'until must be a date (YYYY-MM-DD)', 'bad_input');
-  const day = DateTime.fromISO(dateStr, { zone: FIRM_TZ });
+  const day = DateTime.fromISO(dateStr, { zone: firmTz() });
   if (!day.isValid) throw err(400, 'until is not a real date', 'bad_input');
-  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day');
+  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day');
   if (day <= today) throw err(400, 'until must be after today', 'bad_input');
   if (day > today.plus({ days: 366 })) throw err(400, 'until must be within a year', 'bad_input');
   return day.startOf('day').toUTC().toJSDate();

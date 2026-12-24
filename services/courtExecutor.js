@@ -198,7 +198,7 @@ const SHOW_CAUSE_TASK_FALLBACK_USER = 5;
 // spawnReminderTask's past-due guard never silently refuses a short-notice OSC).
 const SHOW_CAUSE_TASK_LEAD_DAYS = 7;
 
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 /** Is this create/cancel target a show-cause event? Tolerates the type drift
  *  already in production ('Show Cause' vs 'Show Cause Hearing'). */
@@ -216,7 +216,7 @@ function dateMinusDays(dateStr, n) {
 
 /** Today as 'YYYY-MM-DD' in the firm timezone. */
 function firmToday() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: FIRM_TZ }).format(new Date());
+  return new Intl.DateTimeFormat('en-CA', { timeZone: firmTz() }).format(new Date());
 }
 
 /** mysql DATETIME value (Date | string) → 'YYYY-MM-DD HH:MM' | null. */

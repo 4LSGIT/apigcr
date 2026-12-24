@@ -363,7 +363,7 @@ function makeCtaWorld() {
       return [c ? [{ ...c }] : []];
     }
     if (/^INSERT INTO log\b/i.test(s)) {
-      W.logs.push(params);
+      W.logs.push(params.filter((_, i) => i !== 1));   // [1] is the firm's zone, bound into log_date's CONVERT_TZ(NOW(), …, ?)
       return [{ insertId: 90000 + W.logs.length, affectedRows: 1 }];
     }
     throw new Error(`ctaWorld: unscripted query: ${s}`);

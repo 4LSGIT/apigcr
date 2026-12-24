@@ -121,6 +121,7 @@
  */
 
 const { escapeLike } = require('../lib/escapeLike');
+const { firmTz } = require('../lib/firmTime');
 
 // ─────────────────────────────────────────────────────────────
 // Local normalization helpers (mirror contactService.{normalizePhone,
@@ -838,7 +839,7 @@ async function getLogEntry(db, logId) {
  *                                     'Inbound'/'Outbound'/etc.) — column only
  * @param {Date|string} [opts.date]  - mailbox S2: when the logged event HAPPENED,
  *   as a UTC instant (Date, or an ISO / 'YYYY-MM-DD HH:MM:SS' UTC string).
- *   Stored like every log_date — firm-local naive (EST5EDT). Omitted, null or
+ *   Stored like every log_date — firm-local naive (the firm's zone). Omitted, null or
  *   unparseable → NOW(), the historical behavior. For rows written after the
  *   fact (a stored email linked to a case days later) so the case log shows
  *   the email where it happened, not where it was linked.
@@ -1006,23 +1007,23 @@ async function createLogEntry(db, {
     aboutType = about_type;
   }
 
-  // Mailbox S2: optional event time (UTC instant → EST5EDT, like NOW() below).
-  // TZ SPELLINGS (2026-10-13): log_date's wall clock is written under three
-  // names that are today the same offset — 'EST5EDT' here, 'America/New_York'
-  // in the after_contact_update DB trigger, and the firm zone America/Detroit
-  // (FIRM_TIMEZONE env). Deliberate only by coincidence: a future zone change
-  // touches all three literals, in two languages. CONVERT_TZ with named zones
-  // returns NULL on a MySQL without tz tables loaded (log_date is NOT NULL) —
-  // a real-engine clone needs mysql_tzinfo_to_sql first.
-  let logDateExpr = `CONVERT_TZ(NOW(), @@session.time_zone, 'EST5EDT')`;
-  const logDateParams = [];
+  // Mailbox S2: optional event time (UTC instant → the firm's zone, like NOW() below).
+  // log_date's wall clock is the firm's zone (lib/firmTime.js firmTz(), bound
+  // as a parameter — T8d-2e). The after_contact_update DB trigger still
+  // spells 'America/New_York': the same offset as the first firm's zone
+  // today, and wrong for a tenant elsewhere until the trigger is per-tenant.
+  // CONVERT_TZ with a named zone returns NULL on a MySQL without tz tables
+  // loaded (log_date is NOT NULL) — a real-engine clone needs
+  // mysql_tzinfo_to_sql first.
+  let logDateExpr = `CONVERT_TZ(NOW(), @@session.time_zone, ?)`;
+  const logDateParams = [firmTz()];
   if (date != null && date !== '') {
     const d = date instanceof Date ? date : new Date(
       typeof date === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(date) ? `${date.replace(' ', 'T')}Z` : date
     );
     if (!Number.isNaN(d.getTime())) {
-      logDateExpr = `CONVERT_TZ(?, '+00:00', 'EST5EDT')`;
-      logDateParams.push(d.toISOString().slice(0, 19).replace('T', ' '));
+      logDateExpr = `CONVERT_TZ(?, '+00:00', ?)`;
+      logDateParams.unshift(d.toISOString().slice(0, 19).replace('T', ' '));
     }
   }
 

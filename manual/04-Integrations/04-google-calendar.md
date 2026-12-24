@@ -72,7 +72,7 @@ INSERT INTO app_settings (`key`,`value`) VALUES ('gcal_calendar_id','c_xxxxx@gro
 | `"2026-07-01"` (date only) | `{ date }` | all-day event |
 | `{ dateTime, timeZone }` / `{ date }` (object) | passed through unchanged | full control |
 
-`FIRM_TZ` comes from `services/timezoneService.js` (`FIRM_TIMEZONE` env, default `America/Detroit`). This mirrors how staff enter `appt_date` — naive local times — so passing an appointment's local datetime straight through produces a correctly-zoned calendar event.
+`FIRM_TZ` here stands for the firm's time zone, read per call with `firmTz()` (`lib/firmTime.js`: the `firm_timezone` setting; for the first firm, the `FIRM_TIMEZONE` env, default `America/Detroit`). This mirrors how staff enter `appt_date` — naive local times — so passing an appointment's local datetime straight through produces a correctly-zoned calendar event.
 
 ### Service API — `services/gcalService.js`
 

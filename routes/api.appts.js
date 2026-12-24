@@ -30,7 +30,7 @@ const brandService = require('../services/brandService');           // BR3a — 
 const calendarTypeService = require('../services/calendarTypeService');   // U2 — type_key on PATCH
 const { escapeLike } = require('../lib/escapeLike');
 const { DateTime } = require('luxon');
-const { FIRM_TZ } = require('../services/timezoneService');
+const { firmTz } = require('../lib/firmTime');
 const { idempotentRequest, sendIdempotencyError } = require('../lib/requestIdempotency');
 
 // ─── LIST ───
@@ -174,7 +174,7 @@ router.get('/api/appts', jwtOrApiKey, async (req, res) => {
   let orderSql = 'ORDER BY appts.appt_date DESC';
   const orderParams = [];
   if (sort_by === 'upcoming') {
-    const todayStart = DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-MM-dd 00:00:00');
+    const todayStart = DateTime.now().setZone(firmTz()).toFormat('yyyy-MM-dd 00:00:00');
     orderSql = `ORDER BY appts.appt_date < ?,
                 CASE WHEN appts.appt_date >= ? THEN appts.appt_date END ASC,
                 appts.appt_date DESC, appts.appt_id DESC`;

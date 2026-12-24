@@ -60,6 +60,7 @@ const STATE = {
   'lib/caseyWebLookup.js': { defaultsCompiled: 'P' },
   'lib/errorMiddleware.js': { stormState: 'O' },
   'lib/firmConfig.js': { states: 'T', viaTenantDb: 'P' },
+  'lib/firmTime.js': { known: 'P' },   // which zone STRINGS are valid — a fact about the runtime, the same for every tenant; never a tenant's zone
   'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P' },
   'lib/guestCode.js': { activeTotal: 'P', alertDb: 'O' },
   'lib/healthProbe.js': { last: 'P', inflight: 'P', testDb: 'P', viaPlatformDb: 'P' },

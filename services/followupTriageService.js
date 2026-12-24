@@ -216,7 +216,7 @@ const VERDICT_KEYS = Object.freeze(['category', 'needs_reply', 'handled_live', '
 const DEFAULTS = Object.freeze({ batch: 8, budgetS: 30, dailyCap: 600 });
 const FIRM_CONTEXT_MAX = 4000;
 const OPEN_TASK = ['Pending', 'Due Today', 'Overdue'];
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /** Knobs, read at call time (tests shrink them). */
 const limits = {
@@ -246,10 +246,10 @@ const asJson = (v) => {
 /** Firm-local { date: 'YYYY-MM-DD', time: 'HH:mm' } of a UTC instant (rendered, never hashed). */
 const localWhen = (d) => {
   if (!d) return { date: null, time: null };
-  const t = DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(FIRM_TZ);
+  const t = DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(firmTz());
   return t.isValid ? { date: t.toISODate(), time: t.toFormat('HH:mm') } : { date: null, time: null };
 };
-const isoDate = (d) => (d ? DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(FIRM_TZ).toISODate() : null);
+const isoDate = (d) => (d ? DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(firmTz()).toISODate() : null);
 /** A DATE column (mysql2 gives a Date at UTC midnight on the 'Z' pool) → 'YYYY-MM-DD' as stored. */
 const dateCol = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : (d ? String(d).slice(0, 10) : null));
 const clip = (s, n) => {
@@ -596,9 +596,9 @@ function nothingSaid({ item, refs, phones, trByCall, trById, mediaByCall, shownO
  * firm-local days of `now`, else the stored one. Computed at READ time — the clock is not a fact.
  */
 function effectivePriority(stored, eventDates, now = new Date(), days = 3) {
-  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day');
+  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day');
   for (const d of eventDates || []) {
-    const ev = DateTime.fromISO(String(d).slice(0, 10), { zone: FIRM_TZ });
+    const ev = DateTime.fromISO(String(d).slice(0, 10), { zone: firmTz() });
     const diff = ev.diff(today, 'days').days;
     if (diff >= 0 && diff <= days) return 'high';
   }
@@ -816,7 +816,7 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
     }
   }
 
-  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day');
+  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day');
   const ctx = new Map();
   for (const it of items) {
     const refs = refsOf.get(it.id);
@@ -894,7 +894,7 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
     const caseRow = cid != null ? bestCase(casesOf.get(cid) || [], eventsOf, anchor) : null;
     let events = [], tasks = [];
     if (caseRow) {
-      const hi = DateTime.fromISO(anchor, { zone: FIRM_TZ }).plus({ days: limits.eventsHorizonDays }).toISODate();
+      const hi = DateTime.fromISO(anchor, { zone: firmTz() }).plus({ days: limits.eventsHorizonDays }).toISODate();
       events = (eventsOf.get(caseRow.case_id) || [])
         .filter((e) => dateCol(e.event_date) >= anchor && dateCol(e.event_date) <= hi)
         .sort((a, b) => (dateCol(a.event_date) < dateCol(b.event_date) ? -1 : dateCol(a.event_date) > dateCol(b.event_date) ? 1 : a.event_id - b.event_id))
@@ -1030,7 +1030,7 @@ async function loadContext(db, items, { now = new Date(), text = true, rawVeto =
       case_number: caseRow.case_number_full || caseRow.case_number || null, type: caseRow.case_type, stage: caseRow.case_stage,
       upcoming_events: events.map((e) => {
         const d = dateCol(e.event_date);
-        return { title: clip(e.event_title || e.event_type || '', 120), date: d, in_days: Math.round(DateTime.fromISO(d, { zone: FIRM_TZ }).diff(today, 'days').days) };
+        return { title: clip(e.event_title || e.event_type || '', 120), date: d, in_days: Math.round(DateTime.fromISO(d, { zone: firmTz() }).diff(today, 'days').days) };
       }),
       open_tasks: tasks.map((t) => clip(t.task_title, 100)),
     } : null;
@@ -1141,7 +1141,7 @@ const promptVersion = () => require('../lib/aiPrompts/followupTriage').version;
 
 /** Calls started today (firm-local), every attempt: the daily cap's count. */
 async function callsToday(db, now = new Date()) {
-  const start = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day').toUTC().toJSDate();
+  const start = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day').toUTC().toJSDate();
   const [[r]] = await db.query('SELECT COUNT(*) AS n FROM ai_calls WHERE prompt_key = ? AND created_at >= ?', [PROMPT_KEY, start]);
   return Number(r.n);
 }
@@ -1165,7 +1165,7 @@ async function crashGrade(db, err, now = new Date()) {
   const day = isoDate(now);
   try {
     if (!isTransientCrash(err)) return { severity: 'error', day };
-    const start = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day').toUTC().toJSDate();
+    const start = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day').toUTC().toJSDate();
     const [[r]] = await db.query('SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT 1', [CRASH_GROUP, start]);
     return { severity: r ? 'error' : 'warning', day };
   } catch (_) {

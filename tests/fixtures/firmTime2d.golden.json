@@ -1,0 +1,171 @@
+{
+ "ctaExpires": [
+  "Mar 7, 2026 at 11:30 PM EST",
+  "Mar 8, 2026 at 1:59 AM EST",
+  "Mar 8, 2026 at 3:00 AM EDT",
+  "Mar 8, 2026 at 11:30 PM EDT",
+  "Oct 31, 2026 at 11:30 PM EDT",
+  "Nov 1, 2026 at 1:59 AM EDT",
+  "Nov 1, 2026 at 1:00 AM EST",
+  "Nov 1, 2026 at 11:30 PM EST",
+  "Jul 1, 2026 at 8:00 AM EDT"
+ ],
+ "ctaExpiresIso": [
+  "Mar 7, 2026 at 11:30 PM EST",
+  "Mar 8, 2026 at 1:59 AM EST",
+  "Mar 8, 2026 at 3:00 AM EDT",
+  "Mar 8, 2026 at 11:30 PM EDT",
+  "Oct 31, 2026 at 11:30 PM EDT",
+  "Nov 1, 2026 at 1:59 AM EDT",
+  "Nov 1, 2026 at 1:00 AM EST",
+  "Nov 1, 2026 at 11:30 PM EST",
+  "Jul 1, 2026 at 8:00 AM EDT"
+ ],
+ "keyRevoked": [
+  "Mar 7, 2026 11:30 PM EST",
+  "Mar 8, 2026 1:59 AM EST",
+  "Mar 8, 2026 3:00 AM EDT",
+  "Mar 8, 2026 11:30 PM EDT",
+  "Oct 31, 2026 11:30 PM EDT",
+  "Nov 1, 2026 1:59 AM EDT",
+  "Nov 1, 2026 1:00 AM EST",
+  "Nov 1, 2026 11:30 PM EST",
+  "Jul 1, 2026 8:00 AM EDT"
+ ],
+ "leadSummary": [
+  [
+   "Website leads Feb 28 – Mar 7, 2026: 1 lead, 0 dropped as spam",
+   "Sat Mar 7, 11:30 PM"
+  ],
+  [
+   "Website leads Mar 1 – Mar 8, 2026: 1 lead, 0 dropped as spam",
+   "Sun Mar 8, 1:59 AM"
+  ],
+  [
+   "Website leads Mar 1 – Mar 8, 2026: 1 lead, 0 dropped as spam",
+   "Sun Mar 8, 3:00 AM"
+  ],
+  [
+   "Website leads Mar 1 – Mar 8, 2026: 1 lead, 0 dropped as spam",
+   "Sun Mar 8, 11:30 PM"
+  ],
+  [
+   "Website leads Oct 24 – Oct 31, 2026: 1 lead, 0 dropped as spam",
+   "Sat Oct 31, 11:30 PM"
+  ],
+  [
+   "Website leads Oct 25 – Nov 1, 2026: 1 lead, 0 dropped as spam",
+   "Sun Nov 1, 1:59 AM"
+  ],
+  [
+   "Website leads Oct 25 – Nov 1, 2026: 1 lead, 0 dropped as spam",
+   "Sun Nov 1, 1:00 AM"
+  ],
+  [
+   "Website leads Oct 25 – Nov 1, 2026: 1 lead, 0 dropped as spam",
+   "Sun Nov 1, 11:30 PM"
+  ],
+  [
+   "Website leads Jun 24 – Jul 1, 2026: 1 lead, 0 dropped as spam",
+   "Wed Jul 1, 8:00 AM"
+  ]
+ ],
+ "courtSummary": [
+  [
+   "Feb 28 – Mar 7, 2026",
+   "2026-03-07 23:30 EST"
+  ],
+  [
+   "Mar 1 – Mar 8, 2026",
+   "2026-03-08 01:59 EST"
+  ],
+  [
+   "Mar 1 – Mar 8, 2026",
+   "2026-03-08 03:00 EDT"
+  ],
+  [
+   "Mar 1 – Mar 8, 2026",
+   "2026-03-08 23:30 EDT"
+  ],
+  [
+   "Oct 24 – Oct 31, 2026",
+   "2026-10-31 23:30 EDT"
+  ],
+  [
+   "Oct 25 – Nov 1, 2026",
+   "2026-11-01 01:59 EDT"
+  ],
+  [
+   "Oct 25 – Nov 1, 2026",
+   "2026-11-01 01:00 EST"
+  ],
+  [
+   "Oct 25 – Nov 1, 2026",
+   "2026-11-01 23:30 EST"
+  ],
+  [
+   "Jun 24 – Jul 1, 2026",
+   "2026-07-01 08:00 EDT"
+  ]
+ ],
+ "digestSlot": [
+  "2026-03-07T13:30:00.000Z",
+  "2026-03-08T12:30:00.000Z",
+  "2026-03-08T12:30:00.000Z",
+  "2026-03-08T12:30:00.000Z",
+  "2026-10-31T12:30:00.000Z",
+  "2026-11-01T13:30:00.000Z",
+  "2026-11-01T13:30:00.000Z",
+  "2026-11-01T13:30:00.000Z",
+  "2026-07-01T12:30:00.000Z"
+ ],
+ "digestSlotEdge": [
+  "2026-03-08T07:30:00.000Z",
+  "2026-11-01T06:30:00.000Z"
+ ],
+ "digestDay": [
+  false,
+  true,
+  true,
+  true,
+  false,
+  true,
+  true,
+  true,
+  false
+ ],
+ "crashDay": [
+  "2026-03-07",
+  "2026-03-08",
+  "2026-03-08",
+  "2026-03-08",
+  "2026-10-31",
+  "2026-11-01",
+  "2026-11-01",
+  "2026-11-01",
+  "2026-07-01"
+ ],
+ "crashStart": [
+  "2026-03-07T05:00:00.000Z",
+  "2026-03-08T05:00:00.000Z",
+  "2026-03-08T05:00:00.000Z",
+  "2026-03-08T05:00:00.000Z",
+  "2026-10-31T04:00:00.000Z",
+  "2026-11-01T04:00:00.000Z",
+  "2026-11-01T04:00:00.000Z",
+  "2026-11-01T04:00:00.000Z",
+  "2026-07-01T04:00:00.000Z"
+ ],
+ "leadsZone": "America/Detroit",
+ "waitUntil": [
+  "2026-03-08T13:00:00.000Z",
+  "2026-03-08T13:00:00.000Z",
+  "2026-03-08T13:00:00.000Z",
+  "2026-03-09T13:00:00.000Z",
+  "2026-11-01T14:00:00.000Z",
+  "2026-11-01T14:00:00.000Z",
+  "2026-11-01T14:00:00.000Z",
+  "2026-11-02T14:00:00.000Z",
+  "2026-07-01T13:00:00.000Z"
+ ]
+}

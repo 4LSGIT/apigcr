@@ -77,7 +77,7 @@ const attachments = require('./mailbox/mailAttachmentService');
 const caseMatch = require('./emailCaseMatchService');
 const notice = require('./emailAttachmentNotice');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 const DEFAULT_CASE_SUBFOLDER = 'Client Uploads/Emailed {yymmdd}';
 const DEFAULT_UNSORTED_SUBFOLDER = 'Emailed {yymmdd} - {sender}';
@@ -219,8 +219,8 @@ async function alignCaseFolder(db, caseId, rel) {
  */
 function renderFolder(template, { date, sender }) {
   const d = (date instanceof Date && !isNaN(date.getTime()))
-    ? DateTime.fromJSDate(date, { zone: 'utc' }).setZone(FIRM_TZ)
-    : DateTime.now().setZone(FIRM_TZ);
+    ? DateTime.fromJSDate(date, { zone: 'utc' }).setZone(firmTz())
+    : DateTime.now().setZone(firmTz());
   const vals = {
     yymmdd: d.toFormat('yyMMdd'),
     'yyyy-mm-dd': d.toFormat('yyyy-MM-dd'),

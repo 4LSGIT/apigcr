@@ -1501,7 +1501,7 @@ body. Governing migrations in `ref/migrations/`.*
     DB-sourced). READ only: `getAccess` keeps `su:false` and send/manage from
     the grant row — routes that test `access.su` still mean SU.
   - **`logService.createLogEntry` takes an optional `date`** (UTC instant →
-    EST5EDT like NOW()); omitted = NOW(), unchanged for every other caller.
+    the firm's zone, like NOW()); omitted = NOW(), unchanged for every other caller.
     The case-link route uses it for store-only mail logged after the fact.
   - **Case-link is the ONE cross-source log match** (`mailReadService.priorLogId`):
     before creating a log row for stored mail it reuses any live log row an
@@ -5541,6 +5541,22 @@ host list's time limit are per tenant and unchanged.
   `publicHosts.forTenant(t)` is the ONE code path — a frozen object of every
   reader bound to `t`; the module-level readers are wrappers that pick the
   tenant and call it.
+- **The firm's time zone (T8d-2)** is a tenant's value read at the point of
+  use: `lib/firmTime.js` `firmTz()` (the ambient tenant, by `cfg()`'s rule) and
+  `firmTzFor(t)`. Source: the row `firm_timezone` when it is a zone both Luxon
+  and `Intl` accept; else — the implicit tenant ONLY — env `FIRM_TIMEZONE`,
+  else `America/Detroit`. Any other tenant with no valid row gets a coded
+  throw, never a default: `FIRM_TZ_NOT_LOADED` while its settings have not
+  been read (whatever enters a tenant must await
+  `firmConfig.ensureLoaded(t)` first — nothing does yet, `ref/plans.md`), `FIRM_TZ_UNSET` once they have. The key
+  is console posture (read-only in Config → System). `firmConfig.rowState()`
+  is that module's one door into the cache. Every call site asks it per call
+  — never capture the answer at module scope; `tests/firmZone.sweep.test.js`
+  fails on an env read or a zone name anywhere else under `lib/` `routes/`
+  `services/` `startup/` `server.js` that is not a classified row. SQL takes
+  the zone as a bound parameter (`CONVERT_TZ(NOW(), 'UTC', ?)` ← `firmTz()`),
+  never spelled in the statement; the `after_contact_update` DB trigger that stamps `log_date`
+  still spells `America/New_York`.
 - **Platform config**: the front door decides BEFORE a request has a tenant
   (the host that selects the tenant is believed only once the mode and the
   secret are known), so everything it reads is the platform's, read for

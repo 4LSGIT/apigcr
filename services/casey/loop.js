@@ -81,7 +81,7 @@ const spend = require('./spend');
 const caseyPrompt = require('../../lib/caseyPrompt');
 const { isSuperuser, verifyElevationToken, stepupEnabled } = require('../../lib/auth.superuser');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../../lib/firmTime');
 
 // Every model Casey v2 can run on (lib/settingsRegistry.js casey_v2_model's
 // options — the same list, pinned by tests/caseyLoop.test.js). The firm narrows
@@ -188,18 +188,18 @@ function pageLine(context) {
 /** The volatile first block of a user message, and the facts it was built from. */
 function contextBlock({ auth, headers, tenant, now, context }) {
   const utc = DateTime.fromJSDate(now, { zone: 'utc' });
-  const local = utc.setZone(FIRM_TZ);
+  const local = utc.setZone(firmTz());
   const roles = Array.isArray(auth.roles) ? auth.roles : [];
   const su = auth.type !== 'api_key' && isSuperuser(auth);
   const elevated = su && (!stepupEnabled() || !!verifyElevationToken((headers || {})['x-su-elevation'], auth.userId, tenant));
   const who = auth.type === 'api_key' ? `machine key ${auth.key_label || ''}`.trim() : `${auth.username || 'unknown'} (user_id ${auth.userId})`;
   const text = [
     '[context — refreshed each turn]',
-    `Now: ${local.toFormat('cccc yyyy-LL-dd HH:mm ZZZZ')} (${FIRM_TZ}); UTC ${utc.toISO({ suppressMilliseconds: true })}`,
+    `Now: ${local.toFormat('cccc yyyy-LL-dd HH:mm ZZZZ')} (${firmTz()}); UTC ${utc.toISO({ suppressMilliseconds: true })}`,
     `Acting as: ${who}; roles: ${roles.join(', ') || 'none'}; superuser: ${su ? 'yes' : 'no'}; elevation live: ${elevated ? 'yes' : 'no'}`,
     pageLine(context),
   ].join('\n');
-  return { text, meta: { now: utc.toISO(), zone: FIRM_TZ, user_id: auth.userId ?? null, username: auth.username ?? null, roles, superuser: su, elevated, ...(context ? { page: context } : {}) } };
+  return { text, meta: { now: utc.toISO(), zone: firmTz(), user_id: auth.userId ?? null, username: auth.username ?? null, roles, superuser: su, elevated, ...(context ? { page: context } : {}) } };
 }
 
 /** The history without thinking / redacted_thinking blocks (an assistant row left empty becomes one text block). */
@@ -510,5 +510,5 @@ async function runTurn(db, {
 module.exports = {
   runTurn, contextBlock, pageLine, sanitizeContext, stripThinking, orphanToolUses, settingModel, settingModels, settingModelNotes, modelMenu, settingEffort,
   MODELS, MODEL_LABELS, NOTE_MAX, DEFAULT_MODEL, EFFORTS, DEFAULT_EFFORT, MAX_TOOL_CALLS, MAX_TURN_MS, MAX_TOKENS, MAX_TOKENS_RETRY, HEARTBEAT_MS, CALL_TIMEOUT_FLOOR_MS, TEXT_MAX, MAX_CHAT_CHARS, PROMPT_KEY,
-  BUDGET_NOTE, CUT_NOTE, DECLINED_NOTE, BUDGET_STOP_NOTE, EMPTY_NOTE, STOPPED_NOTE, CONTINUE_TEXT, CONTEXT_MAX, INTERRUPTED_RESULT, ONE_CARD_RESULT, FIRM_TZ,
+  BUDGET_NOTE, CUT_NOTE, DECLINED_NOTE, BUDGET_STOP_NOTE, EMPTY_NOTE, STOPPED_NOTE, CONTINUE_TEXT, CONTEXT_MAX, INTERRUPTED_RESULT, ONE_CARD_RESULT,
 };

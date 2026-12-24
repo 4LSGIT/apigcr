@@ -121,7 +121,7 @@ const apptService     = require('../services/apptService');
 const phoneService    = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
 const { getSettings } = require('../services/settingsService');
-const { FIRM_TZ }     = require('../services/timezoneService');
+const { firmTz }      = require('../lib/firmTime');
 const { workingName } = require('../lib/staffName');
 const { alert }       = require('../lib/alerting');
 const dbLock          = require('../lib/dbLock');
@@ -319,7 +319,7 @@ function resolveFallback(cfg) {
  * manage_token:null and MUST render as plain text; the page must never
  * borrow the current page's token for it.
  *
- * "now" is computed firm-local (Luxon, FIRM_TZ) and compared against
+ * "now" is computed firm-local (Luxon, firmTz()) and compared against
  * appt_date, which is a firm-local naive datetime — so the `>` is correct
  * regardless of the MySQL session timezone (same reasoning the rest of the
  * scheduler uses for appt_date). Ascending, capped at 10.
@@ -330,7 +330,7 @@ function resolveFallback(cfg) {
 async function loadOtherUpcoming(db, appt) {
   const clientId = appt.appt_client_id;
   if (!clientId) return [];
-  const nowLocal = DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-MM-dd HH:mm:ss');
+  const nowLocal = DateTime.now().setZone(firmTz()).toFormat('yyyy-MM-dd HH:mm:ss');
   const [rows] = await db.query(
     `SELECT a.appt_type AS type,
             DATE_FORMAT(a.appt_date, '%Y-%m-%d %H:%i') AS start,
@@ -386,12 +386,12 @@ async function loadApptByToken(db, token) {
 
 /** Firm-local "today" at start of day. */
 function firmToday() {
-  return DateTime.now().setZone(FIRM_TZ).startOf('day');
+  return DateTime.now().setZone(firmTz()).startOf('day');
 }
 
 /** Is 'YYYY-MM-DD' within [today, today + horizonDays] firm-local? */
 function dateWithinHorizon(dateStr, horizonDays) {
-  const d = DateTime.fromISO(dateStr, { zone: FIRM_TZ }).startOf('day');
+  const d = DateTime.fromISO(dateStr, { zone: firmTz() }).startOf('day');
   if (!d.isValid) return false;
   const today = firmToday();
   return d >= today && d <= today.plus({ days: Math.max(0, horizonDays) });
@@ -414,9 +414,9 @@ function computeWindowOk(appt, cutoffMin) {
   if (appt.appt_status !== 'Scheduled') return false;
   const len = Number(appt.appt_length);
   if (!Number.isInteger(len) || len < 1) return false;
-  const startDt = DateTime.fromFormat(appt.appt_start, 'yyyy-MM-dd HH:mm', { zone: FIRM_TZ });
+  const startDt = DateTime.fromFormat(appt.appt_start, 'yyyy-MM-dd HH:mm', { zone: firmTz() });
   if (!startDt.isValid) return false;
-  const earliest = DateTime.now().setZone(FIRM_TZ).plus({ minutes: cutoffMin });
+  const earliest = DateTime.now().setZone(firmTz()).plus({ minutes: cutoffMin });
   return startDt > earliest;
 }
 
@@ -784,7 +784,7 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     if (!START_RE.test(start)) {
       return res.status(400).json({ status: 'error', code: 'invalid_start' });
     }
-    const startDt = DateTime.fromFormat(start, 'yyyy-MM-dd HH:mm', { zone: FIRM_TZ });
+    const startDt = DateTime.fromFormat(start, 'yyyy-MM-dd HH:mm', { zone: firmTz() });
     if (!startDt.isValid) {
       return res.status(400).json({ status: 'error', code: 'invalid_start' });
     }
@@ -792,7 +792,7 @@ router.post('/api/m/:token/reschedule', async (req, res) => {
     if (!dateWithinHorizon(dateStr, cfg.horizon_days)) {
       return res.status(400).json({ status: 'error', code: 'outside_horizon' });
     }
-    const earliest = DateTime.now().setZone(FIRM_TZ).plus({ minutes: cfg.cutoff_min });
+    const earliest = DateTime.now().setZone(firmTz()).plus({ minutes: cfg.cutoff_min });
     if (startDt < earliest) {
       return res.status(409).json({ status: 'error', code: 'slot_taken' });
     }

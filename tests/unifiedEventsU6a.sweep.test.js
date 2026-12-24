@@ -41,7 +41,7 @@ const calendarTypeService = require('../services/calendarTypeService');
 const domainEvents        = require('../lib/domainEvents');
 const logService          = require('../services/logService');
 const gcalService         = require('../services/gcalService');
-const { FIRM_TZ }         = require('../services/timezoneService');
+const FIRM_TZ         = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 const SEED                = require('./fixtures/calendar_item_types.seed.json');
 const { makeEventsDb }    = require('./helpers/u6aEventsDb');
 

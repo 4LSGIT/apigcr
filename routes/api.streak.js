@@ -83,7 +83,7 @@ const router = express.Router();
 
 // ─── config ──────────────────────────────────────────────────────────────────
 
-const DEFAULT_TZ    = process.env.FIRM_TIMEZONE || "America/Detroit";
+const { firmTz } = require("../lib/firmTime");
 const ADMIN_PASS    = process.env.STREAK_ADMIN_PASSWORD || "";
 const BCRYPT_ROUNDS = 10;
 
@@ -139,7 +139,7 @@ const shift = (iso, days)  => U(iso).plus({ days }).toISODate();
 /** The board's local "today" as a YYYY-MM-DD string. */
 function todayIn(tz) {
   const dt = DateTime.now().setZone(tz);
-  return (dt.isValid ? dt : DateTime.now().setZone(DEFAULT_TZ)).toISODate();
+  return (dt.isValid ? dt : DateTime.now().setZone(firmTz())).toISODate();
 }
 
 const validTz = (tz) => DateTime.now().setZone(tz).isValid;
@@ -750,7 +750,7 @@ router.post("/api/streak/boards", adminLimiter, adminAuth, async (req, res) => {
       ? String(req.body.description).trim().slice(0, 500)
       : null;
 
-    const tz = String(req.body?.tz || DEFAULT_TZ).trim();
+    const tz = String(req.body?.tz || firmTz()).trim();
     if (!validTz(tz)) return res.status(400).json({ error: `"${tz}" is not a valid IANA timezone.` });
 
     const { members, error } = await buildMembers(req.body?.members);

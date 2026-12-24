@@ -954,7 +954,8 @@ describe('overrides', () => {
     const log = db.calls[3];
     expect(log.sql).toContain('INSERT INTO log');
     expect(log.params[0]).toBe('status');                   // log_type — the advance convention
-    expect(log.params[1]).toBe('CASE1');                    // log_link
+    expect(log.params[1]).toBe('America/Detroit');          // the firm's zone, bound into log_date
+    expect(log.params[2]).toBe('CASE1');                    // log_link
   });
 
   test('clearOverride happy path: DELETE + log row; 404 when nothing to clear', async () => {

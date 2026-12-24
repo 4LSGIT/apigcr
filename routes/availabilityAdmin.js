@@ -50,14 +50,14 @@ const router  = express.Router();
 const { DateTime } = require('luxon');
 
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
-const { FIRM_TZ } = require('../services/timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
 
 function firmNowStr() {
-  return DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-LL-dd HH:mm:ss');
+  return DateTime.now().setZone(firmTz()).toFormat('yyyy-LL-dd HH:mm:ss');
 }
 
 function parseId(raw) {
@@ -84,7 +84,7 @@ function normDate(v) {
   if (v == null || v === '') return null;
   const s = String(v).trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  return DateTime.fromISO(s, { zone: FIRM_TZ }).isValid ? s : null;
+  return DateTime.fromISO(s, { zone: firmTz() }).isValid ? s : null;
 }
 
 /**
@@ -95,7 +95,7 @@ function normDateTime(v) {
   if (v == null || v === '') return null;
   const s = String(v).trim().replace(' ', 'T');
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(s)) return null;
-  const dt = DateTime.fromISO(s, { zone: FIRM_TZ });
+  const dt = DateTime.fromISO(s, { zone: firmTz() });
   return dt.isValid ? dt.toFormat('yyyy-LL-dd HH:mm:ss') : null;
 }
 

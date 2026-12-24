@@ -642,7 +642,7 @@ describe('docket passthrough', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { DateTime } = require('luxon');
-const { FIRM_TZ } = require('../services/timezoneService');
+const FIRM_TZ = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 // T9 script-drift guard: registers this file's scripted stubs so a global
 // afterEach can fail on over- OR under-consumption of the script array.
 // See tests/helpers/scriptGuard.js.

@@ -199,9 +199,10 @@ function world({ defs = DEFS(), cases = {}, contacts = {} } = {}) {
     }
     if (/^INSERT INTO log/.test(s)) {
       state.logs.push({
-        log_type: params[0], log_link: params[1], log_link_type: params[2],
-        log_link_id: params[3], log_by: params[6],
-        log_data: params[7] ? JSON.parse(params[7]) : null,
+        // params[1] is the firm's zone, bound into log_date's CONVERT_TZ(NOW(), …, ?)
+        log_type: params[0], log_link: params[2], log_link_type: params[3],
+        log_link_id: params[4], log_by: params[7],
+        log_data: params[8] ? JSON.parse(params[8]) : null,
       });
       return [{ insertId: state.logs.length }];
     }

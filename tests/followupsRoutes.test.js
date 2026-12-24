@@ -84,7 +84,7 @@ test.each([[['staff']], [['attorney']], [['admin']], [['it']], [['su']]])('JWT r
   const r = await call('GET', '/api/followups', tok(roles));
   expect(r.status).toBe(200);
   expect(r.body).toMatchObject({ status: 'success', rows: [], groups: [], counts: { open: 0, snoozed: 0 } });
-  expect(r.body.firm_tz).toBe(require('../services/followupListService').FIRM_TZ);   // the page renders dates in the firm's zone
+  expect(r.body.firm_tz).toBe(require('../lib/firmTime').firmTz());   // the page renders dates in the firm's zone
   expect(r.body).toHaveProperty('review_user_id', null);   // F4b: no reviewer setting → the dialog makes the person pick
 });
 

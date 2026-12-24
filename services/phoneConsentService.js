@@ -68,6 +68,7 @@
 'use strict';
 
 const optout = require('./optoutService');
+const { firmTz } = require('../lib/firmTime');
 const { withTransaction } = require('../lib/withTransaction');
 
 // ─── Settings (lib/settingsRegistry.js) ──────────────────────────────────────
@@ -328,7 +329,7 @@ async function strandedTask(db, { result, destination, lineNumber, how }) {
 async function upcomingAppts(db, contactId, now = new Date()) {
   if (contactId == null) return [];
   const { DateTime } = require('luxon');
-  const today = DateTime.fromJSDate(now, { zone: process.env.FIRM_TIMEZONE || 'America/Detroit' }).toISODate();
+  const today = DateTime.fromJSDate(now, { zone: firmTz() }).toISODate();
   const [rows] = await db.query(UPCOMING_APPTS_SQL, [contactId, today]);
   return (rows || []).map((r) => `${r.appt_type || 'Appointment'}, ${r.at}`);
 }
@@ -381,7 +382,7 @@ async function cancelTask(db, { result, destination, lineNumber }) {
 /** The firm's business-day calendar (Shabbos/Yom Tov aware) — 3rd business day, firm-local date. Calendar +3 on failure. */
 async function reviewDueDate(now = new Date()) {
   const { DateTime } = require('luxon');
-  const tz = process.env.FIRM_TIMEZONE || 'America/Detroit';
+  const tz = firmTz();
   try {
     const calendar = require('./calendarService');   // lazy require (convention)
     let cur = now;

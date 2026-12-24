@@ -134,7 +134,7 @@
 'use strict';
 
 const { DateTime } = require('luxon');
-const { FIRM_TZ }  = require('./timezoneService');
+const { firmTz }   = require('../lib/firmTime');
 // The registry, for `client_attends` under includeAttendees ONLY (v0.5 §3.6).
 // This is a READ of a cached lookup table, not a dependency on write-time
 // resolution: nothing here resolves a string to a key. eventService and
@@ -535,7 +535,7 @@ function _composeStart(dateVal, timeVal) {
 /**
  * start + N minutes, in firm-local wall time.
  *
- * Routed through luxon in FIRM_TZ rather than naive minute arithmetic, matching
+ * Routed through luxon in firmTz() rather than naive minute arithmetic, matching
  * apptService.computeApptEndLocal — so an event crossing a DST boundary gets
  * the same end its Google Calendar entry has.
  *
@@ -548,7 +548,7 @@ function _composeStart(dateVal, timeVal) {
 function _addMinutes(startNaive, minutes) {
   const n = Number(minutes);
   if (!startNaive || !Number.isFinite(n) || n <= 0) return null;
-  const dt = DateTime.fromISO(startNaive.replace(' ', 'T'), { zone: FIRM_TZ });
+  const dt = DateTime.fromISO(startNaive.replace(' ', 'T'), { zone: firmTz() });
   if (!dt.isValid) return null;
   return dt.plus({ minutes: n }).toFormat('yyyy-MM-dd HH:mm:ss');
 }

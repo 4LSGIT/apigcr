@@ -82,7 +82,7 @@
 
 const { DateTime } = require('luxon');
 const { cfg, cfgJson } = require('../lib/firmConfig');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ERRORS
@@ -115,13 +115,13 @@ function formatDate(raw) {
   let dt;
   if (raw instanceof Date) {
     // mysql2 (timezone: 'Z') reads DATE columns as midnight labeled UTC; the
-    // calendar date lives in the UTC components. Reading them in FIRM_TZ
+    // calendar date lives in the UTC components. Reading them in firmTz()
     // would shift the date back a day.
     dt = DateTime.fromJSDate(raw, { zone: 'utc' });
   } else {
     const s = String(raw).trim();
-    dt = DateTime.fromISO(s, { zone: FIRM_TZ });
-    if (!dt.isValid) dt = DateTime.fromFormat(s, 'MM/dd/yyyy', { zone: FIRM_TZ });
+    dt = DateTime.fromISO(s, { zone: firmTz() });
+    if (!dt.isValid) dt = DateTime.fromFormat(s, 'MM/dd/yyyy', { zone: firmTz() });
   }
   return dt && dt.isValid ? dt.toFormat('MM/dd/yyyy') : String(raw).trim();
 }

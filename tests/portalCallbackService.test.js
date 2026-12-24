@@ -48,7 +48,7 @@ jest.mock('../services/timezoneService', () => {
     ...actual,
     // Monday 2026-08-10 10:00 firm-local — fixed "now" for all tests.
     nowLocal: jest.fn(() =>
-      DateTime.fromISO('2026-08-10T10:00:00', { zone: actual.FIRM_TZ })),
+      DateTime.fromISO('2026-08-10T10:00:00', { zone: require('../lib/firmTime').firmTz() })),
   };
 });
 
@@ -57,7 +57,7 @@ const phoneService = require('../services/phoneService');
 const emailService = require('../services/emailService');
 const gcalService  = require('../services/gcalService');
 const { getSetting } = require('../services/settingsService');
-const { FIRM_TZ }  = require('../services/timezoneService');
+const FIRM_TZ  = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 
 const svc = require('../services/portalCallbackService');
 const reminderFns = require('../lib/internal_functions/portalCallback.js');

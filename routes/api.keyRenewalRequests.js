@@ -51,7 +51,7 @@ const REASON_MIN = 10;
 const REASON_MAX = 200;
 const DENY_COOLDOWN_MIN = 60;
 const LIST_MAX = 200;
-const FIRM_TZ = process.env.FIRM_TIMEZONE || "America/Detroit";
+const { firmTz } = require("../lib/firmTime");
 
 const ipOf = (req) =>
   req.headers["x-forwarded-for"]?.split(",").shift() || req.socket?.remoteAddress;
@@ -87,7 +87,7 @@ function fmtMinutes(min) {
 }
 
 const fmtFirm = (d) => d == null ? "never"
-  : DateTime.fromJSDate(new Date(d)).setZone(FIRM_TZ).toFormat("ccc LLL d, yyyy h:mm a ZZZZ");
+  : DateTime.fromJSDate(new Date(d)).setZone(firmTz()).toFormat("ccc LLL d, yyyy h:mm a ZZZZ");
 
 /** The pane's deep link: the panel tab routes adminReadonlyKeys to whichever page shows it (SU-gated by exec). */
 function requestLink(id) {

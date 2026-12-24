@@ -77,6 +77,7 @@ const contactService = require("./contactService");
 const caseService = require("./caseService"); // custom-fields S6-B — THE case INSERT
 const pipelineService = require("./pipelineService");
 const domainEvents = require("../lib/domainEvents"); // Trigger T3
+const { firmTz } = require("../lib/firmTime");
 
 // ─────────────────────────────────────────
 // HELPERS
@@ -340,8 +341,8 @@ async function processPetition(db, input) {
   // case_chapter (set separately below) remains the machine field.
   const caseType    = "Bankruptcy";
   const caseSubtype = `Chapter ${chapter}`;
-  const fileDateSql = fileDate ? "?" : "CONVERT_TZ(NOW(), 'UTC', 'America/New_York')";
-  const fileDateParam = fileDate ? [fileDate] : [];
+  const fileDateSql = fileDate ? "?" : "CONVERT_TZ(NOW(), 'UTC', ?)";
+  const fileDateParam = fileDate ? [fileDate] : [firmTz()];
 
   // Opt-in: return full contact row(s) so the caller needn't re-fetch.
   // Accepts get_contacts (preferred) or getContacts; truthy "true"/1/true.
@@ -594,8 +595,9 @@ async function processPetition(db, input) {
   // ─────────────────────────────────────
   await db.query(
     `INSERT INTO log (log_type, log_date, log_link, log_by, log_data)
-     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', 'America/New_York'), ?, 0, ?)`,
+     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', ?), ?, 0, ?)`,
     [
+      firmTz(),
       caseId,
       JSON.stringify({
         action: action === "stamped" ? "petition_stamped" : "petition_case_created",

@@ -52,6 +52,7 @@
 'use strict';
 
 const { DateTime } = require('luxon');
+const { firmTz } = require('../lib/firmTime');
 const leadSummary = require('../lib/internal_functions/leadSummary');
 
 const DAY_MAX = 90;
@@ -399,8 +400,7 @@ function ctaMap(rows) {
  */
 async function getLeads(db, { days, now = new Date() } = {}) {
   const win = clampDays(days);
-  const firmTz = process.env.FIRM_TIMEZONE || 'America/Detroit';
-  const nowLocal = DateTime.fromJSDate(now).setZone(firmTz).toFormat('yyyy-LL-dd HH:mm:ss');
+  const nowLocal = DateTime.fromJSDate(now).setZone(firmTz()).toFormat('yyyy-LL-dd HH:mm:ss');
 
   const [tplRows] = await db.query(
     'SELECT id, name, role FROM pipeline_templates WHERE active = 1 ORDER BY id ASC'
@@ -507,7 +507,7 @@ async function getLeads(db, { days, now = new Date() } = {}) {
   });
   return {
     days: win,
-    firm_tz: firmTz,
+    firm_tz: firmTz(),
     template: intake ? { id: Number(intake.id), name: intake.name } : null,
     stages: stagesByTemplate,
     workflows: [...workflows].map(([id, name]) => ({ id, name })),

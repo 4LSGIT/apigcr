@@ -21,7 +21,7 @@
 // tov exclusion via firm_blocks overlap (per-window, zmanim-precise), no
 // schema changes — one app_settings row (portal_callback_task_to).
 //
-// Timezone model: windows are firm-local wall times (FIRM_TZ). firm_blocks
+// Timezone model: windows are firm-local wall times (firmTz()). firm_blocks
 // stores naive firm-local DATETIMEs (availabilityService-verified), fetched
 // as DATE_FORMAT strings so mysql2's fake-UTC Date wrapping never enters —
 // all overlap math is lexicographic on 'YYYY-MM-DD HH:mm:ss' wall strings.
@@ -43,7 +43,8 @@ const phoneService    = require('./phoneService');
 const emailService    = require('./emailService');
 const gcalService     = require('./gcalService');
 const { getSetting }  = require('./settingsService');
-const { nowLocal, FIRM_TZ } = require('./timezoneService');
+const { nowLocal } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 const { DateTime }    = require('luxon');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -124,7 +125,7 @@ function dayLabel(dt) {
 
 /** Window start/end as firm-local Luxon DateTimes for a civil date. */
 function windowBounds(dateStr, win) {
-  const day = DateTime.fromISO(dateStr, { zone: FIRM_TZ }).startOf('day');
+  const day = DateTime.fromISO(dateStr, { zone: firmTz() }).startOf('day');
   return {
     start: day.set({ hour: win.startHour }),
     end:   day.set({ hour: win.endHour }),
@@ -253,7 +254,7 @@ async function _pendingShape(db, openRow) {
       if (data?.params?.date) dateStr = data.params.date;
     } catch (_) { /* fall back below */ }
   }
-  const day = dateStr ? DateTime.fromISO(dateStr, { zone: FIRM_TZ }) : null;
+  const day = dateStr ? DateTime.fromISO(dateStr, { zone: firmTz() }) : null;
   return {
     task_id:      openRow.task_id,
     date:         dateStr,
@@ -316,7 +317,7 @@ async function createRequest(db, contactId, { date, window: windowKey, phone, me
     throw httpError(400, 'Please choose a day.');
   }
   const now = nowLocal();
-  const day = DateTime.fromISO(date, { zone: FIRM_TZ }).startOf('day');
+  const day = DateTime.fromISO(date, { zone: firmTz() }).startOf('day');
   if (!day.isValid) throw httpError(400, 'Please choose a valid day.');
   const offset = Math.round(day.diff(now.startOf('day'), 'days').days);
   if (offset < 0 || offset >= HORIZON_DAYS) {

@@ -40,7 +40,7 @@
  *   (start/end as {dateTime, timeZone} or {date}), OR the convenience fields
  *   (summary/description/location/attendees + start/end as ISO strings). When
  *   start/end are bare ISO strings or naive datetimes, they are sent with
- *   timeZone = FIRM_TZ so Google interprets them in firm-local time. Pass
+ *   timeZone = firmTz() so Google interprets them in firm-local time. Pass
  *   fully-formed {dateTime, timeZone} objects to override.
  *
  * All functions throw Error on failure (4xx/5xx from Google, missing auth,
@@ -50,7 +50,7 @@
  */
 
 const { buildHeadersForCredential } = require('../lib/credentialInjection');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 // ─────────────────────────────────────────────────────────────
 // Config
@@ -180,8 +180,8 @@ async function _apiRequest(db, credentialId, url, { method = 'GET', body } = {})
  * Normalize a start/end value into a Calendar API time object.
  *   - object passed through as-is (caller-supplied {dateTime,timeZone}/{date})
  *   - "YYYY-MM-DD" (date only)            → { date }
- *   - any other string (ISO / naive)      → { dateTime, timeZone: FIRM_TZ }
- * If the string already carries a zone (Z or ±hh:mm), FIRM_TZ is still sent;
+ *   - any other string (ISO / naive)      → { dateTime, timeZone: firmTz() }
+ * If the string already carries a zone (Z or ±hh:mm), firmTz() is still sent;
  * Google honors the explicit offset in dateTime and treats timeZone as the
  * display zone, which is the desired behavior for firm-local events.
  */
@@ -190,7 +190,7 @@ function _normalizeTime(value) {
   if (typeof value === 'object') return value;
   const s = String(value);
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return { date: s };
-  return { dateTime: s, timeZone: FIRM_TZ };
+  return { dateTime: s, timeZone: firmTz() };
 }
 
 /**

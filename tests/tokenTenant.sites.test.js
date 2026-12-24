@@ -121,6 +121,13 @@ let server;
 let base;
 let errors;
 
+// The second tenant's own zone row, read through firmConfig's test seam: another tenant has no env and no default.
+beforeAll(async () => {
+  const firmConfig = require('../lib/firmConfig');
+  firmConfig._test({ db: { query: async () => [[{ key: 'firm_timezone', value: 'Asia/Jerusalem' }]] }, tenant: B });
+  await firmConfig.prime(B);
+});
+
 /**
  * For a request carrying x-test-lose-tenant: req.tenant answers the request's tenant ONCE — the
  * read the router's own auth gate makes (lib/tokenTenant.js resolve) — and undefined after, so the
@@ -134,7 +141,12 @@ function mockLoseTenant(req, _res, next) {
   next();
 }
 
-beforeAll((done) => {
+beforeAll(async () => {
+  // T8d-2: the second tenant's zone is its own row, read before its first request (lib/firmTime.js)
+  const firmConfig = require('../lib/firmConfig');
+  firmConfig._test({ tenant: B, db: { query: async () => [[{ key: 'firm_timezone', value: 'Asia/Jerusalem' }]] } });
+  await firmConfig.prime(B);
+  await new Promise((done) => {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json());
@@ -156,13 +168,21 @@ beforeAll((done) => {
   app.use(require('../routes/api.impersonation'));
   app.use(require('../routes/portal.auth'));
   app.use(require('../routes/admin.elevate'));
+  // T8d-2: the booking routes read the firm's zone, which is the AMBIENT tenant's (lib/firmTime.js); server.js
+  // enters it for every request, so this harness does for these paths. The signature still takes req.tenant.
+  app.use('/api/book', (req, _res, next) => (tenant.isTenant(req.tenant) ? tenant.run(req.tenant, next) : next()));
   app.use(booking);
   app.use(require('../routes/api.documents'));
+  // server.js enters the request's tenant for every router (tests/tokenTenant.chain.test.js); this bare app
+  // does it for the one path here that reads the firm's time zone before its gate (sendGate.confirmClosed →
+  // lib/firmTime.js firmTz(), which answers for the ambient tenant and guesses nothing with two).
+  app.use('/api/mail/send', (req, _res, next) => (tenant.isTenant(req.tenant) ? tenant.run(req.tenant, next) : next()));
   app.use(require('../routes/api.mail'));
   app.use(require('../routes/api.mailboxes'));
   app.use(require('../routes/api.phoneComms'));
   app.use((err, _req, res, _next) => res.status(err.status || 500).json({ status: 'error', message: err.message }));
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
+  });
 });
 afterAll((done) => { server.closeAllConnections(); server.close(done); });
 
@@ -461,7 +481,8 @@ describe('elevation', () => {
       const headers = { 'x-su-elevation': su.mintElevationToken(6, mintOn) };
       const out = await whoami.run({ auth, headers, tenant: ctxTenant, db: dbs.none, via: 'casey' }, {});
       expect(out.elevated).toBe(want);
-      const cb = loop.contextBlock({ auth, headers, tenant: ctxTenant, now: new Date('2026-12-20T15:00:00Z'), context: null });
+      // the block names the firm's zone (firmTz(): the ambient tenant's) — a turn always runs inside its request's tenant
+      const cb = tenant.run(ctxTenant || A, () => loop.contextBlock({ auth, headers, tenant: ctxTenant, now: new Date('2026-12-20T15:00:00Z'), context: null }));
       expect(cb.meta.elevated).toBe(want);
       expect(cb.text).toContain(`elevation live: ${want ? 'yes' : 'no'}`);
     }

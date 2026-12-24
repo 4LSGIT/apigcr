@@ -69,6 +69,7 @@
 'use strict';
 
 const express = require('express');
+const { firmTz } = require('../lib/firmTime');
 const router = express.Router();
 const ctaService = require('../services/ctaService');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
@@ -171,11 +172,10 @@ function htmlEscape(str) {
 
 function fmtFirmTime(dt) {
   const { DateTime } = require('luxon');
-  const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
   const d = dt instanceof Date
     ? DateTime.fromJSDate(dt, { zone: 'utc' })
     : DateTime.fromISO(String(dt), { zone: 'utc' });
-  return d.isValid ? d.setZone(FIRM_TZ).toFormat("MMM d, yyyy 'at' h:mm a ZZZZ") : '';
+  return d.isValid ? d.setZone(firmTz()).toFormat("MMM d, yyyy 'at' h:mm a ZZZZ") : '';
 }
 
 /** JSON only on an explicit, preferred Accept: application/json (§5.2). */

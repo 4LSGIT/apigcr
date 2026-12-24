@@ -205,7 +205,7 @@ function makeDb(w) {
     // type, log_link, link_type, link_id, about_type, about_id, by, data,
     // extra, from, to, subject, message, direction.
     if (/^INSERT INTO log\s/.test(s)) {
-      const [type, , linkType, linkId, aboutType, aboutId, by, data, , , , subject, , direction] = params;
+      const [type, /* the firm's zone, for log_date */, , linkType, linkId, aboutType, aboutId, by, data, , , , subject, , direction] = params;
       let parsed = data;
       try { parsed = JSON.parse(data); } catch { /* not JSON — record as written */ }
       effect('log.create', { type, link_type: linkType, link_id: linkId, about_type: aboutType, about_id: aboutId, by, subject, direction, data: parsed });

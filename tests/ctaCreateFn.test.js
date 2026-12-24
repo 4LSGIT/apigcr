@@ -24,7 +24,11 @@
 
 jest.mock('../lib/alerting', () => ({ alert: jest.fn(async () => {}) }));
 // REGISTRY: the real key map — lib/settingsRegistry's load-time alsoWrite check reads it.
-jest.mock('../lib/firmConfig', () => ({ publicUrl: jest.fn(() => 'https://4lsg.com'), REGISTRY: jest.requireActual('../lib/firmConfig').REGISTRY }));
+jest.mock('../lib/firmConfig', () => ({
+  publicUrl: jest.fn(() => 'https://4lsg.com'),
+  REGISTRY: jest.requireActual('../lib/firmConfig').REGISTRY,
+  rowState: jest.requireActual('../lib/firmConfig').rowState,   // lib/firmTime.js reads the zone through it
+}));
 
 const registry = require('../lib/internal_functions');
 const cta = require('../services/ctaService');

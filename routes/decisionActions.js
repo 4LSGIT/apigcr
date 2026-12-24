@@ -38,6 +38,7 @@
  */
 
 const express = require('express');
+const { firmTz } = require('../lib/firmTime');
 const router  = express.Router();
 const { mergeVariables, advanceWorkflow } = require('../lib/workflow_engine');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
@@ -83,11 +84,10 @@ function htmlEscape(str) {
 
 function fmtFirmTime(dt) {
   const { DateTime } = require('luxon');
-  const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
   const d = dt instanceof Date
     ? DateTime.fromJSDate(dt, { zone: 'utc' })
     : DateTime.fromISO(String(dt), { zone: 'utc' });
-  return d.setZone(FIRM_TZ).toFormat("MMM d, yyyy 'at' h:mm a ZZZZ");
+  return d.setZone(firmTz()).toFormat("MMM d, yyyy 'at' h:mm a ZZZZ");
 }
 
 /** Load a decision row by token with options parsed. Returns row or null. */

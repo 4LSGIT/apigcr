@@ -340,7 +340,27 @@ time-limited), never a bypass account.
   instead?); `/t/<token>` says a plain "Log in"; the AI credential is a
   constant, not a setting, so another tenant has no AI (`no_auth`) until one
   exists; about fourteen client-facing pages carry 4LSG's identity in their
-  markup and the sendingform pages are 4LSG-only (a frontend slice); a platform key saved from another tenant's
+  markup and the sendingform pages are 4LSG-only (a frontend slice). The
+  firm's time zone (T8d-2) is per tenant: every call site asks
+  `lib/firmTime.js` per call and the nine SQL statements that spelled a US
+  Eastern zone bind it; setting `firm_timezone` is registered (platform-edited,
+  read-only in Config). Left from it: the `after_contact_update` trigger still
+  spells `America/New_York` and logs as user 1 (a per-tenant trigger, with the
+  provisioning template); a job path that enters a tenant itself must
+  `await firmConfig.ensureLoaded(t)` first or a cold cache throws
+  `FIRM_TZ_NOT_LOADED` for that tenant (`lib/tickFanOut.js`'s per-tenant run:
+  the task digest, the follow-up digest tick, expiry grading); before a tenant
+  outside US Eastern — the "Eastern" labels on `public/book.html` and
+  `public/manage.html`, the ' ET' suffix in `services/emailAttachmentNotice.js`,
+  `routes/functions.js` GET /date's fixed offset, the prose telling Casey and
+  report authors the zone is "normally America/Detroit"
+  (`lib/reportSchema/manifest.js`, `services/casey/tools/sql_read.js`),
+  `streak_boards.tz`'s DEFAULT; the schema COMMENT on `log.log_date` still
+  describes three spellings (a comment-only migration); real-engine twins that
+  fail on a fresh schema on main and need their tables built
+  (`intakeNameReview.mysql` — `mail_messages`; `sendGate`, `closedDays`,
+  `caseyChats`, `commsSummarize`, `emailAttachments`); the petition-intake
+  twin has no case for the no-file-date stamp; a platform key saved from another tenant's
   request would not invalidate the cache `platformCfg` reads. Readers that run
   with no ambient or the WRONG one, not fixed: the error-alert sweep cron →
   `sendAlertEmail` → `cfg('email_automations')`; the process guards'
@@ -559,8 +579,7 @@ time-limited), never a bypass account.
   `api.sending.js` client-comms hardcodes, and the firm assumptions INSIDE
   trigger bodies — `after_contact_update` hardcodes
   `CONVERT_TZ(NOW(),'UTC','America/New_York')` and `log_by = 1`),
-  FIRM_TIMEZONE parameterization (6 module captures + frontend
-  `America/New_York` false-parity comments), GCS/storage scoping, legacy-route
+  the frontend's `America/New_York` false-parity comments, GCS/storage scoping, legacy-route
   retirement (`trap()`-tracked), per-tenant MySQL + RO users, and a
   **two-tenant staging fixture with deliberately colliding user/contact/case
   ids + a cross-tenant isolation test suite** (mismatched hosts, keys, tokens

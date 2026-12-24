@@ -74,6 +74,7 @@ function getSequenceEngine() {
 // per distinct value.
 
 const { cfg } = require("../lib/firmConfig");
+const { firmTz } = require("../lib/firmTime");
 
 function _parseDomainList(raw) {
   return String(raw)
@@ -241,8 +242,8 @@ throw new Error(
         `INSERT INTO email_log
            (source, message_id, from_email, to_email, subject, body, attachments, processed_at)
          VALUES ('gmail-firm', ?, ?, ?, ?, ?, ?,
-                 CONVERT_TZ(NOW(), @@session.time_zone, 'EST5EDT'))`,
-        [messageID, from, to, subject, body_plain, attachmentsStr]
+                 CONVERT_TZ(NOW(), @@session.time_zone, ?))`,
+        [messageID, from, to, subject, body_plain, attachmentsStr, firmTz()]
       );
     } catch (insertErr) {
       // Race: another request inserted between our SELECT above and

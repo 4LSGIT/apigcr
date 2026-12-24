@@ -200,9 +200,9 @@ describe('createLogEntry — about params (About-link S2)', () => {
     const cols = i[0].sql
       .match(/\(([\s\S]*?)\)\s*VALUES/i)[1]
       .split(',').map(c => c.trim());
-    // log_date is CONVERT_TZ(NOW(),...), not a placeholder — drop it when
-    // zipping columns to params.
-    const bindable = cols.filter(c => c !== 'log_date');
+    // log_date is CONVERT_TZ(NOW(), …, ?) — its one placeholder is the firm's
+    // zone, so the columns zip to the params one for one.
+    const bindable = cols;
     const map = {};
     i[0].sql; // keep for debugging
     bindable.forEach((c, idx) => { map[c] = i[0].params[idx]; });

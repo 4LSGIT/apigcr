@@ -5,7 +5,7 @@
  *
  * POST /api/log `date`: when the logged communication happened. A naive value
  * is FIRM time and reaches the INSERT as the matching UTC instant (the
- * service's CONVERT_TZ(?, '+00:00', 'EST5EDT') turns it back into the firm
+ * service's CONVERT_TZ(?, '+00:00', <the firm's zone>) turns it back into the firm
  * wall clock — tests/logCommDate.mysql.test.js proves that half on the
  * engine). Handing the raw string to createLogEntry instead would read it as
  * UTC: a 4-5 hour shift, the previous day for a date-only value. Future dates
@@ -62,10 +62,10 @@ const insert = () => {
   expect(c).toHaveLength(1);
   return c[0];
 };
-// INSERT params: [0] log_type, then the log_date param ONLY when a date was
-// given, then log_link, log_link_type, log_link_id, log_about_type,
-// log_about_id, log_by, log_data, log_extra — so log_extra is [8] without a
-// date and [9] with one.
+// INSERT params: [0] log_type, then the log_date instant ONLY when a date was
+// given, then the firm's zone (always), then log_link, log_link_type,
+// log_link_id, log_about_type, log_about_id, log_by, log_data, log_extra — so
+// log_extra is [9] without a date and [10] with one.
 const CALL = { type: 'call', link_type: 'contact', link_id: '2111', data: '{"note":"n"}', direction: 'incoming' };
 
 describe('POST /api/log date', () => {
@@ -73,9 +73,10 @@ describe('POST /api/log date', () => {
     const r = await post(CALL);
     expect(r.status).toBe(200);
     const { sql, params } = insert();
-    expect(sql).toContain("CONVERT_TZ(NOW(), @@session.time_zone, 'EST5EDT')");
+    expect(sql).toContain("CONVERT_TZ(NOW(), @@session.time_zone, ?)");
     expect(params[0]).toBe('call');
-    expect(params[8]).toBeNull(); // log_extra
+    expect(params[1]).toBe('America/Detroit'); // the firm's zone
+    expect(params[9]).toBeNull(); // log_extra
   });
 
   test.each([
@@ -89,9 +90,10 @@ describe('POST /api/log date', () => {
     const r = await post({ ...CALL, date });
     expect(r.status).toBe(200);
     const { sql, params } = insert();
-    expect(sql).toContain("CONVERT_TZ(?, '+00:00', 'EST5EDT')");
+    expect(sql).toContain("CONVERT_TZ(?, '+00:00', ?)");
     expect(params[1]).toBe(utc);
-    const extra = JSON.parse(params[9]);
+    expect(params[2]).toBe('America/Detroit');
+    const extra = JSON.parse(params[10]);
     expect(Object.keys(extra)).toEqual(['logged_at']);
     const at = Date.parse(extra.logged_at);
     expect(at).toBeGreaterThanOrEqual(before - 1000);
@@ -100,10 +102,10 @@ describe('POST /api/log date', () => {
 
   test('logged_at merges into a caller-sent extra (object or JSON string)', async () => {
     await post({ ...CALL, date: '2026-10-18T14:30', extra: { source: 'x' } });
-    expect(JSON.parse(insert().params[9])).toMatchObject({ source: 'x', logged_at: expect.any(String) });
+    expect(JSON.parse(insert().params[10])).toMatchObject({ source: 'x', logged_at: expect.any(String) });
     calls.length = 0;
     await post({ ...CALL, date: '2026-10-18T14:30', extra: '{"source":"y"}' });
-    expect(JSON.parse(insert().params[9])).toMatchObject({ source: 'y', logged_at: expect.any(String) });
+    expect(JSON.parse(insert().params[10])).toMatchObject({ source: 'y', logged_at: expect.any(String) });
   });
 
   test('a future date is refused, nothing written', async () => {

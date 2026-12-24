@@ -46,7 +46,7 @@
 
 const { cfg } = require('../lib/firmConfig');
 const emailService = require('./emailService');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 const { goesBy } = require('../lib/staffName');
 
 const MESSAGE_MAX = 2000;
@@ -133,7 +133,7 @@ function buildReplyEmail({ id, kind, note, createdAt, outcome, message, firstNam
   const kindLabel = KIND_LABEL[kind] || 'report';
   const filed = createdAt ? new Date(createdAt) : null;
   const filedStr = filed && !isNaN(filed)
-    ? filed.toLocaleDateString('en-US', { timeZone: FIRM_TZ, month: 'short', day: 'numeric', year: 'numeric' })
+    ? filed.toLocaleDateString('en-US', { timeZone: firmTz(), month: 'short', day: 'numeric', year: 'numeric' })
     : null;
   const greet = firstName ? `Hi ${firstName},` : 'Hi,';
   const msg = message ? String(message).trim() : '';

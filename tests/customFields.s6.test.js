@@ -159,7 +159,9 @@ function rowFromInsert(colsSrc, valsSrc, params) {
   let pi = 0;
   cols.forEach((c, i) => {
     if (vals[i] === '?') row[c] = params[pi++];
-    else row[c] = vals[i].replace(/^'|'$/g, '');   // a literal like 'Filed' or NOW()
+    // a literal like 'Filed', or an expression — whose own placeholders take
+    // the next parameters, shown here in place (CONVERT_TZ(NOW(), 'UTC', ?))
+    else row[c] = vals[i].replace(/^'|'$/g, '').replace(/\?/g, () => `'${params[pi++]}'`);
   });
   if (pi !== params.length) {
     throw new Error(`world: INSERT bound ${params.length} params but consumed ${pi}`);
@@ -798,13 +800,46 @@ describe('S6-B — caseService.createCase is THE case INSERT', () => {
     expect(db.state.inserts.find(i => i.table === 'cases').cols).not.toMatch(/custom/);
   });
 
-  test('the firm-now sentinel becomes SQL, never a bound parameter', async () => {
+  test('the firm-now sentinel becomes SQL — the firm\'s zone its one bound parameter, never the value', async () => {
     const caseService = require('../services/caseService');
     const db = world();
     await caseService.createCase(db, { case_open_date: caseService.NOW_FIRM, case_type: 'X' });
     const ins = db.state.inserts.find(i => i.table === 'cases');
-    expect(ins.sql).toMatch(/CONVERT_TZ\(NOW\(\), 'UTC', 'America\/New_York'\)/);
-    expect(ins.row.case_open_date).toBe("CONVERT_TZ(NOW(), 'UTC', 'America/New_York')");
+    expect(ins.sql).toMatch(/CONVERT_TZ\(NOW\(\), 'UTC', \?\)/);
+    expect(ins.sql).not.toMatch(/America|EST5EDT/);
+    // rowFromInsert throws unless placeholders and parameters match one for one
+    expect(ins.row.case_open_date).toBe("CONVERT_TZ(NOW(), 'UTC', 'America/Detroit')");
+    expect(ins.row.case_type).toBe('X');
+  });
+
+  test.each([[true, 'a custom default as the last parameter'], [false, 'no custom column']])('every count of firm-now columns keeps placeholders and parameters in step (T8d-2e) — custom %s: %s', async (withCustom) => {
+    // rowFromInsert throws when the INSERT's placeholders and its parameters
+    // differ in number, and reads each value from its own position — so a
+    // zone parameter out of place would land in a bound column below.
+    const caseService = require('../services/caseService');
+    const NOW = caseService.NOW_FIRM;
+    const EXPR = "CONVERT_TZ(NOW(), 'UTC', 'America/Detroit')";
+    const shapes = [
+      {},
+      { case_type: 'X' },
+      { case_open_date: NOW },
+      { case_open_date: NOW, case_type: 'X' },
+      { case_type: 'X', case_open_date: NOW, case_stage: 'S' },      // a sentinel between two bound values
+      { case_open_date: NOW, case_stage: NOW },
+      { case_stage: NOW, case_type: 'X', case_open_date: NOW },
+      { case_open_date: NOW, case_stage: NOW, case_type: NOW },
+    ];
+    for (const given of shapes) {
+      const db = withCustom ? world() : world({ defs: [def({ entity: 'case', field_key: 'cf_none', field_type: 'text' })] });
+      await caseService.createCase(db, { ...given });
+      const ins = db.state.inserts.find(i => i.table === 'cases');
+      const nows = Object.keys(given).filter(k => given[k] === NOW);
+      expect((ins.sql.match(/CONVERT_TZ\(NOW\(\), 'UTC', \?\)/g) || []).length).toBe(nows.length);
+      for (const k of Object.keys(given)) expect([k, ins.row[k]]).toEqual([k, given[k] === NOW ? EXPR : given[k]]);
+      expect(/custom/.test(ins.cols)).toBe(withCustom);
+      if (withCustom) expect(JSON.parse(ins.row.custom)).toMatchObject({ cf_ctxt: 'seed', cf_chid: 'hid' });   // the LAST parameter is still the custom JSON
+      expect(ins.row.case_id).toMatch(/^\w+$/);
+    }
   });
 
   test('undefined OMITS a column; null writes NULL explicitly', async () => {

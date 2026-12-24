@@ -28,7 +28,10 @@ jest.mock('../services/emailAttachmentFilingService', () => ({
   appUrl: () => 'https://app.test',
   docsChecklist: jest.fn(async () => null),
 }));
-jest.mock('../lib/firmConfig', () => ({ cfg: (k) => (k === 'email_automations' ? 'automations@firm.test' : null) }));
+jest.mock('../lib/firmConfig', () => ({
+  cfg: (k) => (k === 'email_automations' ? 'automations@firm.test' : null),
+  rowState: () => ({ value: null, loaded: true, implicit: true, tenantId: 1 }),   // lib/firmTime.js reads the zone's row: none here, so the implicit tenant's default
+}));
 
 const uploadTarget = require('../services/uploadTargetService');
 const ingest = require('../services/documentIngestService');

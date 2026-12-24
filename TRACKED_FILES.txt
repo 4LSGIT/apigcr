@@ -78,6 +78,7 @@ lib/emailDesignRules.js
 lib/errorMiddleware.js
 lib/escapeLike.js
 lib/firmConfig.js
+lib/firmTime.js
 lib/frontDoor.js
 lib/guestCode.js
 lib/healthProbe.js
@@ -1935,6 +1936,13 @@ tests/filePlacementService.test.js
 tests/firmConfig.test.js
 tests/firmConfigCoverage.test.js
 tests/firmTab.test.js
+tests/firmTime.lane2b.test.js
+tests/firmTime.lane2d.test.js
+tests/firmTime.sites2c.test.js
+tests/firmTime.test.js
+tests/firmTimeSql.mysql.test.js
+tests/firmTimeSql.test.js
+tests/firmZone.sweep.test.js
 tests/fixtures/apptColumns.s3b.json
 tests/fixtures/calendar_item_types.seed.json
 tests/fixtures/caseColumns.s3a.json
@@ -1948,6 +1956,8 @@ tests/fixtures/comms_s2_audio/vbr_xing.mp3.head
 tests/fixtures/comms_s2_audio/vm.wav.head
 tests/fixtures/contactColumns.s1.json
 tests/fixtures/emailDesign/newsletter.html
+tests/fixtures/firmTime2b.golden.json
+tests/fixtures/firmTime2d.golden.json
 tests/fixtures/ingestNativeGolden.json
 tests/fixtures/ingestRuleTestRoutes.golden.json
 tests/fixtures/intake_cards_definition.json
@@ -2074,6 +2084,9 @@ tests/helpers/contactConsentWorld.js
 tests/helpers/ctaWorld.js
 tests/helpers/emailDesignFixture.js
 tests/helpers/fakeGcs.js
+tests/helpers/firmTimeCapture2b.js
+tests/helpers/firmTimeCapture2d.js
+tests/helpers/firmTimeSqlSites.js
 tests/helpers/formTemplateDbkqShape.js
 tests/helpers/grantsFake.js
 tests/helpers/hebcalFake.js
@@ -2610,6 +2623,7 @@ tests/videoService.mysql.test.js
 tests/videoTracker.test.js
 tests/videoViews.route.test.js
 tests/vocabWriteGates.test.js
+tests/waitUntilTime.test.js
 tests/wf21NoCallerIdSnippet.test.js
 tests/withTransaction.retryGate.test.js
 tests/workflowCancel.test.js

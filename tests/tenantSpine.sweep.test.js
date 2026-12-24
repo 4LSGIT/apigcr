@@ -391,6 +391,7 @@ test('tenant.currentOrOnly is called by the two config caches, tenantDb.tenantFo
   expect(callers).toEqual({
     'lib/firmConfig.js': [
       "return valueFor(tenant.currentOrOnly('cfg:' + key), key);",
+      "const who = t === undefined ? tenant.currentOrOnly('cfg:' + key) : mustBeTenant(t);",   // rowState — lib/firmTime.js's door (T8d-2)
       "stateOf(t === undefined ? tenant.currentOrOnly('cfg.invalidate') : mustBeTenant(t)).cacheAt = 0;",
       "const who = t === undefined ? tenant.currentOrOnly('cfg.prime') : mustBeTenant(t);",
       "const who = t === undefined ? tenant.currentOrOnly('cfg.ensureLoaded') : mustBeTenant(t);",

@@ -71,7 +71,7 @@
 
 const { DateTime } = require('luxon');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 const DEFAULT_DAYS = 14;
 const MAX_ROWS = 1000;
 
@@ -136,8 +136,8 @@ function groupOf(r, kept, now = new Date()) {
 function daysOpen(from, now = new Date()) {
   const f = toDate(from);
   if (!f) return null;
-  const a = DateTime.fromJSDate(f, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day');
-  const b = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).startOf('day');
+  const a = DateTime.fromJSDate(f, { zone: 'utc' }).setZone(firmTz()).startOf('day');
+  const b = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).startOf('day');
   return Math.max(0, Math.round(b.diff(a, 'days').days));
 }
 
@@ -302,7 +302,7 @@ async function openFlags(db, ids) {
 /** The soonest Scheduled, non-superseded event on each case from firm-local today → Map case_id → event. */
 async function nextEvents(db, caseIds, now) {
   if (!caseIds.length) return new Map();
-  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(FIRM_TZ).toISODate();
+  const today = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(firmTz()).toISODate();
   const [rows] = await db.query(
     `SELECT event_id, event_link_id, event_date, event_title, event_type FROM events
       WHERE event_link_type = 'case' AND event_link_id IN (?) AND event_status = 'Scheduled'
@@ -433,5 +433,4 @@ module.exports = {
   FOLD_BREAKERS,
   GROUPS,
   DEFAULT_DAYS,
-  FIRM_TZ,
 };

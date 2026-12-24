@@ -49,7 +49,7 @@
 const { DateTime } = require('luxon');
 const calendar = require('./calendarService');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 const UNKNOWN_RETRY_MS = 10 * 60 * 1000;
 const MORNING = '09:00';
 const SPREAD_S = 600;
@@ -93,7 +93,7 @@ function placeOf(to) {
 
 /** The first moment after `now` that `blocked` lets through, and not in the night. */
 function releaseAt(at, now, blocked, how, { night = null, to = null } = {}) {
-  let t = DateTime.fromJSDate(now, { zone: FIRM_TZ });
+  let t = DateTime.fromJSDate(now, { zone: firmTz() });
   const last = t.plus({ days: DAYS - 1 });
   // Opening time, or MORNING where the firm has none that day or opens in the
   // night, or the night's own end where that is later.
@@ -119,7 +119,7 @@ function releaseAt(at, now, blocked, how, { night = null, to = null } = {}) {
   }
   while (t < last) {
     const s = at(t.toJSDate());
-    if (blocked(s)) { t = DateTime.fromJSDate(s.until, { zone: FIRM_TZ }); continue; }
+    if (blocked(s)) { t = DateTime.fromJSDate(s.until, { zone: firmTz() }); continue; }
     if (inNight(hhmm(t), night)) { t = morning(hhmm(t) >= night[0] ? t.plus({ days: 1 }) : t); continue; }
     return placed(t).toJSDate();
   }
@@ -144,7 +144,7 @@ async function check(db, { purpose = 'automated', to = null, how = 'reopen', nig
     return { state: 'unknown', name: null, until: new Date(now.getTime() + UNKNOWN_RETRY_MS) };
   }
   const s = at(now), night = calendar.nightHours();
-  const dark = inNight(hhmm(DateTime.fromJSDate(now, { zone: FIRM_TZ })), night);
+  const dark = inNight(hhmm(DateTime.fromJSDate(now, { zone: firmTz() })), night);
   if (s.state === 'open' && !dark) return null;
   const staff = (purpose === 'automated' || nightToo) && await isStaff(db, to).catch((err) => { console.error('[sendGate] staff check failed (waiting):', err.message); return false; });
   const quietWaits = purpose === 'automated' && !staff;
@@ -291,7 +291,7 @@ async function closedRefusal(when, { scheduled = false } = {}) {
   try { s = (await calendar.openStates(when, 5))(when); }
   catch (err) { if (err.code === calendar.UNKNOWN) return null; throw err; }
   if (s.state !== 'closed') return null;
-  const until = DateTime.fromJSDate(s.until, { zone: FIRM_TZ }).setLocale('en-US').toFormat("cccc 'at' h:mm a");
+  const until = DateTime.fromJSDate(s.until, { zone: firmTz() }).setLocale('en-US').toFormat("cccc 'at' h:mm a");
   return {
     status: 'error', code: 'FIRM_CLOSED', closed_name: s.name, until: s.until.toISOString(), ...(scheduled ? { scheduled: true } : {}),
     message: scheduled ? `The firm is closed at that time (${s.name}), until ${until}. Nothing was scheduled.`

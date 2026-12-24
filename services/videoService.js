@@ -38,7 +38,7 @@ const { generateToken } = require('../lib/token');
 const { escapeLike } = require('../lib/escapeLike');
 const domainEvents = require('../lib/domainEvents');
 const { isTransient } = require('../lib/withTransaction');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 // The share of a video that must really have played for a view to count as
 // completed. Near the end, not the end: people close the tab during an outro.
@@ -1155,7 +1155,7 @@ function badRequest(message) {
 /** A YYYY-MM-DD firm-local day as a UTC Date, shifted by `addDays`. */
 function firmDayStart(value, addDays, name) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(value))
-    ? DateTime.fromISO(String(value), { zone: FIRM_TZ })
+    ? DateTime.fromISO(String(value), { zone: firmTz() })
     : null;
   // The year bound keeps a typed 9999 from reaching MySQL as a value it refuses.
   if (!day || !day.isValid || day.year > 2100) {

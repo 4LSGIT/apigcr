@@ -15,6 +15,7 @@
 
 jest.mock('../lib/firmConfig', () => ({
   cfg: jest.fn(() => null),
+  rowState: () => ({ value: null, loaded: true, implicit: true, tenantId: 1 }),   // lib/firmTime.js reads the zone's row: none here, so the implicit tenant's default
   cfgJson: jest.fn((key, fallback = null) => {
     const raw = require('../lib/firmConfig').cfg(key);
     if (raw == null || String(raw).trim() === '') return fallback;

@@ -55,6 +55,8 @@ const mockPool = (name) => {
       const f = String(sql).replace(/\s+/g, ' ').trim();
       pool.queries.push({ sql: f, params });
       if (/min_client_build/.test(f)) return [[{ value: '2026-01-02 03:04' }], []];
+      // T8d-2: a tenant other than the implicit one has no zone but its own row (lib/firmTime.js)
+      if (name === 'second tenant main' && /^SELECT `key`, `value` FROM app_settings WHERE `key` IN/.test(f)) return [[{ key: 'firm_timezone', value: 'Asia/Jerusalem' }], []];
       if (/FROM users WHERE username = \?/.test(f)) {
         return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
       }
@@ -167,7 +169,10 @@ beforeAll((done) => {
     quiet.forEach((s) => s.mockRestore());
     global.__ycProcessGuards = hadGuards;
   }
-  server = http.createServer(app).listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
+  // the second tenant's settings are read before its first request (in production the resolver waits for this)
+  require('../lib/firmConfig').prime(B).then(() => {
+    server = http.createServer(app).listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
+  }, done);
 }, 60000);
 
 afterAll((done) => {

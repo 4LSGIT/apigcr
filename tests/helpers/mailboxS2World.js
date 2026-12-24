@@ -870,11 +870,13 @@ function makeWorld() {
     }
 
     // ── logService.createLogEntry ──
-    if ((m = /^INSERT INTO log \(log_type, log_date, log_link, log_link_type, log_link_id, log_about_type, log_about_id, log_by, log_data, log_extra, log_from, log_to, log_subject, log_message, log_direction\) VALUES \(\?, (CONVERT_TZ\(\?, '\+00:00', 'EST5EDT'\)|CONVERT_TZ\(NOW\(\), @@session\.time_zone, 'EST5EDT'\)), \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?\)$/.exec(sql))) {
+    if ((m = /^INSERT INTO log \(log_type, log_date, log_link, log_link_type, log_link_id, log_about_type, log_about_id, log_by, log_data, log_extra, log_from, log_to, log_subject, log_message, log_direction\) VALUES \(\?, (CONVERT_TZ\(\?, '\+00:00', \?\)|CONVERT_TZ\(NOW\(\), @@session\.time_zone, \?\)), \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?\)$/.exec(sql))) {
       const withDate = m[1].startsWith('CONVERT_TZ(?');
       const q = [...p];
       const row = { log_type: q.shift() };
-      row.log_date_utc = withDate ? q.shift() : null; // the UTC instant bound (EST5EDT conversion is the engine's)
+      row.log_date_utc = withDate ? q.shift() : null; // the UTC instant bound (the conversion to the firm's zone is the engine's)
+      row.log_zone = q.shift();                       // the firm's zone, bound into that CONVERT_TZ
+      if (typeof row.log_zone !== 'string' || !/^[A-Za-z]+\/[A-Za-z_]+$/.test(row.log_zone)) throw new Error('mailboxS2World: log insert has no zone parameter');
       Object.assign(row, {
         log_link: q[0], log_link_type: q[1], log_link_id: q[2], log_about_type: q[3], log_about_id: q[4],
         log_by: q[5], log_data: q[6], log_extra: q[7], log_from: q[8], log_to: q[9], log_subject: q[10],

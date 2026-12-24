@@ -10,17 +10,17 @@
  * definition of "free."
  *
  * ── Timezone model ───────────────────────────────────────────
- * Everything is computed in firm-local wall time (Luxon, FIRM_TZ). All five
+ * Everything is computed in firm-local wall time (Luxon, firmTz()). All five
  * busy/availability sources are stored firm-local — VERIFIED against code
  * and live data, not assumed:
  *
  *   user_availability    TIME-of-day + weekday        → inherently firm-local
  *   availability_blocks  naive DATETIME               → firm-local (slice 1 convention)
  *   firm_blocks          naive DATETIME               → firm-local (slice 2 writes
- *                                                       FIRM_TZ wall time)
+ *                                                       firmTz() wall time)
  *   events               DATE + TIME                  → firm-local (eventService
  *                                                       rejects tz suffixes; _gcalTimes
- *                                                       interprets in FIRM_TZ)
+ *                                                       interprets in firmTz())
  *   appts.appt_date      naive DATETIME               → firm-local. NOT UTC.
  *                                                       appt_date_utc is the UTC twin,
  *                                                       but it is NULL on rows created
@@ -62,7 +62,7 @@
  */
 
 const { DateTime } = require('luxon');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 const { buildHeadersForCredential } = require('../lib/credentialInjection');
 const gcalService = require('./gcalService'); // reuse _resolveTarget for firm-cred resolution
 
@@ -215,10 +215,10 @@ function _onGrid(dt, g) {
  * @param {number} o.lengthMin
  * @param {number} o.granularityMin
  * @param {number} [o.earliestStartMs=-Infinity]
- * @param {string} [o.zone=FIRM_TZ]
+ * @param {string} [o.zone=firmTz()]
  * @returns {string[]} 'yyyy-MM-dd HH:mm' firm-local starts, ascending
  */
-function walkSlots(freeWindows, { lengthMin, granularityMin, earliestStartMs = -Infinity, zone = FIRM_TZ }) {
+function walkSlots(freeWindows, { lengthMin, granularityMin, earliestStartMs = -Infinity, zone = firmTz() }) {
   const lengthMs = lengthMin * 60000;
   const out = [];
 
@@ -246,10 +246,10 @@ function walkSlots(freeWindows, { lengthMin, granularityMin, earliestStartMs = -
  * skips the row). DST-nonexistent wall times are shifted forward by Luxon.
  *
  * @param {string} s
- * @param {string} [zone=FIRM_TZ]
+ * @param {string} [zone=firmTz()]
  * @returns {number|null}
  */
-function localStrToMs(s, zone = FIRM_TZ) {
+function localStrToMs(s, zone = firmTz()) {
   if (!s) return null;
   const dt = DateTime.fromISO(String(s).trim().replace(' ', 'T'), { zone });
   return dt.isValid ? dt.toMillis() : null;
@@ -280,7 +280,7 @@ function localStrToMs(s, zone = FIRM_TZ) {
  */
 function normalizeBusyForProvider(providerId, {
   firmBlocks = [], events = [], abBlocks = [], appts = [],
-  gcalBusy = [], bufferMin = 0, zone = FIRM_TZ,
+  gcalBusy = [], bufferMin = 0, zone = firmTz(),
 } = {}) {
   const busy = [];
   const bufMs = Math.max(0, Number(bufferMin) || 0) * 60000;
@@ -345,7 +345,7 @@ function normalizeBusyForProvider(providerId, {
  * @param {number} o.lengthMin
  * @param {number} o.granularityMin
  * @param {number} [o.earliestStartMs=-Infinity]
- * @param {string} [o.zone=FIRM_TZ]
+ * @param {string} [o.zone=firmTz()]
  * @param {?object[]} [o.restrictRows=null] — optional per-view weekly window
  *        restriction (booking_views.page_windows shape):
  *        [{ weekday:0–6, start?:'HH:mm', end?:'HH:mm',
@@ -367,10 +367,10 @@ function normalizeBusyForProvider(providerId, {
  * @param {object[]} workingRows — provider's user_availability rows
  * @param {DateTime} fromDay     — firm-local start-of-day
  * @param {DateTime} toDay       — firm-local start-of-day (inclusive)
- * @param {string}   [zone=FIRM_TZ]
+ * @param {string}   [zone=firmTz()]
  * @returns {{start:number,end:number}[]} unmerged windows
  */
-function _providerWorkingWindows(workingRows, fromDay, toDay, zone = FIRM_TZ) {
+function _providerWorkingWindows(workingRows, fromDay, toDay, zone = firmTz()) {
   const out = [];
   for (let d = fromDay; d <= toDay; d = d.plus({ days: 1 })) {
     const dayStr = d.toFormat('yyyy-MM-dd');
@@ -393,7 +393,7 @@ function _providerWorkingWindows(workingRows, fromDay, toDay, zone = FIRM_TZ) {
 
 function computeProviderDaySlots({
   dayStr, workingRows, busy, lengthMin, granularityMin,
-  earliestStartMs = -Infinity, zone = FIRM_TZ, restrictRows = null,
+  earliestStartMs = -Infinity, zone = firmTz(), restrictRows = null,
 }) {
   const day = DateTime.fromISO(dayStr, { zone });
   if (!day.isValid) return [];
@@ -651,11 +651,11 @@ function _alertFreeBusyFailure(db, providerId, detail) {
  * @param {number}   o.to            — range end, epoch ms (exclusive)
  * @param {number}  [o.credentialId] — override; default resolves via gcalService
  * @param {{start:number,end:number}[]} [o.workingUnion] — for the all-day (c) rule
- * @param {string}  [o.zone=FIRM_TZ]
+ * @param {string}  [o.zone=firmTz()]
  * @returns {Promise<{start:number,end:number}[]>}
  */
 async function fetchGcalBusy(db, {
-  providerId, calendarIds, from, to, credentialId, workingUnion, zone = FIRM_TZ,
+  providerId, calendarIds, from, to, credentialId, workingUnion, zone = firmTz(),
 } = {}) {
   // Normalize + dedupe: the freeBusy batch must never list a calendar twice
   // (a provider whose user_gcal_id is also in their explicit list → one item).
@@ -772,7 +772,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * @param {number}  [opts.granularity=15]  — slot grid minutes
  * @param {number}  [opts.min_notice_min=0]
  * @param {DateTime|Date|string} [opts.now] — injectable clock for tests;
- *                                            default DateTime.now() in FIRM_TZ
+ *                                            default DateTime.now() in firmTz()
  * @param {?object[]} [opts.restrict_windows] — optional per-view weekly window
  *        restriction (booking_views.page_windows shape). null/undefined = no
  *        restriction. Threaded verbatim into computeProviderDaySlots; see there.
@@ -819,7 +819,7 @@ async function getSlots(db, {
     throw new Error('getSlots: restrict_windows must be an array when provided');
   }
 
-  const zone = FIRM_TZ;
+  const zone = firmTz();
   const fromDay = DateTime.fromISO(from, { zone }).startOf('day');
   const toDay   = DateTime.fromISO(to,   { zone }).startOf('day');
   if (!fromDay.isValid || !toDay.isValid) {

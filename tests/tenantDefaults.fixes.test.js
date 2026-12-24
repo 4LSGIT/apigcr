@@ -135,7 +135,7 @@ describe('completeClientUpload — a tenant with no app_url loses the notice, an
 
   test('tenant 2 with its own app_url and sender: its notice goes out, on its address', async () => {
     arrange();
-    await setB({ app_url: 'https://app.two.example.test', email_automations: 'auto@two.example.test' });
+    await setB({ app_url: 'https://app.two.example.test', email_automations: 'auto@two.example.test', firm_timezone: 'Asia/Jerusalem' });
     const out = await run(B);
     expect(out).toMatchObject({ sent: true, warnings: [] });
     const mail = emailService.sendEmail.mock.calls[0][1];
@@ -230,14 +230,16 @@ describe('GET /api/firm-data — the shell boots without a public address', () =
 
   test('tenant 2 with nothing set: 200 and publicUrl null — not a 500', async () => {
     const r = await get(B);
-    expect([r.status, r.body.status, r.body.publicUrl]).toEqual([200, 'success', null]);
+    expect([r.status, r.body.status, r.body.publicUrl, r.body.firmTimezone]).toEqual([200, 'success', null, null]);
     expect(Object.keys(r.body)).toContain('publicUrl');
+    expect(Object.keys(r.body)).toContain('firmTimezone');
     noLeak(r.body);
   });
 
   test('tenant 2 with its own app_url: its address', async () => {
-    await setB({ app_url: 'https://app.two.example.test/' });
-    expect((await get(B)).body.publicUrl).toBe('https://app.two.example.test');
+    await setB({ app_url: 'https://app.two.example.test/', firm_timezone: 'Asia/Jerusalem' });
+    const r = await get(B);
+    expect([r.body.publicUrl, r.body.firmTimezone]).toEqual(['https://app.two.example.test', 'Asia/Jerusalem']);
   });
 });
 

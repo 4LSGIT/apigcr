@@ -6,8 +6,9 @@
  *
  * Converts between the firm's local time and UTC.
  *
- * The firm's timezone is set via env: FIRM_TIMEZONE (IANA format)
- * Example: FIRM_TIMEZONE=America/Detroit
+ * The firm's timezone is a tenant's value, read per call: lib/firmTime.js
+ * firmTz() (the row firm_timezone; for the implicit tenant, env FIRM_TIMEZONE).
+ * This module exports no zone constant — import firmTz from lib/firmTime.
  *
  * Background:
  *   The DB stores most user-facing datetimes in local firm time
@@ -23,7 +24,7 @@
  * Column reference:
  *   LOCAL (firm time):
  *     appts.appt_date          — entered by staff, displayed to staff
- *     log.log_date             — CONVERT_TZ(NOW()...'EST5EDT') in SQL
+ *     log.log_date             — CONVERT_TZ(NOW(), …, ?) in SQL, the zone bound from firmTz()
  *
  *   UTC:
  *     appts.appt_date_utc      — computed at insert, used for scheduling
@@ -34,14 +35,14 @@
  *     workflow_executions.*     — NOW()
  *
  * Usage:
- *   const { localToUTC, utcToLocal, FIRM_TZ } = require('../services/timezoneService');
+ *   const { localToUTC, utcToLocal } = require('../services/timezoneService');
  *   const realUTC = localToUTC(appt.appt_date);      // for scheduling
  *   const localDt = utcToLocal(new Date());           // for display
  */
 
 const { DateTime } = require('luxon');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /**
  * Convert a local-time datetime (stored as-if-UTC by mysql2)
@@ -61,7 +62,7 @@ function localToUTC(localDate) {
   // Strip the fake UTC label — get the raw YYYY-MM-DDTHH:mm:ss
   const naive = d.toISOString().slice(0, 19);
   // Tell luxon "this is firm-local time" → convert to UTC
-  const dt = DateTime.fromISO(naive, { zone: FIRM_TZ });
+  const dt = DateTime.fromISO(naive, { zone: firmTz() });
   if (!dt.isValid) {
     console.error(`[TZ] Invalid date for localToUTC: ${localDate} → ${dt.invalidReason}`);
     return null;
@@ -79,7 +80,7 @@ function localToUTC(localDate) {
 function utcToLocal(utcDate) {
   if (!utcDate) return null;
   const d = utcDate instanceof Date ? utcDate : new Date(utcDate);
-  return DateTime.fromJSDate(d, { zone: 'utc' }).setZone(FIRM_TZ);
+  return DateTime.fromJSDate(d, { zone: 'utc' }).setZone(firmTz());
 }
 
 /**
@@ -89,7 +90,7 @@ function utcToLocal(utcDate) {
  * @returns {DateTime}
  */
 function nowLocal() {
-  return DateTime.now().setZone(FIRM_TZ);
+  return DateTime.now().setZone(firmTz());
 }
 
 /**
@@ -118,10 +119,10 @@ function formatLocal(localDate, format = 'cccc, MMMM d, yyyy h:mm a') {
  * Accepted shapes:
  *   "2026-05-01T14:30:00Z"           explicit UTC
  *   "2026-05-01T14:30:00-04:00"      explicit offset (colon form)
- *   "2026-05-01T14:30:00"            naive ISO   → FIRM_TZ
- *   "2026-05-01T14:30"               naive ISO without seconds → FIRM_TZ
- *   "2026-05-01 14:30:00"            SQL-ish     → FIRM_TZ
- *   "2026-05-01"                     date-only   → FIRM_TZ midnight
+ *   "2026-05-01T14:30:00"            naive ISO   → firmTz()
+ *   "2026-05-01T14:30"               naive ISO without seconds → firmTz()
+ *   "2026-05-01 14:30:00"            SQL-ish     → firmTz()
+ *   "2026-05-01"                     date-only   → firmTz() midnight
  *
  * Empty/null input returns null (caller decides what that means).
  * Malformed input throws.
@@ -138,9 +139,9 @@ function parseUserDateTime(input) {
   const trimmed = input.trim();
   if (!trimmed || trimmed.toLowerCase() === 'null') return null;
 
-  // Date-only: YYYY-MM-DD → midnight in FIRM_TZ
+  // Date-only: YYYY-MM-DD → midnight in firmTz()
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    const dt = DateTime.fromISO(trimmed, { zone: FIRM_TZ });
+    const dt = DateTime.fromISO(trimmed, { zone: firmTz() });
     if (!dt.isValid) {
       throw new Error(`Invalid date "${input}": ${dt.invalidReason || 'unknown'}`);
     }
@@ -174,7 +175,7 @@ function parseUserDateTime(input) {
   }
 
   // Naive (no offset) → interpret in firm timezone, then convert to UTC.
-  const dt = DateTime.fromISO(isoForm, { zone: FIRM_TZ });
+  const dt = DateTime.fromISO(isoForm, { zone: firmTz() });
   if (!dt.isValid) {
     throw new Error(`Invalid datetime "${input}": ${dt.invalidReason || 'unknown'}`);
   }
@@ -186,6 +187,5 @@ module.exports = {
   utcToLocal,
   nowLocal,
   formatLocal,
-  parseUserDateTime,
-  FIRM_TZ
+  parseUserDateTime
 };

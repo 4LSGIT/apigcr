@@ -42,7 +42,7 @@ const closedHours = require('./closedHours');
 const firmConfig = require('../lib/firmConfig');
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 const KEYS = Object.freeze(['firm_calendars', 'firm_closed_days', 'firm_hours', 'firm_night', 'shabbos_end_min', 'shabbos_lead_min']);
 const DATA_KEY = 'firm_calendar_data';
 const MONTHS = 24, LEAST_MONTHS = 14;      // the least must outlast ENOUGH_DAYS
@@ -59,7 +59,7 @@ class RefusedError extends Error {
   constructor(status, message, code) { super(message); this.httpStatus = status; this.code = code; }
 }
 
-const today = () => DateTime.now().setZone(FIRM_TZ).startOf('day');
+const today = () => DateTime.now().setZone(firmTz()).startOf('day');
 const str = (d) => d.toFormat('yyyy-LL-dd');
 const json = (text, fallback) => { try { const v = JSON.parse(text); return v == null ? fallback : v; } catch (_) { return fallback; } };
 const usedBy = (rules) => Object.keys(closedDays.CALENDARS).filter((c) => closedDays.usesCalendar(rules, c));
@@ -107,7 +107,7 @@ async function sunsets(zip, from, to) {
   }));
   const out = [];
   for (let d = from; d <= to; d = d.plus({ days: 1 })) {
-    const t = by[str(d)] ? DateTime.fromISO(by[str(d)], { zone: FIRM_TZ }) : null;
+    const t = by[str(d)] ? DateTime.fromISO(by[str(d)], { zone: firmTz() }) : null;
     if (!t || !t.isValid) throw new RefusedError(502, `No sunset time came back for ${str(d)} (hebcal.com). Try again in a few minutes.`, 'SOURCE_DOWN');
     out.push(t.toFormat('HH:mm'));
   }
@@ -232,7 +232,7 @@ async function view(db, { draft = null, rule = null } = {}) {
 
 /** firm_blocks for this list: every generated closure that is not over is replaced. */
 async function writeBlocks(conn, list, data) {
-  const t = today(), now = DateTime.now().setZone(FIRM_TZ).toFormat("yyyy-LL-dd'T'HH:mm");
+  const t = today(), now = DateTime.now().setZone(firmTz()).toFormat("yyyy-LL-dd'T'HH:mm");
   const rows = closedDays.stretches(expandOver(list, data, str(t.minus({ days: 10 })), data.to)).filter((s) => s.ends > now);
   await conn.query("DELETE FROM firm_blocks WHERE source <> 'manual' AND block_end > ?", [now.replace('T', ' ')]);
   if (rows.length) {

@@ -59,7 +59,7 @@ const fns             = require('../lib/internal_functions/events');
 const domainEvents    = require('../lib/domainEvents');
 const { alert }       = require('../lib/alerting');
 const { EVENT_TYPES } = require('../services/triggerService');
-const { FIRM_TZ }     = require('../services/timezoneService');
+const FIRM_TZ     = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 
 const emit = fns.emit_calendar_approaching;
 

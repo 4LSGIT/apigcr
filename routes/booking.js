@@ -122,7 +122,7 @@ const contactService   = require('../services/contactService');
 const emailService     = require('../services/emailService');
 const phoneService     = require('../services/phoneService');
 const { resolve: resolveTemplate } = require('../services/resolverService');
-const { FIRM_TZ }      = require('../services/timezoneService');
+const { firmTz }       = require('../lib/firmTime');
 const { alert }        = require('../lib/alerting');
 const dbLock           = require('../lib/dbLock');
 const { makeLimiter, getClientIp } = require('../lib/rateLimiter');
@@ -383,13 +383,13 @@ async function loadView(db, slug) {
 
 /** Today (firm-local) as a Luxon DateTime at start of day. */
 function firmToday() {
-  return DateTime.now().setZone(FIRM_TZ).startOf('day');
+  return DateTime.now().setZone(firmTz()).startOf('day');
 }
 
 /** Is 'YYYY-MM-DD' within [today, today + horizon_days] firm-local? */
 function dateWithinHorizon(dateStr, horizonDays) {
   const today = firmToday();
-  const d = DateTime.fromISO(dateStr, { zone: FIRM_TZ }).startOf('day');
+  const d = DateTime.fromISO(dateStr, { zone: firmTz() }).startOf('day');
   if (!d.isValid) return false;
   const last = today.plus({ days: Math.max(0, Number(horizonDays) || 0) });
   return d >= today && d <= last;
@@ -786,7 +786,7 @@ async function anyAutoCandidates(db, view, dateStr, start, perProvider) {
   if (!holders.length) return [];
 
   const dayStart = `${dateStr} 00:00:00`;
-  const dayEnd   = DateTime.fromISO(dateStr, { zone: FIRM_TZ })
+  const dayEnd   = DateTime.fromISO(dateStr, { zone: firmTz() })
     .plus({ days: 1 }).toFormat('yyyy-MM-dd 00:00:00');
 
   const [rows] = await db.query(
@@ -997,7 +997,7 @@ router.post('/api/book/:slug', async (req, res) => {
     if (!START_RE.test(start)) {
       return res.status(400).json({ status: 'error', code: 'invalid_start' });
     }
-    const startDt = DateTime.fromFormat(start, 'yyyy-MM-dd HH:mm', { zone: FIRM_TZ });
+    const startDt = DateTime.fromFormat(start, 'yyyy-MM-dd HH:mm', { zone: firmTz() });
     if (!startDt.isValid) {
       return res.status(400).json({ status: 'error', code: 'invalid_start' });
     }
@@ -1005,7 +1005,7 @@ router.post('/api/book/:slug', async (req, res) => {
     if (!dateWithinHorizon(dateStr, view.horizon_days)) {
       return res.status(400).json({ status: 'error', code: 'outside_horizon' });
     }
-    const earliest = DateTime.now().setZone(FIRM_TZ)
+    const earliest = DateTime.now().setZone(firmTz())
       .plus({ minutes: Math.max(0, Number(view.min_notice_min) || 0) });
     if (startDt < earliest) {
       return res.status(409).json({ status: 'error', code: 'slot_taken' });

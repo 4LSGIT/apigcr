@@ -56,6 +56,8 @@
  */
 'use strict';
 
+const { firmTz } = require('../lib/firmTime');
+
 const KEY = 'followup_unknown_expire_days';
 const DEFAULT_DAYS = 7;
 const limits = { perTick: 25, scan: 200 };
@@ -178,7 +180,7 @@ const CRASH_GROUP = 'followup_expiry_error';
 async function crashGrade(db, err, now = new Date()) {
   const triage = require('./followupTriageService'); // lazy require (convention)
   const { DateTime } = require('luxon');
-  const tz = process.env.FIRM_TIMEZONE || 'America/Detroit';
+  const tz = firmTz();
   const local = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(tz);
   const day = local.toISODate();
   try {

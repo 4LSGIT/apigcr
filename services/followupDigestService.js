@@ -18,7 +18,7 @@
  * date of T is one of their days (users.followup_digest_days, NULL = the firm
  * default followup_digest_default_days); their slot — that date at their time
  * (users.followup_digest_time, NULL = followup_digest_default_time), in
- * FIRM_TIMEZONE — has come (slot ≤ T; the rest of the office day still
+ * the firm's zone (lib/firmTime.js) — has come (slot ≤ T; the rest of the office day still
  * counts, so a late tick still sends; after midnight that day is gone); and the
  * office is open AT THE SLOT AND AT T (`officeOpenAt`): nothing is ever sent
  * while the office is closed — not a late tick, not a retry, not a catch-up
@@ -27,8 +27,10 @@
  * 'office_closed'; a retryable 'failed' row becomes 'closed' and alerts). A
  * slot in the skipped spring
  * hour moves forward (Luxon: 02:30 → 03:30 EDT); in the repeated autumn hour
- * Luxon resolves the time to its SECOND occurrence (01:30 EST), and the
- * ledger's one-row-per-day would make any repeat a no-op.
+ * Luxon resolves the time by the offset in force when it is asked — its first
+ * occurrence (01:30 EDT) while the clock is still on daylight time, its second
+ * (01:30 EST) once it has changed — and the ledger's one-row-per-day makes any
+ * repeat a no-op.
  *
  * OFFICE OPEN (`officeOpenAt`) is calendarService's firm-zone slot rule
  * (isSlotRestricted, the one nextBusinessDay uses) over the firm's own closed
@@ -199,7 +201,7 @@ const BUTTON_OPTIONS = Object.freeze([
 ]);
 const SNOOZE_DAYS = 2;
 
-const firmTz = () => process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 // ── Per-person preferences (users columns; also the update-profile route's check) ──
 

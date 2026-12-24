@@ -94,7 +94,7 @@ const pdfRenderService = require('./pdfRenderService');
 const { getSetting } = require('./settingsService');
 const filePlacementService = require('./filePlacementService');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /** Subfolder under the case folder. Created if absent (idempotent). */
 const SUBFOLDER = 'Forms';
@@ -181,9 +181,9 @@ function sanitizeNameFragment(name, max = MAX_NAME_FRAGMENT) {
  */
 function _firmDate(d) {
   const dt = d
-    ? DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(FIRM_TZ)
-    : DateTime.now().setZone(FIRM_TZ);
-  return dt.isValid ? dt : DateTime.now().setZone(FIRM_TZ);
+    ? DateTime.fromJSDate(d instanceof Date ? d : new Date(d), { zone: 'utc' }).setZone(firmTz())
+    : DateTime.now().setZone(firmTz());
+  return dt.isValid ? dt : DateTime.now().setZone(firmTz());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -459,7 +459,7 @@ function buildSubmissionHtml(bundle, opts = {}) {
     body += _sectionsHtml(def.sections || [], data);
   }
 
-  body += `<div class="ftr">Generated ${htmlEscape(DateTime.now().setZone(FIRM_TZ).toFormat("MMM d, yyyy h:mm a"))}` +
+  body += `<div class="ftr">Generated ${htmlEscape(DateTime.now().setZone(firmTz()).toFormat("MMM d, yyyy h:mm a"))}` +
     ` &middot; ${htmlEscape((submission && submission.form_key) || '')}` +
     ` &middot; submission ${htmlEscape(submission && submission.id)}</div>`;
 

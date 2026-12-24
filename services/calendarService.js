@@ -38,7 +38,7 @@ const { DateTime } = require('luxon');
 const closedDays = require('../lib/closedDays');
 const firmConfig = require('../lib/firmConfig');
 const closedHours = require('./closedHours');
-const DEFAULT_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 // ─────────────────────────────────────────────────────────────
 // Configuration
 // ─────────────────────────────────────────────────────────────
@@ -173,12 +173,12 @@ function nightHours() {
  * that stretch ends (null when open); another may follow at once.
  */
 async function openStates(from, days = 45) {
-  const base = DateTime.fromJSDate(new Date(from), { zone: DEFAULT_TZ }).startOf('day');
+  const base = DateTime.fromJSDate(new Date(from), { zone: firmTz() }).startOf('day');
   const str = (d) => d.toFormat('yyyy-LL-dd');
   const off = await daysOff(moment(str(base.minus({ days: 1 }))), moment(str(base.plus({ days: days + 1 }))));
   const at = (d, hhmm) => { const [hour, minute] = hhmm.split(':').map(Number); return d.set({ hour, minute }); };
   return (when) => {
-    const t = DateTime.fromJSDate(new Date(when), { zone: DEFAULT_TZ });
+    const t = DateTime.fromJSDate(new Date(when), { zone: firmTz() });
     if (t < base || t >= base.plus({ days: days + 1 })) throw new RangeError('openStates: outside the days it was asked for');
     let quiet = null;
     for (const d of [t.startOf('day'), t.startOf('day').plus({ days: 1 })]) {
@@ -311,7 +311,7 @@ async function isWorkday(datetime) {
  * Find the next available business day at a target time of day,
  * optionally with a random jitter window.
  *
- * timeOfDay is interpreted in the given timezone (default: FIRM_TIMEZONE).
+ * timeOfDay is interpreted in the given timezone (default: the firm's zone, lib/firmTime).
  * The returned Date is real UTC — ready for scheduled_jobs.
  *
  * @param {Date|string|moment} fromDate — start searching from this point
@@ -319,7 +319,7 @@ async function isWorkday(datetime) {
  *   timeOfDay        {string}  "HH:MM" in 24h — in the specified timezone (default "09:00")
  *   randomizeMinutes {number}  ± minutes of random jitter around timeOfDay (default 0)
  *   maxDaysAhead     {number}  give up after this many days (default 30)
- *   timezone         {string}  IANA timezone for timeOfDay (default: FIRM_TIMEZONE env)
+ *   timezone         {string}  IANA timezone for timeOfDay (default: the firm's zone, lib/firmTime firmTz())
  *
  * @returns {Date} — the scheduled datetime in UTC
  * @throws  if no business day found within maxDaysAhead
@@ -329,7 +329,7 @@ async function nextBusinessDay(fromDate, options = {}) {
     timeOfDay        = '09:00',
     randomizeMinutes = 0,
     maxDaysAhead     = 30,
-    timezone         = DEFAULT_TZ,
+    timezone         = firmTz(),
     //   quiet        — step over the firm's quiet days as well as its closed
     //                  ones. On by default; off for a date a PERSON works to.
     // The rest are opt-in and default to the historical behaviour.
@@ -459,7 +459,7 @@ async function prevBusinessDay(anchorDate, attempts = [], defaults = {}) {
   const {
     minHoursBefore = 2,
     maxDaysBack    = 14,
-    timezone       = DEFAULT_TZ,
+    timezone       = firmTz(),
     notBefore      = null,   // floor: reject slots before this instant (default = now)
   } = defaults;
 
@@ -641,7 +641,7 @@ async function prevBusinessDay(anchorDate, attempts = [], defaults = {}) {
  * @param {Date|string} from
  * @param {number}      offsetMs
  * @param {object}      [opts]
- * @param {string}      [opts.timezone='America/Detroit']  — IANA tz
+ * @param {string}      [opts.timezone=firmTz()]  — IANA tz (default: the firm's zone)
  * @param {number}      [opts.friCutoffHour=19]            — Friday >= this hour rolls
  * @param {string}      [opts.fallbackTime='09:00']        — H:MM, applied on the rolled day
  * @returns {Date}  JS Date in UTC; call .toISOString() for trigger_data
@@ -677,7 +677,7 @@ async function nextOpenTime(from, opts = {}) {
     rollTime  = null,
     dayWindow = null,
     noSunday  = false,
-    timezone  = DEFAULT_TZ,
+    timezone  = firmTz(),
   } = opts;
 
   const fromMs = from instanceof Date ? from.getTime() : new Date(from).getTime();
@@ -737,7 +737,7 @@ async function nextOpenTime(from, opts = {}) {
 
 function nextFriendlyTime(from, offsetMs, opts = {}) {
   const {
-    timezone      = DEFAULT_TZ,
+    timezone      = firmTz(),
     friCutoffHour = 19,
     fallbackTime  = '09:00',
   } = opts;

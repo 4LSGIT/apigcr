@@ -45,7 +45,7 @@ const {
 } = require('../routes/manage')._test;
 
 const { DateTime } = require('luxon');
-const { FIRM_TZ }  = require('../services/timezoneService');
+const FIRM_TZ  = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 
 // ── Helpers ──────────────────────────────────────────────────
 

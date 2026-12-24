@@ -57,6 +57,7 @@
 'use strict';
 
 const express = require('express');
+const { firmTz } = require('../lib/firmTime');
 const router = express.Router();
 const { DateTime } = require('luxon');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
@@ -127,7 +128,7 @@ selfKeyAuth.authMeta = Object.freeze({ kind: 'key', allowExpired: false });
 
 function buildEmail({ kind, key, reason, ip, userAgent, at }) {
   const K = KINDS[kind];
-  const tz = process.env.FIRM_TIMEZONE || 'America/Detroit';
+  const tz = firmTz();
   const when = DateTime.fromJSDate(at).setZone(tz).toFormat("LLL d, yyyy h:mm a ZZZZ");
   const subject = `[YisraCase] ${K.noun} #${key.id} "${key.label}" revoked itself`;
   const rows = [

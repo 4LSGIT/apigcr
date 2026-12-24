@@ -92,7 +92,7 @@ const fieldDefs = require('./fieldDefService'); // custom fields S2 — cf_ writ
 const { escapeLike } = require('../lib/escapeLike');
 const { parseName } = require('../lib/parseName');
 const { DateTime } = require('luxon');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 const DEFAULT_LOG_LIMIT = 200;
 
@@ -2012,8 +2012,8 @@ const BIRTHDAY_WINDOWS = ['next7', 'next30', 'this_month', 'next_month'];
 function birthdayDays(windowKey, todayISO) {
   if (!BIRTHDAY_WINDOWS.includes(windowKey)) return null;
   const today = todayISO
-    ? DateTime.fromISO(todayISO, { zone: FIRM_TZ })
-    : DateTime.now().setZone(FIRM_TZ);
+    ? DateTime.fromISO(todayISO, { zone: firmTz() })
+    : DateTime.now().setZone(firmTz());
   let start = today.startOf('day');
   let end;
   if (windowKey === 'next7')        end = start.plus({ days: 6 });

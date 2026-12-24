@@ -43,6 +43,10 @@ test('one tenant: the second identical lookup is answered from the cache — one
 
 test('two tenants, the same provider id, window and calendars: two lookups, each its own answer; no tenant nameable rejects', async () => {
   const B = tenant._test({ add: { id: 2, slug: 'tenant-two' } });
+  // T8d-2: a second tenant's zone is its own row (lib/firmTime.js) — the same zone, so the two answers differ only by tenant
+  const firmConfig = require('../lib/firmConfig');
+  firmConfig._test({ tenant: B, db: { query: async () => [[{ key: 'firm_timezone', value: require('../lib/firmTime').firmTzFor(A) }]] } });
+  await firmConfig.prime(B);
   global.fetch = jest.fn(async () => busyOf('16'));
   const a = await tenant.run(A, () => ask({}));          // A's slot is already filled by the test above: no fetch
   const b = await tenant.run(B, () => ask({}));

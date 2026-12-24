@@ -49,6 +49,7 @@ const requireAuth = require('../lib/auth.requireAuth');
 const listSvc = require('../services/followupListService');
 const actSvc = require('../services/followupActionService');
 const flagSvc = require('../services/followupFlagService');
+const { firmTz } = require('../lib/firmTime');
 
 const view = requireAuth({ audience: 'staff', can: 'followups.view', allowApiKey: true });
 const manage = requireAuth({ audience: 'staff', can: 'followups.manage', allowApiKey: true });
@@ -70,7 +71,7 @@ router.get('/api/followups', view, async (req, res) => {
       userId: userId(req), owner: q.owner, category: q.category, state: q.state, dropped: q.dropped, days: q.days,
       includeUnowned: q.includeUnowned,
     });
-    res.json({ status: 'success', ...out, firm_tz: listSvc.FIRM_TZ, review_user_id: await flagSvc.reviewer(req.db) });
+    res.json({ status: 'success', ...out, firm_tz: firmTz(), review_user_id: await flagSvc.reviewer(req.db) });
   } catch (err) {
     fail(res, 'list', err);
   }

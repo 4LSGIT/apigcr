@@ -418,12 +418,12 @@ The `nullishSkipsBlock` flag is what enables the pre-computed-timestamp pattern 
 
 #### `wait_until_time`
 
-Resume at the next occurrence of a clock time.
+Resume at the next occurrence of a clock time in the given zone — today's if it is still ahead, otherwise tomorrow's (asked at exactly that minute, tomorrow's). On a day the clocks go forward a time that is skipped (02:30) resumes an hour later by the clock (03:30); on a day they go back, a time that happens twice (01:30) resumes at the first of the two still ahead.
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `time` | string | yes | `"HH:MM"` 24h. |
-| `timezone` | string | optional | IANA TZ; defaults to `FIRM_TIMEZONE` (America/Detroit). |
+| `time` | string | yes | `"HH:MM"` 24h, `00:00`–`23:59`. |
+| `timezone` | string | optional | IANA TZ; defaults to the firm's time zone. A name that is not a time zone fails the step. |
 | `nextStep` | integer | yes | Step to resume at. |
 
 #### `business_deadline` (both engines)

@@ -21,6 +21,7 @@ jest.mock('../lib/firmConfig', () => ({
   cfg: jest.fn((k) => (k === 'app_url' ? 'https://app.4lsg.com' : '')),
   publicUrl: jest.fn(() => 'https://4lsg.com'),
   REGISTRY: jest.requireActual('../lib/firmConfig').REGISTRY,
+  rowState: jest.requireActual('../lib/firmConfig').rowState,   // lib/firmTime.js reads the zone through it
 }));
 
 const fs = require('fs');

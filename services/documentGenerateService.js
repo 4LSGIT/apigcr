@@ -57,7 +57,7 @@ const { DateTime } = require('luxon');
 
 /** Filename dates are firm-local — the date a person looking for the file will
  *  guess. Same convention and same zone as esignFilingService.buildFilename. */
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /**
  * The generated-documents bin. Its OWN bin, for the reason X5.1 gave form PDFs
@@ -192,7 +192,7 @@ async function generateFromTemplate(db, {
   // "{YYYY-MM-DD} {name}.pdf" — the firm's filing convention, date first so a
   // folder sorts chronologically. Generation time, not any stored timestamp:
   // this document did not exist until now.
-  const date = DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-MM-dd');
+  const date = DateTime.now().setZone(firmTz()).toFormat('yyyy-MM-dd');
   const fileName =
     `${date} ${filePlacementService.sanitizeNameFragment(docName, MAX_NAME_FRAGMENT)}.pdf`;
 

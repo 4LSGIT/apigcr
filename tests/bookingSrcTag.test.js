@@ -51,7 +51,7 @@ jest.mock('../lib/alerting', () => ({ alert: jest.fn(() => Promise.resolve()) })
 
 const { getSlots } = require('../services/availabilityService');
 const apptService = require('../services/apptService');
-const { FIRM_TZ } = require('../services/timezoneService');
+const FIRM_TZ = require('../lib/firmTime').firmTz();   // the implicit tenant's zone (a one-tenant test process)
 const booking = require('../routes/booking');
 const { normalizeSrcTag, composeApptSource, signTs } = booking._test;
 

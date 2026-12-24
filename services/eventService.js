@@ -48,7 +48,7 @@ const taskService  = require('./taskService');
 const logService   = require('./logService');
 const emailService = require('./emailService');
 const shellLinks   = require('../lib/shellLinks');
-const { FIRM_TZ }  = require('./timezoneService');
+const { firmTz }   = require('../lib/firmTime');
 const { cfg }      = require('../lib/firmConfig');
 const { DateTime } = require('luxon');
 // U2 — the item-type registry (calendar_item_types). Resolves event_type free
@@ -773,7 +773,7 @@ async function _normalizeEventWith(db, v) {
  *
  *   all-day:  start = { date: 'YYYY-MM-DD' }
  *             end   = { date: 'YYYY-MM-DD' + 1 day }   // GCal end.date is EXCLUSIVE
- *   timed:    start = 'YYYY-MM-DDTHH:MM:SS'            // gcalService applies FIRM_TZ
+ *   timed:    start = 'YYYY-MM-DDTHH:MM:SS'            // gcalService applies firmTz()
  *             end   = start + (event_length || 60) minutes, same naive-local form
  *
  * @param {object} event - an events row (post-normalization, or DB row)
@@ -786,7 +786,7 @@ function _gcalTimes(event) {
     (event.event_all_day == null && (event.event_time == null || event.event_time === ''));
 
   if (isAllDay) {
-    const startDt = DateTime.fromISO(dateStr, { zone: FIRM_TZ });
+    const startDt = DateTime.fromISO(dateStr, { zone: firmTz() });
     const endDt   = startDt.plus({ days: 1 });
     return {
       start: { date: startDt.toFormat('yyyy-MM-dd') },
@@ -797,7 +797,7 @@ function _gcalTimes(event) {
   const timeStr = _timeOnly(event.event_time) || '00:00:00';
   const local   = `${dateStr}T${timeStr}`;
   const lenMin  = Number(event.event_length) > 0 ? Number(event.event_length) : 60;
-  const startDt = DateTime.fromISO(local, { zone: FIRM_TZ });
+  const startDt = DateTime.fromISO(local, { zone: firmTz() });
   const endStr  = startDt.isValid
     ? startDt.plus({ minutes: lenMin }).toFormat("yyyy-MM-dd'T'HH:mm:ss")
     : local;
@@ -992,7 +992,7 @@ async function spawnReminderTask(db, event, reminder, actingUserId = 0) {
   // is to refuse quietly-but-loudly: warn with the event id + date, return
   // null, create nothing. The event itself is unaffected.
   //
-  // Date-only comparison in FIRM_TZ (same convention as sendEventDigest).
+  // Date-only comparison in firmTz() (same convention as sendEventDigest).
   // 'YYYY-MM-DD' strings compare lexicographically == chronologically.
   if (reminder.date != null && reminder.date !== '') {
     let dueStr;
@@ -1001,11 +1001,11 @@ async function spawnReminderTask(db, event, reminder, actingUserId = 0) {
     } catch (_) {
       dueStr = _dateOnly(reminder.date) || null;   // best effort; guard, don't throw
     }
-    const todayStr = DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-MM-dd');
+    const todayStr = DateTime.now().setZone(firmTz()).toFormat('yyyy-MM-dd');
     if (dueStr && dueStr < todayStr) {
       console.warn(
         `[EVENT SERVICE] spawnReminderTask: REFUSING past-due reminder for event ` +
-        `${event.event_id} — due ${dueStr} is before today (${todayStr}, ${FIRM_TZ}). ` +
+        `${event.event_id} — due ${dueStr} is before today (${todayStr}, ${firmTz()}). ` +
         `No task created.`
       );
       return null;
@@ -1253,7 +1253,7 @@ async function listEvents(db, {
   const orderParams = [];
   let orderSQL;
   if (sortKey === 'upcoming') {
-    const today = DateTime.now().setZone(FIRM_TZ).toISODate();
+    const today = DateTime.now().setZone(firmTz()).toISODate();
     orderSQL = `ORDER BY e.event_date < ?,
       CASE WHEN e.event_date >= ? THEN e.event_date END ASC,
       CASE WHEN e.event_date >= ? THEN e.event_time IS NULL END DESC,
@@ -2829,7 +2829,7 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
   const calendarSvc = require('./calendarService');
   const phoneSvc    = require('./phoneService');
 
-  const nowFirm = DateTime.now().setZone(FIRM_TZ);
+  const nowFirm = DateTime.now().setZone(firmTz());
 
   // ── 1. Shabbos / Yom Tov send-gate (unless forced) ───────────────────
   if (!force) {
@@ -2846,8 +2846,8 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
   if (from && to) {
     fromStr = String(from).slice(0, 10);
     toStr   = String(to).slice(0, 10);
-    const a = DateTime.fromISO(fromStr, { zone: FIRM_TZ });
-    const b = DateTime.fromISO(toStr,   { zone: FIRM_TZ });
+    const a = DateTime.fromISO(fromStr, { zone: firmTz() });
+    const b = DateTime.fromISO(toStr,   { zone: firmTz() });
     windowLabel = (fromStr === toStr) ? a.toFormat('cccc') : `${a.toFormat('ccc')}–${b.toFormat('ccc')}`;
   } else {
     // tomorrow → next workday (inclusive). Extend across closed days so the
@@ -2879,7 +2879,7 @@ async function sendEventDigest(db, { force = false, from = null, to = null } = {
     const key = _dateOnly(r.event_date);
     let grp = groupIndex.get(key);
     if (!grp) {
-      grp = { dateName: DateTime.fromISO(key, { zone: FIRM_TZ }).toFormat('cccc, MMMM d'), events: [] };
+      grp = { dateName: DateTime.fromISO(key, { zone: firmTz() }).toFormat('cccc, MMMM d'), events: [] };
       groupIndex.set(key, grp);
       eventsByDate.push(grp);
     }

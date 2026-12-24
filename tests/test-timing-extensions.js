@@ -32,7 +32,8 @@ const path   = require('path');
 // from /tests or from project root.
 const root = path.resolve(__dirname, path.basename(__dirname) === 'tests' ? '..' : '.');
 
-const { parseUserDateTime, FIRM_TZ } = require(path.join(root, 'services', 'timezoneService'));
+const { parseUserDateTime } = require(path.join(root, 'services', 'timezoneService'));
+const FIRM_TZ = require(path.join(root, 'lib', 'firmTime')).firmTz();
 const seqEngine = require(path.join(root, 'lib', 'sequenceEngine'));
 const internalFunctions = require(path.join(root, 'lib', 'internal_functions'));
 

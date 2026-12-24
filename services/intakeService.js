@@ -68,6 +68,7 @@ const contactService     = require('./contactService');
 const domainEvents       = require('../lib/domainEvents'); // Trigger T3
 const { getSettings }    = require('./settingsService');
 const { alert }          = require('../lib/alerting');
+const { firmTz }         = require('../lib/firmTime');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -551,8 +552,9 @@ async function intakeContact(db, body = {}, { forceContactId = null } = {}) {
   // UPDATE, so creations need an explicit log row. Track A.1 may revisit.
   await db.query(
     `INSERT INTO log (log_type, log_date, log_link, log_by, log_data)
-     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', 'America/New_York'), ?, 0, ?)`,
+     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', ?), ?, 0, ?)`,
     [
+      firmTz(),
       created.contact_id,
       JSON.stringify({
         contact_id:    created.contact_id,
@@ -732,8 +734,9 @@ async function intakeCase(db, body = {}, { allowBlankType = false } = {}) {
   // ── Log case creation ──
   await db.query(
     `INSERT INTO log (log_type, log_date, log_link, log_by, log_data)
-     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', 'America/New_York'), ?, 0, ?)`,
+     VALUES ('update', CONVERT_TZ(NOW(), 'UTC', ?), ?, 0, ?)`,
     [
+      firmTz(),
       case_id,
       JSON.stringify({ action: "case_created", case_type: caseType, case_subtype: caseSubtype, contact_id })
     ]

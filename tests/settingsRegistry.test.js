@@ -190,6 +190,7 @@ describe('classification snapshot', () => {
     "firm_hours": "firm firm booking page json",
     "firm_name": "firm firm identity ui string",
     "firm_night": "firm firm booking page json",
+    "firm_timezone": "system system platform console string",
     "front_door_mode": "system system platform console string",
     "front_door_secret": "secret console console ui string",
     "front_door_secret_prev": "secret console console ui string",

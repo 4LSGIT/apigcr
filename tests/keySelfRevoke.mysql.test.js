@@ -29,6 +29,7 @@ process.env.JWT_SECRET = 'key-self-revoke-test-secret';
 
 jest.mock('../services/emailService', () => ({ sendEmail: jest.fn(async () => ({ ok: true })) }));
 jest.mock('../lib/firmConfig', () => ({
+  rowState: jest.requireActual('../lib/firmConfig').rowState,   // lib/firmTime.js reads the zone through it
   cfg: (k) => ({ internal_api_key: 'yci_internal_current', internal_api_key_prev: 'yci_internal_previous', email_automations: 'auto@firm.test' }[k] ?? null),
 }));
 

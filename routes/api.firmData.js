@@ -50,6 +50,14 @@
  */
 
 const express     = require('express');
+const { firmTz } = require('../lib/firmTime');
+// Same reason as publicUrlOrNull below: the shell boots from this route. A tenant
+// whose time zone is not set or not read yet (FIRM_TZ_UNSET / FIRM_TZ_NOT_LOADED,
+// lib/firmTime.js) gets null here, not a 500 on every page; the server-side users
+// of the zone still refuse. The implicit tenant always has one.
+function firmTzOrNull() {
+  try { return firmTz(); } catch (err) { if (err && (err.code === 'FIRM_TZ_UNSET' || err.code === 'FIRM_TZ_NOT_LOADED')) return null; throw err; }
+}
 const router      = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { loadTrusteeRoster } = require('../lib/trusteeRoster');
@@ -175,7 +183,7 @@ router.get('/api/firm-data', jwtOrApiKey, async (req, res) => {
       settings,
       denied,
       ui,
-      firmTimezone: process.env.FIRM_TIMEZONE || 'America/Detroit',
+      firmTimezone: firmTzOrNull(),
       publicUrl: publicUrlOrNull()
     });
   } catch (err) {

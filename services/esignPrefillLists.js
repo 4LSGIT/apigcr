@@ -36,7 +36,7 @@
 //   if every item is already past, or `from` has no date on this record:
 //             if_past 'today' → the same window re-anchored on today
 //             if_past 'empty' → []  (staff type the list)
-//   "today" is the FIRM's calendar date (FIRM_TZ), not the server's.
+//   "today" is the FIRM's calendar date (firmTz()), not the server's.
 //   format  = resolverService's |date: token language (MM/DD/YYYY,
 //             ddd, MMM D, YYYY, MMMM YYYY …) — one date language app-wide.
 //
@@ -59,7 +59,7 @@
 'use strict';
 
 const { DateTime } = require('luxon');
-const { FIRM_TZ } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 
 const LIST_SOURCES = Object.freeze(['dates', 'setting', 'static']);
 const DATE_STEPS   = Object.freeze(['day', 'week', 'month']);
@@ -192,7 +192,7 @@ function fromRef(spec) {
 /** The firm's calendar date as a UTC-midnight DateTime (pure date arithmetic:
     no DST, no zone drift). `now` is injectable for tests. */
 function firmToday(now = null) {
-  const n = (now ? DateTime.fromJSDate(now instanceof Date ? now : new Date(now)) : DateTime.now()).setZone(FIRM_TZ);
+  const n = (now ? DateTime.fromJSDate(now instanceof Date ? now : new Date(now)) : DateTime.now()).setZone(firmTz());
   return DateTime.utc(n.year, n.month, n.day);
 }
 

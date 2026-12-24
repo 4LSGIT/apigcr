@@ -86,7 +86,7 @@
 
 const { generateToken } = require('../lib/token');
 const { DateTime } = require('luxon');
-const { FIRM_TZ }  = require('./timezoneService');
+const { firmTz }   = require('../lib/firmTime');
 const logService   = require('./logService');
 const shellLinks   = require('../lib/shellLinks');
 const { blankDatesToNull } = require('../lib/blankDateToNull');
@@ -216,7 +216,7 @@ function computeStatus(dueDate) {
     : String(dueDate).trim()
   ).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return 'Pending';
-  const today = DateTime.now().setZone(FIRM_TZ).toISODate();
+  const today = DateTime.now().setZone(firmTz()).toISODate();
   if (due < today)   return 'Overdue';
   if (due === today) return 'Due Today';
   return 'Pending';
@@ -249,7 +249,7 @@ function fmtDateShort(d) {
  *
  * The pool is configured with timezone:"Z" (startup/db.js), so mysql2 hands
  * back a Date at the correct absolute instant; we only need to re-render it
- * in FIRM_TZ.
+ * in firmTz().
  *
  * Year is included — an assignment date can be months old, unlike a due date.
  *
@@ -263,7 +263,7 @@ function fmtStampDate(d) {
       ? DateTime.fromJSDate(d, { zone: 'utc' })
       : DateTime.fromISO(String(d).trim().replace(' ', 'T'), { zone: 'utc' });
     if (!dt.isValid) return String(d).slice(0, 10);
-    return dt.setZone(FIRM_TZ).toFormat('MMMM d, yyyy');
+    return dt.setZone(firmTz()).toFormat('MMMM d, yyyy');
   } catch { return String(d).slice(0, 10); }
 }
 
@@ -420,7 +420,7 @@ function buildAssignmentEmail(task, verb = 'assigned') {
 
     <table cellpadding="0" cellspacing="0" style="margin:8px 0 20px">
       ${metaRow('Assigned by', htmlEscape(task.from.name || '—'))}
-      ${task.start && String(task.start).slice(0, 10) > DateTime.now().setZone(FIRM_TZ).toISODate()
+      ${task.start && String(task.start).slice(0, 10) > DateTime.now().setZone(firmTz()).toISODate()
         ? metaRow('Starts', `${fmtDate(task.start)} — you'll be reminded then`)
         : ''}
       ${metaRow('Due date', task.due ? fmtDate(task.due) : 'No due date')}
@@ -572,7 +572,7 @@ function buildDueReminderEmail(task) {
  * @param {string}   dayName  e.g. "Monday"
  */
 function buildDigestEmail(user, overdue, dueToday, pending, dayName) {
-  const today = DateTime.now().setZone(FIRM_TZ).toFormat('MMMM d, yyyy');
+  const today = DateTime.now().setZone(firmTz()).toFormat('MMMM d, yyyy');
   const total = overdue.length + dueToday.length + pending.length;
 
   function taskRow(t, color) {
@@ -702,7 +702,7 @@ async function scheduleDueReminder(db, taskId, dueDate) {
   if (!dueDate) return null;
 
   const dueDateStr  = String(dueDate).slice(0, 10);
-  const reminderDt  = DateTime.fromISO(`${dueDateStr}T08:00:00`, { zone: FIRM_TZ });
+  const reminderDt  = DateTime.fromISO(`${dueDateStr}T08:00:00`, { zone: firmTz() });
   const reminderUTC = reminderDt.toUTC().toJSDate();
 
   if (reminderUTC <= new Date()) return null; // already past
@@ -734,7 +734,7 @@ async function scheduleStartReminder(db, taskId, startDate) {
   if (!startDate) return null;
 
   const startDateStr = String(startDate).slice(0, 10);
-  const reminderDt   = DateTime.fromISO(`${startDateStr}T08:00:00`, { zone: FIRM_TZ });
+  const reminderDt   = DateTime.fromISO(`${startDateStr}T08:00:00`, { zone: firmTz() });
   const reminderUTC  = reminderDt.toUTC().toJSDate();
 
   if (reminderUTC <= new Date()) return null; // already past
@@ -944,7 +944,7 @@ async function listTasks(db, {
   // Firm-tz calendar date — the boundary for "has this task started yet".
   // Used by the defer filter AND the ordering clause below, so it is computed
   // once whether or not the caller passed a defer filter.
-  const todayFirm = DateTime.now().setZone(FIRM_TZ).toISODate();
+  const todayFirm = DateTime.now().setZone(firmTz()).toISODate();
 
   if (status === 'Incomplete') {
     where.push(`t.task_status IN ('Pending', 'Due Today', 'Overdue')`);

@@ -20,7 +20,8 @@ const gcal         = require('./gcalService');
 const taskService  = require('./taskService');
 const logService   = require('./logService');
 const { resolve: resolveTemplate } = require('./resolverService');
-const { parseUserDateTime, FIRM_TZ } = require('./timezoneService');
+const { parseUserDateTime } = require('./timezoneService');
+const { firmTz } = require('../lib/firmTime');
 const { DateTime } = require('luxon');
 const { alert } = require('../lib/alerting');
 const { generateToken } = require('../lib/token');
@@ -108,23 +109,23 @@ function apptDateToNaiveLocal(apptDateLocal) {
   const naive = apptDateLocal instanceof Date
     ? apptDateLocal.toISOString().slice(0, 19)
     : String(apptDateLocal).replace(' ', 'T').slice(0, 19);
-  const dt = DateTime.fromISO(naive, { zone: FIRM_TZ });
+  const dt = DateTime.fromISO(naive, { zone: firmTz() });
   return dt.isValid ? dt.toFormat("yyyy-MM-dd'T'HH:mm:ss") : null;
 }
 
 /**
  * Compute the naive firm-local end-datetime string for an appointment, as
  * 'YYYY-MM-DDTHH:MM:SS' (RFC3339-shaped, no offset — gcalService attaches
- * timeZone: FIRM_TZ). Used ONLY to set the calendar event's end time —
+ * timeZone: firmTz()). Used ONLY to set the calendar event's end time —
  * the appts.appt_end column is STORED GENERATED and must never be written.
- * appt_date is stored naive-local; we add the length in FIRM_TZ so DST
+ * appt_date is stored naive-local; we add the length in firmTz() so DST
  * boundaries are handled, then emit the naive local form.
  */
 function computeApptEndLocal(apptDateLocal, lengthMinutes) {
   const len = Number(lengthMinutes) || 0;
   const startNaive = apptDateToNaiveLocal(apptDateLocal);
   if (startNaive === null) return null;
-  return DateTime.fromISO(startNaive, { zone: FIRM_TZ })
+  return DateTime.fromISO(startNaive, { zone: firmTz() })
     .plus({ minutes: len })
     .toFormat("yyyy-MM-dd'T'HH:mm:ss");
 }
@@ -139,7 +140,7 @@ function computeApptEndLocal(apptDateLocal, lengthMinutes) {
 function apptDateToUtcIso(apptDateLocal) {
   const naive = apptDateToNaiveLocal(apptDateLocal);
   if (naive === null) return null;
-  return DateTime.fromISO(naive, { zone: FIRM_TZ }).toJSDate().toISOString();
+  return DateTime.fromISO(naive, { zone: firmTz() }).toJSDate().toISOString();
 }
 
 /**
@@ -1358,7 +1359,7 @@ async function createAppt(db, {
   //     (TZ=UTC), but silently skewed appt_date_utc whenever createAppt ran
   //     on a non-UTC host (local dev at UTC+2/+3 produced the twelve
   //     +60/+120-minute rows, appts 3790–3940). parseUserDateTime interprets
-  //     naive input in FIRM_TZ deterministically — host-independent — and
+  //     naive input in firmTz() deterministically — host-independent — and
   //     still honors explicit Z/offset strings.
   //  2) SECONDS — appt_date is re-derived from the parsed instant, so the
   //     stored value and everything downstream (INSERT, supersession UPDATE,
@@ -1366,13 +1367,13 @@ async function createAppt(db, {
   //     'YYYY-MM-DD HH:mm:ss' regardless of caller shape (an HTML
   //     datetime-local sends 'YYYY-MM-DDTHH:mm', no seconds).
   // Date inputs (mysql2 fake-UTC convention) keep their historical wall-clock
-  // semantics: strip the fake Z, parse the naive wall time as FIRM_TZ.
+  // semantics: strip the fake Z, parse the naive wall time as firmTz().
   const apptDateUTC = parseUserDateTime(
     appt_date instanceof Date ? appt_date.toISOString().slice(0, 19) : String(appt_date)
   );
   if (!apptDateUTC) throw new Error(`Invalid appt_date: ${JSON.stringify(appt_date)}`);
   appt_date = DateTime.fromJSDate(apptDateUTC, { zone: 'utc' })
-    .setZone(FIRM_TZ)
+    .setZone(firmTz())
     .toFormat('yyyy-MM-dd HH:mm:ss');
 
   // ────────────────────────────────────────────────────────────

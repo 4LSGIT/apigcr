@@ -144,7 +144,7 @@ const limits = {
 const { clamp, utcDate, alert } = common;
 const ops = common.rowOps(limits, { table: 'comms_summaries', claimStates: ['pending', 'calling'] });
 const consumerRef = (tid) => `comms_transcript:${tid}`;
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 // ─────────────────────────────────────────────────────────────
 // Config + alerts
@@ -309,8 +309,8 @@ async function _clearAiCalls(db, transcriptId) {
   return r.affectedRows || 0;
 }
 
-const _localDate = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: FIRM_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-const _localWhen = (d) => new Intl.DateTimeFormat('en-US', { timeZone: FIRM_TZ, dateStyle: 'medium', timeStyle: 'short' }).format(d);
+const _localDate = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: firmTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const _localWhen = (d) => new Intl.DateTimeFormat('en-US', { timeZone: firmTz(), dateStyle: 'medium', timeStyle: 'short' }).format(d);
 
 /**
  * The contact whose number it was ON THE CALL DATE (firm-local): contact_phones

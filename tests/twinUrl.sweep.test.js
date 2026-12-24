@@ -167,6 +167,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'consentReads.mysql.test.js', 'contactNameLookup.mysql.test.js', 'contactSingleNameMigrate.mysql.test.js',
       'courtExtract.dedupe.mysql.test.js', 'dbLock.mysql.test.js', 'emailAttachments.mysql.test.js',
       'emailDesigns.mysql.test.js', 'emailIngestSurrogate.mysql.test.js', 'entitlements.mysql.test.js',
+      'firmTimeSql.mysql.test.js',
       'followupActions.mysql.test.js', 'followupDigest.mysql.test.js', 'followupDigestButtons.mysql.test.js',
       'followupFlag.mysql.test.js', 'followupList.mysql.test.js', 'followupSweep.mysql.test.js',
       'followupTriage.mysql.test.js', 'followupsF0.mysql.test.js', 'followupsF1bSentBy.mysql.test.js',

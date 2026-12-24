@@ -83,7 +83,7 @@ const entityFolders = () => require('./entityFolderService');   // deferred requ
 const esignService = require('./esignService');
 const { getSetting } = require('./settingsService');
 
-const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
+const { firmTz } = require('../lib/firmTime');
 
 /** Subfolder under the case folder. Created if absent (idempotent). */
 const SUBFOLDER = 'Signed Documents';
@@ -160,9 +160,9 @@ function sanitizeNameFragment(name, max = MAX_NAME_FRAGMENT) {
  */
 function buildFilename({ completedAt, documentName, suffix, ext, nameBudget = MAX_NAME_FRAGMENT }) {
   const dt = completedAt
-    ? DateTime.fromJSDate(completedAt instanceof Date ? completedAt : new Date(completedAt), { zone: 'utc' }).setZone(FIRM_TZ)
-    : DateTime.now().setZone(FIRM_TZ);
-  const date = dt.isValid ? dt.toFormat('yyyy-MM-dd') : DateTime.now().setZone(FIRM_TZ).toFormat('yyyy-MM-dd');
+    ? DateTime.fromJSDate(completedAt instanceof Date ? completedAt : new Date(completedAt), { zone: 'utc' }).setZone(firmTz())
+    : DateTime.now().setZone(firmTz());
+  const date = dt.isValid ? dt.toFormat('yyyy-MM-dd') : DateTime.now().setZone(firmTz()).toFormat('yyyy-MM-dd');
   const frag = sanitizeNameFragment(documentName, Math.max(8, nameBudget));
   return `${date} ${frag} (${suffix}).${ext}`;
 }

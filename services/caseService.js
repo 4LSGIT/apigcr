@@ -47,6 +47,7 @@ const { computeAndSaveStatus } = require('../lib/checklistStatus');
 const { generateCaseId } = require('../lib/caseId'); // custom-fields S6-B — createCase mints the id
 const { escapeLike } = require('../lib/escapeLike');
 const { captionAddsInfo } = require('../lib/caseCaption');
+const { firmTz } = require('../lib/firmTime');
 
 
 // ─────────────────────────────────────────────────────────────
@@ -538,8 +539,8 @@ async function _folderLink(db, caseId) {
 /**
  * A column value meaning "now, firm-local" — the one SQL expression both case
  * create sites needed, so it is a sentinel rather than a raw-SQL escape hatch.
- * `createCase` emits `CONVERT_TZ(NOW(), 'UTC', 'America/New_York')` in its
- * place; no caller ever hands this function SQL text.
+ * `createCase` emits `CONVERT_TZ(NOW(), 'UTC', ?)` in its place and binds the
+ * firm's zone (lib/firmTime.js) for it; no caller ever hands this function SQL text.
  */
 const NOW_FIRM = Object.freeze({ __firmNow: true });
 
@@ -669,10 +670,13 @@ async function createCase(db, fields = {}, { attempts = 10 } = {}) {
                 ...boundKeys.map(k => `\`${k}\``),
                 ...(customAtCreate ? ['`custom`'] : [])];
   const vals = ['?',
-                ...sqlCols.map(() => "CONVERT_TZ(NOW(), 'UTC', 'America/New_York')"),
+                ...sqlCols.map(() => "CONVERT_TZ(NOW(), 'UTC', ?)"),
                 ...boundKeys.map(() => '?'),
                 ...(customAtCreate ? ['?'] : [])];
-  const tail = [...boundKeys.map(k => safe[k]), ...(customAtCreate ? [customAtCreate] : [])];
+  // one zone parameter per firm-local-now column, in the columns' order: after
+  // the case id, before the bound values. Read once — a retry reuses it.
+  const zone = sqlCols.length ? firmTz() : null;
+  const tail = [...sqlCols.map(() => zone), ...boundKeys.map(k => safe[k]), ...(customAtCreate ? [customAtCreate] : [])];
   const sql = `INSERT INTO cases (${cols.join(', ')}) VALUES (${vals.join(', ')})`;
 
   let caseId = null;
