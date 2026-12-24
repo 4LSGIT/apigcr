@@ -2677,9 +2677,10 @@ Abstractions that would matter for offering YC to a second firm. Not relevant to
 
 - **Provider driver abstraction (SMS / email / future channels).** Pluggable per-line driver layer with a registry, dispatcher, and template-driver hook for non-quirky providers via a `provider_templates` DB table. Design doc shelved in `ref/SMS_DRIVER_ARCHITECTURE_DESIGN.md`. The auth half is being collapsed into the existing services as a separate, smaller refactor (Quo and RC `services/*Service.js` migrating to `buildHeadersForCredential`); the dispatch/registry/template work is what's deferred.
 
-- **Closed and quiet days (Fred, 2026-12-23).** Scheduling and sending read the firm's rule list (`firm_closed_days`, AI_CONTEXT §9). Still to build, in order:
-  1. **The editor**, "Closed & quiet days" in Availability Manager, with a preview of the coming year; the Shabbos lead / end minutes move there, and the setting stops being console-only.
-  2. **Booking closures from the same list** (`firmBlocksService` keeps its own Yom Tov names and zip code), and appointment message hours from sunset. The `holidays` table is empty and unread: drop it then.
+- **Closed and quiet days (Fred, 2026-12-23).** One list drives scheduling, sending and booking (AI_CONTEXT §9). Not built:
+  - Other holiday calendars, each an entry of `CALENDARS` + `SOURCES`: US federal holidays with their observed days, Christian (Western and Orthodox), Muslim, Lunar New Year, Diwali. Only when a firm asks.
+  - A firm-wide closure over part of a day, and opening one single day of a weekly rule. Neither has been used.
+  - A timing type for a named weekday ("this Monday at 9:30"); today it is the next working day or an exact date.
   - Open: a signature request sent by a person through Zoho is not asked about on a closed day; there is no page listing what is being held (`scheduled_jobs` named "Held until the firm reopens").
   - Open, from the review (2026-12-23): webhooks, hook targets and custom code can reach an outside sender unasked; `create_appointment` run by an automation sends its confirmation as a reply; Google emails attendees itself on `send_updates: all`; the key-renewal and key-revoke notices name no purpose, so they wait. Held messages all fall due at the reopening minute and the job runner takes 10 a minute, so a large backlog trickles out. A held email keeps its attachments in `scheduled_jobs.data`, with no size limit.
 

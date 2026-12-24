@@ -2245,12 +2245,25 @@ open every day. An ABSENT, blank or unreadable value falls back to the last list
 that could be read (`firm_closed_days_last_good`, written by the code) with a
 critical alert; with no copy everything here throws `CLOSED_DAYS_UNKNOWN`, so
 nothing is ever scheduled or sent as if the firm were open.
-**Hours:** a closed rule's `eve` / `end` are the fallback; where `firm_blocks`
-holds a generated closure for that day its real sunset times are used
-(`services/closedHours.js`, 10-min cache). **Holiday dates:** Hebcal first when
-scheduling, the dates stored in `firm_blocks` when it is down; stored first at a
-send. Neither → `CLOSED_DAYS_UNKNOWN`. Booking closures do not read the list yet
-(`ref/plans.md` "Closed and quiet days"). Routes: `GET /isWorkday` (no auth),
+**Hours:** a closed rule with an `eve` / `end` follows the sun unless it is
+`fixed`: `shabbos_lead_min` before the sunset of the day before, `shabbos_end_min`
+after its own (blank = 40 / 72); its written hours serve only where no sunset is
+stored, which raises a critical alert. **Stored ahead:** `firm_calendar_data` holds
+about two years of sunset times (one per day, by the ZIP code in `firm_address`)
+and holiday dates, read by `services/closedHours.js`; Hebcal is asked at run time
+only past them, and no answer → `CLOSED_DAYS_UNKNOWN`.
+**The editor** (Availability Manager → The firm; `/api/closed-days`,
+`services/closedDaysService.js`): `save()` writes the rules, `firm_hours`,
+`firm_calendars`, the minutes, `firm_calendar_data` AND the booking closures
+(`firm_blocks`, source `rule`) in one transaction, so scheduling, sending and
+booking cannot disagree. These keys have registry posture `edit:'page'`: the
+App Settings API refuses them, because a write that skips `save()` leaves old
+closures. Never write `firm_blocks` or the keys by SQL for the same reason; if
+you must, run `generate_firm_blocks` (monthly job: later dates, same rebuild).
+`firm_hours` limits no booking: it is the time a message held in the evening
+goes out. A holiday calendar is an entry of `CALENDARS` (`lib/closedDays.js`) plus
+one of `SOURCES` (the service). Rolling back past this code: see the header of
+`scripts/closedDaysEditorMigrate.js` (old code reads `rule` closures as no Yom Tov). Routes: `GET /isWorkday` (no auth),
 `POST /nextBusinessDay`, `POST /prevBusinessDay` (attempts ladder).
 
 **The block at sending** (`services/sendGate.js`; its header has the table of
@@ -5014,7 +5027,7 @@ closes an item), `sent_by` 0. Invariants: (1) due = their day and their slot
 forward, the repeated autumn hour resolves to its second occurrence) has come,
 for the rest of that office day, and the office open AT THE SLOT AND AT NOW by
 `calendarService.isSlotRestricted` — the firm's closed days (§9; a quiet day is
-open), fixed hours, NOT candle-lighting, Hebcal failing open.
+open), from sunset; days that cannot be known send nothing.
 NEVER `calendarService.isWorkday`: it reads the server's zone (UTC on Cloud
 Run). Nothing is sent while the office is closed, even late; a lost day is a
 `closed` row (`office_closed`). Today's ledger is read before any calendar

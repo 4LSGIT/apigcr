@@ -192,7 +192,6 @@ Firm state lives in three buckets; the middle one is the finding:
 | `routes/manage.js:473` | `GET /api/manage-config` — **no credential of any kind**; serves one firm's branding to every tenant's clients |
 | `services/emailIngestService.js:104` · `routes/logs.js:86` · `services/gContactsService.js:64` | firm-domain singletons driving internal/external classification |
 | `routes/api.redirects.js:88, :94, :95` | logo fallback `https://iili.io/Jy2nXHv.md.png` (third-party host), phone fallback `'(248) 559-2400'`, email fallback `info@4lsg.com` |
-| `services/firmBlocksService.js:54` | `HEBCAL_ZIP = '48075'` — firm ZIP drives candle-lighting blocks |
 | `public/manage.html:260`, `public/book.html:346` | `var FIRM_TZ = 'America/New_York'; // matches the server's FIRM_TZ` — **the comment is false** (server is `America/Detroit`); latent today (identical offsets), breaks on the first non-Eastern tenant |
 | `public/index.html:3998` (+ `:2468, :4007, :4241`), `public/tasks.html:429`, `public/forms/liveHost.html:168` | frontend `America/Detroit` defaults |
 | `routes/api.jwt.js` (`GET /clio-code`) + the DB tool `clio-code` (reference copy `ref/tools/clio-code.html`) | Clio 2FA-code relay — the route is code; the firm workflow is now a firm tool placed as a firm item (ui-custom S3.3/S3.3b retired the shell's showClioCode) |
@@ -580,7 +579,7 @@ Deferred to P3/P4 proper: FIRM_TIMEZONE parameterization (6 captures + consumers
 2. The 13 `|| 'https://app.4lsg.com'` link-mint fallbacks (live SMS paths `job_executor:216/:281`).
 3. Firm-domain classification singletons (`emailIngestService:104`, `logs.js:86`, `gContactsService:64`).
 4. `GET /api/manage-config` credential-free branding (`manage.js:473`); `GET /api/portal/branding` same shape.
-5. Phone/logo/email/ZIP fallbacks (`api.redirects.js:88/:94/:95`, `firmBlocksService:54`).
+5. Phone/logo/email/ZIP fallbacks (`api.redirects.js:88/:94/:95`).
 6. Clio-code relay + `/renaReminder` firm-workflow surfaces.
 
 ### LOW (~40)

@@ -4,90 +4,70 @@
  * What lib/closedDays.js (pure) and services/calendarService.js need from the
  * database about the firm's closed days:
  *
- *   storedClosures()  the closures services/firmBlocksService.js wrote to
- *     firm_blocks, with their real start and end (sunset). They replace a
- *     rule's fixed `eve` / `end` (withStoredHours), and give a holiday
- *     calendar's dates when the outside source is down (storedHolidays).
+ *   stored()         app_settings `firm_calendar_data`, which
+ *     services/closedDaysService.js writes: holiday dates and sunset times
+ *     about two years ahead. itemsOf / sunOf put it in the shape
+ *     lib/closedDays.js expand() takes.
  *   lastGood / keepGood  the last rule list that could be read, kept in
  *     app_settings `firm_closed_days_last_good`.
  *
- * A read failure here is never "open": the caller falls back to the rules'
- * own hours, or stops.
+ * A read failure here is never "open": the caller asks the outside source,
+ * falls back to the rules' own hours, or stops.
  */
 'use strict';
 
-const { DateTime } = require('luxon');
 const firmConfig = require('../lib/firmConfig');
 
-const TTL_MS = 10 * 60 * 1000;
-const SQL = `SELECT DATE_FORMAT(block_start, '%Y-%m-%dT%H:%i') AS starts, DATE_FORMAT(block_end, '%Y-%m-%dT%H:%i') AS ends, label, source, active
-               FROM firm_blocks WHERE source <> 'manual' ORDER BY block_start`;
 const SAY_EVERY_MS = 60 * 60 * 1000;
-// Per tenant, by its database handle: { at, rows } the closures, `kept` the list
-// text known to be saved, `saidAt` when the broken list was last reported.
+// Per tenant, by its database handle: `kept` the list text known to be saved,
+// `saidAt` when the broken list was last reported, `sunAt` when missing sunset
+// times were; `text` / `data` the calendar data last parsed.
 let known = new WeakMap();
-const of = (db) => { if (!known.has(db)) known.set(db, { at: 0, rows: null, kept: null, saidAt: 0 }); return known.get(db); };
+const of = (db) => { if (!known.has(db)) known.set(db, { kept: null, saidAt: 0, sunAt: 0, text: null, data: null }); return known.get(db); };
 
-/** [{ starts, ends, label, source }], 'YYYY-MM-DDTHH:mm' in the firm's own time. */
-async function storedClosures() {
+/** The stored calendar data, or null: { from, to, zip, sunsets, holidays }. */
+function stored() {
+  const text = firmConfig.cfg('firm_calendar_data');
   const db = firmConfig.dbHandle();
-  if (!db) return [];
+  if (!text || !db) return null;
   const c = of(db);
-  if (c.rows && Date.now() - c.at < TTL_MS) return c.rows;
-  try {
-    const [rows] = await db.query(SQL);
-    c.rows = rows.filter((r) => r.starts && r.ends && r.starts < r.ends);
-    c.at = Date.now();
-    return c.rows;
-  } catch (err) {
-    console.error('[calendar] stored closures unreadable:', err.message);
-    return c.rows || [];
+  if (c.text !== text) {
+    c.text = text; c.data = null;
+    try { c.data = JSON.parse(text); } catch (err) { console.error('[calendar] firm_calendar_data unreadable:', err.message); }
   }
+  return c.data;
 }
 
-/**
- * Give each closed day its real hours: where a stored closure covers the day,
- * its start replaces the rule's evening-before start and its end the rule's
- * reopening. Only for a rule that begins the evening before: a rule for the
- * plain civil day is not a sunset closure. Changes and returns `map`.
- */
-function withStoredHours(map, closures) {
-  for (const [day, c] of map) {
-    if (c.effect !== 'closed' || !c.eve) continue;
-    const noon = `${day}T12:00`;
-    const b = closures.find((x) => x.active !== 0 && x.starts < noon && x.ends > noon);
-    if (!b) continue;
-    const before = DateTime.fromISO(day, { zone: 'utc' }).minus({ days: 1 }).toISODate();
-    if (b.starts.slice(0, 10) === before) c.eve = b.starts.slice(11);
-    if (b.ends.slice(0, 10) === day) c.end = b.ends.slice(11);
-  }
-  return map;
+const covers = (data, from, to) => !!data && data.from <= from && data.to >= to;
+
+/** The stored holidays as the outside source's items: every calendar's, or one's. */
+const itemsOf = (data, only) => Object.entries((data && data.holidays) || {}).filter(([name]) => !only || name === only)
+  .flatMap(([, list]) => list.map(([date, title]) => ({ date, title, category: 'holiday' })));
+
+const DEFAULTS = Object.freeze({ before: 40, after: 72 });
+/** A stored number of minutes, or the default where there is none. */
+const minutes = (v, which) => (v != null && /^\d{1,3}$/.test(String(v).trim()) ? Number(v) : DEFAULTS[which]);
+
+/** expand()'s `sun`, or null where no sunset is stored. */
+function sunOf(data, { before = minutes(firmConfig.cfg('shabbos_lead_min'), 'before'), after = minutes(firmConfig.cfg('shabbos_end_min'), 'after') } = {}) {
+  if (!data || !Array.isArray(data.sunsets)) return null;
+  const zero = Date.parse(`${data.from}T00:00:00Z`);
+  return { before, after, at: (day) => data.sunsets[Math.round((Date.parse(`${day}T00:00:00Z`) - zero) / 86400000)] || null };
 }
 
-/**
- * Holiday items in the outside source's shape, read back from the stored
- * closures ("Shabbos, Pesach I, Pesach II" over three days). null when they
- * do not reach over the whole range: the caller must not read that as "none".
- * A closure switched off in Availability Manager opens the calendar for
- * booking; the date is still the holiday, so `active` is not asked here.
- */
-function storedHolidays(closures, startStr, endStr) {
-  if (!closures.length || closures[0].starts.slice(0, 10) > startStr || closures[closures.length - 1].ends.slice(0, 10) < endStr) return null;
-  const out = [];
-  const near = closures.filter((x) => x.source === 'yom_tov' && x.ends.slice(0, 10) >= startStr && x.starts.slice(0, 10) <= endStr);
-  // Ordered by start: one that begins inside another is a piece of it.
-  for (const b of near.filter((x, i) => !near.slice(0, i).some((w) => w.ends > x.starts))) {
-    const titles = String(b.label || '').split(', ').filter(Boolean);
-    const withWeekly = titles[0] === 'Shabbos';
-    if (withWeekly) titles.shift();
-    let days = [];
-    const last = DateTime.fromISO(b.ends.slice(0, 10), { zone: 'utc' });
-    for (let d = DateTime.fromISO(b.starts.slice(0, 10), { zone: 'utc' }).plus({ days: 1 }); d <= last; d = d.plus({ days: 1 })) days.push(d);
-    if (withWeekly) days = days.filter((d) => d.weekday !== 6);
-    if (days.length !== titles.length) return null;   // a label nobody can place: not known
-    days.forEach((d, i) => out.push({ date: d.toISODate(), title: titles[i], category: 'holiday' }));
-  }
-  return out;
+/** Do the stored sunsets run out within `days` days? (The monthly job keeps two years.) */
+const sunRunsOut = (data, days = 45) => !data || !Array.isArray(data.sunsets) || Date.parse(data.to) < Date.now() + days * 86400000;
+
+/** Say that rules which follow the sun are, or soon will be, on their fixed hours: at most once an hour. Never throws. */
+async function sayNoSun() {
+  const db = firmConfig.dbHandle();
+  if (!db || Date.now() - of(db).sunAt < SAY_EVERY_MS) return;
+  of(db).sunAt = Date.now();
+  await require('../lib/alerting').alert(db, {   // lazy, as below
+    source: 'app', kind: 'closed_days_no_sunset', group_key: 'app:closed_days_no_sunset', severity: 'critical',
+    title: 'Sunset times are missing or about to run out; closed days then use their fixed hours',
+    message: 'The firm may be treated as open after sunset. Open Availability Manager → The firm and save, or run the job that calls generate_firm_blocks.',
+  });
 }
 
 const lastGood = () => firmConfig.cfg('firm_closed_days_last_good');
@@ -119,10 +99,10 @@ async function sayBroken(why, usingCopy) {
     title: usingCopy ? 'The closed-days list cannot be read; using the last good copy' : 'The closed-days list cannot be read; automated messages are on hold',
     message: `${why}. ${usingCopy
       ? 'Nothing is held up, but a change made since that copy is not in force.'
-      : 'There is no saved copy, so automated messages wait and are tried again every few minutes.'} Fix the setting "Closed & quiet days" (firm_closed_days).`,
+      : 'There is no saved copy, so automated messages wait and are tried again every few minutes.'} Fix it in Availability Manager → The firm.`,
   });
 }
 
 const _reset = () => { known = new WeakMap(); };
 
-module.exports = { storedClosures, withStoredHours, storedHolidays, lastGood, keepGood, sayBroken, _reset };
+module.exports = { stored, covers, itemsOf, sunOf, sunRunsOut, minutes, sayNoSun, lastGood, keepGood, sayBroken, _reset };

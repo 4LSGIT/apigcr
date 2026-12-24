@@ -153,6 +153,8 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
   does; `…/:key/history` per key (`app-settings/firm_name/history.json`);
   PUT and restore echo. `credentials.json` feeds the System tab's credential
   pickers (and the API Tester's).
+- `/api/closed-days[/preview]` (Availability Manager → The firm): made by the real `closedDaysService.view()` over a
+  synthetic list, `today` fixed at 2026-12-24; surveyed bare, with a day's popup, the day dialog and Each person.
 - `GET /api/followups` (Follow-ups F4): `fixtures/api/followups.json` — every group at once (the mock ignores
   the query): a long contact name, an overlong address, a long want holding an unbroken URL, four channel badges, a
   snoozed lead, two unknown callers, a closed and a dropped row; `followups/1.json` is the Details dialog (a long

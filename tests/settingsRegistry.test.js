@@ -180,11 +180,14 @@ describe('classification snapshot', () => {
     "fe-trustees": "retired console console ui json",
     "firm_address": "firm firm identity ui json_array",
     "firm_attorney_name": "firm firm identity ui string",
-    "firm_closed_days": "firm firm booking console json required",
+    "firm_calendar_data": "state system state console json",
+    "firm_calendars": "firm firm booking page json_array",
+    "firm_closed_days": "firm firm booking page json required",
     "firm_closed_days_last_good": "state system state console json",
     "firm_default_staff": "firm firm identity ui user",
     "firm_docs_email": "firm firm identity ui email",
     "firm_email": "firm firm identity ui email",
+    "firm_hours": "firm firm booking page json",
     "firm_name": "firm firm identity ui string",
     "front_door_mode": "system system platform console string",
     "front_door_secret": "secret console console ui string",
@@ -235,8 +238,8 @@ describe('classification snapshot', () => {
     "quo_api_key": "secret console console ui string",
     "rc_subscriptions": "secret console console ui json",
     "rc_token": "secret console console ui json",
-    "shabbos_end_min": "firm firm booking ui number",
-    "shabbos_lead_min": "firm firm booking ui number",
+    "shabbos_end_min": "firm firm booking page number",
+    "shabbos_lead_min": "firm firm booking page number",
     "sms_default_from": "firm firm senders ui phone",
     "sms_inbound_liveness_hours": "system system alerts ui number",
     "sms_rc_consent_sync_enabled": "system system switches console bool",
@@ -283,7 +286,8 @@ describe('shape invariants', () => {
     } else {
       expect(e.options).toBeUndefined();
     }
-    expect(['ui', 'console']).toContain(reg.editOf(e));
+    expect(['ui', 'console', 'page']).toContain(reg.editOf(e));
+    expect(typeof e.page).toBe(reg.editOf(e) === 'page' ? 'string' : 'undefined');
     expect(typeof e.label).toBe('string');
     expect(e.label.length).toBeGreaterThan(0);
     expect(typeof e.desc).toBe('string');

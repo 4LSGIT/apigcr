@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-23T23:08:53.209Z_  
-_910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_
+_Generated 2026-12-24T01:56:43.016Z_  
+_910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL: 3_
 
 ## Global middleware chain
 
@@ -192,6 +192,9 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | POST | `/api/casey/turn/stop` | `jwtOrApiKey`, `staffOnly` | — |
 | POST | `/api/casey/web-lookup-rules/check` | `staffAuth` | — |
 | GET | `/api/cause_error` | `jwtOrApiKey` | — |
+| GET | `/api/closed-days` | `staffAuth` | — |
+| PUT | `/api/closed-days` | `staffAuth` | — |
+| POST | `/api/closed-days/preview` | `staffAuth` | — |
 | POST | `/api/code-box/runs` | `markViewAsControl`, `staffAuth` | — |
 | POST | `/api/code-box/runs/:id/finish` | `markViewAsControl`, `staffAuth` | — |
 | GET | `/api/comms-archive/admin` | `jwtOrApiKey` | — |
@@ -401,9 +404,6 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 | POST | `/api/field-defs/reconcile` | `staffAuth` | — |
 | GET | `/api/field-defs/usage` | `jwtOrApiKey` | — |
 | GET | `/api/firm-blocks` | `jwtOrApiKey` | — |
-| POST | `/api/firm-blocks` | `jwtOrApiKey` | — |
-| DELETE | `/api/firm-blocks/:id` | `jwtOrApiKey` | — |
-| PATCH | `/api/firm-blocks/:id` | `jwtOrApiKey` | — |
 | GET | `/api/firm-data` | `jwtOrApiKey` | — |
 | GET | `/api/followups` | `staffAuth` | — |
 | GET | `/api/followups/:id(\d+)` | `staffAuth` | — |
@@ -1175,4 +1175,4 @@ _910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL:
 
 ---
 
-_910 routes total — DELETE: 74, GET: 377, PATCH: 62, POST: 352, PUT: 42, _ALL: 3_
+_910 routes total — DELETE: 73, GET: 378, PATCH: 61, POST: 352, PUT: 43, _ALL: 3_

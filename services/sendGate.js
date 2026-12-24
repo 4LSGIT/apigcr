@@ -31,7 +31,8 @@
  *                                   the routes ask them first (confirmClosed)
  *
  * WHEN IT GOES
- *   'reopen'    as soon as the stretch ends; at night, the next morning
+ *   'reopen'    as soon as the stretch ends; after 9 in the evening, when the
+ *               firm opens the next morning (app_settings `firm_hours`)
  *   'next_day'  the next allowed day at the same hour
  * If the days cannot be known, or the question itself fails, everything but
  * later, alert, reply and person waits, and is tried again every few minutes.
@@ -43,7 +44,7 @@ const calendar = require('./calendarService');
 
 const FIRM_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 const UNKNOWN_RETRY_MS = 10 * 60 * 1000;
-const NIGHT_FROM = 21, MORNING = 9, DAY_FROM = 8;
+const NIGHT_FROM = 21, MORNING = '09:00', DAY_FROM = 8;
 const DAYS = 45;
 const PURPOSES = Object.freeze(['automated', 'staff', 'reminder', 'later', 'alert', 'reply', 'person']);
 const WHEN_CLOSED = Object.freeze(['', 'reopen', 'next_day', 'quiet', 'skip', 'send']);
@@ -74,7 +75,12 @@ async function isStaff(db, to) {
 function releaseAt(at, now, blocked, how) {
   let t = DateTime.fromJSDate(now, { zone: FIRM_TZ });
   const last = t.plus({ days: DAYS - 1 });
-  const morning = (d) => d.set({ hour: MORNING, minute: 0, second: 0, millisecond: 0 });
+  // Opening time, or MORNING where the firm has none that day or opens in the night.
+  const morning = (d) => {
+    const opens = calendar.opensAt(d);
+    const [hour, minute] = (opens && +opens.slice(0, 2) >= DAY_FROM && +opens.slice(0, 2) < NIGHT_FROM ? opens : MORNING).split(':').map(Number);
+    return d.set({ hour, minute, second: 0, millisecond: 0 });
+  };
   if (how === 'next_day') {
     const night = t.hour >= NIGHT_FROM || t.hour < DAY_FROM;
     for (let d = t.plus({ days: 1 }); d < last; d = d.plus({ days: 1 })) {

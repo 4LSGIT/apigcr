@@ -20,10 +20,11 @@ Three things combine to decide what a visitor sees:
 |---|---|---|
 | **Booking view** | More → Booking Manager | What is being booked — length, type, who can host, how the page looks |
 | **Working hours** | More → Availability Manager | When each staff member normally takes appointments |
-| **Blocks** | Availability Manager | One-off unavailability — a person's, or the whole firm's |
+| **Blocks** | Availability Manager → Each person | One-off unavailability of one person |
+| **Closed days** | Availability Manager → The firm | Days nobody can be booked; [the same list](../03-YisraFlow/07-calendar-service.md) automated messages follow. Quiet days stay bookable |
 
 Free time is then computed from *five* sources at once: working hours, personal
-blocks, firm-wide blocks, existing appointments, and events. Anything on any of
+blocks, the firm's closed days, existing appointments, and events. Anything on any of
 them removes the slot.
 
 ### Setting up a booking page
@@ -205,7 +206,8 @@ only then writes. If the slot went while the visitor was typing they get a clear
 routes/booking.js                    Public: GET /book/:slug, /b/:slug, config, slots, POST
 routes/api.bookingViews.js           Staff CRUD for booking_views
 routes/api.availability.js           GET /api/availability — the internal slots face
-routes/availabilityAdmin.js          user_availability, availability_blocks, firm_blocks CRUD
+routes/availabilityAdmin.js          user_availability, availability_blocks CRUD; firm_blocks read
+routes/api.closedDays.js             The firm's closed days, hours and holiday calendars
 services/availabilityService.js      getSlots() — the definition of "free"
 public/book.html                     The widget
 public/bookingviewsmanager.html      Booking Manager
@@ -226,7 +228,7 @@ picture.
 |---|---|---|
 | `user_availability` | weekday + TIME | Inherently firm-local |
 | `availability_blocks` | naive DATETIME | Per-person one-offs |
-| `firm_blocks` | naive DATETIME | Firm-wide; written as FIRM_TZ wall time |
+| `firm_blocks` | naive DATETIME | Firm-wide; written as FIRM_TZ wall time from the firm's closed days (`services/closedDaysService.js`) |
 | `events` | DATE + TIME | Timezone suffixes are rejected on write |
 | `appts.appt_date` | naive DATETIME | **Firm-local, not UTC.** `appt_date_utc` is the UTC twin but is NULL on legacy rows — never read it here |
 
@@ -415,7 +417,9 @@ implementation of the same contract.
 | `/api/booking-views/providers` | GET | Users with `does_appts=1` |
 | `/api/user-availability` | GET, POST, PATCH, DELETE | Weekly working hours |
 | `/api/availability-blocks` | GET, POST, PATCH, DELETE | Per-person blocks |
-| `/api/firm-blocks` | GET, POST, PATCH, DELETE | Firm-wide blocks |
+| `/api/firm-blocks` | GET | Firm-wide closures, as made from the closed days |
+| `/api/closed-days` | GET, PUT | The firm's closed and quiet days, hours, holiday calendars; PUT needs `firm.settings` |
+| `/api/closed-days/preview` | POST | What a changed list would do; stores nothing |
 | `/api/availability` | GET | Internal slots face — same `getSlots()` |
 | `/api/contacts/:id/booking-link` | POST | Mint or return `contact_token` |
 

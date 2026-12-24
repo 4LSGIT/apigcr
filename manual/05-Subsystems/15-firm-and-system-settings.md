@@ -80,7 +80,7 @@ first.
 | **Firm identity** | Name, logo, phone, website, office email, mailing address, signing attorney — on generated documents and client-facing pages |
 | **Senders** | The automations address, the default sender, the firm's email domains, the default and staff text lines |
 | **Notifications & routing** | Where IT and system alerts go, the catch-all inbox, and who gets office alerts, billing tasks, appointment follow-ups, the events digest, the website-lead summary (*Lead summary recipients*), which workflows' runs the [Leads](../01-YisraCase-overview/18-leads.md) page lists (*Lead workflows*) and which case field holds a lead's channel (*Lead channel field*), and the review notice for documents filed from Comms (*Emailed documents review*); the payment-failure drip cooldown |
-| **Client self-service & booking** | What a client may do from their manage link (cancel, reschedule, rebook), the cutoff and horizon, the texts sent, and the Shabbos booking window |
+| **Client self-service & booking** | What a client may do from their manage link (cancel, reschedule, rebook), the cutoff and horizon, and the texts sent. The firm's hours, closed days and minutes around sunset are shown here and changed in [Availability Manager](../03-YisraFlow/07-calendar-service.md#changing-the-days) |
 | **Document storage** | Where the firm's documents live (*Documents live in* — Dropbox today; the credential it connects with is under System → Integrations); the folder templates (a case folder per stage; optionally a folder per contact) and the "unsorted" folders for uploads, forms, generated and signed documents and unfiled court documents; what Comms' File attachments may file (below) |
 | **E-Sign** | Test mode, the default reminder sequence, and the credit balance and its low-credit alert |
 | **Marketing email & consent** | Who gets consent follow-up tasks (unsubscribe-page notes, clients who opted out of texts, possible text opt-outs), the marketing footer's advertisement label and debt-relief-agency statement, the marketing reply-to address, and the campaign cap and paced rate — see [Email unsubscribe](../06-Client-Facing/07-email-unsubscribe.md) and [Text opt-outs](../01-YisraCase-overview/17-text-opt-outs.md) |
@@ -200,11 +200,11 @@ check runs every 5 minutes, so a time is on the 5-minute grid, at the latest
 11:50 PM), from the automations sender, to the email on your user record.
 Only an authorized login whose role can open the Follow-ups page (staff,
 attorney, admin, IT) gets it, never the automations account: a disabled
-login, or one with no such role, gets nothing, whatever its setting. Nothing is sent while the office is closed — all of Saturday and
-every Yom Tov, and the evening before one from 6 PM — not even late: a digest
-that has not gone by 6 PM on a Friday does not go that day. That is fixed
-hours, not candle-lighting — a 5 PM digest on a short winter Friday still
-comes. So Sunday's "new since your last digest" covers Friday through
+login, or one with no such role, gets nothing, whatever its setting. Nothing is sent while the firm is closed — the whole of a
+[closed day](../03-YisraFlow/07-calendar-service.md), and the evening before
+one from the time the firm closes (40 minutes before sunset for Shabbos and
+Yom Tov) — not even late: a 5 PM digest on a short winter Friday does not go
+that day. So Sunday's "new since your last digest" covers Friday through
 Sunday. A send that fails before it reaches the mail service (a sender or
 login problem) is tried again, up to three times that day. Once the mail
 service may have the message — a timeout after the hand-over, an error

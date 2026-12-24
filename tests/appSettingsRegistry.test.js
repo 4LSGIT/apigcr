@@ -400,7 +400,7 @@ describe('GET /api/app-settings — per caller', () => {
     expect(r.firm_name).toEqual({
       key: 'firm_name', value: 'Acme Law', updated_at: T0, exists: true, registered: true, kind: 'firm', home: 'firm',
       section: 'identity', type: 'string', options: null, label: 'Firm name', description: reg.SETTINGS.firm_name.desc,
-      sort_order: 5, edit: 'ui', editor: null, env: null, required: false, can_edit: true, also_write: null, category: 'Firm identity',
+      sort_order: 5, edit: 'ui', page: null, editor: null, env: null, required: false, can_edit: true, also_write: null, category: 'Firm identity',
     });
     expect(r['fe-firm_phone']).toMatchObject({ type: 'phone', env: 'FIRM_PHONE', category: 'Firm identity' });
     expect(r['fe-lead_sources']).toMatchObject({ home: 'config', section: 'lists', category: 'Lists', kind: 'vocab' });
@@ -598,6 +598,18 @@ describe('PUT — registered keys', () => {
     expect(writes(db)).toEqual([]);
     expect(db.leaks).toEqual([]);
     expect(db.events.map((e) => e[0])).toEqual(['begin', 'rollback', 'release']);
+  });
+
+  test('a setting another page writes → 403 naming that page, for everyone; PUT and restore alike; it is served read-only', async () => {
+    const versions = [{ id: 1, setting_key: 'shabbos_lead_min', old_value: '18', new_value: '40' }];
+    const db = world({ rows: [...ROWS(), { key: 'shabbos_lead_min', value: '40' }], versions });
+    for (const who of [ADMIN, SU, INTERNAL]) {
+      const r = await PUT(db, 'shabbos_lead_min', '18', who);
+      expect([r.status, r.body.message]).toEqual([403, 'Closes before sunset (min) is changed in Availability Manager → The firm']);
+    }
+    expect((await call(db, 'POST', '/api/app-settings/shabbos_lead_min/restore', { headers: SU, body: { version_id: 1 } })).status).toBe(403);
+    expect(writes(db)).toEqual([]);
+    expect(byKey(await call(db, 'GET', '/api/app-settings', { headers: SU })).shabbos_lead_min).toMatchObject({ edit: 'page', page: 'Availability Manager → The firm', can_edit: false, value: '40' });
   });
 
   test('UPDATE: the write and its version row on ONE connection inside ONE transaction (retries:1), then invalidate', async () => {

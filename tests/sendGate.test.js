@@ -1,12 +1,12 @@
 /**
  * The block at sending (services/sendGate.js) and what it stands on: the real
  * hours of a closure, the last good list, the stored holiday dates. The rules
- * and the stored closures are this file's own; the clock is fixed per test.
+ * and the stored dates are this file's own; the clock is fixed per test.
  */
 'use strict';
 process.env.FIRM_TIMEZONE = 'America/Detroit';
 const { DateTime } = require('luxon');
-const { SHABBOS, YOM_TOV, CHRISTMAS, FIRM } = require('./helpers/closedDayRules');
+const { SHABBOS, YOM_TOV, CHRISTMAS, FIRM, calendarData } = require('./helpers/closedDayRules');
 
 const mockAlert = jest.fn(async () => {});
 jest.mock('../lib/alerting', () => ({ alert: (...a) => mockAlert(...a) }));
@@ -35,24 +35,24 @@ const comm = require('../lib/internal_functions/communication');
 
 const at = (s) => DateTime.fromISO(s, { zone: 'America/Detroit' }).toJSDate();
 const local = (d) => DateTime.fromJSDate(new Date(d), { zone: 'America/Detroit' }).toFormat("yyyy-LL-dd'T'HH:mm");
-const block = (starts, ends, label = 'Shabbos', source = 'shabbos') => ({ starts, ends, label, source });
-// Enough either side that a 45-day look ahead is covered by what is stored.
-const EDGES = [block('2026-05-01T20:00', '2026-05-02T21:30'), block('2028-11-24T16:22', '2028-11-25T18:15')];
-const JUNE = block('2026-06-12T20:30', '2026-06-13T22:23');
-const WINTER = [EDGES[0], JUNE, block('2026-12-18T16:22', '2026-12-19T18:14'), block('2026-12-25T16:25', '2026-12-26T18:18'), EDGES[1]];
+// Far enough either side that a 45-day look ahead is covered by what is stored.
+const RANGE = { from: '2026-05-01', to: '2028-12-31' };
+// Real sunsets, 48075. The firm closes 40 minutes before and reopens 72 after.
+const SUNS = { '2026-06-12': '21:10', '2026-06-13': '21:11', '2026-12-18': '17:02', '2026-12-19': '17:02', '2026-12-25': '17:05', '2026-12-26': '17:06' };
+const WINTER = calendarData({ ...RANGE, suns: SUNS });
 
-let settings, stored, jobs, claims, db;
-function firm({ rules = FIRM, closures = WINTER, last } = {}) {
-  settings = {};
+let settings, jobs, claims, db;
+function firm({ rules = FIRM, data = WINTER, last, more = {} } = {}) {
+  settings = { ...more };
+  if (data) settings.firm_calendar_data = data;
   if (rules !== null) settings.firm_closed_days = typeof rules === 'string' ? rules : JSON.stringify(rules);
   if (last !== undefined) settings.firm_closed_days_last_good = last;
-  stored = closures; jobs = []; claims = new Set();
+  jobs = []; claims = new Set();
   db = {
     getConnection: async () => {},
     query: async (sql, p = []) => {
       if (/FROM app_settings/.test(sql)) return [Object.entries(settings).map(([key, value]) => ({ key, value }))];
       if (/INTO app_settings/.test(sql)) { settings.firm_closed_days_last_good = p[0]; return [{}]; }
-      if (/FROM firm_blocks/.test(sql)) return [stored];
       if (/FROM users/.test(sql)) return [[{ email: 'It@firm.example', phone: '(248) 555-0100' }]];
       if (/SELECT email FROM email_credentials/.test(sql)) return [[{ email: 'office@firm.example' }]];
       if (/FROM email_credentials/.test(sql)) return [[{ id: 1, email: p[0], provider: 'smtp', from_name: 'F' }]];
@@ -84,7 +84,7 @@ afterAll(() => firmConfig._test({ db: null, resetCache: true }));
 const state = async (s) => { const r = (await cal.openStates(at(s), 5))(at(s)); return [r.state, r.until && local(r.until)]; };
 
 describe('when the firm is closed', () => {
-  test('from the stored sunset to the stored nightfall, not the rule\'s fixed hours', async () => {
+  test('from before the stored sunset to after it, not the rule\'s fixed hours', async () => {
     expect(await state('2026-12-25T16:24')).toEqual(['quiet', '2026-12-26T00:00']);
     expect(await state('2026-12-25T16:25')).toEqual(['closed', '2026-12-26T18:18']);
     expect(await state('2026-12-26T18:17')).toEqual(['closed', '2026-12-26T18:18']);
@@ -92,14 +92,48 @@ describe('when the firm is closed', () => {
     expect(await state('2026-06-12T20:29')).toEqual(['open', null]);
     expect(await state('2026-06-12T20:30')).toEqual(['closed', '2026-06-13T22:23']);
   });
-  test('by the rule\'s own hours where no closure is stored', async () => {
+  test('by the rule\'s own hours where no sunset is stored', async () => {
     expect(await state('2027-01-08T17:59')).toEqual(['open', null]);
     expect(await state('2027-01-08T18:00')).toEqual(['closed', '2027-01-09T22:00']);
   });
-  test('a stored closure is not lent to a rule for the plain civil day, nor to a quiet day', async () => {
+  test('a sunset is not lent to a rule for the plain civil day, nor to a quiet day', async () => {
     firm({ rules: [{ id: 's', name: 'Saturday', effect: 'closed', when: { type: 'weekly', weekday: 6 } }, { ...CHRISTMAS, when: { type: 'yearly', month: 12, day: 25 } }] });
     expect(await state('2026-12-25T17:00')).toEqual(['quiet', '2026-12-26T00:00']);
     expect(await state('2026-12-26T20:00')).toEqual(['closed', '2026-12-27T00:00']);
+  });
+  test('the firm\'s own minutes around sunset; a blank or odd value is the usual one', async () => {
+    firm({ more: { shabbos_lead_min: '18', shabbos_end_min: '0' } });
+    expect(await state('2026-12-25T16:47')).toEqual(['closed', '2026-12-26T17:06']);
+    expect((await state('2026-12-25T16:46'))[0]).toBe('quiet');
+    firm({ more: { shabbos_lead_min: '', shabbos_end_min: 'x' } });
+    expect(await state('2026-12-25T16:25')).toEqual(['closed', '2026-12-26T18:18']);
+  });
+  test('a rule with hours of its own keeps them', async () => {
+    firm({ rules: [{ ...SHABBOS, fixed: true }] });
+    expect(await state('2026-12-25T17:59')).toEqual(['open', null]);
+    expect(await state('2026-12-25T18:00')).toEqual(['closed', '2026-12-26T22:00']);
+    expect(mockAlert).not.toHaveBeenCalled();
+  });
+  test('no sunset times stored, or unreadable: the fixed hours, said once an hour', async () => {
+    for (const data of [null, '{']) {
+      firm({ data, rules: [SHABBOS] }); mockAlert.mockClear(); clock('2026-12-25T10:00');
+      for (let i = 0; i < 3; i++) expect(await state('2026-12-25T17:30')).toEqual(['open', null]);
+      expect(mockAlert.mock.calls.map(([, a]) => [a.kind, a.severity])).toEqual([['closed_days_no_sunset', 'critical']]);
+      clock('2026-12-25T11:01'); await state('2026-12-25T17:30');
+      expect(mockAlert).toHaveBeenCalledTimes(2);
+    }
+  });
+  test('sunset times that end within 45 days are said while there is still time', async () => {
+    for (const [to, n] of [['2027-02-08', 0], ['2027-02-07', 1]]) {
+      firm({ data: calendarData({ ...RANGE, to, suns: SUNS }), rules: [SHABBOS] }); mockAlert.mockClear(); clock('2026-12-24T12:00');
+      await state('2026-12-22T10:00');
+      expect(mockAlert).toHaveBeenCalledTimes(n);
+    }
+  });
+  test('new dates are read as soon as they are stored', async () => {
+    expect((await state('2026-12-25T17:30'))[0]).toBe('closed');
+    settings.firm_calendar_data = calendarData({ ...RANGE, suns: { '2026-12-25': '20:00' } }); firmConfig._test({ resetCache: true, db });
+    expect((await state('2026-12-25T17:30'))[0]).toBe('quiet');
   });
   test('scheduling keeps the same hours: 17:00 on a winter Friday is after sunset', async () => {
     expect(local(await cal.nextBusinessDay(at('2026-12-18T09:00'), { timeOfDay: '17:00' }))).toBe('2026-12-20T17:00');
@@ -109,49 +143,36 @@ describe('when the firm is closed', () => {
   });
 });
 
-describe('the holiday dates when Hebcal does not answer', () => {
-  const PESACH = block('2027-04-21T19:41', '2027-04-24T21:37', 'Shabbos, Pesach I, Pesach II', 'yom_tov');
-  test('come from the stored closures, day by day', async () => {
-    firm({ closures: [EDGES[0], PESACH, EDGES[1]] });
-    expect(closedHours.storedHolidays(stored, '2027-04-20', '2027-04-30')).toEqual([
-      { date: '2027-04-22', title: 'Pesach I', category: 'holiday' }, { date: '2027-04-23', title: 'Pesach II', category: 'holiday' }]);
-    expect(await state('2027-04-22T12:00')).toEqual(['closed', '2027-04-22T22:00']);
+describe('the holiday dates', () => {
+  const PESACH = calendarData({ ...RANGE, suns: { '2027-04-21': '20:21', '2027-04-24': '20:25' }, holidays: [['2027-04-21', 'Erev Pesach'], ['2027-04-22', 'Pesach I'], ['2027-04-23', 'Pesach II'], ['2027-04-24', "Pesach III (CH''M)"]] });
+  const answers = (items) => { global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ items }) })); };
+  test('come from what is stored, and nobody waits on Hebcal', async () => {
+    firm({ data: PESACH });
+    expect(await state('2027-04-21T19:40')).toEqual(['open', null]);
+    expect(await state('2027-04-21T19:41')).toEqual(['closed', '2027-04-22T22:00']);
+    expect(await state('2027-04-23T12:00')).toEqual(['closed', '2027-04-23T22:00']);
     expect(await state('2027-04-24T12:00')).toEqual(['closed', '2027-04-24T21:37']);
+    expect((await state('2027-04-25T12:00'))[0]).toBe('open');                       // Chol Hamoed is not on this list
     expect(local(await cal.nextBusinessDay(at('2027-04-21T12:00'), { timeOfDay: '10:00' }))).toBe('2027-04-25T10:00');
-    expect(global.fetch).toHaveBeenCalled();
-  });
-  test('are not guessed: nothing stored that far, or a label that does not fit, is an error', async () => {
-    firm({ closures: [EDGES[0], block('2026-12-25T16:25', '2026-12-26T18:18')] });
-    await expect(cal.nextBusinessDay(at('2026-12-22T12:00'))).rejects.toMatchObject({ code: 'CLOSED_DAYS_UNKNOWN' });
-    expect(closedHours.storedHolidays([EDGES[0], block('2027-04-21T19:41', '2027-04-24T21:37', 'Pesach I', 'yom_tov'), EDGES[1]], '2027-04-20', '2027-04-30')).toBe(null);
-  });
-  test('Hebcal is asked first when scheduling, and never at a send the stored dates can answer', async () => {
-    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ items: [{ date: '2026-12-22', title: 'Pesach I', category: 'holiday' }] }) }));
-    expect(local(await cal.nextBusinessDay(at('2026-12-22T08:00'), { timeOfDay: '10:00' }))).toBe('2026-12-23T10:00');
-    global.fetch.mockClear();
-    expect((await state('2026-12-22T10:00'))[0]).toBe('open');
     expect(global.fetch).not.toHaveBeenCalled();
   });
+  const SHORT = calendarData({ from: '2026-05-01', to: '2026-12-31', suns: SUNS });
+  test('are not guessed: past what is stored Hebcal is asked, and no answer is an error', async () => {
+    firm({ data: SHORT });
+    await expect(cal.nextBusinessDay(at('2026-12-22T12:00'))).rejects.toMatchObject({ code: 'CLOSED_DAYS_UNKNOWN' });
+    answers([{ date: '2027-01-12', title: 'Pesach I', category: 'holiday' }]);
+    expect(local(await cal.nextBusinessDay(at('2027-01-12T08:00'), { timeOfDay: '10:00' }))).toBe('2027-01-13T10:00');
+  });
+  test('a calendar that is not among the stored ones is asked for, not taken as empty', async () => {
+    firm({ data: JSON.stringify({ ...JSON.parse(WINTER), holidays: {} }) });
+    await expect(cal.nextBusinessDay(at('2026-12-22T12:00'))).rejects.toMatchObject({ code: cal.UNKNOWN });
+  });
   test('an error answer is no answer, whatever its body says', async () => {
-    firm({ closures: [] }); global.fetch = jest.fn(async () => ({ ok: false, status: 503, json: async () => ({ items: [] }) }));
+    firm({ data: null }); global.fetch = jest.fn(async () => ({ ok: false, status: 503, json: async () => ({ items: [] }) }));
     await expect(cal.nextBusinessDay(at('2026-12-21T09:00'), { timeOfDay: '10:00' })).rejects.toMatchObject({ code: cal.UNKNOWN });
   });
-  const WHOLE = { ...block('2027-04-21T19:41', '2027-04-24T21:37', 'Shabbos, Pesach I, Pesach II', 'yom_tov'), active: 1 };
-  test('a holiday closure switched off for booking is still the holiday', async () => {
-    firm({ closures: [EDGES[0], { ...WHOLE, active: 0 }, EDGES[1]] });
-    expect((await state('2027-04-22T12:00'))[0]).toBe('closed');
-    expect(await state('2027-04-21T18:30')).toEqual(['closed', '2027-04-22T22:00']);   // the rule's own 6 PM, not the switched-off row's hours
-  });
-  test('half a holiday stored as a closure of its own changes nothing, in its week or another', async () => {
-    const half = { ...block('2027-04-22T20:50', '2027-04-24T21:37', 'Shabbos, Pesach I, Pesach II', 'yom_tov'), active: 1 };
-    firm({ closures: [EDGES[0], WHOLE, half, EDGES[1]] });
-    expect((await state('2027-08-11T12:00'))[0]).toBe('open');
-    expect((await state('2027-04-22T12:00'))[0]).toBe('closed');
-    expect((await state('2027-04-23T12:00'))[0]).toBe('closed');
-  });
   test('with nothing stored Hebcal is asked once, not at every message', async () => {
-    firm({ closures: [] }); clock('2027-02-02T12:00');
-    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ items: [] }) }));
+    firm({ data: null }); clock('2027-02-02T12:00'); answers([]);
     for (let i = 0; i < 3; i++) expect(await gate.check(db)).toBe(null);
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
@@ -218,6 +239,17 @@ describe('who waits, and until when', () => {
     expect(await until('2026-12-25T11:00', { how: 'next_day' })).toBe('2026-12-27T11:00');
     expect(await until('2026-12-18T23:10', { how: 'next_day' })).toBe('2026-12-20T09:00');
     expect(await until('2026-12-25T11:00', { how: 'next_day', purpose: 'reminder' })).toBe(null);
+  });
+  test('the next morning is when the firm opens, not nine by habit', async () => {
+    // Sunday first. 2026-06-14 and 2026-12-20 are Sundays.
+    const sunday = (h) => firm({ more: { firm_hours: JSON.stringify([h, null, null, null, null, null, null]) } });
+    for (const [h, want] of [[['10:30', '18:00'], '10:30'], [['08:15', '18:00'], '08:15'], [null, '09:00'], [['06:00', '18:00'], '09:00'], [['22:00', '23:00'], '09:00']]) {
+      sunday(h);
+      expect(await until('2026-06-13T12:00', {})).toBe(`2026-06-14T${want}`);
+      expect(await until('2026-12-18T23:10', { how: 'next_day' })).toBe(`2026-12-20T${want}`);
+    }
+    firm({ more: { firm_hours: 'x' } });
+    expect(await until('2026-06-13T12:00', {})).toBe('2026-06-14T09:00');
   });
   test('Christmas on a Shabbos: quiet for what is left of the day after nightfall', async () => {
     expect(await state('2027-12-25T12:00')).toEqual(['closed', '2027-12-25T22:00']);
@@ -342,29 +374,6 @@ describe('the e-sign functions, whose email is the provider\'s own', () => {
     expect([mockOut.length, jobs.length]).toEqual([0, 1]);
     await esignSend._tryNotifyRecall(db, row, 'r', 6);
     expect([mockOut.length, jobs.length]).toEqual([1, 1]);
-  });
-});
-
-describe('storing the closures (firmBlocksService)', () => {
-  test('a run on the second day of a holiday stores the whole holiday, and nothing already over', async () => {
-    const items = [
-      ['candles', '2027-04-16T19:20:00-04:00'], ['havdalah', '2027-04-17T21:20:00-04:00'],
-      ['candles', '2027-04-21T19:41:00-04:00'], ['holiday', '2027-04-22', 'Pesach I'],
-      ['candles', '2027-04-22T21:00:00-04:00'], ['holiday', '2027-04-23', 'Pesach II'],
-      ['candles', '2027-04-23T19:43:00-04:00'], ['havdalah', '2027-04-24T21:28:00-04:00'],
-    ].map(([category, date, title = '']) => ({ category, date, title }));
-    // as the outside source does: only what falls inside the dates asked for
-    global.fetch = jest.fn(async (u) => {
-      const q = new URL(u).searchParams;
-      return { ok: true, json: async () => ({ items: items.filter((i) => i.date.slice(0, 10) >= q.get('start') && i.date.slice(0, 10) <= q.get('end')) }) };
-    });
-    const rows = [];
-    const d = { query: async (sql, p) => { if (/INTO firm_blocks/.test(sql)) rows.push(p); return [[]]; } };
-    const run = () => require('../services/firmBlocksService').generateFirmBlocks(d, { horizonMonths: 1 });
-    clock('2027-04-19T03:00'); await run();                 // looks back over the Shabbos just gone
-    expect(rows.map((r) => r[4])).toEqual(['2027-04-21']);
-    rows.length = 0; clock('2027-04-23T03:00'); await run();
-    expect(rows).toEqual([['2027-04-21 19:41:00', '2027-04-24 21:28:00', 'Shabbos, Pesach I, Pesach II', 'yom_tov', '2027-04-21']]);
   });
 });
 

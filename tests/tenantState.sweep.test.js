@@ -94,6 +94,7 @@ const STATE = {
   'services/calendarTypeService.js': { _states: 'T', _warnedUnmapped: 'P', _warnedCollisions: 'P' },
   'services/casey/knowledge.js': { cache: 'P' },
   'services/casey/notes.js': { cache: 'T' },
+  'services/closedDaysService.js': { asked: 'P' },   // the same dates, and sunsets by ZIP code
   'services/closedHours.js': { known: 'T' },
   'services/commsArchiveService.js': { _storageOverride: 'P' },
   'services/ctaService.js': { patternCache: 'P' },

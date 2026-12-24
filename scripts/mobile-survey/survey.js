@@ -639,6 +639,23 @@ async function walk(page, W, record) {
         await record('panel:issueReportsDiv:respond', await measure(page, fr), await shot('panel_issue_reports_respond'));
         await fr.evaluate(() => closeRespond());
       }
+      // Availability Manager: the bare shot is The firm (fixtures/api/closed-days.json, a 68-character
+      // day name); then a day's popup, the save bar after a change (closed-days/preview.json), the day
+      // dialog on the holiday calendar, and Each person. Clicked bare, as above.
+      if (id === 'availabilityDiv' && fr) {
+        if (!await fr.evaluate(() => document.querySelectorAll('#fd-rows tr').length === 9)) throw new Error('availabilityDiv: The firm did not draw its 9 fixture days');
+        await fr.evaluate(() => { const d = [...document.querySelectorAll('[data-day].closed')][3]; d.scrollIntoView({ block: 'center' }); }); await sleep(300);
+        await fr.evaluate(() => [...document.querySelectorAll('[data-day].closed')][3].click()); await sleep(300);
+        if (await fr.evaluate(() => document.getElementById('fd-pop').hidden)) throw new Error('availabilityDiv: the day popup did not open');
+        await record('panel:availabilityDiv:day-popup', await measure(page, fr), await shot('panel_availability_day_popup'));
+        await fr.evaluate(() => { document.body.click(); const b = document.getElementById('fd-before'); b.value = '18'; b.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(900);
+        if (await fr.evaluate(() => document.getElementById('fd-bar').hidden)) throw new Error('availabilityDiv: the save bar did not show after a change');
+        await fr.evaluate(() => { document.querySelector('[data-edit="1"]').click(); }); await sleep(900);
+        if (!await fr.evaluate(() => document.querySelectorAll('#fd-when .checks input').length === 24)) throw new Error('availabilityDiv: the day dialog did not list the 24 holidays');
+        await record('panel:availabilityDiv:day-dialog', await measure(page, fr), await shot('panel_availability_day_dialog'));
+        await fr.evaluate(() => { document.getElementById('fd-cancel').click(); document.getElementById('t-people').click(); }); await sleep(500);
+        await record('panel:availabilityDiv:people', await measure(page, fr), await shot('panel_availability_people'));
+      }
       // Casey Admin (Casey v2 S12): the host's three sections. The bare panel shot is Chats
       // (su persona; fixtures/api/casey/review.json — a 110-character title); then Notes
       // (fixtures/api/casey/notes.json, notes/versions.json — a 190-character edit note in the

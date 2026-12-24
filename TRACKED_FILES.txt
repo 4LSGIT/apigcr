@@ -815,6 +815,7 @@ ref/migrations/2026-12-23_payment_failed.console.js
 ref/migrations/2026-12-23_quiet_holidays.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/2026-12-23_users_recovery_email.sql
+ref/migrations/2026-12-24_closed_days_editor.sql
 ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
@@ -862,6 +863,7 @@ routes/api.caseEvents.js
 routes/api.cases.js
 routes/api.casey.js
 routes/api.checklists.js
+routes/api.closedDays.js
 routes/api.codeBox.js
 routes/api.commsArchive.js
 routes/api.commsEval.js
@@ -1045,6 +1047,7 @@ scripts/cfCourtBackfill.js
 scripts/checkThemePresets.js
 scripts/cleanup_court_event_dupes_2026_07.js
 scripts/clioBackfill.js
+scripts/closedDaysEditorMigrate.js
 scripts/commConsentEnumComments.js
 scripts/commUnsubTokensCampaignIdComment.js
 scripts/commsArchive/eval/review-tool.html
@@ -1160,6 +1163,8 @@ scripts/mobile-survey/fixtures/api/casey/notes/versions.json
 scripts/mobile-survey/fixtures/api/casey/review.json
 scripts/mobile-survey/fixtures/api/casey/web-lookup-rules/check.json
 scripts/mobile-survey/fixtures/api/checklists.json
+scripts/mobile-survey/fixtures/api/closed-days.json
+scripts/mobile-survey/fixtures/api/closed-days/preview.json
 scripts/mobile-survey/fixtures/api/comms-archive/admin.json
 scripts/mobile-survey/fixtures/api/comms-archive/health.json
 scripts/mobile-survey/fixtures/api/comms-archive/media/7001/transcript.json
@@ -1338,6 +1343,7 @@ services/casey/tools/web_lookup.js
 services/casey/tools/whoami.js
 services/clientUploadBatchService.js
 services/clientUploadCompletionService.js
+services/closedDaysService.js
 services/closedHours.js
 services/commsArchiveAdmin.js
 services/commsArchiveCommon.js
@@ -1410,7 +1416,6 @@ services/extFormService.js
 services/fieldDefReconciler.js
 services/fieldDefService.js
 services/filePlacementService.js
-services/firmBlocksService.js
 services/followupActionService.js
 services/followupDigestService.js
 services/followupExpiryService.js
@@ -1548,6 +1553,7 @@ tests/authResetHardening.mysql.test.js
 tests/authResetHardening.test.js
 tests/autoGrow.test.js
 tests/automationRecordLinks.test.js
+tests/availabilityFirmTab.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js
@@ -1697,7 +1703,9 @@ tests/clientUploadCompletion.test.js
 tests/clientUploadPages.landed.test.js
 tests/clioTool.test.js
 tests/clioTool2.test.js
+tests/closedDays.mysql.test.js
 tests/closedDays.test.js
+tests/closedDaysService.test.js
 tests/codeBodyParity.test.js
 tests/codeBodySites.guest.test.js
 tests/codeBox.mysql.test.js
@@ -2043,6 +2051,7 @@ tests/helpers/emailDesignFixture.js
 tests/helpers/fakeGcs.js
 tests/helpers/formTemplateDbkqShape.js
 tests/helpers/grantsFake.js
+tests/helpers/hebcalFake.js
 tests/helpers/homeLayoutBrowser.js
 tests/helpers/hubPages.js
 tests/helpers/imapWire.js

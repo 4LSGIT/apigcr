@@ -2,7 +2,8 @@
  * The block at sending on the REAL engines, job runner and MySQL: a sequence
  * step, a workflow step, a stored message, a campaign and the failure alerts,
  * each carried across a closed stretch. Only the phone / mail adapters and the
- * clock are fakes; the closures are rows of firm_blocks.
+ * clock are fakes; the sunset times are the row of app_settings the
+ * editor's service writes.
  *
  * GATED ON YC_TEST_MYSQL_URL — its OWN fresh *_test database, loaded from
  * ref/database.sql with the named time zones (see logCommDate.mysql.test.js):
@@ -35,7 +36,7 @@ maybe('across a closed stretch, on the real engines', () => {
   const alerting = require('../lib/alerting');
   const campaigns = require('../services/campaignService');
   const firmConfig = require('../lib/firmConfig');
-  const { FIRM } = require('./helpers/closedDayRules');
+  const { FIRM, calendarData } = require('./helpers/closedDayRules');
   const realFetch = global.fetch;
 
   let pool;
@@ -62,14 +63,13 @@ maybe('across a closed stretch, on the real engines', () => {
     try {
       await c.query('SET FOREIGN_KEY_CHECKS = 0');
       for (const t of ['workflow_execution_steps', 'workflow_executions', 'workflow_steps', 'workflows', 'scheduled_jobs', 'job_results', 'sequence_step_log', 'sequence_enrollments', 'sequence_steps', 'sequence_template_versions', 'sequence_templates',
-        'firm_blocks', 'phone_lines', 'credentials', 'email_credentials', 'users', 'app_settings', 'request_idempotency', 'system_alerts', 'alert_state', 'campaigns', 'campaign_results', 'contacts']) await c.query(`DELETE FROM ${t}`);
+        'phone_lines', 'credentials', 'email_credentials', 'users', 'app_settings', 'request_idempotency', 'system_alerts', 'alert_state', 'campaigns', 'campaign_results', 'contacts']) await c.query(`DELETE FROM ${t}`);
       await c.query("INSERT INTO contacts (contact_id, contact_name, contact_phone) VALUES (9001, 'Dana Q. Sample', '2485550123')");
       await c.query("INSERT INTO credentials (id, name, type) VALUES (7, 'rc', 'oauth2')");
       await c.query("INSERT INTO phone_lines (id, phone_number, provider, display_name, credential_id, active) VALUES (1, '2485550199', 'ringcentral', 'Main', 7, 1)");
       await c.query("INSERT INTO email_credentials (id, email, provider, from_name) VALUES (1, 'office@firm.example', 'smtp', 'Firm')");
-      await c.query("INSERT INTO app_settings (`key`, `value`) VALUES ('firm_closed_days', ?), ('alert_recipients', 'it@firm.example'), ('alert_from_email', 'office@firm.example')", [JSON.stringify(FIRM)]);
-      await c.query(`INSERT INTO firm_blocks (block_start, block_end, label, source, generated_for) VALUES ('2026-11-06 16:40', '2026-11-07 18:30', 'Shabbos', 'shabbos', '2026-11-06'),
-        ('2026-12-25 16:25', '2026-12-26 18:18', 'Shabbos', 'shabbos', '2026-12-25'), ('2028-11-24 16:22', '2028-11-25 18:15', 'Shabbos', 'shabbos', '2028-11-24')`);
+      await c.query("INSERT INTO app_settings (`key`, `value`) VALUES ('firm_closed_days', ?), ('firm_calendar_data', ?), ('alert_recipients', 'it@firm.example'), ('alert_from_email', 'office@firm.example')", [JSON.stringify(FIRM),
+        calendarData({ from: '2026-11-01', to: '2028-12-31', suns: { '2026-11-06': '17:20', '2026-11-07': '17:18', '2026-12-25': '17:05', '2026-12-26': '17:06' } })]);
     } finally { c.release(); }
     require('../services/closedHours')._reset();
     firmConfig._test({ resetCache: true, db: pool });
@@ -251,14 +251,6 @@ maybe('across a closed stretch, on the real engines', () => {
     await q("INSERT INTO system_alerts (source, kind, group_key, severity, title) VALUES ('app', 'k', 'g9', 'critical', 't9')");
     await alerting.runErrorSweep(pool, {});
     expect(mockOut).toEqual([expect.stringMatching(/CRITICAL: .* 1 failure\(s\)/)]);
-  });
-
-  test('a closure switched off is read, as switched off', async () => {
-    await q('UPDATE firm_blocks SET active = 0');
-    const closedHours = require('../services/closedHours'); closedHours._reset();
-    const rows = await closedHours.storedClosures();
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((r) => r.active === 0)).toBe(true);
   });
 
   test('a campaign recipient waits without being reserved', async () => {

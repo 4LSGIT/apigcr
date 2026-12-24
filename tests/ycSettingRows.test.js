@@ -355,6 +355,12 @@ describe('hints and read-only rows', () => {
     const app = t.row('app_url');
     expect(app.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
     expect(app.querySelector('.ycsr-posture').textContent).toBe('Changed from the SU db console only.');
+    expect(t.row('firm_closed_days').querySelectorAll('input, select, textarea')).toHaveLength(0);
+    expect(t.row('firm_closed_days').querySelector('.ycsr-ro').textContent).toBe('(blank)');
+    const set = await mount({ values: { firm_closed_days: '[{"id":"x"}]', shabbos_lead_min: '40' } });
+    expect(set.row('firm_closed_days').textContent).not.toMatch(/"id"/);
+    expect(set.row('shabbos_lead_min').querySelector('.ycsr-ro').textContent).toBe('40');
+    expect(t.row('firm_closed_days').querySelector('.ycsr-posture').textContent).toBe('Changed in Availability Manager → The firm.');
     expect(t.row('alert_cooldown_hours').querySelector('[data-ycsr="history"]')).not.toBeNull();   // an editable system row
     expect(t.view.isDirty()).toBe(false);
     expect((await t.view.save()).saved).toEqual([]);

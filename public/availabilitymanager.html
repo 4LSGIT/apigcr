@@ -88,9 +88,6 @@
   }
   .badge.on      { background: var(--ok-soft);      color: var(--ok-on-soft);         border-color: var(--ok); }
   .badge.off     { background: var(--surface-2);   color: var(--text-muted); border-color: var(--border); }
-  .badge.shabbos { background: var(--accent-soft); color: var(--accent-2);   border-color: var(--accent); }
-  .badge.yom_tov { background: var(--warn-soft);   color: var(--warn-on-soft);       border-color: var(--warn); }
-  .badge.manual  { background: var(--ok-soft);      color: var(--ok-on-soft);         border-color: var(--ok); }
 
   .toggle-all { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-muted); cursor: pointer; }
 
@@ -106,6 +103,7 @@
     width: 100%; max-width: 460px; padding: 20px;
   }
   .modal h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; }
+  [hidden] { display: none !important; }   /* a class that sets display would otherwise show it */
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
   @media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
 
@@ -142,6 +140,46 @@
     opacity: 0; transition: opacity 0.2s; pointer-events: none;
   }
   .toast.show { opacity: 1; }
+
+  /* ── The firm: hours, closed & quiet days, the year ─────────── */
+  .scroll{overflow-x:auto}
+  .badge.closed{background:var(--accent-soft);color:var(--accent-2);border-color:var(--accent)}
+  .badge.quiet{background:var(--warn-soft);color:var(--warn-on-soft);border-color:var(--warn)}
+  #fd-rows td:first-child{min-width:150px;overflow-wrap:anywhere}table.list td .badge{margin-left:7px}
+  .sunset{margin-top:10px;font-size:12.5px;line-height:2.1}
+  .sunset input{width:58px;margin:0 3px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 6px;font-size:12.5px}
+  .savebar{position:sticky;bottom:0;z-index:40;box-shadow:0 -4px 14px rgba(0,0,0,.18);border:1px solid var(--accent);background:var(--surface);padding:9px 12px;display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;font-size:12.5px;line-height:1.5}
+  .savebar[hidden]{display:none}.savebar .right{display:flex;gap:6px}
+  .legend{font-size:11.5px;color:var(--text-muted);gap:14px!important}.legend span{display:inline-flex;gap:5px;align-items:center}
+  .k{width:13px;height:13px;border-radius:3px;display:inline-block;border:1px solid transparent}
+  .k.closed,.d.closed{background:var(--accent);color:var(--accent-text)}
+  .k.quiet,.d.quiet{background:var(--warn-soft);color:var(--warn-on-soft);border-color:var(--warn)}
+  .k.eve,.d.eve{background:linear-gradient(135deg,transparent 50%,var(--accent-soft) 50%);border-color:var(--accent)}
+  .d.eve.quiet{background:linear-gradient(135deg,var(--warn-soft) 50%,var(--accent-soft) 50%);border-color:var(--warn)}
+  .months{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:16px 20px}
+  .m h4{margin:0 0 5px;font-size:12.5px;font-weight:600}
+  .g{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+  .g span{font-size:9.5px;color:var(--text-muted);text-align:center}
+  .d{border:1px solid transparent;border-radius:4px;background:none;color:var(--text);font:inherit;font-size:11px;padding:0;height:24px;cursor:pointer;font-variant-numeric:tabular-nums}
+  .d:hover,.d.sel{outline:2px solid var(--text);outline-offset:-1px}.d.past{opacity:.35}
+  .pop{position:fixed;z-index:60;width:270px;max-width:calc(100vw - 16px);background:var(--surface);color:var(--text);border:1px solid var(--accent);border-radius:8px;padding:11px 13px;font-size:12.5px;line-height:1.5;box-shadow:0 8px 26px rgba(0,0,0,.28)}.pop[hidden]{display:none}
+  .pop h4{margin:0 0 5px;font-size:12.5px}.pop p{margin:0 0 5px}.pop button{margin-top:4px}
+  .tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--border)}.tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--text-muted);padding:8px 13px;font:inherit;font-size:13px;cursor:pointer}.tab.on{color:var(--text);border-color:var(--accent);font-weight:600}
+  .hrs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,380px),1fr));gap:6px 26px}.hr{display:flex;align-items:center;gap:8px;font-size:12.5px;min-height:31px}.hr label{width:105px;display:flex;gap:7px;align-items:center;cursor:pointer}
+  .hr input[type=time]{background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 5px;font-size:12px;width:114px;font-family:inherit}@media(max-width:600px){.hr{gap:4px}.hr label{width:92px}.hr input[type=time]{width:94px;padding:3px 2px}.hr input::-webkit-calendar-picker-indicator{display:none}}
+  .pkg{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;cursor:pointer}.pkg small{display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px}
+  .hg>label{color:var(--text)!important}
+  .pick2{display:grid;grid-template-columns:1fr 1fr;gap:8px}@media(max-width:520px){.pick2{grid-template-columns:1fr}}
+  .field label.opt{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--border);border-radius:6px;padding:8px 10px;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--text);margin:0;cursor:pointer}
+  .field label.opt input{width:auto;margin:2px 0 0}.opt small{display:block;color:var(--text-muted);font-size:11px;margin-top:2px}
+  .opt:has(:checked){border-color:var(--accent)!important}
+  .checks{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px}.field .checks label{display:flex;gap:7px;align-items:center;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--text);margin:0}.field .checks input{width:auto}
+  @media(max-width:600px){table.list th:nth-child(3),table.list td:nth-child(3),table.list th:nth-child(4),table.list td:nth-child(4){display:none}#fd-rows td:first-child{min-width:0}table.list th,table.list td{padding:7px 6px}table.list td .badge{margin-left:0}.actions-cell button{display:block;width:100%;margin:3px 0!important}}
+  .sub{margin-top:6px}.sub[hidden]{display:none}
+  .preview{font-size:12px;color:var(--text-muted);line-height:1.5}
+  .modal{max-width:520px}
+  html[data-theme="light"] input[type=time],html[data-theme="light"] input[type=date]{color-scheme:light}
+  .field select.sub, .field .sub { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -149,6 +187,50 @@
 <div class="panel-host">
   <div class="panel">
 
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab on" id="t-firm" role="tab" aria-selected="true" aria-controls="p-firm">The firm</button>
+      <button type="button" class="tab" id="t-people" role="tab" aria-selected="false" aria-controls="p-people">Each person</button>
+    </div>
+
+    <div id="p-firm" role="tabpanel">
+      <div id="fd-msg"></div>
+      <div id="fd-body" hidden>
+        <div class="section">
+          <div class="section-header"><h2>Firm hours</h2></div>
+          <p class="section-note">When the firm opens and closes on an ordinary day. A message held in the evening goes out at opening time. These hours don't limit bookings; each person's own hours do that.</p>
+          <div class="hrs" id="fd-hours"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-header">
+            <h2>Closed &amp; quiet days</h2>
+            <div class="right"><button class="btn primary" id="fd-new" type="button">+ Add day</button></div>
+          </div>
+          <p class="section-note"><b>Closed</b>: nobody can be booked, and nothing automated goes out except instant replies, such as login codes and booking confirmations, and critical alerts.
+            <b>Quiet</b>: the firm works. Appointment reminders and staff emails go; other automated messages wait.</p>
+          <div class="scroll"><table class="list">
+            <thead><tr><th>Name</th><th>When</th><th>Hours</th><th>Next</th><th></th></tr></thead>
+            <tbody id="fd-rows"></tbody>
+          </table></div>
+          <div class="sunset" id="fd-sunset">Days that follow the sun close <input id="fd-before" type="number" min="0" max="180" aria-label="Minutes before sunset"> minutes before sunset and reopen <input id="fd-after" type="number" min="0" max="180" aria-label="Minutes after sunset"> minutes after sunset<span class="muted" id="fd-place"></span>. <span class="muted" id="fd-sunnext"></span></div>
+        </div>
+
+        <div class="section">
+          <div class="section-header"><h2>The coming year</h2>
+            <div class="right legend"><span><i class="k closed"></i>Closed</span><span><i class="k eve"></i>Closes that evening</span><span><i class="k quiet"></i>Quiet</span></div></div>
+          <p class="section-note" id="fd-sum"></p>
+          <div class="months" id="fd-months"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-header"><h2>Holiday calendars</h2></div>
+          <p class="section-note">Turn on a calendar to pick holidays from it. Its dates are then looked up and kept two years ahead by themselves.</p>
+          <div id="fd-calendars"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="p-people" role="tabpanel" hidden>
     <!-- ── 1. Weekly hours ──────────────────────────────────── -->
     <div class="section">
       <div class="section-header">
@@ -184,26 +266,16 @@
       <div id="ab-region"></div>
     </div>
 
-    <!-- ── 3. Firm closures ─────────────────────────────────── -->
-    <div class="section">
-      <div class="section-header">
-        <h2>Firm closures</h2>
-        <div class="right">
-          <label class="toggle-all"><input type="checkbox" id="fb-all"> show past</label>
-          <button class="btn primary" id="fb-new">+ Add closure</button>
-        </div>
-      </div>
-      <p class="section-note">
-        Blocks <b>every</b> provider. Shabbos / Yom Tov rows are regenerated monthly
-        from Hebcal — their times are not editable (an edit would be overwritten on
-        the next run); deactivate/reactivate is allowed and survives regeneration.
-        Manual closures are fully editable.
-      </p>
-      <div id="fb-region"></div>
     </div>
 
   </div>
 </div>
+
+<div class="savebar" id="fd-bar" hidden>
+  <div id="fd-diff" role="status"></div>
+  <div class="right"><button class="btn" id="fd-undo" type="button">Undo changes</button><button class="btn primary" id="fd-save" type="button">Save</button></div>
+</div>
+<div class="pop" id="fd-pop" role="dialog" aria-label="About this day" hidden></div>
 
 <!-- ── Weekly-hours editor ──────────────────────────────────── -->
 <div class="modal-backdrop" id="ua-backdrop">
@@ -270,27 +342,31 @@
   </div>
 </div>
 
-<!-- ── Manual-closure editor ────────────────────────────────── -->
-<div class="modal-backdrop" id="fb-backdrop">
-  <div class="modal">
-    <h3 id="fb-title">Add closure</h3>
-    <div class="modal-err" id="fb-err"></div>
-    <div class="field">
-      <label for="fb-f-start">From</label>
-      <input type="datetime-local" id="fb-f-start">
+<!-- ── Closed / quiet day editor ────────────────────────────── -->
+<div class="modal-backdrop" id="fd-backdrop">
+  <div class="modal" role="dialog" aria-labelledby="fd-title">
+    <h3 id="fd-title">Add day</h3>
+    <div class="modal-err" id="fd-err"></div>
+    <div class="field"><label for="fd-f-name">Name</label><input id="fd-f-name" maxlength="120" placeholder="Independence Day"></div>
+    <div class="field"><label>On this day the firm is</label>
+      <div class="pick2">
+        <label class="opt"><input type="radio" name="fd-eff" value="closed"><span><b>Closed</b><small>No bookings; only instant replies and critical alerts go</small></span></label>
+        <label class="opt"><input type="radio" name="fd-eff" value="quiet"><span><b>Quiet</b><small>Bookings, reminders and staff emails go on</small></span></label>
+      </div></div>
+    <div class="field"><label for="fd-f-type">When</label><select id="fd-f-type"></select></div>
+    <div id="fd-when"></div>
+    <div id="fd-hoursrow">
+      <div class="field"><label for="fd-f-hours">Hours</label><select id="fd-f-hours">
+        <option value="day">All day, midnight to midnight</option>
+        <option value="sun">From sunset the day before until after sunset</option>
+        <option value="fixed">Set hours</option></select></div>
+      <div class="grid2" id="fd-fixed">
+        <div class="field"><label for="fd-f-eve">Begins the day before at</label><input type="time" id="fd-f-eve"><div class="hint">Blank: midnight</div></div>
+        <div class="field"><label for="fd-f-end">Ends at</label><input type="time" id="fd-f-end"><div class="hint">Blank: midnight</div></div>
+      </div>
     </div>
-    <div class="field">
-      <label for="fb-f-end">To</label>
-      <input type="datetime-local" id="fb-f-end">
-    </div>
-    <div class="field">
-      <label for="fb-f-label">Label (optional)</label>
-      <input type="text" id="fb-f-label" maxlength="120" placeholder="Office closed — holiday">
-    </div>
-    <div class="modal-actions">
-      <button class="btn" id="fb-cancel" type="button">Cancel</button>
-      <button class="btn primary" id="fb-save" type="button">Save</button>
-    </div>
+    <div class="field preview" id="fd-next"></div>
+    <div class="modal-actions"><button class="btn" id="fd-cancel" type="button">Cancel</button><button class="btn primary" id="fd-ok" type="button">Done</button></div>
   </div>
 </div>
 
@@ -308,10 +384,8 @@ const state = {
   providers: [],           // [{id, name}] — does_appts users
   ua: [],                  // current provider's user_availability rows
   ab: [],                  // current provider's availability_blocks rows
-  fb: [],                  // firm_blocks rows
   uaEditingId: null,
   abEditingId: null,
-  fbEditingId: null,
 };
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -321,7 +395,7 @@ const E = (id) => document.getElementById(id);
 function esc(s) {
   const d = document.createElement('div');
   d.textContent = s == null ? '' : String(s);
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');   // also safe inside an attribute
 }
 function showToast(msg) {
   const t = E('toast');
@@ -655,113 +729,336 @@ async function deleteAB(id) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 3. Firm closures
+// 3. The firm: hours, closed & quiet days (/api/closed-days)
+//
+// `fd.cur` is the list being edited. Every change is sent to /preview, which
+// answers what the year looks like with it, so what is drawn here is what the
+// engine would do. Nothing is stored until Save.
 // ─────────────────────────────────────────────────────────────
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const NTH = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', 5: 'fifth', '-1': 'last' };
+const fd = { saved: null, view: null, cur: null, problem: null, retry: false, picked: null, editing: null, turn: 0, peekTurn: 0, busy: false };
+const LIST = ['rules', 'hours', 'before', 'after', 'calendars'];
+const listOf = (v) => JSON.parse(JSON.stringify(Object.fromEntries(LIST.map(k => [k, v[k]]))));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const dateOf = (s) => new Date(s + 'T12:00:00Z');
+const addDays = (s, n) => { const d = dateOf(s); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const sayDay = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => dateOf(s).toLocaleDateString('en-US', { ...o, timeZone: 'UTC' });
+const last = () => addDays(fd.view.today, 364);
+const sunny = (r) => r.effect === 'closed' && !r.fixed && !!(r.eve || r.end);
+const mayEdit = () => !!(fd.view && fd.view.can_edit);
 
-async function loadFB() {
-  const region = E('fb-region');
-  const all = E('fb-all').checked ? '?all=1' : '';
+async function loadFirm() {
+  E('fd-msg').innerHTML = '';
   try {
-    const data = await api(`/api/firm-blocks${all}`, 'GET');
-    state.fb = data.rows || [];
-    renderFB();
+    fd.saved = fd.view = await api('/api/closed-days', 'GET');
+    fd.cur = listOf(fd.saved);
+    fd.problem = null;
+    E('fd-body').hidden = false;
+    drawFirm();
   } catch (err) {
-    region.innerHTML = `<div class="inline-error">Failed to load closures: ${esc(err.message)}</div>`;
+    E('fd-body').hidden = true;
+    E('fd-msg').innerHTML = `<div class="inline-error">Failed to load the closed days: ${esc(err.message)}</div>`;
   }
 }
 
-function renderFB() {
-  const region = E('fb-region');
-  const rows = state.fb;
-  const body = rows.length === 0
-    ? `<tr class="empty-row"><td colspan="5">No ${E('fb-all').checked ? '' : 'upcoming '}closures.</td></tr>`
-    : rows.map(r => {
-      const isManual = r.source === 'manual';
-      return `
-      <tr class="${r.active ? '' : 'inactive'}">
-        <td>${fmtDT(r.block_start)} <span class="muted">→</span> ${fmtDT(r.block_end)}</td>
-        <td>${esc(r.label || '')}</td>
-        <td><span class="badge ${esc(r.source)}">${esc(r.source.replace('_', ' '))}</span></td>
-        <td>${statusBadge(r.active)}</td>
-        <td class="actions-cell">
-          ${isManual ? `<button data-action="edit" data-id="${r.id}">Edit</button>` : ''}
-          <button data-action="toggle" data-id="${r.id}" class="${r.active ? 'danger' : ''}"
-                  ${isManual ? '' : 'title="Shabbos/Yom Tov times come from Hebcal — only on/off is editable; the setting survives regeneration."'}
-          >${r.active ? 'Deactivate' : 'Activate'}</button>
-        </td>
-      </tr>`;
+/** Ask what a list would do; on success it becomes the one shown. Throws the refusal. */
+async function tryList(list) {
+  const turn = ++fd.turn;
+  fd.retry = false;
+  const v = await api('/api/closed-days/preview', 'POST', { list });
+  if (turn !== fd.turn) return;       // a later change is already on its way
+  fd.cur = listOf(v); fd.view = { ...v, stamp: fd.saved.stamp }; fd.problem = null;
+  drawFirm();
+}
+/** A change made in place: shown at once, and marked when the server refuses it. */
+async function change(fn) {
+  const list = JSON.parse(JSON.stringify(fd.cur));
+  fn(list);
+  fd.cur = list;
+  drawBar();
+  const turn = fd.turn + 1;
+  try { await tryList(list); } catch (err) {
+    if (turn !== fd.turn) return;
+    fd.problem = err.message || 'This change could not be checked.';
+    drawFirm();
+  }
+}
+
+function whenText(r) {
+  const w = r.when;
+  if (w.type === 'weekly') return `Every ${WEEKDAYS[w.weekday]}`;
+  if (w.type === 'yearly') return `${MONTHS[w.month - 1]} ${w.day}`;
+  if (w.type === 'nth') return `The ${NTH[w.nth]} ${WEEKDAYS[w.weekday]} of ${MONTHS[w.month - 1]}`;
+  if (w.type === 'dates') {
+    const y = { month: 'short', day: 'numeric', year: 'numeric' };
+    return (w.to && w.to !== w.from ? `${sayDay(w.from, y)} to ${sayDay(w.to, y)}` : sayDay(w.from, y)) + ', once';
+  }
+  const cal = fd.view.catalog[w.calendar];
+  const whole = cal && Object.entries(cal.groups).find(([, l]) => l.length > 1 && l.length === w.days.length && l.every(d => w.days.includes(d)));
+  if (whole) return `Every day of ${whole[0]}`;
+  return w.days.length < 4 ? w.days.join(', ') : `${w.days.length} days of the ${cal ? cal.title : w.calendar}`;
+}
+const hoursText = (r) => (r.effect !== 'closed' || (!r.eve && !r.end) ? 'All day'
+  : sunny(r) ? 'Follows sunset'
+  : `${r.eve ? fmtTime12(r.eve) + ' the day before' : 'Midnight'} to ${r.end ? fmtTime12(r.end) : 'midnight'}`);
+
+function drawFirm() {
+  const v = fd.view, c = fd.cur, ro = mayEdit() ? '' : 'disabled';
+  const say = [];
+  if (v.broken) say.push(`The stored list cannot be read (${v.broken}). ${c.rules.length ? 'This is the last good copy; check it and save it.' : 'Put the days in again and save.'}`);
+  if (v.warning) say.push(v.warning);
+  E('fd-msg').innerHTML = say.map(x => `<div class="inline-error">${esc(x)}</div>`).join('')
+    + (mayEdit() ? '' : '<p class="section-note">You can see these. Changing them needs permission to edit the firm\'s settings.</p>');
+  E('fd-new').hidden = !mayEdit();
+
+  if (!E('fd-hours').contains(document.activeElement) || document.activeElement.type === 'checkbox') {
+    const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.open : undefined;
+    E('fd-hours').innerHTML = WEEKDAYS.map((d, i) => {
+      const h = c.hours[i];
+      return `<div class="hr"><label><input type="checkbox" data-open="${i}" ${h ? 'checked' : ''} ${ro}>${d}</label>${h
+        ? `<input type="time" aria-label="${d} opens" data-hour="${i},0" value="${h[0]}" ${ro}> to <input type="time" aria-label="${d} closes" data-hour="${i},1" value="${h[1]}" ${ro}>`
+        : '<span class="muted">Not open</span>'}</div>`;
     }).join('');
+    if (at !== undefined) E('fd-hours').querySelector(`[data-open="${at}"]`).focus();
+  }
 
-  region.innerHTML = `
-    <table class="list">
-      <thead><tr><th>When</th><th>Label</th><th>Source</th><th>Status</th><th></th></tr></thead>
-      <tbody>${body}</tbody>
-    </table>`;
+  E('fd-rows').innerHTML = c.rules.map((r, i) => {
+    const n = v.next[r.id];
+    return `<tr><td><b>${esc(r.name)}</b> <span class="badge ${r.effect}">${r.effect}</span></td><td>${esc(whenText(r))}</td><td>${esc(hoursText(r))}</td>
+      <td class="muted">${n ? sayDay(n) : 'Not in the coming year'}</td>
+      <td class="actions-cell">${mayEdit() ? `<button data-edit="${i}" type="button">Edit</button><button data-remove="${i}" class="danger" type="button">Remove</button>` : ''}</td></tr>`;
+  }).join('') || '<tr class="empty-row"><td colspan="5">No closed or quiet days. Automated messages go out every day of the year.</td></tr>';
 
-  region.querySelectorAll('button[data-action]').forEach(btn => {
-    const id = Number(btn.dataset.id);
-    btn.addEventListener('click', () => {
-      if (btn.dataset.action === 'edit') openFBEditor(id);
-      else toggleFB(id);
-    });
-  });
+  E('fd-sunset').hidden = !c.rules.some(sunny);
+  for (const k of ['before', 'after']) {
+    const el = E('fd-' + k);
+    if (document.activeElement !== el) el.value = c[k];
+    el.disabled = !mayEdit();
+  }
+  E('fd-place').textContent = v.zip ? ` (ZIP ${v.zip}, from the firm's address)` : '';
+  const dusk = Object.keys(v.days).sort().find(s => { const o = v.days[s], r = c.rules.find(x => x.id === o.id); return o.effect === 'closed' && o.eve && r && sunny(r) && s > v.today; });
+  E('fd-sunnext').textContent = dusk ? `Next: ${sayDay(addDays(dusk, -1))} at ${fmtTime12(v.days[dusk].eve)}.` : '';
+
+  const days = Object.keys(v.days).filter(s => s <= last()), shut = days.filter(s => v.days[s].effect === 'closed').length, quiet = days.length - shut;
+  E('fd-sum').textContent = `${shut} closed day${shut === 1 ? '' : 's'} and ${quiet} quiet day${quiet === 1 ? '' : 's'} through ${sayDay(last(), { month: 'long', day: 'numeric', year: 'numeric' })}. Click a day for details.`;
+  let html = '', first = v.today.slice(0, 8) + '01';
+  for (let k = 0; k < 13; k++) {
+    const y = +first.slice(0, 4), mo = +first.slice(5, 7) - 1;
+    let g = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<span>${x}</span>`).join('') + '<span></span>'.repeat(dateOf(first).getUTCDay());
+    let s = first;
+    for (; +s.slice(5, 7) - 1 === mo; s = addDays(s, 1)) {
+      const out = s < v.today || s > last(), o = out ? null : v.days[s], t = v.days[addDays(s, 1)];
+      const eve = !out && t && t.effect === 'closed' && t.eve && !(o && o.effect === 'closed');
+      g += `<button type="button" class="d ${out ? 'past' : ''} ${o ? o.effect : ''} ${eve ? 'eve' : ''} ${s === fd.picked ? 'sel' : ''}" data-day="${s}" ${out ? 'disabled' : ''}
+        aria-label="${sayDay(s)}${o ? `, ${o.effect}, ${esc(o.name)}` : eve ? ', closes that evening' : ''}">${+s.slice(8)}</button>`;
+    }
+    html += `<div class="m"><h4>${MONTHS[mo]} ${y}</h4><div class="g">${g}</div></div>`;
+    first = s;
+  }
+  E('fd-months').innerHTML = html;
+
+  E('fd-calendars').innerHTML = Object.entries(v.catalog).map(([k, cal]) => {
+    const on = c.calendars.includes(k), used = c.rules.filter(r => r.when.type === 'calendar' && r.when.calendar === k).map(r => r.name);
+    return `<label class="pkg"><input type="checkbox" data-cal="${k}" ${on ? 'checked' : ''} ${ro || (on && used.length ? 'disabled' : '')}><span><b>${esc(cal.title)}</b><small>${on
+      ? (used.length ? `On. Used by ${esc(used.join(', '))}; remove that first to turn it off.` : 'On. No day uses it yet.')
+      : `Off. It has ${esc(Object.keys(cal.groups).join(', '))}.`}</small></span></label>`;
+  }).join('');
+  drawPop();
+  drawBar();
 }
 
-function openFBEditor(id) {
-  state.fbEditingId = id || null;
-  const r = id ? state.fb.find(x => x.id === id) : null;
-  E('fb-title').textContent = r ? 'Edit closure' : 'Add closure';
-  E('fb-f-start').value = r ? toLocalInput(r.block_start) : '';
-  E('fb-f-end').value   = r ? toLocalInput(r.block_end)   : '';
-  E('fb-f-label').value = r && r.label ? r.label : '';
-  E('fb-err').classList.remove('show');
-  E('fb-backdrop').classList.add('open');
+function drawBar() {
+  const dirty = !same(fd.cur, listOf(fd.saved)) || (fd.saved.broken && mayEdit() && fd.cur.rules.length > 0);
+  E('fd-bar').hidden = !dirty;
+  if (!dirty) return;
+  const a = fd.saved.days, b = fd.view.days, n = { open: 0, closed: 0, quiet: 0 };
+  for (let s = fd.view.today; s <= last(); s = addDays(s, 1)) {
+    const x = a[s] ? a[s].effect : 'open', y = b[s] ? b[s].effect : 'open';
+    if (x !== y) n[y]++;
+  }
+  const x = [];
+  if (n.closed) x.push(`${n.closed} more day${n.closed > 1 ? 's' : ''} closed`);
+  if (n.quiet) x.push(`${n.quiet} more quiet`);
+  if (n.open) x.push(`<b>${n.open} day${n.open > 1 ? 's' : ''} will no longer be closed or quiet</b>`);
+  E('fd-diff').innerHTML = fd.problem ? `<b>Not saved.</b> ${esc(fd.problem)}`
+    : `Not saved yet. ${x.length ? 'In the coming year: ' + x.join(', ') + '.' : 'The closed and quiet days stay the same.'}<br><span class="muted">Messages already waiting are checked against the new list when they are due. Appointments already booked stay booked.</span>`;
+  E('fd-save').disabled = fd.busy || (!!fd.problem && !fd.retry);
 }
 
-async function saveFB() {
-  const payload = {
-    block_start: E('fb-f-start').value,
-    block_end:   E('fb-f-end').value,
-    label:       E('fb-f-label').value.trim() || null,
-  };
-  if (!payload.block_start || !payload.block_end) return fbErr('From and to are required.');
-  if (payload.block_end <= payload.block_start)   return fbErr('To must be after from.');
-  const btn = E('fb-save');
-  btn.disabled = true;
+async function saveFirm() {
+  fd.busy = true; fd.retry = false; drawBar();
   try {
-    if (state.fbEditingId) await api(`/api/firm-blocks/${state.fbEditingId}`, 'PATCH', payload);
-    else await api('/api/firm-blocks', 'POST', payload);
-    E('fb-backdrop').classList.remove('open');
+    await tryList(fd.cur);
+    fd.saved = fd.view = await api('/api/closed-days', 'PUT', { list: fd.cur, stamp: fd.saved.stamp });
+    fd.cur = listOf(fd.saved);
     showToast('Saved');
-    await loadFB();
   } catch (err) {
-    fbErr(err.message || 'Save failed.');
+    fd.problem = err.message || 'Save failed.';
+    fd.retry = !(err.status >= 400 && err.status < 500);
   } finally {
-    btn.disabled = false;
+    fd.busy = false; drawFirm();
   }
 }
-function fbErr(msg) { const el = E('fb-err'); el.textContent = msg; el.classList.add('show'); }
 
-async function toggleFB(id) {
-  const r = state.fb.find(x => x.id === id);
-  if (!r) return;
-  if (r.active && r.source !== 'manual') {
-    const ok = await confirmSwal({
-      title: `Deactivate ${r.source.replace('_', ' ')} closure?`,
-      html: `<b>${esc(r.label || '')}</b><br>${fmtDT(r.block_start)} → ${fmtDT(r.block_end)}<br>` +
-            `<span style="color:var(--text-muted);font-size:12px">The booking engine will offer slots during it. ` +
-            `The setting survives Hebcal regeneration.</span>`,
-      confirmText: 'Deactivate',
+// ── The day popup ───────────────────────────────────────────
+function drawPop() {
+  const pop = E('fd-pop'), s = fd.picked;
+  if (!s) { pop.hidden = true; return; }
+  const v = fd.view, c = fd.cur, o = v.days[s], t = v.days[addDays(s, 1)], prev = v.days[addDays(s, -1)];
+  const lines = [], h = c.hours[dateOf(s).getUTCDay()];
+  let r = o ? c.rules.find(x => x.id === o.id) : null;
+  if (o && o.effect === 'closed') {
+    const runs = t && t.effect === 'closed' && (!o.end || (t.eve && t.eve <= o.end));
+    lines.push(`<b>${esc(o.name)}</b>: closed${o.eve && !(prev && prev.effect === 'closed') ? ` since ${fmtTime12(o.eve)} the day before` : ''}${runs ? ', and into the next day' : o.end ? `, until ${fmtTime12(o.end)}` : ', until midnight'}.`);
+    if (o.quietName) lines.push(`Also ${esc(o.quietName)}, a quiet day.`);
+  } else {
+    if (o) lines.push(`<b>${esc(o.name)}</b>: quiet all day. Reminders go; other automated messages wait.`);
+    const eve = t && t.effect === 'closed' ? t.eve : null;
+    lines.push(!h ? 'The firm is not open on this weekday.' : eve && eve <= h[0] ? 'The firm does not open.' : `The firm is open ${fmtTime12(h[0])} to ${fmtTime12(eve && eve < h[1] ? eve : h[1])}.`);
+    if (eve) { r = r || c.rules.find(x => x.id === t.id); lines.push(`<b>${esc(t.name)}</b> begins at ${fmtTime12(eve)}.`); }
+    if (!o && !eve) lines.push('Everything goes out.');
+  }
+  pop.innerHTML = `<h4>${sayDay(s, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</h4>${lines.map(x => `<p>${x}</p>`).join('')}`
+    + (!mayEdit() ? '' : r ? `<button class="btn small" type="button" id="fd-pop-edit">Edit ${esc(r.name)}</button>` : '<button class="btn small" type="button" id="fd-pop-add">Add this day</button>');
+  pop.hidden = false;
+  const b = document.querySelector(`[data-day="${s}"]`).getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.left + b.width / 2 - w / 2)) + 'px';
+  pop.style.top = (b.bottom + ht + 12 < innerHeight ? b.bottom + 6 : Math.max(8, b.top - ht - 6)) + 'px';
+  if (!mayEdit()) return;
+  if (r) E('fd-pop-edit').onclick = () => { const i = c.rules.indexOf(r); unpick(); openDay(i); };
+  else E('fd-pop-add').onclick = () => { unpick(); openDay(null, s); };
+}
+const unpick = () => { if (fd.picked) { fd.picked = null; drawFirm(); } };
+
+// ── The day editor ──────────────────────────────────────────
+const options = (list, v) => list.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
+function drawWhen(w) {
+  const t = E('fd-f-type').value, days = WEEKDAYS.map((x, i) => [i, x]), months = MONTHS.map((x, i) => [i + 1, x]);
+  const cal = t.startsWith('calendar:') ? t.slice(9) : null;
+  w = w && w.type === (cal ? 'calendar' : t) ? w : {};
+  const or = (x, d) => (x === undefined ? d : x);
+  E('fd-when').innerHTML = cal
+    ? Object.entries(fd.view.catalog[cal].groups).map(([g, l]) => `<div class="field hg"><label>${esc(g)}</label><div class="checks">${l.map(d =>
+        `<label><input type="checkbox" value="${esc(d)}" ${w.days && w.days.includes(d) ? 'checked' : ''}>${esc(d)}</label>`).join('')}</div></div>`).join('')
+      + '<div class="field"><div class="hint">To treat some differently, such as Chol Hamoed as quiet, add them as a separate day.</div></div>'
+    : {
+      weekly: () => `<div class="field"><label for="fd-w1">Day</label><select id="fd-w1">${options(days, or(w.weekday, 6))}</select></div>`,
+      yearly: () => `<div class="grid2"><div class="field"><label for="fd-w1">Month</label><select id="fd-w1">${options(months, or(w.month, 1))}</select></div><div class="field"><label for="fd-w2">Day</label><input id="fd-w2" type="number" min="1" max="31" value="${or(w.day, 1)}"></div></div>`,
+      nth: () => `<div class="field"><label for="fd-w1">Which</label><select id="fd-w1">${options([[1, 'First'], [2, 'Second'], [3, 'Third'], [4, 'Fourth'], [5, 'Fifth'], [-1, 'Last']], or(w.nth, 1))}</select></div><div class="grid2"><div class="field"><label for="fd-w2">Weekday</label><select id="fd-w2">${options(days, or(w.weekday, 1))}</select></div><div class="field"><label for="fd-w3">Month</label><select id="fd-w3">${options(months, or(w.month, 1))}</select></div></div>`,
+      dates: () => `<div class="grid2"><div class="field"><label for="fd-w1">From</label><input id="fd-w1" type="date" value="${or(w.from, '')}"></div><div class="field"><label for="fd-w2">Through (optional)</label><input id="fd-w2" type="date" value="${or(w.to, '')}"></div></div>`,
+    }[t]();
+}
+function newId(name) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'day';
+  let id = base;
+  for (let n = 2; fd.cur.rules.some(r => r.id === id); n++) id = `${base}_${n}`;
+  return id;
+}
+function readDay() {
+  const t = E('fd-f-type').value, v = (k) => E(k).value, n = (k) => (v(k) === '' ? null : Number(v(k)));
+  const old = fd.editing != null ? fd.cur.rules[fd.editing] : null, name = v('fd-f-name').trim();
+  const effect = document.querySelector('[name=fd-eff]:checked').value;
+  const when = t.startsWith('calendar:') ? { type: 'calendar', calendar: t.slice(9), days: [...document.querySelectorAll('#fd-when .checks :checked')].map(x => x.value) } : {
+    weekly: () => ({ type: t, weekday: n('fd-w1') }),
+    yearly: () => ({ type: t, month: n('fd-w1'), day: n('fd-w2') }),
+    nth: () => ({ type: t, month: n('fd-w3'), weekday: n('fd-w2'), nth: n('fd-w1') }),
+    dates: () => ({ type: t, from: v('fd-w1'), ...(v('fd-w2') ? { to: v('fd-w2') } : {}) }),
+  }[t]();
+  const r = { id: old ? old.id : newId(name), name, effect, when };
+  const how = effect === 'closed' ? v('fd-f-hours') : 'day';
+  // The written hours of a day that follows the sun serve only where no sunset is known.
+  if (how === 'sun') { r.eve = old && sunny(old) && old.eve ? old.eve : '18:00'; r.end = old && sunny(old) && old.end ? old.end : '22:00'; }
+  if (how === 'fixed') { if (v('fd-f-eve')) r.eve = v('fd-f-eve'); if (v('fd-f-end')) r.end = v('fd-f-end'); r.fixed = true; }
+  return r;
+}
+function dayProblem(r) {
+  const w = r.when;
+  if (!r.name) return 'Give the day a name.';
+  if (w.type === 'yearly') {
+    const most = new Date(Date.UTC(2028, w.month, 0)).getUTCDate();
+    if (!(w.day >= 1 && w.day <= most)) return `${MONTHS[w.month - 1]} has no day ${w.day === null ? '' : w.day}.`.replace(' .', '.');
+  }
+  if (w.type === 'dates' && !w.from) return 'Pick a date.';
+  if (w.type === 'dates' && w.to && w.to < w.from) return 'The last day is before the first.';
+  if (w.type === 'calendar' && !w.days.length) return 'Pick at least one holiday.';
+  return null;
+}
+const dayErr = (m) => { E('fd-err').textContent = m || ''; E('fd-err').classList.toggle('show', !!m); };
+function peek() {
+  E('fd-hoursrow').hidden = document.querySelector('[name=fd-eff]:checked').value !== 'closed';
+  E('fd-fixed').hidden = E('fd-f-hours').value !== 'fixed';
+  dayErr('');
+  clearTimeout(peek._t);
+  const turn = ++fd.peekTurn, r = readDay();
+  E('fd-next').textContent = '';
+  if (dayProblem({ ...r, name: 'x' })) return;
+  peek._t = setTimeout(async () => {
+    try {
+      const v = await api('/api/closed-days/preview', 'POST', { list: listOf(fd.view), rule: { ...r, id: 'peek', name: r.name || 'x' } });
+      if (turn === fd.peekTurn) E('fd-next').textContent = v.rule_next.length ? `Next: ${v.rule_next.map(d => sayDay(d)).join(', ')}.` : 'Does not fall in the coming year.';
+    } catch (err) { if (turn === fd.peekTurn) dayErr(err.message); }
+  }, 250);
+}
+function openDay(i, date) {
+  fd.editing = i;
+  const r = i != null ? fd.cur.rules[i] : { name: '', effect: 'quiet', when: date ? { type: 'dates', from: date } : { type: 'yearly' } };
+  E('fd-title').textContent = i != null ? `Edit ${r.name}` : 'Add day';
+  E('fd-f-type').innerHTML = options([['yearly', 'The same date every year'], ['nth', 'A weekday of a month (like the last Monday of May)'], ['weekly', 'Every week'],
+    ...fd.cur.calendars.map(k => [`calendar:${k}`, fd.view.catalog[k].title]), ['dates', 'One time only']], r.when.type === 'calendar' ? `calendar:${r.when.calendar}` : r.when.type);
+  E('fd-f-name').value = r.name;
+  document.querySelector(`[name=fd-eff][value=${r.effect}]`).checked = true;
+  E('fd-f-hours').value = !r.eve && !r.end ? 'day' : sunny(r) ? 'sun' : 'fixed';
+  E('fd-f-eve').value = r.fixed && r.eve ? r.eve : ''; E('fd-f-end').value = r.fixed && r.end ? r.end : '';
+  drawWhen(r.when);
+  peek();
+  E('fd-backdrop').classList.add('open');
+  E('fd-f-name').focus();
+}
+const closeDay = () => { fd.peekTurn++; E('fd-backdrop').classList.remove('open'); };
+async function doneDay() {
+  const r = readDay(), bad = dayProblem(r);
+  if (bad) return dayErr(bad);
+  const list = JSON.parse(JSON.stringify(fd.cur));
+  if (fd.editing != null) list.rules[fd.editing] = r; else list.rules.push(r);
+  E('fd-ok').disabled = true;
+  try { await tryList(list); closeDay(); } catch (err) { dayErr(err.message || 'That could not be checked.'); } finally { E('fd-ok').disabled = false; }
+}
+
+function initFirm() {
+  for (const [a, b] of [['firm', 'people'], ['people', 'firm']]) {
+    E(`t-${a}`).addEventListener('click', () => {
+      E(`p-${a}`).hidden = false; E(`p-${b}`).hidden = true;
+      E(`t-${a}`).classList.add('on'); E(`t-${b}`).classList.remove('on');
+      E(`t-${a}`).setAttribute('aria-selected', 'true'); E(`t-${b}`).setAttribute('aria-selected', 'false');
+      unpick();
     });
-    if (!ok) return;
   }
-  try {
-    if (r.active) await api(`/api/firm-blocks/${id}`, 'DELETE');
-    else await api(`/api/firm-blocks/${id}`, 'PATCH', { active: 1 });
-    await loadFB();
-  } catch (err) {
-    showToast('Update failed: ' + (err.message || 'unknown error'));
-  }
+  E('fd-hours').addEventListener('change', e => {
+    const d = e.target.dataset;
+    if (d.open !== undefined) change(l => { l.hours[d.open] = e.target.checked ? ['09:00', '18:00'] : null; });
+    else if (e.target.value) { const [i, k] = d.hour.split(','); change(l => { l.hours[i][k] = e.target.value; }); }
+  });
+  for (const k of ['before', 'after']) E('fd-' + k).addEventListener('change', e => { if (e.target.value !== '') change(l => { l[k] = Number(e.target.value); }); });
+  E('fd-calendars').addEventListener('change', e => { const k = e.target.dataset.cal; change(l => { l.calendars = e.target.checked ? [...l.calendars, k].sort() : l.calendars.filter(x => x !== k); }); });
+  E('fd-rows').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.edit !== undefined) openDay(Number(b.dataset.edit));
+    else change(l => { l.rules.splice(Number(b.dataset.remove), 1); });
+  });
+  E('fd-months').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { fd.picked = b.dataset.day; drawFirm(); } });
+  E('fd-new').addEventListener('click', () => openDay(null));
+  E('fd-ok').addEventListener('click', doneDay);
+  E('fd-cancel').addEventListener('click', closeDay);
+  E('fd-backdrop').addEventListener('click', e => { if (e.target === E('fd-backdrop')) closeDay(); });
+  E('fd-backdrop').addEventListener('input', peek);
+  E('fd-f-type').addEventListener('change', () => { drawWhen(); peek(); });
+  E('fd-undo').addEventListener('click', () => { fd.turn++; if (fd.problem) return loadFirm(); fd.view = fd.saved; fd.cur = listOf(fd.saved); drawFirm(); });
+  E('fd-save').addEventListener('click', saveFirm);
+  document.querySelector('.panel-host').addEventListener('scroll', unpick);
+  window.addEventListener('resize', unpick);
+  document.addEventListener('click', e => { if (fd.picked && !e.target.closest('#fd-pop, [data-day]')) unpick(); });
 }
 
 // ── Init / boot ─────────────────────────────────────────────
@@ -776,22 +1073,23 @@ function wireModal(prefix, onSave) {
 function init() {
   wireModal('ua', saveUA);
   wireModal('ab', saveAB);
-  wireModal('fb', saveFB);
+  initFirm();
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    ['ua', 'ab', 'fb'].forEach(p => E(`${p}-backdrop`).classList.remove('open'));
+    ['ua', 'ab'].forEach(p => E(`${p}-backdrop`).classList.remove('open'));
+    closeDay();
+    unpick();
   });
 
   E('ua-provider').addEventListener('change', loadUA);
   E('ab-provider').addEventListener('change', loadAB);
   E('ab-all').addEventListener('change', loadAB);
-  E('fb-all').addEventListener('change', loadFB);
   E('ua-new').addEventListener('click', () => openUAEditor(null));
   E('ab-new').addEventListener('click', () => openABEditor(null));
-  E('fb-new').addEventListener('click', () => openFBEditor(null));
 
+  loadFirm();
   loadProviders()
-    .then(() => Promise.all([loadUA(), loadAB(), loadFB()]))
+    .then(() => Promise.all([loadUA(), loadAB()]))
     .catch(err => {
       E('ua-region').innerHTML = `<div class="inline-error">Failed to load providers: ${esc(err.message)}</div>`;
     });

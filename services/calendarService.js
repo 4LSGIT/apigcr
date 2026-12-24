@@ -43,10 +43,6 @@ const DEFAULT_TZ = process.env.FIRM_TIMEZONE || 'America/Detroit';
 // Configuration
 // ─────────────────────────────────────────────────────────────
 
-// Still read by services/firmBlocksService.js, which builds the booking
-// closures from Hebcal without the rule list.
-const YOM_TOV_HOLIDAYS = closedDays.CALENDARS.jewish.days;
-
 const HEBCAL_TIMEOUT_MS = 5000;
 
 // ─────────────────────────────────────────────────────────────
@@ -61,7 +57,7 @@ async function fetchHebcalEvents(startDate, endDate) {
   const start = moment.isMoment(startDate) ? startDate : moment(startDate);
   const end   = moment.isMoment(endDate)   ? endDate   : moment(endDate);
 
-  const url = `https://www.hebcal.com/hebcal?cfg=json&v=1&maj=on&min=on&mod=on` +
+  const url = `https://www.hebcal.com/hebcal?cfg=json&v=1&maj=on&min=on&mod=on&mf=on` +
               `&start=${start.format('YYYY-MM-DD')}&end=${end.format('YYYY-MM-DD')}`;
 
   const controller = new AbortController();
@@ -79,33 +75,18 @@ async function fetchHebcalEvents(startDate, endDate) {
   }
 }
 
-// The last answer, for a firm with nothing stored: not one call per message.
+// The last answer, for a range nothing stored reaches: not one call per message.
 const ASKED_TTL_MS = 6 * 60 * 60 * 1000;
 let asked = { key: null, items: null, at: 0 };
 
-/**
- * The Jewish holidays in a range: Hebcal's, else the ones already stored in
- * firm_blocks; `storedFirst` turns that around, for a caller that asks at every
- * send. Throws when neither can answer.
- */
-async function jewishHolidays(startDate, endDate, closures, storedFirst) {
-  const day = (v) => (moment.isMoment(v) ? v : moment(v)).format('YYYY-MM-DD');
-  const stored = () => closedHours.storedHolidays(closures, day(startDate), day(endDate));
-  const key = `${day(startDate)}|${day(endDate)}`;
-  if (storedFirst) {
-    const s = stored() || (asked.key === key && Date.now() - asked.at < ASKED_TTL_MS ? asked.items : null);
-    if (s) return s;
-  }
-  try {
-    const items = await fetchHebcalEvents(startDate, endDate);
-    asked = { key, items, at: Date.now() };
-    return items;
-  } catch (err) {
-    const s = storedFirst ? null : stored();
-    if (!s) throw err;
-    console.warn(`${err.message} — using the stored holiday dates`);
-    return s;
-  }
+/** The Jewish holidays in a range: the stored ones, else Hebcal's. Throws when neither can answer. */
+async function jewishHolidays(startStr, endStr, data) {
+  if (closedHours.covers(data, startStr, endStr) && data.holidays && data.holidays.jewish) return closedHours.itemsOf(data, 'jewish');
+  const key = `${startStr}|${endStr}`;
+  if (asked.key === key && Date.now() - asked.at < ASKED_TTL_MS) return asked.items;
+  const items = await fetchHebcalEvents(startStr, endStr);
+  asked = { key, items, at: Date.now() };
+  return items;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -141,26 +122,32 @@ async function loadRules() {
   throw unknown(why);
 }
 
+const dayStr = (v) => (moment.isMoment(v) ? v : moment(v)).format('YYYY-MM-DD');
+
 /**
  * The days off in a date range: Map 'YYYY-MM-DD' → { effect, name, weekly,
  * eve, end } (lib/closedDays.js expand). The dates are read off the moments
  * as they are written, so pass moments made from firm-local dates.
  */
-function buildRestrictedSet(startDate, endDate, events, rules) {
-  const day = (v) => (moment.isMoment(v) ? v : moment(v)).format('YYYY-MM-DD');
-  return closedDays.expand(rules, day(startDate), day(endDate), events);
+function buildRestrictedSet(startDate, endDate, events, rules, sun) {
+  return closedDays.expand(rules, dayStr(startDate), dayStr(endDate), events, sun);
 }
 
-/**
- * buildRestrictedSet over the firm's own rules, with the real hours of the
- * closures already worked out (closedHours.withStoredHours). Holiday dates are
- * asked for only if a rule needs them.
- */
-async function daysOff(startDate, endDate, { storedFirst = false } = {}) {
-  const rules    = await loadRules();
-  const closures = rules.length ? await closedHours.storedClosures() : [];
-  const events   = closedDays.usesCalendar(rules, 'jewish') ? await jewishHolidays(startDate, endDate, closures, storedFirst) : [];
-  return closedHours.withStoredHours(buildRestrictedSet(startDate, endDate, events, rules), closures);
+/** buildRestrictedSet over the firm's own rules, holiday dates and sunsets. */
+async function daysOff(startDate, endDate) {
+  const rules  = await loadRules();
+  const data   = closedHours.stored();
+  const events = closedDays.usesCalendar(rules, 'jewish') ? await jewishHolidays(dayStr(startDate), dayStr(endDate), data) : [];
+  const sun    = closedHours.sunOf(data);
+  if (closedHours.sunRunsOut(data) && rules.some(closedDays.followsSun)) await closedHours.sayNoSun();
+  return buildRestrictedSet(startDate, endDate, events, rules, sun);
+}
+
+/** When the firm opens on a day (Luxon DateTime), 'HH:MM', or null: no hours that weekday, or none stored. */
+function opensAt(d) {
+  const week = firmConfig.cfgJson('firm_hours');
+  const h = Array.isArray(week) ? week[d.weekday % 7] : null;
+  return Array.isArray(h) && /^([01]\d|2[0-3]):[0-5]\d$/.test(h[0]) ? h[0] : null;
 }
 
 /**
@@ -172,7 +159,7 @@ async function daysOff(startDate, endDate, { storedFirst = false } = {}) {
 async function openStates(from, days = 45) {
   const base = DateTime.fromJSDate(new Date(from), { zone: DEFAULT_TZ }).startOf('day');
   const str = (d) => d.toFormat('yyyy-LL-dd');
-  const off = await daysOff(moment(str(base.minus({ days: 1 }))), moment(str(base.plus({ days: days + 1 }))), { storedFirst: true });
+  const off = await daysOff(moment(str(base.minus({ days: 1 }))), moment(str(base.plus({ days: days + 1 }))));
   const at = (d, hhmm) => { const [hour, minute] = hhmm.split(':').map(Number); return d.set({ hour, minute }); };
   return (when) => {
     const t = DateTime.fromJSDate(new Date(when), { zone: DEFAULT_TZ });
@@ -777,5 +764,6 @@ module.exports = {
   isSlotRestricted,   // Follow-ups F3: the digest's firm-zone "office open at this slot" (isWorkday reads the server's zone)
   nextFriendlyTime,
   loadRules,
-  YOM_TOV_HOLIDAYS,
+  opensAt,
+  _reset: () => { asked = { key: null, items: null, at: 0 }; },   // tests
 };

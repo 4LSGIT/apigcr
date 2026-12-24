@@ -1,7 +1,7 @@
 // routes/api.availabilityAdmin.js
 //
 /**
- * Availability Admin CRUD — Scheduler Slice 8
+ * Availability Admin — Scheduler Slice 8
  *
  * Staff management API for the three availability-engine input tables that
  * were previously SQL-only. Backs public/availabilityManager.html. Plain
@@ -21,19 +21,8 @@
  *
  *   firm_blocks (firm-wide closures)
  *     GET    /api/firm-blocks                  upcoming by default, ?all=1 for history
- *     POST   /api/firm-blocks                  source FORCED 'manual', generated_for NULL
- *     PATCH  /api/firm-blocks/:id              manual rows: full edit. Generated rows
- *                                              (source != 'manual'): ONLY `active` —
- *                                              start/end/label would be silently clobbered
- *                                              by the next Hebcal regeneration
- *                                              (firmBlocksService upserts those columns on
- *                                              every run; `active` is never touched, so a
- *                                              deactivation survives regeneration).
- *     DELETE /api/firm-blocks/:id              SOFT, any row — NO hard option:
- *                                              hard-deleting a generated row would
- *                                              just be re-inserted (active=1) by the
- *                                              next Hebcal run; deactivation is the
- *                                              only durable off-switch.
+ *                                              Read only: they are made from the firm's
+ *                                              closed days (routes/api.closedDays.js).
  *
  * Soft delete is the default throughout (mirrors booking-views): the
  * availability engine reads active=1 only, so deactivation takes effect
@@ -412,24 +401,6 @@ router.delete('/api/availability-blocks/:id', jwtOrApiKey, async (req, res) => {
 // firm_blocks — firm-wide closures
 // ─────────────────────────────────────────────────────────────
 
-/** Validate manual-row content fields. Returns { values } or { error }. */
-function validateFBContent(v) {
-  const out = {};
-  out.block_start = normDateTime(v.block_start);
-  if (!out.block_start) return { error: 'block_start must be a datetime (YYYY-MM-DD HH:MM).' };
-  out.block_end = normDateTime(v.block_end);
-  if (!out.block_end) return { error: 'block_end must be a datetime (YYYY-MM-DD HH:MM).' };
-  if (out.block_end <= out.block_start) {
-    return { error: 'block_end must be after block_start.' };
-  }
-  if (v.label == null) out.label = null;
-  else {
-    const l = String(v.label).trim();
-    out.label = l ? l.slice(0, 120) : null;
-  }
-  return { values: out };
-}
-
 router.get('/api/firm-blocks', jwtOrApiKey, async (req, res) => {
   try {
     const params = [];
@@ -453,108 +424,6 @@ router.get('/api/firm-blocks', jwtOrApiKey, async (req, res) => {
     res.json({ status: 'success', rows });
   } catch (err) {
     console.error('GET /api/firm-blocks error:', err);
-    res.status(500).json({ status: 'error', message: err.message });
-  }
-});
-
-// POST: always a manual closure. source is FORCED 'manual' and generated_for
-// NULL — manual rows must stay structurally unreachable by the Hebcal
-// generator's upsert (its dedupe key is (source, generated_for)).
-router.post('/api/firm-blocks', jwtOrApiKey, async (req, res) => {
-  try {
-    const body = req.body || {};
-    const result = validateFBContent(body);
-    if (result.error) return err400(res, result.error);
-    const v = result.values;
-    const active = bool01(body.active === undefined ? 1 : body.active);
-    const [ins] = await req.db.query(
-      `INSERT INTO firm_blocks (block_start, block_end, label, source, generated_for, active)
-       VALUES (?, ?, ?, 'manual', NULL, ?)`,
-      [v.block_start, v.block_end, v.label, active]
-    );
-    res.json({ status: 'success', id: ins.insertId });
-  } catch (err) {
-    console.error('POST /api/firm-blocks error:', err);
-    res.status(500).json({ status: 'error', message: err.message });
-  }
-});
-
-// PATCH: manual rows get full content edit + active. Generated rows
-// (source != 'manual') accept ONLY `active` — their block_start/block_end/
-// label are overwritten by every Hebcal regeneration run, so an edit would
-// be silently clobbered; reject it loudly instead.
-router.patch('/api/firm-blocks/:id', jwtOrApiKey, async (req, res) => {
-  try {
-    const id = parseId(req.params.id);
-    if (!id) return err400(res, 'Invalid id');
-    const [[existing]] = await req.db.query(
-      `SELECT block_id,
-              DATE_FORMAT(block_start, '%Y-%m-%d %H:%i:%s') AS block_start,
-              DATE_FORMAT(block_end,   '%Y-%m-%d %H:%i:%s') AS block_end,
-              label, source, active
-         FROM firm_blocks WHERE block_id = ? LIMIT 1`, [id]
-    );
-    if (!existing) return res.status(404).json({ status: 'error', message: 'Block not found' });
-
-    const body = req.body || {};
-    const contentKeys = ['block_start', 'block_end', 'label'].filter(k => body[k] !== undefined);
-    const hasActive = body.active !== undefined;
-
-    if (!contentKeys.length && !hasActive) {
-      return err400(res, 'No updatable fields in request.');
-    }
-
-    if (existing.source !== 'manual' && contentKeys.length) {
-      return err400(res,
-        `This ${existing.source} block is regenerated monthly from Hebcal — its times and label ` +
-        `are not editable (an edit would be overwritten on the next run). ` +
-        `Only activate/deactivate is allowed; add a separate manual closure if you need different times.`);
-    }
-
-    const sets = [];
-    const vals = [];
-
-    if (contentKeys.length) {
-      // Merge + validate the full content set so cross-field rules hold.
-      const merged = {
-        block_start: body.block_start !== undefined ? body.block_start : existing.block_start,
-        block_end:   body.block_end   !== undefined ? body.block_end   : existing.block_end,
-        label:       body.label       !== undefined ? body.label       : existing.label,
-      };
-      const result = validateFBContent(merged);
-      if (result.error) return err400(res, result.error);
-      sets.push('block_start = ?', 'block_end = ?', 'label = ?');
-      vals.push(result.values.block_start, result.values.block_end, result.values.label);
-    }
-    if (hasActive) {
-      sets.push('active = ?');
-      vals.push(bool01(body.active));
-    }
-
-    await req.db.query(
-      `UPDATE firm_blocks SET ${sets.join(', ')} WHERE block_id = ?`,
-      [...vals, id]
-    );
-    res.json({ status: 'success' });
-  } catch (err) {
-    console.error('PATCH /api/firm-blocks/:id error:', err);
-    res.status(500).json({ status: 'error', message: err.message });
-  }
-});
-
-// Soft delete — any row (generated included: `active` is the one column the
-// Hebcal upsert never touches, so a deactivation survives regeneration).
-router.delete('/api/firm-blocks/:id', jwtOrApiKey, async (req, res) => {
-  try {
-    const id = parseId(req.params.id);
-    if (!id) return err400(res, 'Invalid id');
-    const [upd] = await req.db.query(
-      'UPDATE firm_blocks SET active = 0 WHERE block_id = ?', [id]
-    );
-    if (upd.affectedRows === 0) return res.status(404).json({ status: 'error', message: 'Block not found' });
-    res.json({ status: 'success' });
-  } catch (err) {
-    console.error('DELETE /api/firm-blocks/:id error:', err);
     res.status(500).json({ status: 'error', message: err.message });
   }
 });

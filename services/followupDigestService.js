@@ -33,7 +33,7 @@
  * OFFICE OPEN (`officeOpenAt`) is calendarService's firm-zone slot rule
  * (isSlotRestricted, the one nextBusinessDay uses) over the firm's own closed
  * days: all of the closed day, and the evening before one from its stored
- * sunset (firm_blocks), or the rule's fixed hour where none is stored. When the
+ * sunset, or the rule's fixed hour where none is stored. When the
  * days cannot be known (CLOSED_DAYS_UNKNOWN) the tick throws: nothing is sent
  * or recorded, and the next tick asks again.
  *

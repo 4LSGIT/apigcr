@@ -39,6 +39,16 @@ describe('which dates a rule names', () => {
     expect(dates(rule({ type: 'calendar', calendar: 'jewish', days: ['Pesach I', 'Rosh Hashana'] }), '2027-01-01', '2027-12-31', ev)).toEqual(['2027-04-22', '2027-10-02']);
     expect(cd.expand([YOM_TOV], '2027-10-01', '2027-10-31', ev).get('2027-10-02').name).toBe('Rosh Hashana 5788');
   });
+  test('a run of dates is one stretch: closed from the first eve to the last end', () => {
+    const r = rule({ type: 'dates', from: '2027-08-10', to: '2027-08-12' }, { eve: '17:00', end: '12:00', fixed: true });
+    expect(cd.stretches(cd.expand([r], '2027-08-01', '2027-08-31'))).toMatchObject([{ starts: '2027-08-09T17:00', ends: '2027-08-12T12:00' }]);
+    expect(cd.stretches(cd.expand([{ ...r, when: { type: 'dates', from: '2027-08-10' } }], '2027-08-01', '2027-08-31'))).toMatchObject([{ starts: '2027-08-09T17:00', ends: '2027-08-10T12:00' }]);
+    expect(cd.expand([r, { ...r, id: 'b', when: { type: 'weekly', weekday: 3 } }], '2027-08-11', '2027-08-11').get('2027-08-11').end).toBe(null);   // the later end: midnight
+  });
+  test('what a rule does not know is not kept', () => {
+    expect(cd.clean({ ...SHABBOS, x: 1, when: { ...SHABBOS.when, month: 3, note: 'y' } })).toEqual(SHABBOS);
+    for (const r of FIRM) expect(cd.clean(r)).toEqual(r);
+  });
   test('closed wins over quiet, whichever is listed first', () => {
     for (const rules of [[SHABBOS, CHRISTMAS], [CHRISTMAS, SHABBOS]]) {
       expect(cd.expand(rules, '2027-12-25', '2027-12-25').get('2027-12-25')).toMatchObject({ effect: 'closed', name: 'Shabbos', eve: '18:00', end: '22:00' });
@@ -58,7 +68,7 @@ describe('a list that cannot be used says why', () => {
     ['Feb 30', [rule({ type: 'yearly', month: 2, day: 30 })], /real month and day/],
     ['nth 0', [rule({ type: 'nth', month: 5, weekday: 1, nth: 0 })], /nth/],
     ['an unknown calendar', [rule({ type: 'calendar', calendar: 'toString', days: ['x'] })], /no known holiday calendar/],
-    ['an unknown holiday', [rule({ type: 'calendar', calendar: 'jewish', days: ['Purim'] })], /holidays of that calendar/],
+    ['an unknown holiday', [rule({ type: 'calendar', calendar: 'jewish', days: ['Groundhog Day'] })], /holidays of that calendar/],
     ['a date that is not one', [rule({ type: 'dates', from: '2027-02-30' })], /real dates/],
     ['a range backwards', [rule({ type: 'dates', from: '2027-02-03', to: '2027-02-01' })], /ends before/],
     ['an unknown kind', [rule({ type: 'moon' })], /unknown kind/],

@@ -2,7 +2,7 @@
 
 ## For operators
 
-The firm decides which days automated messages keep off. Those days are a list of rules in one setting (**Closed & quiet days**, `firm_closed_days`), and the calendar service schedules around it. A rule can be a weekday, the same date every year, a floating day ("the 4th Thursday of November"), holidays picked from a holiday calendar, or one-off dates. Each has one of two effects:
+The firm decides which days automated messages keep off. They are listed under **More → Availability Manager → The firm**, and scheduling, sending and the booking pages all follow that one list. A rule can be a weekday, the same date every year, a floating day ("the 4th Thursday of November"), holidays picked from a holiday calendar, or one-off dates. Each has one of two effects:
 
 | | Closed | Quiet |
 |---|---|---|
@@ -12,7 +12,7 @@ The firm decides which days automated messages keep off. Those days are a list o
 | A message sent a few minutes after something happens (`open_delay`) | waits until the firm reopens | goes out |
 | Task, event and follow-up digests | not sent | sent |
 
-A closed rule may begin the evening before. It then runs from sunset to nightfall as worked out for the booking calendar, or, where those times are not stored, between the rule's own hours (4LSG's Shabbos: Friday 6pm to Saturday 10pm). An empty list means open every day. If the setting is **missing or unreadable**, the last list that worked is used and IT is alerted; if there is none, automated messages wait and are tried again every ten minutes.
+A closed day can be the whole day, midnight to midnight; run from before sunset the evening before until after sunset (how many minutes is set once, under the list); or have hours of its own. Sunset is worked out for the ZIP code in the firm's address. An empty list means open every day. If the setting is **missing or unreadable**, the last list that worked is used and IT is alerted; if there is none, automated messages wait and are tried again every ten minutes.
 
 ### What happens to a message while the firm is closed
 
@@ -30,18 +30,29 @@ The list is checked again at the moment anything is sent, whatever set the time.
 | A **critical** system alert | goes | goes |
 | Other system alerts | collected, sent together after the firm reopens | go |
 
-- Reopening late at night (9pm to 8am) means 9am the next morning.
+- Reopening late at night (9pm to 8am) means the next morning, when the firm opens by its **Firm hours** (9am if it has none that day).
 - A step can choose for itself with **When closed** (`when_closed`): `reopen`, `next_day`, `quiet` (fine on a quiet day), `skip`, or `send` (only for an instant answer). See [internal functions](05-internal-functions.md#communication-both-engines).
 - A waiting sequence or workflow simply shows its next step at the later time. Any other held message is in **Scheduled Jobs** as "Held until the firm reopens"; delete it there to stop it. If the person opts out meanwhile, it is not sent.
 - A closed rule over part of a quiet day: what is left of the day after the firm reopens is still quiet.
 - **Not covered:** what leaves without the firm's own senders. A signature request a person sends through Zoho gets no warning; a webhook, hook target or custom code step that calls an outside service is not held; Google emails attendees itself when a calendar step asks it to.
 
-Until its own editor exists, IT changes the list from the database console.
+### Changing the days
+
+Everyone who can open Availability Manager sees the list. Changing it needs permission to edit the firm's settings.
+
+- **Firm hours**: when the firm opens and closes on an ordinary day. They decide when a message held overnight goes out. They do not limit bookings; each person's own hours do.
+- **Closed & quiet days**: **Add day**, or **Edit** / **Remove** beside one. The window shows the next dates before you accept it.
+- **The coming year**: every day as it will be with your changes. Click a day to see why it is closed or quiet, and its hours.
+- **Holiday calendars**: turn one on to pick holidays from it. Its dates are looked up and kept two years ahead by themselves. The Jewish calendar has Yom Tov, Chol Hamoed, minor holidays, fast days and eves; pick only the ones the firm keeps. To close on some and be quiet on others, add them as two days.
+
+Nothing changes until **Save**. The bar at the bottom says first how many days open or close. Appointments already booked stay booked. If someone else saved meanwhile, nothing of yours is stored; press **Undo changes** to see the list as it is now.
+
+If the outside calendar (hebcal.com) cannot be reached, a change that needs new dates is refused and nothing is saved.
 
 This applies to the **business-day-aware timing types** (`next_business_day`, `business_days`, `before_appt`, `open_delay`) and to `business_deadline` in workflows. Two things to know:
 
 - The day is chosen when a step is **scheduled**. Adding a rule does not move what is already waiting; a message that comes due on the new closed day is held then.
-- Booking pages have their own closures (Availability Manager), which this list does not change.
+- Booking pages close with the list, from the moment it is saved. A closure over part of a day is a block on a person (**Each person** tab).
 
 What the system does **not** do automatically: gate **recurring scheduled jobs** by this list. A recurring cron `0 9 * * 1-5` will fire at 9am every weekday, closed or not; only the messages it sends wait. To make a recurring job skip closed days, do the gate check inside the job's action:
 
@@ -77,23 +88,25 @@ openStates(from, days)                          // → (moment) => { state: 'ope
   "when": { "type": "weekly", "weekday": 6 }, "eve": "18:00", "end": "22:00" }
 ```
 
+It is stored in `app_settings.firm_closed_days` and written only by `services/closedDaysService.js` `save()`, which rebuilds the booking closures (`firm_blocks`, source `rule`) in the same transaction.
+
 | `when` | Fields |
 |---|---|
 | `weekly` | `weekday`, 0 = Sunday to 6 = Saturday |
 | `yearly` | `month`, `day` |
 | `nth` | `month`, `weekday`, `nth` 1 to 5, or -1 for the last |
 | `calendar` | `calendar` (`"jewish"`), `days`: the holidays the firm keeps |
-| `dates` | `from`, optional `to`, as `YYYY-MM-DD` |
+| `dates` | `from`, optional `to`, as `YYYY-MM-DD`; one stretch, so `eve` is the first day's and `end` the last's |
 
-`eve` is the hour it begins the day before; without it the day starts at midnight. `end` is the hour the firm reopens; without it, the end of the day. For a closed rule with an `eve`, the sunset times stored in `firm_blocks` replace both. A business-day step never lands on the day itself, even after `end`. When two rules name one date, closed wins.
+`eve` is the hour it begins the day before; without it the day starts at midnight. `end` is the hour the firm reopens; without it, the end of the day. A closed rule with either follows sunset instead (`shabbos_lead_min` before, `shabbos_end_min` after), and these hours serve only where no sunset is stored; `"fixed": true` makes them the hours. A business-day step never lands on the day itself, even after `end`. When two rules name one date, closed wins.
 
 **Sunday** is an ordinary day unless a rule names it or the caller asks to skip it with `noSunday: true` (a sequence step's `timing.noSunday`, the `noSunday` param of `business_deadline`).
 
 ### Holiday data source — Hebcal
 
-The service fetches holiday dates from the [Hebcal API](https://www.hebcal.com). Asked only when a rule uses the Jewish calendar. One call per `nextBusinessDay()` invocation, fetching the full window (`maxDaysAhead + 7`) so the lookup stays lightweight.
+Holiday dates and sunset times come from [Hebcal](https://www.hebcal.com) and are stored about two years ahead in `app_settings.firm_calendar_data`, by a save and by the monthly job `generate_firm_blocks`. Scheduling and sending read them there, so nothing waits on Hebcal.
 
-**When Hebcal is down** the dates already stored in `firm_blocks` (two years ahead) are used. If those do not reach far enough, the call throws an error with code `CLOSED_DAYS_UNKNOWN`: a workflow step waits ten minutes and asks again, a sequence keeps the person enrolled and picks the step's time again every ten minutes, and a send is held the same way. It never means "open". At a send the stored dates are read first, so Hebcal is not asked at every message.
+Past the stored dates Hebcal is asked, and its answer kept for six hours. If it does not answer, the call throws an error with code `CLOSED_DAYS_UNKNOWN`: a workflow step waits ten minutes and asks again, a sequence keeps the person enrolled and picks the step's time again every ten minutes, and a send is held the same way. It never means "open".
 
 ### Timezone handling
 
@@ -222,6 +235,6 @@ All return JSON. The `isWorkday` route is unauth'd because it's used by other in
 ### Common pitfalls
 
 1. **Recurring scheduled jobs do NOT auto-skip holidays.** The cron is dumb. Add a workday gate inside the action.
-2. **Shabbos timing crosses midnight in firm TZ.** A datetime of "Saturday 9pm Detroit time" is still in 4LSG's Shabbos in summer — the system treats it as a non-workday until the stored nightfall (22:00 where none is stored).
-3. **Yom Tov dates shift each year.** Hebcal handles this. Testing locally with Hebcal blocked and no `firm_blocks` rows, scheduling fails with `CLOSED_DAYS_UNKNOWN`.
+2. **Shabbos timing crosses midnight in firm TZ.** A datetime of "Saturday 9pm Detroit time" is still in 4LSG's Shabbos in summer — the system treats it as a non-workday until 72 minutes after sunset (22:00 where no sunset is stored).
+3. **Yom Tov dates shift each year.** Hebcal handles this. Testing locally with Hebcal blocked and no `firm_calendar_data`, scheduling fails with `CLOSED_DAYS_UNKNOWN`.
 4. **`nextBusinessDay` is not idempotent under randomization.** Two calls with the same input but `randomizeMinutes > 0` return different times. Keep this in mind when comparing scheduled times.

@@ -54,7 +54,7 @@ const LIST_TABLES = ['firm_blocks', 'followup_items', 'followup_events', 'contac
   'email_credentials', 'system_alerts'];
 const SWEEP_TABLES = ['mail_messages', 'phone_event_log', 'comms_transcripts', 'comms_media', 'contact_phones', 'contact_emails',
   'mailboxes', 'phone_lines', 'rc_messages_log', 'email_log', 'ai_calls', 'case_relate', 'tasks'];
-const { FIRM } = require('./helpers/closedDayRules');
+const { FIRM, calendarData } = require('./helpers/closedDayRules');
 const SETTINGS = {
   followup_digest_enabled: '1',
   followup_digest_subject: 'Follow-ups',
@@ -298,7 +298,7 @@ d('followup digest — real engine', () => {
       await user(1);
       await item({ owner: 1 });
       await tick('2026-12-10T23:00:00Z');
-      hebcalSpy.mockClear();
+      hebcalSpy.mockClear(); cal._reset();
       expect(await tick('2026-12-10T23:05:00Z')).toMatchObject({ due: 0, skipped: 1 });
       expect(hebcalSpy).not.toHaveBeenCalled();
       await q("UPDATE followup_digests SET state = 'failed', attempts = 1");
@@ -322,8 +322,8 @@ d('followup digest — real engine', () => {
       expect((await ledger()).map((l) => l.user_id)).toEqual([1]);
     });
 
-    test('Yom Tov (from Hebcal): erev from 6 PM office time, the day itself closed; a Hebcal outage reads the stored closures, and without them sends nothing', async () => {
-      holidays = [{ date: '2027-04-22', category: 'holiday', title: 'Pesach I' }, { date: '2027-04-21', category: 'holiday', title: 'Erev Pesach' }];
+    test('Yom Tov (from Hebcal): erev from 6 PM office time, the day itself closed; a Hebcal outage reads the stored dates, and without them sends nothing', async () => {
+      cal._reset(); holidays = [{ date: '2027-04-22', category: 'holiday', title: 'Pesach I' }, { date: '2027-04-21', category: 'holiday', title: 'Erev Pesach' }];
       await user(1, { days: 'Wednesday', time: '17:00' });
       await user(2, { days: 'Wednesday', time: '18:00' });
       await user(3, { days: 'Thursday', time: '10:00' });
@@ -335,19 +335,19 @@ d('followup digest — real engine', () => {
       expect(sentTo()).toEqual(['u1@4lsg.com']);
       expect((await ledger()).map((l) => [l.user_id, l.d, l.state])).toEqual([
         [1, '2027-04-21', 'sent'], [2, '2027-04-21', 'closed'], [3, '2027-04-22', 'closed']]);
-      hebcalSpy.mockImplementation(async () => { throw new Error('down'); });
+      hebcalSpy.mockImplementation(async () => { throw new Error('down'); }); cal._reset();
       try {
         await q('TRUNCATE TABLE followup_digests');
         sendSpy.mockClear();
         await expect(tick('2027-04-22T20:00:00Z')).rejects.toMatchObject({ code: 'CLOSED_DAYS_UNKNOWN' });
         expect(await ledger()).toEqual([]);     // nothing recorded: the next tick asks again
-        await q(`INSERT INTO firm_blocks (block_start, block_end, label, source, generated_for) VALUES
-          ('2027-04-16 20:00', '2027-04-17 21:10', 'Shabbos', 'shabbos', '2027-04-16'), ('2027-04-21 20:05', '2027-04-23 21:20', 'Pesach I, Pesach II', 'yom_tov', '2027-04-21')`);
+        await q("INSERT INTO app_settings (`key`, `value`) VALUES ('firm_calendar_data', ?)", [calendarData({ from: '2027-04-01', to: '2027-06-30', holidays: [['2027-04-22', 'Pesach I'], ['2027-04-23', 'Pesach II']] })]);
+        firmConfig.invalidate(); await firmConfig.ensureLoaded();
         require('../services/closedHours')._reset();
         await tick('2027-04-22T20:00:00Z');
         expect((await ledger()).map((l) => [l.user_id, l.state])).toEqual([[3, 'closed']]);
         expect(sentTo()).toEqual([]);
-      } finally { hebcalSpy.mockImplementation(async () => holidays); require('../services/closedHours')._reset(); }
+      } finally { hebcalSpy.mockImplementation(async () => holidays); cal._reset(); require('../services/closedHours')._reset(); }
     });
 
     test('DST spring forward (2027-03-14): 6 PM is 22:00Z; a 02:30 slot (skipped hour) moves to 03:30 EDT', async () => {

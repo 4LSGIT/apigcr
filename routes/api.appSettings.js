@@ -30,7 +30,7 @@
  *   never reaches this process), access and retired keys, unregistered
  *   is_editable = 0 rows.
  *   ROW = { key, value, updated_at, exists, registered, kind, home, section,
- *           type, options, label, description, sort_order, edit, editor, env,
+ *           type, options, label, description, sort_order, edit, page, editor, env,
  *           required, can_edit, also_write, category }
  *   also_write = the capability THIS caller writes the key through when it is
  *   the key's alsoWrite (lib/settingsRegistry.js) and not the home's — else
@@ -49,7 +49,8 @@
  *   → { status:'success', setting: { key, value, updated_at } }  (yc-sync contract)
  *   REGISTERED key:
  *     - kind secret / access / retired / state, or posture 'console' → 403
- *       "<label> is changed from the SU db console only";
+ *       "<label> is changed from the SU db console only"; posture 'page' → 403
+ *       naming the page that writes it;
  *     - caller holding neither the home's WRITE capability nor the key's
  *       alsoWrite → 403 "Changing <label> needs the <home cap> permission";
  *     - value not a string, or over 60000 characters → 400;
@@ -258,6 +259,8 @@ function authorize(req, key, { forHistory = false } = {}) {
   const cap = reg.NEVER_SERVED.includes(entry.kind) ? null : reg.capsOf(entry).write;
   if (forHistory) {
     if (!cap) throw new HttpError(404, 'Setting not found');
+  } else if (reg.editOf(entry) === 'page') {
+    throw new HttpError(403, `${label} is changed in ${entry.page}`);
   } else if (!cap || CONSOLE_KINDS.includes(entry.kind) || reg.editOf(entry) !== 'ui') {
     throw new HttpError(403, `${label} is changed from the SU db console only`);
   }
@@ -408,7 +411,7 @@ router.get('/api/app-settings', jwtOrApiKey, async (req, res) => {
         key, value: row ? row.value : null, updated_at: row ? row.updated_at : null, exists: !!row,
         registered: true, kind: e.kind, home: e.home, section: e.section, type: e.type,
         options: e.options ? e.options.slice() : null, label: e.label || key, description: e.desc || null,
-        sort_order: e.sort == null ? null : e.sort, edit: reg.editOf(e), editor: e.editor || null, env: e.env || null,
+        sort_order: e.sort == null ? null : e.sort, edit: reg.editOf(e), page: e.page || null, editor: e.editor || null, env: e.env || null,
         required: e.required === true, can_edit: canEdit(auth, e), also_write: alsoWriteOf(auth, e),
         category: sec ? sec.title : null,
       });

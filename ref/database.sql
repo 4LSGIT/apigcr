@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-23T22:14:20.205Z
+-- Generated: 2026-12-24T01:56:50.429Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:61655caf2f1881edd1ca99fac17cf7c9
+-- Fingerprint: sha256:484067097ea6ef3fed5b1fa832f66ff1
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -241,7 +241,7 @@ CREATE TABLE `app_settings_versions` (
   `changed_by` tinyint DEFAULT NULL COMMENT 'users.user of the staff JWT that made the change; NULL = a machine key (x-api-key)',
   `changed_via` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT 'ui (staff PUT) | api_key (machine PUT) | create (POST) | restore. App-validated.',
   `changed_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the change was made.'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Change history of app_settings values: one row per value change made through routes/api.appSettings.js (PUT, POST create, restore), written in the same transaction as the change; none when a save left the value unchanged. Never holds a secret: those routes never write one. Writes made elsewhere (automation set_setting / update_db, runtime state, key rotation, the SU db console) are not recorded.';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Change history of app_settings values: one row per value change made through routes/api.appSettings.js (PUT, POST create, restore) or services/closedDaysService.js save (Availability Manager), written in the same transaction as the change; none when a save left the value unchanged. Never holds a secret: those routes never write one. Writes made elsewhere (automation set_setting / update_db, runtime state, key rotation, the SU db console) are not recorded.';
 
 -- --------------------------------------------------------
 
@@ -2411,7 +2411,7 @@ CREATE TABLE `firm_blocks` (
   `block_start` datetime NOT NULL,
   `block_end` datetime NOT NULL,
   `label` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
-  `source` enum('shabbos','yom_tov','manual') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'manual',
+  `source` enum('shabbos','yom_tov','manual','rule') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'manual' COMMENT 'rule = made from the firm''s closed-days list (services/closedDaysService.js), replaced whenever the list is saved; shabbos / yom_tov = the generator before it; manual = typed in, never touched by code',
   `generated_for` date DEFAULT NULL,
   `active` tinyint(1) NOT NULL DEFAULT '1',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -2569,22 +2569,6 @@ CREATE TABLE `form_templates` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `visibility` enum('internal','portal','public') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'internal'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
--- --------------------------------------------------------
-
---
--- Table structure for table `holidays`
---
-
-DROP TABLE IF EXISTS `holidays`;
-CREATE TABLE `holidays` (
-  `holiday_id` int NOT NULL,
-  `holiday_name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-  `holiday_date` date NOT NULL,
-  `start_time` time DEFAULT '18:00:00',
-  `end_time` time DEFAULT '21:00:00',
-  `is_two_day` tinyint(1) DEFAULT '0'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -3201,7 +3185,7 @@ CREATE TABLE `mcp_tokens` (
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `expires_at` datetime NOT NULL,
   `spent_at` datetime DEFAULT NULL COMMENT 'a code or a refresh token is spent once. A spent token presented again is REUSE and revokes the grant — except a refresh repeat inside successor_until',
-  `successor_enc` text COLLATE utf8mb4_general_ci COMMENT 'kind=refresh, spent: the pair issued in its place, ENCv1 ciphertext (lib/credentialCrypto), kept at most 60 s so a lost response can be answered again; cleared after. The ONLY token material stored anywhere, and never in clear',
+  `successor_enc` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci COMMENT 'kind=refresh, spent: the pair issued in its place, ENCv1 ciphertext (lib/credentialCrypto), USABLE for 60 s (successor_until) so a lost response can be answered again. Cleared when the successor is used, when the grant is revoked, at the grant''s next refresh after the window, or by the daily sweep an hour after it. The ONLY token material stored anywhere, and never in clear',
   `successor_until` datetime DEFAULT NULL COMMENT 'the end of that 60 s window (UTC)'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='MCP OAuth: authorization codes, access and refresh tokens, by hash (§7.3). Spent code and refresh rows are KEPT until their grant is dead — deleting one turns a replayed stolen token into an unknown token and loses the theft signal. Denied to every session key (lib/sqlGuard SECRET_TABLES)';
 
@@ -5628,12 +5612,6 @@ ALTER TABLE `form_templates`
   ADD UNIQUE KEY `idx_form_key` (`form_key`);
 
 --
--- Indexes for table `holidays`
---
-ALTER TABLE `holidays`
-  ADD PRIMARY KEY (`holiday_id`);
-
---
 -- Indexes for table `hook_delivery_logs`
 --
 ALTER TABLE `hook_delivery_logs`
@@ -6881,12 +6859,6 @@ ALTER TABLE `form_template_versions`
 --
 ALTER TABLE `form_templates`
   MODIFY `id` int unsigned NOT NULL AUTO_INCREMENT;
-
---
--- AUTO_INCREMENT for table `holidays`
---
-ALTER TABLE `holidays`
-  MODIFY `holiday_id` int NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `hook_delivery_logs`

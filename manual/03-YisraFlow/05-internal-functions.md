@@ -106,7 +106,7 @@ entry is. Cron times are UTC.
 | `emit_stage_aged` | `0 13 * * *` | Emits `case.stage_aged` for cases sitting too long |
 | `run_task_digest` | `0 13 * * *` | The daily task digest |
 | `run_event_digest` | `0 21 * * *` | The daily event digest |
-| `generate_firm_blocks` | `45 7 1 * *` | Monthly — regenerates firm identity blocks |
+| `generate_firm_blocks` | `45 7 1 * *` | Monthly — later holiday dates, sunset times and booking closures for the firm's closed days |
 | `lead_summary` | `0 13 * * 1` | Weekly (Monday) — the website-lead summary to *Lead summary recipients*: new leads with their case status, and every submission the AI screen dropped as spam with its re-entry button. Its job passes `workflow_id` (the website-lead workflow) and `days` (7 — match the cron) |
 
 Two of these are expected to look idle. `emit_calendar_approaching` emits
@@ -1970,11 +1970,11 @@ it would claim — run it that way first.
 
 #### `generate_firm_blocks`
 
-Materialize Shabbos/Yom Tov closed intervals from Hebcal into firm_blocks over a rolling horizon (default 12 months). Upserts on (source, generated_for); never deletes; manual rows untouched. Hebcal failure throws (job retry); a zero-block result for a ≥1-month window fires a firm_blocks_generation_empty alert.
+Keep the firm's [closed days](07-calendar-service.md) reaching ahead: looks up the holiday dates and sunset times the list needs, and rebuilds the booking closures from the list. Manual closures are untouched. When the times cannot be looked up it fails, changes nothing, and is tried again. Saving the list in Availability Manager does the same at once.
 
 | Param | Type | Required | Description |
 |---|---|---|---|
-| `horizon_months` | number | optional, default `12` | Window length in months from today. |
+| `horizon_months` | number | optional, default `24` | How far ahead, in months from today (at least 14). |
 
 #### `report_email`
 

@@ -658,18 +658,19 @@
         main.appendChild(ctl.el);
         if (ctl.focusId) lab.htmlFor = ctl.focusId;
       } else {
+        var onPage = row.edit === 'page' && /^json/.test(row.type);   // its stored form says nothing to a reader; the page shows it
         var t = displayText(row, s, ctx.users);
-        var ro = mk(doc, 'div', 'ycsr-ro' + (t == null ? ' ycsr-ro-blank' : ''), t == null ? '(blank)' : t);
+        var ro = onPage && t != null ? mk(doc, 'span', '', '') : mk(doc, 'div', 'ycsr-ro' + (t == null ? ' ycsr-ro-blank' : ''), t == null ? '(blank)' : t);
         ro.id = id;
         main.appendChild(ro);
-        var h = t == null ? '' : wsHint(s);
+        var h = t == null || onPage ? '' : wsHint(s);
         if (h) main.appendChild(mk(doc, 'div', 'ycsr-ws', h));
       }
 
       var hints = mk(doc, 'div', 'ycsr-hints');
       if (!canEdit) {
         hints.appendChild(mk(doc, 'span', 'yc-hint ycsr-posture', row.edit === 'console'
-          ? 'Changed from the SU db console only.' : (roNote || 'Read-only — you can see it here but not change it.')));
+          ? 'Changed from the SU db console only.' : row.edit === 'page' ? 'Changed in ' + row.page + '.' : (roNote || 'Read-only — you can see it here but not change it.')));
       }
       if (row.env) hints.appendChild(mk(doc, 'span', 'yc-hint ycsr-env', 'Blank falls back to the ' + row.env + ' environment variable.'));
       var unset = null;

@@ -83,7 +83,7 @@ function makeSettingsApi({ values = {}, variables = [], caps = { firm: true, sys
     const e = reg.get(key), c = reg.capsOf(e), db = st.rows.get(key), edit = reg.editOf(e);
     return { key, value: db ? db.value : null, updated_at: db ? db.updated_at : null, exists: !!db, registered: true,
       kind: e.kind, home: e.home, section: e.section, type: e.type, options: e.options ? e.options.slice() : null,
-      label: e.label, description: e.desc || null, sort_order: e.sort ?? null, edit, editor: e.editor || null,
+      label: e.label, description: e.desc || null, sort_order: e.sort ?? null, edit, page: e.page || null, editor: e.editor || null,
       env: e.env || null, can_edit: edit === 'ui' && !!c.write && mayWrite(e),
       also_write: edit === 'ui' && !!c.write && !has(c.write) && e.alsoWrite && has(e.alsoWrite) ? e.alsoWrite : null,
       category: sectionTitle(e.home, e.section),
