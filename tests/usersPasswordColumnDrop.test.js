@@ -299,9 +299,8 @@ describe('pins', () => {
   // a quoted one-line statement included.
   const OLD = [/(^|[^A-Za-z0-9_$.])password\s*=\s*(\?|NULL)/i, /\(\s*password\s+IS\s/i, /password_hash\s*,\s*password([^A-Za-z0-9_$]|$)/i,
     /SELECT[^;`'"]*[\s,(]password\s*(,|FROM)/i];
-  // The UPDATE that writes a new hash moved out of both routes into services/mcpOauthTokens.js replacePassword (MCP OAuth P1a-4c):
-  // one statement there, held to the same rule.
-  test.each([['routes/admin.users.js', 4, 3], ['routes/auth.password.js', 1, 0], ['services/mcpOauthTokens.js', null, 1]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
+  // The hash itself is read and written in lib/userSecrets.js, held to the same rule.
+  test.each([['routes/admin.users.js', 3, 0], ['routes/auth.password.js', 0, 0], ['services/mcpOauthTokens.js', null, 0], ['lib/userSecrets.js', null, 0]])('%s: no SQL names the plaintext column', (rel, n, withHash) => {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const stmts = src.match(/`\s*(?:SELECT|INSERT|UPDATE|DELETE)[\s\S]*?`/g) || [];
     expect([n === null ? null : stmts.length, stmts.filter((x) => /password_hash/.test(x)).length]).toEqual([n, withHash]);   // null: a file whose statement count is its own business
@@ -313,10 +312,10 @@ describe('pins', () => {
       'password_hash,\n          password)', 'SELECT user, password FROM users']) expect([was, OLD.some((re) => re.test(was))]).toEqual([was, true]);
   });
 
-  test('routes/admin.users.js: the create INSERT binds 18 values (17 fields + the hash); has_password is the hash\'s presence', () => {
+  test('routes/admin.users.js: the create INSERT binds its 17 fields; has_password is the hash\'s presence', () => {
     const src = fs.readFileSync(path.join(ROOT, 'routes/admin.users.js'), 'utf8');
     const ins = src.match(/`(INSERT INTO users[\s\S]*?)`/)[1];
-    expect((ins.match(/\?/g) || []).length).toBe(18);
-    expect(src).toContain('has_password:  !!Number(r.has_hash)');
+    expect((ins.match(/\?/g) || []).length).toBe(17);
+    expect(src).toContain('has_password: has_hash');
   });
 });

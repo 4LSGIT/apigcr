@@ -41,6 +41,7 @@ let server; let base; let db; let mail;
 function makeDb() {
   const d = {
     statements: [],
+    users: { 7: { user: 7, username: 'staff.person', reset_token: GOOD } },
     async query(sql, params = []) {
       const f = String(sql).replace(/\s+/g, ' ').trim();
       for (const p of params) {
@@ -50,13 +51,8 @@ function makeDb() {
       }
       d.statements.push([f, params]);
       const g = d.g.handle(f, params); if (g) return g;
-      if (f.startsWith('UPDATE users SET password_hash = ?')) d.order.push('password');
       if (/^INSERT INTO (jwt_api_audit_log|admin_audit_log)/.test(f)) return [{}, []];
-      if (f.startsWith('SELECT user, username FROM users WHERE reset_token = ?')) return [params[0] === GOOD ? [{ user: 7, username: 'staff.person' }] : [], []];
-      if (f.startsWith('UPDATE users SET password_hash = ?')) return [{ affectedRows: d.linkGone ? 0 : 1 }, []];
       if (f.startsWith('SELECT user, username, email')) return [[], []];
-      if (f.startsWith('SELECT user, username, user_type, user_auth, roles, password_hash, password_version FROM users WHERE username = ?')) return [[], []];
-      if (f === 'SELECT password_hash, password_version FROM users WHERE user = ?') return [[], []];
       throw new Error('unexpected SQL: ' + f.slice(0, 100));
     },
   };
@@ -119,11 +115,11 @@ describe('POST /auth/reset-password', () => {
   test('both shapes of real token still work: 22 base62 and the legacy 64 hex', async () => {
     const r = await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' });
     expect([r.status, r.json.status]).toEqual([200, 'success']);
-    expect(sqlOn(/^SELECT user, username FROM users WHERE reset_token/)[0][1]).toEqual([GOOD]);
-    expect(sqlOn(/^UPDATE users SET password_hash/)).toHaveLength(1);
+    expect(sqlOn(/^SELECT u\.user, u\.username FROM user_secrets s .*WHERE s\.reset_token/)[0][1]).toEqual([GOOD]);
+    expect(db.credentialWrites).toHaveLength(1);
     const hex = 'a1'.repeat(32);
     expect((await post('/auth/reset-password', { token: hex, new_password: 'a new password' })).json.error).toMatch(/Invalid or expired/);
-    expect(sqlOn(/WHERE reset_token/)[1][1]).toEqual([hex]);
+    expect(sqlOn(/WHERE s\.reset_token/)[1][1]).toEqual([hex]);
   });
 
   test('lib/token mints only what the shape accepts', () => {
@@ -151,7 +147,8 @@ describe('the other password routes', () => {
       expect((await post('/login', body)).status).toBe(400);
     }
     expect(db.statements).toEqual([]);
-    expect((await post('/login', { username: 'staff.person', password: 'x' })).status).toBe(401);
+    expect((await post('/login', { username: 'nobody.at.all', password: 'x' })).status).toBe(401);
+    expect(db.statements).toHaveLength(1);
   });
 
   test('change-password: passwords that are not text are a 400 before the row is read', async () => {
@@ -200,7 +197,7 @@ describe('the reset columns leave by no other door', () => {
     const dir = path.join(__dirname, '../routes');
     const whole = fs.readdirSync(dir).filter((f) => f.endsWith('.js'))
       .filter((f) => /SELECT\s+(?:u\.)?\*\s+FROM\s+users\b/i.test(fs.readFileSync(path.join(dir, f), 'utf8')));
-    expect(whole.sort()).toEqual(['api.firmData.js', 'api.users.js', 'auth.profile.js']);
+    expect(whole.sort()).toEqual(['api.firmData.js', 'api.users.js']);
     for (const f of whole) {
       const src = fs.readFileSync(path.join(dir, f), 'utf8');
       const m = /const USER_STRIP = \[([^\]]*)\];/.exec(src);
@@ -225,9 +222,14 @@ describe('a password reset ends the AI-app connections made under the old one', 
     expect(r.status).toBe(200);
     expect(state()).toEqual([[31, 'password_change', null], [32, null, null]]);
     // ONE transaction: the hash (and password_version + 1) first — that takes the person's row — then the connections
-    expect(db.order).toEqual(['password', 'grants:7']);
+    expect(db.order).toEqual(['credentials', 'grants:7']);
     expect(db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
-    expect(sqlOf(/^UPDATE users SET password_hash/).map(([f, p]) => [f, p.slice(1)])).toEqual([['UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ? AND reset_token = ? AND reset_expires > NOW()', [7, GOOD]]]);
+    expect(db.credentialWrites.map((w) => [w.user, w.bump, w.values.reset_token, w.values.reset_expires])).toEqual([[7, true, null, null]]);
+    // …after the link was tested again, under the person's lock
+    const at = (re) => db.statements.findIndex(([f]) => re.test(f));
+    const seq = [at(/^SELECT password_version FROM users WHERE user = \? FOR UPDATE$/), at(/^SELECT user FROM user_secrets WHERE user = \? AND reset_token = \?.* FOR UPDATE$/), at(/^INSERT INTO user_secrets/)];
+    expect(seq).toEqual([...seq].sort((a, b) => a - b));
+    expect(Math.min(...seq)).toBeGreaterThan(0);
     const audit = sqlOf(/^INSERT INTO admin_audit_log/).filter(([, p]) => p.includes('grants_revoked'));
     expect(audit).toHaveLength(1);
     expect(audit[0][1]).toContain('mcpOauth');
@@ -235,10 +237,10 @@ describe('a password reset ends the AI-app connections made under the old one', 
 
   test('the link was used or cleared while the new hash was computed: the usual 400, nothing ended', async () => {
     seed();
-    db.linkGone = true;
+    db.beforeLock = (u) => { u.reset_token = null; };
     const r = await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' });
     expect([r.status, r.json.error]).toEqual([400, 'Invalid or expired reset link. Please request a new one.']);
-    expect([state()[0][1], db.order]).toEqual([null, ['password']]);
+    expect([state()[0][1], db.order]).toEqual([null, []]);
   });
 
   test('a bad token ends nothing; a failure to end them leaves the password and the link alone', async () => {
@@ -248,7 +250,7 @@ describe('a password reset ends the AI-app connections made under the old one', 
     db.g.failNext = new Error('db down');
     expect((await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' })).status).toBe(500);
     // the hash was written INSIDE the transaction that failed: rolled back with it (on a real engine: tests/mcpOauthP1a4.mysql.test.js)
-    expect(db.order).toEqual(['password', 'grants:7']);
+    expect(db.order).toEqual(['credentials', 'grants:7']);
     expect(db.tx).toEqual({ begun: 1, committed: 0, rolledBack: 1 });
   });
 });

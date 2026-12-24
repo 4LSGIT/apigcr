@@ -40,7 +40,7 @@
 const crypto = require('crypto');
 const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { generateToken } = require('../lib/token');
-const { syncUserSecrets } = require('../lib/userSecrets');
+const { setPasswordHash } = require('../lib/userSecrets');
 const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
 
 const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
@@ -142,8 +142,8 @@ async function revokeUserGrants(db, userId, reason, by = null) {
  * Write a person's NEW password hash and end every connection made under the
  * old one — ONE transaction (P1a-4c). → { found, ended: [grant ids] }
  *
- * The first statement is the UPDATE of the users row: the hash, the cleared
- * reset link, and password_version + 1, together. That takes the row's
+ * lib/userSecrets.js setPasswordHash writes the hash, the cleared reset link
+ * and password_version + 1. Its first statement takes the users row's
  * exclusive lock, which waits for every approval already past its read of the
  * row (approveRequest reads it FOR SHARE), so each such approval has committed
  * its grant before the list of grants is read here — and is ended with the
@@ -152,7 +152,7 @@ async function revokeUserGrants(db, userId, reason, by = null) {
  * whenever its token was signed. Nothing survives the change, and nothing
  * made with the old password can be made after it.
  *
- * only: what the caller's own check rested on, re-tested IN the UPDATE — the
+ * only: what the caller's own check rested on, re-tested under the locks — the
  * routes check first and then spend a slow hash, and the row may have moved
  * meanwhile. { version } — the password_version read with the current hash
  * that was just verified (a person changing their own); { resetToken } — the
@@ -169,20 +169,13 @@ async function replacePassword(db, userId, hash, by = null, only = {}) {
   if (!Number.isInteger(userId) || userId < 0) throw new Error('replacePassword: a user id is required');
   if (typeof hash !== 'string' || !hash) throw new Error('replacePassword: a hash is required');
   const keys = Object.keys(only);
-  let cond = ''; const extra = [];
-  if (keys.length === 1 && keys[0] === 'version' && Number.isInteger(only.version) && only.version >= 0) {
-    cond = ' AND password_version = ?'; extra.push(only.version);
-  } else if (keys.length === 1 && keys[0] === 'resetToken' && typeof only.resetToken === 'string' && only.resetToken) {
-    cond = ' AND reset_token = ? AND reset_expires > NOW()'; extra.push(only.resetToken);
-  } else if (keys.length) {
+  const byVersion = keys.length === 1 && keys[0] === 'version' && Number.isInteger(only.version) && only.version >= 0;
+  const byLink = keys.length === 1 && keys[0] === 'resetToken' && typeof only.resetToken === 'string' && !!only.resetToken;
+  if (keys.length && !byVersion && !byLink) {
     throw new Error('replacePassword: only takes { version } or { resetToken }');
   }
   return retryOnDeadlock(() => withTransaction(db, async (conn) => {
-    const [w] = await conn.query(
-      `UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?${cond}`,
-      [hash, userId, ...extra]);
-    if (!w.affectedRows) return { found: false, ended: [] };
-    await syncUserSecrets(conn, userId);            // the same transaction: both tables or neither
+    if (!await setPasswordHash(conn, userId, hash, only)) return { found: false, ended: [] };
     const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
     const ended = [];
     for (const r of rows) {

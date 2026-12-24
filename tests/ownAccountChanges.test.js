@@ -33,7 +33,8 @@ const HASH = bcrypt.hashSync(PW, 4);
 const HOME = 'me@home.example.test';
 const INSIDE = 'new.name@4lsg.com';
 
-let db; let server; let base; let mail;
+let db; const { PROFILE_COLUMNS } = require('../routes/auth.profile');
+let server; let base; let mail;
 
 function makeDb() {
   const d = {
@@ -45,12 +46,8 @@ function makeDb() {
     async query(sql, params = []) {
       const f = String(sql).replace(/\s+/g, ' ').trim();
       const g = d.g.handle(f, params); if (g) return g;
-      if (f.startsWith('UPDATE users SET password_hash = ?')) d.order.push('password');
       const row = (id) => (d.users[id] ? [{ ...d.users[id] }] : []);
-      if (f === 'SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
-      if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
-      if (f === 'SELECT password_hash, password_version FROM users WHERE user = ?') return [row(params[0]).map((u) => ({ password_hash: u.password_hash, password_version: u.password_version || 0 })), []];
-      if (f === 'SELECT * FROM users WHERE user = ?') return [row(params[0]), []];
+      if (f === `SELECT ${PROFILE_COLUMNS.join(', ')} FROM users WHERE user = ?`) return [row(params[0]).map((u) => Object.fromEntries(PROFILE_COLUMNS.map((c) => [c, u[c] ?? null]))), []];
       if (f === 'SELECT user FROM users WHERE username = ? AND user != ?') return [[], []];
       if (f === 'SELECT id FROM email_credentials WHERE email = ? AND bulk_ok = 0 LIMIT 1') return [params[0] === 'ops@4lsg.com' ? [{ id: 1 }] : [], []];
       if (f === 'SELECT 1 FROM mailboxes WHERE address = ? LIMIT 1') return [d.mailboxes.includes(params[0]) ? [{ 1: 1 }] : [], []];
@@ -61,18 +58,9 @@ function makeDb() {
         const at = f.indexOf(' email = ?');             // written only when it changes
         if (at >= 0) d.users[id].email = params[(f.slice(0, at).match(/\?/g) || []).length];
         d.users[id].username = params[4];
-        if (/reset_token = NULL, reset_expires = NULL/.test(f)) d.users[id].reset_token = null;
         return [{ affectedRows: 1 }, []];
       }
-      if (f === 'UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ? AND password_version = ?') {
-        const u = d.users[params[1]];
-        if (d.changedMeanwhile) u.password_version = (u.password_version || 0) + 1;   // another change finished while this one hashed
-        if ((u.password_version || 0) !== params[2]) return [{ affectedRows: 0 }, []];
-        d.updates.push({ sql: f, params: [...params] });
-        Object.assign(u, { password_hash: params[0], reset_token: null, password_version: (u.password_version || 0) + 1 });
-        return [{ affectedRows: 1 }, []];
-      }
-      if (f === 'UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?') { d.updates.push({ sql: f, params: [...params] }); d.users[params[1]].recovery_email = params[0]; return [{ affectedRows: 1 }, []]; }
+      if (f === 'UPDATE users SET recovery_email = ? WHERE user = ?') { d.updates.push({ sql: f, params: [...params] }); d.users[params[1]].recovery_email = params[0]; return [{ affectedRows: 1 }, []]; }
       if (f.startsWith('INSERT INTO admin_audit_log')) { d.audits.push({ tool: params[0], userId: params[1], status: params[5], details: JSON.parse(params[10]), raw: JSON.stringify(params) }); return [{}, []]; }
       if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
       throw new Error('unexpected SQL: ' + f.slice(0, 120));
@@ -130,7 +118,7 @@ describe('POST /api/auth/update-profile — the staff address', () => {
       expect(r.status).toBe(200);
     }
     expect(db.updates).toHaveLength(4);
-    for (const u of db.updates) expect(u.sql).not.toMatch(/reset_token/);
+    expect(db.credentialWrites || []).toEqual([]);
     expect(db.users[7].reset_token).toBe('AnOutstandingLink00001');
     await flush();
     expect(db.audits).toEqual([]);
@@ -208,7 +196,7 @@ describe('POST /api/auth/update-profile — the staff address', () => {
     expect(r.json.user.email).toBe(HOME);
     expect(r.text).not.toContain(HASH);
     expect(db.updates).toHaveLength(1);
-    expect(db.updates[0].sql).toMatch(/, reset_token = NULL, reset_expires = NULL WHERE user = \?$/);
+    expect(db.credentialWrites).toEqual([{ user: 7, values: { reset_token: null, reset_expires: null }, bump: false }]);
     expect(db.updates[0].params).not.toContain(PW);
     expect(db.users[7].reset_token).toBe(null);
     expect(db.audits.map((a) => [a.tool, a.userId, a.status, a.details])).toEqual([['users', 7, 'email_changed', { from: 'staff.person@4lsg.com', to: HOME }]]);
@@ -305,10 +293,10 @@ describe('POST /api/auth/change-password', () => {
   test('the password moved while this change was being made: 409, nothing written, not audited as changed', async () => {
     db.users[7].password_version = 3;
     const before = db.users[7].password_hash;
-    db.changedMeanwhile = true;
+    db.beforeLock = (u) => { u.password_version += 1; };            // another change finished while this one hashed
     const r = await changePw();
     expect([r.status, r.json.error]).toEqual([409, 'Your password was changed while this was in progress. Sign in again and retry.']);
-    expect([db.updates, db.users[7].password_hash === before]).toEqual([[], true]);
+    expect([db.credentialWrites, db.users[7].password_hash === before]).toEqual([[], true]);
     expect(db.audits.map((a) => a.status)).toEqual([]);
   });
 
@@ -316,8 +304,8 @@ describe('POST /api/auth/change-password', () => {
     db.users[7].password_version = 3;
     const r = await changePw();
     expect(r.status).toBe(200);
-    expect(db.updates).toHaveLength(1);
-    expect(db.updates[0].params.slice(1)).toEqual([7, 3]);          // only while the password just checked is still the one in place
+    expect(db.credentialWrites.map((w) => [w.user, w.bump, w.values.reset_token, w.values.reset_expires])).toEqual([[7, true, null, null]]);
+    expect(db.users[7].password_version).toBe(4);
     expect(await bcrypt.compare('a new password', db.users[7].password_hash)).toBe(true);
     expect(db.users[7].reset_token).toBe(null);
     expect(db.audits.map((a) => [a.tool, a.userId, a.status])).toEqual([['users', 7, 'password_changed']]);
@@ -371,7 +359,7 @@ describe('a changed password ends the AI-app connections made under the old one'
     const r = await changePw({});
     expect(r.status).toBe(200);
     expect(state()).toEqual([[21, 'password_change', 7], [22, null, null], [23, 'password_change', 7]]);
-    expect(db.order).toEqual(['password', 'grants:7']);   // one transaction: the hash first, then the connections
+    expect(db.order).toEqual(['credentials', 'grants:7']);   // one transaction: the hash first, then the connections
     expect(db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
     expect(ended().map((a) => [a.tool, a.userId, a.details])).toEqual([['mcpOauth', 7, { reason: 'password_change', user: 7, grants: [21, 23] }]]);
   });
@@ -390,7 +378,19 @@ describe('a changed password ends the AI-app connections made under the old one'
     db.g.failNext = new Error('db down');
     expect((await changePw({})).status).toBe(500);
     // the hash was written inside the transaction that failed: rolled back with it (this fake cannot undo; the real engine: tests/mcpOauthP1a4.mysql.test.js)
-    expect([db.order, db.tx]).toEqual([['password', 'grants:7'], { begun: 1, committed: 0, rolledBack: 1 }]);
+    expect([db.order, db.tx]).toEqual([['credentials', 'grants:7'], { begun: 1, committed: 0, rolledBack: 1 }]);
     expect(db.audits.filter((a) => a.status === 'password_changed')).toEqual([]);
   });
+});
+
+// What the save answers with is what it read: a users column is either in PROFILE_COLUMNS or left out here, by name.
+test('the save reads every users column but the recovery address, the password version and the credentials', () => {
+  const lines = require('fs').readFileSync(require('path').join(__dirname, '..', 'ref', 'database.sql'), 'utf8').split('\n');
+  const at = lines.findIndex((l) => l.startsWith('CREATE TABLE `users`'));
+  const cols = [];
+  for (let i = at + 1; /^ {2}`/.test(lines[i]); i++) cols.push(/^ {2}`(\w+)`/.exec(lines[i])[1]);
+  const OUT = ['recovery_email', 'password_version', ...require('../lib/userSecrets').SECRET_COLUMNS];
+  expect(cols.length).toBeGreaterThan(25);
+  expect(cols.filter((c) => !OUT.includes(c)).sort()).toEqual([...PROFILE_COLUMNS].sort());
+  expect(PROFILE_COLUMNS.filter((c) => OUT.includes(c))).toEqual([]);
 });

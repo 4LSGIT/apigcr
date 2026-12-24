@@ -42,7 +42,7 @@ function usersDdl() {
 suite('the reset route on a real engine', () => {
   let conn; let pool; let server; let base; let tokenA; let tokenD;
   const MCP = require('../scripts/mcpOauthP1a1Migrate');
-  const hashOf = async (u) => (await conn.query('SELECT password_hash AS h FROM users WHERE user = ?', [u]))[0][0].h;
+  const hashOf = async (u) => (await conn.query('SELECT password_hash AS h FROM user_secrets WHERE user = ?', [u]))[0][0].h;
 
   beforeAll(async () => {
     conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
@@ -76,6 +76,7 @@ suite('the reset route on a real engine', () => {
          (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', 'old-hash-6', ?, NOW() + INTERVAL 30 MINUTE),
          (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', 'old-hash-7', ?, NOW() + INTERVAL 30 MINUTE),
          (8, 'idle.person', 'authorized', 'staff', 'idle.person@firm.example.test', 'old-hash-8', NULL, NULL)`, [tokenA, tokenD]);
+    await conn.query(require('./helpers/secretsFake').FILL_SQL);
     jest.resetModules();
     const app = express();
     app.use(express.json());
@@ -93,10 +94,10 @@ suite('the reset route on a real engine', () => {
   };
 
   test('THE ENGINE: the route\'s statement, handed [0], matches a token it was never given — this is why the route must refuse it', async () => {
-    const [rows] = await conn.query('SELECT user, username FROM users WHERE reset_token = ? AND reset_expires > NOW() LIMIT 1', [[0]]);
+    const [rows] = await conn.query('SELECT u.user, u.username FROM user_secrets s JOIN users u ON u.user = s.user WHERE s.reset_token = ? AND s.reset_expires > NOW() LIMIT 1', [[0]]);
     expect(rows).toEqual([{ user: 6, username: 'root.person' }]);
     const digit = Number(tokenD[0]);
-    const [byDigit] = await conn.query('SELECT user FROM users WHERE reset_token = ? AND reset_expires > NOW()', [[Number(/^\d+/.exec(tokenD)[0])]]);
+    const [byDigit] = await conn.query('SELECT user FROM user_secrets WHERE reset_token = ? AND reset_expires > NOW()', [[Number(/^\d+/.exec(tokenD)[0])]]);
     expect(digit).toBeGreaterThan(0);
     expect(byDigit).toEqual([{ user: 7 }]);
   });
@@ -106,7 +107,7 @@ suite('the reset route on a real engine', () => {
       expect(await reset(token)).toBe(400);
     }
     expect([await hashOf(6), await hashOf(7), await hashOf(8)]).toEqual(['old-hash-6', 'old-hash-7', 'old-hash-8']);
-    const [[left]] = await conn.query('SELECT COUNT(*) AS n FROM users WHERE reset_token IS NOT NULL');
+    const [[left]] = await conn.query('SELECT COUNT(*) AS n FROM user_secrets WHERE reset_token IS NOT NULL');
     expect(Number(left.n)).toBe(2);
   });
 
@@ -121,7 +122,7 @@ suite('the reset route on a real engine', () => {
     expect(await reset(tokenA)).toBe(200);
     expect(await hashOf(6)).toMatch(/^\$2[aby]\$12\$/);
     expect([await hashOf(7), await hashOf(8)]).toEqual(['old-hash-7', 'old-hash-8']);
-    const [[row]] = await conn.query('SELECT reset_token, reset_expires FROM users WHERE user = 6');
+    const [[row]] = await conn.query('SELECT reset_token, reset_expires FROM user_secrets WHERE user = 6');
     expect(row).toEqual({ reset_token: null, reset_expires: null });
     expect(await reset(tokenA)).toBe(400);
   });
@@ -150,7 +151,7 @@ suite('the reset route on a real engine', () => {
   // could ever be sent a link. A mocked database shows neither.
   describe('forgot-password: the token write is conditional on both addresses, NULL-safe', () => {
     let app2; let srv2; let base2; let mail; let between;
-    const tokenOf = async (u) => (await conn.query('SELECT reset_token AS t FROM users WHERE user = ?', [u]))[0][0].t;
+    const tokenOf = async (u) => (await conn.query('SELECT reset_token AS t FROM user_secrets WHERE user = ?', [u]))[0][0].t;
     const forgot = async (identifier) => {
       const r = await fetch(base2 + '/auth/forgot-password', { method: 'POST', signal: AbortSignal.timeout(8000), headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier }) });
       await new Promise((res) => setTimeout(res, 30));
@@ -159,14 +160,14 @@ suite('the reset route on a real engine', () => {
     beforeEach(async () => {
       between = null;
       mail = jest.spyOn(require('../services/emailService'), 'sendEmail').mockResolvedValue({});
-      // The route's own connection, with one seam: a statement run just before its token write.
+      // The route's own connection, with one seam: a statement run just before its transaction reads the two addresses again.
       // The write runs in a transaction, so the pool's connection carries the seam; the change between is another session's.
       const db = {
         query: (sql, params) => pool.query(sql, params),
         getConnection: async () => {
           const c = await pool.getConnection();
           const query = async (sql, params) => {
-            if (/^\s*UPDATE users SET reset_token = \?/.test(String(sql)) && between) { const b = between; between = null; await conn.query(b[0], b[1]); }
+            if (/^SELECT user FROM users WHERE user = \? AND recovery_email <=> \?/.test(String(sql)) && between) { const b = between; between = null; await conn.query(b[0], b[1]); }
             return c.query(sql, params);
           };
           return { query, beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(), destroy: () => c.destroy() };
@@ -262,7 +263,7 @@ suite('the reset route on a real engine', () => {
   });
 
   test('THE ROUTE: an expired token is refused', async () => {
-    await conn.query('UPDATE users SET reset_expires = NOW() - INTERVAL 1 MINUTE WHERE user = 7');
+    await conn.query('UPDATE user_secrets SET reset_expires = NOW() - INTERVAL 1 MINUTE WHERE user = 7');
     expect(await reset(tokenD)).toBe(400);
     expect(await hashOf(7)).toBe('old-hash-7');
   });

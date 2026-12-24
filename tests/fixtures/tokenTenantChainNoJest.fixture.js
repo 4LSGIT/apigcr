@@ -26,7 +26,7 @@ const fakePool = {
   __fake: true,
   query: async (sql) => {
     const f = String(sql).replace(/\s+/g, ' ').trim();
-    if (/FROM users WHERE username = \?/.test(f)) return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: HASH }], []];
+    if (/FROM users u .* WHERE u\.username = \?/.test(f)) return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: HASH }], []];
     if (/^SELECT portal_enabled, portal_session_version FROM contacts/.test(f)) return [[{ portal_enabled: 1, portal_session_version: 3 }], []];
     return [[], []];
   },

@@ -86,7 +86,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   });
   beforeEach(async () => {
     delete process.env.JWT_VERSION;
-    for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users']) await q(`DELETE FROM ${t}`);
+    for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users', 'user_secrets']) await q(`DELETE FROM ${t}`);
     await q("INSERT INTO users (user, user_auth) VALUES (6, 'authorized - SU'), (7, 'authorized'), (8, 'unauthorized')");
     const r = await q("INSERT INTO mcp_clients (client_id, client_name, redirect_uris, fetched_at) VALUES (?, 'Example AI', ?, UTC_TIMESTAMP())", [CLIENT, JSON.stringify([CB])]);
     clientRow = r.insertId;
@@ -201,14 +201,14 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   });
 
   // ── the password behind an approval (P1a-4c) ──────────────────────────────
-  const userRow = async (u) => (await q('SELECT password_hash, reset_token, reset_expires, password_version FROM users WHERE user = ?', [u]))[0];
+  const userRow = async (u) => (await q('SELECT s.password_hash, s.reset_token, s.reset_expires, u.password_version FROM users u LEFT JOIN user_secrets s ON s.user = u.user WHERE u.user = ?', [u]))[0];
   const live = async (u) => (await q('SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id', [u])).map((r) => r.id);
 
   test('replacePassword: the hash, the link cleared, the version + 1 and every connection of that person ended — and nobody else\'s', async () => {
     const a = await approved(['read'], 6);
     const b = await approved(['read'], 6);
     const other = await approved(['read'], 7);
-    await q("UPDATE users SET password_hash = 'not-a-real-hash-0', reset_token = 'AnOutstandingLink00001', reset_expires = UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE user = 6");
+    await q("INSERT INTO user_secrets (user, password_hash, reset_token, reset_expires) VALUES (6, 'not-a-real-hash-0', 'AnOutstandingLink00001', UTC_TIMESTAMP() + INTERVAL 30 MINUTE)");
     expect(await T.replacePassword(pool, 6, 'not-a-real-hash-1', 7)).toEqual({ found: true, ended: [a.grantId, b.grantId] });
     expect(await userRow(6)).toEqual({ password_hash: 'not-a-real-hash-1', reset_token: null, reset_expires: null, password_version: 1 });
     const rows = await q('SELECT id, revoked_reason, revoked_by, revoked_at IS NOT NULL AS ended FROM mcp_grants ORDER BY id');
@@ -223,9 +223,9 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     expect(await userRow(6)).toEqual({ password_hash: 'not-a-real-hash-2', reset_token: null, reset_expires: null, password_version: 2 });
     expect((await T.replacePassword(pool, 6, 'not-a-real-hash-3', 6, { version: 2 })).found).toBe(true);
     // …or the emailed link: the stored one, unexpired — not another, not an expired one, not a cleared one, not a number
-    await q("UPDATE users SET reset_token = 'AnOutstandingLink00002', reset_expires = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE user = 6");
+    await q("UPDATE user_secrets SET reset_token = 'AnOutstandingLink00002', reset_expires = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE user = 6");
     expect((await T.replacePassword(pool, 6, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(false);
-    await q("UPDATE users SET reset_expires = UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE user = 6");
+    await q("UPDATE user_secrets SET reset_expires = UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE user = 6");
     expect((await T.replacePassword(pool, 6, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00009' })).found).toBe(false);
     expect((await T.replacePassword(pool, 7, 'not-a-real-hash-x', null, { resetToken: 'AnOutstandingLink00002' })).found).toBe(false);
     expect((await userRow(6)).password_hash).toBe('not-a-real-hash-3');
@@ -235,7 +235,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     for (const only of [{ version: '4' }, { version: -1 }, { version: 4.5 }, { version: [4] }, { resetToken: 0 }, { resetToken: [0] }, { resetToken: '' }, { version: 4, resetToken: 'x' }, { token: 'x' }, { version: undefined }]) {
       await expect(T.replacePassword(pool, 6, 'not-a-real-hash-x', 6, only)).rejects.toThrow(/replacePassword/);
     }
-    await q("UPDATE users SET password_hash = 'not-a-real-hash-2', password_version = 2 WHERE user = 6");
+    await q("UPDATE users SET password_version = 2 WHERE user = 6");
     // nobody there: nothing written
     expect(await T.replacePassword(pool, 99, 'not-a-real-hash-3', 6)).toEqual({ found: false, ended: [] });
     for (const bad of [['6', 'h'], [[6], 'h'], [6.5, 'h'], [-1, 'h'], [6, ''], [6, undefined], [6, ['h']], [6, 12]]) {
@@ -246,7 +246,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
 
   test('a sign-in checked against the OLD password approves nothing after the change — whenever its token is signed', async () => {
     // the sign-in reads the hash and the version in one row…
-    const [seen] = await q('SELECT password_hash, password_version FROM users WHERE user = 6');
+    const [seen] = [await userRow(6)];
     // …the password changes while it is still comparing…
     await T.replacePassword(pool, 6, 'not-a-real-hash-1', 6);
     // …and it is signed afterwards, carrying what it read. No clock is consulted.
@@ -264,7 +264,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
 
   test('the connections cannot be ended → the password is NOT changed: one transaction, rolled back whole', async () => {
     const a = await approved(['read'], 6);
-    await q("UPDATE users SET password_hash = 'not-a-real-hash-0', reset_token = 'AnOutstandingLink00001' WHERE user = 6");
+    await q("INSERT INTO user_secrets (user, password_hash, reset_token) VALUES (6, 'not-a-real-hash-0', 'AnOutstandingLink00001')");
     let failed = 0;
     const failing = {                                                    // the pool, with the grant UPDATE failing once it is reached
       query: (...args) => pool.query(...args),

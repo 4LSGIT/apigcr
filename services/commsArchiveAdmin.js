@@ -48,7 +48,7 @@
  * same rules row by row; this is the one-item form the content routes use.
  *
  * ── verifyOwnPassword (S4 — Fred's ruling: a password re-check before Purge) ─
- * bcrypt against the CALLER's own users.password_hash — the /admin/elevate
+ * bcrypt against the CALLER's own hash (lib/userSecrets.js) — the /admin/elevate
  * pattern, which SS cannot use (it is SU-only). No hash → no_password.
  */
 
@@ -57,6 +57,7 @@
 const archive = require('./commsArchiveService');
 const common = require('./commsArchiveCommon');
 const { underGrant } = require('../lib/mcpGrantContext');
+const { personWithHash } = require('../lib/userSecrets');
 
 const ADMINS_KEY = 'comms_archive_admins';
 const REVIEWERS_KEY = 'comms_eval_reviewers';
@@ -182,7 +183,7 @@ async function verifyOwnPassword(db, auth, password) {
   const uid = _jwtUser(auth);
   if (uid == null) return 'bad_password';
   if (typeof password !== 'string' || !password) return 'bad_password';
-  const [[u]] = await db.query('SELECT password_hash FROM users WHERE user = ? LIMIT 1', [uid]);
+  const u = await personWithHash(db, { user: uid }, ['user']);
   const hash = u && u.password_hash;
   if (!hash) return 'no_password';
   const bcrypt = require('bcrypt'); // lazy require (convention)

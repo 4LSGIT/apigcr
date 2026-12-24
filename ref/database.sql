@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T17:08:12.648Z
+-- Generated: 2026-12-24T19:17:27.767Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:656d4bad9b7204526b0fbcdfd530bd64
+-- Fingerprint: sha256:aa9fa0cc2e214a4ec74bfc915d3caf5b
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1763,6 +1763,62 @@ CREATE TABLE `court_ai_log` (
   `review_reason` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `raw_response` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `court_doc_files`
+--
+
+DROP TABLE IF EXISTS `court_doc_files`;
+CREATE TABLE `court_doc_files` (
+  `id` bigint unsigned NOT NULL,
+  `inbox_external_id` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Storage provider''s move-stable handle of the file (Dropbox id:…). The same handle before and after the move.',
+  `source` varchar(20) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'folder' COMMENT 'How the file reached us: folder (the to-sort folder) | freelook (fetched from a notice link). App-validated.',
+  `content_hash` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL COMMENT 'Provider content hash; equal hashes = the same bytes.',
+  `size_bytes` bigint unsigned DEFAULT NULL,
+  `original_name` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'File name as found (show_temp-3.pdf).',
+  `from_path` varchar(1024) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Where it was found.',
+  `status` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'moving | filed | duplicate | review | error. App-validated. moving = the move was started and not yet confirmed.',
+  `reason` varchar(60) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Why it is in review/duplicate/error: no_stamp, mixed, no_case, no_folder, name_taken, key_taken, parse_failed, …',
+  `detail` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `docket_key` varchar(40) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'court_docket_entries.docket_key when the file identified itself.',
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `title` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'The short title used in the file name.',
+  `title_source` varchar(10) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'ai | rule | human — where the title came from.',
+  `filed_name` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'The name it was given.',
+  `to_path` varchar(1024) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'Where it was moved to. Moving it back from here undoes the filing.',
+  `filed_at` datetime DEFAULT NULL COMMENT 'UTC.',
+  `attempts` int unsigned NOT NULL DEFAULT '1' COMMENT 'Sweeps that have evaluated this file.',
+  `last_seen_at` datetime DEFAULT NULL COMMENT 'UTC; last sweep that evaluated it.',
+  `reviewed_at` datetime DEFAULT NULL COMMENT 'UTC; when a person signed off this row.',
+  `reviewed_by` int DEFAULT NULL COMMENT 'users.user',
+  `review_note` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='One row per file the court-document filing sweep evaluated: the move log (from_path -> to_path), what was left for a person and why, and the reviewer sign-off.';
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `court_docket_entries`
+--
+
+DROP TABLE IF EXISTS `court_docket_entries`;
+CREATE TABLE `court_docket_entries` (
+  `id` bigint unsigned NOT NULL,
+  `docket_key` varchar(40) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'lib/courtDocName docketKey: <bare case no>#<doc no>[-<attachment no>]. The identity shared by the notice and the downloaded file.',
+  `case_number` varchar(20) COLLATE utf8mb4_general_ci NOT NULL COMMENT 'Bare case number as in docket_key (no judge initials, adversary padded to 5 digits).',
+  `doc_no` int unsigned NOT NULL,
+  `att_no` int unsigned DEFAULT NULL COMMENT 'Attachment number; NULL = the main document.',
+  `case_id` varchar(20) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'cases.case_id when the case number resolved; NULL until it does.',
+  `notice_email_log_id` int DEFAULT NULL COMMENT 'email_log.id of the notice of electronic filing this entry was matched to, if any.',
+  `docket_text` text COLLATE utf8mb4_general_ci COMMENT 'The notice''s docket text, as mailed.',
+  `filed_date` date DEFAULT NULL COMMENT 'Court filed date (from the notice or the PDF stamp).',
+  `file_id` bigint unsigned DEFAULT NULL COMMENT 'court_doc_files.id of the copy filed in the case folder; NULL = not filed yet.',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='One row per court docket document, from either source (notice email or downloaded PDF). docket_key UNIQUE is the once-per-entry claim.';
 
 -- --------------------------------------------------------
 
@@ -5334,6 +5390,24 @@ ALTER TABLE `court_ai_log`
   ADD KEY `idx_court_ai_log_created_at` (`created_at`);
 
 --
+-- Indexes for table `court_doc_files`
+--
+ALTER TABLE `court_doc_files`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_court_doc_files_external` (`inbox_external_id`),
+  ADD KEY `idx_court_doc_files_status` (`status`,`filed_at`),
+  ADD KEY `idx_court_doc_files_key` (`docket_key`),
+  ADD KEY `idx_court_doc_files_hash` (`content_hash`);
+
+--
+-- Indexes for table `court_docket_entries`
+--
+ALTER TABLE `court_docket_entries`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uq_court_docket_entries_key` (`docket_key`),
+  ADD KEY `idx_court_docket_entries_case` (`case_id`);
+
+--
 -- Indexes for table `court_email_hashes`
 --
 ALTER TABLE `court_email_hashes`
@@ -6691,6 +6765,18 @@ ALTER TABLE `contract_templates`
 --
 ALTER TABLE `court_ai_log`
   MODIFY `id` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `court_doc_files`
+--
+ALTER TABLE `court_doc_files`
+  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `court_docket_entries`
+--
+ALTER TABLE `court_docket_entries`
+  MODIFY `id` bigint unsigned NOT NULL AUTO_INCREMENT;
 
 --
 -- AUTO_INCREMENT for table `credentials`

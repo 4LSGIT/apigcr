@@ -19,11 +19,10 @@
  * NO DELETE ENDPOINT — user rows are referenced by tasks, campaigns, logs,
  * assets, appts, etc. "Removing" a user means disabling them.
  *
- * ONE COLUMN: a password is stored only as its bcrypt hash, `password_hash`.
- *   The legacy plaintext `password` column is no longer named here — not
- *   written, not read, not cleared — so every statement works before and
- *   after scripts/usersPasswordColumnDrop.js drops it. `has_password` in the
- *   list is the hash's presence (the page's flag, kept under its old name).
+ * A password is stored only as its bcrypt hash. The hash and the reset link
+ *   are read and written through lib/userSecrets.js; no statement here names
+ *   them. `has_password` in the list is the hash's presence (the page's flag,
+ *   kept under its old name).
  *
  * ACCESS (ref/ACCESS_CONTROL_DESIGN.md §2.2, §2.4–2.5):
  *   user_auth is login status only:
@@ -59,7 +58,7 @@ const router  = express.Router();
 const { superuserOnlyFor, auditAdminAction, isSuperuser, rowIsSuperuser } = require('../lib/auth.superuser');
 const { norm, superuserResetInside } = require('../lib/resetAddress');
 const { endConnections, setPassword } = require('../lib/mcpOauthUserRevoke');
-const { syncUserSecrets } = require('../lib/userSecrets');
+const { credentialFlags, createCredentials, clearCredentials, clearResetLink } = require('../lib/userSecrets');
 const { withTransaction } = require('../lib/withTransaction');
 
 const TOOL = 'users';
@@ -322,19 +321,15 @@ router.get('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
       `SELECT user, username, user_name, user_real_name, user_fname, user_lname,
               user_initials, user_auth, roles, user_type, email, phone,
               default_phone, default_email, allow_sms, does_appts, ringcentral,
-              user_gcal_id, task_email_mode, user_title, user_pname, user_name_style,
-              (password_hash IS NOT NULL) AS has_hash,
-              (reset_token IS NOT NULL AND reset_expires > NOW()) AS reset_pending
+              user_gcal_id, task_email_mode, user_title, user_pname, user_name_style
        FROM users
        ORDER BY user ASC`
     );
-    // mysql2 returns the boolean expressions as strings/numbers — coerce.
-    const users = rows.map(r => ({
-      ...r,
-      has_password:  !!Number(r.has_hash),
-      has_hash:      !!Number(r.has_hash),
-      reset_pending: !!Number(r.reset_pending),
-    }));
+    const flags = await credentialFlags(req.db);
+    const users = rows.map(r => {
+      const { has_hash = false, reset_pending = false } = flags.get(r.user) || {};
+      return { ...r, has_password: has_hash, has_hash, reset_pending };
+    });
     res.json({ status: 'success', users });
   } catch (err) {
     console.error('GET /api/admin/users error:', err);
@@ -387,20 +382,17 @@ router.post('/api/admin/users', ...superuserOnlyFor(TOOL), async (req, res) => {
         `INSERT INTO users
          (username, user_type, user_real_name, user_name, user_fname, user_lname,
           user_initials, user_auth, roles, email, phone, default_phone, default_email,
-          allow_sms, ringcentral, does_appts, user_gcal_id,
-          password_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-          ?)
+          allow_sms, ringcentral, does_appts, user_gcal_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           clean.username, clean.user_type, clean.user_real_name, clean.user_name,
           clean.user_fname, clean.user_lname, clean.user_initials, clean.user_auth,
           clean.roles, clean.email, clean.phone, clean.default_phone, clean.default_email,
           clean.allow_sms, clean.ringcentral, clean.does_appts, clean.user_gcal_id,
-          hash,
         ]
       );
-      await syncUserSecrets(conn, ins.insertId);
+      await createCredentials(conn, ins.insertId, hash);
       return ins;
     });
 
@@ -483,24 +475,26 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
 
     // Disabled through the Edit form: the same end as the Disable button's —
     // the connections first, then (below) the hash and any reset link cleared
-    // and password_version + 1, in the one UPDATE.
+    // and password_version + 1, in one transaction with the edit.
     const disabling = clean.user_auth !== undefined && authStatus(clean.user_auth) !== 'authorized' && authStatus(existing.user_auth) === 'authorized';
     if (disabling) {
       await endConnections(req, id, 'user_disabled');
     }
 
     const keys = Object.keys(clean);
-    let sets = keys.map(k => `\`${k}\` = ?`).join(', ');
+    const sets = keys.map(k => `\`${k}\` = ?`).join(', ');
     const vals = keys.map(k => clean[k]);
     // A reset link already mailed to the old staff address dies with the
     // change — moving someone off an address is often WHY it is changed.
     const clearsReset = disabling || (clean.email !== undefined && norm(clean.email) !== norm(existing.email));
-    if (clearsReset) {
-      sets += ', reset_token = NULL, reset_expires = NULL';
-    }
-    if (disabling) sets += ', password_hash = NULL, password_version = password_version + 1';
     const write = (db) => db.query(`UPDATE users SET ${sets} WHERE user = ?`, [...vals, id]);
-    if (clearsReset) await withTransaction(req.db, async (conn) => { await write(conn); await syncUserSecrets(conn, id); });
+    if (clearsReset) {
+      await withTransaction(req.db, async (conn) => {
+        await write(conn);
+        if (disabling) await clearCredentials(conn, id);
+        else await clearResetLink(conn, id);
+      });
+    }
     else await write(req.db);
 
     audit(req, 'user_updated', { target_user_id: id, changed: clean });
@@ -554,16 +548,9 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
     // NOTE: a JWT the user already holds remains valid up to 24h.
     const r = await withTransaction(req.db, async (conn) => {
       const [w] = await conn.query(
-        `UPDATE users
-       SET user_auth = 'disabled',
-           password_hash = NULL,
-           password_version = password_version + 1,
-           reset_token = NULL,
-           reset_expires = NULL
-       WHERE user = ?`,
-        [id]
+        "UPDATE users SET user_auth = 'disabled' WHERE user = ?", [id]
       );
-      if (w.affectedRows) await syncUserSecrets(conn, id);
+      if (w.affectedRows) await clearCredentials(conn, id);
       return w;
     });
     if (!r.affectedRows) return res.status(404).json({ status: 'error', message: 'User not found' });

@@ -246,7 +246,7 @@ describe('every read a grant can reach, on the real routes', () => {
 
   test('…nor by its own reading of users.roles: the files that select the roles column, or ask SQL for su, are these', () => {
     const files = ['lib', 'routes', 'services'].flatMap((d) => fs.readdirSync(path.join(__dirname, '..', d), { recursive: true }).filter((n) => String(n).endsWith('.js')).map((n) => `${d}/${n}`))
-      .filter((f) => /roles[^;`]{0,200}FROM users|FIND_IN_SET\('su'/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))).sort();
+      .filter((f) => /roles[^;`]{0,200}FROM users|personWithHash\([^;]{0,200}["']roles["']|FIND_IN_SET\('su'/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))).sort();
     // a new file here reads roles from the row: it must not decide a superuser's reach under a grant by that
     // read (ask mailboxService.isSuperuser, which knows the context). Today: the row checks above; the account
     // sign-in, account, recovery and View-as pages (closed to a grant) and the follow-up digest (it picks who

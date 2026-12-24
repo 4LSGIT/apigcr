@@ -57,10 +57,10 @@ const mockPool = (name) => {
       if (/min_client_build/.test(f)) return [[{ value: '2026-01-02 03:04' }], []];
       // T8d-2: a tenant other than the implicit one has no zone but its own row (lib/firmTime.js)
       if (name === 'second tenant main' && /^SELECT `key`, `value` FROM app_settings WHERE `key` IN/.test(f)) return [[{ key: 'firm_timezone', value: 'Asia/Jerusalem' }], []];
-      if (/FROM users WHERE username = \?/.test(f)) {
+      if (/FROM users u .* WHERE u\.username = \?/.test(f)) {
         return [[{ user: 6, username: 'IT', user_type: 1, user_auth: 'authorized', roles: 'su,it', password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
       }
-      if (/^SELECT password_hash, password_version FROM users WHERE user = \?/.test(f)) return [[{ password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
+      if (/^SELECT u\.password_version, s\.password_hash FROM users u .* WHERE u\.user = \?/.test(f)) return [[{ password_hash: require('bcrypt').hashSync(mockPassword, 4) }], []];
       if (/^SELECT contact_id FROM contact_(phones|emails)/.test(f)) return [[{ contact_id: 77 }], []];
       if (/FROM portal_login_pins/.test(f)) {
         return [[{ id: 1, pin_hash: require('../services/portalAuthService')._hashPin(mockPin), attempts: 0, live: 1 }], []];

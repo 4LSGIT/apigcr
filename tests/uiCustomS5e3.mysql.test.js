@@ -68,7 +68,7 @@ function cloneDdl(sqlText, table) {
 const ROUTE = fs.readFileSync(path.join(ROOT, 'routes', 'admin.users.js'), 'utf8');
 const INSERT = ROUTE.match(/`(INSERT INTO users[\s\S]*?)`/)[1];
 const insertParams = (n) => [`new${n}`, 1, null, `New${n}`, 'New', 'User', 'NU', 'authorized', 'staff', null, null, null, null,
-  0, 0, 0, null, null];
+  0, 0, 0, null];
 const ROLLBACK = fs.readFileSync(path.join(ROOT, 'ref', 'migrations', '2026-10-17_ui_custom_s5e3_drop_user_custom_tab.sql'), 'utf8')
   .split('\n').filter((l) => /^-- ALTER TABLE `users` ADD COLUMN/.test(l)).map((l) => l.replace(/^-- /, '').replace(/;$/, ''));
 

@@ -9,9 +9,8 @@
  * POST /auth/reset-password     (public)  — consume token, set new password
  * POST /api/auth/change-password (JWT)    — logged-in password change
  *
- * ONE COLUMN: a password is stored only as its bcrypt hash, `password_hash`.
- *   The legacy plaintext `password` column is no longer named here (dropped by
- *   scripts/usersPasswordColumnDrop.js).
+ * A password is stored only as its bcrypt hash; the hash and the reset link
+ * are read and written through lib/userSecrets.js.
  *
  * RATE LIMITING NOTE:
  *   The public endpoints (/auth/forgot-password, /auth/reset-password) should
@@ -32,7 +31,7 @@ const { cfg } = require("../lib/firmConfig");
 const { resetAddressOf } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
 const { setPassword } = require("../lib/mcpOauthUserRevoke");
-const { syncUserSecrets } = require("../lib/userSecrets");
+const { personWithHash, personByResetToken, setResetLink } = require("../lib/userSecrets");
 const { withTransaction } = require("../lib/withTransaction");
 
 const BCRYPT_ROUNDS = 12;
@@ -101,14 +100,13 @@ router.post("/auth/forgot-password", resetLimiter, async (req, res) => {
     // at the old home. Nothing stored → nothing sent, same generic answer.
     // The mail goes only after this has committed.
     const stored = await withTransaction(req.db, async (conn) => {
-      const [w] = await conn.query(
-        "UPDATE users SET reset_token = ?, reset_expires = ? WHERE user = ? AND recovery_email <=> ? AND email <=> ?",
-        [token, expires, user.user, user.recovery_email, user.email]
+      const [same] = await conn.query(
+        "SELECT user FROM users WHERE user = ? AND recovery_email <=> ? AND email <=> ? FOR UPDATE",
+        [user.user, user.recovery_email, user.email]
       );
-      if (w && w.affectedRows === 1) await syncUserSecrets(conn, user.user);
-      return w;
+      return same.length === 1 && await setResetLink(conn, user.user, token, expires);
     });
-    if (!stored || stored.affectedRows !== 1) {
+    if (!stored) {
       return res.json(genericOk);
     }
 
@@ -172,19 +170,12 @@ router.post("/auth/reset-password", resetLimiter, async (req, res) => {
 
   try {
     // Find user with valid, non-expired token
-    const [rows] = await req.db.query(
-      `SELECT user, username
-       FROM users
-       WHERE reset_token = ? AND reset_expires > NOW()
-       LIMIT 1`,
-      [token]
-    );
+    const user = await personByResetToken(req.db, token);
 
-    if (!rows.length) {
+    if (!user) {
       return res.status(400).json({ error: "Invalid or expired reset link. Please request a new one." });
     }
 
-    const user = rows[0];
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
 
     // One transaction (lib/mcpOauthUserRevoke.js setPassword): the new hash,
@@ -229,19 +220,15 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
     return res.status(403).json({ error: "A password can be changed only by its owner, signed in as themselves." });
   }
   try {
-    const [rows] = await req.db.query(
-      "SELECT password_hash, password_version FROM users WHERE user = ?",
-      [userId]
-    );
+    const me = await personWithHash(req.db, { user: userId }, ["user", "password_version"]);
 
-    if (!rows.length || !rows[0].password_hash) {
+    if (!me || !me.password_hash) {
       return res.status(400).json({ error: "Account not found" });
     }
 
     // The shared check (lib/ownPassword.js): ten tries per person per fifteen
     // minutes across every route that asks for the current password. A wrong
     // one is a 403 — the shell reads a 401 as an expired sign-in — and audited.
-    const me = { user: userId, password_hash: rows[0].password_hash };
     const pw = await verifyOwnPassword(req, me, current_password);
     if (pw === "limited") {
       return res.status(429).json({ error: "Too many tries. Wait 15 minutes." });
@@ -259,7 +246,7 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
     // leaves the old password.
     // The write holds only if the password just verified is still the one in
     // place: another change that finished meanwhile is not overwritten.
-    const set = await setPassword(req, userId, hash, { version: Number(rows[0].password_version) || 0 });
+    const set = await setPassword(req, userId, hash, { version: Number(me.password_version) || 0 });
     if (!set.found) {
       return res.status(409).json({ error: "Your password was changed while this was in progress. Sign in again and retry." });
     }

@@ -10,7 +10,8 @@
  *
  *   POST /admin/elevate   body { password }
  *     → 200 { token, expires_in: 900 }   on bcrypt match against the
- *                                        CALLER's own users.password_hash
+ *                                        CALLER's own password hash
+ *                                        (lib/userSecrets.js)
  *     → 401 { error, code:'bad_password' }        wrong/empty password
  *     → 403 { error, code:'no_password' }         account has no hash
  *
@@ -48,6 +49,7 @@ const {
   mintElevationToken,
   auditAdminAction,
 } = require('../lib/auth.superuser');
+const { personWithHash } = require('../lib/userSecrets');
 
 const TOOL = 'elevate';
 const ELEV_TTL_S = 15 * 60; // keep in sync with lib/auth.superuser.js
@@ -84,11 +86,8 @@ router.post('/admin/elevate', ...superuserPreElevationFor(TOOL), async (req, res
 
     // The CALLER's own hash — elevation never verifies anyone else's
     // credential. users PK column is `user` (routes/auth.login.js).
-    const [rows] = await req.db.query(
-      'SELECT password_hash, password_version FROM users WHERE user = ?',
-      [req.auth.userId]
-    );
-    const hash = rows && rows[0] && rows[0].password_hash;
+    const me = await personWithHash(req.db, { user: req.auth.userId }, ['password_version']);
+    const hash = me && me.password_hash;
     if (!hash) {
       audit({ status: 'rejected_no_hash' });
       return res.status(403).json({
@@ -109,7 +108,7 @@ router.post('/admin/elevate', ...superuserPreElevationFor(TOOL), async (req, res
     // request) must not leave an 'elevated' row for an elevation nobody got.
     // …carrying which password it was checked against — the version read with the hash above
     // (the AI-app consent requires the current one; see routes/auth.login.js).
-    const passwordVersion = Number(rows[0].password_version) || 0;
+    const passwordVersion = Number(me.password_version) || 0;
     const token = mintElevationToken(req.auth.userId, req.tenant, passwordVersion);
     audit({
       status: 'elevated',

@@ -121,14 +121,15 @@ describe('every users SELECT behind a goesBy reads all six columns', () => {
       .filter((f) => f !== path.join('lib', 'staffName.js') && /\b(?:goesBy|formalName|preferredName|workingName)\(/.test(read(f))).sort();
     expect(callers).toEqual([
       'lib/internal_functions/tasks.js', 'lib/internal_functions/users.js', 'lib/staffRef.js',
-      'routes/api.featureRequests.js', 'routes/api.firmData.js', 'routes/api.users.js', 'routes/auth.profile.js',   // the last three: SELECT *
+      'routes/api.featureRequests.js', 'routes/api.firmData.js', 'routes/api.users.js', 'routes/auth.profile.js',   // SELECT *, SELECT *, and PROFILE_COLUMNS
       // workingName (first, last, display name only): tests/providerWorkingName.test.js
       'routes/api.bookingViews.js', 'routes/booking.js', 'routes/manage.js', 'services/apptService.js',
       'services/eventService.js', 'services/followupDigestService.js', 'services/issueReportService.js', 'services/taskService.js',   // taskService: run_task_digest's row
     ].sort());
-    for (const f of ['routes/api.firmData.js', 'routes/api.users.js', 'routes/auth.profile.js']) {
+    for (const f of ['routes/api.firmData.js', 'routes/api.users.js']) {
       expect(read(f)).toMatch(/SELECT \* FROM users WHERE user = \?/);
     }
+    expect(require('../routes/auth.profile').PROFILE_COLUMNS).toEqual(expect.arrayContaining(SIX));
   });
 });
 

@@ -48,7 +48,7 @@ const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVIS
 // Every table the code under test touches is built HERE, never borrowed from another suite: with
 // voicemail capture on (M3b) the media sweep reads job_results, which only the S1c suite used to
 // create — run after it the suite passed, run before it the sweep threw (2026-10-14).
-const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'system_alerts', 'alert_state',
+const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'user_secrets', 'system_alerts', 'alert_state',
   'app_settings', 'scheduled_jobs', 'admin_audit_log', 'jwt_api_audit_log', 'job_results'];
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -167,7 +167,7 @@ maybe('comms archive S1b on real MySQL', () => {
     Object.assign(admin.limits, ORIG.admin, { lockWaitS: 0 });
     Object.assign(verify.limits, ORIG.verify);
     router._resetPurgeLimit();
-    for (const t of ['comms_media', 'phone_event_log', 'log', 'system_alerts', 'alert_state', 'phone_lines', 'users', 'admin_audit_log']) {
+    for (const t of ['comms_media', 'phone_event_log', 'log', 'system_alerts', 'alert_state', 'phone_lines', 'users', 'user_secrets', 'admin_audit_log']) {
       await pool.query(`TRUNCATE TABLE \`${t}\``);
     }
     await q(`INSERT INTO phone_lines (id, phone_number, provider, active, provider_id, credential_id) VALUES
@@ -176,7 +176,7 @@ maybe('comms archive S1b on real MySQL', () => {
     await q(`INSERT INTO users (user, user_name, roles, user_auth) VALUES
       (1, 'SS', 'staff,attorney', 'authorized'), (3, 'Staff', 'staff', 'authorized'), (6, 'SU', 'it,admin,su', 'authorized'),
       (7, 'Legacy', 'it,admin', 'authorized - SU')`);   // 7: the pre-A2 SU shape WITHOUT the su role — not SU since A2b
-    await q('UPDATE users SET password_hash = ?', [PW_HASH]);   // S4: purge re-checks the caller's password
+    await q('INSERT INTO user_secrets (user, password_hash) SELECT user, ? FROM users', [PW_HASH]);   // S4: purge re-checks the caller's password
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_enabled'");
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_admins'");
     gcs = fakeStorage();

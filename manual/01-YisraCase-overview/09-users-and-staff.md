@@ -129,12 +129,12 @@ Every log entry records `log_by` — the user ID of whoever (or whatever process
 ## Managing Users
 
 User accounts are managed from the Admin tab (**Admin → Users**). For
-security, passwords are hashed with bcrypt into `password_hash` and are never
-displayed. The legacy plaintext `password` column is gone
+security, passwords are hashed with bcrypt, kept in a table of their own
+(`user_secrets`) and never displayed. The legacy plaintext `password` column is gone
 (`scripts/usersPasswordColumnDrop.js`).
 Disabling a user clears the hash.
-Password resets go through `reset_token` /
-`reset_expires` rather than an admin ever seeing a password.
+Password resets go through an emailed link that expires, rather than an admin
+ever seeing a password.
 
 The emailed reset link is used from the person's own mail program. YisraCase
 takes the link's code out of its own copy of the message: opened inside

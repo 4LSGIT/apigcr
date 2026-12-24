@@ -4,48 +4,31 @@
 /**
  * user_secrets — a staff member's password hash and emailed reset link, kept
  * apart from the staff directory (`users`). One row per users.user.
- * The app writes both tables (lib/userSecrets.js); reads still use `users`,
- * which is the authority. The applied SQL is recorded in
+ *
+ * WHAT IT DID (2026-12-24): created the table and filled it from `users`, run
+ * with --apply before the code that writes both tables was deployed, and once
+ * more after it was live. The SQL it ran is recorded in
  * ref/migrations/2026-12-24_user_secrets_create.sql.
  *
- * RUN IT TWICE:
- *   1. BEFORE the code lands — the code writes user_secrets on every password
- *      change, reset request and new user, so without the table those fail.
- *   2. AGAIN AFTER the deploy is live — until then the running code writes
- *      `users` only, and whatever it wrote since run 1 is picked up here.
+ * WHAT IT DOES NOW: a read-only CHECK that the two tables agree. The app reads
+ * user_secrets, which is the authority, and copies each write back to the old
+ * columns of `users` (lib/userSecrets.js); copying users → user_secrets again
+ * would put old values over new ones, so --apply REFUSES before it connects.
  *
- * USAGE (from a checkout of the COMMITTED sha, whose .env reaches production):
+ *   node scripts/userSecretsCreate.js
  *
- *   node scripts/userSecretsCreate.js            # CHECK — read-only
- *   node scripts/userSecretsCreate.js --apply    # run it
- *
- * Both end on ONE verdict line: GO, NO-GO, or — a CHECK that finds the two
- * tables apart — DRIFT with the number of rows and "run --apply" (expected
- * before the second run; exit code 1). A GO over an existing table means zero
- * drift: after the deploy, that is what slice B waits for.
- *
- * --apply reads the live state every time: the table is created when absent
- * and its shape verified either way; every row that is missing or differs is
- * copied again from `users`; a row whose users row is gone (none expected) is
- * removed; then the two tables are compared. It changes nothing in `users`.
- *
- * LOCK ORDER is the app's: users first, then user_secrets (the copy reads
- * users under a share lock and then writes). The removal of stray rows takes
- * them the other way round and could deadlock with a person changing a
- * password, so it is issued only when a count has found one.
- *
- * RETIRED BY SLICE B: it copies users → user_secrets, which is right only
- * while `users` is the authority. The slice that makes user_secrets the
- * authority removes this script or reverses it — run after that, it would put
- * old values over new ones. (With the three columns gone it refuses.)
- *
- * It prints counts only — never a hash, a token or a name.
+ * It ends on ONE verdict line: GO (0 rows apart — what the deploy that stops
+ * the copy waits for, ref/plans.md; after that deploy the tables differ by
+ * design) or NO-GO with the number of rows apart
+ * (exit code 1). It writes nothing, and prints counts only — never a hash, a
+ * token or a name.
  */
 'use strict';
 
 const path = require('path');
 
 const TABLE = 'user_secrets';
+// As applied; tests build the table from it.
 const DDL = `CREATE TABLE ${TABLE} (
   user tinyint NOT NULL COMMENT 'users.user - whose credentials these are',
   password_hash varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT 'bcrypt hash of the password; NULL = none set, cannot sign in. Compared by bcrypt, never by SQL (the collation ignores case)',
@@ -75,10 +58,6 @@ const SQL = {
        COALESCE(SUM(s.user IS NOT NULL AND (${DIFFERS})), 0) AS differing
   FROM users u LEFT JOIN ${TABLE} s ON s.user = u.user`,
   orphans: `SELECT COUNT(*) AS n FROM ${TABLE} s LEFT JOIN users u ON u.user = s.user WHERE u.user IS NULL`,
-  copy: `INSERT INTO ${TABLE} (user, ${COLUMNS.join(', ')})
-SELECT u.user, ${COLUMNS.map((c) => `u.${c}`).join(', ')} FROM users u
-ON DUPLICATE KEY UPDATE ${COLUMNS.map((c) => `${c} = u.${c}`).join(', ')}`,
-  removeOrphans: `DELETE s FROM ${TABLE} s LEFT JOIN users u ON u.user = s.user WHERE u.user IS NULL`,
 };
 
 async function columnsOf(conn, table, names) {
@@ -98,12 +77,12 @@ function assertShape(rows) {
   }
 }
 
-/** users must hold the four columns in the very types the copy has. */
+/** users must hold the four columns in the very types user_secrets has. */
 async function assertSource(conn) {
   const rows = await columnsOf(conn, 'users', Object.keys(SHAPE));
   for (const [name, [type, nullable, coll]] of Object.entries(SHAPE)) {
     const r = rows.find((x) => x.name === name);
-    if (!r) throw new Error(`users.${name} is not there — this is not the expected database, or the credentials have already left users (then this script's work is over)`);
+    if (!r) throw new Error(`users.${name} is not there — this is not the expected database, or the credentials have already left users (then there is nothing left to compare)`);
     if (r.type !== type || r.nullable !== nullable || r.coll !== coll) throw new Error(`users.${name} has another type (${r.type}, nullable ${r.nullable}, ${r.coll}) than ${TABLE}.${name}`);
   }
 }
@@ -117,57 +96,24 @@ async function compare(conn) {
 const drift = (c) => c.missing + c.differing + c.orphans;
 const say = (c) => `${c.people} user(s): ${c.missing} with no ${TABLE} row, ${c.differing} that differ; ${c.orphans} row(s) with no user`;
 
-const NEXT = 'Next: land and deploy the code that writes both tables, then run --apply once more. If that deploy is already live, the data step is done.';
+const REFUSED = `NO-GO — --apply is retired, nothing written: the app reads ${TABLE}, and copying users over it would bring old passwords back. Run it without --apply to compare the two tables.`;
 
-async function run(conn, { apply, log = console.log }) {
+async function run(conn, { apply = false, log = console.log } = {}) {
+  if (apply) {
+    log(REFUSED);
+    return { ok: false };
+  }
   await conn.query('SET SESSION lock_wait_timeout = 5');
-  await conn.query('SET SESSION innodb_lock_wait_timeout = 10');
-
   await assertSource(conn);
-
   const live = await columnsOf(conn, TABLE);
-  if (live.length) {
-    assertShape(live);
-    log(`${TABLE}: already there, shape verified`);
-    const now = await compare(conn);
-    log(say(now));
-    if (!drift(now)) {
-      log(`\nGO — the two tables agree (0 rows apart), nothing to do. ${NEXT}`);
-      return { ok: true, drift: 0 };
-    }
-    if (!apply) {
-      log(`\nDRIFT — ${drift(now)} row(s) apart, nothing written. Expected before the run that follows the deploy. Next: node scripts/userSecretsCreate.js --apply`);
-      return { ok: false, drift: drift(now) };
-    }
-  } else {
-    const [[{ n }]] = await conn.query('SELECT COUNT(*) AS n FROM users');
-    log(`${TABLE}: to create, and fill from ${n} user(s)`);
-  }
-  if (!apply) {
-    log('\nGO — CHECK passed, nothing written. Next: node scripts/userSecretsCreate.js --apply');
-    return { ok: true };
-  }
-
-  if (!live.length) {
-    await conn.query(DDL);
-    log(`  ✓ created ${TABLE}`);
-    const after = await columnsOf(conn, TABLE);
-    if (!after.length) throw new Error(`${TABLE} did not land`);
-    assertShape(after);
-  }
-  await conn.query(SQL.copy);
-  log('  ✓ copied from users');
-  const [[stray]] = await conn.query(SQL.orphans);
-  if (Number(stray.n) > 0) {                       // see LOCK ORDER above
-    const [gone] = await conn.query(SQL.removeOrphans);
-    log(`  ✓ removed ${gone.affectedRows} row(s) whose user is gone`);
-  }
-
-  const end = await compare(conn);
-  log(say(end));
-  if (drift(end)) throw new Error(`${drift(end)} row(s) still apart after the copy (a password may have changed during it): run --apply again`);
-  log(`\nGO — the two tables agree (0 rows apart). ${NEXT}`);
-  return { ok: true, drift: 0 };
+  if (!live.length) throw new Error(`${TABLE} is not there — this is not the expected database`);
+  assertShape(live);
+  const now = await compare(conn);
+  log(say(now));
+  const n = drift(now);
+  log(n ? `\nNO-GO — ${n} row(s) apart, nothing written. ${TABLE} is the authority: find out what wrote to one table alone before anything is dropped.`
+    : '\nGO — the two tables agree (0 rows apart).');
+  return { ok: !n, drift: n };
 }
 
 module.exports = { run, compare, TABLE, DDL, SHAPE, SQL };
@@ -176,7 +122,10 @@ if (require.main === module) {
   require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
   const mysql = require('mysql2');
   const { ensureSqlProxy } = require('./ensure-sql-proxy');
-  const apply = process.argv.includes('--apply');
+  if (process.argv.includes('--apply')) {          // before anything connects
+    console.log(REFUSED);
+    process.exit(1);
+  }
   (async () => {
     let conn;
     try {
@@ -189,10 +138,10 @@ if (require.main === module) {
         host: process.env.host, user: process.env.user, password: process.env.password,
         database: process.env.database, timezone: 'Z', connectTimeout: 15_000,
       }).promise();
-      const r = await run(conn, { apply });
+      const r = await run(conn);
       process.exitCode = r.ok ? 0 : 1;
     } catch (err) {
-      console.log(`\n${err.message}\n\nNO-GO — stopped. A ✓ above is what landed; rerun to resume.`);
+      console.log(`\n${err.message}\n\nNO-GO — stopped, nothing written.`);
       process.exitCode = 1;
     } finally {
       if (conn) await conn.end().catch(() => {});

@@ -158,9 +158,9 @@ describe('POST /api/auth/update-profile { task_email_mode }', () => {
       query: async (sql, params = []) => {
         const s = String(sql).replace(/\s+/g, ' ').trim();
         calls.push({ sql: s, params });
-        if (/^SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = \?$/.test(s)) return [[{ user: 5, username: 'sb', task_email_mode: stored, user_auth: 'authorized', roles: 'staff', email: 'sb@twin.test', recovery_email: null }]];
+        if (/^SELECT u\.user, u\.username, u\.task_email_mode, .*, s\.password_hash FROM users u .* WHERE u\.user = \?$/.test(s)) return [[{ user: 5, username: 'sb', task_email_mode: stored, user_auth: 'authorized', roles: 'staff', email: 'sb@twin.test', recovery_email: null }]];
         if (/^UPDATE users SET /.test(s)) return [{ affectedRows: 1 }];
-        if (/^SELECT \* FROM users WHERE user = \?$/.test(s)) return [[{ user: 5, username: 'sb' }]];
+        if (/^SELECT user, username, user_type, .* FROM users WHERE user = \?$/.test(s)) return [[{ user: 5, username: 'sb' }]];
         if (/jwt_api_audit_log/.test(s)) return [{ affectedRows: 1 }];
         throw new Error('profileDb: unrouted statement: ' + s.slice(0, 120));
       },

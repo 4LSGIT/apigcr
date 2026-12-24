@@ -300,7 +300,7 @@ function makeWorld() {
     }
 
     // lib/accountMailScrub.liveResetTokens: the reset codes live right now (none, unless a test sets T.live_reset_tokens)
-    if (sql === 'SELECT reset_token FROM users WHERE reset_token IS NOT NULL AND reset_expires > NOW()') {
+    if (sql === 'SELECT reset_token FROM user_secrets WHERE reset_token IS NOT NULL AND reset_expires > NOW()') {
       return [(T.live_reset_tokens || []).map((t) => ({ reset_token: t }))];
     }
 

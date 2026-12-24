@@ -81,7 +81,7 @@ function makeDb(seed) {
       if (/^SELECT 1 FROM mailboxes WHERE domain = \? LIMIT 1$/.test(s)) return [HOSTED.domain.includes(params[0]) ? [{ 1: 1 }] : []];
       if (/^SELECT user, username, user_name/.test(s)) return [[...users.values()].map(u => ({ ...u }))];
       if (/^UPDATE users SET /.test(s)) return [{ affectedRows: d.noRow ? 0 : 1 }];
-      if (/^INSERT INTO users/.test(s)) return [{ insertId: 30 }];
+      if (/^INSERT INTO users/.test(s)) { users.set(30, { user: 30 }); return [{ insertId: 30 }]; }
       throw new Error('unscripted query: ' + s);
     },
   };
@@ -118,7 +118,9 @@ function call(method, urlPath, { as = 6, roles = ['it', 'admin', 'form_dev', 'su
   });
 }
 
-const updates = db => db.calls.filter(c => /^UPDATE users SET /.test(c.sql));
+// the route's own edits; what lib/userSecrets.js writes is db.credentialWrites
+const updates = db => db.calls.filter(c => /^UPDATE users SET /.test(c.sql) && !/\(SELECT s\./.test(c.sql));
+const GONE = { password_hash: null, reset_token: null, reset_expires: null };
 const inserts = db => db.calls.filter(c => /^INSERT INTO users/.test(c.sql));
 const flush = () => new Promise(r => setImmediate(r));
 
@@ -358,7 +360,7 @@ describe('PATCH /api/admin/users/:id { task_email_mode }', () => {
 
   test('the list carries the column', async () => {
     const r = await call('GET', '/api/admin/users');
-    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/user_gcal_id, task_email_mode, user_title, user_pname, user_name_style,/);
+    expect(r.db.calls.find(c => /^SELECT user, username, user_name/.test(c.sql)).sql).toMatch(/user_gcal_id, task_email_mode, user_title, user_pname, user_name_style FROM/);
   });
 });
 
@@ -487,12 +489,12 @@ describe('a superuser\'s reset address is checked at elevation and when their st
 
   test('a changed staff address ends any reset link already mailed to the old one; an edit that leaves it alone does not', async () => {
     const moved = await call('PATCH', '/api/admin/users/2', { body: { email: 'vs@other.example.test', user_title: 'Mr.' } });
-    expect(updates(moved.db)[0].sql).toMatch(/ = \?, reset_token = NULL, reset_expires = NULL WHERE user = \?$/);
+    expect(moved.db.credentialWrites).toEqual([{ user: 2, values: { reset_token: null, reset_expires: null }, bump: false }]);
     expect(updates(moved.db)[0].params).toEqual(['vs@other.example.test', 'Mr.', 2]);
     for (const body of [{ user_title: 'Mr.' }, { email: 'VS@home.example.test' }, { roles: ['staff', 'admin'] }]) {
       const r = await call('PATCH', '/api/admin/users/2', { body });
       expect(r.status).toBe(200);
-      expect(updates(r.db)[0].sql).not.toMatch(/reset_token/);
+      expect(r.db.credentialWrites).toEqual([]);
     }
   });
 
@@ -520,8 +522,9 @@ describe('AI-app connections end when an admin sets a password or disables the a
     expect(r.status).toBe(200);
     expect(state(r.db)).toEqual([[11, 'password_change', 6], [12, 'password_change', 6], [13, null, null], [14, 'user', null]]);
     // ONE transaction: the hash (and password_version + 1) first, then the connections
-    expect(r.db.order).toEqual(['users', 'grants:2']);
-    expect(updates(r.db).map((u) => [u.sql, u.params.slice(1)])).toEqual([['UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?', [2]]]);
+    expect(r.db.order).toEqual(['credentials', 'grants:2']);
+    expect(r.db.credentialWrites).toEqual([{ user: 2, values: { ...GONE, password_hash: expect.stringMatching(/^\$2/) }, bump: true }]);
+    expect(updates(r.db)).toEqual([]);
     expect(r.db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
     expect(audit(r.db)).toHaveLength(1);
     expect(JSON.parse(audit(r.db)[0].params.find((p) => typeof p === 'string' && p.startsWith('{')))).toEqual({ reason: 'password_change', user: 2, grants: [11, 12] });
@@ -531,22 +534,24 @@ describe('AI-app connections end when an admin sets a password or disables the a
     const a = await call('POST', '/api/admin/users/2/disable', { seed: two });
     expect(a.status).toBe(200);
     expect(state(a.db).slice(0, 3)).toEqual([[11, 'user_disabled', 6], [12, 'user_disabled', 6], [13, null, null]]);
-    expect(a.db.order).toEqual(['grants:2', 'users']);
+    expect(a.db.order).toEqual(['grants:2', 'users', 'credentials']);
     // the hash goes and the version moves: a sign-in from before approves nothing once the account is enabled again
-    expect(updates(a.db).map((u) => u.sql)).toEqual(["UPDATE users SET user_auth = 'disabled', password_hash = NULL, password_version = password_version + 1, reset_token = NULL, reset_expires = NULL WHERE user = ?"]);
+    expect(updates(a.db).map((u) => u.sql)).toEqual(["UPDATE users SET user_auth = 'disabled' WHERE user = ?"]);
+    const ENDED = [{ user: 2, values: GONE, bump: true }];
+    expect(a.db.credentialWrites).toEqual(ENDED);
     const b = await call('PATCH', '/api/admin/users/2', { body: { user_auth: 'disabled' }, seed: two });
     expect(b.status).toBe(200);
     expect(state(b.db).slice(0, 3)).toEqual([[11, 'user_disabled', 6], [12, 'user_disabled', 6], [13, null, null]]);
-    expect(b.db.order).toEqual(['grants:2', 'users']);
-    // the Edit form ends the same way: no hash, no link, the version moved — each assigned once, an address change in the same save included
-    const ENDS = ', reset_token = NULL, reset_expires = NULL, password_hash = NULL, password_version = password_version + 1 WHERE user = ?';
-    expect(updates(b.db).map((u) => u.sql)).toEqual(['UPDATE users SET `user_auth` = ?' + ENDS]);
+    expect(b.db.order).toEqual(['grants:2', 'users', 'credentials']);
+    // the Edit form ends the same way: no hash, no link, the version moved — once, an address change in the same save included
+    expect(updates(b.db).map((u) => u.sql)).toEqual(['UPDATE users SET `user_auth` = ? WHERE user = ?']);
+    expect(b.db.credentialWrites).toEqual(ENDED);
     const c = await call('PATCH', '/api/admin/users/2', { body: { user_auth: 'disabled', email: 'moved@elsewhere.example.test' }, seed: two });
     expect(c.status).toBe(200);
-    expect(updates(c.db).map((u) => u.sql.replace(/^UPDATE users SET (`\w+` = \?(, )?)+/, ''))).toEqual([ENDS.slice(2)]);
+    expect([updates(c.db).length, c.db.credentialWrites]).toEqual([1, ENDED]);
     // …and only when the save disables: an already-disabled row, or one staying authorized, keeps its hash and version
     const d = await call('PATCH', '/api/admin/users/2', { body: { user_auth: 'disabled', user_fname: 'Renamed' }, seed: (u, db) => { two(u, db); u.get(2).user_auth = 'disabled'; } });
-    expect([d.status, updates(d.db).map((u) => /password_/.test(u.sql))]).toEqual([200, [false]]);
+    expect([d.status, updates(d.db).length, d.db.credentialWrites]).toEqual([200, 1, []]);
   });
 
   test('set-password for a user that is not there: 404, nothing ended, nothing audited', async () => {
@@ -556,7 +561,7 @@ describe('AI-app connections end when an admin sets a password or disables the a
 
   test('nothing to end → nothing audited; and no other edit touches the connections', async () => {
     const none = await call('POST', '/api/admin/users/2/set-password', { body: { password: 'a new password' } });
-    expect([none.status, audit(none.db).length, none.db.order]).toEqual([200, 0, ['users', 'grants:2']]);
+    expect([none.status, audit(none.db).length, none.db.order]).toEqual([200, 0, ['credentials', 'grants:2']]);
     for (const body of [{ user_fname: 'Renamed' }, { user_auth: 'authorized' }, { roles: ['staff'] }]) {
       const r = await call('PATCH', '/api/admin/users/2', { body, seed: two });
       expect(r.status).toBe(200);
@@ -573,7 +578,7 @@ describe('AI-app connections end when an admin sets a password or disables the a
       const r = await call(m, p, { body, seed: broken });
       expect(r.status).toBe(500);
       // a password: the hash was written inside the transaction that failed, and rolled back with it; a disable: never reached
-      expect(updates(r.db).map((u) => u.sql)).toEqual(p.endsWith('set-password') ? ['UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL, password_version = password_version + 1 WHERE user = ?'] : []);
+      expect([updates(r.db), r.db.credentialWrites.length]).toEqual([[], p.endsWith('set-password') ? 1 : 0]);
       expect(r.db.tx).toEqual({ begun: 1, committed: 0, rolledBack: 1 });
     }
     quiet.mockRestore();

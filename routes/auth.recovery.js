@@ -54,7 +54,7 @@ const router = express.Router();
 const requireAuth = require('../lib/auth.requireAuth');
 const { getClientIp } = require('../lib/rateLimiter');
 const { verifyOwnPassword } = require('../lib/ownPassword');
-const { syncUserSecrets } = require('../lib/userSecrets');
+const { personWithHash, clearResetLink } = require('../lib/userSecrets');
 const { withTransaction } = require('../lib/withTransaction');
 const { auditAdminAction, rowIsSuperuser } = require('../lib/auth.superuser');
 const { cfg } = require('../lib/firmConfig');
@@ -102,8 +102,8 @@ async function writeAddress(db, userId, address, codeHash = null) {
       const [gone] = await conn.query('DELETE FROM user_recovery_pending WHERE user = ? AND code_hash = ?', [userId, codeHash]);
       if (!gone.affectedRows) return false;
     }
-    await conn.query('UPDATE users SET recovery_email = ?, reset_token = NULL, reset_expires = NULL WHERE user = ?', [address, userId]);
-    await syncUserSecrets(conn, userId);
+    await conn.query('UPDATE users SET recovery_email = ? WHERE user = ?', [address, userId]);
+    await clearResetLink(conn, userId);
     return true;
   });
 }
@@ -120,8 +120,7 @@ async function ownRow(req, res) {
   const a = req.auth || {};
   if (a.type !== 'jwt' || !Number.isInteger(a.userId)) { fail(res, 403, 'login_required', 'Sign in to YisraCase as yourself.'); return null; }
   if (a.viewAs || a.impersonator) { fail(res, 403, 'not_as_someone_else', 'A recovery address cannot be read or changed while you are viewing as someone else.'); return null; }
-  const [[user]] = await req.db.query(
-    'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?', [a.userId]);
+  const user = await personWithHash(req.db, { user: a.userId }, ['user', 'username', 'user_auth', 'roles', 'email', 'recovery_email']);
   if (!user || !String(user.user_auth || '').startsWith('authorized')) { fail(res, 403, 'not_authorized', 'Your account may not do this.'); return null; }
   return user;
 }

@@ -64,14 +64,14 @@ maybe('no reset link in what ingest writes (real engine)', () => {
     pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 4 });
     pool.pool.on('connection', (c) => c.query(`SET SESSION sql_mode = '${PROD_SQL_MODE}'`));
   });
-  afterAll(async () => { if (pool) { await pool.query('DELETE FROM users WHERE user IN (101, 102)'); await pool.end(); } });
+  afterAll(async () => { if (pool) { for (const t of ['users', 'user_secrets']) await pool.query(`DELETE FROM ${t} WHERE user IN (101, 102)`); await pool.end(); } });
   beforeEach(async () => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     for (const t of [...TABLES, 'email_ingest_rules', 'email_ingest_log_suppressions', 'email_ingest_sources']) await q(`DELETE FROM ${t}`);
     await q("INSERT INTO email_ingest_sources (id, name, api_key, active) VALUES (1, 'gmail-firm', 'test-not-a-key', 1)"); // secret-scan: allow
-    await q('DELETE FROM users WHERE user IN (101, 102)');
+    for (const t of ['users', 'user_secrets']) await q(`DELETE FROM ${t} WHERE user IN (101, 102)`);
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -132,14 +132,16 @@ maybe('no reset link in what ingest writes (real engine)', () => {
     expect(big.text.startsWith(LINK)).toBe(true);
   });
 
-  // The second layer: a code that is LIVE in users (the real column, the real NOW() comparison) and
+  // The second layer: a code that is LIVE in user_secrets (the real column, the real NOW() comparison) and
   // arrives in a shape the pattern does not follow is not stored; the same shape of an EXPIRED code is.
   test('a live code in a shape the pattern does not follow: the text is not stored — an expired one is not judged', async () => {
     const mk = (seed) => Array.from({ length: 22 }, (_, i) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[(i * 7 + seed) % 62]).join('');
     const LIVE = mk(3); const EXPIRED = mk(40);                 // built here; never reset tokens
-    const person = (id, token, when) => q(
-      `INSERT INTO users (user, username, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral, reset_token, reset_expires)
-       VALUES (?, ?, ?, 'T', 'Est', 'TE', 'authorized', 0, ?, ${when})`, [id, `scrub${id}`, `scrub${id}`, token]);
+    const person = async (id, token, when) => {
+      await q(`INSERT INTO users (user, username, user_name, user_fname, user_lname, user_initials, user_auth, ringcentral)
+       VALUES (?, ?, ?, 'T', 'Est', 'TE', 'authorized', 0)`, [id, `scrub${id}`, `scrub${id}`]);
+      await q(`INSERT INTO user_secrets (user, reset_token, reset_expires) VALUES (?, ?, ${when})`, [id, token]);
+    };
     await person(101, LIVE, 'DATE_ADD(NOW(), INTERVAL 30 MINUTE)');
     await person(102, EXPIRED, 'DATE_SUB(NOW(), INTERVAL 1 MINUTE)');
     const shaped = (t) => `--- a copy of the message, as the mail program shows it:<br>\nreset-password?token=3D${t.slice(0, 6)}=<br>\n${t.slice(6)}<br>\n`;
@@ -157,7 +159,7 @@ maybe('no reset link in what ingest writes (real engine)', () => {
     expect(all).toContain(EXPIRED.slice(9));                      // not live: nothing to protect, the message is kept as the pattern left it
     expect(all).not.toContain(LIVE.slice(6));
     // once the live code is used or replaced, the same message is stored like any other
-    await q('UPDATE users SET reset_token = NULL, reset_expires = NULL WHERE user = 101');
+    await q('UPDATE user_secrets SET reset_token = NULL, reset_expires = NULL WHERE user = 101');
     await svc.ingestEmail(pool, SOURCE, bounce('bounce-7@elsewhere.example.test', LIVE), null);
     expect(await everything()).toContain(LIVE.slice(9));
   });

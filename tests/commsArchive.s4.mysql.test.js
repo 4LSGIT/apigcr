@@ -46,7 +46,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 }
 const maybe = TWIN.ok ? describe : describe.skip;
 const PROD_SQL_MODE = 'IGNORE_SPACE,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
-const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'system_alerts', 'alert_state', 'app_settings',
+const TABLES = ['phone_lines', 'phone_event_log', 'log', 'users', 'user_secrets', 'system_alerts', 'alert_state', 'app_settings',
   'scheduled_jobs', 'job_results', 'admin_audit_log', 'jwt_api_audit_log', 'channel_grants', 'contacts', 'contact_phones'];
 
 // S2's tables are made by S2's own migration runner (scripts/commsTranscribeS2Migrate.js
@@ -173,7 +173,7 @@ maybe('comms archive S4 on real MySQL', () => {
     // leftover copy from an aborted run holds transcript ids that RESTART on the
     // next rebuild — colliding rows silently hide another test's summary.
     for (const t of [...S2_TABLES, 'comms_summaries']) await pool.query(`DROP TABLE IF EXISTS ${t}`);
-    for (const t of ['comms_media', 'phone_event_log', 'phone_lines', 'users', 'admin_audit_log', 'channel_grants',
+    for (const t of ['comms_media', 'phone_event_log', 'phone_lines', 'users', 'user_secrets', 'admin_audit_log', 'channel_grants',
       'scheduled_jobs', 'job_results', 'system_alerts']) {
       await pool.query(`TRUNCATE TABLE \`${t}\``);
     }
@@ -189,6 +189,7 @@ maybe('comms archive S4 on real MySQL', () => {
       (4, 'nobody', 'Nobody', 'N', 'B', 'NB', 'authorized', 'staff', ?, 0),
       (6, 'su', 'Fred', 'F', 'S', 'FS', 'authorized', 'it,admin,su', ?, 0),
       (8, 'nohash', 'NoHash', 'N', 'H', 'NH', 'authorized', 'staff', NULL, 0)`, [HASH, HASH, HASH, HASH, HASH]);
+    await q(require('./helpers/secretsFake').FILL_SQL);
     await q(`INSERT INTO channel_grants (id, user, channel_type, channel_id, can_read, can_send, can_manage, granted_by) VALUES
       (1, 3, 'phone_line', 1, 1, 0, 0, 6), (2, 1, 'phone_line', 1, 1, 0, 0, 6), (3, 8, 'phone_line', 1, 1, 0, 0, 6)`);
     await q("UPDATE app_settings SET `value` = '1' WHERE `key` = 'comms_archive_admins'");

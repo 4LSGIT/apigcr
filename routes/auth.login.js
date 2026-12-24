@@ -4,6 +4,7 @@ const express = require("express");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const tokenTenant = require("../lib/tokenTenant");
+const { personWithHash } = require("../lib/userSecrets");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
 
@@ -34,21 +35,12 @@ router.post("/login", loginLimiter, async (req, res) => {
   }
 
   try {
-    // Fetch user by username
-    const [rows] = await req.db.query(
-      `
-      SELECT user, username, user_type, user_auth, roles, password_hash, password_version
-      FROM users
-      WHERE username = ?
-      `,
-      [username]
-    );
+    // Fetch user by username, with their hash (lib/userSecrets.js)
+    const user = await personWithHash(req.db, { username }, ["user", "username", "user_type", "user_auth", "roles", "password_version"]);
 
-    if (!rows.length) {
+    if (!user) {
       return res.status(401).json({ error: "Invalid credentials" });
     }
-
-    const user = rows[0];
 
     if (!user.password_hash) {
       return res.status(403).json({ error: "Account not enabled for login" });
@@ -75,7 +67,7 @@ router.post("/login", loginLimiter, async (req, res) => {
         roles: (user.roles || "").split(",").filter(Boolean),
         ver: parseInt(process.env.JWT_VERSION || 1), // optional global logout
         // Which password this sign-in was checked against: users.password_version, read in the
-        // SAME row as the hash above. The AI-app consent requires it to be the current one
+        // SAME statement as the hash above. The AI-app consent requires it to be the current one
         // (services/mcpOauthTokens.approveRequest) — a time would not do: this token is signed
         // after the compare, so a sign-in racing a password change would carry a later time.
         pwv: Number(user.password_version) || 0

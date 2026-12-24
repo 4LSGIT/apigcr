@@ -1,6 +1,7 @@
 -- Applied by scripts/userSecretsCreate.js --apply (one connection, SET SESSION lock_wait_timeout = 5 first).
--- Staff credentials kept apart from the staff directory. The script runs twice: before the code that writes both
--- tables is deployed, and once more after it is live. The copy is the same statement each time; users is the authority.
+-- Staff credentials kept apart from the staff directory. The script ran twice: before the code that writes both
+-- tables is deployed, and once more after it is live. The copy is the same statement each time; users was the authority
+-- then. NOT to be run again: the app reads user_secrets now, and this copy would put old values over new ones.
 
 CREATE TABLE user_secrets (
   user tinyint NOT NULL COMMENT 'users.user - whose credentials these are',

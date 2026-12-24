@@ -17,22 +17,19 @@
 // it in the same transaction (replacePassword — d.tx counts it; this fake
 // cannot undo a write, so a rollback is read from d.tx.rolledBack).
 //
-// Also, for the same routes: the copy of a person's credentials to
-// user_secrets (lib/userSecrets.js). d.synced records the user id of each; the
-// copy itself is tests/userSecrets.mysql.test.js's.
+// Also, for the same routes: a person's credentials (tests/helpers/secretsFake.js).
 'use strict';
 
-const { SYNC_SQL } = require('../../lib/userSecrets');
+const { handleSecrets } = require('./secretsFake');
 
 function grantsFake(d) {
   d.grants = d.grants || [];
   d.order = d.order || [];
-  d.synced = d.synced || [];
   d.tx = { begun: 0, committed: 0, rolledBack: 0 };
   const api = {
     failNext: null,
     handle(f, params) {
-      if (f === SYNC_SQL) { d.synced.push(params[0]); return [{ affectedRows: 1 }, []]; }
+      const s = handleSecrets(d, f, params); if (s) return s;
       if (f === 'SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE') {
         return [d.grants.filter((g) => g.id === params[0]).map((g) => ({ id: g.id, revoked_at: g.revoked_at })), []];
       }

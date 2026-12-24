@@ -120,6 +120,7 @@ suite('user_recovery_pending — real engine', () => {
       await q(`INSERT INTO users (user, username, user_auth, roles, email, password_hash, reset_token) VALUES
         (6, 'root.person', 'authorized', 'it,su', 'root.person@firm.example.test', ?, NULL),
         (7, 'staff.person', 'authorized', 'staff', 'staff.person@firm.example.test', ?, 'a-link-already-mailed')`, [hash, hash]);
+      await q(require('./helpers/secretsFake').FILL_SQL);
       env = { JWT_SECRET: process.env.JWT_SECRET, JWT_VERSION: process.env.JWT_VERSION };
       process.env.JWT_SECRET = 'recovery-pending-twin-secret';
       process.env.JWT_VERSION = '1';
@@ -165,7 +166,7 @@ suite('user_recovery_pending — real engine', () => {
     const show = (sub = 7) => call('GET', '/api/auth/recovery-email', undefined, sub);
     const lastCode = () => { const m = mail.mock.calls.filter((c) => /^Confirm your/.test(c[1].subject)).pop(); return /([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})/.exec(m[1].text)[1]; };
     const rows = () => q('SELECT user, address, code_hash, tries, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), expires_at) AS secs_left FROM user_recovery_pending ORDER BY user');
-    const userRow = async (id = 7) => (await q('SELECT recovery_email, reset_token FROM users WHERE user = ?', [id]))[0];
+    const userRow = async (id = 7) => (await q('SELECT u.recovery_email, s.reset_token FROM users u JOIN user_secrets s ON s.user = u.user WHERE u.user = ?', [id]))[0];
 
     test('asked for: one row, an hour on MySQL\'s clock, no try yet — and users is untouched; asking again replaces it', async () => {
       const r = await ask();

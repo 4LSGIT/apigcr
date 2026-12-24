@@ -31,7 +31,7 @@ let HASH; // bcrypt of PASSWORD, rounds 4 (test speed; compare is rounds-agnosti
 const auditRows = [];
 const db = {
   query: jest.fn(async (sql, params) => {
-    if (/FROM users WHERE user = \?/i.test(sql)) {
+    if (/FROM users u .* WHERE u\.user = \?/i.test(sql)) {
       return [[{ password_hash: HASH }]];
     }
     if (/INSERT INTO admin_audit_log/i.test(sql)) {

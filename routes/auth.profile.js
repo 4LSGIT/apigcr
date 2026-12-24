@@ -39,20 +39,20 @@ const { cleanMode } = require("../lib/taskEmailMode");
 const { nameFieldsFromBody, goesBy } = require("../lib/staffName");
 const { norm, isOneAddress, superuserResetInside } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
-const { syncUserSecrets } = require("../lib/userSecrets");
+const { personWithHash, clearResetLink } = require("../lib/userSecrets");
 const { withTransaction } = require("../lib/withTransaction");
 const { cfg } = require("../lib/firmConfig");
 
-// Fields that must never leave the server in a user-row response.
-// Mirrors USER_STRIP in routes/api.firmData.js.
-const USER_STRIP = ["password", "password_hash", "reset_token", "reset_expires", "recovery_email", "password_version"];
-
-function stripUser(row) {
-  if (!row) return row;
-  const clean = { ...row };
-  for (const f of USER_STRIP) delete clean[f];
-  return clean;
-}
+// The user row the save answers with: what is read is what is sent. Left out:
+// the recovery address, password_version and the credentials
+// (tests/ownAccountChanges.test.js: every users column is here or left out by name).
+const PROFILE_COLUMNS = [
+  "user", "username", "user_type", "user_real_name", "user_name", "user_fname", "user_lname", "user_initials",
+  "user_auth", "roles", "email", "default_phone", "default_email", "phone", "allow_sms", "ringcentral",
+  "task_remind_freq", "does_appts", "freebusy_calendar_ids", "user_gcal_id",
+  "followup_digest_on", "followup_digest_days", "followup_digest_time", "task_email_mode",
+  "user_title", "user_pname", "user_name_style",
+];
 
 // ─────────────────────────────────────────
 // HELPERS
@@ -146,10 +146,8 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
 
   try {
     // ── Check username uniqueness (if changed) ──
-    const [[currentUser]] = await req.db.query(
-      "SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?",
-      [userId]
-    );
+    const currentUser = await personWithHash(req.db, { user: userId },
+      ["user", "username", "task_email_mode", "user_auth", "roles", "email", "recovery_email"]);
 
     if (!currentUser) {
       return res.status(404).json({ error: "User not found" });
@@ -286,14 +284,13 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
     sets.push(...digest.sets); vals.push(...digest.vals);
     if (hasTaskMode) { sets.push("task_email_mode = ?"); vals.push(taskMode.value); }
     for (const [col, v] of Object.entries(names.values)) { sets.push(`${col} = ?`); vals.push(v); }
-    // A reset link already mailed to the old address dies with the change.
-    if (emailChanged) sets.push("reset_token = NULL", "reset_expires = NULL");
     vals.push(userId);
     const write = (db) => db.query(
       `UPDATE users SET ${sets.join(", ")} WHERE user = ?`,
       vals
     );
-    if (emailChanged) await withTransaction(req.db, async (conn) => { await write(conn); await syncUserSecrets(conn, currentUser.user); });
+    // A reset link already mailed to the old address dies with the change.
+    if (emailChanged) await withTransaction(req.db, async (conn) => { await write(conn); await clearResetLink(conn, currentUser.user); });
     else await write(req.db);
 
     if (emailChanged) {
@@ -302,18 +299,16 @@ router.post("/api/auth/update-profile", jwtOrApiKey, async (req, res) => {
       try { notifyEmailChanged(req.db, currentUser, email); } catch (err) { console.error("[update-profile] notice failed:", err && err.message); }
     }
 
-    // ── Return updated user row, stripped of credential fields ──
-    // (Previously returned SELECT * raw, which leaked password, password_hash,
-    //  and reset_token to the client. Stripped to match api.firmData.js.)
+    // ── Return the updated user row ── (PROFILE_COLUMNS: never a credential)
     const [[updated]] = await req.db.query(
-      "SELECT * FROM users WHERE user = ?",
+      `SELECT ${PROFILE_COLUMNS.join(", ")} FROM users WHERE user = ?`,
       [userId]
     );
 
     res.json({
       status: "success",
       message: "Profile updated successfully",
-      user: { ...stripUser(updated), goes_by: goesBy(updated) }   // the shell's greeting
+      user: { ...updated, goes_by: goesBy(updated) }   // the shell's greeting
     });
 
   } catch (err) {
@@ -340,3 +335,4 @@ function notifyEmailChanged(db, before, email) {
 }
 
 module.exports = router;
+module.exports.PROFILE_COLUMNS = PROFILE_COLUMNS;   // for tests

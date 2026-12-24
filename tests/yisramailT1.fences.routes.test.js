@@ -80,7 +80,7 @@ function makeDb({ mailboxes = [] } = {}) {
     if (/FROM mailboxes WHERE id = \?/.test(sql)) return [T.mailboxes.filter((m) => m.id === Number(p[0]))];
     if (/FROM credentials WHERE id = \?/.test(sql)) return [[{ id: 11, name: 'G', type: 'oauth2', oauth_status: 'connected' }]];
     if (/INSERT INTO (email_log|admin_audit_log)/.test(sql)) return [{}];
-    if (/FROM users WHERE user = \?/.test(sql)) return [[{ user: 6, username: 'fred', default_email: null }]];
+    if (/FROM users (?:WHERE user|u LEFT JOIN user_secrets s ON s\.user = u\.user WHERE u\.user) = \?/.test(sql)) return [[{ user: 6, username: 'fred', default_email: null }]];
     return [[]];
   });
   return { T, writes, sqls, query };

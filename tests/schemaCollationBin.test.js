@@ -33,6 +33,7 @@ const BIN_COLUMNS = [
   ['video_views',       'track_token'],
   ['decision_requests', 'token'],
   ['users',             'reset_token'],
+  ['user_secrets',      'reset_token'],   // ref/migrations/2026-12-24_user_secrets_create.sql
   // CTA bearer (/c/<t>) — ref/migrations/2026-10-07_cta.sql creates it _bin.
   ['cta_links',         'token'],
   // Shared values (2026-10-28) — ref/migrations/2026-10-28_shared_values.sql.

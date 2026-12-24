@@ -212,7 +212,7 @@ describe('the codes that are live right now', () => {
     const db = { query: async (sql) => { seen.push(sql); return [[{ reset_token: LIVE }, { reset_token: null }, { reset_token: 'short' }, { reset_token: 12345678901234567890 }, { reset_token: `${LIVE}%` }, { reset_token: OTHER }]]; } };
     expect(await liveResetTokens(db)).toEqual([LIVE, OTHER]);
     expect(seen).toEqual([LIVE_SQL]);
-    expect(LIVE_SQL).toBe('SELECT reset_token FROM users WHERE reset_token IS NOT NULL AND reset_expires > NOW()');
+    expect(LIVE_SQL).toBe('SELECT reset_token FROM user_secrets WHERE reset_token IS NOT NULL AND reset_expires > NOW()');
     expect(await liveResetTokens({ query: async () => [[]] })).toEqual([]);
     await expect(liveResetTokens({ query: async () => { throw new Error('down'); } })).rejects.toThrow('down');
   });

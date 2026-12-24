@@ -50,7 +50,7 @@ if (!TWIN.ok && process.env.YC_TEST_MYSQL_URL) {
 const d = TWIN.ok ? describe : describe.skip;
 jest.setTimeout(30_000);
 
-const LIST_TABLES = ['firm_blocks', 'followup_items', 'followup_events', 'contacts', 'cases', 'users', 'events', 'app_settings', 'scheduled_jobs',
+const LIST_TABLES = ['firm_blocks', 'followup_items', 'followup_events', 'contacts', 'cases', 'users', 'user_secrets', 'events', 'app_settings', 'scheduled_jobs',
   'email_credentials', 'system_alerts'];
 const SWEEP_TABLES = ['mail_messages', 'phone_event_log', 'comms_transcripts', 'comms_media', 'contact_phones', 'contact_emails',
   'mailboxes', 'phone_lines', 'rc_messages_log', 'email_log', 'ai_calls', 'case_relate', 'tasks'];

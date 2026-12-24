@@ -69,7 +69,7 @@ function cloneDdl(sqlText, table) {
 const ROUTE = fs.readFileSync(path.join(ROOT, 'routes', 'admin.users.js'), 'utf8');
 const INSERT = ROUTE.match(/`(INSERT INTO users[\s\S]*?)`/)[1];
 const insertParams = (n) => [`new${n}`, 1, null, `New${n}`, 'New', 'User', 'NU', 'authorized', 'staff', null, null, null, null,
-  0, 0, 0, null, '$2b$10$fixturehashfixturehashfixturehashfixturehashfixturehas'];
+  0, 0, 0, null];   // the hash is not in it: lib/userSecrets.js createCredentials
 const SEED = [[0, 'Automations', 'automation'], [1, 'Stuart', 'admin,staff,attorney'], [3, 'Rivka', 'staff'],
   [5, 'Shoshana', 'staff'], [6, 'Fred', 'it,admin,form_dev,su'], [22, 'Rena', 'staff']];
 
@@ -128,7 +128,7 @@ d('dropping users.password on real MySQL', () => {
   test('the shipped INSERT works with the column (it leaves it NULL) — then CHECK is GO and writes nothing', async () => {
     await rebuild();
     const r = await q(INSERT, insertParams(1));
-    const [row] = await q('SELECT password IS NULL AS n, password_hash IS NOT NULL AS h FROM users WHERE `user` = ?', [r.insertId]);
+    const [row] = await q('SELECT password IS NULL AS n, password_hash IS NULL AS h FROM users WHERE `user` = ?', [r.insertId]);
     expect([Number(row.n), Number(row.h)]).toEqual([1, 1]);
     const before = JSON.stringify(await q('SELECT * FROM users ORDER BY `user`'));
     const res = await runOn({});
@@ -143,7 +143,7 @@ d('dropping users.password on real MySQL', () => {
     expect([res.ok, res.state]).toEqual([true, 'applied-now']);
     expect(await columns()).toEqual(cols.filter((c) => c !== 'password'));
     expect(await kept()).toEqual(rows);
-    expect(rows.map((r) => r.password_hash)).toEqual([...SEED.map(([uid]) => `fixture-hash-${uid}`), insertParams(1)[17]]);
+    expect(rows.map((r) => r.password_hash)).toEqual([...SEED.map(([uid]) => `fixture-hash-${uid}`), null]);
     expect(await tableId()).not.toBe(id);                               // rebuilt — not a metadata-only drop
     expect(await children()).toBe(2);                                   // the FK child's rows survive the parent's rebuild
     await q('DELETE FROM users WHERE `user` = 3');                      // …and the FK still cascades from the rebuilt table

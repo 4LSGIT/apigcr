@@ -2112,6 +2112,7 @@ tests/helpers/publicHostsSeed.js
 tests/helpers/recordingDropbox.js
 tests/helpers/renderSmoke.js
 tests/helpers/scriptGuard.js
+tests/helpers/secretsFake.js
 tests/helpers/sendCallScan.js
 tests/helpers/settingsApiFake.js
 tests/helpers/sharedValuesEngine.js

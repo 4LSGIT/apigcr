@@ -155,7 +155,7 @@ Here YC is the **authorization server** and the protected resource.
 | A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
 | Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
 | **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | Emailed reset stays open to everyone (ruling R7). Whoever sets a staff email address to one YisraCase ingests is warned and their go-ahead is audited; the consent pane shows the same warning when the person connecting has such an address, and the grant records the acceptance (`mcp_grants.reset_risk_ack_at`). **The warning records a decision; it reduces nothing, and it does not cover everyone exposed:** the person at risk is the owner of an ingested address, who may never have seen a warning (the address was set before the warning existed) and may hold no connection — another user's `read` connection that reaches their mail can read their reset email. The one defence is applied where mail is written rather than at each reader, and it ships before the first read that can reach mail (P1b-1, §12): the forgotten-password link's token is cut out of every stored copy of a message — what a send logs and what ingest and the mailbox worker store — by its content, whichever way the message came, and received text that still carries a reset code that is live at that moment is not stored at all (`lib/accountMailScrub.js`). Only the reset mail carries a secret; the notices carry none and are stored as any mail is. A password change or reset still revokes the user's grants (§7.5). |
-| Whole-database SQL turned into a login through staff credentials or a stored reset link | The three credential columns of `users` (`password_hash`, `reset_token`, `reset_expires`) move to a table of their own, `user_secrets` (AI_CONTEXT §30), in three slices: A writes both tables, B switches the reads, C drops the columns from `users`. The read-only account `yc_ro` then gets per-table grants that leave `user_secrets` out; the read-only endpoint refuses its name to every key (`lib/sqlGuard`). The second layer above keeps reset links out of `email_log`. Cost, stated for P1c: with per-table grants a new table is unreadable until granted. |
+| Whole-database SQL turned into a login through staff credentials or a stored reset link | The three credential columns of `users` (`password_hash`, `reset_token`, `reset_expires`) move to a table of their own, `user_secrets` (AI_CONTEXT §30), which the app reads; every write is copied back to `users` until slice C (`ref/plans.md`) drops the columns there. The read-only account `yc_ro` then gets per-table grants that leave `user_secrets` out; the read-only endpoint refuses its name to every key (`lib/sqlGuard`). The second layer above keeps reset links out of `email_log`. Cost, stated for P1c: with per-table grants a new table is unreadable until granted. |
 | A disabled, demoted or re-passworded user | The user row is read on every call and every refresh; disabling a user or changing a password revokes the grants in the same request. |
 | Token passthrough | The client's token is used for one lookup and dropped: loopback calls carry a token minted here (§4.2), never the client's. |
 | A forged host header choosing the issuer | Metadata, authorize and token answer only when `lib/frontDoor.kindOfHost(host)` is `'app'` (a host header alone is client-suppliable in the front door's `off` mode); otherwise 404. |
@@ -544,7 +544,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, the `users` credential columns moved to `user_secrets` (slices A write both, B switch the reads, C drop), per-table grants for `yc_ro` that leave that table out, and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, slice C of the move to `user_secrets` (the old `users` columns dropped, `ref/plans.md`), per-table grants for `yc_ro` that leave that table out, and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1148,8 +1148,9 @@ account mail is (`ref/plans.md`).
   - **One writer of a new hash.** `lib/mcpOauthUserRevoke.setPassword` →
     `services/mcpOauthTokens.replacePassword`, called by
     `/auth/reset-password`, `/api/auth/change-password` and Admin → Users
-    set-password. ONE transaction: the UPDATE of the users row first (hash,
-    reset link cleared, version + 1), then every live grant of that person
+    set-password. ONE transaction: the users row's lock first, then the
+    hash, the cleared reset link and version + 1
+    (`lib/userSecrets.setPasswordHash`), then every live grant of that person
     locked by primary key and ended (`password_change`). A failure rolls the
     password back with the rest. A new route that sets a password calls
     `setPassword`; none writes `password_hash` itself. The two routes a
@@ -1159,8 +1160,8 @@ account mail is (`ref/plans.md`).
     usual "invalid or expired" 400): a change that lost to another never
     overwrites it. The admin's set-password is unconditional.
   - **Read with the hash, carried in the token.** `/login` and
-    `/admin/elevate` select `password_version` in the same row as the hash
-    they compare, and put it in the token (`pwv`). `requireAuth` hands the
+    `/admin/elevate` select `password_version` in the same statement as the
+    hash they compare, and put it in the token (`pwv`). `requireAuth` hands the
     sign-in's on as `req.auth.passwordVersion`;
     `lib/auth.superuser.elevationPasswordVersion` reads the step-up's. A
     token with no claim counts as 0.
@@ -1179,7 +1180,7 @@ account mail is (`ref/plans.md`).
   - **What it does not do:** a password change still does not sign anyone
     out of YisraCase itself; only the consent reads the version. Disabling
     an account — the button or the Edit form — clears the hash and adds 1
-    too (its own UPDATE, not `replacePassword`), so a sign-in from before it
+    too (`lib/userSecrets.clearCredentials`, not `replacePassword`), so a sign-in from before it
     approves nothing after the account is enabled again; a grant approved in
     the instant of the disable is refused at its first token request
     (`grantProblem`). A password changed by code from before
@@ -1219,7 +1220,7 @@ account mail is (`ref/plans.md`).
   - **Layer 2, the codes that are live (`scrubLive`), on received mail.** A
     mail program can reshape a link in more ways than a pattern lists. So
     `ingestEmail` and the mailbox worker read the reset codes that work at
-    that moment (`users.reset_token`, unexpired — usually none, then this
+    that moment (`user_secrets.reset_token`, unexpired — usually none, then this
     layer does nothing) and test each string with everything that is not
     part of a code stripped away: if 16 characters of a live code are in
     it, and the pattern did not take the code out (8 characters or more are
