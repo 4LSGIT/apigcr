@@ -157,11 +157,13 @@ const SURFACE_BY_FILE = {
 
 // Reaches no surface, so no scope can gate it. Nothing else joins this list
 // without the same argument (tests/keyWhoami.test.js locks what it returns).
-// S5a: the MCP server (routes/mcp.js) is one mount for MANY surfaces — the key's
-// scopes are judged PER TOOL inside (services/mcp/tools.js, tests/mcpServer.test.js:
-// a tool outside the key's scopes is a refusal, and tools/list hides it), so the
-// mount itself carries no single surface. GET / DELETE answer 405 after auth.
-const UNSCOPED_MOUNTS = ['get /api/readonly/whoami', 'post /mcp', 'get /mcp', 'delete /mcp'];
+// The MCP server (routes/mcp.js) is not in this sweep since MCP OAuth P1b-4: its
+// gate is lib/auth.mcp.js, which hands a session key to readonlyApiKeyAuth itself
+// (tests/mcpGrantGate.test.js pins the three mounts). It was, and is, one mount for
+// MANY surfaces — the key's scopes are judged PER TOOL inside (services/mcp/tools.js,
+// tests/mcpServer.test.js: a tool outside the key's scopes is a refusal, and
+// tools/list hides it).
+const UNSCOPED_MOUNTS = ['get /api/readonly/whoami'];
 const at = (m) => `${m.method} ${m.path}`;
 
 /** Every route layer in routes/ whose first handler is readonlyApiKeyAuth. */

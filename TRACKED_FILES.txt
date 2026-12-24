@@ -32,6 +32,7 @@ lib/auditShape.js
 lib/auth.formDev.js
 lib/auth.impersonation.js
 lib/auth.jwtOrApiKey.js
+lib/auth.mcp.js
 lib/auth.readonly.js
 lib/auth.requireAuth.js
 lib/auth.superuser.js
@@ -1456,6 +1457,7 @@ services/mailbox/mailboxIngestService.js
 services/mailbox/mailboxScheduledSendService.js
 services/mailbox/mailboxSendService.js
 services/mailboxService.js
+services/mcp/grantTools.js
 services/mcp/tools.js
 services/mcpOauthNotice.js
 services/mcpOauthService.js
@@ -2263,6 +2265,8 @@ tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
 tests/mcpConnectionsPane.test.js
 tests/mcpGrantContext.test.js
+tests/mcpGrantGate.mysql.test.js
+tests/mcpGrantGate.test.js
 tests/mcpGrantRule.test.js
 tests/mcpOauthAuthorize.mysql.test.js
 tests/mcpOauthAuthorize.test.js

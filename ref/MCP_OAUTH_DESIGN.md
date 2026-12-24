@@ -189,7 +189,10 @@ run as that user through the routes' real middleware (CASEY_V2 §4.2).
 
 ### 4.2 The gate, per `/mcp` request
 
-`/mcp` gets its own gate in a new file, stamped with `authMeta`:
+`/mcp` has its own gate, `lib/auth.mcp.js`, stamped with `authMeta` (class
+`key`, as before). While the setting is off or unreadable, and on a host that
+is not an app host, the gate is `readonlyApiKeyAuth` and nothing else. With
+the setting on:
 
 - `X-Readonly-Api-Key` present → `readonlyApiKeyAuth`, unchanged.
   `lib/auth.readonly.js` is not edited (its no-key message is pinned by
@@ -208,12 +211,14 @@ The grant path:
    longer authorized is a 401 `invalid_token` and the grant is revoked.
 3. Work out the grant's live levels: a level whose own expiry has passed, or
    `dev` when the user no longer holds `su`, is not live (§5).
-4. Mint the **internal staff token** in memory: the login's claims with the
+4. For a tool that calls a route (from P1b-5; no tool does before), mint the
+   **internal staff token** in memory: the login's claims with the
    **`su` role removed**, the tenant stamp, `aud:"staff"`, a 120-second life
    (the longest loopback waits 65 s), and one claim naming the grant and its
    live levels. It is never returned, stored or logged.
-5. Build the tool context with the client's `Authorization` header **replaced**
-   by the internal token, so no tool can forward the client's own.
+5. Build the tool context from nothing: no header the client sent reaches a
+   tool, so none can forward the client's own token or a machine key sent
+   beside it. A loopback call carries only the internal token.
 6. Set `req.auth` as a staff identity (`type:'jwt'`, the user, the roles
    without `su`) plus the grant (`mcpGrant: { id, clientId, levels }`), so
    Casey's tools, which test `auth.type === 'jwt'`, attribute and judge
@@ -1330,6 +1335,63 @@ account mail is (`ref/plans.md`).
     listener registered before the request (the app's pools are
     promise-style throughout). Code reached from a grant's request must not
     decide by the users row from inside one.
+
+- **P1b-4 — `/mcp` answers a connection.** Dark behind
+  `mcp_oauth_enabled`: off, the gate is the session-key gate, byte for byte.
+  - `lib/auth.mcp.js` is the gate of all three `/mcp` mounts. A session key
+    is handed to `readonlyApiKeyAuth` unchanged, in every mode. On: no
+    credentials → 401 with `WWW-Authenticate: Bearer
+    resource_metadata="https://<host>/.well-known/oauth-protected-resource/mcp",
+    scope="read"`; a key and a bearer together → 400; a bearer that is not a
+    live connection's → the same 401 with `error="invalid_token"` whatever
+    the reason, and an `admin_audit_log` row (tool `mcpOauth`, the reason and
+    the grant id when one is known). Junk that names no connection is
+    written six times a minute per address; a refusal that names a
+    connection has its own six a minute per connection, so junk from the
+    same address cannot hide it; one that ended a connection is always
+    written. A connection token sent in the key header is a 400 before the
+    key gate, which records the first characters of what it is sent. A
+    failure while checking is a 503, anything else thrown a 500. A staff
+    login token is not accepted.
+  - `mcpOauthTokens.resolveAccess` reads, on every request and with no
+    cache: the token row by hash (`kind = 'access'`, expiry by MySQL's
+    clock), the grant with its client, the questions `grantProblem` asks of
+    a token request (revoked, host, resource, the log-out version, the
+    person still authorized), the users row, and the live levels. A person
+    no longer authorized and a log-everyone-out END the grant through
+    `revokeGrant`, committed; nothing else writes. In `su` mode only a
+    connection whose person holds the superuser role is answered (closed,
+    not ended). `dev` is live only while the row holds `su`.
+  - The request then runs as the person: `req.auth` is a staff identity
+    without `su`, carrying `mcpGrant: { id, clientId, levels }` (frozen; the
+    staff gates' own is `{ id, levels }`), inside `lib/mcpGrantContext`.
+  - The connection's tools are `services/mcp/grantTools.js`, apart from the
+    session key's: `whoami` (any connection — it says what the levels open),
+    and under `read` `lookup_routes` (without the per-user verdicts: no tool
+    calls a route yet), `read_source`, `search_docs`. They run in this
+    process; none reads a record. No internal token is minted yet — that
+    arrives with the first tool that calls a route (P1b-5).
+  - `mcp_call_log`: the row is inserted at `started` before the tool runs;
+    if it cannot be written the tool does not run; it is closed `ok` or
+    `error` after. An unknown tool, or one the levels do not open, is a
+    `refused` row. `tools/list` is not a call, and neither is a
+    `tools/call` the protocol layer refuses for its shape (no name,
+    arguments that are not an object): it answers a JSON-RPC error, runs
+    nothing and leaves no row. The limiter is 60 a minute per connection,
+    its own bucket.
+  - For the next slices: (a) "an app host" is what `frontDoor.hostOf`
+    derives — with the front door off that is a header as sent, so the
+    host proves nothing by itself; the token is bound to the same derived
+    host, which is why nothing is gained today, and a loopback call or an
+    internal token must not treat that host as verified in that mode.
+    (b) The grant context reaches the tools because `routes/mcp.js` hands
+    the SDK the body already parsed, so the tool runs on a continuation of
+    the request; a change that lets the SDK read the body stream itself
+    needs the context proven again (`tests/mcpGrantGate.test.js` checks it
+    inside the tool).
+  - Known and left: `mcp_grants.last_used_at` moves at each token refresh
+    (hourly while in use), not at each call; `/mcp` stays catalog class
+    `key`.
 
 ### Review record
 

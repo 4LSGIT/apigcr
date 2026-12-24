@@ -229,11 +229,13 @@ describe('every read a grant can reach, on the real routes', () => {
       .filter((f) => /rowIsSuperuser\(/.test(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'))).sort();
     // every one but services/mailboxService.js sits behind a route the grant rule closes (account, users admin,
     // View-as, the connector's own pages, CTA minting) or picks WHO IS TOLD, not what the caller may do
-    // (lib/alerting looks for a superuser to address an alert to — it can run inside a request)
+    // (lib/alerting looks for a superuser to address an alert to — it can run inside a request), or IS the
+    // /mcp gate's own check (services/mcpOauthTokens.resolveAccess: it runs before any grant context exists, and
+    // its answer only narrows — 'su' mode, the dev level)
     expect(files).toEqual([
       'lib/alerting.js', 'lib/auth.superuser.js', 'lib/resetAddress.js',
       'routes/admin.users.js', 'routes/api.impersonation.js', 'routes/api.mcpOauthConnections.js', 'routes/api.mcpOauthConsent.js', 'routes/auth.recovery.js',
-      'services/ctaService.js', 'services/mailboxService.js',
+      'services/ctaService.js', 'services/mailboxService.js', 'services/mcpOauthTokens.js',
     ]);
     const src = fs.readFileSync(path.join(__dirname, '..', 'services/mailboxService.js'), 'utf8');
     const fn = src.slice(src.indexOf('async function isSuperuser('), src.indexOf('async function roleBypass('));
@@ -253,7 +255,7 @@ describe('every read a grant can reach, on the real routes', () => {
       'lib/alerting.js', 'lib/internal_functions/followupDigest.js',
       'routes/admin.users.js', 'routes/api.impersonation.js', 'routes/api.mcpOauthConnections.js', 'routes/api.mcpOauthConsent.js',
       'routes/auth.login.js', 'routes/auth.profile.js', 'routes/auth.recovery.js',
-      'services/ctaService.js', 'services/followupDigestService.js', 'services/mailboxService.js',
+      'services/ctaService.js', 'services/followupDigestService.js', 'services/mailboxService.js', 'services/mcpOauthTokens.js',
     ]);
   });
 });

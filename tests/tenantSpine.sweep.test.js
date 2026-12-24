@@ -177,6 +177,7 @@ const PROP_READERS = {
   ],
   'routes/mcp.js': [
     "db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, rawKey: req.get('x-readonly-api-key'), ip: req.ip || null,",
+    "db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, ip: getClientIp(req) || null,   // the address the audit rows use (front-door aware)",
   ],
   'routes/portal.auth.js': [
     'identifier, pin, trustDevice, ip, tenant: req.tenant,',

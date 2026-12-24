@@ -455,6 +455,75 @@ async function revokeByToken(db, { token, clientId }) {
   }, { retries: 1 });
 }
 
+// ── /mcp, per request (P1b-4) ───────────────────────────────────────────────
+
+/**
+ * Whose connection is this access token, and what may it do NOW (§4.2)?
+ * p: { token, host, mode } — host: the verified app host of the request;
+ *    mode: 'su' (only a superuser's connection answers) | 'on'.
+ * → { ok:true, grant: { id, clientId, clientUrl, clientName, levels },
+ *     user: { id, username, user_type, user_auth, roles, su } }
+ *   | { ok:false, reason, grantId?, revoked? }
+ *
+ * Nothing here is cached: the token row, the grant, the users row and the
+ * levels are read on every request, so a revoked grant, a disabled user, a
+ * removed or lapsed level and a role taken away all hold from the next call.
+ * It only READS — unless the grant has to end (the user is no longer
+ * authorized; everyone was logged out): then one transaction locks the grant
+ * and ends it through revokeGrant, as a token request would, and the refusal
+ * is returned.
+ *
+ * `levels` are the grant's live ones in LEVELS order; `dev` only while the
+ * users row holds the superuser role (§5: judged on every call).
+ */
+async function resolveAccess(db, p) {
+  if (kindOfToken(p.token) !== 'access') return refuse('token_unknown');
+  if (typeof p.host !== 'string' || !p.host) return refuse('host_mismatch');
+  if (p.mode !== 'su' && p.mode !== 'on') return refuse('mode_closed');
+  const [[t]] = await db.query(
+    `SELECT grant_id, (expires_at <= UTC_TIMESTAMP()) AS expired FROM mcp_tokens WHERE token_hash = ? AND kind = 'access'`,
+    [sha256(p.token)]
+  );
+  if (!t) return refuse('token_unknown');
+  const out = { grantId: t.grant_id };
+  if (Number(t.expired) !== 0) return refuse('token_expired', out);
+  const [[g]] = await db.query(
+    `SELECT g.id, g.user_id, g.mcp_client_id, g.resource, g.host, g.jwt_version, g.revoked_at,
+            c.client_id AS client_url, c.client_name
+       FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id
+      WHERE g.id = ?`,
+    [t.grant_id]
+  );
+  if (!g) return refuse('token_unknown', out);
+
+  // The same questions a token request asks (the client is the grant's own here: the token names the grant).
+  let bad = await grantProblem(db, g, { clientId: g.client_url, resource: `https://${p.host}/mcp`, host: p.host });
+  let u = null;
+  if (!bad) {
+    [[u]] = await db.query(`SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?`, [g.user_id]);
+    if (!u || !String(u.user_auth || '').startsWith('authorized')) bad = { reason: 'user_not_authorized', revoke: 'user_disabled' };
+  }
+  if (bad) {
+    if (bad.revoke) {
+      await withTransaction(db, async (conn) => {
+        const locked = await lockGrant(conn, g.id);
+        if (locked && !locked.revoked_at) await revokeGrant(conn, g.id, bad.revoke);
+      }, { retries: 1 });
+    }
+    return refuse(bad.reason, { ...out, revoked: !!bad.revoke });
+  }
+
+  const su = require('../lib/auth.superuser').rowIsSuperuser(u);   // lazy require (convention)
+  if (p.mode === 'su' && !su) return refuse('mode_closed', out);
+  const live = (await scopeOf(db, g.id)).split(' ');
+  const levels = LEVELS.filter((l) => live.includes(l) && (l !== 'dev' || su));
+  return {
+    ok: true,
+    grant: { id: g.id, clientId: g.mcp_client_id, clientUrl: g.client_url, clientName: g.client_name || null, levels },
+    user: { id: u.user, username: u.username, user_type: u.user_type, user_auth: u.user_auth, roles: String(u.roles || '').split(',').filter(Boolean), su },
+  };
+}
+
 // ── consent (called by P1a-3's routes) ──────────────────────────────────────
 
 function redirectWith(redirectUri, host, params) {
@@ -573,5 +642,5 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
-  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
+  exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

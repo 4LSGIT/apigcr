@@ -106,8 +106,8 @@ describe('source pins — what a mock cannot show', () => {
     expect(body('lockGrant')).toContain('SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE');
   });
   test('a revocation is returned, never thrown (a throw would roll it back)', () => {
-    for (const fn of ['exchangeCode', 'refresh', 'revokeByToken']) expect([fn, /\bthrow\b/.test(body(fn))]).toEqual([fn, false]);
-    expect((src.match(/await revokeGrant\(conn/g) || []).length).toBe(8);   // the sixth: revokeUserGrants (P1a-4a); the seventh: revokeOne (P1a-4b); the eighth: replacePassword (P1a-4c)
+    for (const fn of ['exchangeCode', 'refresh', 'revokeByToken', 'resolveAccess']) expect([fn, /\bthrow\b/.test(body(fn))]).toEqual([fn, false]);
+    expect((src.match(/await revokeGrant\(conn/g) || []).length).toBe(9);   // the sixth: revokeUserGrants (P1a-4a); the seventh: revokeOne (P1a-4b); the eighth: replacePassword (P1a-4c); the ninth: resolveAccess (P1b-4, the /mcp gate)
     expect(src).toContain('SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE');   // it locks by primary key, as the rest do
     expect(typeof T.revokeGrant).toBe('function');                 // every later revoker goes through it (it clears the ciphertext)
   });

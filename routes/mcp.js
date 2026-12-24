@@ -21,19 +21,27 @@
 // minute per key (lib/rateLimiter, in-process like every limiter here).
 //
 // A tool refusal is a CallToolResult with isError (the route's message), not a
-// JSON-RPC error; an unknown method is the SDK's -32601. The S5b staff
-// identity (api_get / api_write / flag_for_review as a person) is not here.
+// JSON-RPC error; an unknown method is the SDK's -32601.
+//
+// A SECOND IDENTITY since MCP OAuth P1b-4 (ref/MCP_OAUTH_DESIGN.md §4.2): the
+// gate is lib/auth.mcp.js — a session key as above, unchanged, or (only while
+// the setting mcp_oauth_enabled is on) a connected AI app's bearer token,
+// which runs as the person who approved it. A connection gets its own tools
+// (services/mcp/grantTools.js), its own limiter bucket and its own log
+// (mcp_call_log); its tool context is built from nothing — no header the
+// client sent reaches a tool.
 'use strict';
 
 const express = require('express');
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
-const { readonlyApiKeyAuth } = require('../lib/auth.readonly');
-const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
+const { mcpAuth } = require('../lib/auth.mcp');
+const { makeLimiter, tenantKey, getClientIp } = require('../lib/rateLimiter');
 const { keyAllows } = require('../lib/capabilities');
 const appBuild = require('../lib/appBuild');
 const mcpTools = require('../services/mcp/tools');
+const grantTools = require('../services/mcp/grantTools');
 
 const router = express.Router();
 const SERVER_INFO = Object.freeze({ name: 'yisracase', version: '0.5.0' });
@@ -65,14 +73,27 @@ function toolCtx(req) {
   };
 }
 
-router.post("/mcp", readonlyApiKeyAuth, async (req, res) => {
-  if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });
+/** The tool context of a CONNECTION: nothing of the client's request but its address and its user-agent text (for the log). */
+function grantCtx(req) {
+  return {
+    db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, ip: getClientIp(req) || null,   // the address the audit rows use (front-door aware)
+    headers: {}, userAgent: String(req.headers['user-agent'] || 'unknown'), port: Number(process.env.PORT) || 8080, via: 'mcp',
+    connection: req.mcpConnection || null,
+    build: { build: appBuild.build, revision: appBuild.revision, commit: appBuild.commit, started_at: appBuild.startedAt },
+  };
+}
+
+router.post("/mcp", mcpAuth, async (req, res) => {
+  const grant = req.auth.mcpGrant || null;   // set only by lib/auth.mcp.js, for a connected AI app
+  if (limited(tenantKey(req, grant ? `g:${grant.id}` : `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: `Too many MCP requests — 60 a minute per ${grant ? 'connection' : 'key'}` });
   // A JSON-RPC BATCH (an array body) would run up to 100 calls at once past the limiter (review r1 S1); protocol
   // 2025-06-18 dropped batching and Claude Code sends none. One message per request.
   if (Array.isArray(req.body)) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'One JSON-RPC message per request — batches are not accepted' }, id: null });
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: mcpTools.definitionsFor(req.auth) }));
-  server.setRequestHandler(CallToolRequestSchema, async (r) => mcpTools.callFor(req.auth, toolCtx(req), r.params.name, r.params.arguments));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: grant ? grantTools.definitionsFor(req.auth) : mcpTools.definitionsFor(req.auth) }));
+  server.setRequestHandler(CallToolRequestSchema, async (r) => (grant
+    ? grantTools.callFor(req.auth, grantCtx(req), r.params.name, r.params.arguments)
+    : mcpTools.callFor(req.auth, toolCtx(req), r.params.name, r.params.arguments)));
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
   try {
@@ -83,8 +104,8 @@ router.post("/mcp", readonlyApiKeyAuth, async (req, res) => {
     if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
   }
 });
-router.get("/mcp", readonlyApiKeyAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no server stream to open. POST JSON-RPC to /mcp.' }); });
-router.delete("/mcp", readonlyApiKeyAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no session to end.' }); });
+router.get("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no server stream to open. POST JSON-RPC to /mcp.' }); });
+router.delete("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no session to end.' }); });
 
 module.exports = router;
 module.exports.logTool = logTool;   // tests/mcpAudit.mysql.test.js runs it against the real readonly_query_log

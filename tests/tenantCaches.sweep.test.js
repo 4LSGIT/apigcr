@@ -119,6 +119,7 @@ describe('lib/rateLimiter.tenantKey', () => {
     const found = callers(/tenantKey\(/);
     expect(found).toEqual({
       'lib/auth.jwtOrApiKey.js': ['const refreshSlot = require("./rateLimiter").tenantKey(req, "yci-refresh");'],
+      'lib/auth.mcp.js': ['? grantAuditLimited(tenantKey(req, `mcp-refused-g:${grantId}`))', ': junkAuditLimited(tenantKey(req, `mcp-refused-ip:${ip}`));'],
       'lib/auth.superuser.js': ['const { ok, limit, retryInMs } = rateLimitCheck(tool, require("./rateLimiter").tenantKey(req, req.auth.userId));'],
       'lib/rateLimiter.js': ['function tenantKey(req, key) {'],
       'routes/api.alertIt.js': ['const rl = rateLimitCheck(tenantKey(req, rootKeyId));'],
@@ -163,7 +164,7 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (previewLimited(tenantKey(req, String(req.auth.userId)))) {',
       ],
       'lib/ownPassword.js': ["if (tooMany(tenantKey(req, `own-password-${user.user}`))) return 'limited';"],
-      'routes/mcp.js': ["if (limited(tenantKey(req, `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: 'Too many MCP requests — 60 a minute per key' });"],
+      'routes/mcp.js': ["if (limited(tenantKey(req, grant ? `g:${grant.id}` : `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: `Too many MCP requests — 60 a minute per ${grant ? 'connection' : 'key'}` });"],
     });
     for (const [f, lines] of Object.entries(found)) {
       if (f === 'lib/rateLimiter.js') continue;
@@ -181,7 +182,7 @@ describe('lib/rateLimiter.tenantKey', () => {
   test('in the four files T4a keyed, no limiter, reservation or rate check is called without it', () => {
     const CALL = /\b(\w*[lL]imited|rateLimitCheck|pwReserve)\(/;
     const DEFINITION = /^(async )?function |^(let|const) \w+ = makeLimiter\(|^router\._reset\w+ = /;
-    for (const f of ['lib/auth.superuser.js', 'routes/api.alertIt.js', 'routes/api.commsArchive.js', 'routes/mcp.js']) {
+    for (const f of ['lib/auth.mcp.js', 'lib/auth.superuser.js', 'routes/api.alertIt.js', 'routes/api.commsArchive.js', 'routes/mcp.js']) {
       const bare = linesWhere(f, CALL).filter((l) => !DEFINITION.test(l) && !/tenantKey\(req, /.test(l));
       expect([f, bare]).toEqual([f, []]);
     }

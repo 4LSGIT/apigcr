@@ -1,6 +1,6 @@
 # Routes
 
-_Generated 2026-12-24T02:57:15.806Z_  
+_Generated 2026-12-24T08:44:16.650Z_  
 _913 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 353, PUT: 44, _ALL: 3_
 
 ## Global middleware chain
@@ -957,9 +957,9 @@ _913 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 353, PUT: 44, _ALL:
 
 | Method | Path | Middlewares | Handler |
 |--------|------|-------------|---------|
-| DELETE | `/mcp` | `readonlyApiKeyAuth` | — |
-| GET | `/mcp` | `readonlyApiKeyAuth` | — |
-| POST | `/mcp` | `readonlyApiKeyAuth` | — |
+| DELETE | `/mcp` | `mcpAuth` | — |
+| GET | `/mcp` | `mcpAuth` | — |
+| POST | `/mcp` | `mcpAuth` | — |
 
 ## /myip
 
