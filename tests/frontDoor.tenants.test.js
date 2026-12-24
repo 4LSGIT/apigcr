@@ -5,11 +5,13 @@
 // The gate (lib/frontDoor.js) runs before any tenant is decided — it is what
 // settles the host a tenant is decided FROM — so its settings and its host
 // list are PLATFORM reads, named explicitly: firmConfig.platformCfg() and
-// publicHosts.forTenant(tenant.implicit()). Until the platform's own host
-// table exists (T8) that means the gate knows the implicit tenant's hosts
-// only, and a host only another tenant holds is refused exactly as an unknown
-// host is today: 421, in accept and enforce alike. That is the closed
-// direction, and this suite pins it.
+// publicHosts.forTenant(tenant.implicit()). kindOfHost knows the implicit
+// tenant's hosts only, so a host that is in another tenant's OWN `hosts`
+// table and in no tenant_hosts row of the registry (the second tenant here
+// is added through the test seam: no load, no registry name) is refused
+// exactly as an unknown host is: 421, in accept and enforce alike. That is
+// the closed direction, and this suite pins it. Names the registry DOES give
+// another tenant are tests/tenantEntry.test.js (T8c).
 //
 // What would be wrong, and is caught here: a gate that read through the
 // ambient readers. Mounted where server.js mounts it there is no ambient, so
@@ -95,9 +97,9 @@ beforeAll((done) => {
   app.set('trust proxy', 1);
   // every jest request arrives over loopback; here none "did"
   app.use(frontDoor.middleware({ loopback: () => false, readyWaitMs: 100 }));
+  const enterTenant = frontDoor.tenantEntry({ loopback: () => false, readyWaitMs: 100 });
   app.use((req, res, next) => {
-    req.tenant = tenant.resolveHost(frontDoor.hostOf(req));
-    tenant.run(req.tenant, next);
+    enterTenant(req, res, (t) => { req.tenant = t; tenant.run(req.tenant, next); });
   });
   app.use((req, res) => {
     reached.push(req.path);
@@ -202,9 +204,14 @@ describe.each(['accept', 'enforce'])('mode %s', (word) => {
       expect(r.status).toBe(403);
       expect(reached).toEqual([]);
     } else {
-      // accept serves a request that is not from the front door — and does not believe its x-original-host
-      expect(r.status).toBe(200);
-      expect(r.json).toEqual({ served: true, host: 'svc-1.run.app', fromDoor: false });
+      // accept, with two tenants: a request that CLAIMS the door and does not prove it is not judged on its
+      // raw Host (T8c) — 503 + Retry-After, entered as nobody. Without the header it is served, as ever.
+      expect(r.status).toBe(503);
+      expect(r.headers['retry-after']).toBe(String(frontDoor.RETRY_AFTER_S));
+      expect(reached).toEqual([]);
+      const plain = await call('svc-1.run.app', '/login', { 'x-original-host': '4lsg.com' });
+      expect(plain.status).toBe(200);
+      expect(plain.json).toEqual({ served: true, host: 'svc-1.run.app', fromDoor: false });
     }
     expect((await viaDoor(APP_ONLY_TWO)).status).toBe(421);
     expect(gateErrors()).toEqual([]);

@@ -999,7 +999,9 @@ describe('the tenant field with a second tenant in the registry', () => {
     const was = entered;
     entered = () => second;
     try {
-      const r = await call({ headers: keyed() });
+      // T8c: with two tenant objects the gate refuses a loopback call that names no tenant —
+      // so this one names its tenant the way the app's own self-calls do (lib/loopbackTenant.js)
+      const r = await call({ headers: keyed(require('../lib/loopbackTenant').headersFor(second)) });
       expect(r.status).toBe(200);
       expect(r.json.tenant).toEqual({ id: 2, slug: 'second' });
     } finally { entered = was; }

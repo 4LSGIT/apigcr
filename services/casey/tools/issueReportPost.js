@@ -6,9 +6,12 @@
 // as the page's Help & Support button (routes/api.issueReports.js). Each tool
 // owns its body, its error code and its timeout wording; this file owns the
 // request. A 201 with an id is the only success.
+// The call says whose it is (tenancy T8c): lib/loopbackTenant.js
+// headersFor() with the ctx's tenant; a ctx with no registry tenant sends neither header.
 'use strict';
 
 const { ToolError } = require('./index_error');
+const loopbackTenant = require('../../../lib/loopbackTenant');
 
 const TIMEOUT_MS = 10000;
 
@@ -24,6 +27,7 @@ async function postReport(ctx, body, { failCode, timeoutMessage }) {
   };
   const xff = h['x-forwarded-for'] || ctx.ip;
   if (xff) headers['x-forwarded-for'] = String(xff);
+  Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), ctx.timeoutMs || TIMEOUT_MS);
   let res, json;

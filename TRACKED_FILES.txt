@@ -141,6 +141,7 @@ lib/job_executor.js
 lib/legacyTrap.js
 lib/logMeta.js
 lib/logWriteAlert.js
+lib/loopbackTenant.js
 lib/maintenance.js
 lib/masterCredentials.js
 lib/mcpGrantContext.js
@@ -1961,6 +1962,7 @@ tests/fixtures/firmTime2d.golden.json
 tests/fixtures/ingestNativeGolden.json
 tests/fixtures/ingestRuleTestRoutes.golden.json
 tests/fixtures/intake_cards_definition.json
+tests/fixtures/noAmbientProbe.fixture.js
 tests/fixtures/noAmbientSites.fixture.js
 tests/fixtures/quick_notes_slice2_definition.json
 tests/fixtures/ses-events/bounce-multi.assumed.json
@@ -1989,6 +1991,7 @@ tests/fixtures/storageReplay.workflowSteps.json
 tests/fixtures/storageSeamD1f.before.json
 tests/fixtures/storageSeamD3c.templates.before.json
 tests/fixtures/storageSeamD3d.steps.before.json
+tests/fixtures/tenantEntry.base.json
 tests/fixtures/tokenTenantChainNoJest.fixture.js
 tests/fixtures/tokenTenantNoJest.fixture.js
 tests/fixtures/wf27_v12_steps.json
@@ -2091,6 +2094,7 @@ tests/helpers/formTemplateDbkqShape.js
 tests/helpers/grantsFake.js
 tests/helpers/hebcalFake.js
 tests/helpers/homeLayoutBrowser.js
+tests/helpers/hostEntryStub.js
 tests/helpers/hubPages.js
 tests/helpers/imapWire.js
 tests/helpers/ingestNativeSequence.js
@@ -2234,6 +2238,7 @@ tests/logService.updateLogLink.test.js
 tests/loginLinkPasswordScrub.mysql.test.js
 tests/logservice.buildcaselogwhere.test.js
 tests/logservice.buildcontactlogwhere.test.js
+tests/loopbackTenant.test.js
 tests/machineKeyScopes.test.js
 tests/mailEventHook.routes.test.js
 tests/mailEventIngest.mysql.test.js
@@ -2314,6 +2319,7 @@ tests/mySettings.test.js
 tests/nameKeyOrgKind.test.js
 tests/newCaseNewClient.test.js
 tests/newContactExistingCheck.test.js
+tests/noAmbientProbe.test.js
 tests/oauthService.lock.test.js
 tests/optout.mysql.test.js
 tests/optout.routes.test.js
@@ -2518,8 +2524,12 @@ tests/tenantDefaults.fixes.test.js
 tests/tenantDefaults.sites.test.js
 tests/tenantDefaults.sweep.test.js
 tests/tenantDefaults.test.js
+tests/tenantEntry.stack.test.js
+tests/tenantEntry.test.js
+tests/tenantEntry.unset.capture.test.js
 tests/tenantFor.test.js
 tests/tenantKeys.chain.test.js
+tests/tenantOwnerOfHost.test.js
 tests/tenantPools.mysql.test.js
 tests/tenantRecords.test.js
 tests/tenantRegistry.chain.test.js

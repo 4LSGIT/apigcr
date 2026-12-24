@@ -60,7 +60,7 @@ describe('the tenant object and the implicit registry', () => {
     const tenant = fresh();
     expect(Object.isFrozen(tenant)).toBe(true);
     expect(() => { 'use strict'; tenant.isTenant = () => true; }).toThrow(TypeError);
-    expect(() => { 'use strict'; tenant.resolveHost = () => ({ id: 9, slug: 'x' }); }).toThrow(TypeError);
+    expect(() => { 'use strict'; tenant.ownerOfHost = () => ({ kind: 'tenant', tenant: { id: 9, slug: 'x' } }); }).toThrow(TypeError);
     expect(() => { 'use strict'; tenant.extra = 1; }).toThrow(TypeError);
     expect(tenant.isTenant({ id: 1, slug: '4lsg' })).toBe(false);
     // and under production conditions too (no seam to attach)
@@ -77,12 +77,14 @@ describe('the tenant object and the implicit registry', () => {
     for (const no of [2, 0, -1, '1', 1.5, null, undefined, NaN, {}]) expect(tenant.byId(no)).toBeNull();
   });
 
-  test('resolveHost(): the implicit tenant for every host in implicit mode', () => {
+  test('ownerOfHost(): in implicit mode no name is anybody\'s — and there is no resolveHost, no default tenant for a host (T8c)', () => {
     const tenant = fresh();
-    const t = tenant.implicit();
-    for (const h of ['app.4lsg.com', '4lsg.com', 'www.4lsg.com', 'unknown.example', '', undefined, null]) {
-      expect(tenant.resolveHost(h)).toBe(t);
+    for (const h of ['app.4lsg.com', '4lsg.com', 'www.4lsg.com', 'unknown.example', '', undefined, null, 7, {}]) {
+      expect(tenant.ownerOfHost(h)).toEqual({ kind: 'none' });
     }
+    expect(tenant.resolveHost).toBeUndefined();
+    // the one-tenant answer of the request entry: the implicit tenant while it is the only object
+    expect(tenant.soleOrNull()).toBe(tenant.implicit());
   });
 
   test('isTenant() is identity, never shape: a copy, a look-alike and a derived object are refused', () => {
@@ -108,8 +110,10 @@ describe('the test seam', () => {
     expect(tenant.isTenant(b)).toBe(true);
     expect(tenant.byId(2)).toBe(b);
     expect(tenant.all()).toEqual([tenant.implicit(), b]);
-    // the implicit tenant and resolveHost are untouched by it
-    expect(tenant.resolveHost('second.example')).toBe(tenant.implicit());
+    // no name becomes anybody's through the seam (names come from an installed load alone),
+    // and a second OBJECT ends the entry's one-tenant answer for good
+    expect(tenant.ownerOfHost('second.example')).toEqual({ kind: 'none' });
+    expect(tenant.soleOrNull()).toBeNull();
     // ids and slugs are unique; a bad shape is refused
     expect(() => tenant._test({ add: { id: 2, slug: 'third' } })).toThrow(/already registered/);
     expect(() => tenant._test({ add: { id: 3, slug: 'second' } })).toThrow(/already registered/);
@@ -125,7 +129,7 @@ describe('the test seam', () => {
     // and nothing else on the module can make a tenant — but claimRegistry(), which is the
     // registry loader's, once (T8a: tests/tenantRecords.test.js, tests/tenantSpine.sweep.test.js)
     expect(Object.keys(fresh({ NODE_ENV: 'production' })).sort())
-      .toEqual(['active', 'all', 'ambientOrSoleOrNull', 'byId', 'claimRegistry', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'record', 'resolveHost', 'run']);
+      .toEqual(['active', 'all', 'ambientOrSoleOrNull', 'byId', 'claimRegistry', 'countNoAmbient', 'current', 'currentOrOnly', 'implicit', 'isTenant', 'must', 'noAmbientSites', 'ownerOfHost', 'probeNoAmbient', 'record', 'run', 'soleOrNull']);
   });
 });
 

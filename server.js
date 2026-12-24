@@ -44,16 +44,23 @@ app.set('trust proxy', 1);//google cloud run
 app.use(require("./lib/frontDoor").middleware());
 
 // The tenant (lib/tenant.js): which tenant this request is for, decided once
-// from the host the front door settled on, kept on req.tenant, and entered as
-// the ambient (tenant.current()) for everything that runs after this line —
-// handlers, and whatever a handler leaves running after it has answered.
-// Directly after the front door: the host is not to be believed before it.
-// req.db below, and everything else in this file that needs a database, is
-// asked for from this tenant.
+// by the entry (lib/frontDoor.js tenantEntry — the registry's answer for the
+// name the front door settled on, or a proven loopback call of the app to
+// itself), kept on req.tenant, and entered as the ambient (tenant.current())
+// for everything that runs after this line — handlers, and whatever a handler
+// leaves running after it has answered. Directly after the front door: the
+// host is not to be believed before it. The entry answers a request it will
+// not enter (421, or 503 while a tenant's host list is still loading) and
+// then never calls back: nothing below runs without a tenant, and there is no
+// default one. req.db below, and everything else in this file that needs a
+// database, is asked for from this tenant.
 const frontDoor = require("./lib/frontDoor");
+const enterTenant = frontDoor.tenantEntry();
 app.use((req, res, next) => {
-  req.tenant = tenant.resolveHost(frontDoor.hostOf(req));
-  tenant.run(req.tenant, next);
+  enterTenant(req, res, (t) => {
+    req.tenant = t;
+    tenant.run(req.tenant, next);
+  });
 });
 
 // Response compression. Nothing in front of app.4lsg.com compresses (requests

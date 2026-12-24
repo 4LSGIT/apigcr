@@ -158,6 +158,8 @@ describe('lib/rateLimiter.tenantKey', () => {
         "if (tokenLimited(tenantKey(req, slot))) { oauthError(res, 429, 'slow_down', 'too many token requests; wait a minute'); return null; }",
         "const limitGrant = (grantId) => grantLimited(tenantKey(req, `mcp-grant-${grantId}`));",
       ],
+      // T8c: the no-ambient probe, once a minute per root key of a tenant
+      'routes/api.readonly.js': ['if (probeLimited(tenantKey(req, req.auth.rootKeyId ?? req.auth.keyId))) {'],
       'routes/api.redirects.js': ['keyGenerator: (req) => tenantKey(req, getClientIp(req)),'],
       'routes/api.reports.js': [
         'if (draftLimited(tenantKey(req, String(req.auth.userId)))) {',

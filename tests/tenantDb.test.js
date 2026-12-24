@@ -53,7 +53,7 @@ test('the implicit tenant gets the very same object as the startup module — ea
   expect(tenantDb.getReportDb(T)).toBe(report);
   expect(tenantDb.getReportDb(T)).toBe(report);
   // and by way of everything the registry hands out
-  expect(tenantDb.getDb(tenant.resolveHost('app.4lsg.com'))).toBe(main);
+  expect(tenantDb.getDb(tenant.implicit())).toBe(main);
   expect(tenantDb.getDb(tenant.byId(1))).toBe(main);
 });
 

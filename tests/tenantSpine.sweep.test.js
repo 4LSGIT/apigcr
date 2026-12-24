@@ -71,7 +71,14 @@
  *    raises there too. Who calls what, and the handlers' list, is
  *    tests/doorbellTenant.sweep.test.js.
  *
- * Mutation-checked by jest exit code (T1 and T2 reports).
+ * 7. T8c (the resolver): there is no resolveHost. lib/tenant.ownerOfHost and
+ *    soleOrNull are called by lib/frontDoor.js alone (tenantVerdict — the gate
+ *    and the entry); the entry, frontDoor.tenantEntry, by server.js alone;
+ *    lib/loopbackTenant.js headersFor by the three loopback callers alone, each
+ *    of which fetches 127.0.0.1 and nothing else; tenant.probeNoAmbient by
+ *    routes/api.readonly.js alone.
+ *
+ * Mutation-checked by jest exit code (T1 and T2 reports; T8c's rows in its report).
  *
  * Run: npx jest tests/tenantSpine.sweep.test.js
  */
@@ -89,11 +96,13 @@ const REQ = /(?:require|import)\s*\(\s*['"`]([^'"`]*\/)?(tenant|tenantDb|platfor
 const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]/g;
 
 const REQUIRERS = {
-  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
+  // T8c: lib/loopbackTenant.js (isTenant: who a self-call may be made for), routes/api.readonly.js (also the no-ambient probe)
+  tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/loopbackTenant.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
   tenantDb: ['lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   // T8b: lib/tenantDb.js raises its own (a refused account, an unusable credential, a retired pool cut) — code, tenant id, role
-  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
+  // T8c: lib/frontDoor.js raises one alert there (a name tenant 1 and another tenant both hold) — ids only
+  platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/frontDoor.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantDb.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
 
 // A require of one of the pool modules, any spelling of the path: the three tenant pools and (T8a) the
@@ -206,6 +215,25 @@ const PROP_READERS = {
   ],
   'services/casey/tools/whoami.js': [
     "const elevated = su && (!stepupEnabled() || verifyElevationToken((ctx.headers || {})['x-su-elevation'], auth.userId, ctx.tenant));",
+  ],
+  // T8c: the registry's answer for a name ({ kind: 'tenant', tenant }) and the entry's verdict — not a
+  // request's property; the entry HANDS server.js the tenant, and server.js sets req.tenant
+  'lib/frontDoor.js': [
+    "return owner.kind === 'tenant' ? owner.tenant.id : owner.tenantId;",
+    "return { kind: 'tenant', tenant: owner.tenant, via: 'host' };",
+    "if (first.kind === 'implicit' || (first.kind === 'tenant' && first.tenant === registry().implicit())) return enter(first.tenant);",
+    'const t = verdict.tenant;',
+    "if (again.kind !== 'tenant' || again.tenant !== t) return unavailable('tenant_changed_while_waiting', t);",
+  ],
+  // T8c: the three loopback callers say whose call it is (lib/loopbackTenant.js)
+  'services/casey/tools/api_get.js': [
+    'Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant',
+  ],
+  'services/casey/tools/issueReportPost.js': [
+    'Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant',
+  ],
+  'services/mcp/tools.js': [
+    'Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant',
   ],
   // MCP OAuth P1b-5: the internal token of a connection's loopback read is minted for the request's tenant
   'services/mcp/grantTools.js': [
@@ -444,6 +472,15 @@ test('the front door reads PLATFORM config by name: platformCfg and forTenant(im
   // every host-list read goes through hosts(): the named reader
   expect([...new Set(fd.match(/\b(?:hosts\(\)|ph)\.\w+/g))].sort())
     .toEqual(['hosts().isReady', 'hosts().ready', 'ph.appHosts', 'ph.isPortal', 'ph.list', 'ph.portalHosts']);
+  // T8c: ONE read of another tenant's reader, by name — the entry asks whether THAT tenant's first load is
+  // over (isReady / ready) and whether the list holds a row at all (listKnown: list / appHosts / portalHosts,
+  // counted, never compared with the request); the tenant comes from the verdict, never the ambient. Its
+  // settings are asked for by name too: firmConfig.ensureLoaded(t), nothing read from them here.
+  expect(fd.match(/publicHosts\(\)\.forTenant\(.*?\);/g)).toEqual(["publicHosts().forTenant(require('./tenant').implicit());", 'publicHosts().forTenant(t);']);
+  expect(fd).toContain('const list = publicHosts().forTenant(t);       // THAT tenant\'s list, by name');
+  expect([...new Set(fd.match(/\blist\.\w+/g))].sort()).toEqual(['list.appHosts', 'list.isReady', 'list.list', 'list.portalHosts', 'list.ready']);
+  expect(fd).toContain('return list.list().length > 0 || list.appHosts().length > 0 || list.portalHosts().length > 0;');
+  expect(fd.match(/firmConfig\(\)\.\w+\([^)]*\)/g).sort()).toEqual(["firmConfig().ensureLoaded(t)", "firmConfig().platformCfg('app_url')", "firmConfig().platformCfg('front_door_mode')"]);
 });
 
 test('platformCfg has one caller, and the three front_door_* keys are named in code by three files only', () => {
@@ -533,15 +570,18 @@ test('lib/tenantDb.js: the getters never read the ambient — the tenant is thei
   expect(src.match(/tenants\.\w+/g).sort()).toEqual(['tenants.byId', 'tenants.byId', 'tenants.current', 'tenants.currentOrOnly', 'tenants.implicit', 'tenants.implicit', 'tenants.implicit', 'tenants.isTenant', 'tenants.isTenant', 'tenants.must', 'tenants.record', 'tenants.record', 'tenants.record']);
 });
 
-test('server.js resolves once and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
+test('server.js is handed the tenant once (the entry) and enters twice; it reads no ambient; every database it touches is asked for by tenant or is the platform sink', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   // tenant.all: the host list is primed per registry tenant at load (T3)
-  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.countNoAmbient', 'tenant.resolveHost', 'tenant.run', 'tenant.run', 'tenant.all']);
+  // T8c: no tenant.resolveHost — the tenant is what lib/frontDoor.js's entry hands in
+  expect(code.match(/\btenant\.\w+/g)).toEqual(['tenant.countNoAmbient', 'tenant.run', 'tenant.run', 'tenant.all']);
+  expect(code.match(/\bfrontDoor\.\w+/g)).toEqual(['frontDoor.tenantEntry']);
+  expect(code).toContain('const enterTenant = frontDoor.tenantEntry();\napp.use((req, res, next) => {\n  enterTenant(req, res, (t) => {\n    req.tenant = t;\n    tenant.run(req.tenant, next);\n  });\n});');
   expect(code).toContain('for (const t of tenant.all()) require("./lib/publicHosts").prime(t);');
   // req.tenant: assigned once, handed to run twice, and to tenantDb once (req.db)
   expect(code.match(/req\.tenant\b[^\n]*/g)).toEqual([
-    'req.tenant = tenant.resolveHost(frontDoor.hostOf(req));',
+    'req.tenant = t;',
     'req.tenant, next);',
     'req.tenant, next));',
     'req.tenant);',
@@ -700,7 +740,7 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
       'lib/tenant.js': [
         'function claimRegistry() {',
         "if (registryClaimed) throw new Error('tenant.claimRegistry: the registry is already claimed');",
-        'const api = { isTenant, implicit, all, active, byId, record, claimRegistry, resolveHost, run, current, must, currentOrOnly, ambientOrSoleOrNull, countNoAmbient, noAmbientSites };',
+        'const api = { isTenant, implicit, all, active, byId, record, claimRegistry, ownerOfHost, soleOrNull, run, current, must, currentOrOnly, ambientOrSoleOrNull, countNoAmbient, noAmbientSites, probeNoAmbient };',
       ],
       'lib/tenantRegistry.js': ['const port = tenant.claimRegistry();'],
     });
@@ -765,5 +805,95 @@ describe('T8a: who may register a tenant, and who reads a record', () => {
 
   test('the switch is read in two files: the loader and its pool', () => {
     expect(Object.keys(where(/MASTER_DATABASE|MASTER_DB_USER|MASTER_DB_PASSWORD/)).sort()).toEqual(['lib/tenantRegistry.js', 'startup/dbMaster.js']);
+  });
+});
+
+// ── T8c: the resolver ───────────────────────────────────────────────────────
+describe('T8c: who decides which tenant a request is entered as', () => {
+  const files = [...DIRS.flatMap((d) => walk(d, [])), 'server.js'];
+  const src = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const codeLines = (rel, re) => src(rel).split('\n').map((l) => l.trim()).filter((l) => re.test(l) && !/^(\/\/|\*|\/\*)/.test(l));
+  const where = (re) => Object.fromEntries(files.map((f) => [f, codeLines(f, re)]).filter(([, l]) => l.length));
+
+  test('there is no resolveHost: not exported, not called, not defined', () => {
+    expect(require('../lib/tenant').resolveHost).toBeUndefined();
+    expect(where(/resolveHost/)).toEqual({});
+  });
+
+  test('the registry\'s answer for a name (ownerOfHost) and the one-tenant answer (soleOrNull) are read by lib/frontDoor.js alone', () => {
+    expect(where(/\bownerOfHost\(/)).toEqual({
+      'lib/frontDoor.js': ['const owner = registry().ownerOfHost(name);'],
+      'lib/tenant.js': ['function ownerOfHost(host) {'],
+    });
+    expect(where(/\bsoleOrNull\(/)).toEqual({
+      'lib/frontDoor.js': [
+        "if (st.claimedDoor && reg.soleOrNull() === null) return { kind: 'unavailable', reason: 'door_claim_unverified' };",
+        "if (reg.soleOrNull() === null && onLoopback()) return refusal('loopback_call_names_no_tenant');",
+      ],
+      'lib/tenant.js': ['function soleOrNull() {'],
+    });
+  });
+
+  test('the entry (frontDoor.tenantEntry) is called by server.js alone, once; the verdict is taken by the gate and the entry alone', () => {
+    expect(where(/\btenantEntry\(/)).toEqual({
+      'lib/frontDoor.js': ['function tenantEntry({ loopback = isLoopback, readyWaitMs = READY_WAIT_MS } = {}) {'],
+      'server.js': ['const enterTenant = frontDoor.tenantEntry();'],
+    });
+    expect(where(/\btenantVerdict\(/)).toEqual({
+      'lib/frontDoor.js': [
+        'function tenantVerdict(req, { loopback = isLoopback } = {}) {',
+        'const first = tenantVerdict(req, { loopback });',       // the entry: at once,
+        'verdict = tenantVerdict(req, { loopback });',           //   again when tenant 1's list was waited for,
+        'const again = tenantVerdict(req, { loopback });   // the registry may have moved while this request waited',   //   and again before a non-implicit tenant is entered
+        'const verdict = tenantVerdict(req, { loopback: onLoopback });',     // the gate
+      ],
+    });
+    expect(where(/\btenantHostOf\(/)).toEqual({
+      'lib/frontDoor.js': ['function tenantHostOf(req) {', 'const name = tenantHostOf(req);'],
+    });
+    // every tenant refusal is the ONE answer: the unknown-host 421 (and it is the only writer of that header)
+    expect(where(/res\.set\(REFUSAL_HEADER\b/)).toEqual({
+      'lib/frontDoor.js': ['res.set(REFUSAL_HEADER, REFUSAL_UNKNOWN_HOST);'],     // refuseMisdirected: the gate's unknown host and every tenant refusal
+    });
+  });
+
+  test('the self-call pair is sent by the three loopback callers alone, each to 127.0.0.1 and nowhere else; the proof is judged in one place', () => {
+    const callers = ['services/casey/tools/api_get.js', 'services/casey/tools/issueReportPost.js', 'services/mcp/tools.js'];
+    expect(Object.keys(where(/require\(\s*['"`][^'"`]*\/loopbackTenant(?:\.js)?['"`]\s*\)/)).sort()).toEqual(['lib/frontDoor.js', ...callers]);
+    expect(Object.keys(where(/\bheadersFor\(ctx\.tenant\)/)).sort()).toEqual(callers);
+    expect(Object.keys(where(/loopbackTenant\.headersFor\(/)).sort()).toEqual(callers);
+    expect(where(/\.proves\(/)).toEqual({
+      'lib/frontDoor.js': ["const proven = require('./loopbackTenant').proves(h[TENANT_PROOF_HEADER]);   // lazy require (see LOAD ORDER)"],
+    });
+    for (const f of callers) {
+      const code = src(f).split('\n').filter((l) => !isCommentLine(l)).join('\n');
+      // one fetch, never following a redirect, and its URL is the loopback address this file spells
+      expect([f, code.match(/\bfetch\)\(/g)]).toEqual([f, ['fetch)(']]);
+      expect([f, (code.match(/redirect: 'manual'/g) || []).length]).toEqual([f, 1]);
+      expect([f, code.match(/https?:\/\/[^`'"\s]*/g)]).toEqual([f, ['http://127.0.0.1:${ctx.port}${path}', 'http://127.0.0.1:${ctx.port}/api/issue-reports', 'http://127.0.0.1:${ctx.port}${p}${queryString(input.query)}'].filter((u) => code.includes(u))]);
+      expect(code.match(/https?:\/\/[^`'"\s]*/g)).toHaveLength(1);
+    }
+    // the two header names are spelled in two files, and they agree
+    const lt = require('../lib/loopbackTenant');
+    const fdoor = require('../lib/frontDoor');
+    expect([fdoor.TENANT_HEADER, fdoor.TENANT_PROOF_HEADER]).toEqual([lt.HEADER, lt.PROOF_HEADER]);
+    expect([lt.HEADER, lt.PROOF_HEADER]).toEqual(['x-yc-tenant', 'x-yc-tenant-proof']);
+    expect(Object.keys(where(/['"`]x-yc-tenant(?:-proof)?['"`]/)).sort()).toEqual(['lib/frontDoor.js', 'lib/hookCredentialHeaders.js', 'lib/loopbackTenant.js']);
+    // …hookCredentialHeaders names the PROOF only, in its list of headers never stored or forwarded
+    expect(where(/['"`]x-yc-tenant(?:-proof)?['"`]/)['lib/hookCredentialHeaders.js']).toHaveLength(1);
+    expect(where(/['"`]x-yc-tenant(?:-proof)?['"`]/)['lib/hookCredentialHeaders.js'][0]).toMatch(/^'x-yc-tenant-proof',/);
+  });
+
+  test('the no-ambient probe (tenant.probeNoAmbient) has one caller: the session-key route', () => {
+    expect(where(/\bprobeNoAmbient\(/)).toEqual({
+      'lib/tenant.js': ['function probeNoAmbient() {'],
+      'routes/api.readonly.js': ['const tally = tenant.probeNoAmbient();'],
+    });
+    expect(codeLines('routes/api.readonly.js', /no-ambient-probe"/)).toEqual([
+      'const what = "POST /api/readonly/no-ambient-probe";',
+      'router.post("/api/readonly/no-ambient-probe", readonlyApiKeyAuth, requireKeyScope("sql.ro"), noAmbientProbe);',
+    ]);
+    // it is not a path `enforce` lets through without the door
+    expect(require('../lib/frontDoor').isDirectPath('/api/readonly/no-ambient-probe')).toBe(false);
   });
 });

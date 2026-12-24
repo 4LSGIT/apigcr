@@ -1330,11 +1330,17 @@ describe('the secret header is on every list that drops credential headers by na
     expect(CREDENTIAL_HEADER_RE.test(H)).toBe(true);
     expect(CREDENTIAL_HEADER_RE.test('X-YC-Front-Door')).toBe(true);
     expect(CREDENTIAL_HEADER_RE.test('x-yc-front-doors')).toBe(false);   // an exact name, not a new substring rule
+    // T8c: the loopback self-call proof is a credential too (the tenant id beside it is not)
+    expect(CREDENTIAL_HEADER_RE.test(frontDoor.TENANT_PROOF_HEADER)).toBe(true);
+    expect(CREDENTIAL_HEADER_RE.test('X-YC-Tenant-Proof')).toBe(true);
+    expect(CREDENTIAL_HEADER_RE.test(frontDoor.TENANT_HEADER)).toBe(false);
   });
   test('the hook receiver\'s stored headers', () => {
     const HC = require('../lib/hookCredentialHeaders');
     expect(HC.STATIC_CREDENTIAL_HEADERS).toContain(H);
     expect(HC.stripCredentialHeaders({ 'X-YC-Front-Door': SECRET, 'user-agent': 'x' }, null)).toEqual({ 'user-agent': 'x' });
+    expect(HC.STATIC_CREDENTIAL_HEADERS).toContain(frontDoor.TENANT_PROOF_HEADER);
+    expect(HC.stripCredentialHeaders({ 'X-YC-Tenant-Proof': 'p', 'x-yc-tenant': '2', 'user-agent': 'x' }, null)).toEqual({ 'x-yc-tenant': '2', 'user-agent': 'x' });
   });
 });
 

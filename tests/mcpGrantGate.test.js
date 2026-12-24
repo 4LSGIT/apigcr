@@ -509,7 +509,7 @@ describe('/mcp for a connected AI app', () => {
       expect(got.context).toEqual({ id: 41, levels: ['read', 'dev'] });
       expect(require('../lib/auth.superuser').isSuperuser(got.auth)).toBe(false);
       // the request it travelled in: built from nothing
-      expect(Object.keys(got.headers).sort()).toEqual(['accept', 'accept-encoding', 'accept-language', 'authorization', 'connection', 'host', 'sec-fetch-mode', 'user-agent', 'x-casey-via', 'x-forwarded-for'].filter((k) => k in got.headers).sort());
+      expect(Object.keys(got.headers).sort()).toEqual(['accept', 'accept-encoding', 'accept-language', 'authorization', 'connection', 'host', 'sec-fetch-mode', 'user-agent', 'x-casey-via', 'x-forwarded-for', 'x-yc-tenant', 'x-yc-tenant-proof'].filter((k) => k in got.headers).sort());   // the last two: whose self-call it is (T8c) — this harness mounts no front-door gate, which deletes both
       for (const k of ['cookie', 'x-su-elevation', 'x-api-key', 'x-readonly-api-key']) expect([k, k in got.headers]).toEqual([k, false]);
       expect([got.headers['user-agent'], got.headers['x-casey-via']]).toEqual(['ExampleAI/1.0', 'mcp']);
       const internal = got.headers.authorization.replace(/^Bearer /, '');

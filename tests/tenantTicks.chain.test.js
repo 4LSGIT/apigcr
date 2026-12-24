@@ -29,8 +29,9 @@
  * HOW server.js LOADS HERE — the harness of tests/tenantChain.test.js:
  * `dotenv` is mocked (.env is never read: on a dev machine 127.0.0.1:3306 is
  * production), the three startup/ pool modules are stubs, startup/init is
- * mocked, lib/alerting's alert() is a recorder. lib/tenant is real with
- * resolveHost answering a second registry tenant for ONE made-up host;
+ * mocked, lib/alerting's alert() is a recorder. lib/tenant is real; the
+ * request entry is tests/helpers/hostEntryStub.js, answering a second
+ * registry tenant for ONE made-up host;
  * lib/tenantDb is real except that the second tenant has a (stub) database.
  * The two drains and the mailbox run are recorders — what each route hands
  * them is the subject; the job pass (runJobPass) is the real one, on stub
@@ -116,9 +117,13 @@ jest.mock('../lib/alerting', () => ({
 
 jest.mock('../lib/tenant', () => {
   const real = jest.requireActual('../lib/tenant');
-  const second = real._test({ add: { id: 2, slug: 'second' } });
-  return Object.freeze({ ...real, resolveHost: (host) => (host === 'tenant-two.test' ? second : real.resolveHost(host)) });
+  real._test({ add: { id: 2, slug: 'second' } });
+  return real;
 });
+// T8c: which tenant a request is entered as is lib/frontDoor.js's; this suite is about what
+// follows the entry, so the entry is the stub of tests/helpers/hostEntryStub.js (the host
+// `tenant-two.test` → the second tenant; the real gate, told no request is loopback).
+jest.mock('../lib/frontDoor', () => require('./helpers/hostEntryStub')());
 jest.mock('../lib/tenantDb', () => {
   const real = jest.requireActual('../lib/tenantDb');
   return Object.freeze({ ...real, getDb: (t) => (t && t.id === 2 && require('../lib/tenant').isTenant(t) ? mockSecondDb : real.getDb(t)) });

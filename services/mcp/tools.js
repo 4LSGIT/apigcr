@@ -19,11 +19,16 @@
 // the route's validation, limits, readonly_query_log / audit rows and
 // refusals are the tool's. The route's JSON comes back as text; its 4xx is an
 // isError result with the route's message, never a thrown JSON-RPC error.
+// The call says whose it is (tenancy T8c): lib/loopbackTenant.js headersFor()
+// with the ctx's tenant — its id and this process's proof; a ctx with no registry
+// tenant sends neither, and the request entry then decides (lib/frontDoor.js).
+// The target is 127.0.0.1 and nothing else, redirects never followed.
 // Never offered to a key: api_get, api_write, flag_for_review, message_it,
 // sql_read — they act AS A PERSON (S5b, the staff identity).
 'use strict';
 
 const { keyAllows } = require('../../lib/capabilities');
+const loopbackTenant = require('../../lib/loopbackTenant');
 
 const RESULT_CAP = 60 * 1024;   // BYTES (the S1 envelope rule): a bigger result is cut with a marker, never silently shortened
 const TIMEOUT_MS = 30000;
@@ -45,6 +50,7 @@ async function loopback(ctx, method, path, body, { timeoutMs = TIMEOUT_MS + TIME
   const headers = { 'x-readonly-api-key': ctx.rawKey, accept: 'application/json', 'accept-encoding': 'identity', 'user-agent': String(h['user-agent'] || 'yisracase-mcp').slice(0, 512), 'x-casey-via': 'mcp' };   // the client's UA reaches the route's log, as api_get forwards it
   if (ctx.ip) headers['x-forwarded-for'] = String(ctx.ip);
   if (body !== undefined) headers['content-type'] = 'application/json';
+  Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {

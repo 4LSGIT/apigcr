@@ -22,6 +22,10 @@
 // Key auth + the sql.ro scope; one readonly_query_log row per AUTHENTICATED
 // call (a 401 / 403 writes admin_audit_log instead, as on every key route).
 //
+// POST /api/readonly/no-ambient-probe — the positive control of the
+// `[tenant] no ambient` tally (below). Key auth + the sql.ro scope; once a
+// minute per root key; one readonly_query_log row per authenticated call.
+//
 // Safety layers (in order):
 //   1. DB user `yc_readonly` has only SELECT — hard guarantee, can't
 //      DDL/DML regardless of any bug above.
@@ -51,6 +55,7 @@ const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
 const reg = require("../lib/settingsRegistry");
 const frontDoor = require("../lib/frontDoor");
 const appBuild = require("../lib/appBuild");
+const { makeLimiter, tenantKey } = require("../lib/rateLimiter");
 
 const SENSITIVE_SCOPE = "sql.ro.sensitive";
 // Explicit scope: a legacy NULL-scopes key does not hold it (lib/capabilities).
@@ -528,6 +533,42 @@ async function frontDoorEcho(req, res) {
 router.use("/api/readonly/front-door", frontDoorEchoGuard);
 router.get("/api/readonly/front-door", readonlyApiKeyAuth, requireKeyScope("sql.ro"), frontDoorEcho);
 router.post("/api/readonly/front-door", readonlyApiKeyAuth, requireKeyScope("sql.ro"), frontDoorEcho);
+
+// ─── POST /api/readonly/no-ambient-probe ─────────────────────────────
+// The positive control of the no-ambient tally (tenancy T8c). Config read
+// with no tenant in context is COUNTED by call site and logged once per new
+// site, `[tenant] no ambient: <file>:<function>` (lib/tenant.js). That list
+// being EMPTY is the gate for inserting the first second `tenants` row — and
+// an empty list proves nothing while the line has never been seen to fire in
+// production. This route makes it fire, on purpose: one real
+// tenant.currentOrOnly('probe:no-ambient') made OUTSIDE any ambient
+// (tenant.probeNoAmbient), so the count and the log line are the real ones,
+// and it answers what the tally now holds for that hint. The line names this
+// file and noAmbientProbe; it is logged ONCE per instance (a site is new
+// once), so a second call on the same instance counts and logs nothing new.
+//
+// It reads no table and no setting and changes nothing but the tally and the
+// usual readonly_query_log row. Once a minute per ROOT key (a child spends
+// its parent's minute), per tenant: the probe is a deploy check, not a
+// monitor. Not on lib/frontDoor.js DIRECT_PATHS — it is called like every
+// other key route. With two tenants registered the same call answers
+// code NO_TENANT: that is the tally's last line, not a fault of the probe.
+const probeLimited = makeLimiter(60 * 1000, 1);
+
+function noAmbientProbe(req, res) {
+  const started = Date.now();
+  const what = "POST /api/readonly/no-ambient-probe";
+  res.set("Cache-Control", "no-store");
+  if (probeLimited(tenantKey(req, req.auth.rootKeyId ?? req.auth.keyId))) {
+    logQuery(req, { sql_text: what, duration_ms: Date.now() - started, status: "error", error_text: "rate limited" });
+    return res.status(429).set("Retry-After", "60").json({ ok: false, error: "The no-ambient probe runs once a minute per key" });
+  }
+  const tally = tenant.probeNoAmbient();
+  logQuery(req, { sql_text: what, row_count: 1, duration_ms: Date.now() - started, status: "success" });
+  return res.json({ ok: true, commit: appBuild.commit || null, revision: process.env.K_REVISION || null, ...tally });
+}
+
+router.post("/api/readonly/no-ambient-probe", readonlyApiKeyAuth, requireKeyScope("sql.ro"), noAmbientProbe);
 
 module.exports = router;
 module.exports.aiReadableSetting = aiReadableSetting;

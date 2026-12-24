@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-24T12:28:14.734Z_  
-_914 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 354, PUT: 44, _ALL: 3_
+_Generated 2026-12-24T18:25:41.843Z_  
+_915 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 355, PUT: 44, _ALL: 3_
 
 ## Global middleware chain
 
@@ -672,6 +672,7 @@ _914 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 354, PUT: 44, _ALL:
 | POST | `/api/readonly-keys/renewal-requests/:id/deny` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | GET | `/api/readonly/front-door` | `readonlyApiKeyAuth`, `keyScopeCheck` | `frontDoorEcho` |
 | POST | `/api/readonly/front-door` | `readonlyApiKeyAuth`, `keyScopeCheck` | `frontDoorEcho` |
+| POST | `/api/readonly/no-ambient-probe` | `readonlyApiKeyAuth`, `keyScopeCheck` | `noAmbientProbe` |
 | GET | `/api/readonly/renewal-request` | `readonlyApiKeyAuthAllowExpired` | — |
 | POST | `/api/readonly/renewal-request` | `readonlyApiKeyAuthAllowExpired` | — |
 | GET | `/api/readonly/settings` | `readonlyApiKeyAuth`, `keyScopeCheck` | — |
@@ -1179,4 +1180,4 @@ _914 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 354, PUT: 44, _ALL:
 
 ---
 
-_914 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 354, PUT: 44, _ALL: 3_
+_915 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 355, PUT: 44, _ALL: 3_

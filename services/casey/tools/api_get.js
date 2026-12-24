@@ -30,6 +30,10 @@
 // X-SU-Elevation header is NOT forwarded: no autoGet row is an SU route, so
 // an elevation can buy nothing here; S3's api_write forwards it for cards.
 // Timeout 20 s (AbortController). Loopback target: http://127.0.0.1:${ctx.port}.
+// The call says whose it is (tenancy T8c): lib/loopbackTenant.js headersFor()
+// with the ctx's tenant — its id and this process's proof, honoured by the request
+// entry on a loopback socket only (lib/frontDoor.js); a ctx with no registry
+// tenant sends neither. Never to another host: the URL is built here.
 // The answer is passed through lib/caseyRedact (S3b-2): bearer-shaped values —
 // a task's action_token, a bare `token` — never reach the model; the data
 // carries `redacted: n` when any were, so the model knows a field was withheld.
@@ -41,6 +45,7 @@
 const catalog = require('../../../lib/routeCatalog');
 const { redact } = require('../../../lib/caseyRedact');
 const { ToolError } = require('./index_error');
+const loopbackTenant = require('../../../lib/loopbackTenant');
 
 const TIMEOUT_MS = 20_000;
 const MAX_PATH = 2000;
@@ -130,6 +135,7 @@ module.exports = {
     };
     const xff = h['x-forwarded-for'] || ctx.ip;
     if (xff) headers['x-forwarded-for'] = String(xff);
+    Object.assign(headers, loopbackTenant.headersFor(ctx.tenant));   // T8c: whose call this is — nothing when ctx names no registry tenant
     const url = `http://127.0.0.1:${ctx.port}${p}${queryString(input.query)}`;
     const ac = new AbortController();
     const timeoutMs = ctx.timeoutMs || TIMEOUT_MS;

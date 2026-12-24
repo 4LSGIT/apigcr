@@ -17,9 +17,11 @@
  *     startup/init is mocked (it warms Cloud Tasks and runs DDL) —
  *     tests/startupInit.tenants.test.js runs the real one.
  *   - lib/alerting's alert() is replaced by a recorder (the rest of the
- *     module is real), and lib/tenant is the real module with resolveHost
- *     answering a second registry tenant for ONE made-up host, so a request
- *     for a tenant with no database can be sent.
+ *     module is real), lib/tenant is the real module with a second registry
+ *     tenant added, and the request ENTRY (lib/frontDoor.js tenantEntry) is
+ *     the stub of tests/helpers/hostEntryStub.js — the second tenant for ONE
+ *     made-up host — so a request for a tenant with no database can be sent
+ *     (the real entry: tests/tenantEntry.test.js, tests/tenantEntry.stack.test.js).
  *   - express's `listen` is replaced for the load: it opens nothing and hands
  *     this suite the app server.js built. The suite then serves that app on
  *     an ephemeral loopback port.
@@ -124,24 +126,20 @@ jest.mock('../lib/alerting', () => ({
   alert: async (db, o) => { mockAlerts.push({ db, o }); return { id: null }; },
 }));
 
-// lib/tenant with ONE thing changed: resolveHost answers a second registry
-// tenant for the host SECOND_HOST, and the real answer for every other host.
-// (T8 replaces resolveHost's body; until then no production host can resolve
-// to anything but the implicit tenant.) Everything else is the real module —
-// the same WeakSet, the same AsyncLocalStorage.
+// lib/tenant: the real module — the same WeakSet, the same AsyncLocalStorage —
+// with a second registry tenant added before server.js loads. Which tenant a
+// request is entered as is lib/frontDoor.js's (T8c); here the entry is the
+// stub of tests/helpers/hostEntryStub.js: the second tenant for the host
+// SECOND_HOST, the implicit tenant for every other host, and it records the
+// host it was given.
 const mockSecondHost = 'tenant-two.test';
 const mockResolved = [];
 jest.mock('../lib/tenant', () => {
   const real = jest.requireActual('../lib/tenant');
-  const second = real._test({ add: { id: 2, slug: 'second' } });
-  return Object.freeze({
-    ...real,
-    resolveHost: (host) => {
-      mockResolved.push(host);
-      return host === 'tenant-two.test' ? second : real.resolveHost(host);
-    },
-  });
+  real._test({ add: { id: 2, slug: 'second' } });
+  return real;
 });
+jest.mock('../lib/frontDoor', () => require('./helpers/hostEntryStub')({ onResolve: (host) => mockResolved.push(host) }));
 
 // The real gate, with a tap in front of it: it sits between the front door
 // and the body parsers in server.js.
@@ -468,7 +466,7 @@ describe('T2: every database handle comes from lib/tenantDb', () => {
     await css.text();
   });
 
-  test('resolveHost is given the host the front door settled on', async () => {
+  test('the entry is given the host the front door settled on', async () => {
     mockResolved.length = 0;
     const res = await fetch(base + '/__tenant-probe/first', { headers: { 'x-original-host': 'App.4LSG.com:443' }, signal: AbortSignal.timeout(8000) });
     await res.text();
@@ -810,8 +808,8 @@ describe('server.js source order', () => {
 
   test('the tenant is resolved directly after the front door, from the host the front door settled on', () => {
     const door = idx('app.use(require("./lib/frontDoor").middleware());');
-    const resolve = idx('const frontDoor = require("./lib/frontDoor");\napp.use((req, res, next) => {\n  req.tenant = tenant.resolveHost(frontDoor.hostOf(req));');
-    const enter = idx('tenant.run(req.tenant, next);\n});');
+    const resolve = idx('const frontDoor = require("./lib/frontDoor");\nconst enterTenant = frontDoor.tenantEntry();\napp.use((req, res, next) => {\n  enterTenant(req, res, (t) => {\n    req.tenant = t;');
+    const enter = idx('    tenant.run(req.tenant, next);\n  });\n});');
     const compression = idx('app.use(require("compression")());');
     expect(door).toBeLessThan(resolve);
     expect(resolve).toBeLessThan(enter);

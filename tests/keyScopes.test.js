@@ -192,8 +192,8 @@ describe('every readonly-key mount declares its surface', () => {
     expect(allMounts.filter(m => m.gate?.name !== 'keyScopeCheck').map(at)).toEqual(UNSCOPED_MOUNTS);
   });
 
-  test('the inventory: 24 mounts across the 8 files', () => {
-    expect(mounts).toHaveLength(24);
+  test('the inventory: 25 mounts across the 8 files', () => {
+    expect(mounts).toHaveLength(25);
     expect([...new Set(mounts.map(m => m.file))].sort()).toEqual(Object.keys(SURFACE_BY_FILE).sort());
   });
 

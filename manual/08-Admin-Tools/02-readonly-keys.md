@@ -153,6 +153,13 @@ forwarding headers as they arrived. A `POST` with
 `Content-Type: application/vnd.yisracase.proof` also returns the size and
 SHA-256 of the body. It is a diagnostic for the front door's set-up.
 
+The same key can run one more deployment check:
+`POST /api/readonly/no-ambient-probe` makes the server record one deliberate
+"no tenant in context" read and answers what its tally now holds for it. It
+reads no data and changes nothing else, and runs once a minute per key (a
+child key shares its parent's minute). It exists to prove that the server's
+log line for such reads really fires.
+
 ## When a key expires: renewal requests
 
 A session whose key has expired (or is about to) can ask for it back instead of

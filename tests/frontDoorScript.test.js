@@ -4967,7 +4967,8 @@ describe('a client\'s own hostname (Cloudflare for SaaS)', () => {
     const ours = (over = {}) => ({ status: 421, headers: { 'cf-ray': '8f00-DTW', 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', 'x-yc-refused': 'unknown-host', ...(over.headers || {}) }, body: Buffer.from('Misdirected Request'), ...Object.fromEntries(Object.entries(over).filter(([k]) => k !== 'headers')) });
     test('the copy is what lib/frontDoor.js sends: 421, "Misdirected Request", no-store, text/plain', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'frontDoor.js'), 'utf8');
-      expect(src).toContain(`res.set(REFUSAL_HEADER, REFUSAL_UNKNOWN_HOST);\n        return refuse(res, ${FD.APP_UNKNOWN_HOST_STATUS}, '${FD.APP_UNKNOWN_HOST_BODY}')`);
+      // T8c: one function sends it (refuseMisdirected) — for an unknown host and for every tenant refusal, the same bytes
+      expect(src).toContain(`res.set(REFUSAL_HEADER, REFUSAL_UNKNOWN_HOST);\n  return refuse(res, ${FD.APP_UNKNOWN_HOST_STATUS}, '${FD.APP_UNKNOWN_HOST_BODY}')`);
       expect(src.split('res.set(REFUSAL_HEADER').length).toBe(2);                      // on this answer and no other
       const app = require('../lib/frontDoor');
       expect([FD.APP_REFUSAL_HEADER, FD.APP_REFUSAL_UNKNOWN_HOST]).toEqual([app.REFUSAL_HEADER, app.REFUSAL_UNKNOWN_HOST]);

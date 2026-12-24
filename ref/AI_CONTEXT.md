@@ -167,8 +167,8 @@ body. Governing migrations in `ref/migrations/`.*
   `/a/../b` as `/b`; `%2F` stays; the Workers runtime is unverified). It SETS three headers — `x-yc-front-door` (the secret), `x-original-host` (the
   visitor's URL host, lower-case, no port), `x-yc-client-ip` (the incoming `CF-Connecting-IP`;
   none when there is none) — after STRIPPING six from the visitor's request: those three,
-  `x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (reserved for the origin's loopback self-calls to
-  name their tenant with; nothing at the origin reads them yet); `host` is not copied; every other header passes untouched. Why its own
+  `x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (the origin's own loopback self-calls name their tenant with them, and
+  the origin honours them on a loopback socket only — §40, the request entry); `host` is not copied; every other header passes untouched. Why its own
   client-IP header and not `cf-connecting-ip`: what an origin receives there on a Worker
   subrequest depends on the origin's kind (a non-Cloudflare origin gets what the Worker
   forwards, another Cloudflare zone a fixed Worker address). The body is handed on as the
@@ -5243,6 +5243,7 @@ T8a (12-22): the registry can be read from a control-plane database
 T8b (12-24): a registry tenant other than the implicit one gets its own three
 pools, each its own MySQL account on its own schema (below); still behind
 that switch.
+T8c (12-24): the request entry — which tenant a request is entered as (below).
 4LSG is the only tenant, so each handle is the same object as before
 and every read returns what it returned.
 
@@ -5251,9 +5252,15 @@ and every read returns what it returned.
 shape — a look-alike built from a request is not a tenant. The implicit
 tenant is made at load: id 1, slug env `TENANT_SLUG` (default `4lsg`; not a
 slug → the load throws). `all()` and `byId(id)` answer LIVE tenants,
-`active()` the active ones, `implicit()`, `resolveHost(host)` — the implicit
-tenant for every host today; T8c replaces its body (unknown host = refused,
-invariant 5), callers unchanged, synchronous. The ambient is an
+`active()` the active ones, `implicit()`. `ownerOfHost(host)` says whose a
+NAME is by the last installed load — `{kind:'tenant', tenant}` (an active
+`tenant_hosts` row of a non-implicit tenant whose own row is `active`),
+`{kind:'held', tenantId}` (every other name the load read for a non-implicit
+tenant id: provisioning, suspended, set aside, a host row that is not active
+or has a fault of its own) or `{kind:'none'}` — every row of tenant 1
+included: tenant 1 is never resolved from the registry. `soleOrNull()` is the
+implicit tenant while the process has made one tenant object. Both are for
+`lib/frontDoor.js` alone; there is no `resolveHost`. The ambient is an
 AsyncLocalStorage: `run(tenant, fn)` (refuses a non-registry object),
 `current()` (or null), `must()` (or throws `NO_TENANT`); a run inside a run is
 allowed, inner wins.
@@ -5342,8 +5349,9 @@ COMMENTs are the schema's documentation).
   its ambient, the first time a load finds it live (at boot for the tenants
   of the first load). The hooks are STARTED before listen, not finished: a
   hook's promise is not awaited, so the first requests can arrive while a new
-  tenant's host list is still loading. T8c must await a tenant's
-  `publicHosts.prime` before it resolves a host to that tenant.
+  tenant's host list is still loading. The request entry therefore waits
+  (bounded) for that tenant's first host-list load before entering it
+  (below).
   `startup/init.js` registers its per-tenant steps and `server.js` its
   `publicHosts.prime`; registering after a load is installed throws
   (`TENANT_REGISTRY_HOOK_LATE`). A hook that throws or rejects is
@@ -5368,9 +5376,9 @@ COMMENTs are the schema's documentation).
   The no-ambient list must be empty, and its log proven to fire, BEFORE the
   first second row is inserted — not before that tenant is activated.
   Instances refresh on their own timers, so for up to 60 s they differ.
-- `resolveHost` does not read the host records yet (T8c), so no request
-  reaches a tenant other than the implicit one: its pools are opened only by
-  the per-tenant boot steps and the tick fan-out. `lib/platformDb.js` is
+- A request reaches a tenant other than the implicit one through the request
+  entry (T8c, below), so its pools are opened by requests as well as by the
+  per-tenant boot steps and the tick fan-out. `lib/platformDb.js` is
   unchanged: the sink is the implicit tenant's main pool.
 
 **`lib/tenantDb.js`** (its header is the contract): `getDb` / `getRoDb` /
@@ -5479,13 +5487,16 @@ configurable), `lib/masterCredentials.js` (the cipher).
   coalesces into ONE process-wide follow-up slot, so a third tenant's boot
   reconcile would replace the second's (still to be keyed; T5 made only the
   reconcile's LOCK per database).
-- A request whose tenant has no database (cannot happen before T8) fails
-  closed AT THE `req.db` MIDDLEWARE: `getDb` throws, no later middleware or
-  handler runs, the answer is the error middleware's 500 `internal error`, and
-  the alert names the tenant. What is mounted ABOVE that line still answers
-  for it — `express.static` (the shell's files), the build stamp, and
-  `pageHostMiddleware` when the host is a landing or portal host (it asks
-  `tenantDb` itself, on first need).
+- A tenant with no database is stopped AT THE REQUEST ENTRY (T8c, below): its
+  host list and settings cannot load, so the entry answers 503 + `Retry-After`
+  and nothing behind it runs. The `req.db` middleware is the second line, for
+  a tenant that loses its database AFTER it loaded (its credentials withdrawn
+  between refreshes, while its cached list and settings still stand): `getDb`
+  throws, no later middleware or handler runs, the answer is the error
+  middleware's 500 `internal error`, and the alert names the tenant. What is
+  mounted ABOVE that line still answers for such a request — `express.static`
+  (the shell's files), the build stamp, and `pageHostMiddleware` when the host
+  is a landing or portal host (it asks `tenantDb` itself, on first need).
 
 **Config per tenant (T3) — `lib/firmConfig.js`, `lib/publicHosts.js`.** One
 cache per tenant (a map keyed by tenant id), each loaded for an EXPLICIT
@@ -5839,8 +5850,57 @@ name — or skipped with nothing connected; it drops only what it created).
   or `tenantFor`'s one-tenant answer — a test that registers a second tenant
   names its tenant everywhere.
 
-**`server.js`**: directly after the front door, `req.tenant =
-tenant.resolveHost(frontDoor.hostOf(req))` and the ambient is entered; it is
+**The request entry (T8c)** — `lib/frontDoor.js` `tenantVerdict(req)` (its
+header, WHICH TENANT, is the contract), judged twice: by the gate, which
+refuses, and by `tenantEntry()`, which `server.js` mounts directly behind it.
+In order: (0) a request that CARRIES the door header with a secret that does
+not verify, in `accept` / `enforce`, once a second tenant object exists: 503 +
+`Retry-After`, whatever the name (it would otherwise be judged on its raw Host
+and served as tenant 1); with one tenant, unchanged. (1) a LOOPBACK SELF-CALL —
+loopback socket, not from the door, carrying `x-yc-tenant: <id>`: the ACTIVE
+tenant with that id (a suspended tenant's own in-flight self-call gets the 421), only when
+`x-yc-tenant-proof` is this process's nonce (`lib/loopbackTenant.js`: 32
+random bytes, memory only, never an env var / log / child argument;
+`headersFor(tenant)` is called by the three loopback callers alone —
+`services/mcp/tools.js`, `services/casey/tools/api_get.js`,
+`issueReportPost.js`); anything less is refused. (2) THE NAME
+(`tenantHostOf`: from the door `x-original-host`, else the raw Host; from
+anyone else the raw Host only, in every mode): a tenant's name from the door
+→ that tenant; a tenant's name NOT from the door → refused; a held name →
+refused always. Mode `off` serves no non-implicit tenant by name, and refuses
+when any of the three host headers carries another tenant's name. (3) nobody's
+name → the implicit tenant and the gate's old judgement — except a loopback
+call that names no tenant once a second tenant object exists: refused.
+Invariants: every tenant refusal is the unknown-host 421 to the byte (the
+reason goes to the log, one line a minute per reason and tenant) — FROM THE
+DOOR a held name, a suspended tenant's and an unregistered one answer alike; a
+DIRECT caller in `off` / `accept` gets that 421 for a registered or held name
+where an unregistered one is served as tenant 1, so it can learn that a name
+is in the registry (not whose), and `enforce` answers every direct request its
+403 BEFORE the tenant judgement and shows nothing. The gate deletes both
+headers, with the secret, from every request (the proof is also in the two
+credential scrub lists, `lib/hookCredentialHeaders.js` and
+`CREDENTIAL_HEADER_RE`). A non-implicit tenant is entered only when ITS
+`publicHosts` list is loaded AND holds an active row and
+`firmConfig.ensureLoaded(tenant)` resolved true — one 3 s bound per request,
+else 503 + `Retry-After: 2`, an empty list or a failed settings read at once
+— never the implicit tenant instead. A name both tenant 1's own host list and
+another tenant's `tenant_hosts` row hold stays tenant 1's, with one
+`tenant_host_overlap` error alert per process and claiming tenant; that needs
+tenant 1's list, so while its first load is not over a registry-claimed name is
+`pending`: the gate passes it on without waiting, the entry waits in the same
+bound and enters nobody (503) if it is still pending.
+`kindOfHost` still knows tenant 1's names only: a tenant's own name from the
+door passes the gate without it and that tenant's `pageLanding` judges
+public / portal / app. A test that needs a request to arrive as a second
+tenant without a registry row mocks the entry with
+`tests/helpers/hostEntryStub.js`. `POST /api/readonly/no-ambient-probe`
+(`sql.ro`, once a minute per root key) is the positive control of the
+no-ambient tally: it makes one real counted read outside any ambient
+(`tenant.probeNoAmbient`) and answers what the tally holds for it.
+
+**`server.js`**: directly after the front door, `frontDoor.tenantEntry()`
+hands it the tenant — `req.tenant = t` — and the ambient is entered; it is
 entered AGAIN after the last body parser. Invariants: (1) the ambient MAY not
 survive a body reader that calls `next()` from the request stream's own event
 — `lib/multipartBody.js`, `lib/rawBodyFallback.js` and a route piping the

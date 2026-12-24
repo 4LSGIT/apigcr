@@ -105,6 +105,12 @@ describe('the header names', () => {
     expect(worker.SECRET_HEADER).toBe(frontDoor.HEADER);
     expect(worker.HOST_HEADER).toBe(frontDoor.HOST_HEADER);
     expect(worker.CLIENT_IP_HEADER).toBe(frontDoor.CLIENT_IP_HEADER);
+    // T8c: the pair the origin honours on a loopback self-call is the pair the Worker removes from a visitor's request
+    expect(worker.TENANT_HEADER).toBe(frontDoor.TENANT_HEADER);
+    expect(worker.TENANT_PROOF_HEADER).toBe(frontDoor.TENANT_PROOF_HEADER);
+    expect(frontDoor.TENANT_HEADER).toEqual(expect.any(String));
+    expect(frontDoor.TENANT_PROOF_HEADER).toEqual(expect.any(String));
+    expect(frontDoor.TENANT_HEADER).not.toBe(frontDoor.TENANT_PROOF_HEADER);
   });
 });
 

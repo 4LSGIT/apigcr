@@ -28,9 +28,9 @@ Sent to the origin on every request:
 
 Removed from the visitor's request first, so a visitor's own value never
 reaches the origin: `x-yc-front-door`, `x-original-host`, `x-yc-client-ip`,
-`x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (reserved for the
-origin's own loopback self-calls to name their tenant with; nothing at the
-origin reads them yet). `host` is not copied — the subrequest's Host is the
+`x-forwarded-host`, and `x-yc-tenant` / `x-yc-tenant-proof` (the
+origin's own loopback self-calls name their tenant with them; the origin
+honours them on a loopback socket only, and deletes them from every request). `host` is not copied — the subrequest's Host is the
 origin's. Every other header (cookies, `authorization`, `content-type`,
 `range`, `x-forwarded-for`, `cf-connecting-ip`, …) goes through untouched.
 

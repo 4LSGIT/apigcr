@@ -61,11 +61,15 @@ const STATE = {
   'lib/errorMiddleware.js': { stormState: 'O' },
   'lib/firmConfig.js': { states: 'T', viaTenantDb: 'P' },
   'lib/firmTime.js': { known: 'P' },   // which zone STRINGS are valid — a fact about the runtime, the same for every tenant; never a tenant's zone
-  'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P' },
+  // T8c: overlapAlerted — claiming tenant ids already alerted (the platform's alert, once per process);
+  // refusalLogged — the throttle of the gate's own refusal log line
+  'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P', overlapAlerted: 'P', refusalLogged: 'P' },
   'lib/guestCode.js': { activeTotal: 'P', alertDb: 'O' },
   'lib/healthProbe.js': { last: 'P', inflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
   'lib/hookCredentialHeaders.js': { unions: 'T' },
   'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
+  // T8c: nonce — this PROCESS's proof for its calls to itself, the same for every tenant by design
+  'lib/loopbackTenant.js': { nonce: 'P' },
   'lib/internal_functions/db.js': { _schemaCache: 'T' },
   // T8b: the control plane's ONE key, read once — it encrypts every tenant's database password, and is no tenant's
   'lib/masterCredentials.js': { state: 'P', key: 'P' },
@@ -73,7 +77,8 @@ const STATE = {
   'lib/publicHosts.js': { states: 'T', loadTimeoutMs: 'P', viaTenantDb: 'P', readers: 'T' },
   'lib/routeCatalog.js': { cache: 'P' },
   'lib/taskQueue.js': { client: 'P', projectIdPromise: 'P', warnedOff: 'T', warnedNoTenant: 'P' },
-  'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', registryClaimed: 'P', counting: 'P' },
+  // T8c: hostOwners — whose name is it, of the one registry
+  'lib/tenant.js': { made: 'P', byIdMap: 'P', records: 'P', hostOwners: 'P', registryClaimed: 'P', counting: 'P' },
   // T8b: credentials / pools / deniedAlerted are KEYED by tenant id (one entry per tenant, read by that id alone); the rest is the platform's
   'lib/tenantDb.js': { handedOut: 'P', credentials: 'P', pools: 'P', retiring: 'P', deniedAlerted: 'P', noKey: 'P', credentialsClaimed: 'P', retireTimer: 'P', installFailed: 'P' },
   // T8d-1: `${tenant id}:${what}` already logged as having no default

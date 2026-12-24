@@ -551,18 +551,40 @@ time-limited), never a bypass account.
   `services/fieldDefReconciler.js` print an error's text for any tenant, and
   the request-path 5xx alert carries another tenant's error text to the
   platform sink once requests route to it; the table COMMENT of
-  `tenant_credentials` still says nothing reads it. Left for the next slices:
-  the resolver (T8c: it
-  must await a tenant's `prime` before routing to it; the run.app host is its
-  to map, not a registry row), and the registry account `yc_registry`, which
-  Fred creates. Decided along the way: `yc_master` comes LAST of P0 — until
-  it is switched on the registry is that one implicit tenant; `resolveHost` is synchronous,
-  so the `yc_master` registry is loaded in the process ahead of requests (the
-  `lib/publicHosts.js` pattern), never read per request; an unknown host is
-  answered explicitly (the front door's 421), not thrown; a host selects a
-  tenant only for a request that came through the front door (in mode `off`
-  `lib/frontDoor.hostOf` honours a client-sent `x-original-host`), else the
-  raw Host; the ambient may be lost by a reader of the request stream and can
+  `tenant_credentials` still says nothing reads it. The resolver is built
+  (T8c): `lib/tenant.js` `ownerOfHost` says whose a name is — a tenant's,
+  held, or nobody's — and `lib/frontDoor.js` judges each request once
+  (`tenantVerdict`), at the gate and again at the entry `server.js` mounts
+  behind it. Tenant 1 is never resolved from registry rows (they only reserve
+  its names); another tenant is entered only for a request that came through
+  the front door, or for the process's own loopback call carrying this
+  process's proof (`lib/loopbackTenant.js`); a name tenant 1 and another
+  tenant both hold stays tenant 1's, with one alert; the entry waits, in one
+  bound, for that tenant's host list (loaded and holding a row) and settings,
+  and answers 503 past it — never tenant 1. Refusals are the unknown-host
+  421; in `enforce` a direct caller gets the 403 first; in `accept`, once a
+  second tenant exists, a request that claims the door with a secret that
+  does not verify is a 503. Mode `off` serves no other tenant by name, and a
+  Cloud Run domain mapping for a tenant's name does not serve it. Open from
+  its review, all before a second tenant: a name both hold is served as the
+  other tenant on an instance whose tenant-1 list load FAILED (closed at the
+  write paths — provisioning and the Hosts page must refuse the overlap in
+  both directions — not in the entry, which would otherwise take every
+  tenant down with tenant 1's list); while a tenant's settings read keeps
+  failing each request starts another (honour the refresh throttle);
+  whether a STANDARD `custom_code` child on Cloud Run can read the parent's
+  environment or memory through `/proc` — if it can, every tenant's database
+  credentials are within reach of anyone who may write a standard step, so
+  it is decided before another tenant is given `automations.manage`; a
+  proven self-call cannot enter a suspended tenant, so an in-flight Casey or
+  MCP turn of a tenant suspended that minute fails with a 421;
+  `/api/healthz` on any host probes the platform database; a tenant's 5xx
+  alerts go to the platform sink. `POST /api/readonly/no-ambient-probe` is
+  the positive control for the no-ambient log. Left: the registry account
+  `yc_registry`, which Fred creates. Decided along the way: `yc_master`
+  comes LAST of P0 — until it is switched on the registry is that one
+  implicit tenant; the `yc_master` registry is loaded in the process ahead
+  of requests (the `lib/publicHosts.js` pattern), never read per request; the ambient may be lost by a reader of the request stream and can
   be WRONG in a callback of something created during another request, so
   caches are keyed and loaded by an explicit tenant; token tenancy is one
   shared `JWT_SECRET` plus a tenant claim (open decision 10, Fred 2026-12-19);

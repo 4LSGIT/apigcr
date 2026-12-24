@@ -88,9 +88,13 @@ jest.mock('../lib/alerting', () => ({ ...jest.requireActual('../lib/alerting'), 
 
 jest.mock('../lib/tenant', () => {
   const real = jest.requireActual('../lib/tenant');
-  const second = real._test({ add: { id: 2, slug: 'second' } });
-  return Object.freeze({ ...real, resolveHost: (host) => (host === 'tenant-two.test' ? second : real.resolveHost(host)) });
+  real._test({ add: { id: 2, slug: 'second' } });
+  return real;
 });
+// T8c: which tenant a request is entered as is lib/frontDoor.js's; this suite is about what
+// follows the entry, so the entry is the stub of tests/helpers/hostEntryStub.js (the host
+// `tenant-two.test` → the second tenant; the real gate, told no request is loopback).
+jest.mock('../lib/frontDoor', () => require('./helpers/hostEntryStub')());
 jest.mock('../lib/tenantDb', () => {
   const real = jest.requireActual('../lib/tenantDb');
   return Object.freeze({ ...real, getDb: (t) => (t && t.id === 2 && require('../lib/tenant').isTenant(t) ? mockSecondDb : real.getDb(t)) });
