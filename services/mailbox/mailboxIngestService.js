@@ -229,6 +229,7 @@ const crypto = require('crypto');
 const transport = require('./imapTransport');
 const emailIngestService = require('../emailIngestService');
 const { withTransaction } = require('../../lib/withTransaction');
+const { scrub, scrubLive, scrubDeep, liveResetTokens } = require('../../lib/accountMailScrub');
 
 const SOURCE_NAME = 'mailbox-imap';
 const ID_KINDS = Object.freeze(['rfc', 'provider']);
@@ -652,7 +653,8 @@ function buildRow(mailboxId, folder, m) {
     cc_addrs: displayList(envelopeAddrs(env.cc)),
     subject: env.subject != null ? String(env.subject) : null,
     date: effectiveDate(m),
-    snippet: cut(String(snippetSrc || '').replace(/\s+/g, ' ').trim(), 255) || null,
+    // scrubbed again: stripping tags can rejoin a link the markup had split
+    snippet: cut(scrub(String(snippetSrc || '').replace(/\s+/g, ' ').trim()), 255) || null,
     body_text: m.text != null ? m.text : null,
     body_html: m.html != null ? m.html : null,
     attachments: JSON.stringify(Array.isArray(m.attachments) ? m.attachments : []),
@@ -1089,6 +1091,15 @@ async function processMessage(ctx, mb, folder, cfg, st, m, pass, existing) {
   let rowId = existing ? existing.id : null;
   let logIdNull = existing ? existing.log_id == null : true;
   let inserted = false;
+  // No forgotten-password link is kept (lib/accountMailScrub.js): cut here,
+  // before the mail_messages row and before the envelope ingest is handed.
+  // By its shape, and by the codes that are live right now (a part that still
+  // carries one is not stored at all).
+  const live = await liveResetTokens(db);
+  if (m && typeof m.text === 'string') m.text = scrubLive(m.text, live);
+  if (m && typeof m.html === 'string') m.html = scrubLive(m.html, live);
+  // The subject too — and so it still equals what ingest stores (rfcEmitKey compares them).
+  if (m && m.envelope && typeof m.envelope.subject === 'string') m.envelope.subject = scrubLive(m.envelope.subject, live);
 
   if (!existing) {
     // Secondary dedupe: the same message already stored in this folder under
@@ -1113,7 +1124,8 @@ async function processMessage(ctx, mb, folder, cfg, st, m, pass, existing) {
       dup = same.find(r => subjectNorm(r.subject) === want) || null;
     }
     if (dup) { summary.duplicates++; ctx.folderStats.duplicates++; return 'duplicate'; }
-    const id = await insertRow(db, buildRow(mb.id, folder, m));
+    // every string of the row — a sender's display name and an attachment's file name are the sender's text too
+    const id = await insertRow(db, scrubDeep(buildRow(mb.id, folder, m), live));
     if (id) {
       rowId = id;
       inserted = true;

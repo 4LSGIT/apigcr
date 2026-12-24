@@ -154,7 +154,7 @@ Here YC is the **authorization server** and the protected resource.
 | Prompt injection — client email or form text returned by a read sits next to write tools | Results carry the UNTRUSTED line (S5a); the grant rule (§4.3) refuses T2, T3, credential and automation-writing routes whatever the scopes; such actions queue in YC for a person. |
 | A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
 | Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
-| **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | Emailed reset stays open to everyone (ruling R7). Whoever sets a staff email address to one YisraCase ingests is warned and their go-ahead is audited; the consent pane shows the same warning when the person connecting has such an address, and the grant records the acceptance (`mcp_grants.reset_risk_ack_at`). **The warning records a decision; it reduces nothing, and it does not cover everyone exposed:** the person at risk is the owner of an ingested address, who may never have seen a warning (the address was set before the warning existed) and may hold no connection — another user's `read` connection that reaches their mail can read their reset email. The one defence is applied where mail is written rather than at each reader, and it ships in the same slice as the first read that can reach mail (P1b), not after: YC's own account mail (reset, new-grant notice, approval notice) is marked when sent; its link is not kept in `email_log`, and ingest does not store its body. A password change or reset still revokes the user's grants (§7.5). |
+| **A read grant turned into a login**: password reset is public and works by an emailed link, and mail the app has ingested is readable through several ordinary reads — the mail routes, the ingest execution and sample routes, the activity log (`log.log_data`, which `sql_read` can also read), the comms views — not all of which check mailbox access | Emailed reset stays open to everyone (ruling R7). Whoever sets a staff email address to one YisraCase ingests is warned and their go-ahead is audited; the consent pane shows the same warning when the person connecting has such an address, and the grant records the acceptance (`mcp_grants.reset_risk_ack_at`). **The warning records a decision; it reduces nothing, and it does not cover everyone exposed:** the person at risk is the owner of an ingested address, who may never have seen a warning (the address was set before the warning existed) and may hold no connection — another user's `read` connection that reaches their mail can read their reset email. The one defence is applied where mail is written rather than at each reader, and it ships before the first read that can reach mail (P1b-1, §12): the forgotten-password link's token is cut out of every stored copy of a message — what a send logs and what ingest and the mailbox worker store — by its content, whichever way the message came, and received text that still carries a reset code that is live at that moment is not stored at all (`lib/accountMailScrub.js`). Only the reset mail carries a secret; the notices carry none and are stored as any mail is. A password change or reset still revokes the user's grants (§7.5). |
 | Whole-database SQL turned into a login through the `users` password columns or a stored reset link | Before P1c the `yc_readonly` account stops reading the `users` password and reset columns, and the second layer above keeps reset links out of `email_log`. Cost, stated for P1c: MySQL cannot subtract a column from a database-wide grant, so the account moves to per-table grants — a new table is unreadable until granted, and `SELECT *` on `users` errors. |
 | A disabled, demoted or re-passworded user | The user row is read on every call and every refresh; disabling a user or changing a password revokes the grants in the same request. |
 | Token passthrough | The client's token is used for one lookup and dropped: loopback calls carry a token minted here (§4.2), never the client's. |
@@ -1177,6 +1177,80 @@ account mail is (`ref/plans.md`).
     and in Casey's `DENIED_NAMES` — as is `recovery_email`.
   - The same migration rewrites the comment on `app_settings_versions`,
     which names its writers: the connections page is one.
+- **P1b, in five slices**, each dark or inert alone: **1** the reset link
+  kept out of the stores; **2** the grant rule and the internal token (the
+  staff gate judges a token that carries a grant; nothing mints one yet);
+  **3** the grant passed into the row-read superuser checks; **4** the
+  `/mcp` gate takes grants — `whoami` as the person, the catalog, source and
+  manual tools, the call log; **5** the record reads (`api_get`,
+  `sql_read`).
+- **P1b-1 — the forgotten-password link is not kept in the stores.**
+  - **By content, not by a marker.** §3 first said account mail would be
+    marked when sent and dropped at ingest. A marker header cannot do it:
+    two of the three send adapters cannot carry one, a bounce, reply or
+    forward does not keep it, and unsigned it would let an outsider hide
+    their own mail's body. `lib/accountMailScrub.js` works on the text
+    instead, in two layers.
+  - **Layer 1, the link (`scrub`), on every write.** The token of any
+    `reset-password?token=…` link is replaced with `REMOVEDbyYisraCase` —
+    the link as written, percent-encoded (a gateway's re-wrapped link),
+    with HTML character references or escapes, and broken by a line wrap,
+    a tag or a raw quoted-printable copy. The test builds the real mail
+    with the adapters' own composer and scrubs its raw source. Cutting one
+    token out of a stored copy gives nobody anything, so it needs no
+    signature and runs on every message. Every repeat in the pattern is
+    bounded, the token run included; megabytes of near-matches are timed in
+    the test.
+  - **Layer 2, the codes that are live (`scrubLive`), on received mail.** A
+    mail program can reshape a link in more ways than a pattern lists. So
+    `ingestEmail` and the mailbox worker read the reset codes that work at
+    that moment (`users.reset_token`, unexpired — usually none, then this
+    layer does nothing) and test each string with everything that is not
+    part of a code stripped away: if 16 characters of a live code are in
+    it, and the pattern did not take the code out (8 characters or more are
+    left), the string is not stored — a fixed sentence takes its place. The
+    test does not depend on what the link looked like. If the read of the
+    live codes fails, the message is not stored on that attempt.
+  - **Where** (pinned as an exact list of files by
+    `tests/accountMailScrub.test.js`). Both layers, on text, HTML, subject
+    and every other string of the message: `emailIngestService.ingestEmail`'s
+    first statements — a scrubbed copy of the envelope, so `raw_input`,
+    `email_log`, the activity log, and every rule and action (a workflow's
+    input, a forward, an outside URL) get the scrubbed text — and the
+    mailbox worker's `processMessage`, before the `mail_messages` row (every
+    string of the row — the sender's display name and the attachments' file
+    names with it; the snippet scrubbed again once the tags are stripped)
+    and the envelope it hands on. Layer 1, on subject and body: the three send adapters'
+    `email_log` rows (the message is SENT whole); the activity-log entry of
+    a hub send and of a stored message linked to a case
+    (`mailboxSendService`, `mailReadService.caseLink`); `lib/legacyTrap` and
+    the legacy `/logEmail`. A new place that stores mail text calls `scrub`
+    and joins that list.
+  - **What staff see.** A reset mail opened inside YisraCase (YisraMail,
+    the activity log) shows the link with `REMOVEDbyYisraCase` in place of
+    its token, or — when the link arrived reshaped while its code was still
+    live — a line saying the text was not stored. The link is used from the
+    person's own mail program, or an admin sets the password.
+  - **What it does not cover:** the copy in the mailbox itself (Gmail, the
+    IMAP server) — an attachment streamed from there (a bounce carrying the
+    original as a part) is read from the mailbox, and becomes a stored
+    document when a person files that part to a case or an automation does
+    (`email_attachments_file` files text, PDF and word-processor parts by
+    itself; a `.eml` or `.msg` part is not on its list); text that reaches
+    the app by another door — a body posted to a hook (`hook_executions`
+    keeps it), a note a person pastes into the activity log; a code written in
+    an encoding neither layer reads (a base64 copy pasted as text) or a link
+    inside a wrapper that hides its target; a reshaped link that arrives
+    after its code has expired or been used (it opens nothing then); a
+    message a person COMPOSED and held for later (a scheduled send, a send
+    held while the firm is closed) sits in `scheduled_jobs` as written,
+    because it must be sent as written; the body handed to Pabbly when that
+    adapter sends; rows stored before this slice (a link lives 60 minutes).
+    The reset mail is sent as a `reply`, so it is never held in
+    `scheduled_jobs` while the firm is closed (pinned).
+  - **A side effect.** Layer 1 does not look at the host: any
+    `reset-password?token=…` link is cut, another company's included, so a
+    vendor's reset mail read inside YisraCase shows a dead link too.
 
 ### Review record
 

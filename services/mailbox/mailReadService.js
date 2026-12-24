@@ -155,6 +155,7 @@
 
 const mbx = require('../mailboxService');
 const logService = require('../logService');
+const { scrub } = require('../../lib/accountMailScrub');
 const { inferDirection, firmDomains } = require('../emailIngestService');
 const { emitText, folderConfig } = require('./mailboxIngestService');
 const { escapeLike } = require('../../lib/escapeLike');
@@ -2334,9 +2335,10 @@ async function caseLink(db, userId, messageId, body) {
       if (!otherParty) throw httpError(422, 'This message has no usable address to log it under.');
       // The text the worker would have emitted (text part, else derived from
       // the HTML) — never raw mail HTML into the firm-visible log.
-      let message = emitText(msg.body_text, msg.body_html).text || '';
+      // Scrubbed again (lib/accountMailScrub.js): text derived from stored HTML can rejoin a link its markup had cut.
+      let message = scrub(emitText(msg.body_text, msg.body_html).text || '');
       if (message.length > LOG_MESSAGE_SOFT_CAP) message = message.slice(0, LOG_MESSAGE_SOFT_CAP) + '…[truncated]';
-      const subject = msg.subject == null ? '' : String(msg.subject);
+      const subject = scrub(msg.subject == null ? '' : String(msg.subject));
       const to = toList.join(', ');
       const r = await logService.createLogEntry(conn, {
         type: 'email',

@@ -55,6 +55,7 @@
 
 const crypto = require('crypto');
 const logService = require('./logService');
+const { scrubDeep, liveResetTokens } = require('../lib/accountMailScrub');
 const emailIngestSuppressionService = require('./emailIngestSuppressionService');
 const emailIngestRuleService = require('./emailIngestRuleService');
 
@@ -471,8 +472,14 @@ function _validateEnvelope(envelope) {
  *                                            if absent, we truncate envelope here.
  */
 async function ingestEmail(db, source, envelope, remoteIp, rawInputSnapshot) {
+  // FIRST: no forgotten-password link is kept (lib/accountMailScrub.js) — by
+  // its shape, and by the codes that are live right now. Every
+  // write below — the raw_input snapshot, email_log, the activity log — and
+  // every rule and action sees the scrubbed copy, never the caller's object.
+  const live = await liveResetTokens(db);
+  envelope = scrubDeep(envelope, live);
   const rawInputForLog = rawInputSnapshot !== undefined
-    ? rawInputSnapshot
+    ? scrubDeep(rawInputSnapshot, live)
     : _truncateRawInput(envelope);
 
   // ── 1. Validate envelope shape (kind + from + recipient).

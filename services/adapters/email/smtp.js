@@ -74,6 +74,7 @@ const nodemailer = require('nodemailer');
 const LOG_BODY_OMITTED = '[marketing send: body not stored; campaigns.send_snapshot holds the copy]';
 const { decrypt, isEncrypted } = require('../../../lib/credentialCrypto');
 const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
+const { scrub } = require('../../../lib/accountMailScrub');
 
 function urlToNodemailerAttachment(item) {
   if (typeof item === 'string' && item) {
@@ -108,7 +109,7 @@ function logEmail(db, messageId, from, to, subject, body, deliveryInfo = null, s
   db.query(
     `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, delivery_info, sent_by, processed_at)
      VALUES ('outbound-smtp', ?, ?, ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body, deliveryInfo, sentBy ?? null]
+    [messageId, from, to, scrub(subject), scrub(body), deliveryInfo, sentBy ?? null]   // no reset link is kept (lib/accountMailScrub.js)
   ).catch(e => {
     console.error('Failed to log email:', e);
     reportLogWriteFailure(db, 'email_log', e, 'smtp adapter logEmail');   // F1b review: a missing column alerts once a day

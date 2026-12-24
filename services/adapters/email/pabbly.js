@@ -18,13 +18,14 @@
 //   - Legacy comma-separated string of URLs
 
 const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
+const { scrub } = require('../../../lib/accountMailScrub');
 
 // sentBy (Follow-ups F1b): users.user | 0 | null, from emailService.
 function logEmail(db, messageId, from, to, subject, body, sentBy = null) {
   db.query(
     `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, sent_by, processed_at)
      VALUES ('outbound-pabbly', ?, ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body, sentBy ?? null]
+    [messageId, from, to, scrub(subject), scrub(body), sentBy ?? null]   // no reset link is kept (lib/accountMailScrub.js)
   ).catch(e => {
     console.error('Failed to log email:', e);
     reportLogWriteFailure(db, 'email_log', e, 'pabbly adapter logEmail');   // F1b review: a missing column alerts once a day

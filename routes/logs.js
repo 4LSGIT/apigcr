@@ -47,6 +47,7 @@
 const express        = require("express");
 const router         = express.Router();
 const trap           = require("../lib/legacyTrap");
+const { scrub }      = require("../lib/accountMailScrub");
 const logService     = require("../services/logService");
 const contactService = require("../services/contactService");
 
@@ -187,7 +188,9 @@ throw new Error(
   // ── LEGACY HANDLER (UNREACHABLE during the canary; preserved for revert) ──
 
   const db = req.db;
-  const { to, from, subject, body_plain, attachments, messageID } = req.body;
+  const { to, from, attachments, messageID } = req.body;
+  const subject = scrub(req.body.subject);
+  const body_plain = scrub(req.body.body_plain);   // no reset link is kept (lib/accountMailScrub.js)
 
   if (!messageID) {
     return res.status(400).json({ error: "messageID is required" });

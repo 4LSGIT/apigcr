@@ -130,12 +130,20 @@ Every log entry records `log_by` — the user ID of whoever (or whatever process
 
 User accounts are managed from the Admin tab (**Admin → Users**). For
 security, passwords are hashed with bcrypt into `password_hash` and are never
-displayed. The legacy plaintext `password` column is no longer written or
-read by anything; its old values stay until
-`scripts/usersPasswordColumnDrop.js` has run, which clears and drops it.
+displayed. The legacy plaintext `password` column is gone
+(`scripts/usersPasswordColumnDrop.js`).
 Disabling a user clears the hash.
 Password resets go through `reset_token` /
 `reset_expires` rather than an admin ever seeing a password.
+
+The emailed reset link is used from the person's own mail program. YisraCase
+takes the link's code out of its own copy of the message: opened inside
+YisraCase (YisraMail, the activity log), the same message shows
+`REMOVEDbyYisraCase` where the code was, or a line saying the text was not
+stored. The same happens to any other company's password-reset link of that
+shape: use it from your own mail program. Someone
+who reads their mail only in YisraMail asks an admin to set their password, or
+adds a recovery address in My Settings.
 
 Staff members can update their own name, username, email, phone, and communication preferences from their profile page without needing admin access. Password changes go through a separate reset flow.
 

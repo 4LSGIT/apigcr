@@ -50,6 +50,7 @@
 const MailComposer = require('nodemailer/lib/mail-composer');
 const { buildHeadersForCredential } = require('../../../lib/credentialInjection');
 const { reportLogWriteFailure } = require('../../../lib/logWriteAlert');
+const { scrub } = require('../../../lib/accountMailScrub');
 
 const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 
@@ -241,7 +242,7 @@ function logEmail(db, messageId, from, to, subject, body, sentBy = null) {
   db.query(
     `INSERT INTO email_log (source, message_id, from_email, to_email, subject, body, sent_by, processed_at)
      VALUES ('outbound-gmail', ?, ?, ?, ?, ?, ?, NOW())`,
-    [messageId, from, to, subject, body, sentBy ?? null]
+    [messageId, from, to, scrub(subject), scrub(body), sentBy ?? null]   // no reset link is kept (lib/accountMailScrub.js)
   ).catch(e => {
     console.error('Failed to log email:', e);
     reportLogWriteFailure(db, 'email_log', e, 'gmail adapter logEmail');   // F1b review: a missing column alerts once a day

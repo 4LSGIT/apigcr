@@ -112,6 +112,7 @@
 const crypto = require('crypto');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const mbx = require('../mailboxService');
+const { scrub } = require('../../lib/accountMailScrub');
 const emailService = require('../emailService');
 const gmailAdapter = require('../adapters/email/gmail');
 const transport = require('./imapTransport');
@@ -1122,7 +1123,8 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
     } else if (noCopyEver) {
       try {
         const toList = body.to.map(r => r.email).join(', ');
-        let message = bodies.text || '';
+        let message = scrub(bodies.text || '');   // no reset link is kept (lib/accountMailScrub.js) — the log's copy only; the mail went as written
+        const logSubject = scrub(subject);
         if (message.length > 50_000) message = message.slice(0, 50_000) + '…[truncated]'; // caseLink's LOG_MESSAGE_SOFT_CAP
         const direction = inferDirection(mailbox.address, firmDomains());
         const r = await logService.createLogEntry(db, {
@@ -1132,7 +1134,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
           about_type: 'case',
           about_id: caseRow.case_id,
           by: Number(userId),
-          data: { From: mailbox.address, To: toList, Subject: subject, Message: message },
+          data: { From: mailbox.address, To: toList, Subject: logSubject, Message: message },
           extra: {
             source: 'mailbox-hub-send',
             mailbox_id: Number(mailbox.id),
@@ -1141,7 +1143,7 @@ async function sendFromMailbox(db, userId, mailboxId, bodyIn, opts = {}) {
           },
           from: mailbox.address,
           to: toList,
-          subject,
+          subject: logSubject,
           message,
           direction,
           // dated now (the send), never the copy's later ingest

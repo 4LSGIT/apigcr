@@ -128,6 +128,10 @@ beforeEach(() => {
 });
 afterEach(() => { global.fetch = realFetch; jest.restoreAllMocks(); });
 
+// built here, never a real reset token (MCP OAuth P1b-1)
+const RESET_TOKEN = 'Zq4'.repeat(7) + 'M';
+const RESET_LINK = `https://app.example.test/reset-password?token=${RESET_TOKEN}`;
+const RESET_CLEAN = 'https://app.example.test/reset-password?token=REMOVEDbyYisraCase';
 const MSG = (over = {}) => ({ mailbox_id: 1, to: ['client@outside.test'], subject: 'Hello', body_text: 'Hi there', ...over });
 const alerts = () => W.T.system_alerts.map((a) => [a.kind, a.severity]);
 const linkJobs = () => W.T.scheduled_jobs.filter((j) => JSON.parse(j.data).type === 'mail_sent_case_link');
@@ -191,6 +195,20 @@ describe('G — the Case field at send time', () => {
     expect(lg.log_link_id).toBe('client@outside.test');
     expect(W.T.mail_sends[0]).toMatchObject({ case_link_state: 'linked', case_log_id: lg.log_id });
     expect(W.T.mail_sends[0].message_id).toMatch(/@firm\.test$/); // the smtp RFC id, brackets stripped
+  });
+
+  // MCP OAuth P1b-1: a forgotten-password link someone forwards from the hub goes out whole and is
+  // not kept in the activity log — its typed columns (log_subject, log_message) and its JSON alike.
+  test('a forwarded reset link: sent as written, the send-time log row holds it nowhere', async () => {
+    const r = await call('POST', '/api/mail/send', { t: tok(SENDER), body: MSG({ case_id: 'CaseA1', subject: `Fwd: ${RESET_LINK}`, body_text: `see ${RESET_LINK} please` }) });
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(mockSendMail.mock.calls)).toContain(RESET_TOKEN);
+    expect(W.T.log).toHaveLength(1);
+    const lg = W.T.log[0];
+    expect(JSON.stringify(lg)).not.toContain(RESET_TOKEN);
+    expect(lg.log_subject).toBe(`Fwd: ${RESET_CLEAN}`);
+    expect(lg.log_message).toBe(`see ${RESET_CLEAN} please`);
+    expect(JSON.parse(lg.log_data)).toMatchObject({ Subject: `Fwd: ${RESET_CLEAN}`, Message: `see ${RESET_CLEAN} please` });
   });
 
   test('smtp whose APPEND lands in a POLLED folder + case → pending + job, no send-time log row', async () => {
@@ -311,6 +329,26 @@ describe('the mail_sent_case_link job (linkSentCase)', () => {
     expect(lg).toMatchObject({ log_about_type: 'case', log_about_id: 'CaseA1', log_by: SENDER });
     expect(W.T.mail_messages.find((m) => m.id === 900).log_id).toBe(out.log_id); // caseLink stamped the copy
     expect(alerts()).toEqual([]);
+  });
+
+  // MCP OAuth P1b-1: a message stored before the scrub existed may still hold a link; linking it to a
+  // case copies its text into the activity log, so that copy is scrubbed too.
+  test('caseLink of a stored copy that holds a reset link: the log row holds it nowhere', async () => {
+    const data = pendingSend();
+    W.T.mail_sends[0].mailbox_id = 1;
+    W.T.mail_sends[0].provider_id = null;
+    W.T.mail_sends[0].message_id = 'sent-copy@firm.test';
+    data.mailbox_id = 1; data.provider_id = null; data.message_id = 'sent-copy@firm.test';
+    W.message(900, { mailbox_id: 1, folder: 'INBOX.Sent', uid: 900, message_id: 'sent-copy@firm.test',
+      from_addr: 'billing@firm.test', to_addrs: 'client@outside.test', subject: `Fwd: ${RESET_LINK}`,
+      body_text: `see ${RESET_LINK} please`, body_html: null,
+      date: new Date(Date.now() - 3600_000), ingested_at: new Date(Date.now() - 3600_000) });
+    const out = await sendSvc.linkSentCase(W.db, data, { final: false });
+    expect(out).toMatchObject({ linked: true, message_fk: 900 });
+    const lg = W.T.log.find((l) => l.log_id === out.log_id);
+    expect(JSON.stringify(lg)).not.toContain(RESET_TOKEN);
+    expect(lg.log_subject).toBe(`Fwd: ${RESET_CLEAN}`);
+    expect(lg.log_message).toBe(`see ${RESET_CLEAN} please`);
   });
 
   test('caseLink 409 (store-only grace still open) → retry; 403/404 (revoked between send and run) → terminal', async () => {
