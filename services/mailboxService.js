@@ -109,6 +109,7 @@
 'use strict';
 
 const { encrypt } = require('../lib/credentialCrypto');
+const grantContext = require('../lib/mcpGrantContext');
 const mailboxColor = require('../public/js/mailboxColor');
 const { rowIsSuperuser } = require('../lib/auth.superuser');
 
@@ -252,6 +253,9 @@ function noAccess() {
 /** True iff this user is SU per the users table (DB, not JWT) — roles SET
  *  `su` member on an enabled row (lib/auth.superuser rowIsSuperuser). */
 async function isSuperuser(db, userId) {
+  // A connected AI app's request (lib/mcpGrantContext.js): the row's `su` counts for nothing —
+  // a superuser's connection reads the mailboxes and lines they are granted, as anyone's does.
+  if (grantContext.current()) return false;
   const n = Number(userId);
   if (!Number.isInteger(n) || n < 0) return false;
   const [[row]] = await db.query('SELECT user_auth, roles FROM users WHERE user = ? LIMIT 1', [n]);

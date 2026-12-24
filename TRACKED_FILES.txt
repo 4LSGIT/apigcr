@@ -138,6 +138,7 @@ lib/legacyTrap.js
 lib/logMeta.js
 lib/logWriteAlert.js
 lib/maintenance.js
+lib/mcpGrantContext.js
 lib/mcpGrantRule.js
 lib/mcpOauthClients.js
 lib/mcpOauthUserRevoke.js
@@ -2261,6 +2262,7 @@ tests/mascotSkins.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
 tests/mcpConnectionsPane.test.js
+tests/mcpGrantContext.test.js
 tests/mcpGrantRule.test.js
 tests/mcpOauthAuthorize.mysql.test.js
 tests/mcpOauthAuthorize.test.js

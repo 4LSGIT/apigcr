@@ -56,6 +56,7 @@
 
 const archive = require('./commsArchiveService');
 const common = require('./commsArchiveCommon');
+const { underGrant } = require('../lib/mcpGrantContext');
 
 const ADMINS_KEY = 'comms_archive_admins';
 const REVIEWERS_KEY = 'comms_eval_reviewers';
@@ -100,7 +101,7 @@ async function _listGate(db, auth, key) {
   const uid = _jwtUser(auth);
   if (uid == null) return false;
   const mbx = require('./mailboxService'); // lazy require (convention)
-  if (await mbx.isSuperuser(db, uid)) return true;
+  if (!underGrant(auth) && await mbx.isSuperuser(db, uid)) return true;
   const { getSetting } = require('./settingsService'); // lazy require (convention)
   const { ids, junk } = parseAdmins(await getSetting(db, key));
   if (junk.length) console.warn(`[comms archive] ${key}: ignored non-id entries ${JSON.stringify(junk.slice(0, 5))}`);
@@ -123,6 +124,7 @@ async function isEvalReviewer(db, auth) { return _listGate(db, auth, REVIEWERS_K
 async function isArchiveSu(db, auth) {
   const uid = _jwtUser(auth);
   if (uid == null) return false;
+  if (underGrant(auth)) return false;   // a connected AI app's request never acts as a superuser (lib/mcpGrantContext.js)
   return require('./mailboxService').isSuperuser(db, uid); // lazy require (convention)
 }
 
@@ -131,7 +133,7 @@ async function hasLineBypass(db, auth) {
   const uid = _jwtUser(auth);
   if (uid == null) return false;
   const mbx = require('./mailboxService'); // lazy require (convention)
-  if (await mbx.isSuperuser(db, uid)) return true;
+  if (!underGrant(auth) && await mbx.isSuperuser(db, uid)) return true;
   return !!(await mbx.roleBypass(db, uid));
 }
 

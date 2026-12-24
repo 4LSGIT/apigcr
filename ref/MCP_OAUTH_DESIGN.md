@@ -222,11 +222,11 @@ The grant path:
 Removing `su` closes the superuser routes: `superuserCheck`, `requireAdmin`
 and every handler that asks `isSuperuser(req.auth)` see an ordinary user, with
 or without the step-up. It does **not** reach the checks that read the role
-from the users row (§4.1): P1b passes the request's grant into
-`mailboxService`'s access check, where under a grant the row's `su` counts for
-nothing — a superuser's grant reads the mailboxes and lines they are granted,
-as any user's does. `commsArchiveAdmin` asks the same question directly and
-gets the grant too. The attorney's read-all (`comms.read_all`) is a
+from the users row (§4.1): the gates run a grant's request in a context
+(`lib/mcpGrantContext.js`) that `mailboxService`'s row check asks, where under
+a grant the row's `su` counts for nothing — a superuser's grant reads the
+mailboxes and lines they are granted, as any user's does. `commsArchiveAdmin`
+asks the same question and also looks at the grant on `req.auth`. The attorney's read-all (`comms.read_all`) is a
 capability of the user and stays under a grant. A test drives a superuser's grant at one route per such
 check. A superuser's own actions reach YC through the approval queue, executed
 by their browser with their real token (§6).
@@ -1268,7 +1268,10 @@ account mail is (`ref/plans.md`).
   - What a `read` grant opens today: the GETs Casey may run by itself (about
     250), less `GRANT_NEVER_GET` — reads whose answer is a link that works
     without a login and outlives the connection (`/api/documents/:id/view`,
-    a Dropbox temporary link; Casey still reads it inside the app). Two more
+    a Dropbox temporary link; Casey still reads it inside the app), and a
+    read that leaves a mark as the person's own act
+    (`/api/comms-eval/items/:id/transcript` stamps the item as seen by the
+    reviewer). Two more
     reads were closed for Casey and grants alike in `NEVER_AUTO_GET`: the
     evaluation page's signed link to a recording, and `/api/cause_error`.
   - The write allow-list (`WRITE_ALLOW`) is empty until P3: a grant makes no
@@ -1296,6 +1299,37 @@ account mail is (`ref/plans.md`).
       token); the internal token carries `ver` and the tenant stamp; a few
       audit rows name only the person (`routes/api.appSettings.js` `deny`,
       `admin_audit_log` rows of the archive and phone reads).
+
+- **P1b-3 — a superuser's connection is an ordinary user's in mail, phone
+  lines and the comms archive.** Inert alone, like P1b-2.
+  - The checks that read the role from the users row all end in one
+    function, `mailboxService.isSuperuser(db, userId)`, called with a user
+    id several layers below any request. So the grant is not passed down
+    as an argument (§4.2 first said it would be): both staff gates run the
+    rest of a grant token's request inside `lib/mcpGrantContext.js` (an
+    `AsyncLocalStorage`, the mechanism of `lib/tenant.js`), and that one
+    function answers false under it, before it reads the row. `getAccess`,
+    `listReadable`, `listSendable`, the mail hub's viewer, the phone lines
+    and the two mailbox reads that are superuser-only in their handler all
+    follow, with no edit of their own.
+  - `commsArchiveAdmin` (`isArchiveSu`, `hasLineBypass`, the list gate) is
+    handed `req.auth`, and also refuses on `auth.mcpGrant` — a second
+    signal that does not depend on the context.
+  - The attorney's read-all (`roleBypass`) and a person's place on the
+    archive-admin or reviewer list are the person's own and stay.
+  - `tests/mcpGrantContext.test.js` sends a superuser's token and the same
+    person's grant token to every read a grant can reach: the row check
+    runs on a couple of dozen routes for the person and on none for the
+    connection, and every one of those handlers is entered under the grant
+    for the connection and under nothing for the person (requests of both
+    kinds in flight together included). It pins the files that read the
+    role from a row at all, and the files that select `users.roles`
+    themselves; every one but `mailboxService` is behind a route the rule
+    closes, or only picks who is told something.
+  - The context does not survive a callback-style database call or a
+    listener registered before the request (the app's pools are
+    promise-style throughout). Code reached from a grant's request must not
+    decide by the users row from inside one.
 
 ### Review record
 

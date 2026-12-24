@@ -112,7 +112,7 @@ describe('the rule, over every real route', () => {
     }
     expect(open.every((x) => x.r.method === 'GET')).toBe(true);
     // closed to a connection though Casey may read it: each is a real, otherwise-open route
-    expect(rule.GRANT_NEVER_GET).toEqual(['/api/documents/:id/view']);
+    expect(rule.GRANT_NEVER_GET).toEqual(['/api/documents/:id/view', '/api/comms-eval/items/:id/transcript']);
     for (const p of rule.GRANT_NEVER_GET) {
       const r = rows.find((row) => row.method === 'GET' && row.path === p);
       expect([p, r && r.autoGet, grantMayCall(ALL, 'GET', concrete(r), cat).ok]).toEqual([p, true, false]);
