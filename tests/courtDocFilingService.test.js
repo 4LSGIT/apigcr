@@ -631,6 +631,12 @@ describe('left for a person', () => {
 
     const live = await reviewOf({ emails: [NOTICE], caseFolders: { C1: null } });
     expect(live.r).toMatchObject({ action: 'review', reason: 'no_case_folder', caseId: 'C1', applied: true });
+    expect(live.r.detail).toBeUndefined();
+    // linked today, location not read yet: the same wait, said as what it is
+    const w3 = makeWorld({ emails: [NOTICE] });
+    w3.deps.caseFolder = async () => ({ path: null, linked: true });
+    const out3 = await run(w3, { dryRun: true });
+    expect(out3.results[0]).toMatchObject({ reason: 'no_case_folder', detail: 'the case is linked to a folder whose location has not been read yet' });
     nothingMoved(live.w);
     expect(live.w.events.filter((e) => e.t === 'ensureCaseFolder' || e.t === 'ensureFolder')).toEqual([]);
     // the real module is never reached for one either
@@ -957,6 +963,14 @@ describe('pure helpers', () => {
     [null, ''],
   ])('ruleTitle(%j) → %j', (text, want) => {
     expect(svc.ruleTitle(text)).toBe(want);
+  });
+
+  test('folderOf: the binding row as a path and whether a link is on record', () => {
+    expect(svc.folderOf(null)).toEqual({ path: null, linked: false });
+    expect(svc.folderOf({ human_link: null, path_lower: null })).toEqual({ path: null, linked: false });
+    expect(svc.folderOf({ human_link: 'https://storage.example/s/x', path_lower: null, path_display: null })).toEqual({ path: null, linked: true });
+    expect(svc.folderOf({ human_link: 'https://storage.example/s/x', path_lower: '/a/b', path_display: '/A/B' })).toEqual({ path: '/A/B', linked: true });
+    expect(svc.folderOf({ human_link: null, path_lower: '/a/b', path_display: null })).toEqual({ path: '/a/b', linked: false });
   });
 
   test('attachmentTitle reads the list with bare and with parenthesised numbers', () => {

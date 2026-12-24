@@ -52,6 +52,13 @@ body. Governing migrations in `ref/migrations/`.*
   notice lookup reads all of `email_log` (no usable index, ~0.1 s at 55k rows), once per case
   and window per sweep. Tests: `tests/courtDocName.test.js`, `tests/courtDocFilingService.test.js`
   (fakes), `tests/courtDocFiling.mysql.test.js` (the SQL on a real engine, gated).
+  The daily review email (S3a) is `services/courtDocDigestService.js` (internal function
+  `court_docs_digest`, CTA-denied, no job seeded), to the one user in `court_docs_reviewer`:
+  REPORT mode (switch not `'1'`) renders a `dryRun:true` sweep's results and never reads
+  `court_doc_files`; LIVE mode reads `court_doc_files` (filings with `filed_at` in the 24 h
+  before `now`, plus every `review` / `moving` row) and never runs a sweep. Every value is
+  escaped once (`esc`) before the HTML; nothing to show = nothing sent. Tests:
+  `tests/courtDocDigestService.test.js`, `tests/courtDocDigest.mysql.test.js` (gated).
 
 - **Alerting — the last-resort webhook (12-20; no alerting section yet — manual
   08-Admin-Tools/04 is authoritative):** when a CRITICAL `alert()`'s immediate email

@@ -72,6 +72,7 @@ const NOTICE_MAX = 50;
 const RECONCILE_MAX = 50;
 const DETAIL_MAX = 500;
 const NO_NOTICE = 'no notice matched';
+const LINK_UNREAD = 'the case is linked to a folder whose location has not been read yet';
 const NO_TITLE = 'the notice gives no title for this document';
 
 // ─────────────────────────────────────────────────────────────
@@ -252,12 +253,22 @@ function _deps(deps = {}) {
     // case-insensitive). null = unbound or never resolved.
     caseFolder: deps.caseFolder || (async (db, caseId) => {
       const row = await require('./entityFolderService').get(db, { kind: 'case', id: caseId });   // lazy require (convention)
-      const p = row && (row.path_display || row.path_lower);
-      return { path: p ? String(p) : null };
+      return folderOf(row);
     }),
     register: deps.register || ((db, o) => require('./documentIngestService').registerWrittenSafe(db, o)),   // lazy require (convention)
     settings: deps.settings || require('./settingsService'),   // lazy require (convention): _deps runs inside sweep
   };
+}
+
+/**
+ * A case's binding row (entity_folders) as the sweep reads it. `linked`: a
+ * folder link is on record; with no path beside it, its location has not been
+ * read yet (the documents job resolves links — a link saved today has no path
+ * until that runs).
+ */
+function folderOf(row) {
+  const p = row && (row.path_display || row.path_lower);
+  return { path: p ? String(p) : null, linked: !!(row && row.human_link) };
 }
 
 function joinPath(storage, base, ...segments) {
@@ -447,13 +458,14 @@ async function evaluate(db, d, file, { inbox, planned, notices }) {
   if (!t.title) return review('no_notice', t.detail, known);
 
   // 6. where it goes
-  const casePath = ((await d.caseFolder(db, caseId)) || {}).path || null;
+  const folder = (await d.caseFolder(db, caseId)) || {};
+  const casePath = folder.path || null;
   // The sweep never CREATES a case folder. A case with no folder on record is
   // not a case with no folder: 8 of the 9 adversary proceedings live in an
   // "Adversary - …" subfolder of the debtor's bankruptcy folder that no record
   // names (2026-12-24), and making one from the template would start a second
   // home for the same case. It waits (retryable) until the case has its folder.
-  if (!casePath) return review('no_case_folder', null, known);
+  if (!casePath) return review('no_case_folder', folder.linked ? LINK_UNREAD : null, known);
   let children;
   try {
     children = await d.storage.list(db, { path: casePath }, { recursive: false, max: LIST_MAX });
@@ -719,7 +731,7 @@ async function sweep(db, { dryRun = true, limit = DEFAULT_LIMIT, now = new Date(
 module.exports = {
   sweep,
   // pure helpers (tests)
-  ruleTitle, attachmentTitle, capAtWord, inboxPathOf, subjectLike, writtenCaseNumber,
+  ruleTitle, attachmentTitle, capAtWord, folderOf, inboxPathOf, subjectLike, writtenCaseNumber,
   pickCandidates, leaveAlone, utcSql, utcMs, shiftIsoDate,
   KEY_ENABLED, KEY_INBOX, LOCK_BASE, RETRYABLE, MAX_BYTES, SQL,
 };

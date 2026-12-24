@@ -197,6 +197,7 @@ const INVENTORY = {
     A('sendEmailDirect', 'campaign marketing bulk'), A('sendEmailDirect', 'campaign over the cap'), A('sendEmail', 'campaign operational'),
   ],
   'services/clientUploadCompletionService.js': [A('sendEmail', 'upload-complete notice')],
+  'services/courtDocDigestService.js': [A('sendEmail', 'court documents review email, from automations@')],
   'services/emailAttachmentCommsService.js': [A('sendEmail', 'filing notice: generated, from automations@ (ruled 0)')],
   'services/esignSendService.js': [A('sendEmail', 'e-sign recall notice')],
   'services/followupDigestService.js': [A('sendEmail', 'follow-ups digest (F3), from automations@')],
@@ -287,6 +288,7 @@ describe('the caller inventory', () => {
       'routes/booking.js': ['booking confirmation: reply', 'booking confirmation: reply'],
       'routes/manage.js': ['manage-page text: reply'],
       'services/apptService.js': ['appt confirmation: reply', 'appt confirmation: reply'],
+      'services/courtDocDigestService.js': ['court documents review email, from automations@: staff'],
       'services/esignSendService.js': ['e-sign recall notice: Number(createdBy) > 0 ? reply : automated'],
       'services/mailbox/mailboxScheduledSendService.js': ['scheduled-send failure notice: reply'],
       'services/mcpOauthNotice.js': ['new AI-app connection: the user: reply'],
@@ -311,9 +313,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 88 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 89 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(88);   // (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(89);   // (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     expect([...classes].sort()).toEqual(['0', 'PASS', 'STAFF', 'WRAPPER', 'null']);
   });

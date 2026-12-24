@@ -71,7 +71,7 @@ Of the 119: **20** are `uiHidden` (internal plumbing and the recurring sweepers,
 | connections | `refresh_expiring_oauth_credentials`, `rc_renew_subscriptions`, `gcontacts_sync_pending` |
 | general | `query_db`, `update_db`, `insert_db` |
 | ai | `query_ai`, `ai_match` |
-| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_docs_sweep`, `court_activity_summary`, `lead_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
+| system | `comms_archive_sweep`†, `comms_archive_media_sweep`†, `comms_archive_verify`†, `comms_summarize_sweep`†, `comms_transcribe_sweep`†, `phone_outbound_sync`†, `sms_consent_sync`†, `mail_event_ingest`†, `court_extract`†, `court_review_retry`, `court_docs_sweep`, `court_docs_digest`, `court_activity_summary`, `lead_summary`, `cta_expiry_sweep`†, `esign_reconcile`, `esign_remind`, `portal_callback_reminder`†, `report_email`, `run_error_sweep`, `set_system_alert_status`, `generate_firm_blocks`, `set_setting`, `get_setting`, `get_settings`, `sweep_trigger_executions`, `emit_stage_aged` |
 | dev | `set_test_var`*† |
 
 `court_extract` carries only a minimal `uiHidden` meta: its params are envelope dot-paths that exist only in the email-ingest pipeline, so it must never appear in the step editors.
@@ -1861,6 +1861,14 @@ One sweep of the court documents to-sort folder: each PDF is named from its cour
 |---|---|---|---|
 | `dry_run` | boolean | optional, default `true` | true = report what the sweep would do. false = file, when `court_docs_filing_enabled` is 1. |
 | `limit` | number | optional, default `25` | Max files evaluated per run (capped at 100), oldest first. |
+
+#### `court_docs_digest`
+
+The daily court-documents review email, to the staff member named by the setting `court_docs_reviewer`: what the filing sweep filed in the last 24 hours and what is waiting for a person. While `court_docs_filing_enabled` is not 1 it reports what a report-only sweep would do instead, and nothing is moved. Sends nothing when there is nothing to show (a success); the run fails when no reviewer or no to-sort folder is set, when a sweep is running at that moment (report mode), or when the mail fails. No AI call. Not offered to CTA links. See [The daily review email](../05-Subsystems/10-court-pipeline.md#the-daily-review-email).
+
+| Param | Type | Required | Description |
+|---|---|---|---|
+| `limit` | number | optional, default `100` | Report mode only: max files the report-only sweep evaluates (capped at 100), oldest first. |
 
 ### Connections and sync jobs
 

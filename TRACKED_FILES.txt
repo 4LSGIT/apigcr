@@ -1399,6 +1399,7 @@ services/contactPhoneService.js
 services/contactRelationService.js
 services/contactRoleService.js
 services/contactService.js
+services/courtDocDigestService.js
 services/courtDocFilingService.js
 services/courtExecutor.js
 services/courtRerun.js
@@ -1820,9 +1821,12 @@ tests/contactSubrecordConcurrency.test.js
 tests/contactTransferShapes.test.js
 tests/contactUi.sync.test.js
 tests/control.flow.test.js
+tests/courtDocDigest.mysql.test.js
+tests/courtDocDigestService.test.js
 tests/courtDocFiling.mysql.test.js
 tests/courtDocFilingService.test.js
 tests/courtDocName.test.js
+tests/courtDocsDigestFn.test.js
 tests/courtDocsSweepFn.test.js
 tests/courtExtract.dedupe.mysql.test.js
 tests/courtExtract.dedupe.test.js

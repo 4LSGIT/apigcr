@@ -202,12 +202,13 @@ moves it into the case folder's Docket subfolder.
 
 ### For operators
 
-Two settings, both under **Firm settings → Storage**:
+Three settings, all under **Firm settings → Storage**:
 
 | Setting | What it does |
 |---|---|
 | **Court documents to-sort folder** | The folder people save downloads into. Blank: the sweep does nothing. Only PDFs directly in it are read, not its subfolders. |
 | **File court documents automatically** | Off: the sweep only reports what it would do. On: it moves files. |
+| **Court documents reviewer** | The person who gets the daily review email (below). Unset: no email. |
 
 What happens to a file:
 
@@ -236,6 +237,35 @@ adversary proceeding is filed once its case is linked to its own folder.
 The title comes from the court's notice email for that entry. A file is never
 filed under a made-up title: with no notice it waits (`no_notice`).
 
+### The daily review email
+
+One email a day to one person — the **Court documents reviewer** setting —
+listing what the sweep did and what is waiting for somebody. It goes to the
+address on that person's user record. It is sent only when a recurring job runs
+the internal function `court_docs_digest`; with no such job there is no email.
+
+What it reports depends on **File court documents automatically**:
+
+| Filing is | The email says | Where it reads from |
+|---|---|---|
+| Off | "Nothing has been moved. This is what the filing sweep would do." The subject ends "(report only)". | A report-only sweep of the folder, run for the email. Nothing is moved or recorded. |
+| On | "N documents were filed in the last 24 hours." | The filing log: what was filed in the 24 hours before the email, plus everything still waiting, however old. |
+
+The sections, in order. One with nothing in it is left out:
+
+| Section | What is in it | What to do |
+|---|---|---|
+| **Needs a person — no case or no case folder** | `no_case`, `no_case_folder` | Create the case, or link the case to its folder. Neither is ever created automatically; once it exists the sweep files the document by itself. |
+| **Needs a person — other** | Everything else that is waiting, grouped by reason with a line saying what the reason means. A move that was started and not confirmed is listed here. | Depends on the reason. `no_notice`, `parse_failed`, `storage_error` and an unconfirmed move are retried without anybody doing anything. |
+| **Empty downloads** | `empty_file` | Download these again. |
+| **No court stamp** | `no_stamp` — a count and the file names | File these by hand; the sweep cannot tell what they are. |
+| **Filed** (or **Would be filed**) | Each document's new name and the folder it went to (the folder and the one above it). Copies of something already filed are listed under it. | Nothing — this is the record. |
+
+Each section lists at most 60 files and then says how many more there are. If
+nothing is filed and nothing is waiting, no email is sent that day. If no
+reviewer is set, the reviewer is not an active user with an email address, or
+no to-sort folder is set, no email is sent and the job's run shows as failed.
+
 ### Technical reference — the sweep
 
 `services/courtDocFilingService.js` `sweep(db, { dryRun, limit })`, run by the
@@ -255,6 +285,13 @@ that dies in between is settled by the next one from where storage says the
 file is. A move that fails is settled the same way at once: the file is where
 storage says it is, whatever the error said (`move_unconfirmed` when storage
 cannot say yet). One sweep runs at a time (`lib/dbLock`, `court_docs_sweep`).
+
+The review email is `services/courtDocDigestService.js` `build()` / `send()`
+(internal function `court_docs_digest`). In report mode it calls `sweep()` with
+`dryRun: true`, so it takes the sweep's lock: a digest that meets a running
+sweep sends nothing and its run fails (`sweep_busy`). In live mode it reads
+`court_doc_files` and runs no sweep. Every value is HTML-escaped before it
+reaches the email.
 
 ---
 

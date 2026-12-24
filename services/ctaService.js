@@ -175,6 +175,9 @@ const CTA_FN_DENYLIST = Object.freeze([
   // court-docs S2: moves files in the firm's storage and writes the filing
   // log — engine plumbing driven by its recurring job, never a public link.
   'court_docs_sweep',
+  // court-docs S3a: mails the court-documents reviewer (and, while filing is
+  // off, runs a dry-run sweep to do it) — its recurring job's plumbing.
+  'court_docs_digest',
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */
