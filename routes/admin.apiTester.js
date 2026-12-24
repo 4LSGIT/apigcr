@@ -17,7 +17,10 @@
 //      re-run (each re-run goes through the SSRF gate fresh). follow_redirects
 //      opts in to 'follow' — needed for e.g. Google Apps Script web apps, which
 //      answer POST with a 302 to script.googleusercontent.com; the proxy must
-//      follow it to get the real response body.
+//      follow it to get the real response body. With a CREDENTIAL in the
+//      request, follow means: GET only, and only to URLs inside the
+//      credential's allowed URLs (lib/credentialInjection fetchWithCredential)
+//      — a redirect must not carry a stored secret to another host.
 //   4. Response body cap (5 MB ad-hoc / 256 KB saved-run), hard timeout
 //      (default 30s, max 60s)
 //   5. Credential injection via lib/credentialInjection — Authorization
@@ -47,7 +50,7 @@ const router = express.Router();
 
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const { assertSafeUrl } = require('../lib/ssrfGuard');
-const { loadCredential, buildHeadersForCredential, checkUrlScope } = require('../lib/credentialInjection');
+const { loadCredential, buildHeadersForCredential, checkUrlScope, fetchWithCredential } = require('../lib/credentialInjection');
 
 const TOOL = 'api_tester';
 const su = superuserOnlyFor(TOOL);
@@ -301,6 +304,7 @@ async function executeProxyRequest(req, res, spec) {
   // failed, missing token in config, etc) — surface that distinctly so the
   // admin doesn't have to guess.
   let credentialInjected = null;
+  let injectedCredential = null;   // the row, once its headers are in the request
   let authHeaders = {};
   if (credentialId != null && credentialId !== '') {
     let cred;
@@ -384,11 +388,19 @@ async function executeProxyRequest(req, res, spec) {
         error: `Credential "${cred.name}" produced no auth headers — check server logs for the underlying reason (oauth refresh failure, malformed config, etc).`,
       });
     }
+    injectedCredential = cred;
   }
 
   // Credential headers win — admin can't override Authorization to mask
-  // where auth came from.
-  const finalHeaders = { ...userHeaders, ...authHeaders };
+  // where auth came from. Header names compare without case: a typed
+  // `X-API-Key` beside the credential's `x-api-key` was sent as BOTH values
+  // joined, which broke the auth it was meant to carry.
+  const authNames = new Set(Object.keys(authHeaders).map(k => k.toLowerCase()));
+  const keptUserHeaders = {};
+  for (const [k, v] of Object.entries(userHeaders)) {
+    if (!authNames.has(k.toLowerCase())) keptUserHeaders[k] = v;
+  }
+  const finalHeaders = { ...keptUserHeaders, ...authHeaders };
 
   // ── Dispatch ─────────────────────────────────────────────────────────────
   const controller = new AbortController();
@@ -407,7 +419,21 @@ async function executeProxyRequest(req, res, spec) {
     if (reqBody != null && method !== 'GET' && method !== 'HEAD') {
       opts.body = reqBody;
     }
-    fetchResponse = await fetch(parsedUrl.toString(), opts);
+    // follow_redirects under a credential: node's own 'follow' drops only
+    // Authorization across origins, so a credential in another header (an
+    // api_key's, the internal x-api-key) would go to whatever host a 3xx
+    // names. fetchWithCredential follows a GET by hand, only while each next
+    // URL is inside the credential's allowed URLs; any other redirect comes
+    // back as the 3xx, with its Location surfaced below for a deliberate
+    // re-run. Every hop passes the SSRF gate again, like the first request:
+    // allowed URLs are matched by name, and a name can resolve to a private
+    // address. Without a credential nothing changes (the Apps Script
+    // POST → 302 case in the header) — node follows, and those hops are NOT
+    // gated (ref/plans.md).
+    const gatedFetch = async (u, o) => { await assertSafeUrl(u); return fetch(u, o); };
+    fetchResponse = (injectedCredential && followRedirects)
+      ? await fetchWithCredential(injectedCredential, parsedUrl.toString(), opts, gatedFetch)
+      : await fetch(parsedUrl.toString(), opts);
   } catch (e) {
     dispatchError = e;
   } finally {
@@ -446,11 +472,19 @@ async function executeProxyRequest(req, res, spec) {
   const respHeaders = headersToObject(fetchResponse.headers);
   const durationMs = Date.now() - started;
 
-  // 3xx without follow_redirects: surface Location for admin re-run.
-  const redirectLocation =
-    (!followRedirects && fetchResponse.status >= 300 && fetchResponse.status < 400)
-      ? (respHeaders.location || respHeaders.Location || null)
-      : null;
+  // A 3xx that was not followed (follow_redirects off, or a redirect a
+  // credential may not follow): surface Location for admin re-run.
+  // Resolved against the URL that answered (a hop may have been followed
+  // first), so "Use this URL" gets an absolute address, not `/v1/b`.
+  let redirectLocation = null;
+  if (fetchResponse.status >= 300 && fetchResponse.status < 400) {
+    const rawLocation = respHeaders.location || respHeaders.Location || null;
+    redirectLocation = rawLocation;
+    if (rawLocation) {
+      try { redirectLocation = new URL(rawLocation, fetchResponse.url || parsedUrl.toString()).toString(); }
+      catch { redirectLocation = rawLocation; }   // unparseable: keep what the server sent
+    }
+  }
 
   // ── Audit ────────────────────────────────────────────────────────────────
   const details = detailsBase({

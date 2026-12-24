@@ -3238,8 +3238,9 @@ credential would otherwise follow a 3xx anywhere. `executeWebhook` THROWS
 when a named credential is missing, out of scope or yields no header;
 nothing is sent bare, and `buildAuthHeaders` builds no header from a missing
 secret. Services that call `fetch` themselves with injected headers (gcal,
-gmail, dropbox, RC, Quo, AI) and the SU API Tester do not use
-`fetchWithCredential` yet — `ref/plans.md`.
+gmail, dropbox, RC, Quo, AI) do not use `fetchWithCredential` yet —
+`ref/plans.md`. The SU API Tester does, when follow_redirects is on and a
+credential is in the request.
 
 **OAuth2** (`services/oauthService.js`): auth-code + PKCE(S256), state
 lookup, refresh-token rotation handled. Refresh is hybrid: lazy

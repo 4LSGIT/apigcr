@@ -4228,15 +4228,12 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   reaches `system.settings` that way. Stored steps have no author to carry,
   so this is a design of its own (Fred declined narrowing credential 1's
   allowed URLs, 2026-12-24: every new self-call path would need an admin).
-- **The API Tester follows redirects with the credential's headers.**
-  `routes/admin.apiTester.js` (`redirect: followRedirects ? 'follow' : …`,
-  and a saved request defaults to follow): with follow on, node sends an
-  `x-api-key`-style credential (the `internal` one, Claude) to whatever host a
-  3xx names — the URL there is the superuser's own choice, and the hops skip
-  the SSRF gate. Superuser-only, and the route has no test harness, so it was
-  left out of S1. Fix: under a credential use `fetchWithCredential`, or drop
-  the credential's headers on a hop out of scope (follow stays for the Apps
-  Script POST → 302 case the file header describes, which carries none).
+- **The API Tester's followed redirects skip the SSRF gate when no credential
+  is on the request.** `routes/admin.apiTester.js` hands those to node's
+  `redirect:'follow'`, so a 3xx can lead the server to loopback or the
+  metadata address and return the body. Superuser-only. Under a credential
+  every hop is gated (S1b). Fix: follow by hand there too, gating each hop —
+  minding the Apps Script POST → 302 → GET case the file header describes.
 - **Services that fetch with injected headers do not use
   `fetchWithCredential`.** gcal, gcontacts, gmail, dropbox, RingCentral
   (adapter and `lib/internal_functions/connections.js` `rcRequest`), Quo,
