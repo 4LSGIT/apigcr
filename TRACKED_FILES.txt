@@ -117,6 +117,7 @@ lib/internal_functions/leadSummary.js
 lib/internal_functions/log.js
 lib/internal_functions/mail.js
 lib/internal_functions/mailDigest.js
+lib/internal_functions/mcpOauth.js
 lib/internal_functions/pdf.js
 lib/internal_functions/pipeline.js
 lib/internal_functions/portalCallback.js
@@ -137,6 +138,7 @@ lib/logMeta.js
 lib/logWriteAlert.js
 lib/maintenance.js
 lib/mcpOauthClients.js
+lib/mcpOauthUserRevoke.js
 lib/multipartBody.js
 lib/noteLimits.js
 lib/ownPassword.js
@@ -165,6 +167,7 @@ lib/sentBy.js
 lib/sequenceEngine.js
 lib/settingRefs.js
 lib/settingsRegistry.js
+lib/shellFraming.js
 lib/shellLinks.js
 lib/signatureValidation.js
 lib/sqlGuard.js
@@ -812,6 +815,7 @@ ref/migrations/2026-12-23_payment_failed.console.js
 ref/migrations/2026-12-23_quiet_holidays.console.js
 ref/migrations/2026-12-23_users_drop_plaintext_password.sql
 ref/migrations/2026-12-23_users_recovery_email.sql
+ref/migrations/2026-12-24_mcp_oauth_p1a4.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1130,6 +1134,7 @@ scripts/loginLinkPasswordScrub.js
 scripts/mailboxIngestStateComment.js
 scripts/mailboxRepairShellRows.js
 scripts/mcpOauthP1a1Migrate.js
+scripts/mcpOauthP1a4Migrate.js
 scripts/mobile-survey/README.md
 scripts/mobile-survey/commsDensity.js
 scripts/mobile-survey/fixtures/api/admin/scratch.json
@@ -1441,6 +1446,7 @@ services/mailboxService.js
 services/mcp/tools.js
 services/mcpOauthNotice.js
 services/mcpOauthService.js
+services/mcpOauthSweep.js
 services/mcpOauthTokens.js
 services/oauthService.js
 services/optoutService.js
@@ -2036,6 +2042,7 @@ tests/helpers/ctaWorld.js
 tests/helpers/emailDesignFixture.js
 tests/helpers/fakeGcs.js
 tests/helpers/formTemplateDbkqShape.js
+tests/helpers/grantsFake.js
 tests/helpers/homeLayoutBrowser.js
 tests/helpers/hubPages.js
 tests/helpers/imapWire.js
@@ -2240,6 +2247,7 @@ tests/mcpOauthClients.test.js
 tests/mcpOauthConsent.test.js
 tests/mcpOauthP1a1Migrate.mysql.test.js
 tests/mcpOauthP1a1Migrate.test.js
+tests/mcpOauthP1a4.mysql.test.js
 tests/mcpOauthTokens.mysql.test.js
 tests/mcpOauthTokens.test.js
 tests/mcpServer.test.js
@@ -2395,6 +2403,7 @@ tests/sharedValues.test.js
 tests/sharedValuesHistoryMigrate.test.js
 tests/sharedValuesMigrate.test.js
 tests/sharedValuesPage.test.js
+tests/shellFraming.test.js
 tests/slugPhrase.test.js
 tests/smtpAdapter.deliveryInfo.test.js
 tests/sqlGuard.secretTables.test.js

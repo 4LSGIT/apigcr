@@ -31,7 +31,8 @@
 //
 // Cross-site forgery: there are no auth cookies — the JWT is a header only
 // script on our origin can attach. Framing: the pane acts only when the shell
-// is the top window; the shell's own frame-ancestors header is P1a-4.
+// is the top window, and the shell and this pane are sent frame-ancestors
+// 'self' (lib/shellFraming.js).
 'use strict';
 
 const express = require('express');

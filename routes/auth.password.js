@@ -31,6 +31,7 @@ const emailService = require("../services/emailService");
 const { cfg } = require("../lib/firmConfig");
 const { resetAddressOf } = require("../lib/resetAddress");
 const { verifyOwnPassword, auditOwn } = require("../lib/ownPassword");
+const { endConnections } = require("../lib/mcpOauthUserRevoke");
 
 const BCRYPT_ROUNDS = 12;
 // Every value below comes from a public JSON body and must be TEXT before it
@@ -179,6 +180,10 @@ router.post("/auth/reset-password", resetLimiter, async (req, res) => {
     const user = rows[0];
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
 
+    // A new password ends the AI-app connections made under the old one —
+    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
+    await endConnections(req, user.user, "password_change");
+
     await req.db.query(
       `UPDATE users
        SET password_hash = ?,
@@ -243,6 +248,10 @@ router.post("/api/auth/change-password", jwtOrApiKey, async (req, res) => {
     }
 
     const hash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);
+
+    // A new password ends the AI-app connections made under the old one —
+    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
+    await endConnections(req, userId, "password_change");
 
     // …and any reset link already sent dies with the old password.
     await req.db.query(

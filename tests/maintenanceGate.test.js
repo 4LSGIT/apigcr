@@ -275,7 +275,7 @@ describe('server.js wiring (source order)', () => {
   test('BEFORE the body parsers, static files, the 5xx observer and the route loop', () => {
     expect(gateAt).toBeLessThan(at("app.use('/hooks', express.json("));
     expect(gateAt).toBeLessThan(at("app.use(express.json({ limit: '10mb' }))"));
-    expect(gateAt).toBeLessThan(at('express.static('));
+    expect(gateAt).toBeLessThan(at('app.use(publicFiles.publicStatic());'));
     expect(gateAt).toBeLessThan(at('require("./lib/responseObserver")'));
     expect(gateAt).toBeLessThan(at('fs.readdirSync(routesPath)'));
   });

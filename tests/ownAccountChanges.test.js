@@ -44,6 +44,8 @@ function makeDb() {
     },
     async query(sql, params = []) {
       const f = String(sql).replace(/\s+/g, ' ').trim();
+      const g = d.g.handle(f, params); if (g) return g;
+      if (f.startsWith('UPDATE users SET password_hash = ?')) d.order.push('password');
       const row = (id) => (d.users[id] ? [{ ...d.users[id] }] : []);
       if (f === 'SELECT user, username, task_email_mode, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
       if (f === 'SELECT user, username, user_auth, roles, email, recovery_email, password_hash FROM users WHERE user = ?') return [row(params[0]), []];
@@ -73,6 +75,7 @@ function makeDb() {
       throw new Error('unexpected SQL: ' + f.slice(0, 120));
     },
   };
+  d.g = require('./helpers/grantsFake').grantsFake(d);
   return d;
 }
 
@@ -338,5 +341,39 @@ describe('one budget for the three routes that ask for the current password', ()
     expect((await recovery()).status).toBe(429);
     expect(db.updates).toEqual([]);
     expect(db.audits).toHaveLength(10);
+  });
+});
+
+// MCP OAuth P1a-4 (lib/mcpOauthUserRevoke.js). Real statements: tests/mcpOauthP1a4.mysql.test.js.
+describe('a changed password ends the AI-app connections made under the old one', () => {
+  const seed = () => db.grants.push(
+    { id: 21, user_id: 7, revoked_at: null }, { id: 22, user_id: 6, revoked_at: null }, { id: 23, user_id: 7, revoked_at: null });
+  const state = () => db.grants.map((g) => [g.id, g.revoked_reason || null, g.revoked_by ?? null]);
+  const ended = () => db.audits.filter((a) => a.status === 'grants_revoked');
+
+  test('the caller\'s own, before the password is written, and audited', async () => {
+    seed();
+    const r = await changePw({});
+    expect(r.status).toBe(200);
+    expect(state()).toEqual([[21, 'password_change', 7], [22, null, null], [23, 'password_change', 7]]);
+    expect(db.order).toEqual(['grants:7', 'password']);
+    expect(ended().map((a) => [a.tool, a.userId, a.details])).toEqual([['mcpOauth', 7, { reason: 'password_change', user: 7, grants: [21, 23] }]]);
+  });
+
+  test('a wrong current password ends nothing; no connections → no audit row', async () => {
+    seed();
+    expect((await changePw({ current_password: 'not it' })).status).toBe(403);
+    expect([state().filter((g) => g[1]).length, db.order]).toEqual([0, []]);
+    db.grants.length = 0;
+    expect((await changePw({})).status).toBe(200);
+    expect(ended()).toEqual([]);
+  });
+
+  test('the connections cannot be ended → the old password stands', async () => {
+    seed();
+    db.g.failNext = new Error('db down');
+    const before = db.users[7].password_hash;
+    expect((await changePw({})).status).toBe(500);
+    expect([db.users[7].password_hash === before, db.order, db.tx.committed]).toEqual([true, ['grants:7'], 0]);
   });
 });

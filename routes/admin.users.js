@@ -44,6 +44,8 @@
  *   DB-read checks (mailbox/archive SU bypass) see them immediately.
  *
  * KNOWN LIMITATIONS:
+ *   - Disabling a user, or setting their password, ends their AI-app
+ *     connections (lib/mcpOauthUserRevoke.js).
  *   - Disabling a user does NOT invalidate a JWT they already hold; tokens are
  *     good for up to 24h (user_auth is baked into the token at login).
  *     Bumping JWT_VERSION would force it, at the cost of logging everyone out.
@@ -56,6 +58,7 @@ const bcrypt  = require('bcrypt');
 const router  = express.Router();
 const { superuserOnlyFor, auditAdminAction, isSuperuser, rowIsSuperuser } = require('../lib/auth.superuser');
 const { norm, superuserResetInside } = require('../lib/resetAddress');
+const { endConnections } = require('../lib/mcpOauthUserRevoke');
 
 const TOOL = 'users';
 const BCRYPT_ROUNDS = 12;
@@ -470,6 +473,11 @@ router.patch('/api/admin/users/:id', ...superuserOnlyFor(TOOL), async (req, res)
       return res.status(rule.status).json({ status: 'error', code: rule.code, message: wasOff ? ENABLE_RULE : rule.message });
     }
 
+    // Disabled through the Edit form: the same end as the Disable button's.
+    if (clean.user_auth !== undefined && authStatus(clean.user_auth) !== 'authorized' && authStatus(existing.user_auth) === 'authorized') {
+      await endConnections(req, id, 'user_disabled');
+    }
+
     const keys = Object.keys(clean);
     let sets = keys.map(k => `\`${k}\` = ?`).join(', ');
     const vals = keys.map(k => clean[k]);
@@ -501,6 +509,9 @@ router.post('/api/admin/users/:id/set-password', ...superuserOnlyFor(TOOL), asyn
 
   try {
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    // A new password ends the AI-app connections made under the old one —
+    // first, so a failure here stops the change (lib/mcpOauthUserRevoke.js).
+    await endConnections(req, id, 'password_change');
     const [r] = await req.db.query(
       `UPDATE users
        SET password_hash = ?,
@@ -529,6 +540,8 @@ router.post('/api/admin/users/:id/disable', ...superuserOnlyFor(TOOL), async (re
   }
 
   try {
+    // Their AI-app connections end with the account (first: see set-password).
+    await endConnections(req, id, 'user_disabled');
     // Wipe the password hash: kills future JWT logins for this user.
     // NOTE: a JWT the user already holds remains valid up to 24h.
     const [r] = await req.db.query(

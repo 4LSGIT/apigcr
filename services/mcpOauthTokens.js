@@ -17,7 +17,8 @@
 //
 // EVERY DECISION IS MADE INSIDE ONE TRANSACTION, holding the grant row FOR
 // UPDATE first and the token row second (always that order — two requests for
-// one grant queue, they never deadlock). A decision that must outlive a
+// one grant queue, they never deadlock; revokeUserGrants, which starts from a
+// person, re-runs once if it meets one). A decision that must outlive a
 // refused request — a replayed code or a reused refresh token REVOKES the
 // grant — is RETURNED, never thrown: a throw would roll the revocation back.
 //
@@ -37,7 +38,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { withTransaction } = require('../lib/withTransaction');
+const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { generateToken } = require('../lib/token');
 const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
 
@@ -103,6 +104,36 @@ async function revokeGrant(conn, grantId, reason, by = null) {
   );
   // The only token material at rest goes with the grant.
   await conn.query(`UPDATE mcp_tokens SET successor_enc = NULL WHERE grant_id = ? AND successor_enc IS NOT NULL`, [grantId]);
+}
+
+/**
+ * End EVERY live connection of one person (P1a-4): their password changed, or
+ * they were disabled. One transaction: the ids are read WITHOUT a lock, then
+ * each grant is locked by its primary key and ended through revokeGrant — the
+ * same first lock as every other function here. (A locking read by user_id
+ * takes the index entry first and the row second, the reverse of a refresh
+ * that is itself revoking the grant: a deadlock, found in review.) A deadlock
+ * all the same is re-run once. → the ids ended (often none).
+ * A grant approved after the read is not seen: see ref/MCP_OAUTH_DESIGN.md §12.
+ * reason: 'password_change' | 'user_disabled' | 'user' | 'admin'. by: users.user, or null for the system.
+ * Callers run this BEFORE the change it guards and let a failure stop that
+ * change: a password that changed while a connection lived on is the outcome
+ * to avoid, and one ended for a change that then failed costs a reconnect.
+ */
+async function revokeUserGrants(db, userId, reason, by = null) {
+  if (!Number.isInteger(userId) || userId < 0) throw new Error('revokeUserGrants: a user id is required');
+  if (typeof reason !== 'string' || !reason) throw new Error('revokeUserGrants: a reason is required');
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    const [rows] = await conn.query(`SELECT id FROM mcp_grants WHERE user_id = ? AND revoked_at IS NULL ORDER BY id`, [userId]);
+    const ended = [];
+    for (const r of rows) {
+      const [[g]] = await conn.query(`SELECT id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [r.id]);
+      if (!g || g.revoked_at) continue;            // ended by someone else since the read
+      await revokeGrant(conn, r.id, reason, by);
+      ended.push(r.id);
+    }
+    return ended;
+  }, { retries: 1 }));
 }
 
 /** Lock the grant, with its client's id. → row | null */
@@ -403,5 +434,5 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
-  exchangeCode, refresh, revokeByToken, revokeGrant, readRequest, approveRequest, declineRequest,
+  exchangeCode, refresh, revokeByToken, revokeGrant, revokeUserGrants, readRequest, approveRequest, declineRequest,
 };

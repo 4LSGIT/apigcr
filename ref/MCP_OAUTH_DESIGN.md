@@ -150,7 +150,7 @@ Here YC is the **authorization server** and the protected resource.
 | **Consent phishing**: an attacker adds our server to *their own* Claude account and sends a staff member the authorize link; the staff member approves and the attacker's Claude acts as them | The consent screen leads with the verified return address and says whose data goes where; a new grant emails the user and IT; grants are listed and revocable; `write` and `send` are off unless ticked; nothing above T1 runs on the client's word. What remains — a read grant shows the attacker everything that user can see — is ruling R6, and the two-account test of §10 is a gate before any user other than Fred connects. |
 | A rogue client | R1: a client is authorized only when its exact return address is on the approved list. The name a client gives itself is shown as unverified. No open self-registration. |
 | SSRF through a metadata-document fetch | Fetch only HTTPS, only a host on the approved document-host list, no redirects, 5 s, 64 KB, public addresses only. |
-| Clickjacking the consent pane | The shell sends `Content-Security-Policy: frame-ancestors 'self'` (none exists today), and the consent pane refuses to act unless the shell is the top window. |
+| Clickjacking the consent pane | The shell and the consent pane are sent with `Content-Security-Policy: frame-ancestors 'self'` (and `X-Frame-Options: SAMEORIGIN`), and the consent pane refuses to act unless the shell is the top window. |
 | Prompt injection — client email or form text returned by a read sits next to write tools | Results carry the UNTRUSTED line (S5a); the grant rule (§4.3) refuses T2, T3, credential and automation-writing routes whatever the scopes; such actions queue in YC for a person. |
 | A client set to "always allow", Research mode, a background agent | The same rule: the client's prompt is never the only gate above T1, and T1 under a grant is a short allow-list (§6). |
 | Someone else connecting before the checks are done | `mcp_oauth_enabled` has three values — off, superusers only, all staff — checked at authorize, consent and `/mcp`. It stays at superusers until the two-account test passes. |
@@ -446,7 +446,7 @@ from the superuser database console until the connections page ships.
   (`lib/credentialCrypto`) on the spent row for 60 seconds; a repeat of the
   spent token inside that window is answered with the same pair (a lost
   response must not look like theft). The pair is stored as one JSON string;
-  the module is required lazily (it throws at load without its key); the ciphertext is USABLE for 60 seconds and is cleared by the next use of the successor refresh token, by any revocation of the grant, or by the grant's next refresh once its window has passed. A grant never refreshed again keeps it until the dead-row sweep (P1a-4). A repeat after the successor is itself spent, or after the
+  the module is required lazily (it throws at load without its key); the ciphertext is USABLE for 60 seconds and is cleared by the next use of the successor refresh token, by any revocation of the grant, or by the grant's next refresh once its window has passed. A grant never refreshed again keeps it until the daily sweep clears it, an hour after its window. A repeat after the successor is itself spent, or after the
   window, is reuse: the grant is revoked, and that revocation commits even
   though the request answers an error. A dead token answers
   `invalid_grant`.
@@ -491,7 +491,7 @@ address, levels and their expiries, created, last used, host), narrows levels,
 and re-ticks an expired one. A superuser sees everyone's and edits the approved
 lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
 a user's password, and disabling a user, revoke that user's grants in the same
-request.
+request — first, so a password is never changed while its connections stand.
 
 ## 8. Data model
 
@@ -527,7 +527,7 @@ Fred lands it.
 | Phase | Contents |
 |---|---|
 | P0 | This document. |
-| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** the connections page; grant revocation on password change and user disable; `frame-ancestors` on the shell. |
+| P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, the `users` credential columns withheld from `yc_readonly` (per-table grants), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
@@ -558,8 +558,6 @@ test.
   path is today; the defence ships either way).
 - Whether ChatGPT and other clients use metadata documents or need dynamic
   registration (bears on R1).
-- Whether any pane or outside page legitimately frames the shell (before
-  `frame-ancestors` ships).
 - **Duet**: after P1b, `whoami` from a live Duet chat, then from a scheduled
   run; the call log shows whether it used the chat's grant or its own.
 
@@ -667,8 +665,8 @@ account mail is (`ref/plans.md`).
   `scope` over 255, and a challenge that is not 43 base64url characters are
   refused, never stored — `sql_mode` is not strict, and a value cut silently
   here is a security bug. Spent code and refresh rows are kept until their
-  grant is dead, and an approved request row while its grant exists; no sweep
-  deletes either by `expires_at` alone. A request
+  grant is dead, and an approved request row while its grant exists; the sweep
+  (P1a-4a) deletes neither by `expires_at` alone. A request
   refused before a grant is known is audited in `admin_audit_log`, not in
   `mcp_call_log`.
 - **P1a-2a — the setting, the lists, metadata and authorize**
@@ -770,12 +768,13 @@ account mail is (`ref/plans.md`).
     without its key refuses to connect anyone, where it would otherwise make
     connections that fail at their first refresh.
   - Every revocation goes through the exported `revokeGrant` (it clears the
-    grant's ciphertext). The P1a-4 revokers — password change, user disable,
-    the connections page — call it; none writes `revoked_at` itself.
-  - The column COMMENT on `mcp_tokens.successor_enc` says the ciphertext is
-    kept "at most 60 s". It is USABLE for 60 s; it can sit longer on a grant
-    that never refreshes again, until the P1a-4 sweep. The comment is
-    corrected with that slice's migration.
+    grant's ciphertext). The later revokers — password change and user
+    disable (P1a-4a), the connections page (P1a-4b) — call it; none writes
+    `revoked_at` itself.
+  - The column COMMENT on `mcp_tokens.successor_enc` said the ciphertext is
+    kept "at most 60 s". It is USABLE for 60 s; it can
+    sit longer on a grant that never refreshes again, until the daily sweep.
+    P1a-4a's migration corrects the comment.
   - `/oauth/revoke`: an access or refresh token, from the grant's own client,
     ends the whole grant (`client`). Anything else changes nothing; the answer
     is 200 either way.
@@ -801,10 +800,8 @@ account mail is (`ref/plans.md`).
     another site; `declineRequest` only for an authorized user.
   - The nine `utf8mb4_bin` columns are pinned in
     `tests/schemaCollationBin.test.js`.
-  - **Not in this slice:** nothing deletes dead rows yet (expired access
-    tokens, the tokens of a revoked grant) — a sweep that keeps the theft
-    signal (§12, P1a-1) comes with the connections page. `/mcp` does not take
-    these tokens until P1b: a token issued today opens nothing.
+  - **Not in this slice:** the sweep of dead rows (P1a-4a). `/mcp` does not
+    take these tokens until P1b: a token issued today opens nothing.
 - **P1a-3a — the consent pane** (`public/mcpConnect.html`, registry item
   `mcpConnect`; `routes/api.mcpOauthConsent.js`: `GET /api/mcp-oauth/request/:id`
   and `POST /api/mcp-oauth/consent`; `services/mcpOauthNotice.js`). As §7.2,
@@ -858,7 +855,7 @@ account mail is (`ref/plans.md`).
   - The mobile survey opens the pane by its deep link with a worst-case
     fixture (`panel:mcpConnectDiv:request`).
   - **Not in this slice:** `consent-dev` (P1c, with the level); the shell's
-    `frame-ancestors` header (P1a-4). The manual chapter is written when the
+    `frame-ancestors` header (P1a-4a). The manual chapter is written when the
     setting is first turned on. While dark, a superuser does see the unplaced
     "Connect an AI app" item (All, the palette); it says to start from the AI
     app and calls nothing.
@@ -989,6 +986,96 @@ account mail is (`ref/plans.md`).
   - **Still owed before the connector opens to staff** (not before it opens
     to superusers): a password confirmation of their own on the consent
     POST — `verifyOwnPassword` is the check to use.
+
+- **P1a-4a — connections end with the password, the daily sweep, and who may
+  frame the shell** (no page; the connections page is P1a-4b).
+  - **A new password, or a disabled account, ends that person's connections.**
+    `revokeUserGrants(db, userId, reason, by)` in `services/mcpOauthTokens.js`
+    reads the person's live grants, then locks each by its primary key and
+    ends it through `revokeGrant`, in one transaction (the same first lock
+    as a refresh or a code exchange; a locking read by `user_id` deadlocked
+    with a refresh that was itself revoking the grant — review; a deadlock
+    all the same is re-run once); `lib/mcpOauthUserRevoke.js`
+    `endConnections(req, userId, reason)` calls it and writes ONE
+    `admin_audit_log` row (tool `mcpOauth`, status `grants_revoked`: reason,
+    user, grant ids) when anything ended. Callers: `/auth/reset-password`
+    (`by` NULL — a public link), `/api/auth/change-password`, Admin → Users
+    set-password (all `password_change`); Disable, and an edit that takes
+    Access from authorized to anything else (`user_disabled`). An unrelated
+    edit, and Enable, touch nothing.
+  - **Order: the connections end BEFORE the route's own UPDATE**, and a
+    failure there fails the request with the password or the account as it
+    was. The other order can END with the old password gone and what it
+    approved still working (the second step failed); this one can only end
+    with connections closed for a change that then failed — a reconnect.
+    They are two transactions, not one: the routes' own statements run on
+    the pool.
+  - **What this does not do — owed before `/mcp` takes these tokens (P1b):**
+    it ends the connections that EXIST. A sign-in made with the old password
+    is still a sign-in afterwards — a staff login lasts up to 24 hours, a
+    superuser's step-up 15 minutes — and the consent route accepts either,
+    so a connection can still be approved after the change by whoever held
+    one (the approval mails the person and IT, as every new connection
+    does). The fix is a password-changed time on the user that the consent
+    route checks, inside `approveRequest`'s transaction, against when the
+    login and the step-up were issued; it also closes the instant between
+    this slice's two transactions.
+  - It runs whatever `mcp_oauth_enabled` says: a connection made while the
+    setting was on does not come back to life when it is turned on again.
+  - A disabled person's grant was already refused at its next token request
+    (`grantProblem`, reason `user_disabled`); ending it at the moment of the
+    edit makes the record say so then and clears the ciphertext at rest.
+  - **The daily sweep** (`services/mcpOauthSweep.js`; internal function
+    `mcp_oauth_sweep`, hidden, denied to `/c/` links; recurring job "MCP OAuth
+    Sweep", 07:20 UTC, `max_attempts` 1 — tomorrow's run is the retry).
+    What goes: token ciphertext an hour past its 60-second window (the row
+    stays); access tokens, and codes never exchanged, a day past expiry;
+    every token of a grant ended more than 30 days ago; declined sign-in
+    requests a day old. One decision does change: `/oauth/revoke` does not
+    look at expiry, so a client disconnecting with only a long-expired
+    access token ends its grant before the sweep and nothing after
+    (accepted: clients revoke with the refresh token). What never goes: a spent code or refresh token of a
+    live grant, however old — presenting it again is the theft signal — and
+    any grant, level, call-log row, or approved request. Each rule reads a
+    batch of ids without a lock and acts on them by primary key (2,000 ids,
+    ten rounds), so it locks only the rows it changes — a plain UPDATE over
+    the unindexed ciphertext column locked every row it scanned and
+    deadlocked with a refresh in review; a deadlock all the same re-runs
+    that statement once. Idempotent: two runs at once, or one cut short,
+    are harmless. A failure throws:
+    only a throw fails the job and alerts.
+  - **The migration runs AFTER the deploy** — the one exception here to SQL
+    → backend, because nothing in the code reads what it writes, and a job
+    row whose function the live backend does not register fails at its
+    first tick and pages IT. `scripts/mcpOauthP1a4Migrate.js --apply`
+    refuses, writing nothing, until the live commit registers
+    `mcp_oauth_sweep`; then it rewrites the `successor_enc` column comment
+    (comment only) and adds the one job row. Until it runs, nothing is
+    swept — harmless while the connector is dark.
+  - **Framing** (`lib/shellFraming.js`): `public/index.html` and
+    `public/mcpConnect.html` are sent with `Content-Security-Policy:
+    frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. Decided by
+    the FILE being sent, by the two senders of a file of `public/` —
+    `publicStatic()` and `publicPage`, moved out of `server.js` into that
+    module so the test runs the code production runs — never
+    by the request path, which has more spellings that reach the shell
+    than a list can hold (`/`, `/index`, percent-encoding, doubled slashes;
+    `routes/pageLanding.js` guards against the same thing). Nothing frames
+    the shell today (checked: no route or page of ours does). Only these
+    two files: the booking widget and external
+    forms are meant to be framed by other sites; the other panes are left
+    as they were (`ref/plans.md`).
+  - **Not in this slice:** the connections page, and a superuser's controls
+    for the setting and the approved lists (P1a-4b). **The idle emails** of
+    §7.3 (a week before an unused connection ends, and when it has): the
+    30 idle days themselves are enforced already — a refresh token unused
+    that long has expired — but nothing warns, and the grant row is not
+    marked ended. They belong with P1b: until `/mcp` takes these tokens,
+    every connection is idle.
+  - Known and left: a long-lived connection keeps one spent refresh row per
+    refresh (about 24 a day for a client refreshing hourly); pruning the
+    chain safely needs a rule for how old a replay can still be a signal
+    (`ref/plans.md`).
 
 ### Review record
 

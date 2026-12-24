@@ -175,7 +175,7 @@ describe('server.js', () => {
   test('starts the first load at boot — after the host middleware is mounted, before static, not awaited, before listen', () => {
     const mount = at('app.use(require("./routes/pageLanding").pageHostMiddleware());');
     const prime = at('for (const t of tenant.all()) require("./lib/publicHosts").prime(t);');   // per registry tenant, each named (tenancy T3)
-    const stat = at('express.static(path.join(__dirname, "public"), {');
+    const stat = at('app.use(publicFiles.publicStatic());');
     const listen = at('app.listen(PORT, () => {');
     expect(mount).toBeLessThan(prime);
     expect(prime).toBeLessThan(stat);

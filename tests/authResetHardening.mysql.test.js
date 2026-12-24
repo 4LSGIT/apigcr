@@ -9,6 +9,10 @@
 // the guard is still needed); the rest prove the route no longer lets a
 // non-text token, or anything not shaped like a token, near the statement.
 //
+// Since MCP OAuth P1a-4 a new password ends the account's AI-app connections
+// in a transaction, so the routes get a POOL (as in production) and this twin
+// builds the six mcp_* tables and admin_audit_log too.
+//
 // users is built from ref/database.sql as it stands. Every name, address and
 // token is made up; tokens are minted at run time.
 const fs = require('fs');
@@ -35,14 +39,27 @@ function usersDdl() {
 }
 
 suite('the reset route on a real engine', () => {
-  let conn; let server; let base; let tokenA; let tokenD;
+  let conn; let pool; let server; let base; let tokenA; let tokenD;
+  const MCP = require('../scripts/mcpOauthP1a1Migrate');
   const hashOf = async (u) => (await conn.query('SELECT password_hash AS h FROM users WHERE user = ?', [u]))[0][0].h;
 
   beforeAll(async () => {
     conn = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     await conn.query("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");   // production's relaxed mode
+    pool = mysql.createPool({ ...TWIN.config, timezone: 'Z', connectionLimit: 3 });
+    pool.on('connection', (c) => c.query("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION', innodb_lock_wait_timeout = 10"));
+    for (const t of [...MCP.TABLES.slice().reverse(), 'admin_audit_log']) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);
+    for (const { sql } of MCP.plan()) await conn.query(sql);
+    const audit = require('./helpers/commsArchiveSchema').schemaFor(['admin_audit_log']);
+    for (const sql of [...audit.creates, ...audit.alters]) await conn.query(sql);
   });
-  afterAll(async () => { if (conn) await conn.end(); });
+  afterAll(async () => {
+    if (conn) {
+      for (const t of [...MCP.TABLES.slice().reverse(), 'admin_audit_log']) await conn.query(`DROP TABLE IF EXISTS \`${t}\``);
+      await conn.end();
+    }
+    if (pool) await pool.end();
+  });
 
   beforeEach(async () => {
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
@@ -60,10 +77,11 @@ suite('the reset route on a real engine', () => {
     jest.resetModules();
     const app = express();
     app.use(express.json());
-    app.use((req, _res, next) => { req.db = conn; next(); });
+    app.use((req, _res, next) => { req.db = pool; next(); });
     app.use(require('../routes/auth.password'));
     await new Promise((r) => { server = http.createServer(app).listen(0, '127.0.0.1', r); });
     base = `http://127.0.0.1:${server.address().port}`;
+    for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'admin_audit_log']) await conn.query(`DELETE FROM ${t}`);
   });
   afterEach(async () => { await new Promise((r) => server.close(r)); });
 
@@ -104,6 +122,24 @@ suite('the reset route on a real engine', () => {
     const [[row]] = await conn.query('SELECT reset_token, reset_expires FROM users WHERE user = 6');
     expect(row).toEqual({ reset_token: null, reset_expires: null });
     expect(await reset(tokenA)).toBe(400);
+  });
+
+  test('THE ROUTE: the reset ends that account\'s AI-app connections and nobody else\'s, and says so in the audit log', async () => {
+    const [c] = await conn.query("INSERT INTO mcp_clients (client_id, client_name, redirect_uris, fetched_at) VALUES ('https://ai.example.test/client.json', 'Example AI', '[]', UTC_TIMESTAMP())");
+    const grant = async (user) => (await conn.query(
+      "INSERT INTO mcp_grants (user_id, mcp_client_id, redirect_uri, resource, host, jwt_version) VALUES (?, ?, 'https://ai.example.test/cb', 'https://app.example.test/mcp', 'app.example.test', 1)", [user, c.insertId]))[0].insertId;
+    const mine = await grant(6); const theirs = await grant(7);
+    await conn.query("INSERT INTO mcp_tokens (token_hash, kind, grant_id, expires_at, spent_at, successor_enc, successor_until) VALUES (REPEAT('a', 64), 'refresh', ?, UTC_TIMESTAMP() + INTERVAL 1 DAY, UTC_TIMESTAMP(), 'ENCv1:x', UTC_TIMESTAMP() + INTERVAL 1 MINUTE)", [mine]);
+
+    expect(await reset(tokenA)).toBe(200);
+
+    const [rows] = await conn.query('SELECT id, revoked_at IS NOT NULL AS ended, revoked_reason, revoked_by FROM mcp_grants ORDER BY id');
+    expect(rows).toEqual([{ id: mine, ended: 1, revoked_reason: 'password_change', revoked_by: null }, { id: theirs, ended: 0, revoked_reason: null, revoked_by: null }]);
+    expect((await conn.query('SELECT successor_enc FROM mcp_tokens'))[0]).toEqual([{ successor_enc: null }]);
+    const [audit] = await conn.query("SELECT tool, user_id, status, details FROM admin_audit_log WHERE status = 'grants_revoked'");
+    expect(audit).toHaveLength(1);
+    expect([audit[0].tool, audit[0].user_id]).toEqual(['mcpOauth', null]);
+    expect(typeof audit[0].details === 'string' ? JSON.parse(audit[0].details) : audit[0].details).toEqual({ reason: 'password_change', user: 6, grants: [mine] });
   });
 
   // ── forgot-password stores its token only if the reset address is still the

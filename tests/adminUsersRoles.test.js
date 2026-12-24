@@ -61,13 +61,14 @@ const HOSTED = { address: ['desk@hosted.example.test'], domain: ['hosted.example
 
 function makeDb(seed) {
   const users = seedUsers();
-  if (seed) seed(users);
   const calls = [];
-  return {
+  const d = {
     users, calls,
     query: async (sql, params = []) => {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       calls.push({ sql: s, params });
+      const g = d.g.handle(s, params); if (g) return g;
+      if (/^UPDATE users SET /.test(s)) d.order.push('users');
       if (/jwt_api_audit_log|admin_audit_log/.test(s)) return [{ affectedRows: 1 }];
       if (/^SELECT user, username, user_auth, roles, task_remind_freq, email, recovery_email FROM users WHERE user = \?$/.test(s) ||
           /^SELECT user, user_auth, roles, email, recovery_email FROM users WHERE user = \?$/.test(s)) {
@@ -84,6 +85,9 @@ function makeDb(seed) {
       throw new Error('unscripted query: ' + s);
     },
   };
+  d.g = require('./helpers/grantsFake').grantsFake(d);   // d.grants, d.order, a transaction's connection
+  if (seed) seed(users, d);
+  return d;
 }
 
 function call(method, urlPath, { as = 6, roles = ['it', 'admin', 'form_dev', 'su'], body, seed } = {}) {
@@ -495,5 +499,64 @@ describe('a superuser\'s reset address is checked at elevation and when their st
   test('disabled while given su: nothing is elevated yet — the check comes at enable', async () => {
     const off = (users) => Object.assign(users.get(2), { user_auth: 'disabled', email: 'vs@4lsg.com' });
     expect((await call('PATCH', '/api/admin/users/2', { body: { roles: ['staff', 'su'] }, seed: off })).status).toBe(200);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MCP OAuth P1a-4: a person's AI-app connections end with their password or
+// their account (lib/mcpOauthUserRevoke.js). The statements on a real engine:
+// tests/mcpOauthP1a4.mysql.test.js.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('AI-app connections end when an admin sets a password or disables the account', () => {
+  const two = (_u, d) => d.grants.push(
+    { id: 11, user_id: 2, revoked_at: null }, { id: 12, user_id: 2, revoked_at: null },
+    { id: 13, user_id: 3, revoked_at: null }, { id: 14, user_id: 2, revoked_at: 'before', revoked_reason: 'user' });
+  const state = (db) => db.grants.map((g) => [g.id, g.revoked_reason || null, g.revoked_by ?? null]);
+  const audit = (db) => db.calls.filter((c) => /^INSERT INTO admin_audit_log/.test(c.sql) && c.params.includes('grants_revoked'));
+
+  test('set-password: that person\'s live connections end first, by the admin, and nobody else\'s', async () => {
+    const r = await call('POST', '/api/admin/users/2/set-password', { body: { password: 'a new password' }, seed: two });
+    expect(r.status).toBe(200);
+    expect(state(r.db)).toEqual([[11, 'password_change', 6], [12, 'password_change', 6], [13, null, null], [14, 'user', null]]);
+    expect(r.db.order).toEqual(['grants:2', 'users']);
+    expect(r.db.tx).toEqual({ begun: 1, committed: 1, rolledBack: 0 });
+    expect(audit(r.db)).toHaveLength(1);
+    expect(JSON.parse(audit(r.db)[0].params.find((p) => typeof p === 'string' && p.startsWith('{')))).toEqual({ reason: 'password_change', user: 2, grants: [11, 12] });
+  });
+
+  test('disable (the button and the Edit form): ended as user_disabled, before the row changes', async () => {
+    const a = await call('POST', '/api/admin/users/2/disable', { seed: two });
+    expect(a.status).toBe(200);
+    expect(state(a.db).slice(0, 3)).toEqual([[11, 'user_disabled', 6], [12, 'user_disabled', 6], [13, null, null]]);
+    expect(a.db.order).toEqual(['grants:2', 'users']);
+    const b = await call('PATCH', '/api/admin/users/2', { body: { user_auth: 'disabled' }, seed: two });
+    expect(b.status).toBe(200);
+    expect(state(b.db).slice(0, 3)).toEqual([[11, 'user_disabled', 6], [12, 'user_disabled', 6], [13, null, null]]);
+    expect(b.db.order).toEqual(['grants:2', 'users']);
+  });
+
+  test('nothing to end → nothing audited; and no other edit touches the connections', async () => {
+    const none = await call('POST', '/api/admin/users/2/set-password', { body: { password: 'a new password' } });
+    expect([none.status, audit(none.db).length, none.db.order]).toEqual([200, 0, ['grants:2', 'users']]);
+    for (const body of [{ user_fname: 'Renamed' }, { user_auth: 'authorized' }, { roles: ['staff'] }]) {
+      const r = await call('PATCH', '/api/admin/users/2', { body, seed: two });
+      expect(r.status).toBe(200);
+      expect(r.db.order.filter((o) => o.startsWith('grants'))).toEqual([]);
+      expect(state(r.db).slice(0, 2)).toEqual([[11, null, null], [12, null, null]]);
+    }
+  });
+
+  test('the connections cannot be ended → the password and the account are left as they were', async () => {
+    const broken = (u, d) => { two(u, d); d.g.failNext = new Error('db down'); };
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [m, p, body] of [['POST', '/api/admin/users/2/set-password', { password: 'a new password' }],
+      ['POST', '/api/admin/users/2/disable', undefined], ['PATCH', '/api/admin/users/2', { user_auth: 'disabled' }]]) {
+      const r = await call(m, p, { body, seed: broken });
+      expect(r.status).toBe(500);
+      expect(updates(r.db)).toEqual([]);
+      expect(r.db.tx.committed).toBe(0);
+    }
+    quiet.mockRestore();
   });
 });

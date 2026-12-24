@@ -202,38 +202,19 @@ for (const t of tenant.all()) require("./lib/publicHosts").prime(t);
 // With MASTER_DATABASE unset this keeps a function and nothing ever calls it.
 const tenantRegistry = require("./lib/tenantRegistry");
 tenantRegistry.onAdded((t) => require("./lib/publicHosts").prime(t));
-app.use(
-  express.static(path.join(__dirname, "public"), {
-    setHeaders: (res, path, stat) => {
-      if (path.endsWith(".js")) {
-        res.set("Content-Type", "application/javascript");
-      } else if (path.endsWith(".css")) {
-        res.set("Content-Type", "text/css");
-      }
-      // Page HTML must always be revalidated. express.static's default of
-      // `public, max-age=0` already forces a conditional GET, but `public` allows
-      // a shared proxy to hold a copy — `private, no-cache` removes that whole
-      // class of "I refreshed and still got the old page".
-      if (path.endsWith(".html")) {
-        res.set("Cache-Control", "private, no-cache, must-revalidate");
-      }
-    },
-  })
-);
+// The two senders of a file of public/ — the static middleware here and the
+// `/:page` route below — live in lib/shellFraming.js, with the headers they
+// set: the shell and the AI-app consent pane may be framed only by this
+// origin, decided by the file sent. This file sends no file itself
+// (tests/shellFraming.test.js).
+const publicFiles = require("./lib/shellFraming");
+app.use(publicFiles.publicStatic());
 
 
 const routesPath = path.join(__dirname, "routes");
 
-app.get("/:page", (req, res, next) => {
-  const filePath = path.join(__dirname, "public", req.params.page + ".html");
-  if (fs.existsSync(filePath)) {
-    // Same rule as express.static above: HTML is always revalidated.
-    return res.sendFile(filePath, {
-      headers: { "Cache-Control": "private, no-cache, must-revalidate" },
-    });
-  }
-  next(); // continue to normal routes if file doesn’t exist
-});
+// /name → public/name.html, when there is one; otherwise on to the routes.
+app.get("/:page", publicFiles.publicPage);
 
 // The request's database: its tenant's main pool. For the one implicit tenant
 // that is the very pool this file used to hold. A request whose tenant has no

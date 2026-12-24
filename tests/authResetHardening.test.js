@@ -49,7 +49,9 @@ function makeDb() {
         }
       }
       d.statements.push([f, params]);
-      if (/^INSERT INTO jwt_api_audit_log/.test(f)) return [{}, []];
+      const g = d.g.handle(f, params); if (g) return g;
+      if (f.startsWith('UPDATE users SET password_hash = ?')) d.order.push('password');
+      if (/^INSERT INTO (jwt_api_audit_log|admin_audit_log)/.test(f)) return [{}, []];
       if (f.startsWith('SELECT user, username FROM users WHERE reset_token = ?')) return [params[0] === GOOD ? [{ user: 7, username: 'staff.person' }] : [], []];
       if (f.startsWith('UPDATE users SET password_hash = ?')) return [{ affectedRows: 1 }, []];
       if (f.startsWith('SELECT user, username, email')) return [[], []];
@@ -58,6 +60,7 @@ function makeDb() {
       throw new Error('unexpected SQL: ' + f.slice(0, 100));
     },
   };
+  d.g = require('./helpers/grantsFake').grantsFake(d);
   return d;
 }
 
@@ -207,5 +210,33 @@ describe('the reset columns leave by no other door', () => {
       const reads = src.split('\n').filter((l) => /SELECT\s+(?:u\.)?\*\s+FROM\s+users\b/i.test(l)).length;
       expect((src.match(/stripUser\(/g) || []).length - 1).toBeGreaterThanOrEqual(reads);   // minus its definition
     }
+  });
+});
+
+// MCP OAuth P1a-4 (lib/mcpOauthUserRevoke.js). Real statements: tests/mcpOauthP1a4.mysql.test.js.
+describe('a password reset ends the AI-app connections made under the old one', () => {
+  const seed = () => db.grants.push({ id: 31, user_id: 7, revoked_at: null }, { id: 32, user_id: 8, revoked_at: null });
+  const state = () => db.grants.map((g) => [g.id, g.revoked_reason || null, g.revoked_by ?? null]);
+  const sqlOf = (re) => db.statements.filter(([f]) => re.test(f));
+
+  test('the account\'s own, by nobody (a public link), before the password is written', async () => {
+    seed();
+    const r = await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' });
+    expect(r.status).toBe(200);
+    expect(state()).toEqual([[31, 'password_change', null], [32, null, null]]);
+    expect(db.order).toEqual(['grants:7', 'password']);
+    const audit = sqlOf(/^INSERT INTO admin_audit_log/).filter(([, p]) => p.includes('grants_revoked'));
+    expect(audit).toHaveLength(1);
+    expect(audit[0][1]).toContain('mcpOauth');
+  });
+
+  test('a bad token ends nothing; a failure to end them leaves the password and the link alone', async () => {
+    seed();
+    expect((await post('/auth/reset-password', { token: 'B'.repeat(22), new_password: 'a new password' })).status).toBe(400);
+    expect([state()[0][1], db.order]).toEqual([null, []]);
+    db.g.failNext = new Error('db down');
+    expect((await post('/auth/reset-password', { token: GOOD, new_password: 'a new password' })).status).toBe(500);
+    expect(sqlOf(/^UPDATE users SET password_hash/)).toEqual([]);
+    expect(db.order).toEqual(['grants:7']);
   });
 });

@@ -835,7 +835,7 @@ describe('server.js source order', () => {
   });
 
   test('req.db is assigned where it always was — after the /:page fall-through, before the 500 observer — from the tenant', () => {
-    const page = idx('app.get("/:page", (req, res, next) => {');
+    const page = idx('app.get("/:page", publicFiles.publicPage);');
     const reqDb = idx('app.use((req, res, next) => {\n  req.db = tenantDb.getDb(req.tenant);\n  next();\n});');
     const observer = idx('app.use(require("./lib/responseObserver")());');
     const errors = idx('app.use(require("./lib/errorMiddleware")());');

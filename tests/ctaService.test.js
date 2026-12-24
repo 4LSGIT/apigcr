@@ -152,7 +152,7 @@ describe('eligibility — layered filter (§4)', () => {
     expect(registry.start_workflow.__meta.workflowOnly).toBe(true);
     expect(cta.isCtaEligible('start_workflow')).toBe(true);
     // the seeded denylist (+ the S2 ruling's three)
-    expect(cta.CTA_FN_DENYLIST).toEqual(['transform', 'wait_until_time', 'cta_expiry_sweep', 'decision_timeout_cleanup', 'set_test_var', 'create_cta', 'comms_archive_sweep', 'comms_archive_media_sweep', 'comms_archive_verify', 'phone_outbound_sync', 'comms_transcribe_sweep', 'comms_summarize_sweep', 'sms_consent_sync', 'video_watch_status', 'mail_event_ingest', 'mail_bounce_digest', 'tracking_domain_check', 'email_case_match', 'email_attachments_digest', 'followup_sweep', 'followup_digest', 'intake_petition', 'inbound_since']);
+    expect(cta.CTA_FN_DENYLIST).toEqual(['transform', 'wait_until_time', 'cta_expiry_sweep', 'decision_timeout_cleanup', 'set_test_var', 'create_cta', 'comms_archive_sweep', 'comms_archive_media_sweep', 'comms_archive_verify', 'phone_outbound_sync', 'comms_transcribe_sweep', 'comms_summarize_sweep', 'sms_consent_sync', 'video_watch_status', 'mail_event_ingest', 'mail_bounce_digest', 'tracking_domain_check', 'email_case_match', 'email_attachments_digest', 'followup_sweep', 'followup_digest', 'intake_petition', 'inbound_since', 'mcp_oauth_sweep']);
     expect(registry.wait_until_time.__meta.controlFlow).toBeUndefined(); // flagless by design
     expect(cta.isCtaEligible('wait_until_time')).toBe(false);
     // S2 ruling: each is a real meta-bearing registry function that ONLY the

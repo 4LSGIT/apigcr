@@ -169,6 +169,9 @@ const CTA_FN_DENYLIST = Object.freeze([
   // Payment-failed pause: a public link has no use for a read, and this one
   // returns a client's texts and call summaries.
   'inbound_since',
+  // MCP OAuth P1a-4: deletes dead connector token rows — engine plumbing
+  // driven by its daily job, never a public link.
+  'mcp_oauth_sweep',
 ]);
 
 /** Chromium-backed functions: eligible, but a public repeatable link fans out load. */
