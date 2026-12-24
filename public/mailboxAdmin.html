@@ -371,6 +371,12 @@
             <label class="check" id="mb-clear-wrap" hidden style="margin-top:6px"><input type="checkbox" id="mb-clear"> Clear the stored secret</label>
           </div>
         </div>
+        <!-- YisraCase's own login at the mail host. Shown by syncOwnLogin(). -->
+        <div class="fld" id="mb-own-login" hidden>
+          <span class="yc-flabel">YisraCase's own login</span>
+          <button class="btn small" type="button" id="mb-own-login-btn"></button>
+          <span class="yc-hint" id="mb-own-login-state" role="status" aria-live="polite"></span>
+        </div>
       </div>
 
       <div class="form-section">
@@ -427,6 +433,7 @@ const state = {
   creds: [],        // GET /api/email-credentials
   refsLoaded: false,
   editing: null,    // null = create; else the row being edited
+  loginBusy: false, // an own-login call is running (Save waits for it)
   colorNone: false, // the open form's box has no colour and the picker is untouched
   grantsFor: null,  // mailbox row whose grants are open
   grants: [],
@@ -687,6 +694,7 @@ async function openForm(row) {
     : 'Write-only — stored encrypted, never shown again. Can be set later.';
   E('mb-secret-hint').classList.remove('warn');
   renderCredOptions(row ? row.send_credential_id : null);
+  syncOwnLogin();
   E('mb-ingest').checked = row ? !!row.ingest_enabled : true;
   renderFolders(row ? row.ingest_folders : DEFAULT_FOLDERS);
   E('mb-active-section').hidden = !row;
@@ -698,6 +706,69 @@ async function openForm(row) {
   syncTypeSections();
   E('mb-backdrop').classList.add('open');
   E('mb-address').focus();
+}
+
+// ── YisraCase's own login (POST /api/mailboxes/:id/provider-login) ──
+/** The button and its line, for the row in the form. `said` = what a call answered. */
+function syncOwnLogin(said) {
+  const row = state.editing;
+  const p = state.su && row ? row.provider_login : null; // null = an alias box, or a host YisraCase has no driver for
+  E('mb-own-login').hidden = !p;
+  if (!p) return;
+  E('mb-own-login-btn').disabled = state.loginBusy;
+  E('mb-own-login-btn').textContent = p.own_login ? 'Renew the login' : 'Give YisraCase its own login';
+  E('mb-own-login-state').textContent = said || (p.own_login
+    ? `YisraCase reads this mailbox with a login of its own (${row.imap_user}), so the mailbox's password can be changed without affecting that.`
+    : `YisraCase reads this mailbox with the mailbox's own login. If its password is changed, YisraCase stops reading it. With a login of its own at ${p.provider}, it keeps going.`);
+}
+
+/** Connection edits not saved yet: the call would act on the stored ones. */
+function connectionEdited(row) {
+  return hostOrPortChanged() || E('mb-user').value.trim() !== (row.imap_user || '')
+    || !!E('mb-secret').value || E('mb-clear').checked
+    || E('mb-cred').value !== (row.send_credential_id == null ? '' : String(row.send_credential_id));
+}
+
+async function adoptOwnLogin() {
+  const row = state.editing;
+  if (!row || !row.provider_login) return;
+  showFormError('');
+  if (connectionEdited(row)) {
+    return showFormError('Save or undo your changes to the connection and the send credential first.');
+  }
+  if (!confirm(`${row.provider_login.own_login ? 'Renew' : 'Set up'} YisraCase's own login for ${row.address}?\n\n`
+    + `YisraCase makes a new login at ${row.provider_login.provider}, tests it, and then signs in with it from now on. `
+    + (row.provider_login.own_login ? 'The login it uses now keeps working until then. ' : '')
+    + 'A login YisraCase made earlier is then removed; any other login on the mailbox is left as it is. '
+    + 'The mailbox\'s own password does not change.')) return;
+  state.loginBusy = true;
+  E('mb-save').disabled = true;
+  syncOwnLogin('Setting up the login and testing it. This can take a minute or two…');
+  let said;
+  try {
+    const data = await api(`/api/mailboxes/${encodeURIComponent(row.id)}/provider-login`, 'POST', {});
+    // The row behind the form is what Save compares with: left stale, an
+    // untouched Save would send the OLD login back.
+    Object.assign(row, data.mailbox, { access: row.access });
+    said = `Done. YisraCase now reads this mailbox as ${data.login.imap_user}. `
+      + (data.login.sender === 'repointed' ? 'It sends with that login too.' : 'Sending was left as it was.')
+      + (data.login.reason ? ` ${data.login.reason}` : '')
+      + (data.login.note ? ` ${data.login.note}` : '');
+    if (state.editing === row) {
+      E('mb-user').value = row.imap_user;
+      E('mb-secret').placeholder = '(unchanged)';
+      E('mb-clear-wrap').hidden = false;
+    }
+    renderList();
+    toast('Login set up');
+  } catch (err) {
+    if (state.editing === row) showFormError(err.message || 'The login could not be set up');
+    else toast('The login could not be set up');
+  } finally {
+    state.loginBusy = false;
+    E('mb-save').disabled = false;
+    syncOwnLogin(state.editing === row ? said : undefined);
+  }
 }
 
 /** The preview beside the picker: the hub's dot for it (shaded if it needs to be). */
@@ -842,6 +913,7 @@ function buildAliasBody() {
 }
 
 async function saveForm() {
+  if (state.loginBusy) return; // Enter gets here without the button
   showFormError('');
   let body;
   try {
@@ -1078,6 +1150,7 @@ function init() {
     if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); saveForm(); }
   });
   E('mb-save').addEventListener('click', saveForm);
+  E('mb-own-login-btn').addEventListener('click', adoptOwnLogin);
   E('mb-cancel').addEventListener('click', closeForm);
   E('mb-backdrop').addEventListener('click', (e) => { if (e.target === E('mb-backdrop')) closeForm(); });
   document.addEventListener('keydown', (e) => {

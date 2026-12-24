@@ -89,6 +89,7 @@ describe('proposable', () => {
       ['GET', '/db-jwt', 'staff'], ['POST', '/process-job/:id', 'staff'], ['_ALL', '/process-jobs', 'staff'], ['POST', '/process-domain-event/:id', 'staff'],
       ['POST', '/process-hook-execution/:id', 'staff'], ['_ALL', '/mailbox-ingest', 'staff'], ['POST', '/test-advance/:executionId', 'staff'],
       ['POST', '/workflows/test-step', 'staff'],
+      ['POST', '/api/mailboxes/:id/provider-login', 'staff'],
     ];
     for (const [m, p, c] of closed) {
       expect([m, p, classify({ method: m, path: p, authClass: c }).proposable]).toEqual([m, p, false]);
@@ -109,6 +110,7 @@ describe('proposable', () => {
   test('prefix rules do not swallow look-alike paths', () => {
     expect(staff('POST', '/api/hooks')).toMatchObject({ proposable: true });          // /hooks is the receiver; /api/hooks the editor
     expect(staff('POST', '/api/authors')).toMatchObject({ proposable: true });
+    expect(staff('POST', '/api/mailboxes/:id/labels/snapshot')).toMatchObject({ proposable: true });
     expect(staff('POST', '/api/internal-notes')).toMatchObject({ proposable: true });
     expect(staff('GET', '/api/credentials-usage')).toMatchObject({ autoGet: true });
   });
@@ -166,7 +168,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^\\S+ \\/hooks(\\/|$)', '^\\S+ \\/webhooks(\\/|$)', '^\\S+ \\/auth(\\/|$)',
       '^\\S+ \\/login$', '^\\S+ \\/api\\/auth(\\/|$)', '^\\S+ \\/api\\/impersonation(\\/|$)',
       '^\\S+ \\/api\\/assistant(\\/|$)', '^\\S+ \\/api\\/casey(\\/|$)', '^\\S+ \\/api\\/readonly(\\/|$)',
-      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
+      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
     ]);
   });
   test('secret returning', () => {

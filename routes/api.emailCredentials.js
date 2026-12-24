@@ -64,6 +64,7 @@ const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const { encrypt, decrypt, isEncrypted } = require('../lib/credentialCrypto');
 const emailService = require('../services/emailService');
 const { validateSignatures, coerceSignature } = require('../lib/signatureValidation');
+const { SMTP_REQUIRED, missingSmtpField, smtpPassProblem, validateBulkState } = require('../services/emailCredentialRules');
 const gmailAdapter = require('../services/adapters/email/gmail');
 
 const TOOL = 'connections';
@@ -88,7 +89,6 @@ const ALL_COLUMNS = [
 
 // Per-provider required fields. Always required: email, provider, from_name.
 const BASE_REQUIRED = ['email', 'provider', 'from_name'];
-const SMTP_REQUIRED = ['smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass'];
 const GMAIL_REQUIRED = ['credential_id'];
 
 function requiredForProvider(provider) {
@@ -199,56 +199,6 @@ function finalBulkState(body, existing, finalProvider) {
     events_driver: keepIfBulk('events_driver'),
     driver_config: keepIfBulk('driver_config'),
   };
-}
-
-/**
- * T1 rules for bulk_ok / events_driver / driver_config on the FINAL state.
- * `id` = the row being saved (null on create). → null, or { status, message }.
- */
-async function validateBulkState(db, { id, provider, smtp_host, smtp_user }, st) {
-  if (st.events_driver != null && !emailService.VALID_EVENTS_DRIVERS.includes(st.events_driver)) {
-    return { status: 400, message: `events_driver must be one of: ${emailService.VALID_EVENTS_DRIVERS.join(', ')} (or empty)` };
-  }
-  if (provider !== 'smtp' && (st.bulk_ok || st.events_driver != null || st.driver_config != null)) {
-    return { status: 400, message: 'bulk_ok, events_driver and driver_config are for SMTP senders only' };
-  }
-  if (!st.bulk_ok && (st.events_driver != null || st.driver_config != null)) {
-    return { status: 400, message: 'An events driver and configuration set are for bulk (marketing) senders only — tick Bulk, or clear them' };
-  }
-  const cfgProblem = emailService.validateDriverConfig(st.events_driver, st.driver_config);
-  if (cfgProblem) return { status: 400, message: cfgProblem };
-  if (provider !== 'smtp') return null;
-
-  // §5.2: no other row may share a bulk row's SMTP login — else the hub's
-  // budget (mailboxSendService.transportOf groups by host + user) would count
-  // newsletters, and a plain sender could leave through the marketing account.
-  const selfId = id == null ? 0 : Number(id);
-  if (st.bulk_ok) {
-    const [[other]] = await db.query(
-      `SELECT id FROM email_credentials
-        WHERE provider = 'smtp' AND smtp_host = ? AND smtp_user = ? AND id <> ? LIMIT 1`,
-      [smtp_host, smtp_user, selfId]
-    );
-    if (other) {
-      return { status: 400, message: `A bulk (marketing) sender cannot share its SMTP login with another sender — email_credentials ${other.id} uses the same host and user` };
-    }
-    if (id != null) {
-      const [[box]] = await db.query('SELECT id, address FROM mailboxes WHERE send_credential_id = ? LIMIT 1', [selfId]);
-      if (box) {
-        return { status: 400, message: `Mailbox ${box.id} (${box.address}) sends through this sender — re-point it (Admin → Mailboxes) before marking it bulk` };
-      }
-    }
-  } else {
-    const [[bulkRow]] = await db.query(
-      `SELECT id FROM email_credentials
-        WHERE provider = 'smtp' AND bulk_ok = 1 AND smtp_host = ? AND smtp_user = ? AND id <> ? LIMIT 1`,
-      [smtp_host, smtp_user, selfId]
-    );
-    if (bulkRow) {
-      return { status: 400, message: `That SMTP login belongs to a bulk (marketing) sender — email_credentials ${bulkRow.id}` };
-    }
-  }
-  return null;
 }
 
 /**
@@ -607,6 +557,12 @@ router.post('/api/email-credentials', superuserOnlyFor(TOOL), async (req, res) =
       return res.status(400).json({ status: 'error', message: sigErr });
     }
 
+    // Stored longer than the column it would be cut, and never decrypt again.
+    const passErr = typeof body.smtp_pass === 'string' && body.smtp_pass !== '' ? smtpPassProblem(body.smtp_pass) : null;
+    if (passErr) {
+      return res.status(400).json({ status: 'error', message: passErr });
+    }
+
     // Gmail-specific credential validation. Same call is repeated on PUT.
     if (body.provider === 'gmail') {
       const credId = coerceField('credential_id', body.credential_id);
@@ -718,6 +674,12 @@ router.put('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, res
       return res.status(400).json({ status: 'error', message: sigErr });
     }
 
+    // Stored longer than the column it would be cut, and never decrypt again.
+    const passErr = typeof body.smtp_pass === 'string' && body.smtp_pass !== '' ? smtpPassProblem(body.smtp_pass) : null;
+    if (passErr) {
+      return res.status(400).json({ status: 'error', message: passErr });
+    }
+
     // For switching provider TO smtp, ensure the resulting state has
     // SMTP fields populated — either from the body OR from the existing
     // row. (Switching from gmail/pabbly to smtp without re-supplying
@@ -733,13 +695,12 @@ router.put('/api/email-credentials/:id', superuserOnlyFor(TOOL), async (req, res
         smtp_user: body.smtp_user ?? existing.smtp_user,
         smtp_pass: body.smtp_pass ?? existing.smtp_pass,
       };
-      for (const f of SMTP_REQUIRED) {
-        if (merged[f] === undefined || merged[f] === null || merged[f] === '') {
-          return res.status(400).json({
-            status: 'error',
-            message: `${f} is required when provider=smtp`,
-          });
-        }
+      const missing = missingSmtpField(merged);
+      if (missing) {
+        return res.status(400).json({
+          status: 'error',
+          message: `${missing} is required when provider=smtp`,
+        });
       }
     }
 

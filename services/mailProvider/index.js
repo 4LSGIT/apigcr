@@ -1,0 +1,56 @@
+// services/mailProvider/index.js
+//
+/**
+ * The mail-provider driver seam (ref/MAILBOX_SYSTEM_DESIGN.md D2 / D3 / S5).
+ *
+ * A driver talks to a mail host's ADMIN API to give YisraCase its own login on
+ * a mailbox. Using that login stays plain IMAP / SMTP: the transports never
+ * know a driver exists. A mailbox whose IMAP host no driver serves has none,
+ * and everything else about it works as before.
+ *
+ * DRIVER CONTRACT (provider-neutral names)
+ *   name, label                 'migadu', 'Migadu' (label = what staff read)
+ *   imapHosts                   the IMAP hosts it serves — how a row finds it
+ *   smtp {host, port, secure}   where its logins send
+ *   loginLocalFor(local, tail?) the local part of YisraCase's login for a mailbox;
+ *                               `tail` = a few characters that make another one
+ *   getMailbox(db, {domain, local})
+ *        → {address, logins: [{address, local}]}  (logins = extra logins on it)
+ *   ensureLogin(db, {domain, local, loginLocal, name, password})
+ *        → {address}   create it; one that exists is refused (PROVIDER_LOGIN_EXISTS),
+ *          its password never set. err.created / err.ambiguous = it is / may be there
+ *   removeLogin(db, {domain, local, loginLocal}) → {removed}
+ * Failures are providerCommon.providerError.
+ *
+ * REACH. The drivers are called by services/mailboxLoginService.js alone,
+ * behind a superuser route. Nothing under lib/internal_functions/ may wrap
+ * one: a provider call must stay out of reach of workflows, CTA links and
+ * Casey (tests/mailProvider.reach.test.js pins who requires these files).
+ */
+'use strict';
+
+const migadu = require('./migaduDriver');
+
+const DRIVERS = Object.freeze([migadu]);
+
+const lower = (v) => String(v == null ? '' : v).trim().toLowerCase();
+
+/** The driver serving this mailboxes row's IMAP host, or null. */
+function driverForMailbox(row) {
+  const host = lower(row && row.imap_host);
+  return DRIVERS.find((d) => d.imapHosts.includes(host)) || null;
+}
+
+/**
+ * For the superuser's mailbox read: does a driver serve this box, and does
+ * YisraCase already read it with a login of its own? No provider call, no
+ * secret. null = an alias box, or a host no driver serves.
+ */
+function loginState(row) {
+  if (!row || row.alias_of != null) return null;
+  const driver = driverForMailbox(row);
+  if (!driver) return null;
+  return { provider: driver.label, own_login: lower(row.imap_user) !== lower(row.address) };
+}
+
+module.exports = { driverForMailbox, loginState, DRIVERS };

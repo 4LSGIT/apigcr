@@ -163,6 +163,18 @@ describe('self-service: signatures and the default sender never offer the bulk r
   });
 });
 
+describe('the sender editor and the smtp_pass column (255)', () => {
+  const FITS = 'p'.repeat(158);     // the longest whose ciphertext is still 255 or less
+  test.each([['POST', '/api/email-credentials'], ['PUT', '/api/email-credentials/4']])('%s: one that would be cut is a 400 and not written; the longest that fits is', async (method, url) => {
+    const body = { email: 'new@firm.test', provider: 'smtp', from_name: 'N', smtp_host: 'h.test', smtp_port: 465, smtp_user: 'new' };
+    const bad = await call(method, url, { ...body, smtp_pass: `${FITS}p` });
+    expect([bad.status, bad.json.message]).toEqual([400, 'The SMTP password is too long to store']);
+    expect(currentDb.writes).toEqual([]);
+    expect((await call(method, url, { ...body, smtp_pass: FITS })).status).toBe(200);
+    expect(currentDb.writes[0].data.smtp_pass.length).toBeLessThanOrEqual(255);
+  });
+});
+
 describe('the diagnostic sender refuses the bulk row — with and without overrides', () => {
   test('public path: 400, nothing sent', async () => {
     const r = await call('POST', '/internal/email-test/send', { from_id: 17, to: 'x@y.test', subject: 's', text: 't' });

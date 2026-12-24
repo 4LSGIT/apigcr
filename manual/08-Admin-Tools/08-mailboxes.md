@@ -60,6 +60,70 @@ The table only says whether one is **set** or **missing**.
 - **Changing the host or port requires re-entering the secret** in the same
   save. Otherwise an edit could point a stored password at a different server.
 
+### YisraCase's own login
+
+A mailbox can have more than one login. When YisraCase signs in with the
+person's own password, changing that password stops YisraCase from reading and
+sending. For a mailbox hosted at **Migadu**, a superuser can give YisraCase a
+login of its own instead: Admin → Mailboxes → **Edit** → Connection →
+**Give YisraCase its own login**. It asks first, then takes up to a minute or
+two. (Boxes at other hosts, and send-as addresses, do not show the button.)
+
+What it does, in this order:
+
+1. Makes a new login on the mailbox at Migadu, named `yc-` and the mailbox's
+   name (`yc-shoshana@…`), with a long random password that nobody sees.
+2. Tests it: reads the mailbox, and signs in to send if sending moves too.
+3. Only then saves it here.
+4. Waits about 15 seconds, then removes at Migadu the logins **YisraCase made
+   earlier** on this mailbox: the one it used before, and any left by a press
+   that failed. It knows them by name (`yc-shoshana`, or `yc-shoshana-` and
+   four characters like `a1b2`), so do not give a login you make yourself such
+   a name.
+
+**A login someone made by hand is never removed**, even when YisraCase was
+signing in with it: a phone or another program may be using it too. The line
+under the button names it, so that you can remove it at Migadu if nothing else
+uses it. A login that another mailbox or sender here still signs in with is
+kept as well, and the line says who uses it.
+
+The mailbox's own password does not change, and mail already stored stays as
+it is.
+
+**Renew the login** (the same button on a mailbox that already has one) does
+the same again: it makes a fresh login, with a few random characters added to
+the name when the plain one is taken, and removes the old one after the new
+one is saved. The old login keeps working until then. A message being sent in
+those same seconds may fail once: send it again. The mailbox's next poll picks
+up anything a poll missed.
+
+**If it fails, YisraCase keeps the login it had** and the message says what
+went wrong. One exception: if the connection to the database drops at the very
+moment of saving, YisraCase may not be able to tell whether the new login was
+saved. The message then says so; reload the page and open the mailbox to see
+which login it shows. Both logins are left in place at Migadu, and IT gets an
+alert. IT is also told when a login that is no longer needed could not be
+removed at Migadu; the next successful press tries again.
+
+**Sending** moves to the new login as well when the box's send credential is
+its own: an SMTP sender at Migadu, for the same address, not a marketing
+sender and not used by another mailbox. Otherwise sending is left as it was
+and the line under the button says why. **A sender left alone that signs in
+with the mailbox's own password still stops when that password changes**,
+until the new one is entered in Connections → Email Senders.
+
+**Send-as addresses that share the sender** (the line names them) then send
+through the new login too. Whether Migadu lets it send as those addresses has
+not been proven: after pressing, **send a test message from each of them**.
+
+Only one press at a time runs on a mailbox; a second one is refused.
+
+**One-time setup:** a Connections credential for Migadu's admin API (type
+Basic: the Migadu admin's address and an API key; allowed URL
+`https://api.migadu.com/*`), chosen in YisraCase Config → System →
+Integrations → **Mail provider credential**. Until then the button says no
+credential is chosen.
+
 ## Folders
 
 Every folder listed is polled and **stored in full**. **Emit to rules**
@@ -231,7 +295,8 @@ in to that account (an Outlook or Apple Mail set up for IMAP opens several).
 If the error changes to something else partway through, the normal 10/20
 minutes apply again.
 
-Usual causes: a changed password (re-enter the secret), a misspelt folder, or
+Usual causes: a changed password (re-enter the secret, or on a Migadu box give
+YisraCase [its own login](#yisracases-own-login)), a misspelt folder, or
 the mail server down. An `INCOMPLETE_FETCH` error is usually harmless: the
 server answered a message with flag updates instead of its contents (someone
 was reading it at that moment), nothing was stored, and the next run fetches

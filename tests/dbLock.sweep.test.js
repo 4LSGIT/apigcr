@@ -227,6 +227,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       'services/courtDocFilingService.js',
       'services/fieldDefReconciler.js',
       'services/mailbox/mailboxIngestService.js',
+      'services/mailboxLoginService.js',
       'services/oauthService.js',
       'services/phoneConsentService.js',
       'services/phoneDeliveryService.js',
@@ -256,6 +257,7 @@ describe('3. who uses lib/dbLock, and no bare name anywhere', () => {
       ['routes/booking.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['routes/manage.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['services/courtDocFilingService.js', "conn, LOCK_BASE, 0, { alias: 'got' }"],
+      ['services/mailboxLoginService.js', 'conn, `mailbox-login:${id}`, 0'],
       ['services/oauthService.js', "lockConn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
       ['services/pipelineService.js', "conn, lockKey, LOCK_TIMEOUT_SECONDS, { alias: 'lockAcquired' }"],
     ]);

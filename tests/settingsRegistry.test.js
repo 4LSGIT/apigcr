@@ -211,6 +211,7 @@ describe('classification snapshot', () => {
     "lead_channel_field": "firm firm routing ui string",
     "lead_summary_to": "firm firm routing ui csv",
     "lead_workflow_ids": "firm firm routing ui csv",
+    "mail_provider_credential_id": "system system integrations ui credential",
     "mail_send_daily_budget": "system system platform ui json",
     "manage_allow_cancel": "firm firm booking ui bool",
     "manage_allow_rebook": "firm firm booking ui bool",

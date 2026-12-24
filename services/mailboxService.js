@@ -112,6 +112,7 @@ const { encrypt } = require('../lib/credentialCrypto');
 const grantContext = require('../lib/mcpGrantContext');
 const mailboxColor = require('../public/js/mailboxColor');
 const { rowIsSuperuser } = require('../lib/auth.superuser');
+const { loginState } = require('./mailProvider');
 
 // users.roles values whose holders READ every mailbox without a grant (S2;
 // design §1 "SU and SS see everything" — SS holds 'attorney'). READ ONLY.
@@ -481,9 +482,18 @@ function stripSecret(row) {
 }
 
 /**
+ * A row in the SU projection. `provider_login` (computed, no provider call, no
+ * secret): {provider, own_login} when a mail-provider driver serves the box —
+ * own_login = its IMAP login is not its address — else null.
+ */
+function shapeSuMailbox(r) {
+  return stripSecret({ ...shapeFlags(r), provider_login: loginState(r) });
+}
+
+/**
  * Mailboxes visible to a user, for GET /api/mailboxes.
  *   SU     → every mailbox, full projection (connection fields, has_secret,
- *            send credential, ingest config, grant_count).
+ *            send credential, ingest config, grant_count, provider_login).
  *   role   → (READ bypass, S2) every mailbox, PUBLIC projection — a role
  *            reader is not an SU — with can_read true and send/manage from
  *            their grant rows.
@@ -501,7 +511,7 @@ async function listMailboxesFor(db, userId) {
          LEFT JOIN mailboxes al ON al.id = m.alias_of
         ORDER BY m.address ASC`
     );
-    return { su: true, mailboxes: rows.map(r => stripSecret({ ...shapeFlags(r), access: fullAccess() })) };
+    return { su: true, mailboxes: rows.map(r => ({ ...shapeSuMailbox(r), access: fullAccess() })) };
   }
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid < 0) return { su: false, mailboxes: [] };
@@ -562,7 +572,7 @@ async function getMailbox(db, mailboxId, { su = false } = {}) {
           WHERE m.id = ? LIMIT 1`, [id])
     : await db.query(`SELECT ${PUBLIC_MAILBOX_SELECT} FROM mailboxes m WHERE m.id = ? LIMIT 1`, [id]);
   if (!row) throw httpError(404, 'Mailbox not found');
-  return stripSecret(shapeFlags(row));
+  return su ? shapeSuMailbox(row) : stripSecret(shapeFlags(row));
 }
 
 async function mailboxExists(db, mailboxId) {

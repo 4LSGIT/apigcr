@@ -686,6 +686,21 @@ async function walk(page, W, record) {
         await fr.evaluate(() => openForm(3)); await sleep(1000);
         await record('panel:usersDiv:edit-form', await measure(page, fr), await shot('panel_users_edit_form'));
       }
+      // Mailboxes → Edit on each mailbox a provider driver serves (the "own login" block under
+      // Login / Secret), fixtures/api/mailboxes.json — one with its own login, one long address
+      // without. Clicked bare, and the block must be showing: a surface that did not open fails.
+      if (id === 'mailboxesDiv' && fr) {
+        const rows = await fr.evaluate(() => state.rows.map((r, i) => (r.provider_login ? i : -1)).filter((i) => i >= 0));
+        if (rows.length < 2) throw new Error(`mailboxesDiv: ${rows.length} fixture mailbox(es) carry provider_login, want 2`);
+        for (const i of rows) {
+          await fr.evaluate((i) => openForm(state.rows[i]), i); await sleep(1000);
+          const seen = await fr.evaluate(() => { const b = document.getElementById('mb-own-login'); return !!b && !b.hidden && b.getBoundingClientRect().height > 0; });
+          if (!seen) throw new Error('mailboxesDiv: the own-login block is not showing in the editor');
+      await fr.evaluate(() => document.getElementById('mb-own-login').scrollIntoView({ block: 'center' })); await sleep(300);
+          await record(`panel:mailboxesDiv:editor-${i}`, await measure(page, fr), await shot('panel_mailboxes_editor_' + i));
+          await fr.evaluate(() => closeForm());
+        }
+      }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body
       // scrolls inside #content, so a wide table or a long identifier pushes

@@ -4250,3 +4250,33 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   undoes one layer of percent-encoding, as a server does. A provider that
   decodes twice is its own bug; noted so nobody assumes it is covered. Same
   for `..;/` (a path parameter some Java servers strip before resolving).
+
+## From the Migadu-native arc — M3 (2026-12-24) — deferred
+
+- **Mail hosted on OUR provider account for other firms.** Ruled 2026-12-24: a firm
+  that wants the provider features brings its own Migadu account (the
+  `mail_provider_credential_id` setting points at a credential that firm stores);
+  the provider is supported, never required. Hosting other firms on one account
+  of ours needs three things first: the provider's written answer that reselling
+  is allowed; a platform-side broker that holds the account key and limits each
+  firm to its own domains (the key is account-wide — it cannot sit in a tenant's
+  data); and an answer to the account-wide daily in/out limits and shared sending
+  reputation.
+- **The provider credential is an ordinary Connections credential.** Any webhook
+  step can name it until a "system only" marker exists (the automation-credential
+  security arc owns that; boot note `local/2026-12-24_AUTOMATION_CREDENTIAL_SECURITY_BOOT.md`).
+  When the marker lands, set it on the credential the setting names.
+- **A slow press behind a proxy.** `POST /api/mailboxes/:id/provider-login` holds
+  its request open through the sign-in checks and a 15-second pause (minutes at
+  worst). The app's host answers from Google directly today; behind a proxy with
+  a shorter response limit the browser would show an error for a press that
+  saved. If the host moves, answer at the commit and retire the old login in the
+  background.
+- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): Change
+  password for a mailbox's owner and `can_manage` holders; a read-only provider
+  panel (domains, boxes at the provider vs in YisraCase, forwards awaiting
+  confirmation, usage); a watch on usage, unconfirmed forwards and DNS drift;
+  creating and retiring mailboxes; aliases, forwards and catch-all; domain
+  onboarding. A provider DELETE of a mailbox or domain is never offered:
+  re-creating a deleted address minutes later showed the old mail in the new box
+  (2026-12-24, cause not established).

@@ -292,7 +292,7 @@ a type is used before it changes.
 | **Platform** | The app's URL and buckets (read-only — changed from the SU console), the force-reload date, the Cloud Tasks accelerator, the mail send budget, the landing hosts (read-only) |
 | **Switches** | The documents sync, court ingest and trustee validation kill switches; the follow-ups sweep (off until the follow-ups list goes live; turning it off is always safe, it picks up where it stopped) and the follow-ups triage (off until then too; turning it off leaves items open, unsorted); the follow-ups digest (off until then too; turning it off stops the next send, nothing else) and its buttons (on; turning them off leaves them out of the next digests); the RingCentral text opt-out reconcile (read-only — changed from the SU console) |
 | **Alert thresholds** | Which severity emails, and the repeat cooldown; how many hours without an inbound text before a phone provider is reported silent |
-| **Integrations** | Which Connections credential Dropbox, e-sign and Google use, and the firm calendar |
+| **Integrations** | Which Connections credential Dropbox, e-sign, Google and the mail provider (Migadu) use, and the firm calendar |
 | **Ask Casey** | The Casey model menu (which models, in what order, a note on each) and its preselected model, plus the monthly AI spend cap (read-only — changed from the SU console). The previous Casey's per-family switches are retired keys (2026-11-24) |
 | **Comms archive & AI** | The comms archive's modes and limits, shown here until the comms tools get a settings page of their own; most are changed from the SU console |
 | **Runtime state** | Watermarks, heartbeats and counters the system keeps — read-only text, for diagnosis (JSON shown laid out) |

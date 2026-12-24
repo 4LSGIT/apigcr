@@ -32,6 +32,10 @@
  *                                              Gmail labels of one polled folder's
  *                                              stored rows {folder?, after_uid?, limit?};
  *                                              bounded, under the ingest lock (S2-L)
+ *   POST   /api/mailboxes/:id/provider-login   SU only (+ elevation), empty body — make
+ *                                              YisraCase a (new) login of its own at the
+ *                                              mail host, test it, store it, remove
+ *                                              the ones YisraCase made before (S5)
  *
  * Auto-mounted (server.js readdirSync); req.db injected. UI:
  * public/mailboxAdmin.html (Admin → Mailboxes). Spec:
@@ -82,6 +86,8 @@ const imapTransport = require('../services/mailbox/imapTransport');
 const {
   loadConnectionRow, previewEmission, folderConfig, snapshotLabels,
 } = require('../services/mailbox/mailboxIngestService');
+
+const { adoptProviderLogin } = require('../services/mailboxLoginService');
 
 const TOOL = 'mailboxes';
 
@@ -704,6 +710,27 @@ router.post('/api/mailboxes/:id/labels/snapshot', jwtOrApiKey, requireJwt, async
     res.json({ status: 'success', ...out });
   } catch (err) {
     sendError(res, 'POST /api/mailboxes/:id/labels/snapshot', err);
+  }
+});
+
+// ─── POST /api/mailboxes/:id/provider-login ───  SU only, elevated (a write)
+//
+// Empty body. Everything is decided from the stored rows; the whole act, its
+// refusals and its audit row live in services/mailboxLoginService.js. The new
+// password is in no answer: `mailbox` is the SU projection (has_secret only).
+router.post('/api/mailboxes/:id/provider-login', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    const id = await resolveSuOnly(req, res);
+    if (!id) return;
+    if (!isElevated(req)) return rejectNoElevation(req, res);
+    const body = req.body == null ? {} : req.body;
+    if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) {
+      return res.status(400).json({ status: 'error', message: 'this call takes no fields' });
+    }
+    const out = await adoptProviderLogin(req.db, id, reqMeta(req));
+    res.json({ status: 'success', mailbox: out.mailbox, login: out.login });
+  } catch (err) {
+    sendError(res, 'POST /api/mailboxes/:id/provider-login', err);
   }
 });
 

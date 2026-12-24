@@ -1661,6 +1661,37 @@ body. Governing migrations in `ref/migrations/`.*
     runs throttled to one per 30 s for all staff, non-SU callers get counts
     only (`routes/mailboxIngest.js`); the scheduler's x-api-key tick is
     never throttled.
+- **YisraCase's own login per mailbox (mailbox S5, in part):** the driver seam
+  `services/mailProvider/` (Migadu; contract in its `index.js`, a box finds
+  its driver by `imap_host`) and `services/mailboxLoginService.js` behind
+  `POST /api/mailboxes/:id/provider-login` (SU + step-up; `admin_audit_log`
+  tool `mailboxes`, action `mailbox_provider_login`). Operators:
+  `manual/08-Admin-Tools/08-mailboxes.md` "YisraCase's own login". Invariants:
+  - **Never set the password of a login that exists.** Each press makes a NEW
+    login (`yc-<box>`, or `yc-<box>-<tail>` like `-a1b2` when that name is
+    taken), so the stored one works until the commit. Order: provider → IMAP
+    (and SMTP) sign-in as the new login → ONE transaction for the mailbox and
+    its sender (`writeLogin`) → audit row → 15 s pause → retire.
+  - **Removes only logins it generated** (`isGeneratedLogin`, by name) that no
+    row signs in with: the one before and leftovers of failed presses. A login
+    made by hand is left and named in the answer — YisraCase cannot see a
+    phone or a send-as address using it. Before the commit a failure removes
+    only the login that call made; when a lost commit
+    cannot be looked up, nothing is touched at the provider. Alerts: kind
+    `mailbox_login`, `error` only for that unknown outcome, else `warning`.
+  - **Never reachable from automations:** no internal function, CTA link or
+    Casey tool may load a driver or the login service
+    (`tests/mailProvider.reach.test.js`); the route is `NEVER_PROPOSABLE`.
+    That covers this code, NOT the key: the stored provider credential is an
+    ordinary Connections credential, which an automation's webhook step can
+    use against the provider's API until credentials have a system-only marker.
+  - The driver **never calls an `…/activate` address** (a GET there changes a
+    domain's state) and **never deletes a mailbox**; path parts are checked
+    for shape because `identities/..` would fold into the mailbox's address.
+  - Credential: `app_settings.mail_provider_credential_id`, refused when unset.
+  - The SMTP sender rules (`SMTP_REQUIRED`, the bulk-login rule,
+    the `smtp_pass` length) live in
+    `services/emailCredentialRules.js`, shared with the sender editor.
 - **Comms Phone tab + phone-line grants are live (mailbox S-PH, 10-12):**
   `routes/api.phoneComms.js` → `services/phoneCommsService.js`, access via
   `mailboxService` (one chokepoint, both channels); design
