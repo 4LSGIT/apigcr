@@ -372,8 +372,7 @@ time-limited), never a bypass account.
   reconcile needs, and its alert path reads settings, so it waits; a re-run
   on the first good settings read is not built);
   before a tenant
-  outside US Eastern — the "Eastern" labels on `public/book.html` and
-  `public/manage.html`, the ' ET' suffix in `services/emailAttachmentNotice.js`,
+  outside US Eastern — the ' ET' suffix in `services/emailAttachmentNotice.js`,
   `routes/functions.js` GET /date's fixed offset, the prose telling Casey and
   report authors the zone is "normally America/Detroit"
   (`lib/reportSchema/manifest.js`, `services/casey/tools/sql_read.js`),
@@ -618,7 +617,13 @@ time-limited), never a bypass account.
   proven self-call cannot enter a suspended tenant, so an in-flight Casey or
   MCP turn of a tenant suspended that minute fails with a 421;
   `/api/healthz` is not yet reachable for a tenant with NO database (the
-  request ends in the entry before the route); the
+  request ends in the entry before the route); the booking and manage
+  endpoints answer 500 for a tenant with no time zone (the pages show their
+  dead-link state; an "unavailable" answer of its own is not built); the
+  booking and manage pages make their zone words by dropping Standard /
+  Daylight / Summer from the zone's long name, so a zone whose name has none
+  of them shortens oddly ("Greenwich Mean" beside a time on the manage
+  page) — no US zone is affected; the
   panes that do not load `scripts.js` (comms, CTA manager, communicate,
   video manager, the contact form) each carry their own null-read of the
   firm zone instead of the shared `firmZone()`; a tenant's 5xx
@@ -691,7 +696,7 @@ time-limited), never a bypass account.
   `api.sending.js` client-comms hardcodes, and the firm assumptions INSIDE
   trigger bodies — `after_contact_update` hardcodes
   `CONVERT_TZ(NOW(),'UTC','America/New_York')` and `log_by = 1`),
-  the frontend's `America/New_York` false-parity comments, GCS/storage scoping, legacy-route
+  GCS/storage scoping, legacy-route
   retirement (`trap()`-tracked), per-tenant MySQL + RO users, and a
   **two-tenant staging fixture with deliberately colliding user/contact/case
   ids + a cross-tenant isolation test suite** (mismatched hosts, keys, tokens

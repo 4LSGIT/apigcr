@@ -524,6 +524,10 @@ router.get('/api/book/:slug/config', async (req, res) => {
       providers,
       ts,
       sig: signTs(ts, req.tenant),
+      // The firm's zone: the page works out "today" and its "Times shown in …"
+      // words from it, and names none of its own. A firm with none set never
+      // gets here — firmToday() above threw, and the answer is the 500 below.
+      firm_tz: firmTz(),
     });
   } catch (err) {
     console.error('GET /api/book/:slug/config error:', err);

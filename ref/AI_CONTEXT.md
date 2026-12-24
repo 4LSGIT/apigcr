@@ -5883,11 +5883,14 @@ configurable), `lib/masterCredentials.js` (the cipher).
   in `public/scripts.js` are the readers (panes that do not load that file
   read `P.firmData.firmTimezone` with the same null). With no zone an instant
   is SHOWN in UTC with "UTC" in its text, a firm wall-clock INPUT (a log's
-  When, Send later, a new appointment time) is not offered or is refused in
-  words, and "today" (task pills, the Tasks badge) is the UTC day with a note
-  saying so. `tests/publicZone.sweep.test.js` fails on a zone literal or a
-  `|| 'UTC'` fallback anywhere under `public/` (the booking and manage pages
-  are its two listed exceptions: their endpoints return no zone yet).
+  When, Send later, a new appointment time in either dialog or a reschedule)
+  is not offered or is refused in words, and "today" (task pills, the Tasks badge) is the UTC day with a note
+  saying so. The booking and manage pages take theirs from their own answer
+  (`firm_tz` on `GET /api/book/:slug/config` and `GET /api/m/:token`) and
+  build the "Eastern Time" words from it with `Intl`; an answer without a
+  readable zone is the page's dead-link state. `tests/publicZone.sweep.test.js`
+  fails on a zone literal, a fixed offset given as a zone, or a UTC fallback
+  in any spelling (`||`, `??`, a ternary arm) anywhere under `public/`.
 - **A machine-key scope survives the scope dialog.** `GET /api/api-keys`
   serves `scope_vocabulary.machine_scopes` (from `MACHINE_KEY_SCOPES`; the
   page holds no copy) and `public/apikeys.html` shows a held one as a fixed

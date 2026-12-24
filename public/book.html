@@ -274,7 +274,7 @@
         <a class="change" data-goto="1">change date</a>
       </div>
       <div class="msg error" id="step2-msg"></div>
-      <div class="section-label">Pick a time <span class="tz-note">— Times shown in Eastern Time</span></div>
+      <div class="section-label">Pick a time <span class="tz-note" id="tz-note"></span></div>
       <div id="slots-region">
         <div class="slots-msg">Loading…</div>
       </div>
@@ -361,7 +361,20 @@
   var srcTag = qs.get('src') || metaValue('yc-book-src') || '';
 
   var REDIRECT_BEAT_MS = 1500;      // full page: how long the thank-you shows before redirect_url
-  var FIRM_TZ = 'America/New_York'; // matches the server's FIRM_TZ; label says Eastern
+  // The firm's zone comes with the page's own answer (firm_tz) — the page
+  // names none. zoneWords: the zone's generic name in words ("<Region> Time");
+  // null for a value that is not a zone this browser can read, and the page
+  // then shows its dead-link state rather than a time in some other zone.
+  var FIRM_TZ = null;
+  function zoneWords(tz) {
+    if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\/-]{0,63}$/.test(tz)) return null;
+    var name = function (style) {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: style }).formatToParts(new Date());
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === 'timeZoneName') return parts[i].value;
+      return null;
+    };
+    try { return (name('long') || '').replace(/ (Standard|Daylight|Summer)(?= Time$)/, '') || null; } catch (e) { return null; }
+  }
 
   // ── State ───────────────────────────────────────────────────
   var cfg = null;             // /config payload (incl. ts/sig)
@@ -393,7 +406,7 @@
 
   // ── Date / time formatting (wall-clock digits, NO TZ math) ──
   // Server slots are firm-local 'YYYY-MM-DD HH:mm' strings. We format the
-  // digits as-is; the section is labeled "Eastern Time".
+  // digits as-is; the section is labeled with the firm's zone in words.
   function fmtTime(hhmm) {
     var h = parseInt(hhmm.slice(0, 2), 10);
     var m = hhmm.slice(3, 5);
@@ -555,7 +568,11 @@
     apiGet('/api/book/' + encodeURIComponent(slug) + '/config')
       .then(function (r) {
         if (!r.ok) return showUnavailable();
+        var words = zoneWords(r.body && r.body.firm_tz);
+        if (!words) return showUnavailable();       // no zone to show times in: never a guess
         cfg = r.body;
+        FIRM_TZ = cfg.firm_tz;
+        E('tz-note').textContent = '\u2014 Times shown in ' + words;
         renderShell();
       })
       .catch(showUnavailable);

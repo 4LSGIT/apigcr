@@ -118,6 +118,7 @@ describe('GET /api/m/:token', () => {
     fallback: { kind: 'book', url: 'https://firm.example/book', button_text: 'Book with the firm' },
     logo_url: 'https://firm.example/logo.png', logo_link_url: 'https://firm.example',
     accent_color: null, firm_phone: '(248) 555-0100', favicon_url: null,
+    firm_tz: 'America/Detroit',   // T8d-3: the page's zone rides this answer (tests/bookingFirmTz.test.js)
   });
 
   test('REGRESSION no brand: the firm\'s response, key for key, and no brand statement', async () => {

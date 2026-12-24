@@ -193,6 +193,7 @@ const BOOK_CFG = {
   title: 'Book a Mediation', subtitle: null, accent_color: null, logo_url: null, logo_link_url: null, footer_html: null,
   platform: 'telephone', appt_type: 'Consultation', appt_length: 20, identity_mode: 'public', collect_note: false,
   providers: null, horizon_days: 30,
+  firm_tz: 'America/Detroit',   // T8d-3: without its zone the page shows its dead-link state (tests/bookingFirmTz.test.js)
 };
 const MANAGE_SUMMARY = {
   status: 'Scheduled',
@@ -201,6 +202,7 @@ const MANAGE_SUMMARY = {
   canceled_on: null, cutoff_min: 0, horizon_days: 30, others: [],
   fallback: { kind: 'none', url: null, button_text: null },
   logo_url: null, logo_link_url: null, accent_color: null, firm_phone: null,
+  firm_tz: 'America/Detroit',   // T8d-3: as above
 };
 const DEAD_CFG = { fallback: { kind: 'none', url: null, button_text: null }, logo_url: null, logo_link_url: null, firm_phone: null };
 

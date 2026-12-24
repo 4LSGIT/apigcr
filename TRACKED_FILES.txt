@@ -1611,6 +1611,7 @@ tests/availabilityFirmTab.test.js
 tests/bookShell.test.js
 tests/bookingAddressNote.test.js
 tests/bookingBrandPicker.test.js
+tests/bookingFirmTz.test.js
 tests/bookingRedirect.test.js
 tests/bookingRedirectColumn.mysql.test.js
 tests/bookingSrcTag.hook.test.js
@@ -1990,6 +1991,7 @@ tests/firmZoneFrontend.test.js
 tests/fixtures/alertTenant1.delivery.base.json
 tests/fixtures/alertTenant1.sites.base.json
 tests/fixtures/apptColumns.s3b.json
+tests/fixtures/bookingFirmTz.golden.json
 tests/fixtures/calendar_item_types.seed.json
 tests/fixtures/caseColumns.s3a.json
 tests/fixtures/comms_s2_audio/meta.json

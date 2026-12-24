@@ -223,7 +223,7 @@
       <div class="date-strip" id="date-strip"></div>
       <div class="msg error" id="slots-err"></div>
       <div id="time-section" class="hidden">
-        <div class="section-label">Pick a new time <span class="tz-note">— Times shown in Eastern Time</span></div>
+        <div class="section-label">Pick a new time <span class="tz-note" id="tz-note"></span></div>
         <div id="slots-region"><div class="slots-msg">Pick a date above.</div></div>
         <button class="btn primary full" id="btn-resched-go" disabled>Select a time</button>
       </div>
@@ -257,7 +257,21 @@
   // ── Context from the URL: /m/<token> ────────────────────────
   var token = location.pathname.split('/').filter(Boolean).pop() || '';
 
-  var FIRM_TZ = 'America/New_York'; // matches the server's FIRM_TZ; labels say Eastern
+  // The firm's zone comes with the page's own answer (firm_tz) — the page
+  // names none. zoneWords: the zone's generic name in words ("<Region> Time");
+  // null for a value that is not a zone this browser can read, and the page
+  // then shows its dead-link state rather than a time in some other zone.
+  var FIRM_TZ = null;
+  function zoneWords(tz) {
+    if (typeof tz !== 'string' || !/^[A-Za-z][A-Za-z0-9_+\/-]{0,63}$/.test(tz)) return null;
+    var name = function (style) {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: style }).formatToParts(new Date());
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === 'timeZoneName') return parts[i].value;
+      return null;
+    };
+    try { return (name('long') || '').replace(/ (Standard|Daylight|Summer)(?= Time$)/, '') || null; } catch (e) { return null; }
+  }
+  var ZONE_SHORT = '';   // the words without their trailing ' Time'
 
   // ── State ───────────────────────────────────────────────────
   var data = null;            // /api/m/:token payload
@@ -346,7 +360,12 @@
     apiGet('/api/m/' + encodeURIComponent(token))
       .then(function (r) {
         if (!r.ok) return showInvalid();
+        var words = zoneWords(r.body && r.body.firm_tz);
+        if (!words) return showInvalid();           // no zone to show times in: never a guess
         data = r.body;
+        FIRM_TZ = data.firm_tz;
+        ZONE_SHORT = words.replace(/ Time$/, '');
+        E('tz-note').textContent = '\u2014 Times shown in ' + words;
         applyBrandIcon(data.favicon_url);
         render();
       })
@@ -530,7 +549,7 @@
     E('appt-type').textContent = a.type || 'Appointment';
     E('appt-when').textContent =
       fmtDateFull(a.start.slice(0, 10)) + ' \u00B7 ' +
-      fmtTime(a.start.slice(11, 16)) + ' Eastern';
+      fmtTime(a.start.slice(11, 16)) + ' ' + ZONE_SHORT;
     var meta = [];
     if (a.provider_name) meta.push('With ' + a.provider_name);
     if (a.platform)      meta.push(platformLabel(a.platform));
@@ -553,7 +572,7 @@
       var meta = [];
       if (o.provider_name) meta.push('With ' + esc(o.provider_name));
       var when = fmtDateFull(o.start.slice(0, 10)) + ' \u00B7 ' +
-                 fmtTime(o.start.slice(11, 16)) + ' Eastern';
+                 fmtTime(o.start.slice(11, 16)) + ' ' + esc(ZONE_SHORT);
       var inner = '<div class="ot-type">' + esc(o.type || 'Appointment') + '</div>' +
                   '<div class="ot-meta">' + when +
                   (meta.length ? ' \u00B7 ' + meta.join(' \u00B7 ') : '') + '</div>';

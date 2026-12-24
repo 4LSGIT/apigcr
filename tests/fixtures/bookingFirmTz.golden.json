@@ -1,0 +1,153 @@
+{
+ "config": [
+  [
+   "title",
+   "Book a Mediation"
+  ],
+  [
+   "subtitle",
+   null
+  ],
+  [
+   "accent_color",
+   null
+  ],
+  [
+   "logo_url",
+   null
+  ],
+  [
+   "logo_link_url",
+   null
+  ],
+  [
+   "favicon_url",
+   null
+  ],
+  [
+   "footer_html",
+   null
+  ],
+  [
+   "platform",
+   "telephone"
+  ],
+  [
+   "appt_type",
+   "Consultation"
+  ],
+  [
+   "appt_length",
+   20
+  ],
+  [
+   "identity_mode",
+   "public"
+  ],
+  [
+   "collect_note",
+   false
+  ],
+  [
+   "horizon_days",
+   30
+  ],
+  [
+   "bookable_dates",
+   []
+  ],
+  [
+   "page_expired",
+   false
+  ],
+  [
+   "providers",
+   null
+  ],
+  [
+   "ts",
+   "number"
+  ],
+  [
+   "sig",
+   true
+  ]
+ ],
+ "summary": [
+  [
+   "status",
+   "Scheduled"
+  ],
+  [
+   "appt",
+   {
+    "type": "Mediation",
+    "platform": "Zoom",
+    "start": "2099-01-08 10:00",
+    "length": 30,
+    "provider_name": "Stuart",
+    "contact_first": "Dana"
+   }
+  ],
+  [
+   "can_cancel",
+   true
+  ],
+  [
+   "can_reschedule",
+   true
+  ],
+  [
+   "can_modify",
+   true
+  ],
+  [
+   "can_rebook",
+   false
+  ],
+  [
+   "canceled_on",
+   null
+  ],
+  [
+   "cutoff_min",
+   0
+  ],
+  [
+   "horizon_days",
+   30
+  ],
+  [
+   "others",
+   []
+  ],
+  [
+   "fallback",
+   {
+    "kind": "book",
+    "url": "https://firm.example/book",
+    "button_text": "Book with the firm"
+   }
+  ],
+  [
+   "logo_url",
+   "https://firm.example/logo.png"
+  ],
+  [
+   "logo_link_url",
+   "https://firm.example"
+  ],
+  [
+   "accent_color",
+   null
+  ],
+  [
+   "firm_phone",
+   "(248) 555-0100"
+  ],
+  [
+   "favicon_url",
+   null
+  ]
+ ]
+}

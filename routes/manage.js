@@ -660,6 +660,9 @@ router.get('/api/m/:token', async (req, res) => {
       accent_color:  appt.view_accent_color  || cfg.accent_color || null,   // the view's, else the appointment's brand's; null → page default
       firm_phone:    cfg.firm_phone,               // null → page omits the number
       favicon_url:   cfg.favicon_url,              // the appointment's brand's; null → built-in icons
+      // The firm's zone: the page's "today" and its "Eastern" / "Times shown
+      // in …" words come from it. A firm with none set: firmTz() throws → 500.
+      firm_tz:       firmTz(),
     });
   } catch (err) {
     console.error('GET /api/m/:token error:', err);

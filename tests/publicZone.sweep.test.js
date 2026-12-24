@@ -45,8 +45,6 @@ const BAD = (line) => ZONE.test(line) || POSIX.test(line) || FALLBACK.test(line)
 
 // file → { count, why }. The count is exact: one more literal in a listed file fails.
 const ALLOW = {
-  'book.html': { count: 1, why: 'the page\'s endpoint (GET /api/book/:slug/config) returns no zone yet — the next commit of this slice adds firm_tz and removes this row' },
-  'manage.html': { count: 1, why: 'the page\'s endpoint (GET /api/m/:token) returns no zone yet — the next commit of this slice adds firm_tz and removes this row' },
   'js/yc-custom-fields.js': { count: 3, why: 'a comment recording a measurement (browser-local vs UTC date parsing); no zone is passed to anything' },
 };
 
