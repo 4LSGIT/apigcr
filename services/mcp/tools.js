@@ -94,7 +94,7 @@ const TOOLS = [
   {
     name: 'readonly_sql', scope: SCOPE_SQL,
     description: 'One read-only SQL statement (SELECT / SHOW / DESCRIBE / EXPLAIN; no CTEs — use subqueries) on the live database through POST /api/readonly/sql: the same guard, row cap, timeout and query log as the route. The secret tables are never readable; the sensitive ones need the sql.ro.sensitive scope.',
-    input_schema: { type: 'object', properties: { sql: { type: 'string', minLength: 1, maxLength: 20000 }, params: { type: 'array', items: {}, maxItems: 50 }, maxRows: { type: 'integer', minimum: 1, maximum: 5000 }, timeoutMs: { type: 'integer', minimum: 1, maximum: 60000 } }, required: ['sql'], additionalProperties: false },
+    input_schema: { type: 'object', properties: { sql: { type: 'string', minLength: 1, maxLength: 20000 }, params: { type: 'array', items: { type: ['string', 'number', 'boolean', 'null'] }, maxItems: 50 }, maxRows: { type: 'integer', minimum: 1, maximum: 5000 }, timeoutMs: { type: 'integer', minimum: 1, maximum: 60000 } }, required: ['sql'], additionalProperties: false },
     untrusted: true,
     async run(ctx, input) {
       const timeoutMs = Number.isInteger(input.timeoutMs) && input.timeoutMs > 0 ? Math.min(input.timeoutMs, ROUTE_MAX_TIMEOUT_MS) : undefined;   // clamped as the wait is (review r2: a 100 s ask would have run at the route past a 65 s wait)

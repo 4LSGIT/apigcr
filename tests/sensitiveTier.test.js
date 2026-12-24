@@ -47,8 +47,8 @@ const roCalls = [];
 jest.mock('../startup/dbReadonly', () => ({
   getConnection: async () => ({
     query: async (sql, params) => {
-      roCalls.push(String(sql));
-      if (/^SET SESSION/.test(sql)) return [{}];
+      if (/^SET SESSION/.test(sql)) { roCalls.push(String(sql)); return [{}]; }
+      roCalls.push(params === undefined ? String(sql) : `SENT WITH VALUES: ${sql}`);   // the route sends the checked text alone
       return [[{ n: 1 }], [{ name: 'n', columnType: 8 }]];
     },
     release() {},
@@ -156,7 +156,7 @@ function listen(app, method, urlPath, { headers = {}, body } = {}) {
 describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
   const router = require('../routes/api.readonly');
 
-  async function ask(scopes, sql) {
+  async function ask(scopes, sql, params) {
     roCalls.length = 0;
     const logs = [];
     const db = {
@@ -181,7 +181,7 @@ describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
     // server.js sets req.tenant; the read-only pool is asked for by it (tenancy T2)
     app.use((req, _res, next) => { req.db = db; req.tenant = require('../lib/tenant').implicit(); next(); });
     app.use(router);
-    const r = await listen(app, 'POST', '/api/readonly/sql', { headers: { 'x-readonly-api-key': 'ycro_test' }, body: { sql } });
+    const r = await listen(app, 'POST', '/api/readonly/sql', { headers: { 'x-readonly-api-key': 'ycro_test' }, body: params === undefined ? { sql } : { sql, params } });
     await flush();
     return { ...r, logs, ran: roCalls.filter(q => !/^SET SESSION/.test(q)) };
   }
@@ -225,6 +225,90 @@ describe('POST /api/readonly/sql — the tiers at the endpoint', () => {
       expect(r.ran).toEqual([]);
       expect(r.logs).toEqual([expect.objectContaining({ status: 'rejected_secret_table', sensitive_key: flag })]);
     }
+  });
+
+  // The tiers read the statement's text, so the text read has to be the text that runs.
+  test.each([
+    ['a name that arrives as a parameter', 'SELECT COUNT(*) n FROM ??', ['cases'], /^\?\? \(an identifier placeholder\) is not allowed/],
+    ['a name that arrives as a parameter (no params at all)', 'SELECT ?? FROM cases', undefined, /^\?\? /],
+    ['a comment the server executes', 'SELECT COUNT(*) n FROM /*!80000cases*/', undefined, /a comment the server executes/],
+    ['an object parameter', 'SELECT id FROM cases WHERE ?', [{ id: 1 }], /each parameter must be a string, a number/],
+    ['an array parameter', 'SELECT id FROM cases WHERE id IN (?)', [[1, 2]], /each parameter must be/],
+    ['params that are not a list', 'SELECT id FROM cases WHERE id = ?', { 0: 1 }, /params must be an array/],
+  ])('%s: 400 for every key, nothing runs, logged', async (_what, sql, params, error) => {
+    for (const scopes of [ORDINARY, null, SENSITIVE]) {
+      const r = await ask(scopes, sql, params);
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatch(error);
+      expect(r.ran).toEqual([]);
+      expect(r.logs).toEqual([expect.objectContaining({ status: 'rejected_unsafe_form', sql_text: sql })]);
+    }
+  });
+
+  test('plain value parameters still run, and a secret table named in the text is still the secret refusal', async () => {
+    const r = await ask(ORDINARY, 'SELECT id FROM cases WHERE id = ? AND open = ? AND note <=> ?', [5, true, null]);
+    expect(r.status).toBe(200);
+    expect(r.ran).toEqual(['SELECT id FROM cases WHERE id = 5 AND open = true AND note <=> NULL']);
+    const v = await ask(ORDINARY, 'SELECT id FROM cases WHERE note = ?', ["it's 100% ? ?? fine"]);
+    expect(v.ran).toEqual(["SELECT id FROM cases WHERE note = 'it\\'s 100% ? ?? fine'"]);
+    const s = await ask(ORDINARY, 'SELECT COUNT(*) FROM app_settings WHERE `key` = ?', ['x']);
+    expect([s.status, s.logs[0].status]).toEqual([400, 'rejected_secret_table']);
+  });
+
+  // Checked AFTER the values are written in: what a value turns the statement into is what is judged.
+  const OUT = '*/ FROM app_settings -- ';
+  test.each([
+    ['SELECT id /*+ ? */ FROM cases', [OUT]],
+    [`SELECT "'" /* ' ? */ FROM cases`, [OUT]],
+    [`SELECT "'" '?' FROM cases`, [' FROM app_settings -- ']],
+    ["SELECT \"'\" AS `' ?` FROM cases", ['` FROM app_settings -- ']],
+    ["SELECT 1 # '\n /* ' ? */ FROM cases", [OUT]],
+  ])('a value cannot bring a withheld name in, whatever the driver makes of it: %s', async (sql, params) => {
+    for (const scopes of [ORDINARY, null, SENSITIVE]) {
+      const r = await ask(scopes, sql, params);
+      expect([200, 400]).toContain(r.status);
+      expect(r.ran.filter(t => /app_settings|SENT WITH VALUES/.test(t))).toEqual([]);
+      if (r.status === 400) expect(r.ran).toEqual([]);
+      expect(r.logs).toHaveLength(1);
+    }
+  });
+
+  test('a value that spells a withheld name is refused like the name', async () => {
+    const r = await ask(SENSITIVE, 'SELECT id FROM cases WHERE note = ?', ['app_settings']);
+    expect([r.status, r.logs[0].status, r.ran]).toEqual([400, 'rejected_secret_table', []]);
+    expect(r.logs[0]).toEqual(expect.objectContaining({ sql_text: 'SELECT id FROM cases WHERE note = ?', params_json: JSON.stringify(['app_settings']) }));
+  });
+
+  // The route judges what the driver's formatter RETURNS, and sends that — shown
+  // with a formatter that returns something the template never said.
+  describe('every text check reads the formatted statement', () => {
+    const mysql2 = require('mysql2');
+    const TEMPLATE = 'SELECT id FROM cases WHERE id = ?';
+    const withFormat = async (scopes, out) => {
+      const spy = jest.spyOn(mysql2, 'format').mockImplementation(() => { if (out instanceof Error) throw out; return out; });
+      try { return await ask(scopes, TEMPLATE, [1]); } finally { spy.mockRestore(); }
+    };
+    test.each([
+      ['a secret table', 'SELECT id FROM app_settings', SENSITIVE, 400, 'rejected_secret_table'],
+      ['a sensitive table, key without the scope', 'SELECT id FROM ai_calls', ORDINARY, 403, 'rejected_sensitive_table'],
+      ['a comment the server executes', 'SELECT id FROM /*!80000cases*/', SENSITIVE, 400, 'rejected_unsafe_form'],
+      ['a file clause', "SELECT id FROM cases INTO OUTFILE 'x'", SENSITIVE, 400, 'rejected_file_exfil'],
+      ['a statement that is no longer a read', 'DELETE FROM cases', SENSITIVE, 400, 'rejected_not_readonly'],
+    ])('%s', async (_what, out, scopes, status, logged) => {
+      const r = await withFormat(scopes, out);
+      expect([r.status, r.logs.map(l => l.status), r.ran]).toEqual([status, [logged], []]);
+      expect(r.logs[0].sql_text).toBe(TEMPLATE);
+    });
+    test('what is sent is the formatted text, with no values', async () => {
+      const r = await withFormat(SENSITIVE, 'SELECT id FROM ai_calls WHERE id = 1');
+      expect([r.status, r.ran]).toEqual([200, ['SELECT id FROM ai_calls WHERE id = 1']]);
+    });
+    test('a formatter that refuses the value is a 400, logged, and nothing runs', async () => {
+      const r = await withFormat(SENSITIVE, new TypeError('placeholder inside a comment'));
+      expect([r.status, r.logs.map(l => l.status), r.ran]).toEqual([400, ['rejected_unsafe_form'], []]);
+      expect(r.body.error).toMatch(/cannot be written into the statement/);
+      expect(r.logs[0].error_text).toBe('placeholder inside a comment');
+    });
   });
 
   test('ai_spend (the metadata view) runs for an ordinary key, unflagged', async () => {

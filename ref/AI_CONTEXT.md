@@ -3268,7 +3268,10 @@ app_settings itself stays a SECRET table to the SQL endpoint.
 be SELECT/SHOW/DESCRIBE/DESC/EXPLAIN (comments stripped first). `WITH`
 rejected deliberately (MySQL 8 allows WITH…UPDATE) — use subqueries.
 Defense stack: SELECT-only DB grant, no multi-statements, keyword
-allowlist, OUTFILE reject, per-query MAX_EXECUTION_TIME (default 30s / max
+allowlist, OUTFILE reject, the statement-form check (`sqlGuard.unsafeForm`:
+no `??`, plain-value params only; then `finalText` writes the values in and
+every text check — read-only, OUTFILE, no `/*!`, the table tiers — reads
+that text, which is what is sent, with no values), per-query MAX_EXECUTION_TIME (default 30s / max
 120s), row cap (default 5000 / max 20000, payload-truncating). The grant is
 SELECT-only (`yc_ro@%` on Cloud SQL), so `information_schema.TRIGGERS`,
 `ROUTINES` and `EVENTS` come back EMPTY to it — MySQL hides objects you hold

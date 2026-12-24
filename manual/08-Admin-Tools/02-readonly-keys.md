@@ -49,7 +49,12 @@ It is safe by construction, in layers:
 5. A per-statement execution-time limit kills runaway queries.
 6. Results are row-capped (default 5,000, max 20,000) so a key can't dump the
    whole DB in one call. Timeout defaults to 30s (max 120s).
-7. Some tables are withheld:
+7. Some tables are withheld (below). The check reads the statement as it
+   will run, with your values written in, and that exact text is what is
+   sent. So a value that spells a withheld table's name is refused like the
+   name itself, and three forms get a 400: a `??` placeholder, a parameter
+   that is not a plain value (a string, a number, true/false or null — no
+   lists, no objects), and a `/*! … */` comment.
 
 | Tables | Who can read them |
 |---|---|

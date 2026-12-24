@@ -26,6 +26,8 @@
 //   1. DB user `yc_readonly` has only SELECT — hard guarantee, can't
 //      DDL/DML regardless of any bug above.
 //   2. multipleStatements: false on the RO pool — no batching.
+//   2a. The statement is checked as it will run: the values are written in
+//      first (lib/sqlGuard finalText) and that text is what is sent.
 //   3. App-level isReadOnlyQuery() — friendlier error than waiting for
 //      a permission failure.
 //   4. INTO OUTFILE / DUMPFILE explicitly rejected (also blocked by
@@ -44,7 +46,7 @@ const router  = express.Router();
 const tenantDb = require("../lib/tenantDb");   // the read-only pool is asked for per request, by tenant
 const tenant = require("../lib/tenant");
 const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
-const { isReadOnlyQuery, hasFileExfilClause, deniedTable } = require("../lib/sqlGuard");
+const { isReadOnlyQuery, hasFileExfilClause, unsafeForm, finalText, executableComment, deniedTable } = require("../lib/sqlGuard");
 const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
 const reg = require("../lib/settingsRegistry");
 const frontDoor = require("../lib/frontDoor");
@@ -105,7 +107,28 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
     return res.status(400).json({ error: "Missing sql" });
   }
 
-  if (!isReadOnlyQuery(sql)) {
+  // The request's shape first (lib/sqlGuard): then every check below reads
+  // `text` — the statement with its values written in — and `text` is what
+  // runs. Never check `sql` and send `sql` + params: the two can differ.
+  const form = unsafeForm(sql, params);
+  if (form) {
+    logQuery(req, {
+      sql_text: sql, params_json: params,
+      status: "rejected_unsafe_form", duration_ms: Date.now() - started,
+    });
+    return res.status(400).json({ error: form });
+  }
+  let text;
+  try { text = finalText(sql, params); }
+  catch (e) {   // the driver refuses to write some values where they stand
+    logQuery(req, {
+      sql_text: sql, params_json: params,
+      status: "rejected_unsafe_form", duration_ms: Date.now() - started, error_text: String(e && e.message || e).slice(0, 500),
+    });
+    return res.status(400).json({ error: "a parameter cannot be written into the statement where its placeholder stands" });
+  }
+
+  if (!isReadOnlyQuery(text)) {
     logQuery(req, {
       sql_text: sql, params_json: params,
       status: "rejected_not_readonly", duration_ms: Date.now() - started,
@@ -114,17 +137,24 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
       error: "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN.",
     });
   }
-  if (hasFileExfilClause(sql)) {
+  if (hasFileExfilClause(text)) {
     logQuery(req, {
       sql_text: sql, params_json: params,
       status: "rejected_file_exfil", duration_ms: Date.now() - started,
     });
     return res.status(400).json({ error: "INTO OUTFILE / INTO DUMPFILE not allowed" });
   }
+  if (executableComment(text)) {
+    logQuery(req, {
+      sql_text: sql, params_json: params,
+      status: "rejected_unsafe_form", duration_ms: Date.now() - started,
+    });
+    return res.status(400).json({ error: "/*! … */ (a comment the server executes) is not allowed" });
+  }
   // Withheld tables (lib/sqlGuard): SECRET (credentials — no key, ever; RO
   // keys must not escalate to internal-API or ingest authority) and
   // SENSITIVE (content — only under sql.ro.sensitive).
-  const denied = deniedTable(sql, { sensitive: holdsSensitive(req) });
+  const denied = deniedTable(text, { sensitive: holdsSensitive(req) });
   if (denied && denied.tier === "secret") {
     logQuery(req, {
       sql_text: sql, params_json: params,
@@ -151,10 +181,7 @@ router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), 
   try {
     conn = await tenantDb.getRoDb(req.tenant).getConnection();
     await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [timeout]);
-    const [rows, fields] = await conn.query(
-      sql,
-      Array.isArray(params) ? params : []
-    );
+    const [rows, fields] = await conn.query(text);   // the checked text, no values
 
     const isArrayResult = Array.isArray(rows);
     const fullRowCount  = isArrayResult ? rows.length : null;

@@ -80,3 +80,60 @@ describe("sqlGuard.touchesSecretTable", () => {
     expect(matchedSecretTable(sql)).toBe(want);
   });
 });
+
+// The word match above reads the statement's text: unsafeForm judges the
+// request's shape, finalText is the text that is checked and sent.
+describe("sqlGuard.unsafeForm / finalText / executableComment", () => {
+  const { unsafeForm, finalText, executableComment, deniedTable } = require("../lib/sqlGuard");
+
+  test.each([
+    ["SELECT 1 FROM /*!80000t*/", true],
+    ["SELECT 1 /*!FROM t*/", true],
+    ["SELECT 1 FROM /* !50000t*/", true],
+    ["SELECT 1 FROM /*M!100000t*/", true],
+    ["SELECT /* an ordinary comment */ 1 FROM t /*+ a hint */", false],
+    ["SELECT 1 FROM t WHERE a != 2", false],
+  ])("executableComment(%s) → %s", (sql, want) => {
+    expect(executableComment(sql)).toBe(want);
+  });
+
+  test("a letter that lower-cases to an ASCII one is read as that letter, and the statistics view is withheld from every key", () => {
+    expect(deniedTable("SELECT 1 FROM `app_sett\u0130ngs`")).toEqual({ table: "app_settings", tier: "secret" });
+    expect(deniedTable("SELECT 1 FROM `mcp_to\u212Aens`", { sensitive: true })).toEqual({ table: "mcp_tokens", tier: "secret" });
+    expect(deniedTable("SELECT 1 FROM `a\u0130_calls`")).toEqual({ table: "ai_calls", tier: "sensitive" });
+    expect(deniedTable("SELECT HISTOGRAM FROM information_schema.COLUMN_STATISTICS", { sensitive: true })).toEqual({ table: "column_statistics", tier: "secret" });
+    expect(deniedTable("SELECT 1 FROM information_schema.COLUMNS", { sensitive: true })).toBeNull();
+  });
+
+  test("finalText writes the values in", () => {
+    expect(finalText("SELECT 1 FROM t WHERE a = ? AND b = ? AND c <=> ?", [1, "x'y", null])).toBe("SELECT 1 FROM t WHERE a = 1 AND b = 'x\\'y' AND c <=> NULL");
+    expect(finalText("SELECT 1 FROM t", undefined)).toBe("SELECT 1 FROM t");
+    expect(deniedTable(finalText("SELECT 1 FROM t WHERE a = ?", ["mcp_tokens"]))).toEqual(expect.objectContaining({ table: "mcp_tokens", tier: "secret" }));
+    // sent again with no values, the driver leaves the text as it is
+    const t = finalText("SELECT 1 FROM t WHERE a = ?", ["? ?? '"]);
+    expect(require("mysql2").format(t, [])).toBe(t);
+  });
+
+  test.each([
+    ["SELECT 1 FROM ??", ["t"]],
+    ["SELECT ?? FROM t", undefined],
+    ["SELECT 1 FROM t WHERE ?", [{ a: 1 }]],
+    ["SELECT 1 FROM t WHERE a IN (?)", [[1]]],
+    ["SELECT 1 FROM t WHERE a = ?", [NaN]],
+    ["SELECT 1 FROM t WHERE a = ?", [undefined]],
+    ["SELECT 1 FROM t WHERE a = ?", "1"],
+    ["SELECT 1 FROM t WHERE a = ?", { 0: 1 }],
+  ])("refuses %s %j", (sql, params) => {
+    expect(typeof unsafeForm(sql, params)).toBe("string");
+  });
+
+  test.each([
+    ["SELECT 1 FROM t WHERE a = ? AND b = ?", [1, "x"]],
+    ["SELECT 1 FROM t WHERE a <=> ? OR c = ?", [null, false]],
+    ["SELECT /* an ordinary comment */ 1 FROM t /*+ a hint is not executed text */", undefined],
+    ["SELECT 1 FROM t WHERE a = '?'", null],
+    ["SELECT 1 FROM t", []],
+  ])("allows %s %j", (sql, params) => {
+    expect(unsafeForm(sql, params)).toBeNull();
+  });
+});
