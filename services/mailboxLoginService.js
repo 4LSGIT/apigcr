@@ -9,10 +9,13 @@
  *   writeLogin(conn, {...})                   the DB half on its own: a
  *       mailbox's IMAP login + secret and its sender's SMTP login + password,
  *       in the caller's transaction.
+ *   changeProviderPassword(db, mailboxId, password, actor)  a person's new
+ *       password for the mailbox itself (CHANGING THE MAILBOX'S PASSWORD).
  *
- * Callable from the superuser route only (services/mailProvider REACH rule).
+ * Callable from routes/api.mailboxes.js only (services/mailProvider REACH rule):
+ * the login by a superuser, the password by the mailbox's managers too.
  *
- * THE RULES
+ * THE RULES (YisraCase's own login)
  *   Never set the password of a login that exists. Every press makes a NEW one
  *     (chooseLogin), so the stored one works until the commit and nothing ever
  *     has to be put back.
@@ -39,8 +42,17 @@
  * email_credentials.smtp_user, at any host. An alias row carries a copy of its
  * parent's login (maybe an old one) and never signs in, so it does not count.
  *
- * SECRETS. The password lives in this call's memory and, encrypted, in the two
- * rows. No log line, alert, audit row, error or result carries it or its length.
+ * CHANGING THE MAILBOX'S PASSWORD. Refused when anything here signs in with it
+ * (passwordUser): this mailbox, another one, a sender, or an extra login that
+ * the provider lets in with the mailbox's password. Otherwise: the provider
+ * once, then one sign-in with the new password as the proof. Nothing is written
+ * here but the audit row, so there is no transaction and nothing to undo. An
+ * outcome that cannot be told is said so, audited as 'unknown' and alerted as a
+ * warning (YisraCase's own login is untouched); the change is never sent twice.
+ *
+ * SECRETS. A generated password lives in this call's memory and, encrypted, in the two
+ * rows; one a person chose lives in its call's memory alone. No log line,
+ * alert, audit row, error or result carries either, or its length.
  */
 'use strict';
 
@@ -55,6 +67,7 @@ const { encrypt } = require('../lib/credentialCrypto');
 const { generateToken } = require('../lib/token');
 const { auditAdminAction } = require('../lib/auth.superuser');
 const dbLock = require('../lib/dbLock');
+const { problem: passwordProblem } = require('../public/js/mailboxPassword'); // the dialog's rule too
 
 const { httpError } = mailboxService;
 
@@ -66,6 +79,7 @@ const RETIRE_DELAY_MS = 15_000;    // between saving the new login and removing 
 const NAME_TRIES = 6;              // yc-<mailbox>, then five with a random tail
 
 const NOT_CHANGED = 'The mailbox settings were not changed.';
+const PASSWORD_KEPT = 'The password was not changed.';
 
 const lower = (v) => String(v == null ? '' : v).trim().toLowerCase();
 const codeOf = (err) => (err && err.code) || (err && err.status) || 'error';
@@ -142,14 +156,20 @@ async function senderPlan(db, box, driver) {
   };
 }
 
-/** The row that signs in with `login`, in words, or null (header: WHO SIGNS IN). */
-async function signedInBy(db, login) {
+/** The row that signs in with `login`, {row, address}, or null (header: WHO SIGNS IN). */
+async function rowSigningIn(db, login) {
   const [[box]] = await db.query(
     'SELECT id, address FROM mailboxes WHERE imap_user = ? AND alias_of IS NULL LIMIT 1', [login]
   );
-  if (box) return `mailbox #${box.id} (${box.address})`;
+  if (box) return { row: `mailbox #${box.id}`, address: box.address };
   const [[cred]] = await db.query('SELECT id, email FROM email_credentials WHERE smtp_user = ? LIMIT 1', [login]);
-  return cred ? `sender #${cred.id} (${cred.email})` : null;
+  return cred ? { row: `sender #${cred.id}`, address: cred.email } : null;
+}
+
+/** The same in words, 'sender #3 (a@b)': for a superuser, or as a yes / no. */
+async function signedInBy(db, login) {
+  const r = await rowSigningIn(db, login);
+  return r && `${r.row} (${r.address})`;
 }
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
@@ -318,7 +338,7 @@ async function didItLand(db, mailboxId, login, pauseMs) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** A driver's error → what the superuser reads. The provider's own 401 is never OUR 401. */
-function providerRefusal(err, driver, address) {
+function providerRefusal(err, driver, address, kept = NOT_CHANGED) {
   if (!err || !err.provider) return err;
   switch (err.code) {
     case 'PROVIDER_CREDENTIAL_MISSING':
@@ -330,9 +350,9 @@ function providerRefusal(err, driver, address) {
     case 'PROVIDER_NOT_FOUND':
       return httpError(409, `${driver.label} has no mailbox ${address}.`);
     case 'PROVIDER_UNAUTHORIZED':
-      return httpError(502, `${driver.label} did not accept YisraCase's credential. ${NOT_CHANGED} Check it in Connections.`);
+      return httpError(502, `${driver.label} did not accept YisraCase's credential. ${kept} Check it in Connections.`);
     case 'PROVIDER_UNREACHABLE':
-      return httpError(502, `${driver.label} did not answer. ${NOT_CHANGED}`);
+      return httpError(502, `${driver.label} did not answer. ${kept}`);
     case 'PROVIDER_LOGIN_EXISTS':
       return httpError(409, `${err.message}. ${NOT_CHANGED} Try again.`);
     default:
@@ -508,7 +528,7 @@ async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }
 
   if (!mailbox) {
     mailbox = await mailboxService.getMailbox(db, box.id, { su: true }).catch(() => ({
-      id: box.id, address: box.address, imap_user: login, has_secret: true, provider_login: loginState({ ...box, imap_user: login }),
+      id: box.id, address: box.address, imap_user: login, has_secret: true, provider_login: loginState({ ...box, imap_user: login }), provider_password: true,
     }));
   }
 
@@ -551,6 +571,17 @@ async function adopt(db, mailboxId, actor, { pauseMs, timeoutMs, retireDelayMs }
 async function adoptProviderLogin(db, mailboxId, actor, {
   pauseMs = RETRY_PAUSE_MS, timeoutMs = VERIFY_TIMEOUT_MS, retireDelayMs = RETIRE_DELAY_MS,
 } = {}) {
+  return oneAtATime(db, mailboxId, {
+    busy: 'This mailbox\'s login is being changed right now. Try again in a minute.', kept: NOT_CHANGED,
+  }, (id) => adopt(db, id, actor, { pauseMs, timeoutMs, retireDelayMs }));
+}
+
+/**
+ * Run `act(id)` alone on this mailbox: a login and a password change share the
+ * lock, so neither checks rows or logins the other is changing. `busy` = the 409
+ * when it is held; `kept` = what an unforeseen error says was left alone.
+ */
+async function oneAtATime(db, mailboxId, { busy, kept }, act) {
   // An array would reach SQL as a list (CLAUDE.md, "A request value is TEXT").
   if (!['string', 'number'].includes(typeof mailboxId) || !/^[1-9]\d{0,9}$/.test(String(mailboxId))) {
     throw httpError(400, 'mailbox id must be a positive integer');
@@ -561,14 +592,14 @@ async function adoptProviderLogin(db, mailboxId, actor, {
   let discard = false;
   try {
     lock = await dbLock.acquire(conn, `mailbox-login:${id}`, 0);
-    if (!lock.granted) throw httpError(409, 'This mailbox\'s login is being changed right now. Try again in a minute.');
-    return await adopt(db, id, actor, { pauseMs, timeoutMs, retireDelayMs });
+    if (!lock.granted) throw httpError(409, busy);
+    return await act(id);
   } catch (err) {
     if (err && err.dbLockMayBeHeld) discard = true;
     if (err && Number.isInteger(err.status)) throw err;
-    // Only an error from before the commit gets here (adopt words the later ones).
+    // Only an error from before anything changed gets here (both acts word the later ones).
     console.error(`[mailboxLogin] mailbox ${id}: ${codeOf(err)}`);
-    throw httpError(500, `Something went wrong. ${NOT_CHANGED}`);
+    throw httpError(500, `Something went wrong. ${kept}`);
   } finally {
     if (lock && lock.held.length) {
       try { await dbLock.release(conn, lock); } catch (err) {
@@ -580,4 +611,124 @@ async function adoptProviderLogin(db, mailboxId, actor, {
   }
 }
 
-module.exports = { adoptProviderLogin, writeLogin, isGeneratedLogin, PASSWORD_LEN };
+// ─────────────────────────────────────────────────────────────────────────────
+// The mailbox's own password
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A row at this provider that signs in as `address` itself, {row, address}, or null. */
+async function rowUsingPassword(db, driver, address) {
+  const [[box]] = await db.query(
+    'SELECT id, address FROM mailboxes WHERE alias_of IS NULL AND imap_host IN (?) AND imap_user = ? ORDER BY id LIMIT 1',
+    [driver.imapHosts, address]
+  );
+  if (box) return { row: `mailbox #${box.id}`, address: box.address };
+  const [[cred]] = await db.query(
+    'SELECT id, email FROM email_credentials WHERE smtp_host = ? AND smtp_user = ? ORDER BY id LIMIT 1',
+    [driver.smtp.host, address]
+  );
+  return cred ? { row: `sender #${cred.id}`, address: cred.email } : null;
+}
+
+/**
+ * What of YisraCase signs in with this mailbox's password and would stop with a
+ * change, {row, address, login?}, or null. Our rows first: when they refuse, the
+ * provider is not asked.
+ */
+async function passwordUser(db, { box, driver, domain, local }) {
+  if (!loginState(box).own_login) return { row: `mailbox #${box.id}`, address: box.address };
+  const row = await rowUsingPassword(db, driver, `${local}@${domain}`);
+  if (row) return row;
+  for (const l of await driver.listLogins(db, { domain, local })) {
+    const by = l.usesMailboxPassword ? await rowSigningIn(db, l.address) : null;
+    if (by) return { ...by, login: l.address };
+  }
+  return null;
+}
+
+/** A driver's error before or at the change → what the person reads. Never an ambiguous one. */
+function passwordRefusal(err, driver, address) {
+  if (!err || !err.provider) return err;
+  if (err.code === 'PROVIDER_BAD_ADDRESS') return httpError(409, `YisraCase cannot change the password of ${address}.`);
+  if (['PROVIDER_REFUSED', 'PROVIDER_FAILED'].includes(err.code)) {
+    return httpError(502, `${driver.label} could not do this now (${err.httpStatus || 'an answer YisraCase could not read'}). ${PASSWORD_KEPT}`);
+  }
+  return providerRefusal(err, driver, address, PASSWORD_KEPT);
+}
+
+async function changePassword(db, mailboxId, password, actor, { su, pauseMs, timeoutMs }) {
+  const box = await loadMailbox(db, mailboxId);
+  if (!box) throw httpError(404, 'Mailbox not found');
+  if (box.alias_of != null) throw httpError(409, 'A send-as address has no password of its own. Change it on the mailbox it belongs to.');
+  const driver = driverForMailbox(box);
+  if (!driver) throw httpError(409, 'YisraCase cannot change a password at this mailbox\'s mail host. Change it there.');
+  const { local, domain } = splitAddress(box.address);
+
+  const user = await passwordUser(db, { box, driver, domain, local })
+    .catch((err) => { throw passwordRefusal(err, driver, box.address); });
+  if (user) {
+    // A manager may not see that row: its kind and number only, no address or login.
+    const who = !su ? user.row
+      : `${user.row} (${user.address})${user.login ? `, through the extra login ${user.login},` : ''}`;
+    throw httpError(409, `${PASSWORD_KEPT} YisraCase signs in with this mailbox's password for ${who} and would stop working there. `
+      + 'Give YisraCase its own login first: a superuser does that in Admin → Mailboxes (senders: Connections → Email Senders).');
+  }
+
+  let doubt = null;                  // why the outcome cannot be told
+  try {
+    await driver.setMailboxPassword(db, { domain, local, password });
+  } catch (err) {
+    if (err && err.code === 'PROVIDER_REFUSED' && err.httpStatus === 400) {
+      throw httpError(400, `The mail host refused that password. ${PASSWORD_KEPT} Try a longer or less common one.`);
+    }
+    if (!err || !err.ambiguous) throw passwordRefusal(err, driver, box.address);
+    doubt = codeOf(err);
+  }
+  if (!doubt) {
+    try {
+      const row = {
+        id: box.id, address: box.address, imap_host: box.imap_host, imap_port: box.imap_port,
+        imap_user: `${local}@${domain}`, imap_secret: encrypt(password),
+      };
+      await twice(() => imapTransport.listFolders(row), { pauseMs, timeoutMs });
+    } catch (err) {
+      doubt = `sign-in: ${codeOf(err)}`;
+    }
+  }
+
+  await auditAdminAction(db, {
+    tool: 'mailboxes', ...actor, status: doubt ? 'unknown' : 'success',
+    details: {
+      action: 'mailbox_provider_password', mailbox_id: box.id, address: box.address, outcome: doubt ? 'unknown' : 'success',
+    },
+  }).catch((err) => console.error('[mailboxLogin] audit log failed:', codeOf(err)));
+
+  if (doubt) {
+    console.warn(`[mailboxLogin] mailbox ${box.id}: password change, outcome unknown: ${doubt}`);
+    await sendAlert(db, {
+      kind: 'mailbox_password', group_key: `app:mailbox_password:${box.id}`, severity: 'warning',
+      title: 'A mailbox password may or may not have changed',
+      message: `Mailbox ${box.id} (${box.address}): someone changed its password from YisraCase, and YisraCase could not confirm it at ${driver.label} (${doubt}). `
+        + 'YisraCase reads and sends with its own login and is not affected.',
+      context: { mailbox_id: box.id, code: doubt }, ref_table: 'mailboxes', ref_id: box.id,
+    });
+    throw httpError(502, 'The password may or may not have changed. Try signing in with the new one, then the old one.');
+  }
+  return { status: 'success', message: `The password of ${box.address} was changed. Mail apps will ask for the new one. YisraCase is not affected.` };
+}
+
+/**
+ * Set a new password on the mailbox itself, at the mail host. `actor` as in
+ * adoptProviderLogin. → {status, message}. Throws httpError; every message is
+ * fit for the person who asked: `su` = a superuser, who is told whose address
+ * and which login a refusal is about. The password is stored nowhere.
+ */
+async function changeProviderPassword(db, mailboxId, password, actor, {
+  su = false, pauseMs = RETRY_PAUSE_MS, timeoutMs = VERIFY_TIMEOUT_MS,
+} = {}) {
+  const broken = passwordProblem(password);      // its first test is that it is text
+  if (broken) throw httpError(400, broken);
+  return oneAtATime(db, mailboxId, { busy: 'Another change to this mailbox is in progress. Try again in a minute.', kept: PASSWORD_KEPT },
+    (id) => changePassword(db, id, password, actor, { su, pauseMs, timeoutMs }));
+}
+
+module.exports = { adoptProviderLogin, changeProviderPassword, writeLogin, isGeneratedLogin, PASSWORD_LEN };

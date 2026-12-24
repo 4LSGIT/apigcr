@@ -174,6 +174,11 @@ const SU_MAILBOX_SELECT = `
   (SELECT COUNT(*) FROM channel_grants cg
     WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count`;
 
+// Read by listMailboxesFor to compute `provider_password` for a manager;
+// shapePublicMailbox drops them: a login name or a host is never a non-SU's.
+const PLUMBING = Object.freeze(['imap_host', 'imap_user', 'alias_of']);
+const PLUMBING_SELECT = PLUMBING.map((f) => `m.${f}`).join(', ');
+
 const PUBLIC_MAILBOX_SELECT = `
   m.id, m.address, m.domain, m.display_name, m.color, m.active,
   (SELECT COUNT(*) FROM channel_grants cg
@@ -482,24 +487,47 @@ function stripSecret(row) {
 }
 
 /**
+ * `provider_password` (computed, no provider call): may the mailbox's password
+ * be changed from here? A real box at a host a driver serves, which YisraCase
+ * reads with a login of its own. Cheap on purpose: the change itself checks
+ * more (a sender on the mailbox's password …) and refuses with the reason.
+ */
+function offersPassword(login) {
+  return !!(login && login.own_login);
+}
+
+/**
  * A row in the SU projection. `provider_login` (computed, no provider call, no
  * secret): {provider, own_login} when a mail-provider driver serves the box —
  * own_login = its IMAP login is not its address — else null.
  */
 function shapeSuMailbox(r) {
-  return stripSecret({ ...shapeFlags(r), provider_login: loginState(r) });
+  const login = loginState(r);
+  return stripSecret({ ...shapeFlags(r), provider_login: login, provider_password: offersPassword(login) });
+}
+
+/** A row for a caller who is not an SU; what only a manager gets is dropped without can_manage. */
+function shapePublicMailbox(r, access) {
+  const out = shapeFlags(r);
+  for (const f of [...GRANT_FLAGS, ...PLUMBING]) delete out[f];
+  if (access.can_manage) out.provider_password = offersPassword(loginState(r));
+  else delete out.grant_count;
+  out.access = access;
+  return stripSecret(out);
 }
 
 /**
  * Mailboxes visible to a user, for GET /api/mailboxes.
  *   SU     → every mailbox, full projection (connection fields, has_secret,
- *            send credential, ingest config, grant_count, provider_login).
+ *            send credential, ingest config, grant_count, provider_login,
+ *            provider_password).
  *   role   → (READ bypass, S2) every mailbox, PUBLIC projection — a role
  *            reader is not an SU — with can_read true and send/manage from
  *            their grant rows.
  *   others → mailboxes they hold ANY grant on (read, send or manage), public
  *            projection (id, address, domain, display_name, color, active) plus
- *            their access flags; grant_count only where they can_manage.
+ *            their access flags; grant_count and provider_password only
+ *            where they can_manage.
  * Every row carries `access` = the caller's flags.
  */
 async function listMailboxesFor(db, userId) {
@@ -518,7 +546,7 @@ async function listMailboxesFor(db, userId) {
   const role = await roleBypass(db, uid);
   if (role) {
     const [all] = await db.query(
-      `SELECT ${PUBLIC_MAILBOX_SELECT}, g.can_send, g.can_manage
+      `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_send, g.can_manage
          FROM mailboxes m
          LEFT JOIN channel_grants g
            ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ?
@@ -528,18 +556,11 @@ async function listMailboxesFor(db, userId) {
     return {
       su: false,
       role,
-      mailboxes: all.map(r => {
-        const access = { ...shapeGrantFlags(r), can_read: true, su: false, role };
-        const out = shapeFlags(r);
-        for (const f of GRANT_FLAGS) delete out[f];
-        if (!access.can_manage) delete out.grant_count;
-        out.access = access;
-        return stripSecret(out);
-      }),
+      mailboxes: all.map(r => shapePublicMailbox(r, { ...shapeGrantFlags(r), can_read: true, su: false, role })),
     };
   }
   const [rows] = await db.query(
-    `SELECT ${PUBLIC_MAILBOX_SELECT}, g.can_read, g.can_send, g.can_manage
+    `SELECT ${PUBLIC_MAILBOX_SELECT}, ${PLUMBING_SELECT}, g.can_read, g.can_send, g.can_manage
        FROM channel_grants g
        JOIN mailboxes m ON m.id = g.channel_id
       WHERE g.user = ? AND g.channel_type = 'mailbox'
@@ -549,14 +570,7 @@ async function listMailboxesFor(db, userId) {
   );
   return {
     su: false,
-    mailboxes: rows.map(r => {
-      const access = { ...shapeGrantFlags(r), su: false };
-      const out = shapeFlags(r);
-      for (const f of GRANT_FLAGS) delete out[f];
-      if (!access.can_manage) delete out.grant_count;
-      out.access = access;
-      return stripSecret(out);
-    }),
+    mailboxes: rows.map(r => shapePublicMailbox(r, { ...shapeGrantFlags(r), su: false })),
   };
 }
 

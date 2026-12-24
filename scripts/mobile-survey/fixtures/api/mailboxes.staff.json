@@ -11,6 +11,7 @@
    "display_name": "Billing",
    "color": "#2f6fd1",
    "active": true,
+   "provider_password": true,
    "access": {
     "can_read": true,
     "can_send": true,

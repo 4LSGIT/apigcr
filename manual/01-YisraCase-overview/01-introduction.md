@@ -81,8 +81,9 @@ they live behind **More Features**, and the section READMEs refer to that as
 
 - **Settings** — your own: account, booking calendars, password, email
   signature, **My access** (which mailboxes and phone lines you can read, send
-  from or manage) and, if you manage one, **Manage access** (it had its own
-  sidebar tab until Comms took that place). Firm-wide settings live in
+  from or manage) and, if you manage one, **Manage access** (who else may use it,
+  and for some mailboxes the password; Settings had its own sidebar tab until
+  Comms took that place). Firm-wide settings live in
   **YisraCase Config** — see
   [Firm and system settings](../05-Subsystems/15-firm-and-system-settings.md).
 - **Staff tools** — Reports, Views, Documents, Video Manager, Redirects Manager,

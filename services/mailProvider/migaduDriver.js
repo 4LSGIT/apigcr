@@ -12,7 +12,9 @@
  * API: https://api.migadu.com/v1/, HTTP Basic, JSON.
  *   GET    domains/{d}/mailboxes/{l}                  → {…, identities: [{address, local_part, …}]}
  *   POST   domains/{d}/mailboxes/{l}/identities       create
+ *   GET                …/identities                   → {identities: [{address, local_part, password_use, …}]}
  *   GET | PUT | DELETE …/identities/{id}
+ *   PUT    domains/{d}/mailboxes/{l}                  {password} — and nothing else, ever
  * Errors are opaque: 400 {"error":"bad request"} for a duplicate, a weak
  * password or a missing field alike; 404 no such mailbox / identity; 401 a bad token.
  *
@@ -24,6 +26,8 @@
  *   - Path segments are checked for shape AND encoded. The shape check is what
  *     keeps DELETE …/identities/.. (which a URL parser folds into DELETE of
  *     the MAILBOX) impossible. Nothing here deletes a mailbox.
+ *   - The mailbox itself is written by setMailboxPassword alone, whose body is
+ *     built here from the password only: no caller can pass another field.
  *   - No request without an Authorization header; no redirect is followed.
  *   - A request body or a password is never logged, returned or put in an
  *     error: an error carries the status and the provider's `error` string.
@@ -181,6 +185,34 @@ async function removeLogin(db, { domain, local, loginLocal }) {
   }
 }
 
+// password_use values known NOT to be the mailbox's own password: one of the
+// login's own, or no password at all.
+const OWN_PASSWORD_USES = ['custom', 'none'];
+
+/**
+ * The extra logins on a mailbox, and which of them sign in with the MAILBOX's
+ * own password (so stop when it changes). The caller decides from it whether a
+ * change is safe, so doubt counts against one: an answer without the list is an
+ * error, never "none", and a login with no password_use, or one not known
+ * here, counts as using the mailbox's password.
+ */
+async function listLogins(db, { domain, local }) {
+  const got = await call(db, 'GET', [...mailboxPath({ domain, local }), 'identities']);
+  if (!got || !Array.isArray(got.identities) || !got.identities.every((i) => i && typeof i.local_part === 'string')) {
+    throw providerError('PROVIDER_FAILED', `${LABEL} sent an answer YisraCase could not read`);
+  }
+  return got.identities.map((i) => ({
+    address: `${i.local_part}@${domain}`.toLowerCase(),
+    usesMailboxPassword: !OWN_PASSWORD_USES.includes(i.password_use),
+  }));
+}
+
+/** Set the mailbox's own password. Sent once: err.ambiguous = it may have changed. */
+async function setMailboxPassword(db, { domain, local, password }) {
+  if (typeof password !== 'string' || !password) throw new TypeError('setMailboxPassword: a password is required');
+  await call(db, 'PUT', mailboxPath({ domain, local }), { password });
+}
+
 /** yc-<mailbox>, or yc-<mailbox>-<tail>, the mailbox part cut so that it fits. */
 function loginLocalFor(local, tail = null) {
   const end = tail ? `-${tail}` : '';
@@ -196,4 +228,6 @@ module.exports = Object.freeze({
   getMailbox,
   ensureLogin,
   removeLogin,
+  listLogins,
+  setMailboxPassword,
 });

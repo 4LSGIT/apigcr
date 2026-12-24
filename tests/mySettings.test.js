@@ -51,7 +51,11 @@ const phoneRouter = require('../routes/api.phoneComms');
 const { makeWorld } = require('./helpers/phoneSPHWorld');
 
 const ROOT = path.join(__dirname, '..');
+const PW_JS = fs.readFileSync(path.join(ROOT, 'public/js/mailboxPassword.js'), 'utf8');
+const PW_TAG = '<script src="/js/mailboxPassword.js"></script>';
 const SETTINGS_HTML = fs.readFileSync(path.join(ROOT, 'public/settings.html'), 'utf8');
+/** The page with its shared script inline: jsdom fetches none. */
+const PAGE = SETTINGS_HTML.replace(PW_TAG, () => `<script>${PW_JS}</script>`);
 
 const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 
@@ -59,8 +63,9 @@ const SS = 1; const SB = 5; const SU = 6; const NOBODY = 9; const RENA = 22;
 const norm = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 const PUB = "m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count";
 const MB_SU = "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.imap_host, m.imap_port, m.imap_user, (m.imap_secret IS NOT NULL AND m.imap_secret <> '') AS has_secret, m.send_credential_id, ec.email AS send_credential_email, m.alias_of, m.alias_label, al.address AS alias_of_address, m.ingest_enabled, m.ingest_folders, m.ingest_state, m.active, m.emit_source_name, m.emit_id_kind, m.created_at, m.updated_at, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count FROM mailboxes m LEFT JOIN email_credentials ec ON ec.id = m.send_credential_id LEFT JOIN mailboxes al ON al.id = m.alias_of ORDER BY m.address ASC";
-const MB_ROLE = `SELECT ${PUB}, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC`;
-const MB_GRANTEE = `SELECT ${PUB}, g.can_read, g.can_send, g.can_manage FROM channel_grants g JOIN mailboxes m ON m.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'mailbox' AND (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
+const PLUMBING = 'm.imap_host, m.imap_user, m.alias_of';   // read to compute provider_password, never returned
+const MB_ROLE = `SELECT ${PUB}, ${PLUMBING}, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC`;
+const MB_GRANTEE = `SELECT ${PUB}, ${PLUMBING}, g.can_read, g.can_send, g.can_manage FROM channel_grants g JOIN mailboxes m ON m.id = g.channel_id WHERE g.user = ? AND g.channel_type = 'mailbox' AND (g.can_read = 1 OR g.can_send = 1 OR g.can_manage = 1) ORDER BY m.address ASC`;
 
 const MAILBOXES = [
   { id: 1, address: 'billing@4lsg.com', domain: '4lsg.com', display_name: 'Billing', color: '#1c7ed6', active: 1 },
@@ -83,6 +88,7 @@ function world() {
   const inner = W.db.query;
   const count = (b) => W.T.channel_grants.filter((g) => g.channel_type === 'mailbox' && g.channel_id === b.id).length;
   const pub = (b) => ({ id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active, grant_count: count(b) });
+  const plumbing = (b) => ({ imap_host: b.imap_host || 'imap.example', imap_user: b.imap_user || b.address, alias_of: b.alias_of ?? null });
   const byAddr = (a, b) => a.address.localeCompare(b.address);
   const grantOf = (user, b) => W.T.channel_grants.find((g) => g.channel_type === 'mailbox' && g.channel_id === b.id && g.user === Number(user));
   W.db = {
@@ -100,12 +106,12 @@ function world() {
             created_at: null, updated_at: null }))];
         }
         if (sql === MB_ROLE) {
-          return [boxes.map((b) => { const g = grantOf(p[0], b); return { ...pub(b), can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null }; })];
+          return [boxes.map((b) => { const g = grantOf(p[0], b); return { ...pub(b), ...plumbing(b), can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null }; })];
         }
         return [boxes.flatMap((b) => {
           const g = grantOf(p[0], b);
           if (!g || !(Number(g.can_read) || Number(g.can_send) || Number(g.can_manage))) return [];
-          return [{ ...pub(b), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage }];
+          return [{ ...pub(b), ...plumbing(b), can_read: g.can_read, can_send: g.can_send, can_manage: g.can_manage }];
         })];
       }
       return inner(sqlIn, params);
@@ -186,6 +192,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
   let inflight = 0;
   const P = {
     signatures: [], defaultEmail: null,
+    passwordAnswer: () => { throw new Error('unscripted: provider-password'); },
     meRow: { user: me, user_gcal_id: `cal-${me}@group.calendar.google.com`, freebusy_calendar_ids: JSON.stringify(['a@4lsg.com']) },
     fail: {},
     // routes/auth.recovery.js, as it answers a person with a firm staff address and no recovery address
@@ -256,7 +263,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
 
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => errors.push(String(e && (e.stack || e.message || e))));
-  const dom = new JSDOM(SETTINGS_HTML, {
+  const dom = new JSDOM(PAGE, {
     runScripts: 'dangerously',
     url: 'https://app.example/settings.html',
     virtualConsole: vc,
@@ -273,6 +280,7 @@ async function boot(me, { personal = {}, confirmAnswer = true } = {}) {
         calls.push({ endpoint, method, payload: payload == null ? null : JSON.parse(JSON.stringify(payload)) });
         inflight++;
         try {
+          if (/\/provider-password$/.test(endpoint)) return await P.passwordAnswer(payload);
           return /^\/api\/(mailboxes|phone-lines)(\/|$)/.test(endpoint)
             ? await http(endpoint, method, payload)
             : personalFake(endpoint, method, payload);
@@ -1047,5 +1055,51 @@ describe('Manage access', () => {
     expect(t.text('#mgHint')).toBe('2 channels');
     expect(t.calls.filter((c) => /grants/.test(c.endpoint)).map((c) => c.endpoint).sort())
       .toEqual(['/api/mailboxes/1/grants', '/api/mailboxes/2/grants']);
+  });
+});
+
+describe('Manage access: the mailbox password', () => {
+  const NEW = 'a-long-enough-password-7';
+  /** Shoshana manages box 4, at a host the driver serves, which YisraCase reads with its own login. */
+  const hosted = (over = {}) => {
+    Object.assign(W.T.mailboxes.find((b) => b.id === 4), { imap_host: 'imap.migadu.com', imap_user: 'yc-shoshana@mdbl.com', ...over });
+    W.mbGrant(SB, 4, { can_read: true, can_manage: true });
+  };
+  const button = (t, key = 'mailbox:4') => t.card(key).querySelector('[data-mg-act="password"]');
+
+  test('offered on a hosted box with its own login; not on one without, at another host, or a phone line', async () => {
+    hosted();
+    W.mbGrant(SB, 1, { can_read: true, can_manage: true });
+    Object.assign(W.T.mailboxes.find((b) => b.id === 1), { imap_host: 'imap.migadu.com' });     // reads as the address itself
+    W.mbGrant(SB, 2, { can_read: true, can_manage: true });
+    Object.assign(W.T.mailboxes.find((b) => b.id === 2), { imap_user: 'yc@4lsg.com' });          // another host
+    W.grant(SB, 3, { can_read: true, can_manage: true });
+    const t = await boot(SB);
+    expect(t.$$('.mg-card').map((c) => [c.dataset.mg, !!c.querySelector('[data-mg-act="password"]')])).toEqual([
+      ['mailbox:1', false], ['mailbox:4', true], ['mailbox:2', false], ['phone_line:3', false],
+    ]);
+    expect(button(t).textContent).toBe('Change password…');
+    expect(button(t).parentElement.outerHTML).not.toMatch(/style=/);
+    expect(button(t).parentElement.querySelector('.yc-hint').textContent).toMatch(/mail apps will ask for it; YisraCase is not affected/);
+  });
+
+  test('the press opens the one shared dialog for THAT mailbox, and sends its password to its route', async () => {
+    hosted();
+    let sent;
+    const t = await boot(SB, { personal: { passwordAnswer: async (p) => { sent = p; return { status: 'success', message: 'It was changed.' }; } } });
+    button(t).click();
+    expect(t.text('#yc-mbpw-addr')).toBe('shoshana@mdbl.com');
+    expect(t.$('#yc-mbpw-user').value).toBe('shoshana@mdbl.com');
+    t.type(t.$('#yc-mbpw-new'), NEW);
+    t.type(t.$('#yc-mbpw-again'), NEW);
+    const n = t.calls.length;
+    t.$('#yc-mbpw-go').click();
+    await t.idle();
+    expect(t.since(n)).toEqual(['POST /api/mailboxes/4/provider-password']);
+    expect(sent).toEqual({ password: NEW });
+    expect(t.text('#yc-mbpw-msg')).toBe('It was changed.');
+    t.$('#yc-mbpw-close').click();
+    expect(t.$('#yc-mbpw')).toBe(null);
+    expect(button(t).ownerDocument.activeElement).toBe(button(t));   // focus is back on the card's button
   });
 });

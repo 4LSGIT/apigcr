@@ -440,6 +440,7 @@ public/js/faIcons-6.5.0.json
 public/js/featureRegistry.js
 public/js/mailRender.js
 public/js/mailboxColor.js
+public/js/mailboxPassword.js
 public/js/mascot/engine.js
 public/js/mascot/skins/bat.js
 public/js/mascot/skins/casey.js
@@ -2304,6 +2305,9 @@ tests/mailboxIngestStateComment.test.js
 tests/mailboxLogin.mysql.test.js
 tests/mailboxLogin.pane.test.js
 tests/mailboxLogin.test.js
+tests/mailboxPassword.mysql.test.js
+tests/mailboxPassword.pane.test.js
+tests/mailboxPassword.test.js
 tests/mailboxPoison.test.js
 tests/mailboxRepairShellRows.mysql.test.js
 tests/mailboxS0.test.js

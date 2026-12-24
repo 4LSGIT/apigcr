@@ -4,7 +4,7 @@
  * The mail-provider driver seam (ref/MAILBOX_SYSTEM_DESIGN.md D2 / D3 / S5).
  *
  * A driver talks to a mail host's ADMIN API to give YisraCase its own login on
- * a mailbox. Using that login stays plain IMAP / SMTP: the transports never
+ * a mailbox, and to set the mailbox's password for a person. Using that login stays plain IMAP / SMTP: the transports never
  * know a driver exists. A mailbox whose IMAP host no driver serves has none,
  * and everything else about it works as before.
  *
@@ -20,10 +20,16 @@
  *        → {address}   create it; one that exists is refused (PROVIDER_LOGIN_EXISTS),
  *          its password never set. err.created / err.ambiguous = it is / may be there
  *   removeLogin(db, {domain, local, loginLocal}) → {removed}
+ *   listLogins(db, {domain, local})
+ *        → [{address, usesMailboxPassword}]   the extra logins; true = it signs in
+ *          with the mailbox's own password, so a change of that stops it
+ *          (also when the provider does not say)
+ *   setMailboxPassword(db, {domain, local, password})
+ *        the mailbox's own password, no other field. err.ambiguous = it may have changed
  * Failures are providerCommon.providerError.
  *
  * REACH. The drivers are called by services/mailboxLoginService.js alone,
- * behind a superuser route. Nothing under lib/internal_functions/ may wrap
+ * behind two signed-in routes (routes/api.mailboxes.js). Nothing under lib/internal_functions/ may wrap
  * one: a provider call must stay out of reach of workflows, CTA links and
  * Casey (tests/mailProvider.reach.test.js pins who requires these files).
  */

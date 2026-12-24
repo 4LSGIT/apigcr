@@ -151,6 +151,7 @@ describe('lib/rateLimiter.tenantKey', () => {
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
         'if (sendLimited(tenantKey(req, `u${uid}`))) {',
       ],
+      'routes/api.mailboxes.js': ['if (passwordLimited(tenantKey(req, `${req.auth.userId}:${ctx.id}`))) {'],
       'routes/api.mcpOauthConnections.js': ["if (pageLimited(tenantKey(req, `mcp-connections-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }"],
       'routes/api.mcpOauthConsent.js': ["if (consentLimited(tenantKey(req, `mcp-consent-${a.userId}`))) { fail(res, 429, 'slow_down', 'Too many tries. Wait a minute.'); return null; }"],
       'routes/api.phoneComms.js': ['if (sendLimited(tenantKey(req, `u${uid}`))) {'],

@@ -4365,9 +4365,10 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   worst). The app's host answers from Google directly today; behind a proxy with
   a shorter response limit the browser would show an error for a press that
   saved. If the host moves, answer at the commit and retire the old login in the
-  background.
-- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): Change
-  password for a mailbox's owner and `can_manage` holders; a read-only provider
+  background. `POST /api/mailboxes/:id/provider-password` holds its request too:
+  about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
+  pause). There is no early commit to answer at; it would need a background check.
+- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): a read-only provider
   panel (domains, boxes at the provider vs in YisraCase, forwards awaiting
   confirmation, usage); a watch on usage, unconfirmed forwards and DNS drift;
   creating and retiring mailboxes; aliases, forwards and catch-all; domain

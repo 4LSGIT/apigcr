@@ -177,7 +177,9 @@ repo root does — the `text/html; charset=UTF-8` header matters, because
 **Settings surfaces (settings arc).** Settings' My access and Manage access
 as the staff persona (`tab:tabSettings:my-access` / `:manage-access` — a
 Manage grant, an attorney *via role* row, an inactive box, the card's grants
-from `mailboxes/1/grants.json`); the Firm tab's setting History
+from `mailboxes/1/grants.json`) and the mailbox password dialog opened from the
+card (`:mailbox-password`; its twin in Admin → Mailboxes is
+`panel:mailboxesDiv:password-<i>` — no button is a failure); the Firm tab's setting History
 (`panel:caseConfigDiv:firm-setting-history`); every other Config sub-tab as
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
 vocabulary tabs; a tab that does not open is a failure); the vocabulary tabs

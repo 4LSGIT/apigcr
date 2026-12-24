@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
 <script src="/js/mailboxColor.js"></script>
+<script src="/js/mailboxPassword.js"></script>
 <style>
   /* Mailboxes (SU) — Admin-tab pane. Mailbox-system arc, slice S0.
      Spec: ref/MAILBOX_SYSTEM_DESIGN.md (§3 schema, §4.4 grant admin, D6) ·
@@ -133,6 +134,7 @@
     margin: 0 0 8px; padding-top: 10px; border-top: 1px solid var(--border);
     font-size: var(--fs); font-weight: 700;
   }
+  #mb-provider-password { margin-top: 12px; }
   .folder-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; min-width: 0; flex-wrap: wrap; }
   .folder-row input[type="text"] {
     flex: 1 1 160px; min-width: 0; background: var(--surface-2); color: var(--text);
@@ -376,6 +378,12 @@
           <span class="yc-flabel">YisraCase's own login</span>
           <button class="btn small" type="button" id="mb-own-login-btn"></button>
           <span class="yc-hint" id="mb-own-login-state" role="status" aria-live="polite"></span>
+        </div>
+        <!-- The person's password at the mail host. Shown by syncProviderPassword(). -->
+        <div class="fld" id="mb-provider-password" hidden>
+          <span class="yc-flabel">Mailbox password</span>
+          <button class="btn small" type="button" id="mb-provider-password-btn">Change password…</button>
+          <span class="yc-hint">The person's mail apps will ask for the new password. YisraCase is not affected: it signs in with its own login.</span>
         </div>
       </div>
 
@@ -712,6 +720,7 @@ async function openForm(row) {
 /** The button and its line, for the row in the form. `said` = what a call answered. */
 function syncOwnLogin(said) {
   const row = state.editing;
+  syncProviderPassword();
   const p = state.su && row ? row.provider_login : null; // null = an alias box, or a host YisraCase has no driver for
   E('mb-own-login').hidden = !p;
   if (!p) return;
@@ -720,6 +729,19 @@ function syncOwnLogin(said) {
   E('mb-own-login-state').textContent = said || (p.own_login
     ? `YisraCase reads this mailbox with a login of its own (${row.imap_user}), so the mailbox's password can be changed without affecting that.`
     : `YisraCase reads this mailbox with the mailbox's own login. If its password is changed, YisraCase stops reading it. With a login of its own at ${p.provider}, it keeps going.`);
+}
+
+// ── The mailbox's own password (js/mailboxPassword.js, POST …/provider-password) ──
+/** `provider_password` is the server's word on whether a change is offered. */
+function syncProviderPassword() {
+  const row = state.editing;
+  E('mb-provider-password').hidden = !(row && row.provider_password === true);
+  E('mb-provider-password-btn').disabled = state.loginBusy;
+}
+
+function openPasswordDialog() {
+  const row = state.editing;
+  if (row) YCMailboxPassword.open({ id: row.id, address: row.address, api, opener: E('mb-provider-password-btn') });
 }
 
 /** Connection edits not saved yet: the call would act on the stored ones. */
@@ -1151,6 +1173,7 @@ function init() {
   });
   E('mb-save').addEventListener('click', saveForm);
   E('mb-own-login-btn').addEventListener('click', adoptOwnLogin);
+  E('mb-provider-password-btn').addEventListener('click', openPasswordDialog);
   E('mb-cancel').addEventListener('click', closeForm);
   E('mb-backdrop').addEventListener('click', (e) => { if (e.target === E('mb-backdrop')) closeForm(); });
   document.addEventListener('keydown', (e) => {

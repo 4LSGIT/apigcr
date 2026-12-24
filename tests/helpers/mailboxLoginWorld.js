@@ -1,7 +1,7 @@
 // tests/helpers/mailboxLoginWorld.js
 //
 /**
- * Fake MySQL for tests/mailboxLogin.test.js: the statements
+ * Fake MySQL for tests/mailboxLogin.test.js and tests/mailboxPassword.test.js: the statements
  * services/mailboxLoginService.js, mailboxService.updateMailbox and
  * emailCredentialRules issue, over stored rows. An unknown statement THROWS.
  * Transactions snapshot at BEGIN and restore on ROLLBACK; pool and connections
@@ -25,7 +25,7 @@ function makeWorld() {
       { user: 9, user_auth: 'authorized', roles: '' },
     ],
     channel_grants: [{ user: 5, channel_type: 'mailbox', channel_id: 1, can_read: 1, can_send: 1, can_manage: 1 }],
-    admin_audit_log: [],
+    admin_audit_log: [], app_settings: [], credentials: [],
   };
   const events = [];
   const locks = new Map();
@@ -64,6 +64,14 @@ function makeWorld() {
     if (sql === 'SELECT id, address FROM mailboxes WHERE imap_user = ? AND alias_of IS NULL LIMIT 1') {
       return [T.mailboxes.filter((m) => lc(m.imap_user) === lc(p[0]) && m.alias_of == null).map(clone)];
     }
+    if (sql === 'SELECT id, address FROM mailboxes WHERE alias_of IS NULL AND imap_host IN (?) AND imap_user = ? ORDER BY id LIMIT 1') {
+      return [T.mailboxes.filter((m) => m.alias_of == null && p[0].includes(lc(m.imap_host)) && lc(m.imap_user) === lc(p[1])).map(clone)];
+    }
+    if (sql === 'SELECT id, email FROM email_credentials WHERE smtp_host = ? AND smtp_user = ? ORDER BY id LIMIT 1') {
+      return [T.email_credentials.filter((c) => lc(c.smtp_host) === lc(p[0]) && lc(c.smtp_user) === lc(p[1])).map(clone)];
+    }
+    if (/^SELECT `value` FROM app_settings WHERE `key` = 'mail_provider_credential_id'/.test(sql)) return [T.app_settings.map(clone)];
+    if (/FROM credentials WHERE/.test(sql)) return [T.credentials.map(clone)];
     if (/^SELECT id, address FROM mailboxes WHERE id <> \? AND active = 1 AND ingest_enabled = 1/.test(sql)) {
       return [T.mailboxes.filter((m) => m.id !== p[0] && m.active && m.ingest_enabled && lc(m.imap_host) === p[1] && lc(m.imap_user) === lc(p[2])).map(clone)];
     }

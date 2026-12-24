@@ -18,6 +18,9 @@
  *                           public/mailboxAdmin.html's precedent, used for
  *                           the credential secrets rendered by JS).
  *
+ * Shared dialogs that carry a password field live in public/js and are swept
+ * the same way (SHARED below; js/mailboxPassword.js).
+ *
  * A new password field joins one of the two. The ONE exception is named below.
  *
  * Run:  npx jest tests/passwordAutofill.test.js
@@ -74,6 +77,15 @@ describe('password fields are contained (autofill cannot reach the rest of the p
     const loose = fields.filter((f) => !EXEMPT.has(`${page}#${f.id}`)
       && !f.inForm && f.autocomplete.toLowerCase() !== 'new-password');
     expect(loose.map((f) => `${f.id}: ${f.tag}`)).toEqual([]);
+  });
+
+  // A dialog built by a shared script is on no page's source: sweep public/js too.
+  const JS = path.join(DIR, 'js');
+  const SHARED = fs.readdirSync(JS).filter((n) => n.endsWith('.js') && passwordFields(fs.readFileSync(path.join(JS, n), 'utf8')).length);
+  test('shared scripts: the one with password fields is known, and each field is in a form AND new-password', () => {
+    expect(SHARED).toEqual(['mailboxPassword.js']);
+    const fields = passwordFields(fs.readFileSync(path.join(JS, 'mailboxPassword.js'), 'utf8'));
+    expect(fields.map((f) => [f.id, f.inForm, f.autocomplete])).toEqual([['yc-mbpw-new', true, 'new-password'], ['yc-mbpw-again', true, 'new-password']]);
   });
 
   test('the exemption list is live (a stale entry is a lie about the page)', () => {

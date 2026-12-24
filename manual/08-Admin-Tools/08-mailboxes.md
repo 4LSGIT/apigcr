@@ -124,6 +124,48 @@ Basic: the Migadu admin's address and an API key; allowed URL
 Integrations → **Mail provider credential**. Until then the button says no
 credential is chosen.
 
+### Changing a mailbox's password
+
+The password a person types into their phone or mail program can be changed
+from YisraCase, for a mailbox hosted at **Migadu** that YisraCase reads with
+[its own login](#yisracases-own-login).
+
+- **Superusers:** Admin → Mailboxes → **Edit** → Connection →
+  **Change password…**
+- **Anyone with Manage on the mailbox** ([Access](#access)): More →
+  Settings → Manage access → **Change password…** on the mailbox's card.
+
+Type the new password twice: 12 to 128 characters, no space at the start or
+the end. YisraCase sets it at Migadu, then signs in with it once to check. The
+person's mail apps ask for the new password; reading and sending in YisraCase
+go on as before. YisraCase does not keep the password and cannot show it again.
+
+**When it is not offered:** a mailbox at another host, a send-as address, or a
+mailbox YisraCase reads with the mailbox's own password. For the last, a
+superuser gives YisraCase its own login first.
+
+**When it is offered but refused.** The button checks only how this mailbox is
+read. The change itself also looks for a sender or another mailbox here that
+signs in with the same password, directly or through an extra login at Migadu,
+because that one would stop working. The message says which (a superuser also
+sees its address), and the password stays as it was. Give that sender or mailbox a login of its own (senders:
+Connections → Email Senders), then try again.
+
+Other answers:
+
+- **The mail host refused that password.** Its own rules are not known to
+  YisraCase; try a longer or less common one.
+- **The password may or may not have changed.** Migadu did not answer, or the
+  check did not get in. Sign in with the new password, then the old one, to see
+  which works. IT gets an alert; YisraCase itself is not affected.
+- **Too many password changes.** Each person gets five tries on a mailbox in
+  15 minutes.
+
+Each change is recorded in `admin_audit_log` (tool `mailboxes`) with who and
+which mailbox, never the password. That is why neither this nor **Give
+YisraCase its own login** works while viewing as someone else: sign in as
+yourself.
+
 ## Folders
 
 Every folder listed is polled and **stored in full**. **Emit to rules**
@@ -349,7 +391,7 @@ Click **Access** on a row. Each person gets any mix of:
 |---|---|
 | **Read** | sees the box's mail in Comms |
 | **Send** | can write and reply as the box in Comms |
-| **Manage** | can grant and revoke access on this box, rename it and change its colour |
+| **Manage** | can grant and revoke access on this box, rename it, change its colour and change its password |
 
 - Ticks **save immediately**. A grant keeps at least one tick — use **Remove**
   to take access away entirely.
@@ -361,9 +403,10 @@ Click **Access** on a row. Each person gets any mix of:
 - **Automations need no grant**: workflow, sequence and campaign sends are not
   checked against mailbox access (and the automations user cannot hold one).
 - A **Manage** holder who is not a superuser may change who has access to that
-  box, its display name and its colour — nothing else; host, login, secret, send
-  credential, folders and Active stay superuser-only. Their screen for the
-  grants is **Settings → Manage access** (More → Settings): one card per box
+  box, its display name, its colour and
+  [the mailbox's password](#changing-a-mailboxs-password) — nothing else; host,
+  login, secret, send credential, folders and Active stay superuser-only. Their
+  screen for the grants and the password is **Settings → Manage access** (More → Settings): one card per box
   or line they manage, with the same ticks, **Remove** and an **Add** row
   (active staff not already on it). It needs no elevation — a Manage grant is
   the authority, not a superuser bypass. Unticking your own Manage asks first

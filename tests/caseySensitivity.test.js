@@ -90,6 +90,7 @@ describe('proposable', () => {
       ['POST', '/process-hook-execution/:id', 'staff'], ['_ALL', '/mailbox-ingest', 'staff'], ['POST', '/test-advance/:executionId', 'staff'],
       ['POST', '/workflows/test-step', 'staff'],
       ['POST', '/api/mailboxes/:id/provider-login', 'staff'],
+      ['POST', '/api/mailboxes/:id/provider-password', 'staff'],
     ];
     for (const [m, p, c] of closed) {
       expect([m, p, classify({ method: m, path: p, authClass: c }).proposable]).toEqual([m, p, false]);
@@ -168,7 +169,7 @@ describe('the lists are exact snapshots — a change is a deliberate review', ()
       '^\\S+ \\/hooks(\\/|$)', '^\\S+ \\/webhooks(\\/|$)', '^\\S+ \\/auth(\\/|$)',
       '^\\S+ \\/login$', '^\\S+ \\/api\\/auth(\\/|$)', '^\\S+ \\/api\\/impersonation(\\/|$)',
       '^\\S+ \\/api\\/assistant(\\/|$)', '^\\S+ \\/api\\/casey(\\/|$)', '^\\S+ \\/api\\/readonly(\\/|$)',
-      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
+      '^\\S+ \\/api\\/temp(\\/|$)', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-login$', '^\\S+ \\/api\\/mailboxes\\/[^/]+\\/provider-password$', '^\\S+ \\/oauth(\\/|$)', '^\\S+ \\/api\\/mcp-oauth(\\/|$)',
     ]);
   });
   test('secret returning', () => {

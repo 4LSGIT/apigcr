@@ -545,12 +545,13 @@ function makeWorld() {
       })];
     }
     // listMailboxesFor (GET /api/mailboxes), the READ-bypass branch: public projection.
-    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC") {
+    if (sql === "SELECT m.id, m.address, m.domain, m.display_name, m.color, m.active, (SELECT COUNT(*) FROM channel_grants cg WHERE cg.channel_type = 'mailbox' AND cg.channel_id = m.id) AS grant_count, m.imap_host, m.imap_user, m.alias_of, g.can_send, g.can_manage FROM mailboxes m LEFT JOIN channel_grants g ON g.channel_type = 'mailbox' AND g.channel_id = m.id AND g.user = ? ORDER BY m.address ASC") {
       return [[...T.mailboxes].sort(byAddr).map(b => {
         const g = T.channel_grants.find(x => x.channel_type === 'mailbox' && x.channel_id === b.id && x.user === Number(p[0]));
         return {
           id: b.id, address: b.address, domain: b.domain, display_name: b.display_name, color: b.color, active: b.active,
           grant_count: T.channel_grants.filter(x => x.channel_type === 'mailbox' && x.channel_id === b.id).length,
+          imap_host: b.imap_host, imap_user: b.imap_user, alias_of: b.alias_of ?? null,
           can_send: g ? g.can_send : null, can_manage: g ? g.can_manage : null,
         };
       })];

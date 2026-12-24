@@ -6,6 +6,7 @@
 <title>Settings</title>
 <link rel="stylesheet" href="/theme.css">
 <script src="/themeSync.js"></script>
+<script src="/js/mailboxPassword.js"></script>
 <!-- Font Awesome: the heading's glyphs. The kit loaded by index.html lives in
      window.top and does not reach this iframe, so the sheet has to be linked
      here too. -->
@@ -125,6 +126,8 @@
   .mg-msg { margin-bottom: 6px; }
   .mg-msg:empty { display: none; }
   .mg-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .mg-pw { margin-top: 10px; }
+  .mg-pw .yc-hint { margin: 4px 0 0; }
   /* Phone: a Manage access grant row stacks — the person on its own line, the
      three ticks (labelled, the header is hidden) and Remove on the next — so
      five columns never squeeze a name into a word-breaking sliver. */
@@ -692,7 +695,12 @@ async function saveFreebusyCals() {
    carries channel_type; bodies are what mailboxService.validateGrantBody
    takes: POST {user, can_read, can_send, can_manage} (booleans), PATCH
    {<flag>: boolean}. The server is the authority: its error text is shown
-   verbatim. A superuser manages grants in Admin, never here. */
+   verbatim. A superuser manages grants in Admin, never here.
+
+   A mailbox card also offers "Change password…" when the read says
+   provider_password (the box is at a mail host YisraCase can drive and has a
+   login of its own there): js/mailboxPassword.js, the dialog Admin → Mailboxes
+   uses. The route takes the same can_manage grant. */
 
 const ACC_FLAGS = ['can_read', 'can_send', 'can_manage'];
 const ACC_FLAG_LABEL = { can_read: 'Read', can_send: 'Send', can_manage: 'Manage' };
@@ -732,6 +740,7 @@ function accMailboxRow(m) {
     active: !!m.active,
     can_read: a.can_read === true, can_send: a.can_send === true, can_manage: a.can_manage === true,
     role: a.role || null,
+    address: m.address, provider_password: m.provider_password === true,
   };
 }
 function accLineRow(l) {
@@ -837,7 +846,11 @@ function mgCardHtml(ch) {
       <label><input type="checkbox" data-mg-new="can_send"> Send</label>
       <label><input type="checkbox" data-mg-new="can_manage"> Manage</label>
       <button class="btn tiny primary" type="button" data-mg-act="add"${canAdd ? '' : ' disabled'}>Add</button>
-    </div>
+    </div>${ch.provider_password ? `
+    <div class="mg-pw">
+      <button class="btn tiny" type="button" data-mg-act="password">Change password…</button>
+      <span class="yc-hint">Sets a new password for the mailbox itself. The person's mail apps will ask for it; YisraCase is not affected.</span>
+    </div>` : ''}
   </div>`;
 }
 
@@ -968,6 +981,7 @@ function mgBind() {
     const { ch, g } = mgFind(b);
     if (!ch) return;
     if (b.dataset.mgAct === 'add') mgAddGrant(ch, b);
+    else if (b.dataset.mgAct === 'password') YCMailboxPassword.open({ id: ch.id, address: ch.address, api, opener: b });
     else if (b.dataset.mgAct === 'remove' && g) mgRemoveGrant(ch, g);
   });
 }

@@ -602,7 +602,7 @@ describe('failures', () => {
       W.before = (sql) => { if (after && /FROM mailboxes m /.test(sql)) throw new Error('down'); };
       loseCommit(true);
       const out = await adopt();
-      expect(out.mailbox).toEqual({ id: 1, address: 'shoshana@firm.test', imap_user: 'yc-shoshana@firm.test', has_secret: true, provider_login: { provider: 'MailHost', own_login: true } });
+      expect(out.mailbox).toEqual({ id: 1, address: 'shoshana@firm.test', imap_user: 'yc-shoshana@firm.test', has_secret: true, provider_login: { provider: 'MailHost', own_login: true }, provider_password: true });
       expect(W.T.admin_audit_log).toHaveLength(1);
       expect(after.findIndex((q) => /admin_audit_log/.test(q))).toBeLessThan(after.findIndex((q) => /FROM mailboxes m /.test(q)));
     });
@@ -747,6 +747,12 @@ describe('POST /api/mailboxes/:id/provider-login', () => {
   test('a manager of the mailbox → 403, a stranger → 404, even with a token that claims su', async () => {
     expect((await call(1, { t: tok(5, ['su']), elev: mintElevationToken(5) })).status).toBe(403);
     expect((await call(1, { t: tok(9, ['su']), elev: mintElevationToken(9) })).status).toBe(404);
+    idle();
+  });
+  test('View-as (live), were a superuser ever the one viewed → 403, whatever the elevation', async () => {
+    const t = jwt.sign({ sub: '6', username: 'u6', user_auth: 'authorized', roles: ['su'], aud: 'staff', view_as: true, view_as_mode: 'live', act: { sub: '7', username: 'root' } }, process.env.JWT_SECRET);
+    expect(await call(1, { t })).toMatchObject({ status: 403, json: { code: 'not_as_someone_else' } });
+    expect(W.T.admin_audit_log).toEqual([]);
     idle();
   });
   test('no session → 401; an API key → 403', async () => {

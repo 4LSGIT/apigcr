@@ -1,7 +1,7 @@
 # Routes
 
-_Generated 2026-12-25T00:23:21.368Z_  
-_916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL: 3_
+_Generated 2026-12-25T01:03:18.177Z_  
+_917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL: 3_
 
 ## Global middleware chain
 
@@ -550,6 +550,7 @@ _916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL:
 | GET | `/api/mailboxes/:id/messages/:mid/emit-preview` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/mailboxes/:id/messages/:mid/parts/:part` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/mailboxes/:id/provider-login` | `jwtOrApiKey`, `requireJwt` | — |
+| POST | `/api/mailboxes/:id/provider-password` | `jwtOrApiKey`, `requireJwt` | — |
 | GET | `/api/manage-config` | — | — |
 | GET | `/api/mcp-oauth/connections` | `staffAuth` | — |
 | POST | `/api/mcp-oauth/connections/:id/revoke` | `staffAuth` | — |
@@ -1181,4 +1182,4 @@ _916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL:
 
 ---
 
-_916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL: 3_
+_917 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 357, PUT: 44, _ALL: 3_

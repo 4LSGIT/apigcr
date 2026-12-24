@@ -236,6 +236,21 @@ const VISIBLE_TAB_FRAME = `(() => {
   return t && [...t.querySelectorAll('iframe')].find(f => f.offsetParent && f.src);
 })()`;
 
+/** Click a page's "Change password…" and wait for js/mailboxPassword.js's dialog; throws when either is not showing. */
+async function openPasswordDialog(fr, sel, where) {
+  const clicked = await fr.evaluate((sel) => {
+    const b = document.querySelector(sel);
+    if (!b || !b.getBoundingClientRect().height) return false;
+    b.scrollIntoView({ block: 'center' });
+    b.click();
+    return true;
+  }, sel);
+  if (!clicked) throw new Error(`${where}: "Change password…" is not showing`);
+  await sleep(400);
+  const open = await fr.evaluate(() => { const b = document.querySelector('#yc-mbpw .yc-mbpw-box'); return !!b && b.getBoundingClientRect().height > 0; });
+  if (!open) throw new Error(`${where}: the mailbox password dialog did not open`);
+}
+
 async function walk(page, W, record) {
   const shot = async (key) => {
     const file = path.join(OUT, `${W}_${key.replace(/[^\w.-]+/g, '_')}.png`);
@@ -318,6 +333,10 @@ async function walk(page, W, record) {
           if (!opened) m.boxes = [{ sel: `#${sec} (did not open for the staff persona)`, missing: true }];
           await record(`tab:tabSettings:${key}`, m, await shot('tab_settings_' + key));
         }
+        // …and "Change password…" on the managed card (mailboxes.staff.json provider_password).
+        await openPasswordDialog(sf, '#mgCards [data-mg-act="password"]', 'tabSettings');
+        await record('tab:tabSettings:mailbox-password', await measure(page, sf), await shot('tab_settings_mailbox_password'));
+        await sf.evaluate(() => document.getElementById('yc-mbpw-close').click());
       }
       await persona('su');
       if (sf) { await sf.evaluate(() => location.reload()); await sleep(1500); }
@@ -688,18 +707,27 @@ async function walk(page, W, record) {
       }
       // Mailboxes → Edit on each mailbox a provider driver serves (the "own login" block under
       // Login / Secret), fixtures/api/mailboxes.json — one with its own login, one long address
-      // without. Clicked bare, and the block must be showing: a surface that did not open fails.
+      // without, one long address with. Clicked bare, and the block must be showing: a surface that did not open fails.
       if (id === 'mailboxesDiv' && fr) {
         const rows = await fr.evaluate(() => state.rows.map((r, i) => (r.provider_login ? i : -1)).filter((i) => i >= 0));
         if (rows.length < 2) throw new Error(`mailboxesDiv: ${rows.length} fixture mailbox(es) carry provider_login, want 2`);
+        let dialogs = 0;
         for (const i of rows) {
           await fr.evaluate((i) => openForm(state.rows[i]), i); await sleep(1000);
           const seen = await fr.evaluate(() => { const b = document.getElementById('mb-own-login'); return !!b && !b.hidden && b.getBoundingClientRect().height > 0; });
           if (!seen) throw new Error('mailboxesDiv: the own-login block is not showing in the editor');
       await fr.evaluate(() => document.getElementById('mb-own-login').scrollIntoView({ block: 'center' })); await sleep(300);
           await record(`panel:mailboxesDiv:editor-${i}`, await measure(page, fr), await shot('panel_mailboxes_editor_' + i));
+          // "Change password…", on the box that has its own login (provider_password), over the editor.
+          if (await fr.evaluate(() => state.editing.provider_password === true)) {
+            await openPasswordDialog(fr, '#mb-provider-password-btn', 'mailboxesDiv');
+            await record(`panel:mailboxesDiv:password-${i}`, await measure(page, fr), await shot('panel_mailboxes_password_' + i));
+            await fr.evaluate(() => document.getElementById('yc-mbpw-close').click());
+            dialogs++;
+          }
           await fr.evaluate(() => closeForm());
         }
+        if (!dialogs) throw new Error('mailboxesDiv: no fixture mailbox offers "Change password…"');
       }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body

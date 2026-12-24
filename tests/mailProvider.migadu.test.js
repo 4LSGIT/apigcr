@@ -239,3 +239,65 @@ describe('addresses', () => {
     await expect(driver.ensureLogin(db, { ...LOGIN, loginLocal: long, name: 'S', password: PW })).resolves.toEqual({ address: `${long}@firm.test` });
   });
 });
+
+describe('the mailbox\'s own password', () => {
+  test('setMailboxPassword: one PUT on the mailbox, the body the password and nothing else, whatever is passed in', async () => {
+    script(answer(200, { address: 'shoshana@firm.test' }));
+    await driver.setMailboxPassword(db, { ...BOX, password: PW, may_send: false, is_active: false, name: 'x', loginLocal: 'yc' });
+    expect(sent()).toEqual([['PUT', BOX_URL, { password: PW }]]);
+  });
+  test('a 200 whose body was lost still happened', async () => {
+    script({ ok: true, status: 200, text: async () => { throw new Error('cut'); } });
+    await expect(driver.setMailboxPassword(db, { ...BOX, password: PW })).resolves.toBeUndefined();
+  });
+  test('no password: refused before anything is sent', async () => {
+    script();
+    for (const password of ['', undefined, null, [PW], 5]) await expect(driver.setMailboxPassword(db, { ...BOX, password })).rejects.toThrow(TypeError);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test.each([[400, 'PROVIDER_REFUSED', false], [404, 'PROVIDER_NOT_FOUND', false], [500, 'PROVIDER_FAILED', true]])('%i → %s, sent once, the password in no error', async (status, code, ambiguous) => {
+    script(answer(status, { error: `bad ${PW}` }));
+    const err = await driver.setMailboxPassword(db, { ...BOX, password: PW }).catch((e) => e);
+    expect(err).toMatchObject({ code, httpStatus: status, ambiguous });
+    expect(err.message + err.stack).not.toContain(PW);
+  });
+  test('no answer: ambiguous, never sent again', async () => {
+    script(timeout());
+    await expect(driver.setMailboxPassword(db, { ...BOX, password: PW })).rejects.toMatchObject({ code: 'PROVIDER_UNREACHABLE', ambiguous: true });
+  });
+
+  test('listLogins: which ones sign in with the mailbox\'s password; one that does not say, or says something new, counts', async () => {
+    script(answer(200, { identities: [
+      { local_part: 'YC', password_use: 'custom' }, { local_part: 'Send', password_use: 'mailbox' }, { local_part: 'none', password_use: 'none' },
+      { local_part: 'old' }, { local_part: 'new', password_use: 'shared' }, { local_part: 'nul', password_use: null },
+    ] }));
+    await expect(driver.listLogins(db, BOX)).resolves.toEqual([
+      { address: 'yc@firm.test', usesMailboxPassword: false }, { address: 'send@firm.test', usesMailboxPassword: true },
+      { address: 'none@firm.test', usesMailboxPassword: false }, { address: 'old@firm.test', usesMailboxPassword: true },
+      { address: 'new@firm.test', usesMailboxPassword: true }, { address: 'nul@firm.test', usesMailboxPassword: true },
+    ]);
+    expect(sent()).toEqual([['GET', `${BOX_URL}/identities`, null]]);
+  });
+  test('an answer without a readable list is an error, never "none"', async () => {
+    for (const bad of [{}, { identities: null }, [], '<html>', { identities: [{ address: 'x@firm.test' }] }, { identities: [null] }]) {
+      script(answer(200, bad));
+      await expect(driver.listLogins(db, BOX)).rejects.toMatchObject({ code: 'PROVIDER_FAILED', ambiguous: false });
+    }
+  });
+  test('a hostile name is refused by both before anything is sent', async () => {
+    script();
+    for (const at of [{ ...BOX, local: '..' }, { ...BOX, local: 'a/b' }, { ...BOX, local: 'activate' }, { ...BOX, domain: 'nodot' }]) {
+      await expect(driver.setMailboxPassword(db, { ...at, password: PW })).rejects.toMatchObject({ code: 'PROVIDER_BAD_ADDRESS' });
+      await expect(driver.listLogins(db, at)).rejects.toMatchObject({ code: 'PROVIDER_BAD_ADDRESS' });
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+  test('the driver can do these things and no others: nothing deletes a mailbox', () => {
+    expect(Object.keys(driver).filter((k) => typeof driver[k] === 'function').sort())
+      .toEqual(['ensureLogin', 'getMailbox', 'listLogins', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
+    const src = require('fs').readFileSync(require.resolve('../services/mailProvider/migaduDriver'), 'utf8');
+    expect([...src.matchAll(/call\(db, '(\w+)', ([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
+      'DELETE loginPath({ domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
+    ]);
+  });
+});

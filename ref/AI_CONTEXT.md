@@ -1692,6 +1692,18 @@ body. Governing migrations in `ref/migrations/`.*
     That covers this code, NOT the key: the stored provider credential is an
     ordinary Connections credential, which an automation's webhook step can
     use against the provider's API until credentials have a system-only marker.
+  - **The mailbox's own password** (`changeProviderPassword`, `POST
+    /api/mailboxes/:id/provider-password` `{password}`, SU + step-up or
+    `can_manage`; audit action `mailbox_provider_password`): refused while any
+    row here signs in with it (this box, another, a sender, an extra login the
+    provider lets in on it, or does not say otherwise; only an SU is told that
+    row's address and login). Refused under View-as, like the login. One PUT, never retried, then a sign-in as proof;
+    an outcome that cannot be told is a 502 + `warning` alert (kind
+    `mailbox_password`). Stored nowhere. Shares the per-mailbox lock with
+    the login. One dialog + rule for both pages and the server:
+    `public/js/mailboxPassword.js`. `provider_password` on `GET
+    /api/mailboxes` (SU, and managers) only says whether to offer it; host and
+    login name never reach a non-SU.
   - The driver **never calls an `…/activate` address** (a GET there changes a
     domain's state) and **never deletes a mailbox**; path parts are checked
     for shape because `identities/..` would fold into the mailbox's address.
@@ -4634,8 +4646,8 @@ banner on ungated tabs. The server is the authority: vocabulary writes are
 calendars), password, signature, **My access** (`GET /api/mailboxes` +
 `GET /api/phone-lines/readable`: Read / Send / Manage, "via role" for the
 attorney read bypass) and **Manage access** (for a non-SU `can_manage` grant:
-the channel grant routes, no elevation — a grant is the authority). It calls
-no settings API.
+the channel grant routes, no elevation — a grant is the authority; plus a
+hosted mailbox's password, the S5 entry above). It calls no settings API.
 
 **Invariants.**
 - One editor per setting: the registry's `home` is the only place a key is

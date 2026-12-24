@@ -36,6 +36,10 @@
  *                                              YisraCase a (new) login of its own at the
  *                                              mail host, test it, store it, remove
  *                                              the ones YisraCase made before (S5)
+ *   POST   /api/mailboxes/:id/provider-password
+ *                                              SU (+ elevation) or can_manage {password}
+ *                                              — set the mailbox's OWN password at the
+ *                                              mail host; stored nowhere (S5)
  *
  * Auto-mounted (server.js readdirSync); req.db injected. UI:
  * public/mailboxAdmin.html (Admin → Mailboxes). Spec:
@@ -67,7 +71,8 @@
  * SECRETS. imap_secret is accepted on POST/PATCH mailbox bodies only. It is
  * encrypted in the service, never selected back, never echoed, never in an
  * audit row (only "set"/"clear"), and redacted from jwt_api_audit_log by
- * lib/auth.jwtOrApiKey. Error logging here prints code + message only — never
+ * lib/auth.jwtOrApiKey. `password` (provider-password) is passed on and kept
+ * nowhere; that audit log writes "[secret]" for it (lib/auditShape). Error logging here prints code + message only — never
  * the error object (mysql2 attaches the formatted SQL to it).
  */
 
@@ -87,9 +92,15 @@ const {
   loadConnectionRow, previewEmission, folderConfig, snapshotLabels,
 } = require('../services/mailbox/mailboxIngestService');
 
-const { adoptProviderLogin } = require('../services/mailboxLoginService');
+const { adoptProviderLogin, changeProviderPassword } = require('../services/mailboxLoginService');
+const { makeLimiter, tenantKey } = require('../lib/rateLimiter');
 
 const TOOL = 'mailboxes';
+
+// Password changes per person and mailbox. Per instance, best effort by design.
+const PASSWORD_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_MAX = 5;
+let passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX);
 
 
 // ─────────────────────────────────────────────────────────────
@@ -142,6 +153,21 @@ function rejectNoElevation(req, res) {
     error: 'Elevation required — confirm your password to use superuser tools.',
     code: 'elevation_required',
   });
+}
+
+/**
+ * A login or password at the mail host is changed only by the person themselves:
+ * under live View-as the audit row would name the one being viewed, and a
+ * superuser's step-up would be skipped (auth.password.js, api.mcpOauthConsent.js).
+ * Sends the 403 itself; true = refused.
+ */
+function refusedViewAs(req, res) {
+  if (!req.auth.viewAs && !req.auth.impersonator) return false;
+  res.status(403).json({
+    status: 'error', code: 'not_as_someone_else',
+    message: "A mailbox's login or password cannot be changed while you are viewing as someone else. Sign in as yourself.",
+  });
+  return true;
 }
 
 /**
@@ -720,6 +746,7 @@ router.post('/api/mailboxes/:id/labels/snapshot', jwtOrApiKey, requireJwt, async
 // password is in no answer: `mailbox` is the SU projection (has_secret only).
 router.post('/api/mailboxes/:id/provider-login', jwtOrApiKey, requireJwt, async (req, res) => {
   try {
+    if (refusedViewAs(req, res)) return;
     const id = await resolveSuOnly(req, res);
     if (!id) return;
     if (!isElevated(req)) return rejectNoElevation(req, res);
@@ -733,5 +760,30 @@ router.post('/api/mailboxes/:id/provider-login', jwtOrApiKey, requireJwt, async 
     sendError(res, 'POST /api/mailboxes/:id/provider-login', err);
   }
 });
+
+// ─── POST /api/mailboxes/:id/provider-password ───  SU (elevated) or can_manage, never under View-as
+//
+// Body exactly {password}. The rule for it, the refusals, the audit row and the
+// proof live in services/mailboxLoginService.js; every answer carries `message`.
+router.post('/api/mailboxes/:id/provider-password', jwtOrApiKey, requireJwt, async (req, res) => {
+  try {
+    if (refusedViewAs(req, res)) return;
+    const ctx = await resolveAccess(req, res, { write: true });
+    if (!ctx) return;
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'password') {
+      return res.status(400).json({ status: 'error', message: 'this call takes exactly one field: password' });
+    }
+    if (passwordLimited(tenantKey(req, `${req.auth.userId}:${ctx.id}`))) {
+      return res.status(429).json({ status: 'error', message: 'Too many password changes on this mailbox. Wait 15 minutes and try again.' });
+    }
+    res.json(await changeProviderPassword(req.db, ctx.id, body.password, reqMeta(req), { su: ctx.via === 'su' }));
+  } catch (err) {
+    sendError(res, 'POST /api/mailboxes/:id/provider-password', err);
+  }
+});
+
+// Test hook: a fresh window, so tests do not share one.
+router._resetPasswordRateLimit = () => { passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX); };
 
 module.exports = router;
