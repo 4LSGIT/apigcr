@@ -439,7 +439,7 @@ async function reconcile(db, { trigger = 'manual', actor = null, dryRun = false 
   }
   if (!conn) {
     result.status = 'locked';
-    // WHICH RUN LOST THE LOCK DECIDES THE SEVERITY.
+    // WHICH RUN LOST THE LOCK DECIDES WHETHER IT ALERTS.
     //
     // A boot reconcile is a BACKSTOP over the whole registry — and so is the
     // run that beat it to the lock, because the diff is global and
@@ -460,21 +460,20 @@ async function reconcile(db, { trigger = 'manual', actor = null, dryRun = false 
     // only boot and the next mutation — so that column can stay missing
     // until the next deploy with someone waiting on it.
     //
-    // Same fail-open reasoning as the boot+transient downgrade above: an
-    // error-severity digest entry for a self-healing race trains the digest
-    // to be ignored. The alert is still RECORDED either way; severity only
-    // decides whether it mails on its own (alert_email_min_severity).
+    // So boot only LOGS. It used to record a 'warning' alert, but nothing
+    // auto-resolves those: each deploy race left an open row holding the
+    // shell banner up (6 of the 46 open on 2026-12-24) with no action to
+    // take. If the holder itself fails, the holder raises its own alert.
     const benign = trigger === 'boot';
     (benign ? console.warn : console.error)(
       `[fieldDefReconciler] ${trigger}: '${LOCK_NAME}' still held after one retry — skipped`);
-    await _alert(db, 'field_defs_reconcile_lock_busy', benign ? 'warning' : 'error',
-      'Custom-field reconcile skipped: lock busy',
-      `${trigger}: another reconcile held '${LOCK_NAME}' through one ${timing.lockRetryMs}ms retry. ` +
-      (benign
-        ? 'The holder is running the same whole-registry diff — almost certainly a sibling ' +
-          'instance booting off the same deploy — so this run had nothing of its own to do.'
-        : 'Columns may lag the registry until the next run — POST /api/field-defs/reconcile to run it now.'),
-      { trigger, benign });
+    if (!benign) {
+      await _alert(db, 'field_defs_reconcile_lock_busy', 'error',
+        'Custom-field reconcile skipped: lock busy',
+        `${trigger}: another reconcile held '${LOCK_NAME}' through one ${timing.lockRetryMs}ms retry. ` +
+        'Columns may lag the registry until the next run — POST /api/field-defs/reconcile to run it now.',
+        { trigger });
+    }
     return result;
   }
 
