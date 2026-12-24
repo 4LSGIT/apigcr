@@ -65,11 +65,18 @@ function get(rawPath, headers = {}) {
 describe('the shell and the consent pane', () => {
   test.each([
     '/', '/index.html', '/index', '/?open=case-12', '/index.html?x=1', '/index%2Ehtml', '/%69ndex.html', '//index.html',
-    '/./index.html', '/x%2F..%2Findex',
+    '/./index.html',
   ])('the shell by %s carries both headers', async (p) => {
     const r = await get(p);
     expect([r.status, r.body === SHELL]).toEqual([200, true]);
     expect([r.csp, r.xfo]).toEqual([CSP, 'SAMEORIGIN']);
+  });
+
+  // An encoded slash inside the one segment of /:page is not a page at all since the route
+  // keeps to public/ (tests/brandedPage.test.js) — so the shell is not sent by that spelling, with or without headers.
+  test('the shell by /x%2F..%2Findex is no longer sent', async () => {
+    const r = await get('/x%2F..%2Findex');
+    expect([r.status, r.body === SHELL]).toEqual([404, false]);
   });
 
   test.each(['/mcpConnect.html', '/mcpConnect', '/mcpConnect.html?request=abc'])('the consent pane by %s carries both headers', async (p) => {
@@ -167,7 +174,10 @@ describe('server.js', () => {
   test('the senders set the framing headers last, and hand sendFile no headers of its own', () => {
     const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'shellFraming.js'), 'utf8');
     expect(lib).toMatch(/res\.set\('Cache-Control', REVALIDATE\);\n      \}\n      frameSelfOnly\(res, filePath\);\n    \},/);
-    expect(lib).toMatch(/frameSelfOnly\(res, filePath\);\n  return res\.sendFile\(filePath\);/);
+    expect(lib).toMatch(/const sendFile = \(\) => \{ frameSelfOnly\(res, filePath\); return res\.sendFile\(filePath\); \};/);
+    // the one page publicPage sends rewritten for a brand's address (lib/brandedPage.js): same rule
+    expect(lib).toMatch(/frameSelfOnly\(res, filePath\);\n    return res\.type\('html'\)\.send\(html\);/);
+    expect((lib.match(/\.(send|end|write)\(/g) || []).length).toBe(1);
     expect((lib.match(/\.sendFile\(|express\.static\(/g) || []).length).toBe(2);
   });
 

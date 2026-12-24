@@ -35,7 +35,8 @@
  *    tenant is an argument, or the implicit one by name. The no-ambient tally is turned
  *    on by server.js alone (tenant.countNoAmbient).
  * 3. WHO READS req.tenant — the handle that needs no require — line by line:
- *    routes/pageLanding.js (its pool lookup), routes/api.readonly.js (the
+ *    routes/pageLanding.js (its pool lookup), lib/brandedPage.js (its pool
+ *    lookup, for the one page sent before req.db exists), routes/api.readonly.js (the
  *    read-only pool, twice, and the front-door echo's `tenant` field),
  *    lib/responseObserver.js and
  *    lib/errorMiddleware.js (the alert's context), routes/api.assets.js (the
@@ -83,7 +84,7 @@ const FROM = /from\s+['"`]([^'"`]*\/)?(tenant|tenantDb|platformDb)(?:\.js)?['"`]
 
 const REQUIRERS = {
   tenant: ['lib/doorbellTenant.js', 'lib/firmConfig.js', 'lib/frontDoor.js', 'lib/hookSpool.js', 'lib/platformDb.js', 'lib/publicHosts.js', 'lib/taskQueue.js', 'lib/tenantDb.js', 'lib/tenantDefaults.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'lib/tokenTenant.js', 'routes/admin.apiKeys.js', 'routes/api.assets.js', 'routes/api.readonly.js', 'server.js', 'services/fieldDefReconciler.js', 'startup/init.js'],
-  tenantDb: ['lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
+  tenantDb: ['lib/brandedPage.js', 'lib/firmConfig.js', 'lib/hookCredentialHeaders.js', 'lib/internal_functions/db.js', 'lib/platformDb.js', 'lib/portalCardEngine.js', 'lib/publicHosts.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/admin.apiTester.js', 'routes/admin.dbConsole.js', 'routes/api.readonly.js', 'routes/pageLanding.js', 'server.js', 'services/availabilityService.js', 'services/brandService.js', 'services/calendarTypeService.js', 'services/casey/notes.js', 'services/documentSourceService.js', 'services/documentSyncService.js', 'services/eventService.js', 'services/fieldDefReconciler.js', 'services/fieldDefService.js', 'services/hostRouteService.js', 'services/oauthService.js', 'services/phoneIngestService.js', 'services/reportService.js', 'services/videoService.js', 'startup/init.js'],
   // T8a: lib/tenantRegistry.js raises its own alerts there (a load that failed, a tenant that left) — codes and ids only
   platformDb: ['lib/appBuild.js', 'lib/doorbellTenant.js', 'lib/errorMiddleware.js', 'lib/healthProbe.js', 'lib/responseObserver.js', 'lib/tenantRegistry.js', 'lib/tickFanOut.js', 'server.js', 'startup/init.js'],
 };
@@ -107,6 +108,10 @@ const POOL_REQUIRERS = {
 const PROP_READERS = {
   'routes/pageLanding.js': [
     'function pageHostMiddleware({ readyWaitMs = HOSTS_READY_WAIT_MS, getDb = (req) => tenantDb.getDb(req.tenant), query } = {}) {',
+  ],
+  // a brand's address asking for /docReq is answered before req.db exists (lib/shellFraming.js publicPage), as the landing pages are
+  'lib/brandedPage.js': [
+    "async function render(req, filePath, { getDb = (r) => require('./tenantDb').getDb(r.tenant) } = {}) {",
   ],
   'routes/api.readonly.js': [
     'conn = await tenantDb.getRoDb(req.tenant).getConnection();',

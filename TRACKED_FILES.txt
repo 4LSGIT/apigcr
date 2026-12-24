@@ -39,6 +39,7 @@ lib/auth.superuser.js
 lib/blankDateToNull.js
 lib/bookShell.js
 lib/bookingSrc.js
+lib/brandedPage.js
 lib/capabilities.js
 lib/caseCaption.js
 lib/caseId.js
@@ -1579,6 +1580,7 @@ tests/bookingSrcTag.hook.test.js
 tests/bookingSrcTag.mysql.test.js
 tests/bookingSrcTag.test.js
 tests/bookingViewsHtmlCheck.test.js
+tests/brandedPage.test.js
 tests/brands.mysql.test.js
 tests/brandsBr1.test.js
 tests/brandsBr10.test.js

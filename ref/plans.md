@@ -3518,7 +3518,7 @@ with the other two tabs".
 
 `lib/pageBrand.js` is the rule; the video page and the `/r/` dead-link page ask it. Not yet:
 
-- **The document-request page before its list answers** has the firm's title and icons in its static head (a link preview keeps them), shows the firm's logo when the list cannot be loaded, and shows no logo at all while a stalled request is pending. A neutral static head would fix the first for brands and change the firm's preview.
+- **The document-request page before its list answers**, on the app's or the firm's host, has the firm's title, icons and logo for a brand's case too, and keeps them when the list cannot be loaded; a brand's own host sends the brand's (`lib/brandedPage.js`). The static Questions line in the file is the firm's on every host until the list answers (hidden until then). The booking and manage pages have the same static-head trait and are not rewritten.
 - **The Cases tab's Brand column shows for a firm with no brand** (Fred, 2026-12-22: fine; remove it if it is ever a problem): the Columns dialog's Brand row, the Order By option, and an always-empty Brand column in the all-columns CSV export, between Trustee and Opened. Hiding the three when `brands` has no active row is the fix.
 - **The other places that write the firm's documents address** (the docs@ intake notices, `services/emailAttachmentNotice.js` and kin) are the firm's own mailbox and were left as they are; only the sending form's message follows `lib/docsEmail.js`.
 - **A form's page** (`/forms/render.html`) — no logo or icon; the firm's accent colour. `?case_id` names a case. The static files it loads stay the same for every host (the front door's `prove` reads them).
