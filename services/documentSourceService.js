@@ -52,8 +52,12 @@
  *       (recursive), a cursor = the page after it — paging through the initial
  *       listing and delta-ing from it are the SAME call, which is the sync
  *       engine's "one cursor, two questions" (documentSyncService header).
- *       Entries are the provider's own shape until D4 normalizes them with the
- *       attribution strategies; the predicates below classify its errors.
+ *       Entries are the provider's own shape: the sync engine reads the
+ *       Dropbox entry fields, and a second listing provider (D6) normalizes
+ *       them. The predicates below classify its errors.
+ *   statHumanLink(db, humanLink, opts?) -> the link's own metadata — the binding
+ *       refresh's one call per bound folder.
+ *   normalizePath(path) -> the provider's spelling of a path a person typed.
  *   isCursorReset(err) / isNotFound(err) / isTransient(err) -> boolean
  *
  * Per-request context and paths (D1b — learned from the first reroute):
@@ -70,7 +74,7 @@
  *       bounded by max — a bounded READ for a UI picker or a name comparison,
  *       not the sync engine's resumable listChanges. dest: { path } |
  *       { folder: externalId } | { humanLink }. Entries are the provider's own
- *       shape (D1d2; normalized with the attribution strategies in D4).
+ *       shape (D1d2; normalized when a second listing provider arrives, D6).
  *   move(db, from, toPath, { autorename? }) — autorename lets the provider pick
  *       "name (1)" on a collision instead of failing (the refile's contract); a
  *       boolean is sent as given (the automation functions send false explicitly).
@@ -97,6 +101,9 @@
  *                 — what a name may be on this provider, as the writers already
  *                 enforce it (the e-sign convention's ILLEGAL_IN_NAME, caseService's
  *                 _trimPathSegments). D4 wires validateName into template save.
+ *   attribution   'path' | 'ancestry' — how a synced file finds its owning
+ *                 folder (design §5); the sync engine's _matchCase dispatches
+ *                 on it and throws on a value it has no strategy for.
  *
  * `opts` is provider-specific passthrough; for Dropbox it carries
  * { credentialId } and nothing else.
@@ -293,6 +300,20 @@ const dropboxProvider = {
     importUrl: true,       // files/save_url — the transfer runs on Dropbox's side
   }),
   nameRules: dropboxNameRules,
+  /**
+   * How a synced file finds its owner (design §5), read by the sync engine's
+   * _matchCase: 'path' = the file lives under the bound folder's path;
+   * 'ancestry' = by the chain of parent ids (Drive, Graph, Box).
+   */
+  attribution: 'path',
+
+  /** A human link's own metadata (sharing/get_shared_link_metadata) — the binding refresh's one call per folder. */
+  async statHumanLink(db, humanLink, opts = {}) {
+    return dropbox.getSharedLinkMetadata(db, { url: humanLink, ..._dbxOpts(opts) });
+  },
+
+  /** The provider's spelling of a path a person typed ("//" collapsed, one trailing "/" off, whitespace untouched). */
+  normalizePath: (p) => dropbox.normalizePath(p),
 
   async stat(db, externalId, opts = {}) {
     return dropbox.getMetadata(db, { path: externalId, ..._dbxOpts(opts) });

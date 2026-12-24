@@ -5,8 +5,9 @@
  * services/documentSyncService.js
  *
  * Pool-first, like every other service here: `db` is the first argument and
- * nothing in this file knows about Express. It sits between
- * services/dropboxService.js (the provider) and services/documentService.js
+ * nothing in this file knows about Express. It sits between the storage
+ * seam (services/documentSourceService.js — every provider call goes through
+ * `provider()`, none to a driver by name) and services/documentService.js
  * (the rows), and it owns exactly one thing: keeping the registry filled.
  *
  * ── THE SHAPE OF THE PROBLEM ──────────────────────────────────────────────
@@ -144,12 +145,15 @@
 
 'use strict';
 
-const dropbox   = require('./dropboxService');
+const sources   = require('./documentSourceService');
 const documents = require('./documentService');
 const entityFolders = () => require('./entityFolderService');   // lazy (convention); D3a: the binding row this engine dual-writes
 
 /** documents.source for everything this engine writes. */
 const SOURCE = 'dropbox';
+
+/** The provider this engine walks (D4): every provider call goes through the seam, none to a driver by name. */
+const provider = () => sources.get(SOURCE);
 
 /**
  * A root claim older than this is considered abandoned and may be taken over.
@@ -239,7 +243,7 @@ function _int(v, dflt) {
  * @param {string} pathLower                 the FILE's path_lower
  * @returns {object|null}
  */
-function _matchCase(cacheByPath, pathLower) {
+function _matchByPath(cacheByPath, pathLower) {
   if (!pathLower || !cacheByPath.size) return null;
   const p = String(pathLower);
   let i = p.lastIndexOf('/');
@@ -251,7 +255,51 @@ function _matchCase(cacheByPath, pathLower) {
   return null;
 }
 
-/** Is `pathLower` at or under `rootLower`? Segment-boundary safe (see _matchCase). */
+/**
+ * The ancestry strategy (Drive, Graph, Box — design §5): a provider without
+ * path identity gives each entry the ids of its parents, NEAREST FIRST, and
+ * the owner is the first bound folder on that chain. Nearest first is what
+ * makes the innermost binding win, as the deepest-directory-first walk does
+ * for paths. Names never enter into it: two "Petition.pdf" in one folder, or
+ * a "/" inside a name, cannot mis-file anything.
+ *
+ * @param {Map<string, object>} cacheByExtId  folder external_id → { case_id, ... }
+ * @param {string[]} ancestors                the entry's parent ids, nearest first
+ * @returns {object|null}
+ */
+function _matchByAncestry(cacheByExtId, ancestors) {
+  if (!Array.isArray(ancestors) || !cacheByExtId || !cacheByExtId.size) return null;
+  for (const id of ancestors) {
+    const hit = id == null ? null : cacheByExtId.get(String(id));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** One strategy per provider.attribution value. A stored row (documents.path_lower) and a listing entry are both an `entry`. */
+const ATTRIBUTION = Object.freeze({
+  path:     (cache, entry) => _matchByPath(cache.byPath, entry && entry.path_lower),
+  ancestry: (cache, entry) => _matchByAncestry(cache.byExtId, entry && entry.ancestors),
+});
+
+/**
+ * Which bound folder owns this entry — dispatched on the provider's declared
+ * attribution strategy. A provider declaring a strategy this engine does not
+ * have is a thrown error, never a silent "no owner": an unattributed estate
+ * looks exactly like a quiet one.
+ *
+ * @param {{byPath: Map, byExtId?: Map}} cache
+ * @param {object} entry   a listing entry or a documents row
+ * @returns {object|null}
+ */
+function _matchCase(cache, entry) {
+  const how = provider().attribution;
+  const strategy = Object.prototype.hasOwnProperty.call(ATTRIBUTION, how) ? ATTRIBUTION[how] : null;
+  if (!strategy) throw new Error(`document sync: provider '${SOURCE}' declares attribution '${how}', which this engine cannot match by`);
+  return strategy(cache, entry);
+}
+
+/** Is `pathLower` at or under `rootLower`? Segment-boundary safe (see _matchByPath). */
 function _underRoot(pathLower, rootLower) {
   if (!pathLower || !rootLower) return false;
   return pathLower === rootLower || pathLower.startsWith(rootLower + '/');
@@ -266,9 +314,12 @@ function _underRoot(pathLower, rootLower) {
  * `null` key swallow lookups.
  */
 async function _loadCaseFolderCache(db) {
-  // The binding (entity_folders — the engine walks Dropbox, so source =
-  // 'dropbox'; D4 dispatches by source). The row shape the callers and the
-  // heal see is the old cache's; the name stays until D4 renames the engine's.
+  // The binding (entity_folders, source = the provider this engine walks).
+  // byPath serves the path attribution strategy (_matchCase) and the heal
+  // reads byExtId. The ancestry MATCHER exists, but this loader is still
+  // path-shaped: it skips a binding with no path_lower, which is every
+  // binding of an ancestry provider. The slice that brings one (D6) loads
+  // by external_id. The row shape is the old cache's.
   const [rows] = await db.query(
     `SELECT entity_id AS case_id, external_id AS folder_external_id, path_lower
        FROM entity_folders
@@ -409,10 +460,7 @@ async function refreshCaseFolderCache(db, opts = {}) {
 
     let meta = null;
     try {
-      meta = await dropbox.getSharedLinkMetadata(db, {
-        url: c.link,
-        ...(credentialId != null ? { credentialId } : {}),
-      });
+      meta = await provider().statHumanLink(db, c.link, credentialId != null ? { credentialId } : {});
     } catch (err) {
       failed++;
       if (failures.length < REPORT_CAP) {
@@ -536,17 +584,15 @@ async function syncRoot(db, root, opts = {}) {
       // ── 2. Fetch one page ────────────────────────────────────────────────
       let page;
       try {
-        page = cursor
-          ? await dropbox.listFolderContinue(db, { cursor, ...credOpt })
-          : await dropbox.listFolderPage(db, {
-              path: root.path, recursive: true, limit: PAGE_LIMIT, ...credOpt,
-            });
+        page = await provider().listChanges(
+          db, cursor ? { cursor } : { root: root.path, limit: PAGE_LIMIT }, credOpt,
+        );
       } catch (err) {
         // EMPTY ROOT, not an error. The three "Unsorted …" roots are created
         // lazily by the upload / e-sign / forms ladders and do not exist yet.
         // Treating this as a failure would park three roots in a permanent
         // error state and hide real failures behind the noise.
-        if (!cursor && dropbox.isPathNotFoundError(err)) {
+        if (!cursor && provider().isNotFound(err)) {
           // NOTE: backfill_done stays 0. The folder does not exist yet, so
           // there is no listing to have completed — and when it IS created,
           // the first real walk must run emissions-off like any other backfill.
@@ -579,7 +625,7 @@ async function syncRoot(db, root, opts = {}) {
         // tick — emissions OFF — so the forced full re-list of up to 121,000
         // files cannot storm the trigger engine. That is the entire reason
         // mode is derived from cursor presence instead of stored.
-        if (cursor && dropbox.isCursorResetError(err)) {
+        if (cursor && provider().isCursorReset(err)) {
           // BOTH halves, in one statement. Clearing the cursor without
           // clearing backfill_done would re-list the entire subtree with
           // emissions ON — the exact bug this column exists to prevent.
@@ -670,7 +716,7 @@ async function syncRoot(db, root, opts = {}) {
           // looking up the id of something nothing will link.
           const matched = [];
           for (const e of fileEntries) {
-            const hit = _matchCase(cache.byPath, e.path_lower);
+            const hit = _matchCase(cache, e);
             if (hit) matched.push({ entry: e, case_id: hit.case_id });
           }
           if (matched.length) {
@@ -703,7 +749,7 @@ async function syncRoot(db, root, opts = {}) {
             const { row, changes } = await documents.upsertFromEntry(db, SOURCE, e, {
               emit: true, eventSource: 'system',
             });
-            const hit = _matchCase(cache.byPath, e.path_lower);
+            const hit = _matchCase(cache, e);
 
             // ── MOVE RECONCILIATION (S3.1) ─────────────────────────────────
             // A file dragged from case A's folder into case B's arrives here
@@ -770,7 +816,7 @@ async function syncRoot(db, root, opts = {}) {
         [cursor, root.id],
       );
 
-      if (!page.has_more) {
+      if (!page.hasMore) {
         stopReason = 'complete';
         // THE one moment the initial listing is provably complete. Everything
         // this cursor returns from here on is a genuine delta, so the root
@@ -801,7 +847,7 @@ async function syncRoot(db, root, opts = {}) {
       //               root up, i.e. the previous tick failed too. The column
       //               is cleared on every success, so a set value is exactly
       //               "consecutive failure" without a new counter column.
-      transient: Boolean(dropbox.isTransientError(err)),
+      transient: Boolean(provider().isTransient(err)),
       repeat: Boolean(root.last_error),
     };
   }
@@ -1052,7 +1098,7 @@ async function attributeUnlinked(db, opts = {}) {
 
   const links = [];
   for (const r of rows) {
-    const hit = _matchCase(cache.byPath, r.path_lower);
+    const hit = _matchCase(cache, r);
     if (hit) {
       links.push({
         document_id: r.id, link_type: 'case', link_id: hit.case_id,
@@ -1229,7 +1275,7 @@ async function attributionReport(db, opts = {}) {
     pages++;
     scanned += rows.length;
     for (const r of rows) {
-      const hit = _matchCase(targets, r.path_lower);
+      const hit = _matchCase({ byPath: targets }, r);
       if (!hit) continue;
       hit.total++;
       if (r.status === 'deleted') hit.deleted++;
@@ -1371,7 +1417,7 @@ function _validateRootPath(raw) {
   // Collapses "//", strips ONE trailing slash, and — critically — NEVER touches
   // whitespace: this firm's folders are named "  Active Cases" and the leading
   // spaces are load-bearing sort keys, not formatting.
-  const path = dropbox.normalizePath(s);
+  const path = provider().normalizePath(s);
   if (!path) {
     // normalizePath maps "/" to "" — the account root. A root there would walk
     // the entire Dropbox on every backfill.
@@ -1504,17 +1550,14 @@ async function addRoot(db, input = {}, opts = {}) {
   // forever with an error nobody can act on from the message alone.
   let warning = null;
   try {
-    const meta = await dropbox.getMetadata(db, {
-      path,
-      ...(opts.credentialId != null ? { credentialId: opts.credentialId } : {}),
-    });
+    const meta = await provider().stat(db, path, opts.credentialId != null ? { credentialId: opts.credentialId } : {});
     if (meta && meta['.tag'] === 'file') {
       const err = new Error('that path is a file — a sync root must be a folder');
       err.status = 400;
       throw err;
     }
   } catch (err) {
-    if (dropbox.isPathNotFoundError(err)) {
+    if (provider().isNotFound(err)) {
       warning = 'folder does not exist yet — will sync when created';
     } else {
       throw err;                       // 400 above, or a real provider failure
@@ -2525,7 +2568,7 @@ async function _attributeUnderFolder(db, caseId, folderLower, cache) {
 
   const links = [];
   for (const r of rows) {
-    const hit = _matchCase(cache.byPath, r.path_lower);
+    const hit = _matchCase(cache, r);
     if (hit && String(hit.case_id) === String(caseId)) {
       links.push({
         document_id: r.id, link_type: 'case', link_id: caseId,
@@ -2597,7 +2640,7 @@ async function applyRelink(db, caseId, folderPath, opts = {}) {
     const e = new Error('folder_path must be a full Dropbox path starting with "/"');
     e.status = 400; throw e;
   }
-  const path  = dropbox.normalizePath(raw);
+  const path  = provider().normalizePath(raw);
   const lower = String(path).toLowerCase();
   if (!lower) {
     const e = new Error('the Dropbox account root cannot be a case folder');
@@ -2661,9 +2704,9 @@ async function applyRelink(db, caseId, folderPath, opts = {}) {
   if (!knownFiles) {
     let meta = null;
     try {
-      meta = await dropbox.getMetadata(db, { path, ...credOpt });
+      meta = await provider().stat(db, path, credOpt);
     } catch (err) {
-      if (dropbox.isPathNotFoundError(err)) {
+      if (provider().isNotFound(err)) {
         const e = new Error(`no such folder in Dropbox: ${path}`); e.status = 404; throw e;
       }
       throw err;
@@ -2681,7 +2724,7 @@ async function applyRelink(db, caseId, folderPath, opts = {}) {
   // for documents. This mirrors exactly what intake minted originally, which
   // is what makes the resulting folder link indistinguishable from a
   // correctly-created one to everything downstream.
-  const sharedLink = await dropbox.getOrCreateSharedLink(db, { path, ...credOpt });
+  const sharedLink = await provider().ensureSharedLink(db, path, credOpt);
   if (!sharedLink) {
     const e = new Error('Dropbox returned no shared link for that folder');
     e.status = 502; throw e;
@@ -2825,6 +2868,8 @@ module.exports = {
   setRelinkDismissed,
   // exported for tests / reuse
   _matchCase,
+  _matchByPath,
+  _matchByAncestry,
   _underRoot,
   _loadCaseFolderCache,
   _validateRootPath,

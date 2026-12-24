@@ -321,10 +321,10 @@ beforeEach(() => {
 const emittedTypes = () => domainEvents.emit.mock.calls.map(c => c[1]);
 
 // ─────────────────────────────────────────────────────────────
-// _matchCase — the attribution primitive
+// _matchByPath — the path attribution strategy
 // ─────────────────────────────────────────────────────────────
 
-describe('_matchCase — longest prefix at SEGMENT boundaries', () => {
+describe('_matchByPath — longest prefix at SEGMENT boundaries', () => {
   const cacheOf = (...paths) => new Map(paths.map(p => [p, { case_id: p, path_lower: p }]));
 
   test('THE NESTED-LOOKALIKE TRAP: "  case a" must not swallow "  case ab"', () => {
@@ -332,39 +332,39 @@ describe('_matchCase — longest prefix at SEGMENT boundaries', () => {
     // case for the same client is a LONGER name with the same prefix. A bare
     // startsWith files the second client's documents against the first.
     const cache = cacheOf('/x/  case a');
-    expect(sync._matchCase(cache, '/x/  case ab/f.pdf')).toBeNull();
-    expect(sync._matchCase(cache, '/x/  case a/f.pdf').case_id).toBe('/x/  case a');
+    expect(sync._matchByPath(cache, '/x/  case ab/f.pdf')).toBeNull();
+    expect(sync._matchByPath(cache, '/x/  case a/f.pdf').case_id).toBe('/x/  case a');
   });
 
   test('with BOTH cached, each file lands on its own case', () => {
     const cache = cacheOf('/x/  case a', '/x/  case ab');
-    expect(sync._matchCase(cache, '/x/  case a/f.pdf').case_id).toBe('/x/  case a');
-    expect(sync._matchCase(cache, '/x/  case ab/f.pdf').case_id).toBe('/x/  case ab');
+    expect(sync._matchByPath(cache, '/x/  case a/f.pdf').case_id).toBe('/x/  case a');
+    expect(sync._matchByPath(cache, '/x/  case ab/f.pdf').case_id).toBe('/x/  case ab');
   });
 
   test('nested folders resolve to the INNERMOST cached case', () => {
     const cache = cacheOf('/x/  case a', '/x/  case a/  adversary b');
-    expect(sync._matchCase(cache, '/x/  case a/  adversary b/  docket/f.pdf').case_id)
+    expect(sync._matchByPath(cache, '/x/  case a/  adversary b/  docket/f.pdf').case_id)
       .toBe('/x/  case a/  adversary b');
   });
 
   test('files in a subfolder of a case folder still attribute to the case', () => {
     const cache = cacheOf('/x/  case a');
-    expect(sync._matchCase(cache, '/x/  case a/  docket/  2026/f.pdf').case_id).toBe('/x/  case a');
+    expect(sync._matchByPath(cache, '/x/  case a/  docket/  2026/f.pdf').case_id).toBe('/x/  case a');
   });
 
   test('no match, empty cache, and a null path are all null (never a guess)', () => {
-    expect(sync._matchCase(cacheOf('/x/  case a'), '/y/  other/f.pdf')).toBeNull();
-    expect(sync._matchCase(new Map(), '/x/  case a/f.pdf')).toBeNull();
-    expect(sync._matchCase(cacheOf('/x/  case a'), null)).toBeNull();
+    expect(sync._matchByPath(cacheOf('/x/  case a'), '/y/  other/f.pdf')).toBeNull();
+    expect(sync._matchByPath(new Map(), '/x/  case a/f.pdf')).toBeNull();
+    expect(sync._matchByPath(cacheOf('/x/  case a'), null)).toBeNull();
   });
 
   test('leading and embedded spaces are load-bearing, never trimmed', () => {
     const cache = cacheOf('/  law office/   cases/  active cases/  smith, john - 12345');
-    expect(sync._matchCase(cache, '/  law office/   cases/  active cases/  smith, john - 12345/a.pdf'))
+    expect(sync._matchByPath(cache, '/  law office/   cases/  active cases/  smith, john - 12345/a.pdf'))
       .not.toBeNull();
     // The same path with the spaces collapsed is a DIFFERENT folder.
-    expect(sync._matchCase(cache, '/law office/cases/active cases/smith, john - 12345/a.pdf'))
+    expect(sync._matchByPath(cache, '/law office/cases/active cases/smith, john - 12345/a.pdf'))
       .toBeNull();
   });
 });
@@ -378,6 +378,65 @@ describe('_underRoot', () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────
+// _matchCase — the dispatch on the provider's attribution strategy (D4)
+// ─────────────────────────────────────────────────────────────
+
+describe('_matchCase — dispatched on provider.attribution', () => {
+  const sources = require('../services/documentSourceService');
+  const real = sources.get('dropbox');
+  const as = (attribution) => sources.register('dropbox', { ...real, attribution });
+  afterEach(() => { sources.register('dropbox', real); });
+
+  const cache = {
+    byPath:  new Map([['/x/  case a', { case_id: 'A-by-path' }]]),
+    byExtId: new Map([['id:outer', { case_id: 'OUTER' }], ['id:inner', { case_id: 'INNER' }]]),
+  };
+  // One entry that the two strategies answer DIFFERENTLY, so a dispatch that
+  // ignored the declaration cannot pass both halves.
+  const entry = { path_lower: '/x/  case a/f.pdf', ancestors: ['id:sub', 'id:inner', 'id:outer'] };
+
+  test('Dropbox declares path, and the entry is matched by where it lives', () => {
+    expect(real.attribution).toBe('path');
+    expect(sync._matchCase(cache, entry).case_id).toBe('A-by-path');
+    expect(sync._matchCase(cache, { path_lower: '/y/f.pdf', ancestors: ['id:inner'] })).toBeNull();
+  });
+
+  test('an ancestry provider is matched by parent id, nearest bound folder first, names ignored', () => {
+    as('ancestry');
+    expect(sync._matchCase(cache, entry).case_id).toBe('INNER');
+    expect(sync._matchCase(cache, { path_lower: '/x/  case a/f.pdf', ancestors: ['id:outer'] }).case_id).toBe('OUTER');
+    expect(sync._matchCase(cache, { path_lower: '/x/  case a/f.pdf', ancestors: ['id:elsewhere'] })).toBeNull();
+    expect(sync._matchCase(cache, { path_lower: '/x/  case a/f.pdf' })).toBeNull();
+    expect(sync._matchCase({ byPath: cache.byPath }, entry)).toBeNull();
+  });
+
+  test('a strategy the engine does not have THROWS — never a silent "no owner"', () => {
+    as('metadata');
+    expect(() => sync._matchCase(cache, entry)).toThrow(/attribution 'metadata'/);
+    as(undefined);
+    expect(() => sync._matchCase(cache, entry)).toThrow(/attribution 'undefined'/);
+    as('constructor');
+    expect(() => sync._matchCase(cache, entry)).toThrow(/attribution 'constructor'/);
+  });
+
+  test('the engine reaches its provider only through the seam: no driver is required or called by name', () => {
+    const src = require('fs').readFileSync(require.resolve('../services/documentSyncService'), 'utf8');
+    expect(src).not.toMatch(/require\(['"]\.\/dropboxService['"]\)/);
+    expect(src).not.toMatch(/\bdropbox\.[a-zA-Z_]+\(/);
+    expect(src.match(/sources\.get\(SOURCE\)/g)).toHaveLength(1);
+  });
+
+  test('_matchByAncestry: null ids are skipped, a non-array chain and an empty cache are null', () => {
+    expect(sync._matchByAncestry(cache.byExtId, [null, undefined, 'id:outer']).case_id).toBe('OUTER');
+    expect(sync._matchByAncestry(cache.byExtId, 'id:outer')).toBeNull();
+    // ids are compared as text: a provider handing numbers still finds the row keyed by its stored string
+    expect(sync._matchByAncestry(new Map([['42', { case_id: 'N' }]]), [42]).case_id).toBe('N');
+    expect(sync._matchByAncestry(new Map(), ['id:outer'])).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
 // ─────────────────────────────────────────────────────────────
 // The claim
 // ─────────────────────────────────────────────────────────────
@@ -496,6 +555,16 @@ describe('syncRoot — mode is derived from cursor presence', () => {
 
     await sync.syncRoot(db, root({ id: 5 }));
     expect(db.find('last_sync_at = NOW()').sql).not.toContain('backfill_done = 1');
+  });
+
+  test('D4: both listing calls reach the provider through the seam with the caller\'s credential', async () => {
+    const db = makeDb({ roots: [root()] });
+    dropbox.listFolderPage.mockResolvedValue(page([file('/a/1.pdf')], 'c1', true));
+    await sync.syncRoot(db, root(), { maxPages: 1, credentialId: 8 });
+    expect(dropbox.listFolderPage).toHaveBeenLastCalledWith(db, { path: root().path, recursive: true, limit: 2000, credentialId: 8 });
+    dropbox.listFolderContinue.mockResolvedValue(page([file('/a/2.pdf')], 'c2', false));
+    await sync.syncRoot(db, root({ sync_cursor: 'c1', backfill_done: 0 }), { maxPages: 1, credentialId: 8 });
+    expect(dropbox.listFolderContinue).toHaveBeenLastCalledWith(db, { cursor: 'c1', credentialId: 8 });
   });
 
   test('present cursor → incremental: continue, per-row write, EMISSIONS ON', async () => {
@@ -1366,6 +1435,15 @@ describe('refreshCaseFolderCache', () => {
     expect(db.sqls().some(s => /case_folder_cache|FROM cases/.test(s))).toBe(false);
   });
 
+  test('D4: the link is resolved through the seam with the caller\'s credential, and with none when none is given', async () => {
+    dropbox.getSharedLinkMetadata.mockResolvedValue({ '.tag': 'folder', id: 'id:fA', path_lower: '/x', path_display: '/X' });
+    const db = cacheDb([{ case_id: 'CASEA', case_dropbox: 'https://db.com/scl/fo/a' }]);
+    await sync.refreshCaseFolderCache(db, { credentialId: 8 });
+    expect(dropbox.getSharedLinkMetadata).toHaveBeenLastCalledWith(db, { url: 'https://db.com/scl/fo/a', credentialId: 8 });
+    await sync.refreshCaseFolderCache(db);
+    expect(dropbox.getSharedLinkMetadata).toHaveBeenLastCalledWith(db, { url: 'https://db.com/scl/fo/a' });
+  });
+
   test('oldest-first, never-resolved first — the candidates ARE the binding rows, ordered by their resolved_at', async () => {
     const db = cacheDb([]);
     await sync.refreshCaseFolderCache(db);
@@ -1676,6 +1754,13 @@ describe('addRoot — validation', () => {
     expect(out.warning).toMatch(/does not exist yet/);
     expect(out.root.path).toBe('/  Law Office/   Cases/  Not Yet');
     expect(db.find('INSERT INTO document_sync_roots')).toBeTruthy();
+  });
+
+  test('D4: the stat before the insert goes through the seam with the caller\'s credential', async () => {
+    const db = rootsDb();
+    dropbox.getMetadata.mockResolvedValue({ '.tag': 'folder', id: 'id:x' });
+    await sync.addRoot(db, { path: '/  Law Office/  Other' }, { credentialId: 8 });
+    expect(dropbox.getMetadata).toHaveBeenLastCalledWith(db, { path: '/  Law Office/  Other', credentialId: 8 });
   });
 
   test('a NEW root is enabled, un-backfilled and cursorless — emissions OFF by construction', async () => {

@@ -267,6 +267,11 @@ Gates beyond Commands & gates below, every model:
   fails every UPDATE on the table) AND of the definitions stored in app
   tables (report SQL, workflow / sequence / trigger configs, tools, saved
   queries). Worked example: `scripts/uiCustomS5e3DropCustomTab.js`.
+  And the ORDER: tests that read `ref/database.sql` and name the dropped
+  column or table land BEFORE the `--apply`. Every land regenerates the dump
+  from the live schema, so from the moment the DROP runs until those tests
+  change, every session's land fails CI on them (storage-seam D3d-3,
+  2026-12-24: about an hour, and a peer's land NO-GO).
   A DROP leaves any per-column GRANT orphaned in `mysql.columns_priv` (the
   least-privilege `yc_report` account holds them) — harmless until a column
   of the same name is re-added, which the old grant then covers at once.

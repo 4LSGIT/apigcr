@@ -725,6 +725,15 @@ describe('applyRelink', () => {
     expect(out.new_path).toBe(TARGET);
   });
 
+  test('D4: every provider call of a confirm carries the caller\'s credential, on the provider\'s spelling of the typed path', async () => {
+    // No registered files under the folder, so the "is it real" step stats it.
+    const db = confirmDb({ dirs: [], docs: [] });
+    dropbox.getMetadata.mockResolvedValue({ '.tag': 'folder', id: 'id:folder' });
+    await sync.applyRelink(db, 'c1', `${TARGET}/`, { actorUserId: 9, credentialId: 8 });
+    expect(dropbox.getMetadata).toHaveBeenCalledWith(db, { path: TARGET, credentialId: 8 });
+    expect(dropbox.getOrCreateSharedLink).toHaveBeenCalledWith(db, { path: TARGET, credentialId: 8 });
+  });
+
   test('the targeted cache refresh runs for THIS case only', async () => {
     const db = confirmDb();
     await sync.applyRelink(db, 'c1', TARGET, { actorUserId: 9 });

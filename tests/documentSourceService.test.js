@@ -50,6 +50,8 @@ const PATCHED = [
   'uploadFile', 'createFolderWithOptions', 'getTemporaryUploadLink', 'listFolderPage', 'listFolderContinue',
   // D1b
   'createFolder', '_resolveCredential', 'resolveLocation',
+  // D4a
+  'getSharedLinkMetadata', 'normalizePath',
   // D1d2
   'listFolder',
   // D1f
@@ -421,6 +423,17 @@ describe('dropbox provider — D1a writes and folders', () => {
     await p().importUrl(DB, { path: '/  Bin/ x.pdf' }, 'https://court.example/1.pdf', {}, { credentialId: 8 });
     expect(dropbox.saveUrl).toHaveBeenLastCalledWith(DB, { url: 'https://court.example/1.pdf', path: '/  Bin/ x.pdf', credentialId: 8 });
     await expect(p().importUrl(DB, { path: '/x' }, '')).rejects.toThrow('requires url');
+  });
+
+  test('D4: the sync engine\'s calls — attribution, statHumanLink, normalizePath', async () => {
+    expect(p().attribution).toBe('path');
+    dropbox.getSharedLinkMetadata = jest.fn(async () => ({ '.tag': 'folder', id: 'id:F' }));
+    expect(await p().statHumanLink(DB, 'https://www.dropbox.com/scl/fo/EXAMPLE', { credentialId: 8, other: 1 })).toEqual({ '.tag': 'folder', id: 'id:F' });
+    expect(dropbox.getSharedLinkMetadata).toHaveBeenLastCalledWith(DB, { url: 'https://www.dropbox.com/scl/fo/EXAMPLE', credentialId: 8 });
+    await p().statHumanLink(DB, 'https://www.dropbox.com/scl/fo/EXAMPLE');
+    expect(dropbox.getSharedLinkMetadata).toHaveBeenLastCalledWith(DB, { url: 'https://www.dropbox.com/scl/fo/EXAMPLE' });
+    dropbox.normalizePath = jest.fn((x) => `N(${x})`);
+    expect(p().normalizePath('/  Active Cases//x/')).toBe('N(/  Active Cases//x/)');
   });
 
   test('the error predicates are dropboxService\'s own verdicts', () => {
