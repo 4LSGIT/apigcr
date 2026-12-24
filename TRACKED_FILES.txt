@@ -1771,6 +1771,7 @@ tests/configListsTab.test.js
 tests/configReadOnly.test.js
 tests/configShellAccess.test.js
 tests/configSystemTab.test.js
+tests/connectionsBasicCredential.test.js
 tests/consentCore.mysql.test.js
 tests/consentCore.test.js
 tests/consentGapDeadlock.mysql.test.js

@@ -779,7 +779,7 @@ function renderTypeSection() {
         <h4>HTTP Basic</h4>
         <div class="field field-row">
           <label>Username</label>
-          <input id="cred-basic-user" type="text" value="${esc(cfg.username || '')}">
+          <input id="cred-basic-user" type="text" value="${esc(cfg.username || '')}"${isNew ? '' : ' placeholder="(unchanged — leave empty to keep current)"'}>
         </div>
         <div class="field field-row">
           <label>Password</label>
@@ -1150,7 +1150,8 @@ function readCredFormConfig(type, isNew) {
   }
 
   if (type === 'basic') {
-    cfg.username = E('cred-basic-user').value;
+    const user = E('cred-basic-user').value;
+    if (isNew || user !== '') cfg.username = user;
     const v = E('cred-pw-pass').value;
     if (isNew || v !== '') cfg.password = v;
     return cfg;
