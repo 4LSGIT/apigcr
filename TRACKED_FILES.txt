@@ -2324,6 +2324,7 @@ tests/paymentFailed.definition.test.js
 tests/paymentFailed.mysql.test.js
 tests/pdfRender.test.js
 tests/pdfRenderIntegration.test.js
+tests/pdfServicePooledBuffer.test.js
 tests/petitionIntake.mysql.test.js
 tests/petitionIntake.test.js
 tests/phoneConsent.classify.test.js

@@ -276,7 +276,17 @@ async function parsePdf(buffer, opts = {}) {
   const pageTexts = [];
   let data;
   try {
-    data = await pdfParse(buffer, {
+    // A plain Uint8Array COPY, never the Buffer itself. The bundled pdf.js
+    // clones its input with the input's own constructor, so the clone of a
+    // Buffer under half the pool size (32 KB on node 24) is carved from node's
+    // shared Buffer pool at a non-zero offset; the engine then opens its
+    // object streams on the clone's whole ArrayBuffer and DROPS that offset,
+    // reading every object from the start of the pool slab instead of from
+    // the file. Junk there is "bad XRef entry" on a valid PDF (a one-page
+    // court notice, 2026-12-24); another small PDF there is that OTHER
+    // document's text, returned with no error. A Uint8Array is cloned into
+    // its own ArrayBuffer at offset 0. tests/pdfServicePooledBuffer.test.js.
+    data = await pdfParse(new Uint8Array(buffer), {
       max: renderCap,
       pagerender: makePageRenderer(pageTexts),
     });
