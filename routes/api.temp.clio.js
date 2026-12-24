@@ -14,9 +14,10 @@
 //      7 (`https://app.clio.com/*`) is enforced for free. buildHeadersForCredential
 //      returns {} on any failure, so this route detects the empty result and
 //      reports WHY (oauth_status, scope) instead of letting Clio answer 401.
-//   2. HOST PIN as defence-in-depth: allowed_urls patterns are glob→regex
-//      converted WITHOUT escaping `.`, so `https://app.clio.com/*` also matches
-//      e.g. `https://appXclioYcom/…`. The explicit host pin closes that.
+//   2. HOST PIN as defence-in-depth: this proxy is for Clio only, whatever
+//      hosts credential 7's allowed_urls come to list. (allowed_urls matching
+//      is exact on the host — lib/credentialInjection — so the pin is a
+//      second lock, not a patch for a loose first one.)
 //   3. PATH SUGAR: Clio URLs are long and query-heavy (`fields=`, `limit=`,
 //      `order=`). Callers may pass `path` + `query` instead of a full `url`.
 //   4. body_json: response body is auto-parsed when Clio returns JSON, so the

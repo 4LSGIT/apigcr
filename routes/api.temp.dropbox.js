@@ -150,8 +150,8 @@ function resolveTargetUrl(body) {
     return { error: `Invalid url: ${raw}` };
   }
 
-  // Host pin (defence-in-depth over allowed_urls glob matching — see the
-  // clio sibling's header §2 for why the pin is not redundant).
+  // Host pin (defence-in-depth over allowed_urls matching — see the clio
+  // sibling's header §2).
   if (parsed.protocol !== 'https:' || !ALLOWED_HOSTS.has(parsed.host)) {
     return { error: `URL rejected: only https://{${[...ALLOWED_HOSTS].join(', ')}} are allowed.` };
   }

@@ -1825,6 +1825,7 @@ tests/courtexecutor.trusteeland.test.js
 tests/courtexecutor.update.test.js
 tests/createRoutes.idempotency.test.js
 tests/createTaskDedupe.test.js
+tests/credentialUrlScope.test.js
 tests/csvSafe.test.js
 tests/ctaActions.routes.test.js
 tests/ctaCreateFn.test.js

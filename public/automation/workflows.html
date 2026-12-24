@@ -881,11 +881,11 @@ function checkInternalCredUrl(credentialId, urlString) {
   try { appUrl = new URL(appOrigin); } catch { return { ok: true }; }
   const sameHost = target.protocol === appUrl.protocol
                 && target.hostname === appUrl.hostname
-                && (!appUrl.port || target.port === appUrl.port);
+                && target.port === appUrl.port;
   if (!sameHost) {
     return {
       ok: false, level: 'foreign',
-      text: `Internal credential will NOT be sent at runtime — URL host does not match this app (${appUrl.hostname}). Pick a different credential type or change the URL.`,
+      text: `This will FAIL at runtime — the internal credential is only sent to this app (${appUrl.host}). Pick a different credential type or change the URL.`,
     };
   }
 

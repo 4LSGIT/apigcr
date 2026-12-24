@@ -59,7 +59,7 @@ const cards = require('../services/casey/cards');
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 
 // ── the db stub: credentials, ai_calls, the spend reads ───────────────────
-const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }), allowed_urls: null, access_token: null, oauth_status: null, verbose: 0 };
+const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }), allowed_urls: ['https://api.anthropic.com/*'], access_token: null, oauth_status: null, verbose: 0 };
 const spendState = { cap: null, spent: 0 };
 const aiRows = [];
 const { makeNotesDb } = require('./helpers/caseyNotesDb');

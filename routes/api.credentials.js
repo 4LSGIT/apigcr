@@ -30,6 +30,7 @@ const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const credentialCrypto = require('../lib/credentialCrypto');
 const credentialService = require('../services/credentialService');
 const { CREDENTIAL_SECRET_FIELDS, fieldsFor, encryptFields } = require('../lib/secretAtRest');
+const { validateAllowedUrls } = require('../lib/credentialInjection');
 
 // Tool name for admin-audit-log entries on credential CRUD (Slice 3 of
 // the Connections refactor). Same value as routes/api.oauth.js and
@@ -187,6 +188,13 @@ router.post('/api/credentials', superuserOnlyFor(CONN_TOOL), async function crea
       return res.status(400).json({ status: 'error', message: 'name and type are required' });
     }
 
+    // Every allowed_urls entry is a pattern the matcher understands, or the
+    // save is refused — an entry it cannot parse would silently allow nothing.
+    const allowedProblem = validateAllowedUrls(allowed_urls);
+    if (allowedProblem) {
+      return res.status(400).json({ status: 'error', message: allowedProblem });
+    }
+
     let effectiveConfig = config;
     if (config && typeof config === 'object') {
       effectiveConfig = encryptFields(config, fieldsFor(CREDENTIAL_SECRET_FIELDS, type));
@@ -275,6 +283,10 @@ router.put('/api/credentials/:id', superuserOnlyFor(CONN_TOOL), async function u
       fieldsChanged.push('type');
     }
     if (req.body.allowed_urls !== undefined) {
+      const allowedProblem = validateAllowedUrls(req.body.allowed_urls);
+      if (allowedProblem) {
+        return res.status(400).json({ status: 'error', message: allowedProblem });
+      }
       data.allowed_urls = req.body.allowed_urls === null
         ? null
         : JSON.stringify(req.body.allowed_urls);

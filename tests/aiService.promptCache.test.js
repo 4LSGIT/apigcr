@@ -38,7 +38,7 @@ const JSON_RETRY_GUARD =
 const CRED_ROW = {
   id: 12, name: 'Claude', type: 'api_key',
   config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }),
-  allowed_urls: null, access_token: null, oauth_status: null, verbose: 0,
+  allowed_urls: ['https://api.anthropic.com/*'], access_token: null, oauth_status: null, verbose: 0,
 };
 function makeDb() {
   let insertId = 0;

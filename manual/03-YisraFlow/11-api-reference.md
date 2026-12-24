@@ -276,7 +276,7 @@ Every management route needs the `automations.manage` capability (admin / IT / S
 | `/api/credentials/:id` | PUT | Update |
 | `/api/credentials/:id` | DELETE | Delete |
 
-`type` enum: `internal`, `bearer`, `api_key`, `basic`. URL scoping via `allowed_urls` (JSON array of allowed URL prefixes).
+`type` enum: `internal`, `bearer`, `api_key`, `basic`. URL scoping via `allowed_urls` (JSON array of patterns: exact scheme and host, a path, one optional trailing `*`; an empty list allows nothing — [Connections](../04-Integrations/01-connections.md)).
 
 ---
 

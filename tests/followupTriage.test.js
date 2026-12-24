@@ -383,7 +383,7 @@ describe('the survey fixture holds the triage keys as the route serves them', ()
 // ── Through the REAL aiService: the item rides inside the untrusted block ────
 describe('the aiService wrap', () => {
   const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }),
-    allowed_urls: null, access_token: null, oauth_status: null, verbose: 0 };
+    allowed_urls: ['https://api.anthropic.com/*'], access_token: null, oauth_status: null, verbose: 0 };
   const realFetch = global.fetch;
   afterEach(() => { global.fetch = realFetch; });
 

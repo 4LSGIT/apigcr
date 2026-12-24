@@ -3225,6 +3225,22 @@ async, all 5 types — for ALL outbound HTTP. Sync `buildAuthHeaders` returns
 `{}` for oauth2: request goes out unauthenticated, provider 401s, UI blames
 allowed_urls. `checkUrlScope` pre-flights URL scoping.
 
+**Where a credential may go** (`lib/credentialInjection.js`, 2026-12-24):
+`allowed_urls` patterns are matched on the PARSED url — scheme, host and
+port exactly, path equal or under a prefix ending in the one allowed `*`
+(`parseAllowedPattern`; a save with any other pattern is a 400). An empty
+list allows NOTHING for every type but `internal` (own origin, exact port).
+Userinfo, a backslash and `.`/`..` segments (encoded too) are refused. A
+request carrying a credential goes through `fetchWithCredential`: redirects
+are followed by hand, GET only, only while the next URL is in scope —
+node's fetch drops only `Authorization` across origins, so an `x-api-key`
+credential would otherwise follow a 3xx anywhere. `executeWebhook` THROWS
+when a named credential is missing, out of scope or yields no header;
+nothing is sent bare, and `buildAuthHeaders` builds no header from a missing
+secret. Services that call `fetch` themselves with injected headers (gcal,
+gmail, dropbox, RC, Quo, AI) and the SU API Tester do not use
+`fetchWithCredential` yet — `ref/plans.md`.
+
 **OAuth2** (`services/oauthService.js`): auth-code + PKCE(S256), state
 lookup, refresh-token rotation handled. Refresh is hybrid: lazy
 (`getValidAccessToken`, refreshes within 120s of expiry) + daily 03:00

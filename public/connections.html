@@ -700,7 +700,7 @@ function renderCredsEditor(host) {
         <label for="cred-allowed">Allowed URLs</label>
         <div>
           <textarea id="cred-allowed" placeholder="https://api.example.com/*&#10;https://another.example.com/v1/*">${esc(((e.allowed_urls || [])).join('\n'))}</textarea>
-          <div class="helper">One URL pattern per line. Use <code>*</code> as a wildcard. Leave blank to skip URL restriction.</div>
+          <div class="helper">One per line. Exact host; <code>*</code> only at the end of the path. Blank allows no URL.</div>
         </div>
       </div>
       <div class="field field-row" id="cred-verbose-row" style="${e.type === 'oauth2' ? '' : 'display:none;'}">

@@ -69,8 +69,8 @@ Deferred from the arc:
   fallback — a rolling deploy reading two shapes can 401 the Cloud Tasks
   doorbells), `esign_webhook_secret`, `esign_webhook_token`,
   `pabbly_internal_url`. Do NOT move them to `credentials`: any staff member
-  can select a credential in a webhook step and an empty `allowed_urls` allows
-  any URL, so inbound verifiers and the app's own key would become sendable.
+  can select a credential in a webhook step, so inbound verifiers and the
+  app's own key would become sendable to whatever its `allowed_urls` cover.
   Only an OUTBOUND secret belongs there, with `allowed_urls` set
   (`pabbly_internal_url` qualifies, but Pabbly is retiring). Reviewer required.
 - **The legacy `settings` table** has no reader (AUDIT_TENANCY §B4): drop it.
@@ -4208,3 +4208,37 @@ citation check" tool; a DB-held, versioned prompt belongs there.
 - **Conversion notices stay in the review queue.** Both December ones were the
   same case (26-47542), noticed, then re-noticed as corrected, around a motion
   to reinstate. The chapter landed by itself from the Chapter 7 meeting notice.
+
+## From the automation credential security arc (2026-12-24) — deferred
+
+- **A self-call made from a test should carry the tester's access, not the
+  machine's.** The `internal` credential turns a webhook step aimed at this
+  app into a request holding the internal key, which passes every capability
+  check on a route that accepts API keys. The arc's capability on choosing a
+  credential keeps staff without it away from this; a holder (admin) still
+  reaches `system.settings` that way. Stored steps have no author to carry,
+  so this is a design of its own (Fred declined narrowing credential 1's
+  allowed URLs, 2026-12-24: every new self-call path would need an admin).
+- **The API Tester follows redirects with the credential's headers.**
+  `routes/admin.apiTester.js` (`redirect: followRedirects ? 'follow' : …`,
+  and a saved request defaults to follow): with follow on, node sends an
+  `x-api-key`-style credential (the `internal` one, Claude) to whatever host a
+  3xx names — the URL there is the superuser's own choice, and the hops skip
+  the SSRF gate. Superuser-only, and the route has no test harness, so it was
+  left out of S1. Fix: under a credential use `fetchWithCredential`, or drop
+  the credential's headers on a hop out of scope (follow stays for the Apps
+  Script POST → 302 case the file header describes, which carries none).
+- **Services that fetch with injected headers do not use
+  `fetchWithCredential`.** gcal, gcontacts, gmail, dropbox, RingCentral
+  (adapter and `lib/internal_functions/connections.js` `rcRequest`), Quo,
+  aiService and availabilityService build headers with
+  `buildHeadersForCredential` and call `fetch` themselves, so a redirect from
+  the provider is followed by node — which drops `Authorization` across
+  origins but not a custom header (of the live ones only Claude's `x-api-key`;
+  Quo and Assembly AI put their key in `Authorization`).
+  `commsTranscribeVendor` already sets `redirect: 'error'`. Their URLs are
+  fixed provider addresses, not user input; move them when one is next touched.
+- **Double-encoded dot-segments** (`%252e%252e`) pass the URL scope check: it
+  undoes one layer of percent-encoding, as a server does. A provider that
+  decodes twice is its own bug; noted so nobody assumes it is covered. Same
+  for `..;/` (a path parameter some Java servers strip before resolving).

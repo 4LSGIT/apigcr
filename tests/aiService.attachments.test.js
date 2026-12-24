@@ -41,7 +41,7 @@ const CRED_ROW = {
   name: 'Claude',
   type: 'api_key',
   config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }),
-  allowed_urls: null,
+  allowed_urls: ['https://api.anthropic.com/*'],
   access_token: null,
   oauth_status: null,
   verbose: 0,

@@ -79,7 +79,7 @@ const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 // ── the db stub: spend reads only (the mockStore is mocked) ───────────────────
 const spendState = { cap: null, spent: 0 };
 const mockNotes = { rows: [] };   // S4a: casey_notes current rows ({ scope, version, body }); the service's 30 s cache is cleared where a test changes them
-const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }), allowed_urls: null, access_token: null, oauth_status: null, verbose: 0 };
+const CRED_ROW = { id: 12, name: 'Claude', type: 'api_key', config: JSON.stringify({ header: 'x-api-key', key: 'test-key' }), allowed_urls: ['https://api.anthropic.com/*'], access_token: null, oauth_status: null, verbose: 0 };
 const aiRows = [];
 const reportRows = [];   // S4b: issue_reports INSERT params (flag_for_review through the real route)
 const OPTOUT_WORLD = {   // S6d-5: the consent world the opt-out hint reads (tests/helpers/optoutFake.js answers optoutService's lookups by statement identity)

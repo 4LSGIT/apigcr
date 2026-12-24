@@ -20,6 +20,26 @@ Five types:
 
 For oauth2, the system stores access_token + refresh_token + expiries + flow state + failure tracking. Auth-code flow is the only supported grant.
 
+### Allowed URLs — where a credential may be sent
+
+Each credential lists the addresses its secret may be sent to, one pattern per line:
+
+| Pattern | Allows |
+|---|---|
+| `https://api.example.com/*` | every path on that host |
+| `https://api.example.com/v1/*` | every path under `/v1/` |
+| `https://app.example.com/api/appts/cancel` | that one path (any query string) |
+
+- The scheme, the host and the port must be **exactly** the pattern's. The host is never a wildcard, and a dot is a dot: `api.example.com` does not allow `apixexample.com` or `api.example.com.other.net`.
+- The only wildcard is one `*` at the very end of the path. Saving any other pattern is refused with a message naming the line.
+- **A credential with no allowed URLs can be sent nowhere.** (The `internal` type is the exception: with no list it is allowed on this app's own address only.) Add the provider's hosts before using a new credential.
+- A request URL carrying a username (`https://user@host/`), a backslash, or a `.` / `..` path segment — written plainly or percent-encoded — is refused.
+- **Redirects.** A webhook step or HTTP target that carries a credential does not follow a redirect out of the credential's allowed URLs, and never re-sends anything but a GET. The step fails with the provider's 3xx status instead.
+  - A POST / PUT / PATCH / DELETE answered with a redirect fails *after* the provider received it — a retry policy on that step sends it again.
+  - Adding the redirect's host to Allowed URLs makes the GET follow it, and **sends the credential to that host too**. Do that only for a host of the same provider that expects the credential. A redirect to a signed download link (storage, CDN) is not supported under a credential: such links usually refuse a request that also carries one.
+- A credential whose secret is missing (no token, no key, no username) produces no header, and the step fails.
+- A webhook step, sequence step or scheduled job that names a credential it may not use for its URL **fails without sending anything** — it is not sent without the credential.
+
 ### `email_credentials` — SMTP senders
 
 Per-sender config (`host`/`port`/`user`/`pass`/`secure`/`from_name`) plus `provider` (`smtp` | `pabbly` | `gmail` — the `services/emailService` ADAPTERS map). Pabbly senders bypass SMTP entirely — they route through Pabbly's webhook, configured at pabbly.com. Gmail senders send through the Gmail API on an OAuth2 `credentials` row (`credential_id`); many rows — one per verified Send-as alias — can share one credential, and most live rows are gmail. The row exists here for routing in `services/emailService.sendEmail`.
@@ -212,6 +232,7 @@ The daily refresh isn't auto-seeded on startup (no seeder pattern exists in this
 ## Pitfalls and gotchas
 
 - **Sync vs async injection.** Use `buildHeadersForCredential` for outbound HTTP. The sync `buildAuthHeaders` skips oauth2.
+- **A new credential needs its Allowed URLs before first use.** An empty list allows nothing (above).
 - **Redirect URI must match exactly** between the provider's registered URI and `${APP_URL}/auth/oauth/callback`.
 - **Initial OAuth exchange may not return a refresh_token.** Common with Google when `access_type=offline` and `prompt=consent` aren't in `extra_authorize_params`. UI shows a warning banner if this happens.
 - **PUT deep-merges config.** Don't expect wholesale replacement unless type is changing.
@@ -388,7 +409,7 @@ const [[cred]] = await req.db.query(
 if (!cred) return res.status(404).json({ error: 'Credential not found' });
 
 const scopeCheck = checkUrlScope(cred, url);
-if (!scopeCheck.allowed) {
+if (!scopeCheck.ok) {
   return res.status(403).json({
     error: `URL out of scope: ${scopeCheck.reason}`
   });
