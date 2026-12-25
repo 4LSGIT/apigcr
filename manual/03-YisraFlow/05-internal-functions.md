@@ -1447,7 +1447,7 @@ Create a first-class dated obligation (hearing, deadline, milestone) with log + 
 | `event_link_id` | string | optional (placeholderAllowed) | case_id, contact_id, or the docket string verbatim for case_number (opaque — never shape-validated). |
 | `event_time` | string | optional (placeholderAllowed) | "HH:MM[:SS]" firm-local. Omit/null for an all-day event. |
 | `event_all_day` | boolean | optional | Authoritative all-day flag. If omitted, inferred from event_time. |
-| `event_length` | integer | optional | Minutes; timed events only (ignored for all-day). |
+| `event_length` | integer | optional | Minutes; timed events only (ignored for all-day). Omitted: the calendar type's default length, when it has one. |
 | `event_location` | string | optional (placeholderAllowed) |  |
 | `event_link` | string | optional (placeholderAllowed) | Zoom / dial-in / docket URL. |
 | `event_note` | string | optional (placeholderAllowed, multiline) |  |

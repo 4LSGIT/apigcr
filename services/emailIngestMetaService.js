@@ -119,7 +119,7 @@ const MATCH_FIELDS = [
   { path: 'to',                  label: 'To (raw)',                             type: 'string' },
   { path: 'subject',             label: 'Subject',                              type: 'string' },
   { path: 'kind',                label: 'Kind (email)',                         type: 'string' },
-  { path: 'source',              label: 'Source (gmail-firm / siteground-php)', type: 'string' },
+  { path: 'source',              label: 'Source (gmail-firm / mailbox-imap)', type: 'string' },
   { path: 'headers.message_id',  label: 'Header — Message-ID',                  type: 'string' },
   { path: 'headers.list_id',     label: 'Header — List-ID',                     type: 'string' },
   { path: 'headers.in_reply_to', label: 'Header — In-Reply-To',                 type: 'string' },

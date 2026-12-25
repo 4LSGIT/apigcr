@@ -4235,7 +4235,7 @@ async function newEventDialog(opts = {}) {
                 <label>Length (min, optional)</label>
                 <input id="neLength" inputmode="numeric"
                        oninput="this.value=this.value.replace(/[^0-9]/g,'')"
-                       placeholder="e.g. 60"
+                       placeholder="${isEdit ? 'e.g. 60' : 'default'}"
                        value="${escAttr(isEdit && ev.event_length != null ? ev.event_length : '')}">
               </div>
               <div class="ne-row ne-full">
