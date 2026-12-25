@@ -3373,6 +3373,30 @@ credential's secret without the loader applies the same default; the test
 doubles in `tests/credentialUrlScope.test.js` (`strictDb`) return only the
 columns a statement selects, because an unselected flag reads as not set.
 
+**Who sees the credential list** (2026-12-25): `GET /api/credentials` answers
+by capability. Without `automations.manage`: id, name and type of the
+ordinary credentials. With it: also allowed URLs, timestamps and OAuth
+status. System-only credentials are in neither, and not in the rule / trigger
+editors' meta (`emailIngestMetaService` / `phoneIngestMetaService`
+`targets.credentials`); a capability holder gets them with exactly
+`?system=1` — the Connections credential table and the settings picker
+(`public/js/ycSettingRows.js`) ask that way; no automation editor, nor
+Connections' own sender and phone-line dropdowns, does. The diagnostic
+`/internal/email-test/*` routes (an OAuth credential list, and a send that
+takes `credential_id_override`) need `automations.manage` too. Consequence
+for every picker — the seven automation editors and the API Tester: a
+stored credential may not be in the list, so the editor keeps it as a
+selected "Credential #N (not in your list)" option — a `<select>` built from
+the list alone falls back to "none" and the next save removes the credential
+(`tests/credentialPickerKeepsUnlisted.test.js` runs each page's own code). A
+new credential picker does the same and joins that test;
+`tests/credentialListVisibility.test.js` fails on a file under `public/` that
+names the list and is not in its inventory (it cannot see a second picker
+added to a page already there). Kept means kept in the
+form: the server still refuses to save a step naming a credential that no
+longer exists (workflows, sequences, scheduled jobs, email / phone rule
+actions); a trigger rule saves and fails when it fires.
+
 **Who may choose a credential** (`lib/credentialUseGate.js`, 2026-12-25):
 naming a credential on an automation needs `automations.manage`. A caller
 without it may save a definition whose credential uses are all already

@@ -1448,7 +1448,7 @@ const ADMIN_LINES = [
 
 function connHandler(state) {
   return (url, method, payload) => {
-    if (url === '/api/credentials') return { credentials: [] };
+    if (url === '/api/credentials?system=1' || url === '/api/credentials') return { credentials: [] };
     if (url === '/api/email-credentials') return { email_credentials: [] };
     if (url === '/api/phone-lines/admin') return { phone_lines: fresh(ADMIN_LINES), providers: {} };
     if (url === '/api/users') return { users: [{ user: 0, username: 'automations' }, { user: 22, user_name: 'Rena', user_auth: 'authorized' }, { user: 9, user_name: 'Nobody', user_auth: 'authorized' }, { user: 4, user_name: 'Gone', user_auth: 'disabled' }] };

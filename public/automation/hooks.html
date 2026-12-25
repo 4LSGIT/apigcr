@@ -1883,7 +1883,11 @@ window.togglePanelLeft = togglePanelLeft;
   function buildTargetForm(t) {
     const type = t.target_type || 'http';
     const cfg = parseJson(t.config) || {};
-    const credOpts = credentials.map(c => `<option value="${c.id}" ${t.credential_id==c.id?'selected':''}>${esc(c.name)} (${c.type})</option>`).join('');
+    // A credential the list does not show stays selected — without this the
+    // select reads "None" and the next save removes it.
+    const credOpts = credentials.map(c => `<option value="${c.id}" ${t.credential_id==c.id?'selected':''}>${esc(c.name)} (${c.type})</option>`).join('')
+      + (t.credential_id != null && t.credential_id !== '' && !credentials.some(c => c.id == t.credential_id)
+        ? `<option value="${esc(String(t.credential_id))}" selected>Credential #${esc(String(t.credential_id))} (not in your list)</option>` : '');
     const wfOpts = workflowsList.map(w => `<option value="${w.id}" ${cfg.workflow_id==w.id?'selected':''}>${esc(w.name || 'Workflow #' + w.id)} (id: ${w.id})</option>`).join('');
     const seqTypes = [...new Set(sequenceTemplatesList.map(s => s.type).filter(Boolean))];
     const seqOpts = seqTypes.map(tt => `<option value="${esc(tt)}" ${cfg.template_type===tt?'selected':''}>${esc(tt)}</option>`).join('');

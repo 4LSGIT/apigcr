@@ -2457,7 +2457,11 @@ window.eiToggleSidebar = eiToggleSidebar;
     // /meta's targets.internal_function_meta; {} fallback groups all under
     // 'other'. The "— select a function —" placeholder stays outside.
     const fnOpts = buildFnOptions(t.internal_functions || [], t.internal_function_meta || {}, cfg.function_name || null, { applyHidden: false });
-    const credOpts = (t.credentials || []).map(c => `<option value="${c.id}" ${cfg.credential_id==c.id?'selected':''}>${esc(c.name)} (${esc(c.type)})</option>`).join('');
+    // A credential the list does not show stays selected — without this the
+    // select reads "None" and the next save removes it.
+    const credOpts = (t.credentials || []).map(c => `<option value="${c.id}" ${cfg.credential_id==c.id?'selected':''}>${esc(c.name)} (${esc(c.type)})</option>`).join('')
+      + (cfg.credential_id != null && cfg.credential_id !== '' && !(t.credentials || []).some(c => c.id == cfg.credential_id)
+        ? `<option value="${esc(String(cfg.credential_id))}" selected>Credential #${esc(String(cfg.credential_id))} (not in your list)</option>` : '');
 
     return `
       <div style="text-align:left;font-size:13px">

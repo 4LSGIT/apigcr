@@ -1,6 +1,6 @@
 # Routes
 
-_Generated 2026-12-25T10:43:35.864Z_  
+_Generated 2026-12-25T11:33:30.220Z_  
 _916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL: 2_
 
 ## Global middleware chain
@@ -908,9 +908,9 @@ _916 routes total — DELETE: 73, GET: 380, PATCH: 61, POST: 356, PUT: 44, _ALL:
 | Method | Path | Middlewares | Handler |
 |--------|------|-------------|---------|
 | POST | `/internal/dropbox/create-folder` | `jwtOrApiKey` | — |
-| GET | `/internal/email-test/credentials` | `jwtOrApiKey` | — |
-| GET | `/internal/email-test/credentials/oauth` | `jwtOrApiKey` | — |
-| POST | `/internal/email-test/send` | `jwtOrApiKey` | — |
+| GET | `/internal/email-test/credentials` | `staffAuth` | — |
+| GET | `/internal/email-test/credentials/oauth` | `staffAuth` | — |
+| POST | `/internal/email-test/send` | `staffAuth` | — |
 | POST | `/internal/email/send` | `jwtOrApiKey`, `confirmClosed` | — |
 | GET | `/internal/hello` | — | — |
 | POST | `/internal/hook-replay` | `jwtOrApiKey` | — |

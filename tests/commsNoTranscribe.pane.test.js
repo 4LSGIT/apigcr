@@ -64,7 +64,7 @@ const HOSTS = {
     html: CONN,
     libs: [NOTX],
     routes(u) {
-      if (u === '/api/credentials') return { credentials: [] };
+      if (u === '/api/credentials?system=1' || u === '/api/credentials') return { credentials: [] };
       if (u === '/api/email-credentials') return { email_credentials: [] };
       if (u === '/api/phone-lines/admin') return { phone_lines: [], providers: {} };
       return undefined;

@@ -687,7 +687,9 @@ function fmtTs(v) {
               </select></div>
             <div><label class="tg-label">Credential (optional)</label>
               <select class="tg-select tg-a-cred"><option value="">— none —</option>${meta.targets.credentials.map(c =>
-                `<option value="${c.id}" ${String(c.id) === String(cfg.credential_id) ? 'selected' : ''}>${esc(c.name)} [${esc(c.type)}]</option>`).join('')}</select></div>
+                `<option value="${c.id}" ${String(c.id) === String(cfg.credential_id) ? 'selected' : ''}>${esc(c.name)} [${esc(c.type)}]</option>`).join('')}${
+                cfg.credential_id != null && cfg.credential_id !== '' && !meta.targets.credentials.some(c => String(c.id) === String(cfg.credential_id))
+                  ? `<option value="${esc(String(cfg.credential_id))}" selected>Credential #${esc(String(cfg.credential_id))} (not in your list)</option>` : ''}</select></div>
           </div>
           <div class="tg-row"><label class="tg-label">Body template (if template mode)</label>
             <textarea class="tg-textarea tg-code tg-a-bodytpl" style="min-height:60px">${esc(cfg.body_template || '')}</textarea></div>`;

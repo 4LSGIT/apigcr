@@ -515,7 +515,7 @@ const CRED_TYPES = ['internal', 'bearer', 'api_key', 'basic', 'oauth2'];
 
 async function loadCreds() {
   try {
-    const r = await P.apiSend('/api/credentials');
+    const r = await P.apiSend('/api/credentials?system=1');
     state.creds.rows = r.credentials || r.rows || [];
     if (state.creds.view === 'list') renderCreds();
   } catch (err) {
@@ -1832,6 +1832,7 @@ function renderEmailSmtpSection() {
 async function ensureCredentialsCache(force = false) {
   if (state.email.credentialsCache && !force) return state.email.credentialsCache;
   try {
+    // the plain list: a system-only credential cannot send mail for a sender row
     const r = await P.apiSend('/api/credentials');
     state.email.credentialsCache = r.credentials || [];
   } catch (err) {
@@ -2603,6 +2604,7 @@ async function removePhoneGrant(grantId) {
 async function ensurePhoneCredentialsCache(force = false) {
   if (state.phone.credentialsCache && !force) return state.phone.credentialsCache;
   try {
+    // the plain list: a system-only credential cannot work a phone line
     const r = await P.apiSend('/api/credentials');
     state.phone.credentialsCache = r.credentials || [];
   } catch (err) {

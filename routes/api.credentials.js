@@ -4,7 +4,9 @@
  * Credential Routes — Connections
  * routes/api.credentials.js
  *
- * GET    /api/credentials       — list (any authenticated user; secrets scrubbed)
+ * GET    /api/credentials       — list (any login: id, name, type; the rest of the
+ *                                  row for automations.manage; system-only rows only
+ *                                  with ?system=1 and that capability; no secrets)
  * GET    /api/credentials/:id   — single (admin only; secret config fields nulled)
  * POST   /api/credentials       — create (admin only)
  * PUT    /api/credentials/:id   — update (admin only)
@@ -27,6 +29,7 @@ const express = require('express');
 const router = express.Router();
 const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
+const { can } = require('../lib/capabilities');
 const credentialCrypto = require('../lib/credentialCrypto');
 const credentialService = require('../services/credentialService');
 const { CREDENTIAL_SECRET_FIELDS, fieldsFor, encryptFields } = require('../lib/secretAtRest');
@@ -114,21 +117,36 @@ function systemOnlyValue(v) {
   return null;
 }
 
-// LIST — any authenticated user (dropdown source).
-// Returns id/name/type/allowed_urls/timestamps + non-secret oauth status
-// fields. NEVER returns config, access_token, refresh_token, oauth_state,
+// LIST — the dropdown source. What a caller gets depends on who it is:
+//   - without automations.manage (the capability that choosing a credential
+//     needs, lib/credentialUseGate.js): id, name and type — what a dropdown
+//     shows, so an existing step still reads by name — and nothing else;
+//   - with it: also allowed_urls, timestamps and the non-secret oauth status.
+// System-only credentials are in neither list: no step, action or tester can
+// use one, so no dropdown offers one. A capability holder asks for them with
+// ?system=1 (the Connections page, and the settings picker — a setting names
+// the system-only credential its integration uses). Anyone else's ?system=1
+// is ignored.
+// NEVER returns config, access_token, refresh_token, oauth_state,
 // oauth_pkce_verifier — those are admin-only.
 router.get('/api/credentials', jwtOrApiKey, async function listCredentials(req, res) {
   try {
-    const [rows] = await req.db.query(
-      `SELECT id, name, type, allowed_urls,
+    const holder = can(req.auth, 'automations.manage');
+    const withSystem = holder && req.query.system === '1';
+    const columns = holder
+      ? `id, name, type, allowed_urls,
               created_at, updated_at,
               oauth_status, last_refreshed_at, refresh_failure_count,
               access_token_expires_at, refresh_token_expires_at,
-              verbose, system_only
-         FROM credentials
+              verbose, system_only`
+      : 'id, name, type';
+    const [rows] = await req.db.query(
+      `SELECT ${columns}
+         FROM credentials${withSystem ? '' : `
+        WHERE system_only = 0`}
         ORDER BY name ASC`
     );
+    if (!holder) return res.json({ status: 'success', credentials: rows });
     for (const r of rows) {
       r.allowed_urls = parseJsonColumn(r.allowed_urls);
     }

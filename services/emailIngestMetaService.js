@@ -213,9 +213,10 @@ async function _targets(db) {
   const [hooks] = await db.query(
     `SELECT id, slug, name FROM hooks WHERE active = 1 ORDER BY name ASC`
   );
-  // credentials has no `active` column — return all.
+  // credentials has no `active` column — return all but the system-only
+  // ones, which no action can use (lib/credentialInjection.loadCredential).
   const [credentials] = await db.query(
-    `SELECT id, name, type FROM credentials ORDER BY name ASC`
+    `SELECT id, name, type FROM credentials WHERE system_only = 0 ORDER BY name ASC`
   );
 
   return {

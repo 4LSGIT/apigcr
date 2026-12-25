@@ -19,6 +19,9 @@
 'use strict';
 
 jest.mock('../lib/auth.jwtOrApiKey', () => (req, res, next) => { req.auth = { userId: 6, username: 'fred', type: 'jwt' }; next(); });
+// the diagnostic sender's capability gate (automation credential security S4); its
+// real behaviour is tests/credentialListVisibility.test.js's subject
+jest.mock('../lib/auth.requireAuth', () => () => (req, res, next) => { req.auth = { userId: 6, username: 'fred', type: 'jwt' }; next(); });
 jest.mock('../lib/auth.superuser', () => {
   const actual = jest.requireActual('../lib/auth.superuser');
   return {

@@ -864,6 +864,10 @@ async function jobEdit(id) {
     ? `<option value="">— none —</option>` + CREDENTIALS.list.map(c =>
         `<option value="${c.id}" ${String(c.id) === curCred ? 'selected' : ''}>${esc(c.name)} (${esc(c.type)})</option>`
       ).join('')
+      // A credential this login's list does not show stays selected — without
+      // this the select reads "— none —" and the next save removes it.
+      + (curCred !== '' && !CREDENTIALS.list.some(c => String(c.id) === curCred)
+        ? `<option value="${esc(curCred)}" selected>Credential #${esc(curCred)} (not in your list)</option>` : '')
     : `<option value="${esc(curCred)}" selected>loading credentials…</option>`;
 
   // Soft required-param gate state — see jobNew / the helper block.

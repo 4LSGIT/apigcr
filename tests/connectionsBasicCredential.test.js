@@ -41,7 +41,7 @@ async function boot() {
   const calls = [];
   window.apiSend = async (url, method = 'GET', payload = null) => {
     calls.push({ url, method, payload: payload == null ? null : JSON.parse(JSON.stringify(payload)) });
-    if (method === 'GET' && url === '/api/credentials') return { credentials: [JSON.parse(JSON.stringify(ROW))] };
+    if (method === 'GET' && url === '/api/credentials?system=1') return { credentials: [JSON.parse(JSON.stringify(ROW))] };
     if (method === 'GET' && url === '/api/credentials/5') return { credential: JSON.parse(JSON.stringify(ROW)) };
     if (method === 'PUT' && url === '/api/credentials/5') return { status: 'success' };
     if (method === 'POST' && url === '/api/credentials') return { status: 'success', id: 6 };

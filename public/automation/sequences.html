@@ -1579,6 +1579,10 @@ function seqRenderActionConfig(type, cfg) {
       ? `<option value="">— none —</option>` + SEQ_CREDENTIALS.list.map(c =>
           `<option value="${c.id}" ${String(c.id) === curCred ? 'selected' : ''}>${esc(c.name)} (${esc(c.type)})</option>`
         ).join('')
+        // A credential this login's list does not show stays selected — without
+        // this the select reads "— none —" and the next save removes it.
+        + (curCred !== '' && !SEQ_CREDENTIALS.list.some(c => String(c.id) === curCred)
+          ? `<option value="${esc(curCred)}" selected>Credential #${esc(curCred)} (not in your list)</option>` : '')
       : `<option value="${esc(curCred)}" selected>loading credentials…</option>`;
     const headersText = cfg.headers ? JSON.stringify(cfg.headers, null, 2) : '{}';
     const bodyText    = cfg.body    ? JSON.stringify(cfg.body,    null, 2) : '{\n  "contact_id": "{{trigger_data.contact_id}}"\n}';

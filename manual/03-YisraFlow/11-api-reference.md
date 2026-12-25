@@ -270,7 +270,7 @@ Every management route needs the `automations.manage` capability (admin / IT / S
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/credentials` | GET | List |
+| `/api/credentials` | GET | List — id, name, type; more for `automations.manage`; `?system=1` adds system-only ones for holders |
 | `/api/credentials/:id` | GET | Single |
 | `/api/credentials` | POST | Create |
 | `/api/credentials/:id` | PUT | Update |

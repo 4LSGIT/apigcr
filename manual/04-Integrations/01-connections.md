@@ -46,6 +46,12 @@ A credential can be marked **System only** (the checkbox on its form; superuser)
 
 Tick it only on a credential whose integration is built to use a system-only credential. On any other credential — Gmail, RingCentral, Dropbox, Calendar — it stops the integration that uses it until the box is cleared.
 
+### Who sees the list
+
+The credential dropdowns in the automation editors list id, name and type. Staff without the *Manage workflows, sequences and trigger rules* capability get exactly that; holders also get the allowed URLs and connection status. A system-only credential appears only here on Connections and in the System settings that name one.
+
+A step can hold a credential your list does not show — a system-only one, or one that was deleted. The editor shows it as **Credential #N (not in your list)** instead of dropping it. A system-only credential is kept when you save; choose another entry only if you mean to change it. A deleted one has to be replaced: workflows, sequences, scheduled jobs and email or phone rule actions refuse to save a step naming a credential that no longer exists, so pick another credential or none. A trigger rule saves with it and fails when it runs.
+
 ### Who may choose a credential
 
 Allowed URLs say where a credential may be sent. **Who** may put one on an automation is a separate rule: it needs the *Manage workflows, sequences and trigger rules* capability (`automations.manage` — admin, IT, superuser; an API key by its scopes).

@@ -250,7 +250,7 @@
   // ── lookup lists (credential / sequence) ───────────────────────────────────
   var LOOKUPS = {
     credential: {
-      path: '/api/credentials',
+      path: '/api/credentials?system=1',   // a setting may name a system-only credential
       list: function (r) { return r && r.credentials; },
       item: function (c) {
         return { value: String(c.id), inactive: false,

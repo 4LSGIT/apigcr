@@ -156,5 +156,24 @@ suite('scripts/credentialsSystemOnlyAdd.js and the loader — real engine', () =
       expect(row.system_only).toBe(1);
       expect(id).toBeDefined();
     });
+
+    // S4: the statements GET /api/credentials runs, on the real table (the
+    // route's handler is the router's own; auth is replaced, not the SQL).
+    test('the list statements: ordinary rows by default, every row with system=1, names only without the capability', async () => {
+      const router = require('../routes/api.credentials');
+      const layer = router.stack.find((l) => l.route && l.route.path === '/api/credentials' && l.route.methods.get);
+      const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+      const list = (auth, query) => new Promise((resolve, reject) => {
+        handler({ db, auth, query }, { json: resolve, status: () => ({ json: (b) => reject(new Error(JSON.stringify(b))) }) });
+      });
+      const staff = { type: 'jwt', userId: 7, roles: [] };
+      const admin = { type: 'jwt', userId: 6, roles: ['admin'] };
+      expect((await list(staff, {})).credentials).toStrictEqual([{ id: 7, name: 'Ordinary', type: 'bearer' }]);
+      expect((await list(staff, { system: '1' })).credentials).toStrictEqual([{ id: 7, name: 'Ordinary', type: 'bearer' }]);
+      const mine = await list(admin, {});
+      expect(mine.credentials.map((c) => [c.id, c.system_only])).toEqual([[7, 0]]);
+      expect(mine.credentials[0].allowed_urls).toEqual(['https://api.one.example/*']);
+      expect((await list(admin, { system: '1' })).credentials.map((c) => [c.id, c.system_only])).toEqual([[16, 1], [7, 0]]);
+    });
   });
 });

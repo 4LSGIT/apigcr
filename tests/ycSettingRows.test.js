@@ -226,7 +226,7 @@ describe('pickers: active staff offered, the current value kept (D3b)', () => {
     // one GET per list, though two rows read the credentials list; a list that fails → an id input
     const fakeCalls = [];
     const t3 = await mount({ wrapApi: (api) => (p, m, b) => { fakeCalls.push(p); return /^\/sequences/.test(p) ? Promise.reject(Object.assign(new Error('down'), { status: 500 })) : api(p, m, b); } });
-    expect(fakeCalls.filter((p) => p === '/api/credentials')).toHaveLength(1);
+    expect(fakeCalls.filter((p) => p === '/api/credentials?system=1')).toHaveLength(1);
     expect(fakeCalls.filter((p) => p === '/sequences/templates')).toHaveLength(1);
     const inp = t3.ctl('esign_reminder_seq_id');
     expect([inp.tagName, inp.value]).toEqual(['INPUT', '5']);

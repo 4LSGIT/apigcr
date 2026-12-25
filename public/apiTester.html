@@ -426,6 +426,24 @@ $("methodCustom").addEventListener("input", (e) => {
 });
 
 // ── credentials dropdown ────────────────────────────────────────────────────
+// A saved request or a history entry can hold a credential this list does not
+// show (a system-only one, or one since deleted). Setting the select's value to
+// an id it has no option for leaves it on "(none)", and the next Save would
+// store the request with no credential — so the id gets an option of its own.
+function setCredentialValue(id) {
+  const sel = $("credential");
+  const v = id == null ? "" : String(id);
+  for (const o of Array.from(sel.options)) if (o.dataset.unlisted) o.remove();
+  if (v && !Array.from(sel.options).some(o => o.value === v)) {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.dataset.unlisted = "1";
+    opt.textContent = `Credential #${v} (not in your list)`;
+    sel.appendChild(opt);
+  }
+  sel.value = v;
+}
+
 async function loadCredentials() {
   if (!authed) return;
   try {
@@ -440,7 +458,7 @@ async function loadCredentials() {
       opt.textContent = `${c.name} (${c.type})${c.allowed_urls ? " ·  scoped" : ""}`;
       sel.appendChild(opt);
     }
-    sel.value = keep;
+    setCredentialValue(keep);
   } catch (e) {
     console.warn("Failed to load credentials:", e);
   }
@@ -515,7 +533,7 @@ function populatePanel(row) {
     setHeaders(row.headers || {});
     $("body").value = row.body || "";
     $("contentType").value = row.content_type || "";
-    $("credential").value = row.credential_id ?? "";
+    setCredentialValue(row.credential_id);
     $("followRedirects").checked = !!row.follow_redirects;
     $("notes").value = row.notes || "";
   } finally {
@@ -531,7 +549,7 @@ function clearPanel() {
     $("url").value = "";
     $("body").value = "";
     $("contentType").value = "";
-    $("credential").value = "";
+    setCredentialValue("");
     $("followRedirects").checked = true;
     $("saveFull").checked = false;
     $("timeoutMs").value = 30000;
@@ -1244,7 +1262,7 @@ function applyCurl(p) {
     setHeaders(p.headers);
     $("body").value = p.body || "";
     $("contentType").value = p.contentType || "";
-    $("credential").value = "";
+    setCredentialValue("");
     $("followRedirects").checked = !!p.followRedirects;
     if (p.timeoutMs) $("timeoutMs").value = p.timeoutMs;
   } finally {
@@ -1340,7 +1358,7 @@ function repopulateFrom(row, details) {
     $("reqName").value = "";
     setMethod(details.target_method || "GET");
     $("url").value = details.target_url || "";
-    $("credential").value = details.credential_id ?? "";
+    setCredentialValue(details.credential_id);
     $("followRedirects").checked = !!details.follow_redirects;
     if (details.request_headers) setHeaders(details.request_headers);
     if (details.request_body != null) $("body").value = details.request_body;

@@ -1866,6 +1866,8 @@ tests/courtexecutor.trusteeland.test.js
 tests/courtexecutor.update.test.js
 tests/createRoutes.idempotency.test.js
 tests/createTaskDedupe.test.js
+tests/credentialListVisibility.test.js
+tests/credentialPickerKeepsUnlisted.test.js
 tests/credentialUrlScope.test.js
 tests/credentialUseGate.routes.test.js
 tests/credentialsSystemOnly.mysql.test.js

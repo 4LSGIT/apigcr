@@ -138,7 +138,7 @@ describe('the sections: one GET, the registry\'s sections, every row in its own'
     expect([...t.ctl('dropbox_credential_id').options].map((o) => o.textContent))
       .toEqual(['— none —', 'Dropbox (#3, oauth2)', 'Zoho Sign (#7, oauth2)', 'Google (#12, oauth2)']);
     expect([t.ctl('dropbox_credential_id').value, t.ctl('esign_credential_id').value]).toEqual(['3', '7']);
-    expect(t.fake.st.calls.filter((c) => c.endpoint === '/api/credentials')).toHaveLength(1);
+    expect(t.fake.st.calls.filter((c) => c.endpoint === '/api/credentials?system=1')).toHaveLength(1);
     for (const k of ['cloud_tasks_enabled', 'alert_cooldown_hours', 'gcal_calendar_id', 'comms_transcribe_mode']) {
       expect([k, !!t.row(k).querySelector('[data-ycsr="history"]')]).toEqual([k, true]);
     }

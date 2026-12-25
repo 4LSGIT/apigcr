@@ -36,14 +36,21 @@
  * nor sendable here, with or without overrides: the SES row is exercised by
  * scripts/yisramailT1Acceptance.js, never by this diagnostic route.
  *
- * JWT-guarded. Routes auto-mount via the routes/internal/ scan.
+ * Guarded by the automations.manage capability (automation credential
+ * security S4, 2026-12-25): the OAuth list names stored credentials, and
+ * credential_id_override names one to send with — both are what
+ * lib/credentialUseGate.js keeps to holders of that capability. A system-only
+ * credential is not listed here. Routes auto-mount via the routes/internal/ scan.
  */
 
 const express      = require('express');
 const router       = express.Router();
-const jwtOrApiKey  = require('../../lib/auth.jwtOrApiKey');
+const requireAuth  = require('../../lib/auth.requireAuth');
 const emailService = require('../../services/emailService');
 const { sentByOf } = require('../../lib/sentBy');   // F1b: who sent it (rc_messages_log / email_log.sent_by)
+
+// The stamped capability gate, so the route catalog reads it (a 403 without it).
+const manage = requireAuth({ audience: 'staff', can: 'automations.manage', allowApiKey: true });
 
 const BULK_REFUSED = 'bulk_sender_refused: that row is a marketing (bulk) transport — the diagnostic sender never sends from it';
 
@@ -52,7 +59,7 @@ const BULK_REFUSED = 'bulk_sender_refused: that row is a marketing (bulk) transp
 //   List email_credentials rows. smtp_pass intentionally omitted.
 // ─────────────────────────────────────────────────────────────
 
-router.get('/internal/email-test/credentials', jwtOrApiKey, async (req, res) => {
+router.get('/internal/email-test/credentials', manage, async (req, res) => {
   try {
     const [rows] = await req.db.query(
       `SELECT id, email, provider, from_name, credential_id
@@ -79,7 +86,7 @@ router.get('/internal/email-test/credentials', jwtOrApiKey, async (req, res) => 
 //   provider is this?" tells.
 // ─────────────────────────────────────────────────────────────
 
-router.get('/internal/email-test/credentials/oauth', jwtOrApiKey, async (req, res) => {
+router.get('/internal/email-test/credentials/oauth', manage, async (req, res) => {
   try {
     const [rows] = await req.db.query(
       `SELECT id, name, oauth_status,
@@ -88,7 +95,7 @@ router.get('/internal/email-test/credentials/oauth', jwtOrApiKey, async (req, re
               CASE WHEN refresh_token IS NULL THEN 0 ELSE 1 END AS has_refresh_token,
               config, allowed_urls
          FROM credentials
-        WHERE type = 'oauth2'
+        WHERE type = 'oauth2' AND system_only = 0
         ORDER BY id`
     );
 
@@ -145,7 +152,7 @@ router.get('/internal/email-test/credentials/oauth', jwtOrApiKey, async (req, re
 //   needs an `email` value).
 // ─────────────────────────────────────────────────────────────
 
-router.post('/internal/email-test/send', jwtOrApiKey, async (req, res) => {
+router.post('/internal/email-test/send', manage, async (req, res) => {
   const {
     from_id, to, subject, text, html,
     attachments, attachmentUrls,

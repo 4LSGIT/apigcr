@@ -2246,6 +2246,15 @@ function wfRenderEditor(step) {
   wfUpdateCredWarning();
 }
 
+// A step keeps a credential this login's list does not show (the list is
+// limited by capability, system-only credentials are never in it, and a
+// credential can be deleted). Without this option the select falls back to
+// "— none —" and the next save silently removes the credential.
+function wfUnlistedCredOption(curCred) {
+  if (curCred === '' || CREDENTIALS.list.some(c => String(c.id) === curCred)) return '';
+  return `<option value="${esc(curCred)}" selected>Credential #${esc(curCred)} (not in your list)</option>`;
+}
+
 function wfRenderConfigFields(type, cfg) {
   const toggle = `<div class="json-toggle" onclick="wfToggleJson()"><i class="fa-solid fa-code"></i> ${WF.jsonMode ? 'Switch to form' : 'Edit as JSON'}</div>`;
   if (WF.jsonMode) return `${toggle}<div class="field"><label>Config JSON</label><textarea id="e-config-json" rows="14">${JSON.stringify(cfg, null, 2)}</textarea></div>`;
@@ -2257,7 +2266,7 @@ function wfRenderConfigFields(type, cfg) {
     const credOpts = CREDENTIALS.loaded
       ? `<option value="">— none —</option>` + CREDENTIALS.list.map(c =>
           `<option value="${c.id}" ${String(c.id) === curCred ? 'selected' : ''}>${esc(c.name)} (${esc(c.type)})</option>`
-        ).join('')
+        ).join('') + wfUnlistedCredOption(curCred)
       : `<option value="${esc(curCred)}" selected>loading credentials…</option>`;
     return `${toggle}
     <div class="field"><label>URL</label><input id="e-url" value="${esc(cfg.url || '')}" oninput="wfUpdateCredWarning()"></div>
