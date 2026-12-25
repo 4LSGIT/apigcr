@@ -530,12 +530,12 @@ describe('live court create → createEvent', () => {
     expect(db.query.mock.calls.some(([sql]) => /UPDATE cases SET show_cause=\?/i.test(sql))).toBe(true);
   });
 
-  test('event_created_by NULL, event_length NULL — row shape', async () => {
+  test('event_created_by NULL, event_length = the type default (Show Cause: 30) — row shape', async () => {
     const db = makeDb([]);
     await executeCourtActions(db, { ...createEventPayload(FIELDS), dryRun: false });
     const params = db.eventInserts[0].params;
     expect(params[I.created_by]).toBeNull();   // acting_user_id 0 → NULL
-    expect(params[I.length]).toBeNull();       // DB default NULL (availability blocks 60 min)
+    expect(params[I.length]).toBe(30);         // the executor sends none; createEvent stores the type's default_length
     expect(params[I.note]).toBe(AI_DISCLAIMER);
     expect(params[I.all_day]).toBe(0);         // timed → 0 (derived from event_time)
     expect(params[I.time]).toBe('09:30:00');   // normalized

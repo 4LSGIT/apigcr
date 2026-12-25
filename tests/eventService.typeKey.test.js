@@ -128,6 +128,123 @@ afterEach(() => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// A timed event with no length is stored with its type's default_length, so
+// the Google Calendar copy and the availability block agree with the type
+// (both used to assume 60 minutes). Checked on the INSERT's bind and on the
+// times handed to Google.
+describe('createEvent — a timed event with no length takes the type default', () => {
+  const gcal = require('../services/gcalService');
+  const TIMED = { ...BASE, event_all_day: 0, event_time: '10:00', skip_gcal: false };
+  beforeEach(() => gcal.createEvent.mockClear());
+
+  test('court spelling "Confirmation Hearing" (type default 30) → stored 30, Google end 10:30', async () => {
+    const db = makeDb();
+    const { event } = await eventService.createEvent(db, { ...TIMED, event_type: 'Confirmation Hearing' });
+    await flush();
+    expect(insertOf(db).params[7]).toBe(30);
+    expect(event.event_length).toBe(30);
+    expect(gcal.createEvent).toHaveBeenCalledTimes(1);
+    const sent = gcal.createEvent.mock.calls[0][1];
+    expect(sent.start).toBe('2026-10-01T10:00:00');
+    expect(sent.end).toBe('2026-10-01T10:30:00');
+    expect(db.unmatched).toEqual([]);
+  });
+
+  test('the caller\'s own length wins over the type default', async () => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...TIMED, event_type: 'Hearing', event_length: 90 });
+    await flush();
+    expect(insertOf(db).params[7]).toBe(90);
+    expect(gcal.createEvent.mock.calls[0][1].end).toBe('2026-10-01T11:30:00');
+  });
+
+  test('a type with no default (Trial) stays NULL: readers keep their 60', async () => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...TIMED, event_type: 'Trial' });
+    await flush();
+    expect(insertOf(db).params[15]).toBe('trial');
+    expect(insertOf(db).params[7]).toBeNull();
+    expect(gcal.createEvent.mock.calls[0][1].end).toBe('2026-10-01T11:00:00');
+  });
+
+  test('an unknown type stays NULL', async () => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...TIMED, event_type: 'Evidentiary Hearing' });
+    await flush();
+    expect(insertOf(db).params[15]).toBeNull();
+    expect(insertOf(db).params[7]).toBeNull();
+  });
+
+  test('an all-day event of a type with a default stays NULL', async () => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...BASE, event_type: 'Hearing' });
+    await flush();
+    expect(insertOf(db).params[15]).toBe('hearing');
+    expect(insertOf(db).params[7]).toBeNull();
+  });
+
+  test.each([[0], [''], ['abc'], [-5]])('a length of %p is no length: the type default applies', async (len) => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...TIMED, event_type: 'Hearing', event_length: len });
+    await flush();
+    expect(insertOf(db).params[7]).toBe(30);
+  });
+
+  test('a length of "" on a type with no default is stored NULL, never NaN or 0', async () => {
+    const db = makeDb();
+    await eventService.createEvent(db, { ...TIMED, event_type: 'Trial', event_length: '' });
+    await flush();
+    expect(insertOf(db).params[7]).toBeNull();
+  });
+});
+
+describe('updateEvent — an all-day event given a time takes the type default', () => {
+  const seed = (over = {}) => [{
+    event_id: 42, event_type: 'Hearing', kind: 'hearing', type_key: 'hearing',
+    event_link_type: 'case', event_link_id: 'ABCDEFGH', event_title: 'T', event_date: '2026-10-01',
+    event_time: null, event_all_day: 1, event_length: null, event_with: null, event_gcal: null,
+    event_calendar_id: null, event_status: 'Scheduled', ...over,
+  }];
+
+  test('all-day Hearing → timed: length 30 (the executor sends event_all_day 0 with the time)', async () => {
+    const db = makeDb(seed());
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00', event_all_day: 0 }, 0);
+    expect(event.event_length).toBe(30);
+    expect(event.event_all_day).toBe(0);
+  });
+
+  test('a time alone (all-day inferred) does the same', async () => {
+    const db = makeDb(seed());
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00' }, 0);
+    expect(event.event_length).toBe(30);
+  });
+
+  test('a length in the patch wins', async () => {
+    const db = makeDb(seed());
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00', event_length: 90 }, 0);
+    expect(event.event_length).toBe(90);
+  });
+
+  test('the type the same patch sets is the one consulted (deposition 240)', async () => {
+    const db = makeDb(seed());
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00', type_key: 'deposition' }, 0);
+    expect(event.event_length).toBe(240);
+  });
+
+  test('an event already timed with no length keeps NULL when its time moves', async () => {
+    const db = makeDb(seed({ event_time: '09:00:00', event_all_day: 0 }));
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00' }, 0);
+    expect(event.event_length).toBeNull();
+  });
+
+  test('a type with no default leaves NULL', async () => {
+    const db = makeDb(seed({ event_type: 'Trial', type_key: 'trial' }));
+    const { event } = await eventService.updateEvent(db, 42, { event_time: '10:00' }, 0);
+    expect(event.event_length).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 describe('createEvent — type_key + kind', () => {
   test('(a) known label → key + kind; event_type written verbatim', async () => {
     const db = makeDb();

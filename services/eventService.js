@@ -1657,7 +1657,10 @@ async function createEvent(db, {
     _normalizeAllDay({ event_all_day, event_time });
 
   // event_length applies to timed events only
-  const lengthVal = allDay === 1 ? null : (event_length != null ? Number(event_length) : null);
+  // No usable length (absent, '', 0, not a number) is NULL: readers already
+  // took 0 as "no length", and a workflow placeholder that resolved to ''
+  // used to bind NaN.
+  let lengthVal = allDay !== 1 && Number(event_length) > 0 ? Number(event_length) : null;
 
   // event_with: null = blocks all providers' availability (firm-wide);
   // an id = blocks only that provider. Validated against does_appts users.
@@ -1699,6 +1702,18 @@ async function createEvent(db, {
   // cached (60s) and fail-soft. Appended as the LAST two bound columns so the
   // positional bind order 0..13 that tests and callers rely on is unchanged.
   const { type_key: typeKeyVal, kind: kindVal } = await _eventTypeKeys(db, type_key, event_type);
+
+  // A timed event created with no length takes its type's default_length
+  // (calendar_item_types). Stored on the row, so the two readers that would
+  // otherwise assume 60 minutes agree with the type: the Google Calendar copy
+  // (_gcalTimes) and availabilityService's busy interval. Both matter: a
+  // provider's own calendar is usually one of their free/busy calendars, so
+  // the Google copy blocks booking slots as well. A caller's own length wins;
+  // a type with no default, or an unknown type, leaves NULL (60 to readers).
+  if (allDay !== 1 && lengthVal == null && typeKeyVal) {
+    const typeRow = await calendarTypeService.getType(db, typeKeyVal);
+    if (typeRow && Number(typeRow.default_length) > 0) lengthVal = Number(typeRow.default_length);
+  }
 
   const [result] = await db.query(
     `INSERT INTO events
@@ -2028,6 +2043,16 @@ async function updateEvent(db, eventId, fields, actingUserId = 0, { reminder, so
       const r = await _eventTypeKeys(db, null, label);
       merged.type_key = r.type_key;
       merged.kind     = r.kind;
+    }
+
+    // An all-day event that this patch gives a TIME (a hearing first docketed
+    // without one) takes its type's default_length, as createEvent does, unless
+    // the patch states a length. Only on that transition: an event that was
+    // already timed keeps what it has, so an unrelated edit never resizes it.
+    if (merged.event_all_day === 0 && Number(existing.event_all_day) === 1 && !('event_length' in fields)) {
+      const key = 'type_key' in merged ? merged.type_key : existing.type_key;
+      const typeRow = key ? await calendarTypeService.getType(db, key) : null;
+      if (typeRow && Number(typeRow.default_length) > 0) merged.event_length = Number(typeRow.default_length);
     }
 
     // U6a — event_resolution (see UPDATE_ALLOWED). Decided against the

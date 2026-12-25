@@ -980,8 +980,9 @@ async function executeCourtActions(db, { payload, subject, body, dryRun, preview
       //   - event_all_day is DERIVED by createEvent from event_time (time → 0,
       //     no time → 1), matching ev.event_all_day = time ? 0 : 1.
       //   - event_status is hard-coded 'Scheduled' inside createEvent (matches).
-      //   - event_length / event_link stay unset → NULL (availabilityService
-      //     defaults a timed event's block to 60 min).
+      //   - event_length / event_link stay unset. createEvent stores the
+      //     type's default_length on a timed event (a hearing: 30 min); a type
+      //     with no default stays NULL, which readers take as 60 min.
       let reminder = null;
       if (isShowCauseType(ev.event_type)) {
         let to = SHOW_CAUSE_TASK_FALLBACK_USER;
