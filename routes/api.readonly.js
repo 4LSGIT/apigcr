@@ -57,6 +57,7 @@ const reg = require("../lib/settingsRegistry");
 const frontDoor = require("../lib/frontDoor");
 const appBuild = require("../lib/appBuild");
 const { makeLimiter, tenantKey } = require("../lib/rateLimiter");
+const queryLog = require("../services/devTools/queryLog");
 
 const SENSITIVE_SCOPE = "sql.ro.sensitive";
 // Explicit scope: a legacy NULL-scopes key does not hold it (lib/capabilities).
@@ -77,28 +78,18 @@ function clamp(n, min, max, fallback) {
 }
 
 // Fire-and-forget log to readonly_query_log. Uses the main pool
-// (req.db) — the RO pool physically can't INSERT.
+// (req.db) — the RO pool physically can't INSERT. The INSERT itself is
+// services/devTools/queryLog.js (the table's one writer): this names who is
+// calling — the session key — and whether it holds the sensitive scope, which
+// is decided HERE, by keyAllows, and handed over as a boolean.
 function logQuery(req, fields) {
-  const sql = `
-    INSERT INTO readonly_query_log
-      (api_key_id, ip, user_agent, sql_text, params_json,
-       row_count, duration_ms, status, sensitive_key, error_text)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-  const params = [
-    req.auth?.keyId ?? null,
-    ipOf(req),
-    (req.headers["user-agent"] || "unknown").slice(0, 512),
-    fields.sql_text ?? "",
-    fields.params_json ? JSON.stringify(fields.params_json) : null,
-    fields.row_count ?? null,
-    fields.duration_ms ?? null,
-    fields.status,
-    holdsSensitive(req) ? 1 : 0,
-    fields.error_text ?? null,
-  ];
-  req.db.query(sql, params)
-    .catch(err => console.error("[api.readonly] query-log insert failed:", err.message));
+  queryLog.note(
+    "[api.readonly] query-log insert failed:",
+    req.db,
+    { apiKeyId: req.auth?.keyId ?? null },
+    { ip: ipOf(req), userAgent: req.headers["user-agent"], sensitive: holdsSensitive(req) },
+    fields,
+  );
 }
 
 router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), async (req, res) => {

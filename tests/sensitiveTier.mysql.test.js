@@ -35,7 +35,10 @@ const mysql = require('mysql2/promise');
 
 jest.mock('../startup/dbReadonly', () => ({
   getConnection: async () => ({
-    query: async (sql) => (/^SET SESSION/.test(sql) ? [{}] : [[{ n: 1 }], [{ name: 'n', columnType: 8 }]]),
+    query: async (sql) => {
+      if (/^SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'd', user: 'ro@%' }]];   // lib/roGrants.freshRights (MCP OAuth P1c-1): without it the route answers 400 and this twin was red
+      return /^(SET SESSION|USE )/.test(sql) ? [{}] : [[{ n: 1 }], [{ name: 'n', columnType: 8 }]];
+    },
     release() {},
   }),
 }));

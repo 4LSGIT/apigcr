@@ -590,7 +590,10 @@ describe('scripts/accessSec3SensitiveTier — the statements', () => {
   });
 
   test('the endpoint writes the same column the migration adds', () => {
+    // The INSERT is services/devTools/queryLog.js since MCP OAuth P1c-2; the route hands it the key's scope as a boolean.
+    expect(require('../services/devTools/queryLog').statementFor('api_key_id', true)).toMatch(/row_count, duration_ms, status, sensitive_key, error_text\)/);
     const src = fs.readFileSync(path.join(ROOT, 'routes', 'api.readonly.js'), 'utf8');
-    expect(src).toMatch(/row_count, duration_ms, status, sensitive_key, error_text\)/);
+    expect(src).toMatch(/const holdsSensitive = \(req\) => keyAllows\(req\.auth, SENSITIVE_SCOPE\);/);
+    expect(src).toMatch(/sensitive: holdsSensitive\(req\) \},/);
   });
 });

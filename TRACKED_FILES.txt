@@ -844,6 +844,7 @@ ref/migrations/2026-12-24_user_secrets_create.sql
 ref/migrations/2026-12-24_users_credential_columns_drop.sql
 ref/migrations/2026-12-24_users_password_version.sql
 ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql
+ref/migrations/2026-12-25_readonly_query_log_grant.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1274,6 +1275,7 @@ scripts/optoutContactColumnsDrop.js
 scripts/pagesHostPathDrop.js
 scripts/phoneDeliveryS1DeliveryColumns.js
 scripts/probe-db-connect.js
+scripts/readonlyQueryLogGrant.js
 scripts/reportGrantUserProvision.js
 scripts/reviveScalarReplacedValues.js
 scripts/roGrantsProvision.js
@@ -1410,6 +1412,8 @@ services/courtExecutor.js
 services/courtRerun.js
 services/credentialService.js
 services/ctaService.js
+services/devTools/queryLog.js
+services/devTools/scratch.js
 services/docsIntakeLog.js
 services/docsReviewerService.js
 services/documentGenerateService.js
@@ -1887,6 +1891,9 @@ tests/dbmigrateParity.test.js
 tests/decisionResume.order.test.js
 tests/decisionsExecutionUrl.test.js
 tests/deepLinks.test.js
+tests/devToolsP1c2.mysql.test.js
+tests/devToolsQueryLog.test.js
+tests/devToolsRoutes.capture.test.js
 tests/docReqBrand.test.js
 tests/docReqHostScope.test.js
 tests/docReqUploadComplete.test.js
@@ -2003,6 +2010,7 @@ tests/fixtures/comms_s2_audio/tiny_1s.mp3.head
 tests/fixtures/comms_s2_audio/vbr_xing.mp3.head
 tests/fixtures/comms_s2_audio/vm.wav.head
 tests/fixtures/contactColumns.s1.json
+tests/fixtures/devToolsRoutes.base.json
 tests/fixtures/emailDesign/newsletter.html
 tests/fixtures/firmTime2b.golden.json
 tests/fixtures/firmTime2d.golden.json
@@ -2470,6 +2478,7 @@ tests/queryDbBlockedColumns.test.js
 tests/quoMessageTransform.test.js
 tests/rcConsentSync.test.js
 tests/rcRenewSubscriptions.test.js
+tests/readonlyQueryLogGrant.test.js
 tests/readonlySettings.test.js
 tests/refererRedaction.test.js
 tests/refreshonmiss.k3.test.js

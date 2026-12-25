@@ -1,0 +1,4106 @@
+{
+ "sql: a read with a value": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases WHERE id = ?",
+     "params_json": "[5]",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases WHERE id = 5"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the row cap cuts the answer, the log keeps the full count": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    },
+    {
+     "id": 2,
+     "name": "Example Matter 2"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 5,
+   "truncated": true,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 5,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: both asks clamped to their ceilings": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    },
+    {
+     "id": 2,
+     "name": "Example Matter 2"
+    },
+    {
+     "id": 3,
+     "name": "Example Matter 3"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 3,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 3,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     120000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: asks that are not numbers fall to the defaults": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     1
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a low timeout is sent as asked": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "1": 1
+    }
+   ],
+   "fields": [
+    {
+     "name": "1",
+     "type": 8
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     1500
+    ]
+   ],
+   [
+    "SELECT 1"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: an answer that is not rows": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": {
+    "fieldCount": 0,
+    "warningStatus": 0
+   },
+   "fields": null,
+   "rowCount": null,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SHOW WARNINGS",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SHOW WARNINGS"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a sensitive table, a key with the scope": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "n": 4
+    }
+   ],
+   "fields": [
+    {
+     "name": "n",
+     "type": 8
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 92,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT COUNT(*) n FROM ai_calls",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 1,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT COUNT(*) n FROM ai_calls"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a sensitive table, an ordinary key": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "ai_calls needs the 'sql.ro.sensitive' scope — a short-lived sensitive session key (Admin → Session Keys)",
+   "missingScope": "sql.ro.sensitive",
+   "table": "ai_calls"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT COUNT(*) n FROM ai_calls",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_sensitive_table",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a sensitive table, a legacy key": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "casey_chats needs the 'sql.ro.sensitive' scope — a short-lived sensitive session key (Admin → Session Keys)",
+   "missingScope": "sql.ro.sensitive",
+   "table": "casey_chats"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 93,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM casey_chats",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_sensitive_table",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a secret table, an ordinary key": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "app_settings is not readable through this endpoint (use the SU db console)"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT * FROM app_settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_secret_table",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a secret table, a key with the sensitive scope": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "user_secrets is not readable through this endpoint (use the SU db console)"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 92,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT * FROM user_secrets",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_secret_table",
+     "sensitive_key": 1,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: no body": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Missing sql"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_empty",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: sql missing": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Missing sql"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "",
+     "params_json": "[1]",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_empty",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: sql not a string": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Missing sql"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "5",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_empty",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: sql blank": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Missing sql"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "   ",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_empty",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: an identifier placeholder": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "?? (an identifier placeholder) is not allowed — write the table or column name in the statement"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT COUNT(*) FROM ??",
+     "params_json": "[\"cases\"]",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_unsafe_form",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: an object value": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "each parameter must be a string, a number, true/false or null"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM cases WHERE ?",
+     "params_json": "[{\"id\":1}]",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_unsafe_form",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: params that are not a list": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "params must be an array of plain values"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM cases WHERE id = ?",
+     "params_json": "{\"0\":1}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_unsafe_form",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a value the driver will not write": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "a parameter cannot be written into the statement where its placeholder stands"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM cases WHERE id = ?",
+     "params_json": "[1]",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_unsafe_form",
+     "sensitive_key": 0,
+     "error_text": "capture: a placeholder inside a comment"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a write": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM cases WHERE id = 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_not_readonly",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a CTE": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "WITH x AS (SELECT 1) SELECT * FROM x",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_not_readonly",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: INTO OUTFILE": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "INTO OUTFILE / INTO DUMPFILE not allowed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM cases INTO OUTFILE '/tmp/x'",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_file_exfil",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a comment the server executes": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "/*! … */ (a comment the server executes) is not allowed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT COUNT(*) FROM /*!80000 cases */",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_unsafe_form",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: the engine refuses a column": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Unknown column 'nope' in 'field list'",
+   "code": "ER_BAD_FIELD_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT nope FROM cases",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Unknown column 'nope' in 'field list'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT nope FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the engine refuses the table (1142)": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "SELECT command denied for table 'brand_new' — a table created in the last minute becomes readable shortly; a withheld table never does",
+   "code": "ER_TABLEACCESS_DENIED_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT * FROM brand_new",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "SELECT command denied to user 'yc_ro'@'cloudsqlproxy~10.0.0.9' for table 'brand_new'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT * FROM brand_new"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the engine refuses the database (1044)": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Access denied to database 'other'",
+   "code": "ER_DBACCESS_DENIED_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT * FROM other.t",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Access denied for user 'yc_ro'@'%' to database 'other'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT * FROM other.t"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the statement runs out of time": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Query execution was interrupted, maximum statement execution time exceeded",
+   "code": "ER_QUERY_TIMEOUT"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT SLEEP(60)",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Query execution was interrupted, maximum statement execution time exceeded"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     50
+    ]
+   ],
+   [
+    "SELECT SLEEP(60)"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: an error with no code": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "capture: the socket closed",
+   "code": null
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "capture: the socket closed"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT 1"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the pool gives no connection": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "capture: connect refused",
+   "code": "ECONNREFUSED"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "capture: connect refused"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: the log row cannot be written": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": [
+   "[api.readonly] query-log insert failed: capture: the log table refused the row"
+  ]
+ },
+ "sql: a key without sql.ro": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Readonly API key lacks the 'sql.ro' scope",
+   "missingScope": "sql.ro",
+   "keyScopes": [
+    "scratch"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/readonly/sql",
+     "POST",
+     "rejected_scope",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 94,
+      "scope": "sql.ro"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: no key": {
+  "status": 401,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Readonly API key required (X-Readonly-Api-Key header)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/readonly/sql",
+     "POST",
+     "rejected_no_key",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {}
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a child key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "1": 1
+    }
+   ],
+   "fields": [
+    {
+     "name": "1",
+     "type": 8
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 96,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT 1"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a forwarded address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "1": 1
+    }
+   ],
+   "fields": [
+    {
+     "name": "1",
+     "type": 8
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT 1"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a refusal from a forwarded address": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.9",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM cases WHERE id = 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_not_readonly",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "settings: the list without its secrets": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "settings": [
+    {
+     "key": "capture_unregistered_editable",
+     "value": "shown",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": false,
+     "kind": "variable",
+     "home": "firm"
+    },
+    {
+     "key": "firm_timezone",
+     "value": "America/Detroit",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": true,
+     "kind": "system",
+     "home": "system"
+    },
+    {
+     "key": "mcp_oauth_enabled",
+     "value": "0",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": true,
+     "kind": "system",
+     "home": "system"
+    }
+   ],
+   "count": 3,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 3,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: a sensitive key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "settings": [],
+   "count": 0,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 92,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 0,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 1,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: the read fails": {
+  "status": 500,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "settings read failed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "SELECT command denied to user 'yc_ro'@'%' for table 'app_settings'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: the pool gives no connection": {
+  "status": 500,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "settings read failed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "capture: connect refused"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "settings: a key without sql.ro": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Readonly API key lacks the 'sql.ro' scope",
+   "missingScope": "sql.ro",
+   "keyScopes": [
+    "scratch"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/readonly/settings",
+     "GET",
+     "rejected_scope",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 94,
+      "scope": "sql.ro"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "whoami: an ordinary key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "id": 91,
+   "label": "capture key",
+   "scopes": [
+    "sql.ro",
+    "scratch",
+    "alert"
+   ],
+   "legacy": false,
+   "expiresAt": "2099-01-01T00:00:00.000Z",
+   "parentKeyId": null
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/whoami",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": null,
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "whoami: a legacy key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "id": 93,
+   "label": "capture legacy",
+   "scopes": [
+    "sql.ro",
+    "scratch",
+    "alert",
+    "temp.clio"
+   ],
+   "legacy": true,
+   "expiresAt": "2099-01-01T00:00:00.000Z",
+   "parentKeyId": null
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 93,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/whoami",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": null,
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "whoami: a child key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "id": 96,
+   "label": "capture child",
+   "scopes": [
+    "sql.ro",
+    "scratch",
+    "alert"
+   ],
+   "legacy": false,
+   "expiresAt": "2098-06-01T00:00:00.000Z",
+   "parentKeyId": 91
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 96,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/whoami",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": null,
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "front-door: GET": {
+  "status": 200,
+  "headers": {
+   "cache-control": "no-store, no-transform",
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "commit": "<commit>",
+   "mode": "off",
+   "from_front_door": false,
+   "host": "app.example.test",
+   "host_kind": "unknown",
+   "tenant": {
+    "id": 1,
+    "slug": "4lsg"
+   },
+   "client_ip": "198.51.100.2",
+   "req_ip": "127.0.0.1",
+   "socket": {
+    "address": "127.0.0.1",
+    "loopback": true
+   },
+   "seen": {
+    "method": "GET",
+    "path": "/api/readonly/front-door?x=1",
+    "host_header": "app.example.test",
+    "x_original_host": null,
+    "x_forwarded_host": null,
+    "x_yc_client_ip": null,
+    "cf_connecting_ip": null,
+    "x_forwarded_for": [
+     "203.0.113.7",
+     "198.51.100.2"
+    ],
+    "x_forwarded_proto": null,
+    "cf_worker": null,
+    "cf_ray_present": false,
+    "content_length": null,
+    "transfer_encoding": null,
+    "content_type": null,
+    "secret_header_present": false
+   },
+   "body": null
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/front-door",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "no-ambient probe: the second call in a minute": {
+  "status": 429,
+  "headers": {
+   "cache-control": "no-store",
+   "content-type": "application/json; charset=utf-8",
+   "retry-after": "60",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "error": "The no-ambient probe runs once a minute per key"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 95,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "POST /api/readonly/no-ambient-probe",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "rate limited"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a new key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "one",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "one",
+     "{\"a\":1}",
+     "{\"by\":\"capture\"}"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\",\"v_length\":7,\"has_meta\":true}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: an existing key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "one",
+   "created": false,
+   "affectedRows": 2
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "one",
+     "second",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\",\"v_length\":6,\"has_meta\":false}",
+     "row_count": 2,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: the same value again": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "one",
+   "created": false,
+   "affectedRows": 0
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "one",
+     "second",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\",\"v_length\":6,\"has_meta\":false}",
+     "row_count": 0,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a number": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "n",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "n",
+     "42",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"n\",\"v_length\":2,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: false": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "flag",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "flag",
+     "false",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"flag\",\"v_length\":5,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: null with meta": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "empty",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "empty",
+     null,
+     "[1,\"two\"]"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"empty\",\"v_length\":null,\"has_meta\":true}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: no body": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "nobody",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "nobody",
+     null,
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"nobody\",\"v_length\":null,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: an object value": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "v must be a string, number, boolean, or null. To store an object or array, JSON.stringify it first."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "UPSERT rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"obj\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_v_not_string",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: an array value": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "v must be a string, number, boolean, or null. To store an object or array, JSON.stringify it first."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "UPSERT rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"arr\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_v_not_string",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a bad namespace": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "ns and k must match [A-Za-z0-9_-]{1,64}"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "UPSERT rw_scratch",
+     "params_json": "{\"ns\":\"bad.ns\",\"k\":\"one\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_invalid_ns_or_k",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a key too long": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "ns and k must match [A-Za-z0-9_-]{1,64}"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "UPSERT rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_invalid_ns_or_k",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: the table refuses": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Data too long for column 'v' at row 1",
+   "code": "ER_DATA_TOO_LONG"
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "one",
+     "x",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "error_text": "Data too long for column 'v' at row 1"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a sensitive key without the scratch scope": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Readonly API key lacks the 'scratch' scope",
+   "missingScope": "scratch",
+   "keyScopes": [
+    "sql.ro",
+    "sql.ro.sensitive"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/scratch/capture/one",
+     "PUT",
+     "rejected_scope",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 92,
+      "scope": "scratch"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a legacy key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "legacy",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "legacy",
+     "x",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 93,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"legacy\",\"v_length\":1,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch delete: one key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ? AND k = ?",
+    "params": [
+     "capture",
+     "one"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=? AND k=?",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\"}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch delete: a key that is not there": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 0
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ? AND k = ?",
+    "params": [
+     "capture",
+     "gone"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=? AND k=?",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"gone\"}",
+     "row_count": 0,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch delete: a bad key": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "ns and k must match [A-Za-z0-9_-]{1,64}"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE rw_scratch (one)",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"bad key\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_invalid_ns_or_k",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch delete: the table refuses": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "capture: lock wait timeout",
+   "code": null
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ? AND k = ?",
+    "params": [
+     "capture",
+     "one"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=? AND k=?",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "error_text": "capture: lock wait timeout"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a forwarded address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "fwd",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "fwd",
+     "x",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"fwd\",\"v_length\":1,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: a child key logs as itself": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "child",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "child",
+     "x",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 96,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"child\",\"v_length\":1,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch put: the log row cannot be written": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "ns": "capture",
+   "k": "one",
+   "created": true,
+   "affectedRows": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "INSERT INTO rw_scratch (ns, k, v, meta) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v), meta = VALUES(meta)",
+    "params": [
+     "capture",
+     "one",
+     "x",
+     null
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"one\",\"v_length\":1,\"has_meta\":false}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [
+   "[api.scratch] log insert failed: capture: the log table refused the row"
+  ]
+ },
+ "scratch delete: a forwarded address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ? AND k = ?",
+    "params": [
+     "capture",
+     "fwd"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=? AND k=?",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"fwd\"}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch delete: a child key, and the log row cannot be written": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 1
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ? AND k = ?",
+    "params": [
+     "capture",
+     "child"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 96,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=? AND k=?",
+     "params_json": "{\"ns\":\"capture\",\"k\":\"child\"}",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [
+   "[api.scratch] log insert failed: capture: the log table refused the row"
+  ]
+ },
+ "scratch wipe: a forwarded address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 2
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ?",
+    "params": [
+     "capture"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=?",
+     "params_json": "{\"ns\":\"capture\"}",
+     "row_count": 2,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch wipe: confirmed": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "deleted": 7
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ?",
+    "params": [
+     "capture"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=?",
+     "params_json": "{\"ns\":\"capture\"}",
+     "row_count": 7,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch wipe: not confirmed": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Namespace-wide delete requires ?confirm=1"
+  },
+  "db": [],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch wipe: a bad namespace": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "ns must match [A-Za-z0-9_-]{1,64}"
+  },
+  "db": [],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "scratch wipe: the table refuses": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Lock wait timeout exceeded",
+   "code": "ER_LOCK_WAIT_TIMEOUT"
+  },
+  "db": [
+   {
+    "table": "rw_scratch",
+    "statement": "DELETE FROM rw_scratch WHERE ns = ?",
+    "params": [
+     "capture"
+    ]
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM rw_scratch WHERE ns=?",
+     "params_json": "{\"ns\":\"capture\"}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "error_text": "Lock wait timeout exceeded"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: info": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: warning is warn": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "warn",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "warn",
+      "subject": "padded subject",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:WARN] padded subject",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, two phones": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": true
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": true
+      },
+      "sms": "sent"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100002",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, the default line": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": true
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": true
+      },
+      "sms": "sent"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100008",
+     "to": "+15550100001",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, no phone set": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "notes": [
+    "sms skipped: alert_critical_sms_to unset"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "skipped_unset",
+      "notes": [
+       "sms skipped: alert_critical_sms_to unset"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, no line to send from": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "notes": [
+    "sms skipped: no sms_staff_from / sms_default_from line configured"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "skipped_no_from",
+      "notes": [
+       "sms skipped: no sms_staff_from / sms_default_from line configured"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, one phone fails": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": true,
+    "sms": true
+   },
+   "error": "sms: +15550100001: capture: carrier refused"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "sms: +15550100001: capture: carrier refused",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": true
+      },
+      "sms": "partial",
+      "failures": [
+       "sms: +15550100001: capture: carrier refused"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100002",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, every phone fails": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "error": "sms: +15550100001: capture: carrier refused"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "sms: +15550100001: capture: carrier refused",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "failed",
+      "failures": [
+       "sms: +15550100001: capture: carrier refused"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: the mail fails": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "error": "email: capture: relay refused"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "email: capture: relay refused",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "failures": [
+       "email: capture: relay refused"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: no sender configured": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "error": "email: no sender configured (alert_from_email setting / email_automations / AUTO_EMAIL env)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "email: no sender configured (alert_from_email setting / email_automations / AUTO_EMAIL env)",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "failures": [
+       "email: no sender configured (alert_from_email setting / email_automations / AUTO_EMAIL env)"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: held while the firm is closed": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "held_until": "2031-01-06T13:00:00.000Z",
+   "notes": [
+    "email not sent yet: the firm is closed; it goes at 2031-01-06T13:00:00.000Z"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "held",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "notes": [
+       "email not sent yet: the firm is closed; it goes at 2031-01-06T13:00:00.000Z"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: several things wrong at once": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "subject exceeds 200 chars; message is required (non-empty string, plain text); severity must be one of: info, warn, critical; channel is not accepted — delivery is derived from severity (critical → email + SMS, otherwise email only)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_validation",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "errors": [
+       "subject exceeds 200 chars",
+       "message is required (non-empty string, plain text)",
+       "severity must be one of: info, warn, critical",
+       "channel is not accepted — delivery is derived from severity (critical → email + SMS, otherwise email only)"
+      ],
+      "subject": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: no body": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "subject is required (non-empty string); message is required (non-empty string, plain text)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_validation",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "errors": [
+       "subject is required (non-empty string)",
+       "message is required (non-empty string, plain text)"
+      ],
+      "subject": null
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: a subject that is not text": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "subject is required (non-empty string)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_validation",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "errors": [
+       "subject is required (non-empty string)"
+      ],
+      "subject": null
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: the eleventh in an hour": {
+  "status": 429,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Rate limit: 10 IT alerts per hour per key — a child key shares its parent's budget. Fold further findings into a single digest alert instead of sending more.",
+   "retryInMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_rate_limit",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "rootKeyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: a child spends its parent's budget": {
+  "status": 429,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Rate limit: 10 IT alerts per hour per key — a child key shares its parent's budget. Fold further findings into a single digest alert instead of sending more.",
+   "retryInMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_rate_limit",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 96,
+      "rootKeyId": 91,
+      "keyLabel": "capture child",
+      "severity": "info",
+      "subject": "disk filling"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: a key without the alert scope": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Readonly API key lacks the 'alert' scope",
+   "missingScope": "alert",
+   "keyScopes": [
+    "sql.ro"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_scope",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 95,
+      "scope": "alert"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: an unknown key": {
+  "status": 401,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Invalid readonly API key"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "readonlyKeys",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_unknown_key",
+     null,
+     null,
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyPrefix": "ycro_capture"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "mcp logTool": {
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "mcp casey_review_chat",
+     "params_json": "{\"chat_id\":23,\"user_id\":7,\"from_seq\":1,\"to_seq\":null,\"limit\":40}",
+     "row_count": 5,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 92,
+     "ip": "203.0.113.7",
+     "user_agent": "unknown",
+     "sql_text": "mcp casey_review_chat",
+     "params_json": "{\"chat_id\":999}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "not_found",
+     "sensitive_key": 1,
+     "error_text": null
+    }
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 93,
+     "ip": null,
+     "user_agent": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+     "sql_text": "mcp casey_review_list",
+     "params_json": "{}",
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   }
+  ],
+  "thrown": "capture: the log table refused the row"
+ }
+}

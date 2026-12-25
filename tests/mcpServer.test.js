@@ -166,8 +166,10 @@ test('one JSON-RPC message per request: an array body (a batch) is 400 -32600 be
 
 test('the audit INSERT names exactly the columns readonly_query_log has (ref/database.sql) — the mocked-SQL trap, closed', () => {
   const fs = require('fs'); const path = require('path');
+  // The INSERT is the table's one writer's since MCP OAuth P1c-2 (services/devTools/queryLog.js); logTool hands it a session key and a boolean.
   const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'mcp.js'), 'utf8');
-  const m = src.match(/INSERT INTO readonly_query_log\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/);
+  expect(src).toMatch(/await queryLog\.write\(\s*req\.db,\s*\{ apiKeyId: req\.auth\.keyId \},\s*\{ ip: req\.ip \|\| null, userAgent: req\.headers\['user-agent'\], sensitive: keyAllows\(req\.auth, 'sql\.ro\.sensitive'\) \},/);
+  const m = require('../services/devTools/queryLog').statementFor('api_key_id', true).match(/INSERT INTO readonly_query_log\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/);
   expect(m).not.toBeNull();
   const cols = m[1].split(',').map((c) => c.trim());
   expect(m[2].split(',').length).toBe(cols.length);   // one placeholder per column

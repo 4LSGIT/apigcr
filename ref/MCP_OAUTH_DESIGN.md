@@ -545,7 +545,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built in part: **P1c-2**, §12, which says what is left). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1567,6 +1567,57 @@ account mail is (`ref/plans.md`).
     a minute), not on a timer. Each change of an over-grant is alerted, one
     that is put right and comes back included; one that stays as it is, once
     a day.
+- **P1c-2 — the read-only query log can record a connection, and has one
+  writer.** No `dev` level is offered: no tool, level, scope or screen
+  changes, and a session key's routes answer as they did (status, headers,
+  body, log row and statements — `tests/devToolsRoutes.capture.test.js`
+  replays a recording made on the commit before this one).
+  - **The table.** `scripts/readonlyQueryLogGrant.js` (CHECK by default,
+    `--apply`; record `ref/migrations/2026-12-25_readonly_query_log_grant.sql`)
+    makes `readonly_query_log.api_key_id` nullable, adds `grant_id int NULL`
+    after it (`mcp_grants.id` is `int`; no foreign key, as on
+    `mcp_call_log.grant_id` — a log outlives what it names) and
+    `idx_grant_time (grant_id, created_at)`, and comments the three columns
+    that changed meaning. One `ALTER … ALGORITHM=INPLACE, LOCK=NONE` behind a
+    5 s lock wait; it resumes from any subset of its four steps, refuses a
+    shape it does not know, and proves the end state with three INSERTs in a
+    transaction it rolls back. `fk_rqlog_key` and its cascade stay, and the
+    script reads them before and after: a table without that foreign key is
+    a shape it stops on. A statement that outlasts the script's own time
+    limit ends the run at once with the connection closed, not waited on.
+    The code runs before and after it: a session key's INSERT names the same columns
+    either side.
+  - **Exactly one of the two columns is set, and the writer holds that rule**
+    — not a CHECK constraint: on MySQL 8.4 adding an enforced CHECK rebuilds
+    the table (`ALGORITHM=COPY` only), and the table has one writer.
+    `services/devTools/queryLog.js` is the only file that INSERTs into the
+    table (`tests/devToolsQueryLog.test.js` sweeps for a second). Its caller
+    is `{ apiKeyId }` or `{ grantId, userId }`; both, neither, or an id that
+    is not a positive integer is a `DEV_TOOLS_CALLER` rejection before the
+    database is asked; so is a value that cannot be written (no row). `sensitive_key` is handed in as a boolean by the
+    caller, which is the one that knows what the key or the connection holds;
+    nothing under `services/devTools/` reads `lib/capabilities` or `req.auth`.
+    `routes/api.readonly.js`, `routes/api.scratch.js` and `routes/mcp.js`
+    `logTool` write through it.
+  - **Scratch.** `services/devTools/scratch.js` `put` / `remove` are the
+    bodies of `PUT` / `DELETE /api/scratch/:ns/:k`: the caller and the
+    client's address are arguments, the answer is `{ status, body }`. The
+    route keeps the key auth and the `scratch` scope; a caller of the
+    functions decides its own permission before calling. The namespace wipe
+    stays in the route (no tool reaches it).
+  - **Not built, and why.** The read-only SQL and settings bodies are still
+    in `routes/api.readonly.js`, and the IT alert's in `routes/api.alertIt.js`:
+    the tenancy sweeps pin, by exact line and file, where the read-only pool
+    is taken (`tests/tenantSpine.sweep.test.js`,
+    `tests/tenantProvisioning.rules.test.js`) and where the alert budget is
+    keyed (`tests/tenantCaches.sweep.test.js`,
+    `tests/tenantState.sweep.test.js`); moving those bodies moves the pinned
+    lines, which is a change in those tests' owner's lane. `services/mcp/tools.js`
+    is unchanged — every tool with a route still calls it over loopback.
+    The readers of the table: `GET /api/readonly-keys/:id/log` filters on
+    `api_key_id`, so a connection's rows never appear in a key's log, and no
+    screen lists them yet. `lib/reportSchema/manifest.js` denies the table,
+    so the new column needs no report grant.
 
 ### Review record
 

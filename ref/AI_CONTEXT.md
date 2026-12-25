@@ -3398,7 +3398,7 @@ A **session key** (the concept's name since access-control B3; formerly
 "readonly key" — prefix, header, table and routes unchanged): header
 `X-Readonly-Api-Key: ycro_<22 base62>_<expiry stamp>` (keys minted before B3:
 64 hex; identity is only `ycro_<body>`, the stamp an editable note) —
-SU-managed, max TTL 3 days, shown once. Every call logs to `readonly_query_log` (full SQL + params).
+SU-managed, max TTL 3 days, shown once. Every call logs to `readonly_query_log` (full SQL + params), through the table's one writer, `services/devTools/queryLog.js`: a row is a session key's (`api_key_id`) or, once `scripts/readonlyQueryLogGrant.js` has run, a connected AI app's (`grant_id`) — never both, never neither, a rule the writer holds (`ref/MCP_OAUTH_DESIGN.md` §12 P1c-2; nothing writes a `grant_id` row yet).
 
 **Scopes (access-control B1):** a key reaches only the surfaces in its
 `readonly_api_keys.scopes` — `sql.ro`, `sql.ro.sensitive`, `scratch`,

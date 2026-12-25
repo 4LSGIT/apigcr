@@ -24,142 +24,47 @@
 //   under the calling key — same table as /api/readonly/sql so the
 //   admin UI's per-key log view shows a complete picture of what the
 //   key did.
+//
+// The bodies of the two single-key routes are services/devTools/scratch.js
+// (MCP OAuth P1c-2), written so that a connected AI app's developer tools
+// can call the same functions (no such tool exists yet), so this file is
+// their auth, their scope and their answer. The
+// namespace wipe below is this file's own — no tool reaches it.
 
 const express = require("express");
 const router  = express.Router();
 const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
+const scratch  = require("../services/devTools/scratch");
+const queryLog = require("../services/devTools/queryLog");
 
-const NS_K_RE = /^[a-zA-Z0-9_\-]{1,64}$/;
+const { NS_K_RE } = scratch;
 
 const ipOf = (req) =>
   req.headers["x-forwarded-for"]?.split(",").shift() || req.socket?.remoteAddress;
 
+// Who is calling and from where, as the shared functions and the log take it
+// (services/devTools/): the key auth just loaded, the request's address and
+// user-agent text.
+const callerOf = (req) => ({ apiKeyId: req.auth.keyId });
+const clientOf = (req) => ({ ip: ipOf(req), userAgent: req.headers["user-agent"] });
+
 function logOp(req, fields) {
-  const sql = `
-    INSERT INTO readonly_query_log
-      (api_key_id, ip, user_agent, sql_text, params_json,
-       row_count, duration_ms, status, error_text)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-  const params = [
-    req.auth?.keyId ?? null,
-    ipOf(req),
-    (req.headers["user-agent"] || "unknown").slice(0, 512),
-    fields.sql_text ?? "",
-    fields.params_json ? JSON.stringify(fields.params_json) : null,
-    fields.row_count ?? null,
-    fields.duration_ms ?? null,
-    fields.status,
-    fields.error_text ?? null,
-  ];
-  req.db.query(sql, params)
-    .catch(err => console.error("[api.scratch] log insert failed:", err.message));
+  queryLog.note(scratch.LOG_TAG, req.db, callerOf(req), clientOf(req), fields);
 }
 
 // ─── UPSERT ─────────────────────────────────────────────────────────
+// The body is services/devTools/scratch.js put(): the name rule, the value
+// rule, the statement, the log row, the answer.
 router.put("/api/scratch/:ns/:k", readonlyApiKeyAuth, requireKeyScope("scratch"), async (req, res) => {
-  const started = Date.now();
-  const { ns, k } = req.params;
   const { v, meta } = req.body || {};
-
-  if (!NS_K_RE.test(ns) || !NS_K_RE.test(k)) {
-    logOp(req, {
-      sql_text: "UPSERT rw_scratch", params_json: { ns, k },
-      status: "rejected_invalid_ns_or_k", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: "ns and k must match [A-Za-z0-9_-]{1,64}" });
-  }
-
-  // Reject objects/arrays for v — they'd coerce to "[object Object]" or
-  // "1,2,3" via String(). Caller must JSON.stringify themselves so the
-  // storage shape is explicit at the call site. Strings/numbers/booleans
-  // pass through (String() coerces cleanly); null/undefined → NULL row.
-  if (v !== undefined && v !== null && typeof v === "object") {
-    logOp(req, {
-      sql_text: "UPSERT rw_scratch", params_json: { ns, k },
-      status: "rejected_v_not_string", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({
-      error: "v must be a string, number, boolean, or null. " +
-             "To store an object or array, JSON.stringify it first.",
-    });
-  }
-
-  let metaJson = null;
-  if (meta !== undefined && meta !== null) {
-    try { metaJson = JSON.stringify(meta); }
-    catch {
-      return res.status(400).json({ error: "meta must be JSON-serializable" });
-    }
-  }
-  const vStr = v == null ? null : String(v);
-
-  try {
-    const [r] = await req.db.query(
-      `INSERT INTO rw_scratch (ns, k, v, meta)
-            VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-            v    = VALUES(v),
-            meta = VALUES(meta)`,
-      [ns, k, vStr, metaJson]
-    );
-
-    // mysql2 affectedRows: 1 = INSERT, 2 = UPDATE, 0 = no change
-    const created = r.affectedRows === 1;
-
-    logOp(req, {
-      sql_text: "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
-      params_json: { ns, k, v_length: vStr?.length ?? null, has_meta: !!metaJson },
-      row_count: r.affectedRows, duration_ms: Date.now() - started,
-      status: "success",
-    });
-
-    res.json({ ok: true, ns, k, created, affectedRows: r.affectedRows });
-  } catch (err) {
-    logOp(req, {
-      sql_text: "INSERT … ON DUPLICATE KEY UPDATE rw_scratch",
-      params_json: { ns, k },
-      duration_ms: Date.now() - started,
-      status: "error", error_text: err.message,
-    });
-    res.status(400).json({ error: err.message, code: err.code || null });
-  }
+  const out = await scratch.put({ db: req.db, caller: callerOf(req), client: clientOf(req), ns: req.params.ns, k: req.params.k, v, meta });
+  res.status(out.status).json(out.body);
 });
 
 // ─── DELETE one ─────────────────────────────────────────────────────
 router.delete("/api/scratch/:ns/:k", readonlyApiKeyAuth, requireKeyScope("scratch"), async (req, res) => {
-  const started = Date.now();
-  const { ns, k } = req.params;
-
-  if (!NS_K_RE.test(ns) || !NS_K_RE.test(k)) {
-    logOp(req, {
-      sql_text: "DELETE rw_scratch (one)", params_json: { ns, k },
-      status: "rejected_invalid_ns_or_k", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: "ns and k must match [A-Za-z0-9_-]{1,64}" });
-  }
-
-  try {
-    const [r] = await req.db.query(
-      `DELETE FROM rw_scratch WHERE ns = ? AND k = ?`,
-      [ns, k]
-    );
-    logOp(req, {
-      sql_text: "DELETE FROM rw_scratch WHERE ns=? AND k=?",
-      params_json: { ns, k },
-      row_count: r.affectedRows, duration_ms: Date.now() - started,
-      status: "success",
-    });
-    res.json({ ok: true, deleted: r.affectedRows });
-  } catch (err) {
-    logOp(req, {
-      sql_text: "DELETE FROM rw_scratch WHERE ns=? AND k=?",
-      params_json: { ns, k },
-      duration_ms: Date.now() - started,
-      status: "error", error_text: err.message,
-    });
-    res.status(400).json({ error: err.message, code: err.code || null });
-  }
+  const out = await scratch.remove({ db: req.db, caller: callerOf(req), client: clientOf(req), ns: req.params.ns, k: req.params.k });
+  res.status(out.status).json(out.body);
 });
 
 // ─── DELETE namespace (confirm-gated) ───────────────────────────────

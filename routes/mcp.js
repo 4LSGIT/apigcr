@@ -42,26 +42,26 @@ const { keyAllows } = require('../lib/capabilities');
 const appBuild = require('../lib/appBuild');
 const mcpTools = require('../services/mcp/tools');
 const grantTools = require('../services/mcp/grantTools');
+const queryLog = require('../services/devTools/queryLog');
 
 const router = express.Router();
 const SERVER_INFO = Object.freeze({ name: 'yisracase', version: '0.5.0' });
 const limited = makeLimiter(60 * 1000, 60);
 
 /**
- * A readonly_query_log row for an IN-PROCESS tool (the review reads): the same columns the readonly
- * route's logQuery writes (routes/api.readonly.js) — api_key_id, ip, user_agent, sql_text, params_json,
- * row_count, duration_ms, status, sensitive_key, error_text; proven against the real table by
- * tests/mcpAudit.mysql.test.js (review r1: the first draft named columns the table does not have, and a
- * stub hid it). It THROWS on failure: the caller fails closed — the only audit of reading another
- * user's chat must exist before the chat is handed over.
+ * A readonly_query_log row for an IN-PROCESS tool (the review reads), written by the table's one writer
+ * (services/devTools/queryLog.js) with the columns the readonly route's log has — api_key_id, ip,
+ * user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text; proven
+ * against the real table by tests/mcpAudit.mysql.test.js (review r1: the first draft named columns the
+ * table does not have, and a stub hid it). It THROWS on failure: the caller fails closed — the only audit
+ * of reading another user's chat must exist before the chat is handed over.
  */
 async function logTool(req, { tool, params, status = 'success', rowCount = null, durationMs = 0, error = null }) {
-  await req.db.query(
-    `INSERT INTO readonly_query_log
-       (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [req.auth.keyId, req.ip || null, String(req.headers['user-agent'] || 'unknown').slice(0, 512), `mcp ${tool}`, JSON.stringify(params || {}),
-      rowCount, durationMs, status, keyAllows(req.auth, 'sql.ro.sensitive') ? 1 : 0, error == null ? null : String(error).slice(0, 2000)]);
+  await queryLog.write(
+    req.db,
+    { apiKeyId: req.auth.keyId },
+    { ip: req.ip || null, userAgent: req.headers['user-agent'], sensitive: keyAllows(req.auth, 'sql.ro.sensitive') },   // a session key's scope, judged here: the writer never asks keyAllows
+    { sql_text: `mcp ${tool}`, params_json: params || {}, row_count: rowCount, duration_ms: durationMs, status, error_text: error == null ? null : String(error).slice(0, 2000) });
 }
 
 function toolCtx(req) {
