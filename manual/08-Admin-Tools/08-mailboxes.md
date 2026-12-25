@@ -135,7 +135,7 @@ from YisraCase, for a mailbox hosted at **Migadu** that YisraCase reads with
 - **Anyone with Manage on the mailbox** ([Access](#access)): More →
   Settings → Manage access → **Change password…** on the mailbox's card.
 
-Type the new password twice: 12 to 128 characters, no space at the start or
+Type the new password twice: 8 to 128 characters (12 or more is safer), no space at the start or
 the end. YisraCase sets it at Migadu, then signs in with it once to check. The
 person's mail apps ask for the new password; reading and sending in YisraCase
 go on as before. YisraCase does not keep the password and cannot show it again.

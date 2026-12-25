@@ -114,15 +114,15 @@ afterEach(() => {
 
 describe('the rule', () => {
   test.each([
-    ['12 characters', 'a'.repeat(12)], ['128 characters', 'a'.repeat(128)], ['a space inside', 'one two three four'], ['punctuation and letters of any script', 'pässwörd-£"\'<&\\'],
+    ['8 characters', 'a'.repeat(8)], ['12 characters', 'a'.repeat(12)], ['128 characters', 'a'.repeat(128)], ['a space inside', 'one two three four'], ['punctuation and letters of any script', 'pässwörd-£"\'<&\\'],
   ])('%s: fine', (_, p) => { expect(rule.problem(p)).toBeNull(); });
   test.each([
-    ['11 characters', 'a'.repeat(11)], ['129 characters', 'a'.repeat(129)], ['a leading space', ' aaaaaaaaaaaaa'], ['a trailing space', 'aaaaaaaaaaaaa '],
+    ['7 characters', 'a'.repeat(7)], ['129 characters', 'a'.repeat(129)], ['a leading space', ' aaaaaaaaaaaaa'], ['a trailing space', 'aaaaaaaaaaaaa '],
     ['a trailing no-break space', 'aaaaaaaaaaaaa\u00a0'], ['a tab', 'aaaaaaa\taaaaaaa'], ['a line break', 'aaaaaaa\naaaaaaa'], ['a NUL', 'aaaaaaa\0aaaaaaa'],
     ['DEL', 'aaaaaaa\u007faaaaaaa'], ['a C1 control', 'aaaaaaa\u0085aaaaaaa'], ['empty', ''],
     ['an array', ['Correct-Horse-Battery-9']], ['an array of twelve', new Array(12).fill('a')], ['a number', 123456789012], ['null', null], ['nothing', undefined], ['an object', { length: 20 }],
   ])('%s: refused with the one message', (_, p) => {
-    expect(rule.problem(p)).toBe('The password must be 12 to 128 characters, with no space at the start or the end and no control characters.');
+    expect(rule.problem(p)).toBe('The password must be 8 to 128 characters (12 or more is safer), with no space at the start or the end and no control characters.');
   });
   test('the service holds to it before any SQL', async () => {
     W.before = () => { throw new Error('no SQL expected'); };

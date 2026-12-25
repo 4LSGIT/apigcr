@@ -19,9 +19,10 @@
 (function (root) {
   'use strict';
 
-  var MIN = 12;
+  var MIN = 8;
+  var ADVISED = 12;
   var MAX = 128;
-  var RULE = 'The password must be ' + MIN + ' to ' + MAX + ' characters, with no space at the start or the end and no control characters.';
+  var RULE = 'The password must be ' + MIN + ' to ' + MAX + ' characters (' + ADVISED + ' or more is safer), with no space at the start or the end and no control characters.';
 
   /** RULE when `password` breaks it, or null. The value is never quoted. */
   function problem(password) {

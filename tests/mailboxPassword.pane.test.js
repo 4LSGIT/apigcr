@@ -128,7 +128,7 @@ describe('the dialog', () => {
       expect(p.window.document.querySelector(`label[for="${id}"]`).className).toBe('yc-flabel');
     }
     expect(p.window.getComputedStyle(user).display).toBe('none');
-    expect(p.E('yc-mbpw-rule').textContent).toMatch(/12 to 128 characters/);
+    expect(p.E('yc-mbpw-rule').textContent).toMatch(/8 to 128 characters \(12 or more is safer\)/);
     expect(p.E('yc-mbpw-rule').className).toBe('yc-hint');
     expect(p.E('yc-mbpw').outerHTML).not.toMatch(/ style=/);
     expect(p.E('yc-mbpw-addr').textContent).toBe('box1@firm.test');

@@ -1,7 +1,7 @@
 -- DB Console schema snapshot
--- Generated: 2026-12-24T23:22:22.023Z
+-- Generated: 2026-12-25T06:42:06.173Z
 -- Source: scripts/dump-schema.js
--- Fingerprint: sha256:fb86d5af55190e1e60c533a9d82d99df
+-- Fingerprint: sha256:7e1243e9994015ba92656f09f57e49e8
 -- Contains schema only (no data, no database identifier).
 
 SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
@@ -1899,7 +1899,8 @@ CREATE TABLE `credentials` (
   `oauth_last_error` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
   `oauth_last_error_at` datetime DEFAULT NULL,
   `refresh_failure_count` tinyint unsigned NOT NULL DEFAULT '0',
-  `verbose` tinyint(1) NOT NULL DEFAULT '0'
+  `verbose` tinyint(1) NOT NULL DEFAULT '0',
+  `system_only` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = reserved for the one built-in integration made for this credential (today: Migadu mail). lib/credentialInjection.loadCredential returns the row only to a caller passing { system: true }; to every other caller - webhook steps, HTTP actions, hook targets, the API Tester - it reads as absent and nothing is sent. Default-refuse: a new caller is refused without opting in. Set on the Connections page (SU). 0 = an ordinary credential'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- --------------------------------------------------------
@@ -3693,7 +3694,8 @@ CREATE TABLE `readonly_api_keys` (
 DROP TABLE IF EXISTS `readonly_query_log`;
 CREATE TABLE `readonly_query_log` (
   `id` bigint NOT NULL,
-  `api_key_id` int NOT NULL,
+  `api_key_id` int DEFAULT NULL COMMENT 'readonly_api_keys.id: the session key that made the call. NULL when a connection made it (grant_id). The code writes exactly one of the two (services/devTools/queryLog.js); no CHECK constraint',
+  `grant_id` int DEFAULT NULL COMMENT 'mcp_grants.id: the AI connection that made the call (MCP OAuth). NULL for a session key (api_key_id). No foreign key: a log, as mcp_call_log.grant_id',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `ip` varchar(45) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `user_agent` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -3702,7 +3704,7 @@ CREATE TABLE `readonly_query_log` (
   `row_count` int DEFAULT NULL,
   `duration_ms` int DEFAULT NULL,
   `status` varchar(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
-  `sensitive_key` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the session key held sql.ro.sensitive (access SEC-3)',
+  `sensitive_key` tinyint(1) NOT NULL DEFAULT '0' COMMENT '1 = the caller could read the sensitive tables: a session key holding sql.ro.sensitive (access SEC-3), or a connection allowed them',
   `error_text` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
@@ -6073,7 +6075,8 @@ ALTER TABLE `readonly_api_keys`
 --
 ALTER TABLE `readonly_query_log`
   ADD PRIMARY KEY (`id`),
-  ADD KEY `idx_key_time` (`api_key_id`,`created_at`);
+  ADD KEY `idx_key_time` (`api_key_id`,`created_at`),
+  ADD KEY `idx_grant_time` (`grant_id`,`created_at`);
 
 --
 -- Indexes for table `redirects`
