@@ -712,6 +712,10 @@ time-limited), never a bypass account.
   sandboxed) → **tenant-only restore drill** (Cloud SQL PITR restores an
   instance, not a schema — write and exercise the restore-aside → extract →
   import procedure, files included) → **LB front door** → first external firm.
+- **A port for the main, tenant-app and registry pool roles.** They pass no
+  port (`lib/dbTarget.js` — mysql2's default, 3306), so a non-default port
+  cannot be named by env; the isolation suite replaces `dbTarget` in its child
+  process for that reason (`tests/helpers/isolationServer.js`).
 
 ### Prerequisite arcs (finish before tenancy implementation starts)
 

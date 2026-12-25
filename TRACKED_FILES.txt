@@ -2165,6 +2165,8 @@ tests/helpers/hostEntryStub.js
 tests/helpers/hubPages.js
 tests/helpers/imapWire.js
 tests/helpers/ingestNativeSequence.js
+tests/helpers/isolationServer.js
+tests/helpers/isolationWorld.js
 tests/helpers/lockSessions.js
 tests/helpers/mailRenderBrowser.js
 tests/helpers/mailboxLoginWorld.js
@@ -2618,6 +2620,7 @@ tests/tenantEntry.stack.test.js
 tests/tenantEntry.test.js
 tests/tenantEntry.unset.capture.test.js
 tests/tenantFor.test.js
+tests/tenantIsolation.mysql.test.js
 tests/tenantKeys.chain.test.js
 tests/tenantNotices.test.js
 tests/tenantOwnerOfHost.test.js

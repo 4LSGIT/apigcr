@@ -436,3 +436,72 @@ is who does it now.
   encrypted credentials bound to it — to the next one; and a slug is never
   used twice (AI_CONTEXT §40, "Slugs are per process"). The registry stays
   at two rows or more as far as running instances are concerned.
+
+## How to run the isolation suite
+
+`tests/tenantIsolation.mysql.test.js` builds two tenants from an empty MySQL,
+boots the real `server.js` over them and proves that neither reaches the
+other (what it proves, letter by letter: its header). Run it before the first
+real second tenant is activated, and after any change to the spine
+(`lib/tenant.js`, `lib/tenantDb.js`, `lib/frontDoor.js`, `lib/tokenTenant.js`,
+`lib/tickFanOut.js`, the per-tenant caches) or to provisioning.
+
+- **What it needs.** A LOCAL MySQL 8.4 that is not the Auth Proxy — never port
+  3306, which is production on a dev machine — with a root login, the named
+  time zones loaded (`mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql mysql`),
+  the production `sql_mode`, and `partial_revokes` OFF. Nothing else: it reads
+  no `.env`, sends no mail and reaches no other machine (a DNS lookup of
+  anything but localhost fails inside the server process).
+- **The command.** The URL's database name is the registry's and must end in
+  `_master_test`; the two tenant schemas are named from it.
+
+  ```
+  env -i PATH="$PATH" HOME="$HOME" TZ=UTC \
+    YC_S6A_ISOLATION_MYSQL_URL=mysql://root@127.0.0.1:3379/ten_s6a_master_test \
+    npx jest --maxWorkers=2 tests/tenantIsolation.mysql.test.js
+  ```
+
+  About 25 seconds. Run the file whole: its tests share one world and run in
+  order. With the variable unset, a URL the helper refuses (port 3306, no
+  port, a name not ending in `_test`), or one the SUITE refuses — a host that
+  is not `127.0.0.1`, `localhost` or `::1`, or a database name not ending in
+  `_master_test`; the helper alone would accept any host, and this suite
+  drops schemas and accounts as root — the suite is SKIPPED and connects to
+  nothing. That is what CI does.
+- **What listens.** The server under test is the real `server.js` in a child
+  process, on a free port chosen at start. `server.js` listens on every
+  interface, as it does in production, so for the half minute of a run that
+  port answers on this machine's network address too (one test uses exactly
+  that: the Scheduler's way in is not loopback). It holds only the run's
+  made-up rows and dies with the run.
+- **What it leaves.** Nothing. It creates three schemas (`…_master_test`,
+  `…_one_test`, `…_demo_test`) and seven accounts named `yc_s6a_*`, drops them
+  before and after, and fails when one is left. To check by hand:
+  `SELECT user FROM mysql.user WHERE user LIKE 'yc\_s6a\_%'` and
+  `SHOW DATABASES LIKE 'ten\_s6a%'` — both empty. After a KILLED run (the
+  hooks did not get to drop anything), from the repository root, with no run
+  of this suite in progress:
+
+  ```
+  node -e "require('mysql2/promise').createConnection({host:'127.0.0.1',port:3379,user:'root'}).then(async c=>{const [u]=await c.query(\"SELECT user AS u, host AS h FROM mysql.user WHERE user LIKE 'yc\\\\_s6a\\\\_%'\");for(const a of u)await c.query('DROP USER IF EXISTS ?@?',[a.u,a.h]);const [d]=await c.query(\"SELECT schema_name AS s FROM information_schema.schemata WHERE schema_name REGEXP '^ten_s6a_(master|one|demo|pending)_test$'\");for(const x of d)await c.query('DROP DATABASE \`'+x.s+'\`');console.log('dropped',u.length,'accounts,',d.length,'schemas');await c.end()})"
+  ```
+
+  It names this suite's accounts and schemas only (change the port, or the
+  `ten_s6a` stem, to match the URL that was used).
+- **Beside other suites.** It changes no server global. It reads
+  `@@partial_revokes` and WAITS while that is 1 (20 s steps, at most two
+  minutes at each of its three reads, then the run fails; a hook cannot wait
+  past jest's 240 s in any case): `tests/tenantProvisioning.mysql.test.js` and
+  `tests/roGrants.mysql.test.js` set it for a moment, and a GRANT printed for
+  one value names no schema (or is a pattern the login proof refuses) once the
+  value has changed. A login-proof failure
+  in `store-credentials` during a run: look at that value before anything
+  else. Sharing a server with those two is for runs that do not OVERLAP a
+  flip. Two runs of THIS suite at once collide whatever their URLs: each
+  begins by dropping every `yc_s6a_%` account.
+- **When a test fails.** The failure names the letter. The server's own log is
+  in the child process (`world.log()` in the suite); a refused request logs
+  its reason there (`host_not_in_tenant_list`, `tenant_name_not_from_door`, …).
+  A property the code does not have yet is NOT marked as an expected failure:
+  the test is kept out of the file and listed in its header under "FOUND, NOT
+  YET TRUE", with the evidence in the slice's report.

@@ -6448,3 +6448,30 @@ effect in `server.js` shows up there. (5) A route or a suite that mounts a
 router WITHOUT `server.js` sets `req.tenant` itself (`tenant.implicit()` in a
 test) wherever `routes/api.readonly.js` or `pageHostMiddleware()` is used, and
 runs `reportService.execute` inside `tenant.run(…)` when its `db` is a fake.
+
+**The isolation suite (S6a)** — `tests/tenantIsolation.mysql.test.js` is the
+proof that two tenants in one process do not reach each other, on a real
+engine and the real `server.js`: registry, a stand-in tenant 1 and a second
+tenant made by `scripts/tenants.js` itself (provision → the printed accounts →
+store-credentials → activate), then its lettered properties (a–m), each asserted
+on rows in BOTH databases — host → tenant, staff tokens, keys and the key
+cache, read-only SQL and the engine's own refusals, writes and the settings
+cache, the two fanned ticks, doorbells and loopback self-calls, alerts and the
+platform sink, NO_TENANT, the tenant-bound tokens, the time zone, suspend /
+activate / new credentials. Its header is the list. Invariants for whoever
+touches it: (1) the server runs in a CHILD process under plain `node`
+(`tests/helpers/isolationServer.js`) — in jest's own process five modules take
+a jest-only branch and refuse a real pool, so a tenancy claim proven there is
+a claim about the branch; (2) four boundaries are replaced in the child and
+no more — `dotenv`, `lib/dbTarget.js` (the main pool, every tenant's app pool
+and the registry pool pass NO port, so an environment alone cannot point them
+off 3306), `nodemailer`, `@google-cloud/tasks` — and its first test asserts
+every pool's host, port, schema and account; (3) a slice that adds a
+tenant-keyed cache, a token, a tick, a doorbell kind or an alert path adds its
+row to the matching letter and mutation-checks it against the product (the
+header's count is of product lines broken, a kill being jest's exit code);
+(4) a property the code does not yet have is written as the correct test,
+left OUT of the file and listed under the header's "FOUND, NOT YET TRUE" —
+never `test.failing`. Gate `YC_S6A_ISOLATION_MYSQL_URL` (its own
+`*_master_test` database; skipped in CI); how to run it:
+`ref/TENANCY_RUNBOOK.md`, "How to run the isolation suite".

@@ -43,7 +43,7 @@
 | A2-7 | `server.js:226` | `init(db)` → `fieldDefReconciler.scheduleReconcile(db, {trigger:'boot'})` (`startup/init.js:32`) + `taskQueue.warmup()` (`:31`) | Boot-time per-instance DDL reconcile against **one** DB; needs a per-tenant loop. |
 | lazy | `lib/firmConfig.js:105, :111` | `let dbRef = null; … dbRef = require('../startup/db')` on first `cfg()` — never released | Plus the flat un-keyed cache below. **The second P0-class blocker, independent of the pool.** |
 | legacy | `routes/db64.js`, `routes/dbQuery.js` | — | Both deleted 2026-12-19 (P0-0). |
-| RO | `routes/api.readonly.js:23` | `const roPool = require("../startup/dbReadonly")`; `getConnection` at `:99` (per-request `SET SESSION MAX_EXECUTION_TIME` `:100`) | |
+| RO | `routes/api.readonly.js` (`tenantDb.getRoDb(req.tenant)`, the one file that asks for the read-only pool; also `poolsOf(req)` for `routes/mcp.js`) | the connection is taken and used in `services/devTools/readonlySql.js` (`reconcileSoon`, `freshRights`, per-query `MAX_EXECUTION_TIME`) and `services/devTools/settings.js` | |
 | RO | `services/reportService.js:65` | same; report SQL deliberately pinned to the SELECT-only grant (`:399`) | |
 
 `lib/firmConfig.js:106` — `let cache = {}` — is a flat, un-keyed map of all **18** REGISTRY values (count re-verified; see §5-2). `cfg()` is **synchronous by design** (`:160-173`) and the module is required by **39 files** (fresh `grep -rln` count), several reading at module scope. Threading a tenant through it is a signature change across the whole config surface — or an ambient tenant context (AsyncLocalStorage precedent already in-tree at `lib/domainEvents.js:99`). **This is the real P0, more than the pool.**
@@ -104,8 +104,8 @@ Benign platform singletons checked and excluded: CloudTasksClient (`lib/taskQueu
 
 | route | pool | file:line |
 |---|---|---|
-| `POST /api/readonly/sql` — query execution | **RO pool** | `routes/api.readonly.js:23, :99` (per-query `MAX_EXECUTION_TIME` `:100`) |
-| `POST /api/readonly/sql` — audit insert (`readonly_query_log`) | **`req.db`** (RW) | `routes/api.readonly.js:61` |
+| `POST /api/readonly/sql` — query execution | **RO pool** of the request's tenant | `routes/api.readonly.js` hands `roDb: () => tenantDb.getRoDb(req.tenant)` to `services/devTools/readonlySql.js` `run` |
+| `POST /api/readonly/sql` — audit insert (`readonly_query_log`) | **`req.db`** (RW) | `services/devTools/queryLog.js` `write`, reached from the route through `queryLog.note(…, req.db, …)` |
 | `PUT/DELETE /api/scratch/:ns/:k` | **`req.db`** (RW — the RO pool physically cannot write) | `routes/api.scratch.js:55, :98, :143, :178` |
 | report body SQL | **RO pool** | `services/reportService.js:399` |
 

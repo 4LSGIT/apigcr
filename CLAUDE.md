@@ -202,6 +202,11 @@ Gates beyond Commands & gates below, every model:
   stub) dials production — denied only by luck of the account it picked
   (A16, 2026-10-27). Mock the pool or point the suite at a scratch MySQL on
   another port; never assume jest is isolated because it doesn't load `.env`.
+  And a claim about how the SERVER behaves with real pools is proven in a
+  process that is not jest's: several `lib/` modules take a jest-only branch
+  (`JEST_WORKER_ID`) and refuse or stand in for a real pool there, so a suite
+  run in jest's own process tests that branch. `tests/tenantIsolation.mysql.test.js`
+  boots the app as a child under plain node for this (S6a, 2026-12-25).
 - New test assertions are mutation-checked (break the code, watch the test
   fail); no mocking the module under test; real-engine harnesses preferred —
   and required for a service's SQL predicates and the row types it reads
