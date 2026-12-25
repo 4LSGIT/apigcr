@@ -30,8 +30,28 @@
  *     table would be unreadable. That build alerts RO_GRANTS_OVER at each boot
  *     until this script has run: expected, and the reason to run it soon after.
  *   - The read-only account holds SELECT and nothing else. When it holds another
- *     right, a role, or a right on another database, the script refuses and
- *     changes nothing: root revokes that by hand (SHOW GRANTS FOR it lists it).
+ *     right, a role, a proxy line, or a right on another database, the script
+ *     refuses and changes nothing: root revokes that by hand (SHOW GRANTS FOR it
+ *     lists it). The app's own upkeep is not stopped by the last two (they can
+ *     be put on an account from outside this database); here root is at hand.
+ *   - The app account holds its rights on this database in ONE grant whose
+ *     database name is exact for this server (below). Otherwise the script
+ *     refuses: giving GRANT OPTION on a name that is a pattern would give it
+ *     over every database the pattern covers, and a second grant beside it on
+ *     the exact name would be read by the server INSTEAD of the first.
+ *
+ * ── THE DATABASE'S NAME IN A GRANT ON THE WHOLE OF IT ─────────────────────────
+ * The server reads it in one of two ways, and the script asks which
+ * (@@partial_revokes) before it plans anything; with no answer it does nothing.
+ *   1  as written: `my_db`.* is that database alone, and `my\_db`.* names none
+ *   0  as a pattern: `_` and `%` stand for other characters, so `my_db`.* also
+ *      covers a database named like it, and `my\_db`.* is the exact one
+ * A name with neither character reads the same either way. Every grant the
+ * script reads is taken as this server takes it: one written for the other
+ * setting is named in the output, never counted as held. What the script
+ * writes: a table grant (its database name is always as written), GRANT
+ * OPTION on the app account's own exact grant, and the REVOKE of each
+ * database-wide SELECT of the read-only account by the name it is stored under.
  *
  * ONE DATABASE: this handles the .env database and its two accounts. Another
  * tenant's database needs its own run, with that database and those accounts
@@ -74,7 +94,10 @@
  * ── UNDOING IT, as root ───────────────────────────────────────────────────────
  *   GRANT SELECT ON `<db>`.* TO '<user_ro>'@'%';
  *   REVOKE GRANT OPTION ON `<db>`.* FROM '<app user>'@'%';
- * with <db> spelled as SHOW GRANTS shows it (`my\_db` and `my_db` are two rows).
+ * In the GRANT, <db> is the name that is exact for the server (above): as it
+ * is when SELECT @@partial_revokes answers 1; with a backslash before each `_`
+ * and `%` when it answers 0. In the REVOKE it is spelled as SHOW GRANTS shows
+ * the app account's grant (`my\_db` and `my_db` are two rows).
  * The table grants may stay. The app then alerts RO_GRANTS_OVER at each boot.
  *
  * One line at the end, which names the next command: GO (exit 0), GO-PENDING
@@ -96,6 +119,12 @@ const CHECK_CMD = 'node scripts/roGrantsProvision.js';
 const APPLY_CMD = `${CHECK_CMD} --apply`;
 
 const { q } = ro;
+// a grant on the whole database whose name this server does not read as this database alone (lib/roGrants.js reachOf)
+const REACH = Object.freeze({
+  wide: 'this server reads as a pattern that may cover other databases too',
+  inert: 'this server does not read as this database (it was written for the other setting and reaches nothing now)',
+  unknown: 'may or may not be this database on this server',
+});
 const acct = (name, host) => ro.accountOf(`${name}@${host}`);
 
 /** The connection with a time limit on every statement. */
@@ -215,19 +244,26 @@ async function run(root, opts) {
 
     const roNow = await ro.heldBy(conn, db, roA);
     const appNow = await ro.heldBy(conn, db, appA);
+    // how this server reads a database name in a grant on the whole of it: asked, never assumed
+    if (typeof roNow.literal !== 'boolean' || appNow.literal !== roNow.literal) return fail('this server did not say how it reads a database name in a GRANT (SELECT @@partial_revokes did not answer 0 or 1): nothing is done on a guess');
     const appDb = appNow.dbLevel[0];
+    const reads = (d) => (d.reach === 'exact' ? '' : ` [${d.on}: ${REACH[d.reach] || REACH.unknown}]`);
 
-    log(`database ${db}: ${full.tables.length} tables and views`);
-    log(`read-only account ${roA}: database-wide ${roNow.dbLevel.map((d) => d.privs).join(' + ') || '(none)'}; ${Object.keys(roNow.tables).length} table grants`);
-    log(`app account ${appA}: database-wide ${appDb ? appDb.privs + (appDb.grantOption ? ' WITH GRANT OPTION' : '') : '(none)'}`);
+    log(`database ${db}: ${full.tables.length} tables and views; a database name in a GRANT is read ${roNow.literal ? 'as written (partial_revokes = 1)' : 'as a pattern (partial_revokes = 0)'}`);
+    log(`read-only account ${roA}: database-wide ${roNow.dbLevel.map((d) => d.privs + reads(d)).join(' + ') || '(none)'}; ${Object.keys(roNow.tables).length} table grants`);
+    log(`app account ${appA}: database-wide ${appNow.dbLevel.map((d) => d.privs + (d.grantOption ? ' WITH GRANT OPTION' : '') + reads(d)).join(' + ') || '(none)'}`);
     log('withheld:');
     for (const w of cls.withheld) log(`  ${w.name}${w.why === 'listed' ? '' : `   ← not on the list: ${w.why}. Drop it, or name the column in lib/roGrants.js KNOWN_COLUMNS`}`);
 
-    if (roNow.other.length) return fail(`${roA} holds a grant this script does not expect: ${roNow.other[0]} — root revokes it by hand`);
+    // a line the app's upkeep only alerts for (lib/roGrants.js: imposed) is refused here all the same: root is at hand to take it away
+    const stray = [...roNow.other, ...roNow.imposed.map((i) => i.line)];
+    if (stray.length) return fail(`${roA} holds a grant this script does not expect: ${stray[0]} — root revokes it by hand`);
     const odd = roNow.dbLevel.find((d) => !ro.selectOnly(d));
     if (odd) return fail(`${roA} holds ${odd.privs}${odd.grantOption ? ' WITH GRANT OPTION' : ''} on the whole database, not SELECT alone: root revokes the rest by hand`);
     const oddTable = Object.entries(roNow.tables).find(([, g]) => !ro.selectOnly(g));
     if (oddTable) return fail(`${roA} holds ${oddTable[1].privs}${oddTable[1].grantOption ? ' WITH GRANT OPTION' : ''} on ${oddTable[0]}, not SELECT alone: root revokes the rest by hand`);
+    const appOdd = appNow.dbLevel.find((d) => d.reach !== 'exact');
+    if (appOdd) return fail(`${appA} holds ${appOdd.privs} under the name ${appOdd.on}, which ${REACH[appOdd.reach] || REACH.unknown}: root grants the app account its rights on ${ro.exactScope(db, roNow.literal)} and revokes that grant, then this script goes on`);
     if (appNow.dbLevel.length !== 1 || appDb.privs === 'USAGE') return fail(`${appA} does not hold its rights in one grant on ${db} — is APP_DB_USER the app's account?`);
 
     // 1: a grant on a withheld table, or one by column, is taken away; then every whole table that lacks one
@@ -238,7 +274,8 @@ async function run(root, opts) {
       ...taken.map((t) => `REVOKE SELECT ON ${q(db)}.${q(t)} FROM ${roA}`),
       ...ro.grantStatements(lacking, db, roA),
     ];
-    // 2, 3: on the scope exactly as MySQL stores it
+    // 2, 3: on the scope exactly as MySQL stores it — the app account's is the exact one (checked above); the read-only
+    // account's rows go whatever their reach, each by the name it is stored under
     const appPlan = appDb.grantOption ? [] : [`GRANT USAGE ON ${appDb.on} TO ${appA} WITH GRANT OPTION`];
     const lastPlan = roNow.dbLevel.map((d) => `REVOKE SELECT ON ${d.on} FROM ${roA}`);
     const settled = !tablePlan.length && !appPlan.length && !lastPlan.length;

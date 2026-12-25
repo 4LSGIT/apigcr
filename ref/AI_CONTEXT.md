@@ -3493,10 +3493,40 @@ back. The script is root's, once per database (it handles the `.env` one; a
 further tenant's database needs its own run) and also gives the app account
 GRANT OPTION there; from then on the app keeps the grants: `reconcile` at boot
 and `reconcileSoon` before a query grant a table a migration added — on the
-Cloud Run service only, never from a developer's machine, and not for a
-tenant whose read-only credentials are unset. It only adds. **One over-grant
-stops all upkeep until it is fixed**: an alert, nothing granted, and the script
-run again, or a REVOKE by hand when what the account holds is not SELECT. Every
+Cloud Run service only, never from a developer's machine, and for a tenant
+on the pools it is handed (env `user_ro` / `password_ro` are tenant 1's
+credential and decide for tenant 1 alone). A read-only pool that is the app's
+own pool, or is signed in as the app account, is never skipped: the look
+throws `RO_GRANTS_SAME_ACCOUNT` and that is alerted. At boot a read of
+the schema may take 20 s and a look that times out or loses its connection is
+made once more 3 s later before anything is reported; before a query the
+limits stay 5 s a read, 1.5 s for the request, one try. It only adds. **One
+over-grant stops all upkeep until it is fixed**: an alert, nothing granted, and
+the script run again, or a REVOKE by hand when what the account holds is not
+SELECT. An over-grant is a right that bears on THIS database or may: more than
+planned on a table, anything on the whole of it, a routine of it, a global
+right, a role, a line the code does not understand. **A line that someone
+with no right over this database could have put on the account does not stop
+it** — a right on another database, a proxy line: alert `ro_grants_imposed`
+(counts by kind, no names; again on every change, once a day while it stays;
+ONE alert group per tenant, so lines that keep changing are one group's
+mail) and the upkeep goes on. So a right that names another database alone
+does not stop this one's upkeep, with one exception that IS a stop: a grant
+on the whole of a database whose name, read as a pattern, covers this
+schema's name belongs to this database under one of the two readings and is
+never classed imposed (below). A line is classed at all only when the whole
+of it fits what `SHOW GRANTS` writes — privilege words with or without quoted
+column lists, the two names in backticks, one account; a line that begins
+with a quoted name (a role's) or names a database with no name is a stop. The
+root script still refuses while an imposed line is there. **A database's name in a
+grant on the whole of it is read as the server reads it**: the code asks
+`@@partial_revokes` on the connection it reads `SHOW GRANTS` from (1, Cloud
+SQL: the name as written; 0: a pattern, `_` and `%` wildcards unless
+escaped, each `_` one BYTE of the name as the server counts it), so a grant written for the other setting is reported for what it is
+— for the read-only account an over-grant, for the app account a refusal by
+the script — never counted as held; the script writes only names that are
+exact for the server, and does nothing when the server does not say. A name
+with no `_`, `%` or backslash (tenant 1's) reads the same either way. Every
 query's connection does a `USE` first (`freshRights`): MySQL lets an open one
 keep a revoked database-wide right until then. **A new table or view is
 withheld, with an alert,** if it has a column named in `LOOKALIKE_COLUMNS`,

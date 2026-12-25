@@ -1558,6 +1558,76 @@ account mail is (`ref/plans.md`).
     own grants and grants what is missing. It only adds. An account that holds more than it should is
     `RO_GRANTS_OVER`: an alert, nothing granted at all until it is fixed, and
     the script run again. A GRANT that is refused is one alert too.
+  - **Which tenant has upkeep** is decided on the pools the look is handed.
+    The environment's `user_ro` / `password_ro` are tenant 1's credential and
+    are consulted for tenant 1's pool only (that pool is built even when they
+    are unset); for another tenant `lib/tenantDb` has no pool to give without
+    its credential row, and the boot step fails there. The app's own pool
+    handed as the read-only one, or a read-only pool signed in as the app
+    account, is never skipped: the look throws `RO_GRANTS_SAME_ACCOUNT`, which
+    is alerted — read-only SQL would be running with the app's rights.
+  - **The boot look is given time.** A read of the schema may take 20 s at
+    boot (5 s before a query), and a boot look that fails in a way that passes
+    by itself — the driver's timeout, a dead connection, a lock not had in 2 s
+    — is made once more 3 s later; only the second failure is reported.
+    Measured on MySQL 8.4 with the schema of `ref/database.sql` (205 tables
+    and views), the three reads take under 20 ms on a server just started, so
+    the 5 s that production ran out of twice at an instance start was not the
+    database's time. Not established: what it was (a starting instance's
+    processor share is the likely reason). A boot whose two looks both fail is
+    still a warning, and the next read-only query looks again.
+  - **What stops the upkeep, and what only alerts.** A stop is a right that
+    bears on this database, or may: more than planned on one of its tables, a
+    right on the whole of it, a routine of it, a global right, a role, a line
+    that is not understood. A line that an account holding nothing over this
+    database could have put on the read-only account — a right on another
+    database, a proxy line — is *imposed*: alert `ro_grants_imposed` with the
+    counts by kind and no name, again on each change and once a day while it
+    stays, and the tables are granted all the same. The alert has one group
+    per tenant (`ro_grants_imposed:<tenant id>`): which lines were last told
+    is kept in the process, not in the group's name, so lines that change at
+    every look add rows to one group and its mail follows that group's
+    cooldown. A right that names another database alone therefore does not
+    stop this one's upkeep. The rule has one exception, and it is a stop: a
+    grant on the whole of a database whose name, read as a pattern, covers
+    this schema's name is this database's under one of the two readings
+    (next item), so it is never imposed — under the as-written setting it is
+    classed as written for the other setting, an over-grant. In doubt a line
+    is a stop. The script, which root runs, refuses while an imposed line is
+    there.
+  - **What a line must be to be read.** The whole line has to fit what `SHOW
+    GRANTS` writes: `GRANT`, a list of privilege words in capitals, each with
+    or without a list of backtick-quoted columns, ` ON `, the database and the
+    object in backticks (or `*`), ` TO ` one account in backticks, and
+    nothing after it but `WITH GRANT OPTION`. A quoted name is read to its own
+    end, doubled backticks included, so the text inside a name is never taken
+    for a part of the line. A line whose first word after `GRANT` is quoted (a
+    role line), a line quoted another way (`ANSI_QUOTES`), and a line whose
+    database has no name are not read further: each is a stop. The reading is
+    linear in the length of the line (`tests/roGrants.test.js` times it).
+  - **The database's name in a grant on the whole of it** is read by the
+    server as written (`@@partial_revokes` = 1, Cloud SQL) or as a pattern (0:
+    `_` and `%` are wildcards unless a backslash comes first; the server
+    matches over the BYTES of the name, so one `_` is one byte and a letter
+    outside ASCII takes two or more — the code matches the same way), and `SHOW
+    GRANTS` shows the same text under either. The code asks the server, on
+    the connection it reads the grants from, and gives each such line its
+    reach: this database alone; a pattern that covers it and may cover
+    others; written for the other setting (it reaches nothing now); or not
+    known, when the server does not say and the readings differ. Only the
+    first counts as the app account's grant — the script refuses the others
+    (GRANT OPTION on a pattern would reach its neighbours, and a second grant
+    on the exact name is read by the server *instead of* the first: measured)
+    — and every one of them is an over-grant on the read-only account. The
+    script writes GRANT OPTION on the app account's exact grant and revokes
+    the read-only account's by their stored names; a grant on one table
+    names its database as written under either setting (measured). A name
+    with no `_`, `%` or backslash — tenant 1's — reads the same either way,
+    and the statements for it are the same (`tests/roGrants.mysql.test.js`,
+    both settings — that suite sets the server global itself and restores it,
+    so it runs alone on a private server, never a shared scratch one). Limits: a name that differs from the database's only by
+    case is a stop, not judged; the setting is read at each look, so a change
+    of it shows at the next one, not before.
   - **Look-alikes are withheld too**, with one alert each per process: a table
     with a column named like a withheld table's secret, or shaped like the
     settings table; a view whose definition names a secret table or a withheld

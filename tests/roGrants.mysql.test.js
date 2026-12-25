@@ -13,7 +13,22 @@
  * explicit port that is not 3306, no socket path, a *_test database), plus
  * two rules of its own: a local host, and a database named yc_rogrants…, for
  * it CREATES AND DROPS that database. It also creates and drops the accounts
- * yc_rog2_ro_test, yc_rog2_app_test and yc_rog2_adm_test, and leaves nothing behind.
+ * yc_rog2_ro_test, yc_rog2_app_test and yc_rog2_adm_test, two roles, and three
+ * more databases named from the first — with every `_` turned into `x` (a
+ * NEIGHBOUR: a name the first one covers when it is read as a pattern), with
+ * every `_` taken out (a name the two readings agree on), and that one with a
+ * letter outside ASCII at its end — and leaves nothing behind.
+ *
+ * IT CHANGES A SERVER GLOBAL, SO IT RUNS ALONE, ON A PRIVATE SERVER — never on
+ * a scratch server other suites or sessions use (CLAUDE.md, the rule for a twin
+ * that changes a server global). One block sets @@partial_revokes to 0 and then
+ * to 1 (how the server reads a database's name in a grant on the whole of it)
+ * and RESTORES the value it found when the block ends. While it is flipped,
+ * another suite's GRANT on the same server means something else; after a run
+ * that was killed, read SELECT @@GLOBAL.partial_revokes and put the server's
+ * own value back. Everything outside that block runs under
+ * the value the server has, with every grant written in the form that is exact
+ * for it: run the suite on a server started with 0 and on one started with 1.
  *
  *   1. The script, stage by stage, through its exported run(): CHECK, the
  *      refusals, --apply, resuming after a failure at each stage. After it the
@@ -88,12 +103,19 @@ suite('the read-only account reads table by table — real engine', () => {
   const ENV = { user_ro: RO, password_ro: 'set', K_SERVICE: 'svc', ENVIRONMENT: 'production' };
   const DB = TWIN.ok ? TWIN.config.database : '';
   const dbQ = `\`${DB}\``;
+  const NEIGHBOUR = DB.replace(/_/g, 'x');              // covered by `DB` read as a pattern
+  const PLAIN = DB.replace(/_/g, '');                   // no `_`, no `%`: one reading
+  const ACCENT = `${PLAIN}é`;                           // its last letter is two bytes
+  const BARE = dbQ;                                     // the two ways to write DB in a grant on the whole of it
+  const ESCAPED = `\`${DB.replace(/_/g, '\\_')}\``;
+  let literal;                                          // how the server reads such a name: asked in beforeAll
+  let dbX = dbQ;                                        // …and the form that is this database alone under it
   let boot; let root; let out;
   let open = []; let pools = [];
 
   const as = async (user) => { const c = await mysql.createConnection({ ...TWIN.config, user, password: pw[user], timezone: 'Z' }); c.on('error', () => {}); open.push(c); return c; };
-  const poolOf = (build, user) => {
-    const p = factory[build]({ target: { config: { host: TWIN.config.host, port: TWIN.config.port } }, user, password: pw[user], database: DB });
+  const poolOf = (build, user, database = DB) => {
+    const p = factory[build]({ target: { config: { host: TWIN.config.host, port: TWIN.config.port } }, user, password: pw[user], database });
     pools.push(p);
     return p;
   };
@@ -112,15 +134,48 @@ suite('the read-only account reads table by table — real engine', () => {
     open = []; pools = [];
   }
 
+  const TABLES = [
+    'CREATE TABLE users (user tinyint PRIMARY KEY, username varchar(40), email varchar(80), password_version int NOT NULL DEFAULT 0)',
+    'CREATE TABLE user_secrets (user tinyint PRIMARY KEY, password_hash varchar(255), reset_token varchar(64), reset_expires datetime)',
+    'CREATE TABLE mcp_tokens (id bigint PRIMARY KEY, token_hash char(64), successor_enc text)',
+    'CREATE TABLE mcp_auth_requests (id int PRIMARY KEY, request_hash char(64))',
+    'CREATE TABLE email_ingest_sources (id int PRIMARY KEY, name varchar(64), api_key varchar(255))',
+    'CREATE TABLE app_settings (`key` varchar(64) PRIMARY KEY, value text, is_secret tinyint)',
+    'CREATE TABLE app_settings_versions (id int PRIMARY KEY, setting_key varchar(100), old_value text, new_value text)',
+    "INSERT INTO app_settings_versions VALUES (1, 'k', 'OLD', 'NEW')",
+    'CREATE TABLE cta_links (id int PRIMARY KEY, password_hash varchar(100))',
+    'CREATE TABLE rog_notes (id int PRIMARY KEY, body text)',
+    'CREATE VIEW rog_view AS SELECT id, body FROM rog_notes',
+    "INSERT INTO users VALUES (1, 'a.person', 'a@example.test', 0)",
+    "INSERT INTO user_secrets VALUES (1, 'HASH', 'TOKEN', NULL)",
+    "INSERT INTO mcp_tokens VALUES (1, 'THASH', NULL)", "INSERT INTO mcp_auth_requests VALUES (1, 'RHASH')",
+    "INSERT INTO email_ingest_sources VALUES (1, 'src', 'KEY')", "INSERT INTO rog_notes VALUES (1, 'n')",
+  ];
+  /** A database of the same tables under another name, and a root connection on it. */
+  const another = async (name) => {
+    await boot.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
+    const c = await mysql.createConnection({ ...TWIN.config, database: name, timezone: 'Z' });
+    c.on('error', () => {}); open.push(c);
+    for (const sql of TABLES) await c.query(sql);
+    return c;
+  };
+  const dropOthers = async () => { for (const name of [NEIGHBOUR, PLAIN, ACCENT]) await boot.query(`DROP DATABASE IF EXISTS \`${name}\``); };
+  const newAccounts = async () => { for (const [a, u] of [[roA, RO], [appA, APP]]) await boot.query(`CREATE USER ${a} IDENTIFIED BY '${pw[u]}'`); };
+
   beforeAll(async () => {
     const { database, ...server } = TWIN.config;
     boot = await mysql.createConnection({ ...server, timezone: 'Z' });
+    literal = await roGrants.namesAsWritten(boot);
+    expect(typeof literal).toBe('boolean');
+    dbX = roGrants.exactScope(DB, literal).slice(0, -2);
+    expect(dbX).toBe(literal ? BARE : ESCAPED);
   });
   afterAll(async () => {
     if (!boot) return;
     await closeAll();
     if (root) root.destroy();
     await dropAccounts();
+    await dropOthers();
     await boot.query(`DROP DATABASE IF EXISTS ${dbQ}`);
     await boot.end();
   });
@@ -131,39 +186,24 @@ suite('the read-only account reads table by table — real engine', () => {
     await closeAll();
     if (root) root.destroy();
     await dropAccounts();
+    await dropOthers();
     await boot.query(`DROP DATABASE IF EXISTS ${dbQ}`);
     await boot.query(`CREATE DATABASE ${dbQ} CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
     root = await mysql.createConnection({ ...TWIN.config, timezone: 'Z' });
     root.on('error', () => {});
-    for (const sql of [
-      'CREATE TABLE users (user tinyint PRIMARY KEY, username varchar(40), email varchar(80), password_version int NOT NULL DEFAULT 0)',
-      'CREATE TABLE user_secrets (user tinyint PRIMARY KEY, password_hash varchar(255), reset_token varchar(64), reset_expires datetime)',
-      'CREATE TABLE mcp_tokens (id bigint PRIMARY KEY, token_hash char(64), successor_enc text)',
-      'CREATE TABLE mcp_auth_requests (id int PRIMARY KEY, request_hash char(64))',
-      'CREATE TABLE email_ingest_sources (id int PRIMARY KEY, name varchar(64), api_key varchar(255))',
-      'CREATE TABLE app_settings (`key` varchar(64) PRIMARY KEY, value text, is_secret tinyint)',
-      'CREATE TABLE app_settings_versions (id int PRIMARY KEY, setting_key varchar(100), old_value text, new_value text)',
-      "INSERT INTO app_settings_versions VALUES (1, 'k', 'OLD', 'NEW')",
-      'CREATE TABLE cta_links (id int PRIMARY KEY, password_hash varchar(100))',
-      'CREATE TABLE rog_notes (id int PRIMARY KEY, body text)',
-      'CREATE VIEW rog_view AS SELECT id, body FROM rog_notes',
-      "INSERT INTO users VALUES (1, 'a.person', 'a@example.test', 0)",
-      "INSERT INTO user_secrets VALUES (1, 'HASH', 'TOKEN', NULL)",
-      "INSERT INTO mcp_tokens VALUES (1, 'THASH', NULL)", "INSERT INTO mcp_auth_requests VALUES (1, 'RHASH')",
-      "INSERT INTO email_ingest_sources VALUES (1, 'src', 'KEY')", "INSERT INTO rog_notes VALUES (1, 'n')",
-    ]) await root.query(sql);
-    await root.query(`CREATE USER ${roA} IDENTIFIED BY '${pw[RO]}'`);
-    await root.query(`CREATE USER ${appA} IDENTIFIED BY '${pw[APP]}'`);
-    await root.query(`GRANT SELECT ON ${dbQ}.* TO ${roA}`);
-    await root.query(`GRANT ALL PRIVILEGES ON ${dbQ}.* TO ${appA}`);
+    for (const sql of TABLES) await root.query(sql);
+    await newAccounts();
+    // each on the name that is this database alone, as the server reads names
+    await root.query(`GRANT SELECT ON ${dbX}.* TO ${roA}`);
+    await root.query(`GRANT ALL PRIVILEGES ON ${dbX}.* TO ${appA}`);
   });
 
   const ORDINARY = ['app_settings', 'cta_links', 'rog_notes', 'rog_view', 'users'];
   const SETTLED_RO = ['GRANT USAGE ON *.* TO `yc_rog2_ro_test`@`%`', ...ORDINARY.map((t) => `GRANT SELECT ON ${dbQ}.\`${t}\` TO \`yc_rog2_ro_test\`@\`%\``)].sort();
-  const BEFORE_RO = ['GRANT USAGE ON *.* TO `yc_rog2_ro_test`@`%`', `GRANT SELECT ON ${dbQ}.* TO \`yc_rog2_ro_test\`@\`%\``].sort();
+  const beforeRo = () => ['GRANT USAGE ON *.* TO `yc_rog2_ro_test`@`%`', `GRANT SELECT ON ${dbX}.* TO \`yc_rog2_ro_test\`@\`%\``].sort();
   const expectSettled = async () => {
     expect(await grantsOf(roA)).toEqual(SETTLED_RO);
-    expect(await grantsOf(appA)).toContain(`GRANT ALL PRIVILEGES ON ${dbQ}.* TO \`yc_rog2_app_test\`@\`%\` WITH GRANT OPTION`);
+    expect(await grantsOf(appA)).toContain(`GRANT ALL PRIVILEGES ON ${dbX}.* TO \`yc_rog2_app_test\`@\`%\` WITH GRANT OPTION`);
   };
 
   describe('the root script', () => {
@@ -173,7 +213,7 @@ suite('the read-only account reads table by table — real engine', () => {
       const app = await grantsOf(appA);
       await expect(run(false)).resolves.toEqual({ ok: true, settled: false });
       expect(verdicts()).toEqual(['GO — CHECK passed, nothing written. Next: once the build with lib/roGrants.js is live, node scripts/roGrantsProvision.js --apply']);
-      expect(await grantsOf(roA)).toEqual(BEFORE_RO);
+      expect(await grantsOf(roA)).toEqual(beforeRo());
       expect(await grantsOf(appA)).toEqual(app);
       await run(true);
       await expect(run(false)).resolves.toEqual({ ok: true, settled: true });
@@ -207,7 +247,7 @@ suite('the read-only account reads table by table — real engine', () => {
     test('why step 4 is there: a connection opened before the revoke keeps the database-wide right until its next USE', async () => {
       const ro = await as(RO);
       await root.query(`GRANT SELECT ON ${dbQ}.users TO ${roA}`);
-      await root.query(`REVOKE SELECT ON ${dbQ}.* FROM ${roA}`);
+      await root.query(`REVOKE SELECT ON ${dbX}.* FROM ${roA}`);
       expect(await errnoOf(ro.query('SELECT * FROM user_secrets'))).toBe(0);
       await ro.query(`USE ${dbQ}`);
       expect(await errnoOf(ro.query('SELECT * FROM user_secrets'))).toBe(DENIED);
@@ -220,7 +260,7 @@ suite('the read-only account reads table by table — real engine', () => {
       ['with both', ['PROCESS', 'CONNECTION_ADMIN'], 1],
     ])('an admin %s: the old connection is closed all the same, GO', async (_n, more, sees) => {
       await root.query(`CREATE USER ${admA} IDENTIFIED BY '${pw[ADM]}'`);
-      await root.query(`GRANT ALL PRIVILEGES ON ${dbQ}.* TO ${admA} WITH GRANT OPTION`);
+      await root.query(`GRANT ALL PRIVILEGES ON ${dbX}.* TO ${admA} WITH GRANT OPTION`);
       await root.query(`GRANT SELECT ON mysql.* TO ${admA}`);
       if (more.length) await root.query(`GRANT ${more.join(', ')} ON *.* TO ${admA}`);
       const early = await as(RO);
@@ -343,25 +383,15 @@ suite('the read-only account reads table by table — real engine', () => {
       await expectSettled();
     });
 
-    test('a database name whose _ was escaped when the grants were made: those rows are the ones changed, none is added', async () => {
-      const esc = `\`${DB.replace(/_/g, '\\_')}\``;
-      for (const [a, p] of [[roA, 'SELECT'], [appA, 'ALL PRIVILEGES']]) { await root.query(`REVOKE ${p} ON ${dbQ}.* FROM ${a}`); await root.query(`GRANT ${p} ON ${esc}.* TO ${a}`); }
-      await expect(run(true)).resolves.toEqual({ ok: true });
-      expect(await grantsOf(roA)).toEqual(SETTLED_RO);
-      expect(await grantsOf(appA)).toEqual([`GRANT ALL PRIVILEGES ON ${esc}.* TO \`yc_rog2_app_test\`@\`%\` WITH GRANT OPTION`, 'GRANT USAGE ON *.* TO `yc_rog2_app_test`@`%`']);
-      const app = await as(APP);
-      await app.query("INSERT INTO rog_notes VALUES (9, 'the app still writes')");
-    });
-
     describe('it refuses, and changes nothing', () => {
       const cases = [
         ['users still holds a credential column', async () => { await root.query('ALTER TABLE users ADD COLUMN reset_token varchar(64)'); }, {}, /users still has reset_token/],
         ['a withheld table is not there', async () => { await root.query('DROP TABLE mcp_tokens'); }, {}, /has no table mcp_tokens/],
         ['the account can write', async () => { await root.query(`GRANT INSERT ON ${dbQ}.rog_notes TO ${roA}`); }, {}, /holds INSERT on rog_notes, not SELECT alone/],
         ['the account can pass a table on', async () => { await root.query(`GRANT SELECT ON ${dbQ}.rog_notes TO ${roA} WITH GRANT OPTION`); }, {}, /holds SELECT WITH GRANT OPTION on rog_notes/],
-        ['the account can write everywhere', async () => { await root.query(`GRANT INSERT ON ${dbQ}.* TO ${roA}`); }, {}, /holds SELECT, INSERT on the whole database/],
+        ['the account can write everywhere', async () => { await root.query(`GRANT INSERT ON ${dbX}.* TO ${roA}`); }, {}, /holds SELECT, INSERT on the whole database/],
         ['a grant it does not expect', async () => { await root.query(`GRANT SELECT ON mysql.time_zone TO ${roA}`); }, {}, /a grant this script does not expect: GRANT SELECT ON `mysql`/],
-        ['the app account has nothing', async () => { await root.query(`REVOKE ALL PRIVILEGES ON ${dbQ}.* FROM ${appA}`); }, {}, /is APP_DB_USER the app's account/],
+        ['the app account has nothing', async () => { await root.query(`REVOKE ALL PRIVILEGES ON ${dbX}.* FROM ${appA}`); }, {}, /is APP_DB_USER the app's account/],
         ['no such app account', async () => {}, { appUser: 'yc_rog2_nobody_test' }, /stopped at reading the grants/],
         ['one name twice', async () => {}, { appUser: RO }, /the same name/],
         ['no way to sign in as the account', async () => {}, { proveAs: null }, /--apply needs user_ro and password_ro/],
@@ -436,7 +466,7 @@ suite('the read-only account reads table by table — real engine', () => {
 
       test.each([
         ['GRANT OPTION reported given, and not there', (o) => (/^GRANT USAGE/.test(o.sql) ? [{}] : null)],
-        ['fewer rights than it had', (o, nth) => (nth === 2 ? [[{ g: `GRANT SELECT ON ${dbQ}.* TO ${appA} WITH GRANT OPTION` }]] : null)],
+        ['fewer rights than it had', (o, nth) => (nth === 2 ? [[{ g: `GRANT SELECT ON ${dbX}.* TO ${appA} WITH GRANT OPTION` }]] : null)],
       ])('the app account at the end — %s: NO-GO', async (_n, bend) => {
         let nth = 0;
         const conn = { threadId: root.threadId, query: async (o) => { if (/^SHOW GRANTS FOR 'yc_rog2_app/.test(o.sql)) nth += 1; return bend(o, /^SHOW GRANTS FOR 'yc_rog2_app/.test(o.sql) ? nth : 0) || root.query(o); } };
@@ -451,7 +481,7 @@ suite('the read-only account reads table by table — real engine', () => {
 
     test('before the switch: RO_GRANTS_OVER, nothing granted', async () => {
       await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).rejects.toMatchObject({ code: 'RO_GRANTS_OVER', message: expect.stringMatching(/the whole database \(SELECT\)/) });
-      expect(await grantsOf(roA)).toEqual(BEFORE_RO);
+      expect(await grantsOf(roA)).toEqual(beforeRo());
     });
 
     test('a table and a view created after the switch are granted by the APP account, on a pool opened before it; then nothing is missing', async () => {
@@ -478,8 +508,8 @@ suite('the read-only account reads table by table — real engine', () => {
       const c = await roP.getConnection();
       await c.query('SELECT 1 FROM user_secrets');
       for (const t of ORDINARY) await root.query(`GRANT SELECT ON ${dbQ}.\`${t}\` TO ${roA}`);
-      await root.query(`GRANT USAGE ON ${dbQ}.* TO ${appA} WITH GRANT OPTION`);
-      await root.query(`REVOKE SELECT ON ${dbQ}.* FROM ${roA}`);
+      await root.query(`GRANT USAGE ON ${dbX}.* TO ${appA} WITH GRANT OPTION`);
+      await root.query(`REVOKE SELECT ON ${dbX}.* FROM ${roA}`);
       expect(await errnoOf(c.query('SELECT password_hash FROM user_secrets'))).toBe(0);
       c.release();
       const again = await roP.getConnection();                       // the pool hands the same one out
@@ -498,14 +528,14 @@ suite('the read-only account reads table by table — real engine', () => {
       const roP = roPool();
       await roP.query('SELECT 1');
       for (const t of ORDINARY) await root.query(`GRANT SELECT ON ${dbQ}.\`${t}\` TO ${roA}`);
-      await root.query(`REVOKE SELECT ON ${dbQ}.* FROM ${roA}`);
+      await root.query(`REVOKE SELECT ON ${dbX}.* FROM ${roA}`);
       expect((await roP.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_secrets'"))[0][0].n).toBe('1');
       await expect(roGrants.reconcile(appPool(), roP, { env: ENV })).resolves.toEqual({ granted: [] });
     });
 
     test('GRANT OPTION gone: a look before a query raises one alert, and the query goes on', async () => {
       await switched();
-      await root.query(`REVOKE GRANT OPTION ON ${dbQ}.* FROM ${appA}`);
+      await root.query(`REVOKE GRANT OPTION ON ${dbX}.* FROM ${appA}`);
       await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
       jest.spyOn(console, 'error').mockImplementation(() => {});
       const app = appPool(); const roP = roPool();
@@ -527,7 +557,7 @@ suite('the read-only account reads table by table — real engine', () => {
 
     test('it is GRANT OPTION that lets the app do it: without it the engine refuses, and the table stays unreadable', async () => {
       await switched();
-      await root.query(`REVOKE GRANT OPTION ON ${dbQ}.* FROM ${appA}`);
+      await root.query(`REVOKE GRANT OPTION ON ${dbX}.* FROM ${appA}`);
       await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
       const roP = roPool();
       await expect(roGrants.reconcile(appPool(), roP, { env: ENV })).rejects.toMatchObject({ errno: DENIED, message: expect.stringMatching(/GRANT command denied/) });
@@ -605,7 +635,7 @@ suite('the read-only account reads table by table — real engine', () => {
       const roP = roPool(); const app = appPool();
       let now = 1; const look = () => roGrants.reconcileSoon(app, roP, { env: ENV, now: (now += roGrants.SOON_MS) });
       jest.spyOn(console, 'error').mockImplementation(() => {});
-      const US = `ON ${dbQ}.user_secrets`; const ALL = `ON ${dbQ}.*`;
+      const US = `ON ${dbQ}.user_secrets`; const ALL = `ON ${dbX}.*`;
       for (const sql of [
         `GRANT SELECT (user) ${US} TO ${roA}`, [`REVOKE SELECT (user) ${US} FROM ${roA}`, `GRANT SELECT ${US} TO ${roA}`],
         `GRANT INSERT, UPDATE ${US} TO ${roA}`, [`REVOKE INSERT, UPDATE ${US} FROM ${roA}`, `GRANT SELECT ${US} TO ${roA} WITH GRANT OPTION`],
@@ -624,16 +654,147 @@ suite('the read-only account reads table by table — real engine', () => {
       ['a withheld table granted by hand', `GRANT SELECT ON user_secrets TO ${roA}`, /user_secrets/],
       ['a column of one', `GRANT SELECT (user) ON user_secrets TO ${roA}`, /user_secrets/],
       ['a column of an ordinary table', `GRANT SELECT (id) ON rog_notes TO ${roA}`, /rog_notes \(SELECT, SELECT \(`id`\)/],
-      ['the database-wide grant given back', `GRANT SELECT ON ${dbQ}.* TO ${roA}`, /the whole database/],
+      ['the database-wide grant given back', () => `GRANT SELECT ON ${dbX}.* TO ${roA}`, /the whole database \(SELECT\)/],
       ['a granted table that gains a secret column', 'ALTER TABLE rog_notes ADD COLUMN api_key varchar(20)', /rog_notes/],
       ['a granted view turned onto a withheld table', 'CREATE OR REPLACE VIEW rog_view AS SELECT api_key AS k FROM email_ingest_sources', /rog_view/],
     ])('over-grant: %s — it throws, grants nothing else and revokes nothing', async (_n, sql, what) => {
       await switched();
-      await root.query(sql);
+      await root.query(typeof sql === 'function' ? sql() : sql);
       await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
       const before = await grantsOf(roA);
       await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).rejects.toMatchObject({ code: 'RO_GRANTS_OVER', message: expect.stringMatching(what) });
       expect(await grantsOf(roA)).toEqual(before);
+    });
+
+    test('a right on another database, given by an account that holds nothing here, and a proxy line: alerted, and the new table is granted all the same', async () => {
+      await switched();
+      const there = await another(NEIGHBOUR);
+      // the other database's own account: every right there, none here
+      await root.query(`CREATE USER ${admA} IDENTIFIED BY '${pw[ADM]}'`);
+      await there.query(`GRANT ALL PRIVILEGES ON ${roGrants.exactScope(NEIGHBOUR, literal)} TO ${admA} WITH GRANT OPTION`);
+      const stranger = await mysql.createConnection({ ...TWIN.config, database: NEIGHBOUR, user: ADM, password: pw[ADM] }); open.push(stranger);
+      expect(await errnoOf(stranger.query(`SELECT 1 FROM ${dbQ}.users`))).toBe(DENIED);
+      await stranger.query(`GRANT SELECT ON \`${NEIGHBOUR}\`.rog_notes TO ${roA}`);
+      await stranger.query(`GRANT SELECT ON ${roGrants.exactScope(NEIGHBOUR, literal)} TO ${roA}`);
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const app = appPool(); const roP = roPool();
+      let now = 1; const look = () => roGrants.reconcileSoon(app, roP, { env: ENV, now: (now += roGrants.SOON_MS) });
+      await expect(look()).resolves.toEqual({ granted: [`GRANT SELECT ON ${dbQ}.\`rog_late\` TO ${roA}`], imposed: { proxy: 0, elsewhere: 2 } });
+      expect((await roP.query('SELECT * FROM rog_late'))[0]).toEqual([]);
+      await expect(look()).resolves.toEqual({ granted: [], imposed: { proxy: 0, elsewhere: 2 } });
+      await root.query(`GRANT PROXY ON ${admA} TO ${roA}`);
+      await expect(look()).resolves.toEqual({ granted: [], imposed: { proxy: 1, elsewhere: 2 } });
+      // boot: it resolves too
+      await expect(roGrants.reconcile(app, roPool(), { env: ENV })).resolves.toEqual({ granted: [], imposed: { proxy: 1, elsewhere: 2 } });
+      const told = mockAlert.mock.calls.map(([, o]) => o);
+      expect(told.map((o) => [o.kind, o.context.imposed])).toEqual([
+        ['ro_grants_imposed', { proxy: 0, elsewhere: 2 }], ['ro_grants_imposed', { proxy: 1, elsewhere: 2 }], ['ro_grants_imposed', { proxy: 1, elsewhere: 2 }],     // the last: another pool, at boot
+      ]);
+      expect(JSON.stringify(told)).not.toMatch(new RegExp(`${NEIGHBOUR}|yc_rog2_`));
+      // the withheld tables of THIS database are as refused as before
+      expect(await errnoOf(roP.query('SELECT * FROM user_secrets'))).toBe(DENIED);
+      // root's script still refuses while they are there, and says which line
+      await expect(run(false)).resolves.toEqual({ ok: false });
+      expect(verdicts()[0]).toMatch(/^NO-GO — .* holds a grant this script does not expect: GRANT .* — root revokes it by hand\. Nothing was changed/);
+    });
+
+    test('a right on the whole of this database is a stop whichever way its name was written, and so is a role', async () => {
+      await switched();
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      await root.query('CREATE ROLE IF NOT EXISTS yc_rog2_role_test');
+      try {
+        for (const [grant, revoke, says] of [
+          [`GRANT SELECT ON ${literal ? ESCAPED : BARE}.* TO ${roA}`, `REVOKE SELECT ON ${literal ? ESCAPED : BARE}.* FROM ${roA}`, literal ? /does not read as this one/ : /reads as a pattern that may cover others/],
+          [`GRANT yc_rog2_role_test TO ${roA}`, `REVOKE yc_rog2_role_test FROM ${roA}`, /1 grant\(s\) not on this database's tables/],
+        ]) {
+          await root.query(grant);
+          await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).rejects.toMatchObject({ code: 'RO_GRANTS_OVER', message: expect.stringMatching(says) });
+          await root.query(revoke);
+        }
+        await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).resolves.toMatchObject({ granted: [expect.stringContaining('rog_late')] });
+      } finally { await boot.query('DROP ROLE IF EXISTS yc_rog2_role_test'); }
+    });
+
+    // A name can hold any text. What the engine then writes in SHOW GRANTS is read name by name, never as a piece of the line.
+    test('a role and a column whose names hold a backtick, a bracket and the words of a grant line: read for what they are, and a stop', async () => {
+      await switched();
+      const ODD = 'x) ON `.` TO y';
+      const oddQ = `\`${ODD.replace(/`/g, '``')}\``;
+      const oddRole = `'${ODD}'@'%'`;
+      await root.query(`CREATE TABLE rog_odd (id int PRIMARY KEY, ${oddQ} int)`);
+      await root.query(`CREATE ROLE IF NOT EXISTS yc_rog2_role_test, ${oddRole}`);
+      try {
+        for (const [grant, revoke, says] of [
+          [`GRANT yc_rog2_role_test, ${oddRole} TO ${roA}`, `REVOKE yc_rog2_role_test, ${oddRole} FROM ${roA}`, /1 grant\(s\) not on this database's tables/],
+          [`GRANT INSERT (${oddQ}) ON rog_odd TO ${roA}`, `REVOKE INSERT (${oddQ}) ON rog_odd FROM ${roA}`, /rog_odd \(INSERT .* not SELECT on the whole table alone\)/],
+        ]) {
+          await root.query(grant);
+          const lines = await grantsOf(roA);
+          expect(lines.filter((l) => l.includes(' ON ``.`` TO y'))).toHaveLength(1);         // the engine wrote the name into the line
+          const held = await roGrants.heldBy(root, DB, roA);
+          expect(held.imposed).toEqual([]);
+          mockAlert.mockClear();
+          await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).rejects.toMatchObject({ code: 'RO_GRANTS_OVER', message: expect.stringMatching(says) });
+          expect(mockAlert.mock.calls.map(([, o]) => o.kind)).toEqual([]);
+          await root.query(revoke);
+        }
+        await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).resolves.toEqual({ granted: [`GRANT SELECT ON ${dbQ}.\`rog_odd\` TO ${roA}`] });
+      } finally { await boot.query(`DROP ROLE IF EXISTS yc_rog2_role_test, ${oddRole}`); }
+    });
+
+    test('at boot a read the driver gives up on is looked at once more, and the table is granted: nothing thrown, nothing alerted', async () => {
+      await switched();
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const real = appPool();
+      let lentOut = 0; let gaveUp = null;
+      // the first connection lent answers the table list too late for a limit of 150 ms — the driver's own timeout, on a real statement
+      const app = { getConnection: async () => { const c = await real.getConnection(); const nth = (lentOut += 1); return { threadId: c.threadId, release: () => c.release(), destroy: () => c.destroy(),
+        query: (o) => (nth === 1 && /information_schema\.TABLES/.test(o.sql) ? c.query({ sql: 'SELECT SLEEP(2)', timeout: 150 }).catch((e) => { gaveUp = e; throw e; }) : c.query(o)) }; } };
+      const t0 = Date.now();
+      await expect(roGrants.reconcile(app, roPool(), { env: ENV, retryAfterMs: 50 })).resolves.toEqual({ granted: [`GRANT SELECT ON ${dbQ}.\`rog_late\` TO ${roA}`] });
+      expect([gaveUp && gaveUp.code, gaveUp && gaveUp.message, roGrants.passing(gaveUp)]).toEqual(['PROTOCOL_SEQUENCE_TIMEOUT', 'Query inactivity timeout', true]);
+      expect(Date.now() - t0).toBeLessThan(1500);                     // it did not wait for the statement to end
+      expect(mockAlert).not.toHaveBeenCalled();
+      // before a query the same failure is the answer: one look
+      lentOut = 0;
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      await expect(roGrants.reconcileSoon(app, roPool(), { env: ENV, now: 1 })).resolves.toEqual({ failed: 'PROTOCOL_SEQUENCE_TIMEOUT' });
+      jest.restoreAllMocks();
+      expect(lentOut).toBe(1);
+    });
+
+    test('the environment\'s read-only credential is tenant 1\'s: pools that are not tenant 1\'s are kept up without it', async () => {
+      await switched();
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const { user_ro, password_ro, ...env } = ENV;
+      await expect(roGrants.reconcile(appPool(), roPool(), { env })).resolves.toMatchObject({ granted: [expect.stringContaining('rog_late')] });
+      const app = appPool();
+    });
+
+    test('the app\'s own pool handed as the read-only one: never skipped — it throws, marked to be alerted, and grants nothing', async () => {
+      await switched();
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const before = await grantsOf(roA);
+      const app = appPool();
+      await expect(roGrants.reconcile(app, app, { env: ENV })).rejects.toMatchObject({ code: 'RO_GRANTS_SAME_ACCOUNT', first: true });
+      const again = appPool();                             // before a query, on a pool not looked at yet: the alert, by its code
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      await expect(roGrants.reconcileSoon(again, again, { env: ENV, now: 1 })).resolves.toEqual({ failed: 'RO_GRANTS_SAME_ACCOUNT' });
+      jest.restoreAllMocks();
+      expect(mockAlert.mock.calls.map(([, o]) => [o.kind, o.context.code])).toEqual([['ro_grants_failed', 'RO_GRANTS_SAME_ACCOUNT']]);
+      expect(await grantsOf(roA)).toEqual(before);
+    });
+
+    test('seenBy for a database the connection has not selected: the same picture, the name bound', async () => {
+      const here = await roGrants.seenBy(root);
+      expect(here.tables).toEqual([...ORDINARY, ...WITHHELD].sort());
+      expect(await roGrants.seenBy(boot, DB)).toEqual(here);
+      await expect(roGrants.seenBy(boot)).rejects.toThrow('the connection has no database selected');
+      await another(NEIGHBOUR);
+      await boot.query(`CREATE TABLE \`${NEIGHBOUR}\`.rog_only_there (id int)`);
+      expect((await roGrants.seenBy(root, NEIGHBOUR)).tables).toContain('rog_only_there');          // not the one it has selected
+      expect(here.tables).not.toContain('rog_only_there');
+      expect(await roGrants.seenBy(boot, "no_such` OR '1'='1")).toMatchObject({ tables: [], views: {} });
     });
 
     test('the lock wait is bounded: behind a held metadata lock the GRANT gives up, the request is let go earlier, and the next look grants', async () => {
@@ -650,7 +811,7 @@ suite('the read-only account reads table by table — real engine', () => {
       await holder.query('LOCK INSTANCE FOR BACKUP');
       try {
         let t0 = Date.now();
-        await expect(roGrants.reconcile(app, roP, { env: ENV })).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+        await expect(roGrants.reconcile(app, roP, { env: ENV, retryAfterMs: null })).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
         const waited = Date.now() - t0;
         expect(waited).toBeGreaterThanOrEqual(roGrants.GRANT_LOCK_WAIT_S * 1000 - 100);     // it did wait on the lock
         expect(waited).toBeLessThan(roGrants.GRANT_LOCK_WAIT_S * 1000 + 1500);
@@ -666,6 +827,180 @@ suite('the read-only account reads table by table — real engine', () => {
       expect(await errnoOf(roP.query('SELECT * FROM rog_late'))).toBe(DENIED);
       await expect(roGrants.reconcileSoon(app, roP, { env: ENV, now: 1 + roGrants.SOON_MS })).resolves.toMatchObject({ granted: [expect.stringContaining('rog_late')] });
       expect((await roP.query('SELECT * FROM rog_late'))[0]).toEqual([]);
+    });
+  });
+
+  // How the server reads a database's name in a grant on the whole of it (@@partial_revokes). DB has `_` in its
+  // name, NEIGHBOUR is a name it covers as a pattern, PLAIN is a name the two readings agree on.
+  describe.each([[0, 'a pattern'], [1, 'as written']])('with partial_revokes = %i (the name is read %s)', (setting) => {
+    const exact = setting ? BARE : ESCAPED;                // DB alone, under this setting
+    const other = setting ? ESCAPED : BARE;                // written for the other one
+    let was;
+    const set = async (v) => { await boot.query(`SET GLOBAL partial_revokes = ${v}`); await boot.query('FLUSH PRIVILEGES'); };
+    beforeAll(async () => { was = (await boot.query('SELECT @@partial_revokes AS v'))[0][0].v; });
+    afterAll(async () => { if (boot && was !== undefined) await set(Number(was)); });
+    // after the outer beforeEach: the two accounts again, with no grant at all
+    beforeEach(async () => {
+      await closeAll();
+      await dropAccounts();
+      await set(setting);
+      await newAccounts();
+    });
+    const readsThere = async (user) => { const c = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user, password: pw[user] }); open.push(c); return errnoOf(c.query(`SELECT * FROM \`${NEIGHBOUR}\`.rog_notes`)); };
+    const signsIn = async (user) => errnoOf(as(user));
+    const written = (conn) => { const sent = []; return { sent, conn: { threadId: conn.threadId, query: (o) => { if (/^(GRANT|REVOKE)/.test(o.sql)) sent.push(o.sql); return conn.query(o); } } }; };
+
+    test('the server says so, and the code reads it', async () => {
+      expect(await roGrants.namesAsWritten(boot)).toBe(setting === 1);
+      expect(roGrants.exactScope(DB, setting === 1)).toBe(`${exact}.*`);
+    });
+
+    test('grants on the exact name: GO; GRANT OPTION is given on that name and reaches no neighbour; the app then grants a later table', async () => {
+      await another(NEIGHBOUR);
+      await root.query(`GRANT SELECT ON ${exact}.* TO ${roA}`);
+      await root.query(`GRANT ALL PRIVILEGES ON ${exact}.* TO ${appA}`);
+      const w = written(root);
+      await expect(run(true, {}, w.conn)).resolves.toEqual({ ok: true });
+      expect(w.sent).toEqual([
+        ...ORDINARY.map((t) => `GRANT SELECT ON ${dbQ}.\`${t}\` TO ${roA}`),          // a table grant names its database as written, under either setting
+        `GRANT USAGE ON ${exact}.* TO ${appA} WITH GRANT OPTION`,
+        `REVOKE SELECT ON ${exact}.* FROM ${roA}`,
+      ]);
+      expect(await grantsOf(roA)).toEqual(SETTLED_RO);
+      expect(await grantsOf(appA)).toEqual([`GRANT ALL PRIVILEGES ON ${exact}.* TO \`yc_rog2_app_test\`@\`%\` WITH GRANT OPTION`, 'GRANT USAGE ON *.* TO `yc_rog2_app_test`@`%`']);
+      // the neighbour: not read by either account, and the app account can hand nothing of it on
+      expect([await readsThere(RO), await readsThere(APP)]).toEqual([DENIED, DENIED]);
+      const app = await as(APP);
+      expect(await errnoOf(app.query(`GRANT SELECT ON \`${NEIGHBOUR}\`.rog_notes TO ${roA}`))).toBe(DENIED);
+      await app.query("INSERT INTO rog_notes VALUES (9, 'the app still writes')");
+      await root.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const roP = roPool();
+      await expect(roGrants.reconcile(appPool(), roP, { env: ENV })).resolves.toEqual({ granted: [`GRANT SELECT ON ${dbQ}.\`rog_late\` TO ${roA}`] });
+      expect((await roP.query('SELECT * FROM rog_late'))[0]).toEqual([]);
+      expect(await readsThere(RO)).toBe(DENIED);
+      await expect(run(false)).resolves.toEqual({ ok: true, settled: true });
+    });
+
+    test('the app account granted on the name written for the other setting: NO-GO at CHECK and at --apply, nothing written — and the engine agrees it is not this database alone', async () => {
+      await another(NEIGHBOUR);
+      await root.query(`GRANT SELECT ON ${exact}.* TO ${roA}`);
+      await root.query(`GRANT ALL PRIVILEGES ON ${other}.* TO ${appA}`);
+      // what the server makes of that grant
+      if (setting) expect(await signsIn(APP)).toBe(1044);                       // as written: it names no database, the account holds nothing
+      else expect(await readsThere(APP)).toBe(0);                               // a pattern: it covers the neighbour too
+      const before = [await grantsOf(roA), await grantsOf(appA)];
+      for (const apply of [false, true]) {
+        const w = written(root);
+        await expect(run(apply, {}, w.conn)).resolves.toEqual({ ok: false });
+        expect(w.sent).toEqual([]);
+        expect(verdicts()).toEqual([expect.stringMatching(setting
+          ? /^NO-GO — 'yc_rog2_app_test'@'%' holds ALL PRIVILEGES under the name `[^`]+`\.\*, which this server does not read as this database .*Nothing was changed/
+          : /^NO-GO — 'yc_rog2_app_test'@'%' holds ALL PRIVILEGES under the name `[^`]+`\.\*, which this server reads as a pattern that may cover other databases too.*Nothing was changed/)]);
+        expect(verdicts()[0]).toContain(`root grants the app account its rights on ${exact}.*`);
+      }
+      expect([await grantsOf(roA), await grantsOf(appA)]).toEqual(before);
+      // why the script does not just add GRANT OPTION on the exact name beside it: where names are patterns the server
+      // reads the closer one INSTEAD of the other, and the account is left with nothing on its own database
+      if (!setting) {
+        await root.query(`GRANT USAGE ON ${exact}.* TO ${appA} WITH GRANT OPTION`);
+        const c = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: APP, password: pw[APP] }); open.push(c);
+        expect([await errnoOf(c.query(`SELECT * FROM ${dbQ}.rog_notes`)), await errnoOf(c.query(`SELECT * FROM \`${NEIGHBOUR}\`.rog_notes`))]).toEqual([DENIED, 0]);
+        await root.query(`REVOKE GRANT OPTION ON ${exact}.* FROM ${appA}`);
+        expect([await grantsOf(roA), await grantsOf(appA)]).toEqual(before);
+      }
+      // both forms at once is no better: the server would read one of them instead of the other
+      await root.query(`GRANT ALL PRIVILEGES ON ${exact}.* TO ${appA}`);
+      await expect(run(false)).resolves.toEqual({ ok: false });
+      expect(verdicts()[0]).toMatch(/holds ALL PRIVILEGES under the name/);
+      // put right as the line says, it goes on
+      await root.query(`REVOKE ALL PRIVILEGES ON ${other}.* FROM ${appA}`);
+      await expect(run(true)).resolves.toEqual({ ok: true });
+      expect(await grantsOf(roA)).toEqual(SETTLED_RO);
+    });
+
+    test('the read-only account granted on the name written for the other setting: an over-grant to the upkeep, said for what it is; the script takes it away by its stored name', async () => {
+      await another(NEIGHBOUR);
+      await root.query(`GRANT ALL PRIVILEGES ON ${exact}.* TO ${appA}`);
+      await root.query(`GRANT SELECT ON ${other}.* TO ${roA}`);
+      await root.query(`GRANT SELECT ON ${dbQ}.users TO ${roA}`);               // so that it can sign in under either setting
+      expect(await readsThere(RO)).toBe(setting ? DENIED : 0);
+      const roSees = await as(RO);
+      expect(await errnoOf(roSees.query('SELECT * FROM user_secrets'))).toBe(setting ? DENIED : 0);
+      await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).rejects.toMatchObject({
+        code: 'RO_GRANTS_OVER',
+        over: [setting
+          ? 'the whole database under a name the server does not read as this one (it reaches nothing now, and would with the other setting) (SELECT)'
+          : 'the whole database, under a name the server reads as a pattern that may cover others (SELECT)',
+        ...(setting ? [] : WITHHELD.slice().sort())],                          // at 0 it also SEES the withheld tables
+      });
+      await expect(run(false)).resolves.toEqual({ ok: true, settled: false });
+      expect(out.join('\n')).toContain(setting ? 'does not read as this database' : 'reads as a pattern that may cover other databases too');
+      const w = written(root);
+      await expect(run(true, {}, w.conn)).resolves.toEqual({ ok: true });
+      expect(w.sent.slice(-2)).toEqual([`GRANT USAGE ON ${exact}.* TO ${appA} WITH GRANT OPTION`, `REVOKE SELECT ON ${other}.* FROM ${roA}`]);
+      expect(await grantsOf(roA)).toEqual(SETTLED_RO);
+      expect(await readsThere(RO)).toBe(DENIED);
+      await expect(roGrants.reconcile(appPool(), roPool(), { env: ENV })).resolves.toEqual({ granted: [] });
+    });
+
+    test('a database whose name has no _ and no %: the same statements, the same end state and the same upkeep as under the other setting', async () => {
+      const plain = await another(PLAIN);
+      const P = `\`${PLAIN}\``;
+      expect(/[_%\\]/.test(PLAIN)).toBe(false);
+      expect([roGrants.exactScope(PLAIN, true), roGrants.exactScope(PLAIN, false)]).toEqual([`${P}.*`, `${P}.*`]);
+      await plain.query(`GRANT SELECT ON ${P}.* TO ${roA}`);
+      await plain.query(`GRANT ALL PRIVILEGES ON ${P}.* TO ${appA}`);
+      const asRo = async () => { const c = await mysql.createConnection({ ...TWIN.config, database: PLAIN, user: RO, password: pw[RO], timezone: 'Z' }); c.on('error', () => {}); open.push(c); return c; };
+      const env = ENV;
+      const pools = () => [poolOf('buildMain', APP, PLAIN), poolOf('buildReadonly', RO, PLAIN)];
+      await expect(roGrants.reconcile(...pools(), { env })).rejects.toMatchObject({ code: 'RO_GRANTS_OVER', over: ['the whole database (SELECT)', ...WITHHELD.slice().sort()] });
+      await expect(run(false, { proveAs: asRo }, plain)).resolves.toEqual({ ok: true, settled: false });
+      const w = written(plain);
+      await expect(run(true, { proveAs: asRo }, w.conn)).resolves.toEqual({ ok: true });
+      // exactly these, whatever the setting
+      expect(w.sent).toEqual([
+        ...ORDINARY.map((t) => `GRANT SELECT ON ${P}.\`${t}\` TO ${roA}`),
+        `GRANT USAGE ON ${P}.* TO ${appA} WITH GRANT OPTION`,
+        `REVOKE SELECT ON ${P}.* FROM ${roA}`,
+      ]);
+      expect(await grantsOf(roA)).toEqual(['GRANT USAGE ON *.* TO `yc_rog2_ro_test`@`%`', ...ORDINARY.map((t) => `GRANT SELECT ON ${P}.\`${t}\` TO \`yc_rog2_ro_test\`@\`%\``)].sort());
+      expect(await grantsOf(appA)).toEqual([`GRANT ALL PRIVILEGES ON ${P}.* TO \`yc_rog2_app_test\`@\`%\` WITH GRANT OPTION`, 'GRANT USAGE ON *.* TO `yc_rog2_app_test`@`%`']);
+      const c = await asRo();
+      for (const t of WITHHELD) expect([t, await errnoOf(c.query(`SELECT * FROM ${t}`))]).toEqual([t, DENIED]);
+      for (const t of ORDINARY) await c.query(`SELECT * FROM ${t}`);
+      await plain.query('CREATE TABLE rog_late (id int PRIMARY KEY)');
+      const [app, roP] = pools();
+      await expect(roGrants.reconcile(app, roP, { env })).resolves.toEqual({ granted: [`GRANT SELECT ON ${P}.\`rog_late\` TO ${roA}`] });
+      await expect(roGrants.reconcile(app, roP, { env })).resolves.toEqual({ granted: [] });
+      await expect(run(false, { proveAs: asRo }, plain)).resolves.toEqual({ ok: true, settled: true });    // rog_late was granted by the app: a CHECK finds nothing to do
+    });
+
+    // The engine compares a pattern with a name byte by byte; the last letter of ACCENT is two bytes.
+    test('a database whose name ends in a letter outside ASCII: what a pattern reaches is told as the engine has it', async () => {
+      await another(ACCENT);
+      const reads = async () => { const c = await mysql.createConnection({ host: TWIN.config.host, port: TWIN.config.port, user: RO, password: pw[RO] }); open.push(c); return [await errnoOf(c.query(`SELECT * FROM \`${ACCENT}\`.rog_notes`)), await roGrants.heldBy(c, ACCENT)]; };
+      const two = `\`${PLAIN}__\``; const one = `\`${PLAIN}_\``;
+      // two `_` for the one letter: under the pattern reading the account reads that database, and the line is told as its own
+      await root.query(`GRANT SELECT ON ${two}.* TO ${roA}`);
+      let [errno, held] = await reads();
+      expect(errno).toBe(setting ? DENIED : 0);
+      expect([held.imposed, held.other, held.dbLevel.map((d) => [d.on, d.reach])]).toEqual([[], [], [[`${two}.*`, setting ? 'inert' : 'wide']]]);
+      // one `_`: it does not reach it under either reading, for the engine and for the code
+      await root.query(`REVOKE SELECT ON ${two}.* FROM ${roA}`);
+      await root.query(`GRANT SELECT ON ${one}.* TO ${roA}`);
+      [errno, held] = await reads();
+      expect(errno).toBe(DENIED);
+      expect([held.imposed.map((i) => i.kind), held.other, held.dbLevel]).toEqual([['elsewhere'], [], []]);
+    });
+
+    test('a server that does not say how it reads names: the script does nothing', async () => {
+      await root.query(`GRANT SELECT ON ${exact}.* TO ${roA}`);
+      await root.query(`GRANT ALL PRIVILEGES ON ${exact}.* TO ${appA}`);
+      const mute = { threadId: root.threadId, query: (o) => (/partial_revokes/.test(o.sql) ? Promise.resolve([[{ v: null }]]) : root.query(o)) };
+      const before = [await grantsOf(roA), await grantsOf(appA)];
+      await expect(run(true, {}, mute)).resolves.toEqual({ ok: false });
+      expect(verdicts()[0]).toMatch(/^NO-GO — this server did not say how it reads a database name in a GRANT .*Nothing was changed/);
+      expect([await grantsOf(roA), await grantsOf(appA)]).toEqual(before);
     });
   });
 });
