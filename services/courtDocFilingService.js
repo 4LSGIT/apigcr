@@ -58,7 +58,9 @@
  *    courtDocName stateFileName; one spelling per case within the sweep) and
  *    reason named_unfiled. It is not renamed and not moved, dry or live: state
  *    cases have no destination yet. Anything else stays no_stamp, with what
- *    the read saw as its detail;
+ *    the read saw as its detail. A file whose name ALREADY follows that
+ *    pattern (lib/courtDocName parseStateFileName) is not read: its own name
+ *    is the proposal, title_source 'human';
  *  - a stamped proof of claim whose creditor the form did not give: the
  *    creditor it reads with confidence goes into the file name, and the claim
  *    IS then filed (in a live run) — case, claim number and folder still from
@@ -126,6 +128,7 @@ const SKIP_MAX = 5000;
 const CREDITOR_MAX = 60;
 const BOTH_STAMPS = 'a docket stamp and a claims-register stamp both count this file\'s pages, filed the same day';
 const CLAIM_NOT_WHOLE = 'the claims-register stamp does not count this file\'s pages';
+const ALREADY_NAMED = 'the file already has a name in the state-court pattern; it was not read';
 const NO_CREDITOR = 'the claim form\'s creditor line was not read';
 const AI_NO_CREDITOR = 'the AI read gave no creditor it was sure of';
 const AI_UNSURE = 'the AI read could not tell what this is';
@@ -508,7 +511,21 @@ async function readDoc(db, d, doc) {
  * spelling per case once every file is read: finishProposal); else no_stamp
  * with what the read saw. Nothing in the answer can make a federal name.
  */
-async function proposeName(db, d, doc) {
+async function proposeName(db, d, doc, fileName) {
+  // A name that already follows the state convention is a person's (or an
+  // earlier run's) work: it is kept as the proposal and the file is not read —
+  // a second read words the same paper differently, and has dated one differently.
+  const kept = courtDocName.parseStateFileName(fileName);
+  if (kept) {
+    return {
+      plan: {
+        action: 'review', reason: 'named_unfiled', detail: ALREADY_NAMED,
+        title: kept.description, titleSource: 'human', proposedName: fileName,
+        proposal: { kind: 'state', court: null, parties: null, caseNumber: kept.caseNumber, date: kept.date, description: kept.description },
+      },
+      work: {},
+    };
+  }
   const noStamp = (detail) => ({ plan: { action: 'review', reason: 'no_stamp', detail: clip(detail, DETAIL_MAX) }, work: {} });
   const res = await readDoc(db, d, doc);
   if (!res.ok) return noStamp(aiFailed(res.error));
@@ -538,6 +555,7 @@ async function proposeName(db, d, doc) {
  * could be settled for (its only suffix an OCR slip) is no proposal: no_stamp.
  */
 function finishProposal(plan, work, unified) {
+  if (plan.proposedName) return plan;   // kept from the file's own name
   const caseNumber = plan.proposal.caseNumber || (work.rawCase != null ? unified.get(work.rawCase) : null) || null;
   const proposedName = caseNumber
     ? courtDocName.stateFileName({ caseNumberFull: caseNumber, filed: plan.proposal.date, title: plan.proposal.description })
@@ -605,7 +623,7 @@ async function evaluate(db, d, file, { inbox, planned, notices, aiNaming, credit
   if (which.kind === 'both') return review('mixed', BOTH_STAMPS);
   const isClaim = which.kind === 'claim';
   const stamp = isClaim ? which.claim : which.ecf;
-  if (!stamp) return aiNaming ? proposeName(db, d, doc) : review('no_stamp');
+  if (!stamp) return aiNaming ? proposeName(db, d, doc, file.name) : review('no_stamp');
   const docketKey = isClaim ? courtDocName.claimKey(stamp) : courtDocName.docketKey(stamp);
   // A claim stamp that does not count THIS file's pages does not say the file
   // is that claim: a claim attached to an unstamped paper as an exhibit reads

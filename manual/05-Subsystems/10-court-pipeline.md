@@ -313,6 +313,7 @@ read by AI once:
 
 | The read finds | The file becomes |
 |---|---|
+| A file already named `<case no> - <YYMMDD> - <title>.pdf` (a person or an earlier run named it) | `named_unfiled` with its own name as the proposal. **It is not read** — a second read words the same paper differently. |
 | A state-court paper (district, circuit, Court of Appeals) with its case number, date and title plainly printed | `named_unfiled`: a proposed name, `<case no> - <YYMMDD> - <title>.pdf` with the date of the document. **The file is not renamed and not moved** — state cases have no filing destination yet. The proposal is in the review email. |
 | Anything else — a federal paper with no stamp, not a court paper, or a read it is not sure of | `no_stamp`, with a line saying what the read saw ("looks like: …", "not a court document: …") |
 | Nothing (the read failed) | `no_stamp`, and the line says the read failed |

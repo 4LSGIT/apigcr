@@ -75,7 +75,7 @@ body. Governing migrations in `ref/migrations/`.*
   when `court_docs_ai_naming` is exactly `'1'`, once per file per sweep, for a file with no
   stamp and for a claim's missing creditor; its answer is validated strictly and fields
   outside its eight are dropped. A state paper read with confidence becomes
-  `named_unfiled` — `proposedName` (`stateFileName` on `normalizeStateCaseNumber` /
+  `named_unfiled` — a name already in the state pattern (`parseStateFileName`) is kept and not read; else `proposedName` (`stateFileName` on `normalizeStateCaseNumber` /
   `unifyStateCaseNumbers`, one spelling per case WITHIN a sweep) recorded in
   `court_doc_files.filed_name`, the file neither renamed nor moved, dry or live; everything
   else stays `no_stamp` with a `detail`. Neither reason is retryable, so live a file is read

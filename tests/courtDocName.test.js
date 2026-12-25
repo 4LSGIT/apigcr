@@ -442,6 +442,21 @@ describe('claimKey', () => {
 });
 
 describe('state case numbers', () => {
+  test('parseStateFileName: only a name already in the state pattern, with a canonical number and a real date', () => {
+    expect(n.parseStateFileName('99-00697-LT - 261124 - Order Granting Motion for SD.pdf')).toEqual({ caseNumber: '99-00697-LT', date: '2026-11-24', description: 'Order Granting Motion for SD' });
+    expect(n.parseStateFileName('99-00697-LT - 261124 - Order.PDF')).toEqual({ caseNumber: '99-00697-LT', date: '2026-11-24', description: 'Order' });
+    for (const no of [
+      '99-50408 - 025 - Order.pdf', '99-50408 - Cl026 - Proof of Claim - Example Bank.pdf',   // federal names
+      '2099-012345-CH - 261124 - Order.pdf', '99-00697-lt - 261124 - Order.pdf',              // not the canonical number
+      '99-00697-LT - 261340 - Order.pdf', '99-00697-LT - 260230 - Order.pdf',                 // no such day
+      '99-00697-LT - 261124 - 12.pdf', '99-00697-LT - 261124 - Order.docx', '99-00697-LT - 261124 - .pdf',
+      'x 99-00697-LT - 261124 - Order.pdf', 'show_temp.pdf', '', null, undefined, 7,
+    ]) expect(n.parseStateFileName(no)).toBeNull();
+    const t0 = Date.now();
+    n.parseStateFileName(`99-00697-LT - 261124 - ${'a - '.repeat(200000)}.pdf`);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+
   test('normalizeStateCaseNumber: two-digit year, the sequence as printed, the suffix upper-cased', () => {
     expect(n.normalizeStateCaseNumber('2099-012345-CH')).toBe('99-012345-CH');
     expect(n.normalizeStateCaseNumber('99-012345-ch')).toBe('99-012345-CH');

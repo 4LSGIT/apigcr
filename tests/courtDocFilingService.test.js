@@ -1347,6 +1347,42 @@ describe('the AI read of a file with no court stamp', () => {
     expect(svc.RETRYABLE).not.toContain('no_stamp');
   });
 
+  test('a file already named in the state pattern keeps its name as the proposal and is NOT read; other names still are', async () => {
+    const KEPT = '99-012345-CH - 261124 - Order Someone Already Named.pdf';
+    const w = makeWorld({
+      tree: { [INBOX]: [fileEntry('id:K1', KEPT), fileEntry('id:K2', '2099-012345-CH - 261124 - Long Year.pdf'), fileEntry('id:K3', '99-012345-CH - 261340 - No Such Day.pdf')] },
+      texts: { 'id:K1': NO_STAMP_TEXT, 'id:K2': NO_STAMP_TEXT, 'id:K3': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer(),
+    });
+    const out = await run(w);
+    const byId = Object.fromEntries(out.results.map((r) => [r.externalId, r]));
+    expect(byId['id:K1']).toEqual({
+      name: KEPT, externalId: 'id:K1', action: 'review', reason: 'named_unfiled',
+      title: 'Order Someone Already Named', titleSource: 'human', proposedName: KEPT,
+      proposal: { kind: 'state', court: null, parties: null, caseNumber: '99-012345-CH', date: '2026-11-24', description: 'Order Someone Already Named' },
+      detail: 'the file already has a name in the state-court pattern; it was not read', applied: true,
+    });
+    expect(byId['id:K2']).toMatchObject({ reason: 'named_unfiled', titleSource: 'ai', proposedName: PROPOSED });
+    expect(byId['id:K3']).toMatchObject({ reason: 'named_unfiled', titleSource: 'ai', proposedName: PROPOSED });
+    expect(aiCalls(w)).toHaveLength(2);
+    expect(w.storageWrites()).toEqual([]);
+    expect(w.state.files.find((f) => f.inbox_external_id === 'id:K1')).toMatchObject({ status: 'review', reason: 'named_unfiled', filed_name: KEPT, to_path: null, title_source: 'human' });
+  });
+
+  test('the kept name is kept EXACTLY — not rebuilt through the title clean-up', async () => {
+    const KEPT = '99-012345-CH - 261124 - Order on Motion (qrs).pdf';   // cleanTitle would drop the tail
+    const w = makeWorld({ tree: { [INBOX]: [fileEntry('id:K1', KEPT)] }, texts: { 'id:K1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer() });
+    const out = await run(w);
+    expect(out.results[0]).toMatchObject({ reason: 'named_unfiled', proposedName: KEPT });
+    expect(aiCalls(w)).toEqual([]);
+  });
+
+  test('with the read off, an already-named file is no_stamp as every unstamped file is', async () => {
+    const w = makeWorld({ tree: { [INBOX]: [fileEntry('id:K1', '99-012345-CH - 261124 - Order Someone Already Named.pdf')] }, texts: { 'id:K1': NO_STAMP_TEXT }, nameDoc: () => answer() });
+    const out = await run(w);
+    expect(out.results[0]).toMatchObject({ reason: 'no_stamp' });
+    expect(out.results[0].proposedName).toBeUndefined();
+  });
+
   test('a dry run proposes the same and records nothing', async () => {
     const w = makeWorld({ texts: { 'id:F1': NO_STAMP_TEXT }, settings: AI_ON, nameDoc: () => answer() });
     const out = await run(w, { dryRun: true });
