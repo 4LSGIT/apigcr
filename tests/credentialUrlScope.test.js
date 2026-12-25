@@ -518,7 +518,7 @@ function suCall(router, method, urlPath, body, rowsFor) {
         res.on('end', () => { server.close(); resolve({ status: res.statusCode, body: JSON.parse(data || '{}'), db }); });
       });
       req.on('error', (e) => { server.close(); reject(e); });
-      req.write(payload);
+      if (method !== 'GET') req.write(payload);
       req.end();
     });
   });
@@ -595,5 +595,159 @@ describe('checkInternalCredUrl in the automation pages: the port is exact', () =
     expect(otherPort.text).toMatch(/will FAIL at runtime/);
     expect(check(1, 'https://other.example.test/api/x').ok).toBe(false);
     expect(check(7, 'https://other.example.test/api/x').ok).toBe(true);    // not the internal type
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// system_only — a credential reserved for its built-in integration
+// (credentials.system_only, S2 of the automation credential security arc).
+// The real-engine half (the migration, TINYINT as mysql2 returns it) is
+// tests/credentialsSystemOnly.mysql.test.js; these run in CI.
+// ─────────────────────────────────────────────────────────────
+describe('a system-only credential', () => {
+  const reserved = (over = {}) => credRow({ system_only: 1, ...over });
+  // The other doubles here hand back the whole row whatever the SQL asks for,
+  // so a loader that stopped SELECTing the column would read "not set" and
+  // pass. This one returns only the columns the statement names, as MySQL does.
+  const strictDb = (row) => ({ query: async (sql, params) => {
+    const m = /^\s*SELECT([\s\S]+?)FROM credentials WHERE id = \?/.exec(String(sql));
+    if (!m) throw new Error('unscripted: ' + sql);
+    if (Number(params[0]) !== row.id) return [[undefined]];
+    const out = {};
+    for (const c of m[1].split(',').map((x) => x.trim())) { if (!(c in row)) throw new Error('unknown column ' + c); out[c] = row[c]; }
+    return [[out]];
+  } });
+  const fullRow = (over = {}) => ({ refresh_token: null, access_token_expires_at: null, refresh_token_expires_at: null,
+    last_refreshed_at: null, oauth_state: null, oauth_pkce_verifier: null, oauth_last_error: null, oauth_last_error_at: null,
+    refresh_failure_count: 0, ...reserved(over) });
+
+  test('the loader asks the database for the flag (a double that returns only what was selected)', async () => {
+    expect(await ci.loadCredential(strictDb(fullRow()), 10)).toBeNull();
+    expect(await ci.loadCredential(strictDb(fullRow()), 10, { system: true })).toMatchObject({ id: 10, system_only: 1 });
+    expect(await ci.loadCredential(strictDb(fullRow({ system_only: 0 })), 10)).toMatchObject({ id: 10 });
+  });
+
+  test('an oauth2 token is not handed out past the loader either (oauthService.getValidAccessToken)', async () => {
+    const oauthService = require('../services/oauthService');
+    const { encrypt } = require('../lib/credentialCrypto');
+    const row = (over) => fullRow({ type: 'oauth2', config: {}, oauth_status: 'connected', access_token: encrypt('fake-access-token'),
+      access_token_expires_at: new Date(Date.now() + 3600e3), ...over });
+    await expect(oauthService.getValidAccessToken(strictDb(row()), 10)).rejects.toThrow(/Credential 10 not found, or reserved for a built-in integration/);
+    for (const opts of [{}, { system: 1 }, { system: 'true' }, null]) {
+      await expect(oauthService.getValidAccessToken(strictDb(row()), 10, opts)).rejects.toThrow(/reserved for a built-in integration/);
+    }
+    expect(await oauthService.getValidAccessToken(strictDb(row()), 10, { system: true })).toBe('fake-access-token');
+    expect(await oauthService.getValidAccessToken(strictDb(row({ system_only: 0 })), 10)).toBe('fake-access-token');
+    // …and the header builder carries the option through to it.
+    expect(await ci.buildHeadersForCredential(strictDb(row()), 10, `${IN()}/v1/a`)).toStrictEqual({});
+    expect(await ci.buildHeadersForCredential(strictDb(row()), 10, `${IN()}/v1/a`, { system: true })).toEqual({ Authorization: 'Bearer fake-access-token' });
+  });
+
+  test.each([[1], ['1'], [true], [2], ['yes'], [Buffer.from([1])]])('system_only = %p: absent to a caller that is not the system', async (v) => {
+    expect(await ci.loadCredential(dbWith(reserved({ system_only: v })), 10)).toBeNull();
+    expect(await ci.buildHeadersForCredential(dbWith(reserved({ system_only: v })), 10, `${IN()}/v1/a`)).toStrictEqual({});
+    for (const opts of [{}, { system: false }, { system: 1 }, { system: 'true' }, null]) {
+      expect(await ci.loadCredential(dbWith(reserved({ system_only: v })), 10, opts)).toBeNull();
+    }
+  });
+
+  test.each([[0], ['0'], [false], [null], [undefined]])('system_only = %p: an ordinary credential', async (v) => {
+    expect(await ci.loadCredential(dbWith(reserved({ system_only: v })), 10)).toMatchObject({ id: 10 });
+    expect(await ci.buildHeadersForCredential(dbWith(reserved({ system_only: v })), 10, `${IN()}/v1/a`)).toEqual({ 'x-api-key': KEY });
+  });
+
+  test('{ system: true } gets the row and the header — inside the allowed URLs only', async () => {
+    expect(await ci.loadCredential(dbWith(reserved()), 10, { system: true })).toMatchObject({ id: 10, system_only: 1 });
+    expect(await ci.buildHeadersForCredential(dbWith(reserved()), 10, `${IN()}/v1/a`, { system: true })).toEqual({ 'x-api-key': KEY });
+    expect(await ci.buildHeadersForCredential(dbWith(reserved()), 10, `${OUT()}/v1/a`, { system: true })).toStrictEqual({});
+  });
+
+  test('a webhook step naming one fails and sends nothing', async () => {
+    await expect(executeWebhook(dbWith(reserved()), { url: `${IN()}/v1/a`, method: 'GET', credential_id: 10 }))
+      .rejects.toThrow(/credential 10 not found, or reserved for a built-in integration/);
+    expect(inside.seen).toEqual([]);
+  });
+
+  test('an HTTP action naming one fails and sends nothing', async () => {
+    const r = await actionDispatchers.dispatchHttp(
+      { id: 5, url: `${IN()}/v1/a`, method: 'POST', credential_id: 10, headers: null, body_mode: null }, { a: 1 }, dbWith(reserved()));
+    expect(r.status).toBe('failed');
+    expect(r.error).toMatch(/reserved for a built-in integration/);
+    expect(inside.seen).toEqual([]);
+  });
+
+  test('a hook target naming one gets no headers and an error', async () => {
+    const hookService = require('../services/hookService');
+    expect(typeof hookService.buildAuthHeaders).toBe('function');
+    const r = await hookService.buildAuthHeaders({ credential_id: 10, url: `${IN()}/v1/a` }, dbWith(reserved()));
+    expect(r.headers).toStrictEqual({});
+    expect(r.error).toMatch(/reserved for a built-in integration/);
+  });
+
+  describe('POST and PUT /api/credentials', () => {
+    const router = require('../routes/api.credentials');
+    const writes = (db) => db.calls.filter((c) => /^(INSERT INTO|UPDATE) credentials/i.test(c.sql));
+    const rows = (s) => {
+      if (/^SELECT id, name, type, config FROM credentials WHERE id = \?/.test(s)) return [[{ id: 10, name: 'n', type: 'api_key', config: '{}' }]];
+      if (/^SELECT \* FROM credentials WHERE id = \?/.test(s)) return [[{ id: 10, name: 'n', type: 'api_key', config: '{}', allowed_urls: null }]];
+      if (/^INSERT INTO credentials/.test(s)) return [{ insertId: 11 }];
+      if (/^UPDATE credentials/.test(s)) return [{ affectedRows: 1 }];
+      return undefined;
+    };
+    const base = { name: 'n', type: 'api_key', config: { key: KEY }, allowed_urls: ['https://a.test/*'] };
+
+    test.each([[true, 1], [1, 1], [false, 0], [0, 0]])('system_only %p is stored as %p', async (sent, stored) => {
+      const post = await suCall(router, 'POST', '/api/credentials', { ...base, system_only: sent }, rows);
+      expect(post.status).toBe(200);
+      expect(writes(post.db)[0].params[0]).toMatchObject({ system_only: stored });
+      const put = await suCall(router, 'PUT', '/api/credentials/10', { system_only: sent }, rows);
+      expect(put.status).toBe(200);
+      expect(JSON.stringify(writes(put.db)[0].params)).toContain(`"system_only":${stored}`);
+      // the audit row says which way the lock went
+      const audit = put.db.calls.find((c) => /INSERT INTO admin_audit_log/i.test(c.sql));
+      expect(JSON.stringify(audit.params)).toMatch(new RegExp(`fields_changed.*system_only.*system_only\\\\?":${stored}`));
+    });
+
+    test.each([['true'], ['0'], ['on'], [[1]], [{}], [null], [2]])('system_only %p is a 400, nothing written', async (sent) => {
+      const post = await suCall(router, 'POST', '/api/credentials', { ...base, system_only: sent }, rows);
+      expect(post.status).toBe(400);
+      expect(post.body.message).toMatch(/system_only must be true or false/);
+      expect(writes(post.db)).toEqual([]);
+      const put = await suCall(router, 'PUT', '/api/credentials/10', { system_only: sent }, rows);
+      expect(put.status).toBe(400);
+      expect(writes(put.db)).toEqual([]);
+    });
+
+    test('GET (list and single) returns the stored flag — the form reads it from here', async () => {
+      const stored = { id: 10, name: 'n', type: 'api_key', config: '{}', allowed_urls: null, access_token: null, refresh_token: null,
+        access_token_expires_at: null, refresh_token_expires_at: null, last_refreshed_at: null, oauth_status: null,
+        oauth_last_error: null, oauth_last_error_at: null, refresh_failure_count: 0, verbose: 0, system_only: 1, created_at: null, updated_at: null };
+      const onlySelected = (s) => {
+        const m = /^SELECT (.+?) FROM credentials\b/.exec(s);
+        if (!m) return undefined;
+        const out = {};
+        for (const c of m[1].split(',').map((x) => x.trim())) if (c in stored) out[c] = stored[c];
+        return [[out]];
+      };
+      const one = await suCall(router, 'GET', '/api/credentials/10', {}, onlySelected);
+      expect(one.status).toBe(200);
+      expect(one.body.credential).toMatchObject({ id: 10, system_only: 1 });
+      const list = await suCall(router, 'GET', '/api/credentials', {}, onlySelected);
+      expect(list.status).toBe(200);
+      expect(list.body.credentials[0]).toMatchObject({ id: 10, system_only: 1 });
+    });
+
+    test('absent → the column is not written (its default stands)', async () => {
+      const post = await suCall(router, 'POST', '/api/credentials', base, rows);
+      expect(post.status).toBe(200);
+      expect(writes(post.db)[0].params[0]).not.toHaveProperty('system_only');
+    });
+  });
+
+  test('the Connections form reads and sends the flag as a boolean', () => {
+    const src = require('fs').readFileSync(require.resolve('../public/connections.html'), 'utf8');
+    expect(src).toMatch(/id="cred-system-only" type="checkbox" \$\{e\.system_only \? 'checked' : ''\}/);
+    expect(src).toMatch(/system_only: !!E\('cred-system-only'\)\?\.checked/);
+    expect(src).toMatch(/if \(!!top\.system_only !== !!o\.system_only\) body\.system_only = !!top\.system_only;/);
   });
 });

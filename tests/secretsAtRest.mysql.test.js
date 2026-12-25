@@ -74,7 +74,8 @@ d('secrets at rest on real MySQL', () => {
       oauth_status enum('pending_auth','connected','refresh_failed','revoked') DEFAULT NULL,
       oauth_state varchar(64) DEFAULT NULL, oauth_pkce_verifier varchar(128) DEFAULT NULL,
       oauth_last_error text, oauth_last_error_at datetime DEFAULT NULL,
-      refresh_failure_count tinyint unsigned NOT NULL DEFAULT '0', verbose tinyint(1) NOT NULL DEFAULT '0'
+      refresh_failure_count tinyint unsigned NOT NULL DEFAULT '0', verbose tinyint(1) NOT NULL DEFAULT '0',
+      system_only tinyint(1) NOT NULL DEFAULT '0'
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
     await q(`CREATE TABLE hooks (
       id int NOT NULL AUTO_INCREMENT PRIMARY KEY, slug varchar(100) NOT NULL UNIQUE, name varchar(255) NOT NULL,

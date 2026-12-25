@@ -322,11 +322,11 @@ async function executeProxyRequest(req, res, spec) {
     if (!cred) {
       await auditAdminAction(req.db, {
         ...auditBase, status: 'rejected_bad_credential',
-        errorMessage: `Credential ${credentialId} not found`,
+        errorMessage: `Credential ${credentialId} not found, or reserved for a built-in integration`,
         durationMs: Date.now() - started,
         details: detailsBase(),
       });
-      return res.status(400).json({ error: `Credential ${credentialId} not found` });
+      return res.status(400).json({ error: `Credential ${credentialId} not found, or reserved for a built-in integration (system only)` });
     }
 
     // Pre-flight 1: allowed_urls / APP_URL scope check (all types)

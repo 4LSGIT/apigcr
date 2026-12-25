@@ -120,7 +120,7 @@ describe('connections.html — a new Basic credential', () => {
       p.type('cred-basic-user', username);
       p.type('cred-pw-pass', 'fake-pass');
       await p.click(p.E('cred-save'));
-      expect(p.writes()).toEqual([{ url: '/api/credentials', method: 'POST', payload: { name: 'Fresh', type: 'basic', allowed_urls: [], verbose: 0, config: { username, password: 'fake-pass' } } }]);
+      expect(p.writes()).toEqual([{ url: '/api/credentials', method: 'POST', payload: { name: 'Fresh', type: 'basic', allowed_urls: [], verbose: 0, system_only: false, config: { username, password: 'fake-pass' } } }]);
       expect(p.errors).toEqual([]);
     }
   });
@@ -130,3 +130,44 @@ describe('connections.html — a new Basic credential', () => {
     expect(p.E('cred-basic-user').hasAttribute('placeholder')).toBe(false);
   });
 });
+
+// Automation credential security S2 (2026-12-25): the System only box shows what
+// is stored and sends a change only when it changed.
+describe('connections.html — the System only box', () => {
+  afterEach(() => { delete ROW.system_only; });
+
+  test.each([[1, true], [0, false], [undefined, false]])('stored %p renders ticked = %p, and an untouched save sends nothing about it', async (stored, ticked) => {
+    if (stored !== undefined) ROW.system_only = stored;
+    const p = await openExisting();
+    expect(p.E('cred-system-only').checked).toBe(ticked);
+    p.type('cred-allowed', 'https://new.example.test/*');
+    await p.click(p.E('cred-save'));
+    expect(p.writes()).toEqual([{ url: '/api/credentials/5', method: 'PUT', payload: { allowed_urls: ['https://new.example.test/*'] } }]);
+    expect(p.errors).toEqual([]);
+  });
+
+  test('ticking sends true, unticking a stored 1 sends false — nothing else', async () => {
+    let p = await openExisting();
+    await p.click(p.E('cred-system-only'));
+    await p.click(p.E('cred-save'));
+    expect(p.writes()).toEqual([{ url: '/api/credentials/5', method: 'PUT', payload: { system_only: true } }]);
+
+    ROW.system_only = 1;
+    p = await openExisting();
+    await p.click(p.E('cred-system-only'));
+    await p.click(p.E('cred-save'));
+    expect(p.writes()).toEqual([{ url: '/api/credentials/5', method: 'PUT', payload: { system_only: false } }]);
+    expect(p.errors).toEqual([]);
+  });
+
+  test('a new credential with the box ticked is created system only', async () => {
+    const p = await openNew();
+    p.type('cred-name', 'Fresh');
+    p.type('cred-pw-pass', 'fake-pass');
+    await p.click(p.E('cred-system-only'));
+    await p.click(p.E('cred-save'));
+    expect(p.writes()).toHaveLength(1);
+    expect(p.writes()[0].payload).toMatchObject({ name: 'Fresh', system_only: true });
+  });
+});
+

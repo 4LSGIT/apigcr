@@ -112,7 +112,7 @@ async function loadCredentialRow(db, credentialId) {
             access_token_expires_at, refresh_token_expires_at,
             last_refreshed_at, oauth_status, oauth_state,
             oauth_pkce_verifier, oauth_last_error, oauth_last_error_at,
-            refresh_failure_count, verbose
+            refresh_failure_count, verbose, system_only
        FROM credentials WHERE id = ?`,
     [credentialId]
   );
@@ -638,9 +638,19 @@ async function revokeTokens(db, credentialId) {
  * @param {number} credentialId
  * @returns {Promise<string>} decrypted access token
  */
-async function getValidAccessToken(db, credentialId) {
+// opts: { system: true } — the caller is the built-in integration a
+// system-only credential belongs to. Same default as
+// lib/credentialInjection.loadCredential: this function hands out a token
+// without going through that loader (Zoho Sign calls it directly), so it
+// refuses a system-only credential itself. refreshTokens does not — renewal
+// sends the token nowhere but its own provider.
+async function getValidAccessToken(db, credentialId, opts) {
   const cred = await loadCredentialRow(db, credentialId);
   if (!cred) throw new Error(`Credential ${credentialId} not found`);
+  const { isSystemOnly } = require('../lib/credentialInjection'); // lazy require (it requires this module lazily too)
+  if (isSystemOnly(cred) && !(opts != null && opts.system === true)) {
+    throw new Error(`Credential ${credentialId} not found, or reserved for a built-in integration`);
+  }
   if (cred.type !== 'oauth2') throw new Error(`Credential ${credentialId} not oauth2`);
   if (cred.oauth_status !== 'connected') {
     throw new Error(`Credential ${credentialId} not connected (status=${cred.oauth_status})`);

@@ -4393,10 +4393,13 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   firm to its own domains (the key is account-wide — it cannot sit in a tenant's
   data); and an answer to the account-wide daily in/out limits and shared sending
   reputation.
-- **The provider credential is an ordinary Connections credential.** Any webhook
-  step can name it until a "system only" marker exists (the automation-credential
-  security arc owns that; boot note `local/2026-12-24_AUTOMATION_CREDENTIAL_SECURITY_BOOT.md`).
-  When the marker lands, set it on the credential the setting names.
+- **The provider credential is not yet marked system only.** The marker exists
+  (`credentials.system_only`, the System only checkbox on Connections;
+  AI_CONTEXT "System-only credentials"), and until it is set any webhook step
+  can name the credential the `mail_provider_credential_id` setting names. Two
+  steps, in this order: `services/mailProvider/migaduDriver.js` passes
+  `{ system: true }` to `buildHeadersForCredential`; then tick the box on that
+  credential. Ticked first, the provider features stop.
 - **A slow press behind a proxy.** `POST /api/mailboxes/:id/provider-login` holds
   its request open through the sign-in checks and a 15-second pause (minutes at
   worst). The app's host answers from Google directly today; behind a proxy with

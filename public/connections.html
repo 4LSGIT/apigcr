@@ -657,6 +657,7 @@ function blankCred() {
     config: {},
     allowed_urls: [],
     verbose: 0,
+    system_only: 0,
     oauth_status: null,
   };
 }
@@ -701,6 +702,13 @@ function renderCredsEditor(host) {
         <div>
           <textarea id="cred-allowed" placeholder="https://api.example.com/*&#10;https://another.example.com/v1/*">${esc(((e.allowed_urls || [])).join('\n'))}</textarea>
           <div class="helper">One per line. Exact host; <code>*</code> only at the end of the path. Blank allows no URL.</div>
+        </div>
+      </div>
+      <div class="field field-row">
+        <label>System only</label>
+        <div class="checkbox-line">
+          <input id="cred-system-only" type="checkbox" ${e.system_only ? 'checked' : ''}>
+          <span style="color:var(--text-muted); font-size:11.5px;">Reserved for the built-in integration made for it (today: Migadu mail). Workflows, hooks, rules and the API Tester cannot use it. On any other credential this stops whatever uses it.</span>
         </div>
       </div>
       <div class="field field-row" id="cred-verbose-row" style="${e.type === 'oauth2' ? '' : 'display:none;'}">
@@ -1198,6 +1206,7 @@ function readCredFormTopLevel() {
     type: E('cred-type').value,
     allowed_urls: E('cred-allowed').value.split('\n').map(s => s.trim()).filter(Boolean),
     verbose: E('cred-verbose')?.checked ? 1 : 0,
+    system_only: !!E('cred-system-only')?.checked,
   };
 }
 
@@ -1238,6 +1247,7 @@ async function saveCred() {
       body.allowed_urls = top.allowed_urls;
     }
     if ((top.verbose ? 1 : 0) !== (o.verbose ? 1 : 0)) body.verbose = top.verbose;
+    if (!!top.system_only !== !!o.system_only) body.system_only = !!top.system_only;
 
     // Config diff — partial config object containing only changed sub-fields.
     // NOTE: assumes server merges incoming config with existing on PUT.

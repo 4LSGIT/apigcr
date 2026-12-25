@@ -237,4 +237,21 @@ describe('API Tester: follow_redirects under a credential', () => {
     expect(r.body.error).toMatch(/rejected for this URL/);
     expect(outside.seen).toEqual([]);
   });
+
+  // S2 (2026-12-25): a credential marked system_only is not the tester's to use —
+  // a direct request and a saved one alike, and even a superuser.
+  test('a system-only credential is refused: 400, nothing sent, the audit row says why', async () => {
+    credRow.system_only = 1;
+    const r = await send({ method: 'GET', url: `${IN()}/v1/a`, credential_id: 10 });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/Credential 10 not found, or reserved for a built-in integration \(system only\)/);
+    savedRow = { id: 3, name: 'saved', method: 'GET', url: `${IN()}/v1/a`, headers: null, body: null,
+      content_type: null, credential_id: 10, follow_redirects: 1 };
+    const saved = await send({}, '/admin/api-tester/saved/3/run');
+    expect(saved.status).toBe(400);
+    expect(saved.body.error).toMatch(/reserved for a built-in integration/);
+    expect(inside.seen).toEqual([]);
+    expect(audits).toHaveLength(2);
+    for (const a of audits) expect(JSON.stringify(a)).toMatch(/reserved for a built-in integration/);
+  });
 });

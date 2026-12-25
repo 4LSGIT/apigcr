@@ -40,6 +40,12 @@ Each credential lists the addresses its secret may be sent to, one pattern per l
 - A credential whose secret is missing (no token, no key, no username) produces no header, and the step fails.
 - A webhook step, sequence step or scheduled job that names a credential it may not use for its URL **fails without sending anything** — it is not sent without the credential.
 
+### System only
+
+A credential can be marked **System only** (the checkbox on its form; superuser). It is then reserved for the built-in integration made for it, and nothing a person points at a credential can use it: a webhook step, an HTTP action, a hook target and the API Tester all fail with "credential N not found, or reserved for a built-in integration", and nothing is sent. This holds when the step runs, so a step saved before the box was ticked stops too.
+
+Tick it only on a credential whose integration is built to use a system-only credential. On any other credential — Gmail, RingCentral, Dropbox, Calendar — it stops the integration that uses it until the box is cleared.
+
 ### Who may choose a credential
 
 Allowed URLs say where a credential may be sent. **Who** may put one on an automation is a separate rule: it needs the *Manage workflows, sequences and trigger rules* capability (`automations.manage` — admin, IT, superuser; an API key by its scopes).

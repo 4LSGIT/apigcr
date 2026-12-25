@@ -105,6 +105,15 @@ function encryptOauth2ClientSecret(config) {
   return config;
 }
 
+// system_only is a lock, so it is read strictly: true / false / 1 / 0 only.
+// A string, an array or an object is a 400, never "truthy, so on" — or, worse,
+// a typo read as off. Returns 1, 0, or null for anything else.
+function systemOnlyValue(v) {
+  if (v === true || v === 1) return 1;
+  if (v === false || v === 0) return 0;
+  return null;
+}
+
 // LIST — any authenticated user (dropdown source).
 // Returns id/name/type/allowed_urls/timestamps + non-secret oauth status
 // fields. NEVER returns config, access_token, refresh_token, oauth_state,
@@ -116,7 +125,7 @@ router.get('/api/credentials', jwtOrApiKey, async function listCredentials(req, 
               created_at, updated_at,
               oauth_status, last_refreshed_at, refresh_failure_count,
               access_token_expires_at, refresh_token_expires_at,
-              verbose
+              verbose, system_only
          FROM credentials
         ORDER BY name ASC`
     );
@@ -144,7 +153,7 @@ router.get('/api/credentials/:id', superuserOnlyFor(CONN_TOOL), async function g
               oauth_status, last_refreshed_at, refresh_failure_count,
               access_token_expires_at, refresh_token_expires_at,
               oauth_last_error, oauth_last_error_at,
-              verbose
+              verbose, system_only
          FROM credentials WHERE id = ?`,
       [id]
     );
@@ -183,7 +192,7 @@ router.get('/api/credentials/:id', superuserOnlyFor(CONN_TOOL), async function g
 router.post('/api/credentials', superuserOnlyFor(CONN_TOOL), async function createCredential(req, res) {
   const meta = reqMetaForConn(req);
   try {
-    const { name, type, config, allowed_urls, verbose } = req.body;
+    const { name, type, config, allowed_urls, verbose, system_only } = req.body;
     if (!name || !type) {
       return res.status(400).json({ status: 'error', message: 'name and type are required' });
     }
@@ -207,6 +216,11 @@ router.post('/api/credentials', superuserOnlyFor(CONN_TOOL), async function crea
     if (allowed_urls !== undefined) {
       data.allowed_urls = allowed_urls === null ? null : JSON.stringify(allowed_urls);
     }
+    if (system_only !== undefined) {
+      const flag = systemOnlyValue(system_only);
+      if (flag === null) return res.status(400).json({ status: 'error', message: 'system_only must be true or false' });
+      data.system_only = flag;
+    }
     if (verbose !== undefined) {
       data.verbose = verbose ? 1 : 0;
     }
@@ -219,7 +233,7 @@ router.post('/api/credentials', superuserOnlyFor(CONN_TOOL), async function crea
       route: req.originalUrl, method: req.method,
       status: 'success',
       ...meta,
-      details: { credential_id: id, credential_name: name, credential_type: type },
+      details: { credential_id: id, credential_name: name, credential_type: type, ...(data.system_only ? { system_only: 1 } : {}) },
     });
 
     res.json({ status: 'success', id });
@@ -291,6 +305,12 @@ router.put('/api/credentials/:id', superuserOnlyFor(CONN_TOOL), async function u
         ? null
         : JSON.stringify(req.body.allowed_urls);
       fieldsChanged.push('allowed_urls');
+    }
+    if (req.body.system_only !== undefined) {
+      const flag = systemOnlyValue(req.body.system_only);
+      if (flag === null) return res.status(400).json({ status: 'error', message: 'system_only must be true or false' });
+      data.system_only = flag;
+      fieldsChanged.push('system_only');
     }
     if (req.body.verbose !== undefined) {
       data.verbose = req.body.verbose ? 1 : 0;
@@ -394,6 +414,7 @@ router.put('/api/credentials/:id', superuserOnlyFor(CONN_TOOL), async function u
         credential_name: data.name ?? existing.name,
         credential_type: newType,
         fields_changed: fieldsChanged,
+        ...(data.system_only !== undefined ? { system_only: data.system_only } : {}),
       },
     });
 

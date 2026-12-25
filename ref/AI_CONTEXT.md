@@ -3346,6 +3346,24 @@ gmail, dropbox, RC, Quo, AI) do not use `fetchWithCredential` yet —
 `ref/plans.md`. The SU API Tester does, when follow_redirects is on and a
 credential is in the request.
 
+**System-only credentials** (`credentials.system_only`, 2026-12-25): a
+credential reserved for the one built-in integration made for it. The refusal
+is the DEFAULT of the loader — `loadCredential(db, id)` returns null for
+such a row, `buildHeadersForCredential(db, id, url)` returns `{}`, and
+`oauthService.getValidAccessToken(db, id)` (which Zoho Sign calls without the
+loader) throws — so a
+webhook step, HTTP action, hook target, the API Tester and every service
+adapter are refused at RUN time without a check of their own. Only a caller
+that passes exactly `{ system: true }` as the last argument gets the row, and
+it is still held to the allowed URLs. That option is written in code by the
+integration itself — never derived from a request, a step config or a
+setting. Set and cleared on Connections (SU), `POST` / `PUT /api/credentials`
+`system_only` true / false. Ticking it on a credential whose integration does
+not pass the option stops that integration. A new function that hands out a
+credential's secret without the loader applies the same default; the test
+doubles in `tests/credentialUrlScope.test.js` (`strictDb`) return only the
+columns a statement selects, because an unselected flag reads as not set.
+
 **Who may choose a credential** (`lib/credentialUseGate.js`, 2026-12-25):
 naming a credential on an automation needs `automations.manage`. A caller
 without it may save a definition whose credential uses are all already
