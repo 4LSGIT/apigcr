@@ -3022,6 +3022,13 @@ Active surfaces with known next steps.
 
 ## Security cleanups (mostly blocked on legacy frontend retirement)
 
+- **The `yc_pabbly` database account is locked, not dropped** (2026-12-25). It
+  holds every right on tenant 1's schema, from one address, and nothing had
+  logged in as it in the 11 days the server had been up. Locked as the
+  reversible step (`ALTER USER … ACCOUNT UNLOCK` undoes it). If nothing has
+  asked for it by late January 2027, drop it as root. An integration that
+  does need the database gets a new account granted its own tables only.
+
 - **Staff credentials: the three old columns leave `users`** (`lib/userSecrets.js`; AI_CONTEXT §30). The code that stopped naming `password_hash`, `reset_token` and `reset_expires` on `users` must be live, with nothing older still serving. Then, from an up-to-date main: `node scripts/usersCredentialColumnsDrop.js` (CHECK), then `--apply`, then the column-grant query it prints, as root. Its GO closes this entry.
   - **Rolling back:** never to any build before 48a35d0: every one of them takes the hash from `users`, stale by now, and a slice-A build (b8f5222 onward) also copies those stale values over `user_secrets` at its next write, which rolling forward again does not undo. Slice B (48a35d0) is safe until the DROP and not after it: it writes the three columns.
   - The strip and deny lists that name the three stay (`routes/api.firmData.js`, `routes/api.users.js`, `services/resolverService.js`, `lib/caseySqlRules.js`, `lib/internal_functions/db.js`, `lib/internal_functions/users.js`, `lib/reportSchema/manifest.js`): `user_secrets` has columns of the same names, and a list fails closed.

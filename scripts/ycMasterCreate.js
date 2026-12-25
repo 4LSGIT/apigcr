@@ -450,6 +450,12 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
   const wanted = new Set(hosts.map((h) => h.hostname));
   for (const r of hostRows) {
     if (Number(r.tenant_id) === 1 && !wanted.has(r.hostname)) {
+      // A name the front-door stages switched off (`hostname remove`) keeps its
+      // registry row, `off`: it serves nothing, and the app no longer serves
+      // the name, so it is not among the source rows. That is the state those
+      // stages leave, not drift; scripts/frontDoor.js `check` compares the two
+      // tables row by row.
+      if (r.status === 'off') { notes.push(`tenant 1 holds ${r.hostname} (${r.role}) switched off — left alone; \`node scripts/frontDoor.js check\` compares it with the hosts table`); continue; }
       problems.push(`tenant 1 has a host row the source does not: ${r.hostname} (${r.role}, ${r.status}) — not a day-one state; read it before going on`);
     }
   }

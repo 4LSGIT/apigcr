@@ -209,6 +209,19 @@ gated('yc_master on a real engine', () => {
     expect((await run()).ok).toBe(true);
   });
 
+  test('a registry row the front-door stages switched off is a note, not drift; the same row active is still a NO-GO', async () => {
+    await root.query(`INSERT INTO \`${MASTER}\`.tenant_hosts (hostname, tenant_id, role, kind, status) VALUES ('gone.example.test', 1, 'public', 'custom', 'off')`);
+    let r = await run();
+    expect(r).toEqual({ ok: true, applied: 0, pending: 0 });
+    expect(lines.join('\n')).toMatch(/tenant 1 holds gone\.example\.test \(public\) switched off — left alone/);
+    await root.query(`UPDATE \`${MASTER}\`.tenant_hosts SET status = 'active' WHERE hostname = 'gone.example.test'`);
+    r = await run();
+    expect(r.ok).toBe(false);
+    expect(lines.join('\n')).toMatch(/tenant 1 has a host row the source does not: gone\.example\.test/);
+    await root.query(`DELETE FROM \`${MASTER}\`.tenant_hosts WHERE hostname = 'gone.example.test'`);
+    expect((await run()).ok).toBe(true);
+  });
+
   describe('the source rows are the ones the app serves, read the way the app reads them (lib/publicHosts.js)', () => {
     const look = () => script.inspect(root, { masterDb: NOWHERE, sourceDb: SOURCE, slug: '4lsg', platformZone: ZONE, appUrlEnv: null });
     const put = (rows) => root.query(`INSERT INTO \`${SOURCE}\`.\`hosts\` (id, hostname, role, is_primary, status) VALUES ?`, [rows]);
