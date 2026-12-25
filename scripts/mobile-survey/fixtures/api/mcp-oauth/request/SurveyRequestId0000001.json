@@ -10,7 +10,7 @@
     "appHost": "app.example.test"
   },
   "user": { "username": "a.long.staff.username", "email": "a.rather.long.staff.address@a-long-firm-domain.example.test" },
-  "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what you can see." } ],
+  "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." } ],
   "devLater": true,
   "reset": { "inside": true, "refused": false, "fix": null }
 }

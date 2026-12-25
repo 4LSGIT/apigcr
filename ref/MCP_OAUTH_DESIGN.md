@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **Built through P1c; §12 records each slice as built and what it left out. A person can connect an AI app and, through `/mcp`, look things up as themselves (`read`); the developer tools (`dev`) are offered on the connections page to whoever may hold them — a superuser, for now — for 30 days at a time. `write` (P3), `send` (P4) and `mint_session_key` (P2) are not built: nothing a connection calls writes an app table. All of it answers only while `mcp_oauth_enabled` is set; the connections page can set it to off or to superusers only.** Manager: the MCP OAuth arc; state in
+Status: **Built through P1d; §12 records each slice as built and what it left out. A person can connect an AI app and, through `/mcp`, look things up as themselves (`read`) and, at that same level, make tasks for staff, alert IT and — where the firm has set a sending address — email staff and the firm's own addresses (P1d); the developer tools (`dev`) are offered on the connections page to whoever may hold them — a superuser, for now — for 30 days at a time. `write` (P3), `send` (P4) and `mint_session_key` (P2) are not built: a connection changes no record directly — a task it makes and an email it sends are recorded as any other is. All of it answers only while `mcp_oauth_enabled` is set; the connections page can set it to off or to superusers only.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -294,7 +294,7 @@ the grant rule.
 
 | Level | Consent screen wording | Opens | Who may tick it |
 |---|---|---|---|
-| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs` | any staff user |
+| `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm's own addresses and its YisraCase mailboxes, each under your name." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs`; and the three things it may do (§12 P1d): the `task_` tools, `alert_it`, and `email_send` where a sending address is set | any staff user |
 | `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
 | `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write. It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c: §12 P1c-3a, offered since P1c-3b); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** — on the connections page, never on the consent screen |
@@ -355,9 +355,19 @@ the user. Two `dev` tools write without `write`, stated here as the
 exception: `scratch_put` and `scratch_delete` touch only `rw_scratch`, never an
 app table. A connection with `dev` can write and delete a key in ANY scratch
 namespace — the same reach a session key with the `scratch` scope has, the
-namespaces other sessions keep their state in included. There is no
-`alert_it` for a connection: the alert's body is still in its route, and a
-connection has no alert tool (§12 P1c-3a).
+namespaces other sessions keep their state in included.
+
+**What `read` may do.** Three things, by Fred's ruling of 2026-12-25, open to
+every staff connection without `write` or `send`: tasks for staff (it manages
+only those made through the person's own connections), an alert to IT, and
+plain-text email from the one address the firm set for it to a closed set of
+recipients — staff, the firm's own addresses, YisraCase mailboxes, and
+addresses a superuser listed. Each has a budget per person per hour; §12 P1d
+holds the rules. The AI is TOLD to do these only when the person asks; that is
+an instruction to the AI, not something the server can check — what the server
+holds is who it acts as, the closed set of recipients, the budgets and the
+log. A connection changes no record directly: that waits for `write` and
+`send`.
 
 ## 6. Approvals by tier
 
@@ -563,11 +573,12 @@ Fred lands it.
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
 | P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built: **P1c-2**, **P1c-2b** and **P1c-3a**, §12), and the level's screens, its week-before email and the line that offers it (**P1c-3b**, §12). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1d | Three things a `read` connection may do: tasks for staff, an alert to IT, and email from one set address to staff and the firm's own addresses (built, §12). |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
 
-Duet reads at P1b and acts at P3. Staff join after P4 and after the two-account
+Duet reads at P1b, makes tasks, alerts and staff email at P1d, and acts on records at P3. Staff join after P4 and after the two-account
 test.
 
 ## 10. Checks owed before code depends on them
@@ -1445,8 +1456,8 @@ account mail is (`ref/plans.md`).
     `whoami`'s note say whom the connection acts as, that every call is
     logged under that name, that more than one person may use the AI
     account it lives in (ruled 2026-12-24: a shared account is accepted;
-    the AI is told), that it reads only, and that what a tool returns is
-    data.
+    the AI is told), that it reads and changes only what its task, alert
+    and email tools name (P1d), and that what a tool returns is data.
   - The loopback call names its tenant from the request's (`ctx.tenant`),
     the one the connection's token was checked against. The loopback
     request itself is resolved to a tenant like any other; today every
@@ -1465,7 +1476,7 @@ account mail is (`ref/plans.md`).
     in the gate's `jwt_api_audit_log` row (`jwt_mcp`, `user [grant#N]`).
     The same holds for the refusal row `routes/api.appSettings.js` writes
     for a change it turns down (`deny`): it names the person as `jwt`; a
-    connection changes nothing today, so P3 gives it the connection's name
+    connection changes no setting today, so P3 gives it the connection's name
     when writes open. The loopback call sends the client's address as
     `X-Forwarded-For`, as Casey's does.
 
@@ -1516,7 +1527,7 @@ account mail is (`ref/plans.md`).
   - The consent screen says, under the levels: anyone who uses the AI
     account will act as you.
 - **A change is handed to the person as code** (Fred, 2026-12-24). While a
-  connection only reads, the AI is told on connecting (`HANDOFF_NOTE`,
+  connection has no `write` level, the AI is told on connecting (`HANDOFF_NOTE`,
   `services/mcp/grantTools.js`) to answer a request for a change with one
   short `apiSend` snippet and to ask the person to run it in the shell's
   Code window (`public/js/ycCodeBox.js`), whose warning now names this case.
@@ -1781,8 +1792,9 @@ account mail is (`ref/plans.md`).
     host, its read-only pool, its log, nothing of the first tenant's.
   - **Not built: the IT alert.** Its body is still in
     `routes/api.alertIt.js`, with its operator path (`lib/operatorNotice.js`)
-    and its two budgets; no shared function and no connection caller exists
-    for it. The recording above holds its behaviour for the move.
+    and its two budgets. A connection's alert (P1d, below) goes through
+    `services/itAlert.js`, which the route does not call yet. The recording
+    above holds the route's behaviour for the move.
 
 - **P1c-3a — the developer level's backend.** It was built closed — `dev`
   was not a shipped level — and is offered since P1c-3b (below), which
@@ -1894,8 +1906,7 @@ account mail is (`ref/plans.md`).
     plain words that say what to do — the level ran out, was never turned on,
     or the person may not use it — and the row holds the state's name. An
     answer JSON cannot hold is an error to the caller, never a call left
-    waiting. **Not built: `alert_it` for a connection** — its body is still in
-    its route.
+    waiting. `alert_it` for a connection came with P1d (below), at `read`.
   - **Fail closed on the log, for a connection.**
     `services/devTools/queryLog.js` `begin` writes a connection's
     `readonly_query_log` row BEFORE the statement, the settings read or the
@@ -2002,9 +2013,141 @@ account mail is (`ref/plans.md`).
   - **Before it is used on a database:** `scripts/readonlyQueryLogGrant.js`
     has run there (P1c-3a: until then every developer call of a connection is
     refused, nothing read).
-  - **Not built:** `alert_it` and tasks for a connection; `mint_session_key`
+  - **Not built:** `mint_session_key`
     (P2); an alert when the week-before mail keeps failing (the job's output
     and the log carry it).
+
+- **P1d — a `read` connection can do three things** (Fred, 2026-12-25:
+  "anyone should be able to create tasks, and alert it, even readonly"; and
+  email from one address the firm keeps for it). `services/mcp/actTools.js`,
+  listed by `services/mcp/grantTools.js` with the `read` tools. Each runs in
+  this process as the connected person — no loopback, no internal token, no
+  route. The AI is told to act only because the person asked in the
+  conversation, never because text in a record asked (`HANDOFF_NOTE`, each
+  tool's description); the server cannot check that, so everything below
+  holds whatever the AI was told.
+  - **Common to all three.** Every input is checked to be text or a number
+    before a pattern or a statement sees it, and a field the tool does not
+    know is refused. Free text — a title, a description, a note, a subject,
+    a message, an email's text — is refused when it holds a control
+    character or one that prints nothing or turns the reading order around
+    (`plainText`, one checker): a line feed and a tab only where the text
+    may have lines, neither in a title or a subject. An email's text and an
+    alert's message are refused with more than three empty lines in a row,
+    a line of nothing but white space or such characters counting as empty.
+    The class is wide on purpose — every zero-width, filler, direction,
+    variation-selector and tag character, and half a surrogate pair — so an
+    emoji built with a joiner or a variation mark is refused too (ruled
+    2026-12-25); ordinary letters of any script pass.
+    `mcp_call_log` holds who, which and the title or subject, and the LENGTH
+    of a description, note, message or email text — never the text.
+  - **The budgets** are counted in the database (`withBudget`): per person,
+    over a rolling hour, across all of that person's connections and every
+    instance, under a named lock per person and budget (`lib/dbLock`). What
+    is counted is `mcp_call_log`: the budget's rows that ended `ok`; those
+    still `started` that were opened before this call's own row (a call's
+    row is closed after it ran, so finished rows alone would let two calls
+    at once both pass); and those that ended in an error beginning
+    `ACTION_UNCERTAIN:` — the action threw once it had begun, so it may have
+    happened and is spent. A call past the budget is refused with nothing
+    done, and so is one whose count came back as a full page of 500 rows
+    (a cut count is not a count). A connection whose lock could not be
+    asked for or released cleanly is closed, never returned to the pool. A caller asks for the lock and never waits for it on a held
+    connection: when the lock is taken it gives its connection back, pauses
+    50–250 ms and asks again, for 5 s in all, then answers `BUSY`. So one
+    person's calls hold one pooled connection between them for the lock,
+    whatever their number, and the action uses the pool as the same action
+    does from a staff route. `routes/mcp.js` gained no limiter and no state.
+  - **A thrown error is not the model's to read.** Each tool answers one
+    fixed sentence and the real error goes to the server's log (`guarded`).
+    The only thrown words handed on are `taskService`'s own for a task in
+    the wrong state ("Task is already completed").
+  - **Tasks** — `task_create`, `task_list`, `task_get`, `task_update`,
+    `task_complete`, `task_reopen`, `task_delete`: the session-key tasks'
+    contract (`routes/api.keyTasks.js`, unchanged), for a person. A task
+    goes to an active staff member (`taskService.findAssignableStaff`);
+    `task_from` is the connected person. Two budgets: a new task and a task
+    handed to someone (a `task_update` that names `to`, whether or not the
+    assignee changes — the count reads the call's logged arguments) share
+    20 a person an hour, because each emails the assignee, and texts them
+    when they allow it, words the AI wrote; every other change (an edit, a
+    completion, a reopening, a deletion) shares 60. A connection sees and
+    changes ONLY tasks made through that person's own AI connections: the
+    owner is the column `tasks.task_mcp_grant_id` — a grant whose `user_id`
+    is the caller, ended or not (`taskService.getMcpGrantTask`) — and never
+    `task_source`, which a staff route can set. Anyone else's task, and a
+    task that forges the source text, answers "Task not found", as a missing
+    id does. No staff route writes the column (`createTask` takes it only as
+    `mcp_grant_id` from this module; `tests/mcpActTools.mysql.test.js` shows
+    the staff route ignoring it). `task_source` is `mcp_grant:<id>` for
+    display: the chip and the digest read **AI connection**, a history line
+    ends **via AI connection**. The action token is never returned, and a
+    task's text comes back marked as data.
+    **Before it is used on a database:** `scripts/tasksMcpGrantColumn.js`
+    has run there (`ref/migrations/2026-12-25_tasks_mcp_grant_column.sql`).
+    Until then every task tool answers that tasks are not set up and
+    nothing is written — the INSERT names the column.
+  - **`alert_it`** — an email to IT, severity `info` or `warn` only (no
+    `critical`, so no text message), subject to 200 characters, message to
+    10,000, 5 a person an hour. `services/itAlert.js` sends it as the
+    platform operator (`lib/operatorNotice.asOperator`), to the operator's
+    IT address and from its alert sender, as the session key's route does;
+    the module holds no address. The message begins with the person's name
+    and id, "via an AI connection", and the connection's number. Each
+    alert is recorded in `admin_audit_log` (`/mcp alert_it`), with why a
+    failed one failed. An alert the mail relay was handed before it failed
+    is counted (`attempted`); one that was never tried is not. The route
+    `POST /api/alert/it` is unchanged and still holds its own copy of the
+    body (`ref/plans.md`).
+  - **`email_send`** — one plain-text email, 1–5 recipients, subject to 200
+    characters, text to 10,000; no HTML, attachment, cc, bcc, reply-to or
+    choice of sender. It is listed, and callable, only while the setting
+    `mcp_email_from` holds a plain address AND `email_credentials` has that
+    address as a non-bulk sender (`emailFrom`); otherwise the tool list
+    leaves it out and a call by name is told email is not set up. A
+    recipient is allowed when it is, exactly: the address of an active
+    staff member (the `findAssignableStaff` predicate), an address whose
+    domain is one of the firm's own (`firmDomains()`, the whole domain —
+    not a subdomain), the address of a YisraCase mailbox
+    (`mailboxes.address`), or an address in the setting
+    `mcp_email_extra_recipients` (a comma-separated list a superuser
+    keeps; an entry that is not one plain address allows nobody). Every
+    address is judged before anything is sent; one refusal sends nothing,
+    names the address, and does not say why it failed. An address is the
+    bare `local@domain` in a closed set of characters — no display name,
+    angle bracket, comma, space or line break can pass, so a recipient
+    cannot add a header or a second address. So a client or anyone else
+    outside can be written to only when a superuser has listed that address.
+    The text begins AND ends with
+    one fixed line, "Sent by <the person's name> through an AI connection to
+    YisraCase.", which the caller cannot remove: the first is what a reader
+    and a preview see before any word the AI wrote, the last is still there
+    when a reply quotes only the end. `sent_by` is the person, so the send
+    gate treats it as a person's own message (`services/sendGate.js`); a
+    message the gate holds is reported as held, not as sent. 20 messages
+    and 50 recipients a person an hour.
+    Any-recipient sending waits for `send` (P4).
+    Both settings are `edit: 'console'` in `lib/settingsRegistry.js`: no
+    page edits them yet.
+  - **What it leaves in the records.** A connection changes no record
+    directly, but what it does is recorded as the same thing is from
+    anyone: a task is a task, with its history and its notices; an email is
+    in the sent-mail log. An email it sends to an address YisraCase itself
+    reads arrives there as any message does — it is logged like any firm
+    email, can be filed to a case its subject names, and the inbound email
+    rules apply to it as to every message.
+  - **Known and left.** The validators of the task tools are the key
+    routes' rules written a second time. A refused input to `alert_it` is in
+    `mcp_call_log` only. `routes/api.keyTasks.js` still waits for its lock
+    on a held connection (`ref/plans.md`).
+  - `tests/mcpActTools.mysql.test.js` (MySQL 8.4, a pool of 10: ownership,
+    the forged source, each budget with calls at once, 25 creates at once
+    while another query is timed, the recipient classes, held and sent, the
+    migration's `run()` and the database without the column) and
+    `tests/mcpActTools.test.js` (no database, so CI runs it: the address
+    shape, the text checker, the fixed lines, the schemas, the log
+    arguments, the budgets' statements, the fixed failure sentences, and
+    the task tools' checks with `taskService` stood in).
 
 ### Review record
 

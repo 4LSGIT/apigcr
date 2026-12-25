@@ -77,6 +77,16 @@
  *   it. The mutating functions take an optional `logExtra` merged into their
  *   log row (the key routes pass { via: 'session_key', keyId }).
  *
+ * AI-connection tasks (MCP OAuth P1d, ref/MCP_OAUTH_DESIGN.md §12 P1d):
+ *   services/mcp/actTools.js lets a connected AI app create tasks as the
+ *   person it acts for and manage the ones made through THAT PERSON's
+ *   connections. Ownership is the column tasks.task_mcp_grant_id (never
+ *   task_source), written by createTask({ mcp_grant_id }) and read only
+ *   through the *McpGrant* helpers and listTasks({ mcp_user_id }) below. No
+ *   other caller names the column, and updateTask refuses it: nothing changes
+ *   it after the INSERT. On a schema without it (the migration not yet run)
+ *   those statements fail and nothing is created or shown.
+ *
  * HTML escaping:
  *   Every user/machine-supplied value interpolated into the email builders
  *   below goes through htmlEscape(). MIME subject headers do NOT (escaping a
@@ -294,6 +304,7 @@ function sourceLabel(slug) {
   if (!slug) return '';
   const key = /^session_key:(\d+)$/.exec(String(slug));   // D3: a session key's task
   if (key) return `Session key #${key[1]}`;
+  if (/^mcp_grant:\d+$/.test(String(slug))) return 'AI connection';   // MCP OAuth P1d: made through a person's AI connection
   return SOURCE_LABELS[slug] ||
     String(slug).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
@@ -939,6 +950,7 @@ async function listTasks(db, {
   source      = null,
   defer       = null,
   session_key_id = null,   // D3: only this key's tasks (names task_session_key_id — key routes only)
+  mcp_user_id = null,      // P1d: only tasks made through this person's AI connections (names task_mcp_grant_id — the connection's tools only)
   sort_by     = null,
   sort_dir    = 'ASC',
   limit       = 100,
@@ -989,6 +1001,7 @@ async function listTasks(db, {
   }
 
   if (session_key_id != null) { where.push('t.task_session_key_id = ?'); params.push(session_key_id); }
+  if (mcp_user_id != null) { where.push(`t.${MCP_GRANT_OF_USER}`); params.push(mcp_user_id); }
 
   if (assigned_to) { where.push('t.task_to = ?');   params.push(assigned_to); }
   if (assigned_by) { where.push('t.task_from = ?');  params.push(assigned_by); }
@@ -1266,6 +1279,9 @@ async function getTaskHistory(db, taskId) {
  * @param {number}  [opts.session_key_id=null]   D3: the owning session key
  *                                               (tasks.task_session_key_id). The INSERT names
  *                                               the column ONLY when this is given.
+ * @param {number}  [opts.mcp_grant_id=null]     P1d: the AI connection it was made through
+ *                                               (tasks.task_mcp_grant_id). The INSERT names
+ *                                               the column ONLY when this is given.
  * @param {object}  [opts.log_extra=null]        merged into the 'created' log row's data.
  *
  * @returns {Promise<{task_id:number, action_token:string, action_url:string}>}
@@ -1289,6 +1305,7 @@ async function createTask(db, {
   send_assignment_email = true,
   schedule_reminders    = true,
   session_key_id        = null,
+  mcp_grant_id          = null,
   log_extra             = null
 }) {
   // These five are the CALLER's input, not a server fault: each carries
@@ -1333,12 +1350,16 @@ async function createTask(db, {
   // D3: the owning key's column rides only when there is one — so every other
   // caller's INSERT is byte-identical to before and survives a schema without it.
   const keyed = session_key_id != null;
+  // P1d: the same for an AI connection's column. Its id must be a real grant id: sql_mode is not strict, so
+  // anything else would be stored as 0 or NULL without an error — a task nobody owns, or the wrong owner.
+  const granted = mcp_grant_id != null;
+  if (granted && !(Number.isSafeInteger(mcp_grant_id) && mcp_grant_id > 0)) throw new TypeError('createTask: mcp_grant_id must be a grant id');
   const [result] = await db.query(
     `INSERT INTO tasks
        (task_from, task_to, task_title, task_desc, task_start, task_due,
         task_notification, task_source, task_status, task_date, task_last_update,
-        task_link, task_link_type, task_link_id, task_action_token${keyed ? ', task_session_key_id' : ''})
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?${keyed ? ', ?' : ''})`,
+        task_link, task_link_type, task_link_id, task_action_token${keyed ? ', task_session_key_id' : ''}${granted ? ', task_mcp_grant_id' : ''})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?, ?${keyed ? ', ?' : ''}${granted ? ', ?' : ''})`,
     [
       taskFrom, to, title, desc,
       start || null, due || null,
@@ -1349,7 +1370,8 @@ async function createTask(db, {
       link_type,
       link_id != null ? String(link_id) : null,
       actionToken,
-      ...(keyed ? [session_key_id] : [])
+      ...(keyed ? [session_key_id] : []),
+      ...(granted ? [mcp_grant_id] : [])
     ]
   );
 
@@ -1667,6 +1689,22 @@ async function countRecentSessionKeyTasks(db, rootKeyId) {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
+// AI-CONNECTION TASKS (MCP OAuth P1d) — ownership
+// ─────────────────────────────────────────────────────────────────────────────
+
+// "made through one of THIS PERSON's AI connections" — any of them, ended or not; bind the users.user.
+// The column, never task_source: a task whose source merely says mcp_grant:… has no owner here.
+const MCP_GRANT_OF_USER = 'task_mcp_grant_id IN (SELECT g.id FROM mcp_grants g WHERE g.user_id = ?)';
+
+/** One task made through this person's AI connections (shaped like getTask), or null — someone else's and missing look alike. */
+async function getMcpGrantTask(db, taskId, userId) {
+  const [[own]] = await db.query(
+    `SELECT task_id FROM tasks WHERE task_id = ? AND ${MCP_GRANT_OF_USER} LIMIT 1`, [taskId, userId]);
+  return own ? getTask(db, taskId) : null;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
 // EXPORTS
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1685,6 +1723,7 @@ module.exports = {
   getSessionKeyTask,
   findAssignableStaff,
   countRecentSessionKeyTasks,
+  getMcpGrantTask,
   notifyAssignment, // Follow-ups F4: Make task sends it after its own commit
   scheduleDueReminder,
   cancelDueReminder,

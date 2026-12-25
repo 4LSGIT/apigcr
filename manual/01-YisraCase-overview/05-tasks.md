@@ -88,6 +88,11 @@ A key can only assign to active staff, and it can see and change only the
 tasks it created — nobody else's. Everyone in the app can still work on the
 task as normal.
 
+A task made through a person's [AI connection](../08-Admin-Tools/14-ai-connections.md)
+is marked the same way: the robot chip reads **AI connection**, **Assigned
+by** is that person, and each line of its history ends **via AI
+connection**.
+
 ---
 
 ## The Task UI

@@ -206,6 +206,8 @@ const INVENTORY = {
   'services/phoneCommsService.js': [{ v: 'PASS', fn: 'sendSms', re: /\{\s*sentBy\s*\}/, why: 'comms hub SMS: the route\'s sender' }],
   'services/portalAuthService.js': [A('sendSms', 'portal login code'), A('sendEmail', 'portal login code')],
   'services/portalCallbackService.js': [A('sendSms', 'callback cancel notice'), A('sendEmail', 'callback cancel notice')],
+  'services/itAlert.js': [A('sendEmail', 'IT alert from an AI connection (MCP OAuth P1d): an alert is not a person\'s mail, whoever asked for it')],
+  'services/mcp/actTools.js': [{ v: 'STAFF', fn: 'sendEmail', re: /sent_by:\s*c\.userId\b/, why: 'email_send (MCP OAuth P1d): the person the AI connection acts as — callerOf(ctx), the gate\'s own user id' }],
   'services/taskService.js': [A('sendEmail', 'task assigned'), A('sendSms', 'task assigned'), A('sendEmail', 'task completed (carries the assignee\'s note; still a system notice)')],
 };
 // The send services themselves and the adapters define, not call.
@@ -284,6 +286,7 @@ describe('the caller inventory', () => {
       'services/apptService.js': ['appt confirmation: reply', 'appt confirmation: reply'],
       'services/courtDocDigestService.js': ['court documents review email, from automations@: staff'],
       'services/esignSendService.js': ['e-sign recall notice: Number(createdBy) > 0 ? reply : automated'],
+      'services/itAlert.js': ['IT alert from an AI connection (MCP OAuth P1d): an alert is not a person\'s mail, whoever asked for it: later'],
       'services/mailbox/mailboxScheduledSendService.js': ['scheduled-send failure notice: reply'],
       'services/mcpOauthNotice.js': ['new AI-app connection: the user: reply'],
       'services/portalAuthService.js': ['portal login code: reply', 'portal login code: reply'],
@@ -309,7 +312,7 @@ describe('the caller inventory', () => {
 
   test('the scan sees the calls a grep sees (the scanner is not blind): 87 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(87);   // (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(89);   // (+2 MCP OAuth P1d: a connection's IT alert and its email_send) (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     // 'null' (a send that states nothing) had one user, the legacy /ringcentral shims, deleted 2026-12-24;
     // a new row with v: null is a ruling to record here, never a default.

@@ -535,6 +535,7 @@ function sourceLabel(slug) {
   if (!slug) return '';
   const key = /^session_key:(\d+)$/.exec(String(slug));   // D3: a session key's task
   if (key) return `Session key #${key[1]}`;
+  if (/^mcp_grant:\d+$/.test(String(slug))) return 'AI connection';   // MCP OAuth P1d: made through a person's AI connection
   return SOURCE_LABELS[slug] ||
     String(slug).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
@@ -928,6 +929,7 @@ async function viewTask(taskId) {
       if (h.action === 'deleted' && x.previous_status) label += ` <span class="tk-id">(was ${esc(x.previous_status)})</span>`;
       if (x.via === 'email_link') label += ' <span class="tk-id">via email link</span>';
       if (x.via === 'session_key') label += ` <span class="tk-id">via session key #${esc(x.keyId)}</span>`;
+      if (x.via === 'mcp_grant') label += ` <span class="tk-id">via AI connection</span>`;
       return `<div class="tk-hist-row"><span class="tk-hist-date">${when}</span><strong>${label}</strong> — ${esc(who)}</div>` +
         (h.note ? `<div class="tk-hist-note">${esc(h.note)}</div>` : '');
     }).join('');

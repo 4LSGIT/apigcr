@@ -165,7 +165,7 @@ router.post("/mcp", mcpAuth, async (req, res) => {
   // 2025-06-18 dropped batching and Claude Code sends none. One message per request.
   if (Array.isArray(req.body)) return res.status(400).json({ jsonrpc: '2.0', error: { code: -32600, message: 'One JSON-RPC message per request — batches are not accepted' }, id: null });
   const server = new Server(SERVER_INFO, { capabilities: { tools: {} }, ...(grant ? { instructions: grantTools.instructionsFor(req.auth) } : {}) });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: grant ? grantTools.definitionsFor(req.auth) : mcpTools.definitionsFor(req.auth) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: grant ? grantTools.definitionsFor(req.auth, await grantTools.readyFor(grantCtx(req))) : mcpTools.definitionsFor(req.auth) }));
   server.setRequestHandler(CallToolRequestSchema, async (r) => (grant
     ? grantTools.callFor(req.auth, grantCtx(req), r.params.name, r.params.arguments)
     : mcpTools.callFor(req.auth, toolCtx(req), r.params.name, r.params.arguments)));

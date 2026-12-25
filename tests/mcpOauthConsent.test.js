@@ -179,6 +179,13 @@ describe('the consent routes', () => {
   });
 
   // ── what the pane is shown ────────────────────────────────────────────────
+  test('the mobile survey draws the pane with the words the route sends: its fixture holds the read level word for word', () => {
+    const fixture = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../scripts/mobile-survey/fixtures/api/mcp-oauth/request/SurveyRequestId0000001.json'), 'utf8'));
+    const { LEVEL_TEXT } = require('../routes/api.mcpOauthConsent')._test;
+    expect(fixture.levels).toEqual([{ id: 'read', ...LEVEL_TEXT.read }]);
+    expect(LEVEL_TEXT.read.text.length).toBeGreaterThan(200);
+  });
+
   test('GET: the verified return address, the app, the levels on offer, the person — and nothing is spent', async () => {
     const r = await show();
     expect(r.status).toBe(200);
@@ -187,7 +194,7 @@ describe('the consent routes', () => {
       status: 'ok',
       request: { redirectUri: CB, clientHost: 'ai.example.test', clientId: CLIENT, clientName: 'Example AI', loopbackOnly: false, secondsLeft: 540, appHost: APP },
       user: { username: 'staff.person', email: 'staff.person@outside.example.test' },
-      levels: [{ id: 'read', label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see.' }],
+      levels: [{ id: 'read', label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm\'s own addresses and its YisraCase mailboxes, each under your name.' }],
       reset: { inside: false, to: 'staff.person@outside.example.test', refused: false, fix: null },
       devLater: false,                                             // the app did not ask for developer tools (tests/mcpDevConsent.test.js holds the rest)
     });

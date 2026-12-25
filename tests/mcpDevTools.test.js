@@ -54,7 +54,8 @@ const TOK = { su: made('A'), staff: made('B'), lapsed: made('C'), removed: made(
 const flat = (sql) => String(sql).replace(/\s+/g, ' ').trim();
 
 const DEV_TOOLS = ['readonly_sql', 'settings_read', 'scratch_get', 'scratch_put', 'scratch_delete', 'casey_review_list', 'casey_review_chat'];
-const READ_TOOLS = ['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read'];
+const READ_TOOLS = ['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read',
+  'task_create', 'task_list', 'task_get', 'task_update', 'task_complete', 'task_reopen', 'task_delete', 'alert_it'];   // P1d: what a read connection may do; email_send only while it is set up (not here)
 const NOT_LOGGED = 'This call could not be logged, so it was not run. Try again; if it keeps failing, tell IT.';
 
 const SQL = {
@@ -264,7 +265,7 @@ describe('the developer level\'s tools, through /mcp', () => {
       expect(sql.inputSchema.properties.maxRows.maximum).toBe(5000);
       const me = data(await call('whoami'));
       expect([me.connection.levels, me.tools]).toEqual([['read', 'dev'], [...READ_TOOLS, ...DEV_TOOLS]]);
-      expect(me.note).toMatch(/changes nothing but scratch notes \(scratch_put, scratch_delete\)\. The developer level is open on it/);
+      expect(me.note).toMatch(/changes nothing but tasks \(the task_ tools\), an alert to IT \(alert_it\) and scratch notes \(scratch_put, scratch_delete\) — each only because the person asked in this conversation\. The developer level is open on it/);
       const init = await send(rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'jest', version: '0' } }));
       expect(init.json.result.instructions).toMatch(/The developer level is open on it: readonly_sql reads the whole database and every statement is logged/);
     });

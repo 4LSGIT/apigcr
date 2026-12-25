@@ -102,7 +102,7 @@ const consentLimited = makeLimiter(60 * 1000, 30);
 
 // What each level means, in the words the pane shows (§5).
 const LEVEL_TEXT = Object.freeze({
-  read: { label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see.' },
+  read: { label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see. It can also make tasks for staff (whoever gets a task is emailed, and texted if they allow texts), alert IT and, where the firm has set it up, email staff, the firm\'s own addresses and its YisraCase mailboxes, each under your name.' },
 });
 
 const GONE = 'This sign-in request has expired or was already answered. Start again from your AI app.';

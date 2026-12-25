@@ -848,6 +848,7 @@ ref/migrations/2026-12-24_users_password_version.sql
 ref/migrations/2026-12-24_yc_master_provisioning_ledger.sql
 ref/migrations/2026-12-25_credentials_system_only.sql
 ref/migrations/2026-12-25_readonly_query_log_grant.sql
+ref/migrations/2026-12-25_tasks_mcp_grant_column.sql
 ref/migrations/S1_notes_migration.sql
 ref/migrations/documents_s1.sql
 ref/migrations/documents_s2.sql
@@ -1312,6 +1313,7 @@ scripts/storageSeamD3d3Drop.js
 scripts/supportReplyColumns.js
 scripts/sweep_validate_live.js
 scripts/taskEmailModeMigrate.js
+scripts/tasksMcpGrantColumn.js
 scripts/tenants.js
 scripts/test_availability.js
 scripts/test_court_revert.js
@@ -1499,6 +1501,7 @@ services/ingestRuleChangeLog.js
 services/ingestRulePreviewService.js
 services/intakeService.js
 services/issueReportService.js
+services/itAlert.js
 services/leadsService.js
 services/logService.js
 services/mailEventService.js
@@ -1514,6 +1517,7 @@ services/mailbox/mailboxScheduledSendService.js
 services/mailbox/mailboxSendService.js
 services/mailboxLoginService.js
 services/mailboxService.js
+services/mcp/actTools.js
 services/mcp/grantTools.js
 services/mcp/tools.js
 services/mcpOauthNotice.js
@@ -2400,6 +2404,8 @@ tests/manualsRoute.test.js
 tests/mapperRules.test.js
 tests/mascotSkins.test.js
 tests/masterCredentials.test.js
+tests/mcpActTools.mysql.test.js
+tests/mcpActTools.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
 tests/mcpConnectionsPane.test.js
