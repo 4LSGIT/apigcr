@@ -4,6 +4,9 @@
 //
 //   GET  /api/mcp-oauth/request/:id   what the consent pane shows
 //   POST /api/mcp-oauth/consent       { request, approve, levels, resetRiskAck }
+//   POST /api/mcp-oauth/consent-dev   { grant } — tick, or tick again, the
+//                                     developer level on one's own connection
+//                                     (INERT until the level ships: below)
 //
 // The pane (public/mcpConnect.html) runs inside the shell, so the staff login
 // rides apiSend. Both routes take a staff JWT from a REAL login only: no
@@ -23,6 +26,31 @@
 //     ordinary staff must tick the acknowledgement (recorded on the grant);
 //     a superuser is REFUSED until their address is an outside one (R7);
 //   - `approve` and `resetRiskAck` are real booleans.
+//
+// THE DEVELOPER LEVEL never comes through /consent: its tick is consent-dev's
+// alone, whatever lib/mcpLevels.js lists (CONSENT_LEVELS leaves it out), so
+// shipping the level cannot open it to a plain consent. consent-dev's rules,
+// each tested by name (tests/mcpDevConsent.test.js):
+//   - everything consentGate asks: the setting, a real staff login (no
+//     machine key, no View-as, no connection's own token), the fresh row;
+//   - while `dev` is not a shipped level the route is INERT: it answers what
+//     /consent answers for a level that has not shipped (400 bad_request,
+//     the same sentence), before the body is read, and writes nothing;
+//   - the person may hold the level NOW (lib/mcpLevels.mayHoldDev, the row);
+//   - `grant` is a whole number in the body — never text, never a list — and
+//     names one of the caller's OWN connections, live, made on this host;
+//   - the reset-address rule (R7, extended): refused while the forgotten-
+//     password link would be mailed to an address YisraCase reads;
+//   - the password step-up, from the CURRENT password — the same token and
+//     the same test a superuser's consent takes, asked after every other
+//     refusal. services/mcpOauthTokens.tickDev has the last word, under its
+//     locks. SU_STEPUP=0 lifts it with every other step-up; the sign-in's
+//     password version is then what is checked.
+// It is mounted as a staff route, like /consent, not superuserOnlyFor(…): that
+// chain would ask for the password before any of the refusals above, judges
+// the role from a token up to 24 h old, and takes a step-up made under an
+// older password. The grant rule and Casey are closed to it by its path
+// (/api/mcp-oauth/, lib/mcpGrantRule.js OWN_ROUTES, lib/caseySensitivity.js).
 //
 // Answers are JSON, never a redirect (apiSend refuses redirects). The ONE 401
 // of our own is a superuser's password step-up (`elevation_required`), which
@@ -46,6 +74,11 @@ const clients = require('../lib/mcpOauthClients');
 const svc = require('../services/mcpOauthService');
 const tokens = require('../services/mcpOauthTokens');
 const { appHostOf, LEVELS_SHIPPED } = require('./mcpOauth');
+const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
+
+// What /consent may grant: the shipped levels, never `dev` (its own route, below).
+const CONSENT_LEVELS = Object.freeze(LEVELS_SHIPPED.filter((l) => l !== mcpLevels.DEV));
+const NOT_SHIPPED = `levels must be one or more of: ${CONSENT_LEVELS.join(', ')}`;
 
 const staff = requireAuth({ audience: 'staff' });
 
@@ -62,6 +95,10 @@ const SIGN_IN_AGAIN = 'Your password has changed since you signed in. Sign out o
 const RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
   + 'A superuser may connect an AI app only when that link goes somewhere outside the firm\'s mail. '
   + 'Add a recovery address under My Settings → Password recovery, then start again from your AI app.';
+const DEV_RESET_FIX = 'Your forgotten-password link is emailed to an address YisraCase itself reads. '
+  + 'The developer level may be turned on only when that link goes somewhere outside the firm\'s mail. '
+  + 'Add a recovery address under My Settings → Password recovery, then try again.';
+const NO_CONNECTION = 'No such connection.';
 
 function fail(res, status, code, message) {
   return res.status(status).json({ status: 'error', code, message });
@@ -85,6 +122,16 @@ async function audit(req, status, details) {
 // The link goes to the recovery address when one is set, else the staff
 // address; the test and its fail-closed rule are lib/resetAddress.js.
 const resetLandsInside = (db, user) => landsInside(db, resetAddressOf(user));
+
+/**
+ * The users.password_version the request's step-up was checked against, or
+ * null (none, not this person's, expired) — asked in ONE place for both
+ * routes that need the password behind them to be the current one.
+ */
+function elevatedVersion(req, userId, needsStepup) {
+  const elevated = needsStepup ? elevationPasswordVersion(req.headers['x-su-elevation'], userId, req.tenant) : null;
+  return elevated;
+}
 
 /**
  * Shared front of both routes. → { host, mode, user } | null (answered).
@@ -130,7 +177,7 @@ router.get('/api/mcp-oauth/request/:id', staff, async (req, res, next) => {
         appHost: r.host,
       },
       user: { username: gate.user.username, email: gate.user.email || null },
-      levels: LEVELS_SHIPPED.map((id) => ({ id, ...(LEVEL_TEXT[id] || { label: id, text: '' }) })),
+      levels: CONSENT_LEVELS.map((id) => ({ id, ...(LEVEL_TEXT[id] || { label: id, text: '' }) })),
       reset: { inside, to: resetAddressOf(gate.user) || null, refused: inside && rowIsSuperuser(gate.user), fix: inside && rowIsSuperuser(gate.user) ? RESET_FIX : null },
     });
   } catch (err) { next(err); }
@@ -146,9 +193,9 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     if (typeof b.approve !== 'boolean') return fail(res, 400, 'bad_request', 'approve must be true or false');
     const userId = user.user;
     const levels = b.levels;
-    if (b.approve && (!Array.isArray(levels) || !levels.length || levels.length > LEVELS_SHIPPED.length
-      || new Set(levels).size !== levels.length || !levels.every((l) => typeof l === 'string' && LEVELS_SHIPPED.includes(l)))) {
-      return fail(res, 400, 'bad_request', `levels must be one or more of: ${LEVELS_SHIPPED.join(', ')}`);
+    if (b.approve && (!Array.isArray(levels) || !levels.length || levels.length > CONSENT_LEVELS.length
+      || new Set(levels).size !== levels.length || !levels.every((l) => typeof l === 'string' && CONSENT_LEVELS.includes(l)))) {
+      return fail(res, 400, 'bad_request', NOT_SHIPPED);
     }
     // What is being answered, read before it is spent: for the host check
     // here (the service repeats it under its lock), the audit row, the email.
@@ -197,7 +244,7 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
     // answered like a missing one, so the dialog asks again); anyone else's
     // is the sign-in's. The service has the last word, under its lock.
     const needsStepup = rowIsSuperuser(user) && stepupEnabled();
-    const elevated = needsStepup ? elevationPasswordVersion(req.headers['x-su-elevation'], userId, req.tenant) : null;
+    const elevated = elevatedVersion(req, userId, needsStepup);
     if (needsStepup && (elevated === null || elevated !== (Number(user.password_version) || 0))) {
       await audit(req, 'consent_refused', { reason: elevated === null ? 'no_elevation' : 'stale_elevation', host });
       return res.status(401).json({ error: 'Confirm your password to connect an AI app.', code: 'elevation_required' });
@@ -219,5 +266,64 @@ router.post('/api/mcp-oauth/consent', staff, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── the developer level: tick, or tick again (P1c-3a) ───────────────────────
+router.post('/api/mcp-oauth/consent-dev', staff, async (req, res, next) => {
+  try {
+    const gate = await consentGate(req, res);
+    if (!gate) return;
+    const { host, user } = gate;
+    // Not shipped → inert: /consent's own answer for a level that has not shipped, and nothing else happens.
+    if (!mcpLevels.isShipped(mcpLevels.DEV)) return fail(res, 400, 'bad_request', NOT_SHIPPED);
+    const userId = user.user;
+    if (!mcpLevels.mayHoldDev(user)) {
+      await audit(req, 'dev_refused', { reason: 'not_allowed', host });
+      return fail(res, 403, 'dev_not_allowed', 'Your account may not turn on the developer level.');
+    }
+    // A request value is checked for what it is before it is compared or bound: a whole number, nothing else.
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const grantId = b.grant;
+    if (typeof grantId !== 'number' || !Number.isSafeInteger(grantId) || grantId < 1 || grantId > 2147483647) return fail(res, 400, 'bad_request', 'grant must be the connection\'s number');
+    const mine = await tokens.ownGrant(req.db, grantId, userId);
+    if (!mine) return fail(res, 404, 'not_found', NO_CONNECTION);   // someone else's reads the same as none
+    if (mine.ended) return fail(res, 409, 'connection_ended', 'This connection has ended. Connect the AI app again, then turn the developer level on.');
+    if (mine.host !== host) return fail(res, 409, 'wrong_host', `This connection was made on ${mine.host}. Open YisraCase there.`);
+
+    if (await resetLandsInside(req.db, user)) {
+      await audit(req, 'dev_refused', { reason: 'reset_address', grant_id: grantId, host });
+      return fail(res, 403, 'reset_address', DEV_RESET_FIX);
+    }
+
+    // The password step-up, from the CURRENT password, after every refusal above (see /consent).
+    const needsStepup = stepupEnabled();
+    const elevated = elevatedVersion(req, userId, needsStepup);
+    if (needsStepup && (elevated === null || elevated !== (Number(user.password_version) || 0))) {
+      await audit(req, 'dev_refused', { reason: elevated === null ? 'no_elevation' : 'stale_elevation', grant_id: grantId, host });
+      return res.status(401).json({ error: 'Confirm your password to turn on the developer level.', code: 'elevation_required' });
+    }
+    const passwordVersion = needsStepup ? elevated : (Number.isInteger(req.auth.passwordVersion) ? req.auth.passwordVersion : 0);
+
+    const out = await tokens.tickDev(req.db, { grantId, userId, host, passwordVersion });
+    if (!out.ok) {
+      await audit(req, 'dev_refused', { reason: out.reason, grant_id: grantId, host });
+      if (out.reason === 'not_shipped') return fail(res, 400, 'bad_request', NOT_SHIPPED);
+      if (out.reason === 'not_found') return fail(res, 404, 'not_found', NO_CONNECTION);
+      if (out.reason === 'grant_revoked' || out.reason === 'jwt_version') return fail(res, 409, 'connection_ended', 'This connection has ended. Connect the AI app again, then turn the developer level on.');
+      if (out.reason === 'host_mismatch') return fail(res, 409, 'wrong_host', 'This connection was made on another YisraCase address. Open YisraCase there.');
+      if (out.reason === 'not_allowed') return fail(res, 403, 'dev_not_allowed', 'Your account may not turn on the developer level.');
+      if (out.reason === 'password_changed') return fail(res, 403, 'sign_in_again', 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then try again.');
+      return fail(res, 403, 'not_authorized', 'Your account may not connect an AI app.');
+    }
+    await audit(req, out.renewed ? 'dev_reticked' : 'dev_ticked', { grant_id: out.grantId, expires_at: out.expiresAt, client_id: mine.clientId, redirect_uri: mine.redirectUri, host });
+    // Post-commit, not awaited: a mail failure must not undo the tick. A widening is told like a new connection (§5).
+    try {
+      require('../services/mcpOauthNotice').notifyNewGrant(req.db, {
+        grantId: out.grantId, userId, username: user.username, email: user.email || null,
+        clientId: mine.clientId, clientName: mine.clientName, redirectUri: mine.redirectUri, levels: [mcpLevels.DEV], host, widened: true,
+      });
+    } catch (err) { console.error('[mcpOauth] developer-level email failed:', err && err.message); }
+    return res.json({ status: 'ok', grant: out.grantId, level: mcpLevels.DEV, expiresAt: out.expiresAt, renewed: out.renewed });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
-module.exports._test = { LEVEL_TEXT, RESET_FIX, GONE, SIGN_IN_AGAIN };
+module.exports._test = { LEVEL_TEXT, RESET_FIX, DEV_RESET_FIX, GONE, SIGN_IN_AGAIN, CONSENT_LEVELS, NOT_SHIPPED };

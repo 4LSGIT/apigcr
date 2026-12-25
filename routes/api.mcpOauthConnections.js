@@ -10,6 +10,14 @@
  *                                              for a stepped-up superuser
  *   PUT  /api/mcp-oauth/settings               the switch and the two approved
  *                                              lists (stepped-up superuser)
+ *   POST /api/mcp-oauth/connections/:id/levels/:level/remove
+ *                                              narrow one's OWN connection by a
+ *                                              level (P1c-3a: `dev` only, and
+ *                                              404 until that level ships). No
+ *                                              password: taking access away is
+ *                                              always safe. Turning it back on
+ *                                              is consent-dev's, with the
+ *                                              step-up (routes/api.mcpOauthConsent.js).
  *
  * WHO: a real staff login only. The gate takes no machine key
  * (requireAuth staff, no allowApiKey); pageGate refuses View-as and re-reads
@@ -46,6 +54,10 @@ const clients = require('../lib/mcpOauthClients');
 const svc = require('../services/mcpOauthService');
 const tokens = require('../services/mcpOauthTokens');
 const { appHostOf } = require('./mcpOauth');
+const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
+
+// The levels a person may take off a connection here. `read` is not one: a connection with no level is ended, not narrowed.
+const NARROWABLE = Object.freeze([mcpLevels.DEV]);
 
 const staff = requireAuth({ audience: 'staff' });
 
@@ -140,6 +152,20 @@ router.post('/api/mcp-oauth/connections/:id/revoke', staff, async (req, res, nex
     if (!r.ok) return fail(res, 404, 'not_found', 'No such connection.');
     if (!r.already) await audit(req, 'grant_revoked', { grant: r.grantId, user: r.userId, reason: r.userId === gate.user.user ? 'user' : 'admin' });
     return res.json({ status: 'ok', id: r.grantId, already: r.already });
+  } catch (err) { return next(err); }
+});
+
+// Narrow one's own connection. req.params are text; the level is matched against a fixed list.
+router.post('/api/mcp-oauth/connections/:id/levels/:level/remove', staff, async (req, res, next) => {
+  try {
+    const gate = await pageGate(req, res);
+    if (!gate) return;
+    const level = NARROWABLE.find((l) => l === req.params.level);
+    if (!level || !mcpLevels.isShipped(level) || !ID_RE.test(req.params.id)) return fail(res, 404, 'not_found', 'No such connection or level.');
+    const r = await tokens.removeLevel(req.db, { grantId: Number(req.params.id), userId: gate.user.user, level });
+    if (!r.ok) return fail(res, 404, 'not_found', 'No such connection or level.');
+    if (!r.already) await audit(req, 'level_removed', { grant: r.grantId, level });
+    return res.json({ status: 'ok', id: r.grantId, level, already: r.already });
   } catch (err) { return next(err); }
 });
 

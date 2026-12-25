@@ -8,6 +8,10 @@
 // name rule, the value rule, the statement, the readonly_query_log row and
 // the answer are these.
 //
+// A CONNECTION's log row is written BEFORE the key is stored or deleted, and
+// nothing is changed without it (queryLog.begin → 503 NOT_LOGGED); a session
+// key's is written beside the answer, as ever.
+//
 // Each returns { status, body } — what the route sends as-is — and never
 // throws for anything a caller can cause. Neither judges whether the caller
 // MAY write scratch: that is decided before the call (the route's
@@ -76,6 +80,13 @@ async function put({ db, caller, client, ns, k, v, meta }) {
   }
   const vStr = v == null ? null : String(v);
 
+  // A connection's row first, and nothing stored without it (queryLog.begin); a session key's beside the answer, as ever.
+  const entry = await queryLog.begin(LOG_TAG, db, caller, client, {
+    sql_text: 'INSERT … ON DUPLICATE KEY UPDATE rw_scratch',
+    params_json: { ns, k, v_length: vStr?.length ?? null, has_meta: !!metaJson },
+  });
+  if (!entry.ok) return entry.refusal;
+
   try {
     const [r] = await db.query(
       `INSERT INTO rw_scratch (ns, k, v, meta)
@@ -89,21 +100,20 @@ async function put({ db, caller, client, ns, k, v, meta }) {
     // mysql2 affectedRows: 1 = INSERT, 2 = UPDATE, 0 = no change
     const created = r.affectedRows === 1;
 
-    log({
-      sql_text: 'INSERT … ON DUPLICATE KEY UPDATE rw_scratch',
-      params_json: { ns, k, v_length: vStr?.length ?? null, has_meta: !!metaJson },
+    const closed = entry.end({
       row_count: r.affectedRows, duration_ms: Date.now() - started,
       status: 'success',
     });
+    if (closed) await closed;
 
     return { status: 200, body: { ok: true, ns, k, created, affectedRows: r.affectedRows } };
   } catch (err) {
-    log({
-      sql_text: 'INSERT … ON DUPLICATE KEY UPDATE rw_scratch',
+    const closed = entry.end({
       params_json: { ns, k },
       duration_ms: Date.now() - started,
       status: 'error', error_text: err.message,
     });
+    if (closed) await closed;
     return { status: 400, body: { error: err.message, code: err.code || null } };
   }
 }
@@ -125,25 +135,26 @@ async function remove({ db, caller, client, ns, k }) {
     return { status: 400, body: { error: 'ns and k must match [A-Za-z0-9_-]{1,64}' } };
   }
 
+  const entry = await queryLog.begin(LOG_TAG, db, caller, client, { sql_text: 'DELETE FROM rw_scratch WHERE ns=? AND k=?', params_json: { ns, k } });
+  if (!entry.ok) return entry.refusal;
+
   try {
     const [r] = await db.query(
       `DELETE FROM rw_scratch WHERE ns = ? AND k = ?`,
       [ns, k]
     );
-    log({
-      sql_text: 'DELETE FROM rw_scratch WHERE ns=? AND k=?',
-      params_json: { ns, k },
+    const closed = entry.end({
       row_count: r.affectedRows, duration_ms: Date.now() - started,
       status: 'success',
     });
+    if (closed) await closed;
     return { status: 200, body: { ok: true, deleted: r.affectedRows } };
   } catch (err) {
-    log({
-      sql_text: 'DELETE FROM rw_scratch WHERE ns=? AND k=?',
-      params_json: { ns, k },
+    const closed = entry.end({
       duration_ms: Date.now() - started,
       status: 'error', error_text: err.message,
     });
+    if (closed) await closed;
     return { status: 400, body: { error: err.message, code: err.code || null } };
   }
 }

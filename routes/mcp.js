@@ -45,6 +45,7 @@ const grantTools = require('../services/mcp/grantTools');
 const queryLog = require('../services/devTools/queryLog');
 const readonlySql = require('../services/devTools/readonlySql');
 const settingsRead = require('../services/devTools/settings');
+const scratch = require('../services/devTools/scratch');
 
 const router = express.Router();
 const SERVER_INFO = Object.freeze({ name: 'yisracase', version: '0.5.0' });
@@ -77,19 +78,23 @@ function toolCtx(req) {
 
 /** The tool context of a CONNECTION: nothing of the client's request but its address and its user-agent text — for the log, and named on api_get's loopback call (X-Forwarded-For, User-Agent). */
 function grantCtx(req) {
+  const levels = req.auth && req.auth.mcpGrant && Array.isArray(req.auth.mcpGrant.levels) ? req.auth.mcpGrant.levels : [];
   return {
     db: req.db, app: req.app, auth: req.auth, tenant: req.tenant, ip: getClientIp(req) || null,   // the address the audit rows use (front-door aware)
     headers: {}, userAgent: String(req.headers['user-agent'] || 'unknown'), port: Number(process.env.PORT) || 8080, via: 'mcp',
     connection: req.mcpConnection || null,
     build: { build: appBuild.build, revision: appBuild.revision, commit: appBuild.commit, started_at: appBuild.startedAt },
+    // The developer level's calls, handed over only while the gate found the level LIVE on this request
+    // (lib/auth.mcp.js → resolveAccess: shipped, inside its 30 days, the person may hold it now). Functions
+    // closed over the request: a tool passes the statement or the key, never who is asking or which pool.
+    ...(levels.includes('dev') ? { dev: devCalls(req) } : {}),
   };
 }
 
-// ── A CONNECTION's developer reads (MCP OAuth P1c-2b) — BUILT, NOT OFFERED ──
-// The second caller of services/devTools/readonlySql.js and settings.js. No
-// tool calls these and no level names them yet (tests/devToolsGrantCallers
-// .test.js fails when services/mcp/ starts to): they exist so the shared
-// bodies are proven for a connection before one can reach them.
+// ── A CONNECTION's developer calls (MCP OAuth P1c-2b, P1c-3a) ───────────────
+// The second caller of services/devTools/. Reached only through grantCtx's
+// `dev`, by the developer level's tools (services/mcp/grantTools.js) — a level
+// that is NOT OFFERED until lib/mcpLevels.js lists it.
 //   who     the connection and the person it acts as, from the gate's own
 //           req.auth (lib/auth.mcp.js) — never from an argument;
 //   pools   the request's tenant's, from the one place the read-only pool is
@@ -121,6 +126,38 @@ function grantSettings(req, { sensitive } = {}) {
   return settingsRead.read({ ...require('./api.readonly').poolsOf(req), caller, sensitive: sensitive === true, client: grantClient(req) });
 }
 
+/** One scratch key written or deleted for a connection. → { status, body } (services/devTools/scratch.js put / remove). On the database the gate found the connection in, as the route's is the key's. */
+function grantScratch(req, op, { ns, k, v, meta } = {}) {
+  const caller = grantCaller(req);
+  if (op !== 'put' && op !== 'remove') throw new TypeError('mcp: scratch is put or remove');
+  return scratch[op]({ db: req.db, caller, client: grantClient(req), ns, k, ...(op === 'put' ? { v, meta } : {}) });
+}
+
+/**
+ * The readonly_query_log row of an in-process developer tool of a CONNECTION (the review reads), opened BEFORE
+ * the tool reads anything — logTool's counterpart under grant_id, through the one opener the shared bodies use.
+ * → queryLog.begin's answer: { ok: true, end } | { ok: false, refusal } (503 NOT_LOGGED: nothing was read; on a
+ * table scripts/readonlyQueryLogGrant.js has not run on, that is every call).
+ */
+function grantLogOpen(req, { tool, params } = {}) {
+  return queryLog.begin('[mcp] developer tool log failed:', req.db, grantCaller(req), { ...grantClient(req), sensitive: true }, { sql_text: `mcp ${tool}`, params_json: params || {} });
+}
+
+/**
+ * What the developer level's tools may call, for THIS request. `sensitive: true` is written here and nowhere a
+ * tool can reach: the sensitive tier is what the level means (§5); the secret tier stays refused by the body.
+ * Each property is picked by name — nothing a tool passes can name the caller, the pools or the tier.
+ */
+function devCalls(req) {
+  return Object.freeze({
+    sql: (a = {}) => grantSql(req, { sensitive: true, sql: a.sql, params: a.params, maxRows: a.maxRows, timeoutMs: a.timeoutMs }),
+    settings: () => grantSettings(req, { sensitive: true }),
+    scratchPut: (a = {}) => grantScratch(req, 'put', { ns: a.ns, k: a.k, v: a.v, meta: a.meta }),
+    scratchDelete: (a = {}) => grantScratch(req, 'remove', { ns: a.ns, k: a.k }),
+    logOpen: (a = {}) => grantLogOpen(req, { tool: a.tool, params: a.params }),
+  });
+}
+
 router.post("/mcp", mcpAuth, async (req, res) => {
   const grant = req.auth.mcpGrant || null;   // set only by lib/auth.mcp.js, for a connected AI app
   if (limited(tenantKey(req, grant ? `g:${grant.id}` : `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: `Too many MCP requests — 60 a minute per ${grant ? 'connection' : 'key'}` });
@@ -146,6 +183,9 @@ router.get("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status
 router.delete("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no session to end.' }); });
 
 module.exports = router;
-module.exports.grantSql = grantSql;             // not wired to a tool (above)
+module.exports.grantSql = grantSql;             // reached by a tool only through grantCtx's `dev` (above)
 module.exports.grantSettings = grantSettings;
+module.exports.grantScratch = grantScratch;
+module.exports.grantLogOpen = grantLogOpen;
+module.exports.grantCtx = grantCtx;
 module.exports.logTool = logTool;   // tests/mcpAudit.mysql.test.js runs it against the real readonly_query_log

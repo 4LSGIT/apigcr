@@ -3,8 +3,10 @@
 // MCP OAuth P1c-2b — the body of GET /api/readonly/settings, as a function
 // (ref/MCP_OAUTH_DESIGN.md §5 "How the dev tools run", §12 P1c-2b):
 // app_settings without its secrets. routes/api.readonly.js calls it for a
-// session key; routes/mcp.js holds the call for a connection (grantSettings),
-// which no tool reaches yet.
+// session key; routes/mcp.js calls it for a connection (grantSettings — the
+// developer level's settings_read, a level not offered yet). A connection's
+// log row is written before the read and the read is not made without it
+// (503 NOT_LOGGED); a session key's is written beside the answer, as ever.
 //
 // app_settings is a SECRET table to the SQL function (lib/sqlGuard): it holds
 // live credentials, and a statement regex cannot split it by row. This serves
@@ -33,6 +35,7 @@
 // → { status: 200, body: { ok, settings: [{ key, value, updated_at,
 //     registered, kind, home }], count, durationMs } }  ordered by key
 //   | { status: 500, body: { error } }
+//   | { status: 503, body: { error, code: 'NOT_LOGGED' } }   a connection only
 'use strict';
 
 const reg = require('../../lib/settingsRegistry');
@@ -66,25 +69,27 @@ async function read({ db, roDb, caller, sensitive, client }) {
   queryLog.callerOf(caller);
   const started = Date.now();
   const c = client || {};
-  const log = (fields) => queryLog.note(LOG_TAG, db, caller, { ip: c.ip, userAgent: c.userAgent, sensitive: sensitive === true }, fields);
+  // A connection's row first, and no read without it (queryLog.begin); a session key's beside the answer, as ever.
+  const entry = await queryLog.begin(LOG_TAG, db, caller, { ip: c.ip, userAgent: c.userAgent, sensitive: sensitive === true }, { sql_text: WHAT });
+  if (!entry.ok) return entry.refusal;
   let conn;
   try {
     conn = await roDb().getConnection();
     await conn.query('SET SESSION MAX_EXECUTION_TIME = ?', [DEFAULT_TIMEOUT]);
     const [rows] = await conn.query(SETTINGS_SQL);
     const settings = rows.map(aiReadableSetting).filter(Boolean);
-    log({
-      sql_text: WHAT,
+    const closed = entry.end({
       row_count: settings.length, duration_ms: Date.now() - started,
       status: 'success',
     });
+    if (closed) await closed;
     return { status: 200, body: { ok: true, settings, count: settings.length, durationMs: Date.now() - started } };
   } catch (err) {
-    log({
-      sql_text: WHAT,
+    const closed = entry.end({
       duration_ms: Date.now() - started,
       status: 'error', error_text: err.message,
     });
+    if (closed) await closed;
     return { status: 500, body: { error: 'settings read failed' } };
   } finally {
     if (conn) conn.release();

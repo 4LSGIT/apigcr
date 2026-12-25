@@ -155,7 +155,13 @@ d('/mcp for a connected AI app on real MySQL', () => {
   });
 
   test('levels: removed and lapsed ones are not live; dev only while the person holds the superuser role', async () => {
-    const c = await connected(['read', 'dev'], 6);
+    const c = await connected(['read'], 6);
+    // A FIXTURE row, written by hand: consent never writes this level — services/mcpOauthTokens.tickDev is its only writer (tests/mcpDevLevel.mysql.test.js).
+    await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 6, UTC_TIMESTAMP() + INTERVAL 30 DAY)", [c.grantId]);
+    // the level has not shipped (lib/mcpLevels.js): its row opens nothing — tests/mcpDevLevel.mysql.test.js holds the rest
+    expect((await ask(c.access_token)).grant.levels).toEqual(['read']);
+    const shipped = jest.spyOn(require('../lib/mcpLevels'), 'isShipped').mockImplementation((l) => l === 'read' || l === 'dev');
+    try {
     expect((await ask(c.access_token)).grant.levels).toEqual(['read', 'dev']);
     expect((await ask(c.access_token)).user).toMatchObject({ id: 6, roles: ['it', 'admin', 'staff', 'su'], su: true });
     // the role is taken away: dev is gone from the next call, the rest stays
@@ -172,6 +178,7 @@ d('/mcp for a connected AI app on real MySQL', () => {
     // a level the app does not know is never handed on
     await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by) VALUES (?, 'root', 6)", [c.grantId]);
     expect((await ask(c.access_token)).grant.levels).toEqual([]);
+    } finally { shipped.mockRestore(); }
   });
 
   test('"su" mode answers a superuser\'s connection only, and ends nobody\'s', async () => {

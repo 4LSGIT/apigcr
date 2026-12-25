@@ -60,10 +60,11 @@ const auditLimited = makeLimiter(60 * 1000, 6);
 // anyone can name any path on an approved host, from any number of addresses.
 const fetchLimited = makeLimiter(60 * 1000, 20);
 
-// What a grant can hold TODAY. A level is listed only once its tools ship
-// (§5). `offline_access` is listed because Claude asks for it when it is; a
-// refresh token is issued either way (§7.3), never only when it is asked for.
-const LEVELS_SHIPPED = Object.freeze(['read']);
+// What a grant can hold TODAY: lib/mcpLevels.js holds the one list (a level is
+// listed only once its tools ship, §5). `offline_access` is listed because
+// Claude asks for it when it is; a refresh token is issued either way (§7.3),
+// never only when it is asked for.
+const { LEVELS_SHIPPED } = require('../lib/mcpLevels');
 
 // RFC 6749 §3.3: scope tokens are printable ASCII without space, `"` or `\`.
 const SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/;

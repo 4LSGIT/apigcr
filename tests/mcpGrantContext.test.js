@@ -233,7 +233,7 @@ describe('every read a grant can reach, on the real routes', () => {
     // /mcp gate's own check (services/mcpOauthTokens.resolveAccess: it runs before any grant context exists, and
     // its answer only narrows — 'su' mode, the dev level)
     expect(files).toEqual([
-      'lib/alerting.js', 'lib/auth.superuser.js', 'lib/resetAddress.js',
+      'lib/alerting.js', 'lib/auth.superuser.js', 'lib/mcpLevels.js', 'lib/resetAddress.js',
       'routes/admin.users.js', 'routes/api.impersonation.js', 'routes/api.mcpOauthConnections.js', 'routes/api.mcpOauthConsent.js', 'routes/auth.recovery.js',
       'services/ctaService.js', 'services/mailboxService.js', 'services/mcpOauthTokens.js',
     ]);

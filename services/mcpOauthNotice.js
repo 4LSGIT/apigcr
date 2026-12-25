@@ -33,15 +33,17 @@ const IT_EMAIL = () => cfg('email_it') || implicitOnly('IT@4lsg.com', 'email_it'
 // One line, no control characters: the client's name and id are a stranger's text.
 const oneLine = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 
-/** The message body, shared by both recipients. Pure. */
+/** The message body, shared by both recipients. Pure. `g.widened`: an existing connection was given more (the developer level), not a new one made. */
 function bodyOf(g) {
   return [
-    `${oneLine(g.username, 64) || `User ${g.userId}`} connected an AI app to YisraCase.`,
+    g.widened
+      ? `${oneLine(g.username, 64) || `User ${g.userId}`} gave an AI app's connection to YisraCase more access.`
+      : `${oneLine(g.username, 64) || `User ${g.userId}`} connected an AI app to YisraCase.`,
     '',
     `Sends the person back to: ${oneLine(g.redirectUri, 500)}`,
     `App's address:            ${oneLine(g.clientId, 500)}`,
     `App's own name (unverified): ${oneLine(g.clientName, 128) || '(none given)'}`,
-    `What it may do: ${g.levels.map((l) => oneLine(l, 16)).join(', ')}`,
+    `${g.widened ? 'What was added' : 'What it may do'}: ${g.levels.map((l) => (l === 'dev' ? 'dev (developer tools: read-only SQL over the whole database, for 30 days)' : oneLine(l, 16))).join(', ')}`,
     `YisraCase address: ${oneLine(g.host, 255)}`,
     `Connection number: ${g.grantId}`,
     '',
@@ -51,7 +53,9 @@ function bodyOf(g) {
 
 /**
  * Email the person and IT. Fire-and-forget: returns at once, never throws.
- * g: { grantId, userId, username, email, clientId, clientName, redirectUri, levels, host }
+ * g: { grantId, userId, username, email, clientId, clientName, redirectUri, levels, host, widened? }
+ * widened: true — the same mail for a level ADDED to a connection that exists
+ * (§5: a widening is told like a new connection); `levels` is what was added.
  */
 function notifyNewGrant(db, g) {
   const emailService = require('./emailService');   // lazy (convention)
@@ -67,8 +71,8 @@ function notifyNewGrant(db, g) {
       kind: 'new_connection_notice_not_mailed',
       severity: 'warning',
       group_key: 'mcp_oauth_new_connection',
-      dedup_key: `mcp_oauth_new_connection:${g.grantId}`,
-      title: `AI app connected: ${who} — ${from ? 'IT was not emailed' : 'nobody was emailed'} (${missing.join(', ')} not set)`,
+      dedup_key: `mcp_oauth_new_connection:${g.grantId}${g.widened ? ':widened' : ''}`,
+      title: `${g.widened ? 'AI app given more access' : 'AI app connected'}: ${who} — ${from ? 'IT was not emailed' : 'nobody was emailed'} (${missing.join(', ')} not set)`,
       message: text,
       context: { grantId: g.grantId, userId: g.userId, missing },
     });
@@ -77,7 +81,7 @@ function notifyNewGrant(db, g) {
     emailService.sendEmail(db, {
       from,
       to: g.email,
-      subject: 'An AI app was connected to your YisraCase account',
+      subject: g.widened ? 'An AI app\'s connection to your YisraCase account was given more access' : 'An AI app was connected to your YisraCase account',
       text,
       sent_by: 0,
       purpose: 'reply',
@@ -86,7 +90,7 @@ function notifyNewGrant(db, g) {
   if (from && it) emailService.sendEmail(db, {
     from,
     to: it,
-    subject: `AI app connected: ${who}`,
+    subject: `${g.widened ? 'AI app given more access' : 'AI app connected'}: ${who}`,
     text,
     sent_by: 0,
   }).catch((err) => console.error('[mcpOauth] new-connection email to IT failed:', err && err.message));

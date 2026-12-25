@@ -430,6 +430,6 @@ router.post("/api/readonly/no-ambient-probe", readonlyApiKeyAuth, requireKeyScop
 
 module.exports = router;
 module.exports.aiReadableSetting = settingsRead.aiReadableSetting;
-module.exports.poolsOf = poolsOf;               // routes/mcp.js: a connection's pools (no tool reaches them yet)
+module.exports.poolsOf = poolsOf;               // routes/mcp.js: a connection's pools (the developer level's tools — a level not offered yet, lib/mcpLevels.js)
 module.exports.ECHO_LIMITS = ECHO_LIMITS;      // test seam (tests/frontDoorEcho.test.js)
 module.exports.ECHO_PROOF_TYPE = ECHO_PROOF_TYPE;

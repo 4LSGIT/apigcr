@@ -48,17 +48,25 @@ function recorder({ fail = null, affectedRows = 1 } = {}) {
       const s = String(sql).replace(/\s+/g, ' ').trim();
       calls.push({ sql: s, params });
       if (fail && fail.test(s)) return Promise.reject(new Error('unit: refused'));
+      if (/^INSERT INTO readonly_query_log/.test(s)) return Promise.resolve([{ affectedRows: 1, insertId: calls.filter((c) => /^INSERT INTO readonly_query_log/.test(c.sql)).length }]);
       return Promise.resolve([{ affectedRows }]);
     },
   };
 }
 const settle = async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 /** The log rows a recorder took, as { column: value }. */
-const logRows = (db) => db.calls.filter((c) => /^INSERT INTO readonly_query_log/.test(c.sql)).map((c) => {
-  const cols = c.sql.match(/\(([^)]*)\) VALUES/)[1].split(',').map((x) => x.trim());
-  expect(cols).toHaveLength(c.params.length);
-  return Object.fromEntries(cols.map((x, i) => [x, c.params[i]]));
-});
+const logRows = (db) => {
+  const rows = db.calls.filter((c) => /^INSERT INTO readonly_query_log/.test(c.sql)).map((c) => {
+    const cols = c.sql.match(/\(([^)]*)\) VALUES/)[1].split(',').map((x) => x.trim());
+    expect(cols).toHaveLength(c.params.length);
+    return Object.fromEntries(cols.map((x, i) => [x, c.params[i]]));
+  });
+  // a connection's row is opened at `started` and closed by its id (queryLog.begin): shown here as it ends
+  for (const c of db.calls.filter((x) => x.sql === 'UPDATE readonly_query_log SET row_count = ?, duration_ms = ?, status = ?, error_text = ? WHERE id = ?')) {
+    Object.assign(rows[c.params[4] - 1], { row_count: c.params[0], duration_ms: c.params[1], status: c.params[2], error_text: c.params[3] });
+  }
+  return rows;
+};
 
 describe('callerOf — exactly one of the two shapes', () => {
   test('a session key and a connection', () => {

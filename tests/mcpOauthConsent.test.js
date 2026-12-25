@@ -322,8 +322,8 @@ describe('the consent routes', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/api.mcpOauthConsent.js'), 'utf8').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/fail\(res,\s*401/);
     const lines = src.split('\n').filter((l) => /status\(\s*401\s*\)/.test(l));
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/code: 'elevation_required'/);
+    expect(lines).toHaveLength(2);   // /consent's and consent-dev's (tests/mcpDevConsent.test.js)
+    for (const l of lines) expect(l).toMatch(/code: 'elevation_required'/);
     expect(src).not.toMatch(/\.redirect\(/);
   });
 

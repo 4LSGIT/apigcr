@@ -29,9 +29,10 @@
  *     3024, compared answer for answer.
  *   - The log row as the table holds it. AFTER the migration: a connection's
  *     row has grant_id and a NULL api_key_id; a key's the reverse. BEFORE it:
- *     the connection gets its answer, the engine refuses the row (no such
- *     column), one console line, nothing written — what a session key gets
- *     whenever its row cannot be written. A key's row still lands.
+ *     the engine refuses a connection's row (no such column), and because
+ *     that row is written FIRST (P1c-3a) the statement is not run and the
+ *     connection is answered 503 — one console line, nothing written. A
+ *     key's row still lands, and a key is answered as it always was.
  *   - The tiers on a real account that could read everything: the sensitive
  *     table is read only with `sensitive: true`; the secret ones never.
  *   - The settings read: the ENGINE blanks a secret row's value (the one
@@ -264,14 +265,18 @@ d('MCP OAuth P1c-2b on real MySQL', () => {
       });
     });
 
-    test('BEFORE the migration: the connection gets its answer, the engine refuses the row, one console line — and a key\'s row still lands', async () => {
+    test('BEFORE the migration: a connection is NOT answered and its statement is NOT RUN — its row comes first and the engine refuses it — while a key\'s row still lands', async () => {
       await logCount();                       // an earlier test's rows have landed before the table is replaced
       await logTable({ migrated: false });
       try {
-        const g = await asGrant({ sql: 'SELECT id FROM p1c2b_types ORDER BY id' });
-        expect([g.status, g.body.rows.map((r) => r.id)]).toEqual([200, [1, 2, 3]]);
+        const NOT_LOGGED = { status: 503, body: { error: 'This call could not be logged, so it was not run. Try again; if it keeps failing, tell IT.', code: 'NOT_LOGGED' } };
+        // run, this statement would take 3 rows × 1.2 s: the answer comes back long before that
+        const t0 = Date.now();
+        const g = await asGrant({ sensitive: true, sql: 'SELECT SLEEP(1.2) AS s, id FROM p1c2b_types ORDER BY id' });
+        expect(g).toEqual(NOT_LOGGED);
+        expect(Date.now() - t0).toBeLessThan(1000);
         const s = await mcpRoute.grantSettings(grantReq(), {});
-        expect(s.status).toBe(200);
+        expect(s).toEqual(NOT_LOGGED);
         for (let i = 0; i < 150 && errors.length < 2; i += 1) await new Promise((r) => setTimeout(r, 20));   // bounded
         expect(errors).toEqual([
           "[api.readonly] query-log insert failed: Unknown column 'grant_id' in 'field list'",

@@ -5,17 +5,19 @@
  * a CONNECTION (services/devTools/readonlySql.js, settings.js; routes/mcp.js
  * grantSql / grantSettings; routes/api.readonly.js poolsOf).
  *
- * No tool reaches these functions yet, so nothing a client can send proves
- * them: this file calls them the way the tool layer will.
+ * The developer level's tools reach these functions (P1c-3a; the level is
+ * not offered — tests/mcpDevTools.test.js drives them through /mcp with the
+ * level held shipped). This file calls them the way the tool layer does.
  *
  *   1. BY HAND — the exported functions on scripted pools: the log row names
  *      the connection (grant_id, never api_key_id); `sensitive` is an explicit
  *      true or it is no; the secret tier refuses everyone; the upkeep of the
  *      read-only account and the fresh rights happen for a connection AND for
  *      a session key (asserted per caller); a log row that cannot be written
- *      (the table before its migration) does not withhold the answer — what a
- *      session key gets when its row fails; the settings list is the one
- *      statement, on the read-only pool.
+ *      (the table before its migration): a CONNECTION's statement is not run
+ *      and answers 503 — its row is written first (P1c-3a) — while a session
+ *      key gets its answer and one console line, as it always did; the
+ *      settings list is the one statement, on the read-only pool.
  *   2. THE CHAIN, two tenants by host — the REAL gate (lib/auth.mcp.js, the
  *      real token resolver) in front of a probe route that calls grantSql:
  *      a connection of the first tenant, on its own host, reads that tenant's read-only
@@ -26,7 +28,9 @@
  *      SECOND tenant's host the gate answers no connection at all today (it
  *      knows the first tenant's host names only) — pinned; that tenant's
  *      chain is shown behind a stand-in for the gate.
- *   3. SWEEPS — no tool under services/mcp/ reaches the grant callers; the
+ *   3. SWEEPS — no file under services/mcp/ names the grant callers, the
+ *      pools or the shared bodies (a tool is handed functions by routes/mcp.js
+ *      grantCtx, only while the gate found the level live); the
  *      read-only pool is asked for in one file; the settings statement exists
  *      once; the rights are taken fresh on the line after the connection is.
  *
@@ -97,6 +101,11 @@ function rwDb(name, { tokens = {}, grants = {}, users = {}, levels = {}, logFail
         d.logs.push(Object.fromEntries(cols.map((x, i) => [x, params[i]])));
         return [{ insertId: d.logs.length }, []];
       }
+      // a connection's row is opened at `started` before the work and closed after (queryLog.begin): the recorder shows the row as it ends
+      if (f === 'UPDATE readonly_query_log SET row_count = ?, duration_ms = ?, status = ?, error_text = ? WHERE id = ?') {
+        Object.assign(d.logs[params[4] - 1], { row_count: params[0], duration_ms: params[1], status: params[2], error_text: params[3] });
+        return [{ affectedRows: 1 }, []];
+      }
       throw new Error(`unit: ${name}: unexpected SQL: ${f.slice(0, 120)}`);
     },
   };
@@ -153,7 +162,8 @@ describe('1. by hand — a connection calls the shared bodies', () => {
     expect(mockPools.ro.A.sent).toEqual(['SELECT DATABASE() AS db, CURRENT_USER() AS user', 'USE `a_db`', ['SET SESSION MAX_EXECUTION_TIME = ?', [30000]], 'SELECT COUNT(*) AS n FROM cases WHERE id > 5']);
     expect([mockPools.ro.A.taken, mockPools.ro.A.released]).toEqual([1, 1]);
     await settle();
-    expect(mockPools.db.A.statements).toEqual([queryLog.statementFor('grant_id', true)]);
+    // the row is written FIRST, at `started`, and closed with the outcome (queryLog.begin)
+    expect(mockPools.db.A.statements).toEqual([queryLog.statementFor('grant_id', true), 'UPDATE readonly_query_log SET row_count = ?, duration_ms = ?, status = ?, error_text = ? WHERE id = ?']);
     expect(mockPools.db.A.logs).toEqual([{
       grant_id: 31, ip: '203.0.113.20', user_agent: 'unit-ai/1.0', sql_text: 'SELECT COUNT(*) AS n FROM cases WHERE id > ?', params_json: '[5]',
       row_count: 1, duration_ms: expect.any(Number), status: 'success', sensitive_key: 0, error_text: null,
@@ -246,14 +256,51 @@ describe('1. by hand — a connection calls the shared bodies', () => {
   });
 
   // ── the log row before the table's migration ──
-  test.each(Object.keys(CALLERS))('for %s: a log row the table refuses does not withhold the answer — one console line, as a session key always got', async (who) => {
+  test('for a session key: a log row the table refuses does not withhold the answer — one console line, as it always got', async () => {
     mockPools.db.A.logFails = Object.assign(new Error("Unknown column 'grant_id' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
-    const out = await CALLERS[who](A);
+    const out = await CALLERS['a session key'](A);
     expect(out.status).toBe(200);
     expect(out.body.rows).toEqual([{ n: 1 }]);
     await settle();
     expect(errors).toEqual(["[api.readonly] query-log insert failed: Unknown column 'grant_id' in 'field list'"]);
     expect(mockPools.db.A.logs).toEqual([]);
+  });
+
+  test('for a connection: a log row the table refuses means the statement is NOT RUN — 503, no pool asked for, no upkeep, one console line', async () => {
+    mockPools.db.A.logFails = Object.assign(new Error("Unknown column 'grant_id' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
+    const out = await CALLERS['a connection'](A);
+    expect(out).toEqual({ status: 503, body: { error: 'This call could not be logged, so it was not run. Try again; if it keeps failing, tell IT.', code: 'NOT_LOGGED' } });
+    expect([mockPools.ro.A.taken, mockPools.ro.A.sent, upkeep, mockPools.asked]).toEqual([0, [], [], ['getDb A']]);
+    const set = await mcpRoute.grantSettings(grantReq(A), {});
+    expect(set).toEqual(out);
+    expect([mockPools.ro.A.taken, mockPools.ro.A.sent]).toEqual([0, []]);
+    await settle();
+    expect(errors).toEqual(Array(2).fill("[api.readonly] query-log insert failed: Unknown column 'grant_id' in 'field list'"));
+    expect(mockPools.db.A.logs).toEqual([]);
+    // an INSERT that reports no row id is no row either
+    mockPools.db.A.logFails = null;
+    const real = mockPools.db.A.query;
+    mockPools.db.A.query = async (sql, p) => (/^INSERT INTO readonly_query_log/.test(String(sql)) ? [{ insertId: 0 }, []] : real(sql, p));
+    expect((await CALLERS['a connection'](A)).status).toBe(503);
+    expect(mockPools.ro.A.taken).toBe(0);
+  });
+
+  test('for a connection: the row is opened BEFORE the pool is asked for, and a row that cannot be CLOSED still answers (it stays at started)', async () => {
+    const order = [];
+    const real = mockPools.db.A.query;
+    mockPools.db.A.query = async (sql, p) => {
+      const f = flat(sql);
+      order.push(/^INSERT INTO readonly_query_log/.test(f) ? 'open' : /^UPDATE readonly_query_log/.test(f) ? 'close' : f);
+      if (/^UPDATE readonly_query_log/.test(f)) throw new Error('unit: the close was lost');
+      return real(sql, p);
+    };
+    const realGet = mockPools.ro.A.getConnection;
+    mockPools.ro.A.getConnection = async () => { order.push('pool'); return realGet(); };
+    const out = await CALLERS['a connection'](A);
+    expect([out.status, out.body.rows]).toEqual([200, [{ n: 1 }]]);
+    expect(order).toEqual(['open', 'pool', 'close']);
+    expect(mockPools.db.A.logs).toEqual([expect.objectContaining({ grant_id: 31, status: 'started', sql_text: 'SELECT 1', row_count: null })]);
+    expect(errors).toEqual(['[api.readonly] query-log insert failed: unit: the close was lost']);
   });
 
   test('the engine\'s own refusal reaches a connection without the account\'s name; the row keeps the original', async () => {
@@ -502,16 +549,21 @@ describe('3. sweeps', () => {
   const SERVER = [...['lib', 'routes', 'services', 'startup'].flatMap(walk), 'server.js'].sort();
   const DEV_TOOLS = ['services/devTools/queryLog.js', 'services/devTools/readonlySql.js', 'services/devTools/scratch.js', 'services/devTools/settings.js'];
 
-  test('no tool reaches the grant callers in this slice: nothing under services/mcp/ names them or the shared bodies', () => {
+  test('nothing under services/mcp/ names the grant callers, the pools or the shared bodies: a tool is handed functions, by routes/mcp.js', () => {
     const files = walk('services/mcp');
     expect(files.length).toBeGreaterThan(1);
     for (const f of files) {
       expect([f, /grantSql|grantSettings|poolsOf|devTools\/readonlySql|devTools\/settings|getRoDb/.test(read(f))]).toEqual([f, false]);
     }
-    // and inside routes/mcp.js they are defined and exported — never called
+    // inside routes/mcp.js each is defined, exported, and called in ONE place — devCalls, with the sensitive tier written there
     const mcp = code(read('routes/mcp.js'));
-    expect(mcp.match(/\bgrantSql\b/g)).toHaveLength(3);                // defined, and the export line names it twice
-    expect(mcp.match(/\bgrantSettings\b/g)).toHaveLength(3);
+    expect(mcp.match(/\bgrantSql\b/g)).toHaveLength(4);                // defined, called once, and the export line names it twice
+    expect(mcp.match(/\bgrantSettings\b/g)).toHaveLength(4);
+    expect(mcp).toContain('sql: (a = {}) => grantSql(req, { sensitive: true, sql: a.sql, params: a.params, maxRows: a.maxRows, timeoutMs: a.timeoutMs }),');
+    expect(mcp).toContain('settings: () => grantSettings(req, { sensitive: true }),');
+    // and devCalls is handed to a tool only while the gate found the level live on this request
+    expect(mcp.match(/\bdevCalls\(/g)).toHaveLength(2);
+    expect(mcp).toContain("...(levels.includes('dev') ? { dev: devCalls(req) } : {}),");
     expect(mcp).toMatch(/module\.exports\.grantSql = grantSql;/);
     expect(mcp).toMatch(/module\.exports\.grantSettings = grantSettings;/);
     // who else in the server names them: nobody

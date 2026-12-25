@@ -4,9 +4,13 @@
 // (ref/MCP_OAUTH_DESIGN.md §5 "How the dev tools run", §12 P1c-2b): one
 // read-only statement, checked as it will run, on the read-only pool it is
 // handed, capped, timed and logged. routes/api.readonly.js calls it for a
-// session key; routes/mcp.js holds the call for a connection (grantSql), which
-// no tool reaches yet. One code path: every check, the upkeep of the
-// read-only account, the answer and the readonly_query_log row are these.
+// session key; routes/mcp.js calls it for a connection (grantSql — the
+// developer level's readonly_sql, a level not offered yet). One code path:
+// every check, the upkeep of the read-only account, the answer and the
+// readonly_query_log row are these. The one difference between the callers is
+// WHEN the row of a statement that runs is written (queryLog.begin): a
+// connection's first — it is not run unlogged, and answers 503 NOT_LOGGED when
+// the row cannot be written; a session key's beside the answer, as ever.
 //
 // WHAT IT IS HANDED, AND DECIDES NOTHING ABOUT:
 //   db         the tenant's read-write handle: the log row, and the upkeep of
@@ -25,7 +29,8 @@
 //              every caller. It is also the row's `sensitive_key`.
 //   client     { ip, userAgent } for the log row
 //
-// → { status, body } — what the route sends as-is. It does not throw for
+// → { status, body } — what the route sends as-is (503 only for a connection,
+// above). It does not throw for
 // anything a caller can cause; a caller of neither shape is the calling
 // code's fault and is thrown before anything runs.
 //
@@ -162,6 +167,11 @@ async function run({ db, roDb, caller, sensitive, client, sql, params, maxRows, 
   const rowCap  = clamp(maxRows,  1, HARD_MAX_ROWS,    DEFAULT_MAX_ROWS);
   const timeout = clamp(timeoutMs, 1, HARD_MAX_TIMEOUT, DEFAULT_TIMEOUT);
 
+  // A connection's row is written FIRST, and nothing runs without it; a
+  // session key's is written beside the answer, as ever (queryLog.begin).
+  const entry = await queryLog.begin(LOG_TAG, db, caller, { ip: c.ip, userAgent: c.userAgent, sensitive: maySensitive }, { sql_text: sql, params_json: params });
+  if (!entry.ok) return entry.refusal;
+
   let conn;
   try {
     const pool = roDb();
@@ -181,11 +191,11 @@ async function run({ db, roDb, caller, sensitive, client, sql, params, maxRows, 
       ? fields.map((f) => ({ name: f.name, type: f.columnType }))
       : null;
 
-    log({
-      sql_text: sql, params_json: params,
+    const closed = entry.end({
       row_count: fullRowCount, duration_ms: Date.now() - started,
       status: 'success',
     });
+    if (closed) await closed;   // a connection's row is closed before its answer; a session key's is not waited for, as ever
 
     return {
       status: 200,
@@ -199,11 +209,11 @@ async function run({ db, roDb, caller, sensitive, client, sql, params, maxRows, 
       },
     };
   } catch (err) {
-    log({
-      sql_text: sql, params_json: params,
+    const closed = entry.end({
       duration_ms: Date.now() - started,
       status: 'error', error_text: err.message,
     });
+    if (closed) await closed;
     return { status: 400, body: { error: callerText(err), code: err.code || null } };
   } finally {
     if (conn) conn.release();

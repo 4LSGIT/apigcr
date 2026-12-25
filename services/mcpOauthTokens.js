@@ -42,6 +42,7 @@ const { withTransaction, retryOnDeadlock } = require('../lib/withTransaction');
 const { generateToken } = require('../lib/token');
 const { setPasswordHash } = require('../lib/userSecrets');
 const { sha256, CHALLENGE_RE } = require('./mcpOauthService');
+const mcpLevels = require('../lib/mcpLevels');   // asked through the module object, never copied (its header says why)
 
 const PREFIX = Object.freeze({ code: 'ycoc_', access: 'ycoa_', refresh: 'ycor_' });
 const CODE_SECONDS = 60;
@@ -49,6 +50,9 @@ const ACCESS_SECONDS = 60 * 60;
 const REFRESH_IDLE_DAYS = 30;
 const GRACE_SECONDS = 60;
 const DEV_DAYS = 30;
+// Is a level row inside its time? A level with no end date is live — except `dev`, which always has one
+// (tickDev is its only writer): a `dev` row with no end date was not written by this code and opens nothing.
+const LEVEL_LIVE_SQL = `(expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev'))`;
 const LEVELS = Object.freeze(['read', 'write', 'send', 'dev']);
 
 const TOKEN_RE = /^yco[car]_[A-Za-z0-9]{22}$/;
@@ -240,7 +244,7 @@ async function listGrants(db, userId = null) {
   if (!rows.length) return [];
   const [levels] = await db.query(
     `SELECT grant_id, level, expires_at FROM mcp_grant_levels
-      WHERE grant_id IN (?) AND removed_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())
+      WHERE grant_id IN (?) AND removed_at IS NULL AND ${LEVEL_LIVE_SQL}
       ORDER BY grant_id, id`, [rows.map((r) => r.id)]);
   const version = currentJwtVersion();
   return rows.map((r) => ({
@@ -291,7 +295,7 @@ async function grantProblem(conn, g, { clientId, resource, host }) {
 async function scopeOf(conn, grantId) {
   const [rows] = await conn.query(
     `SELECT level FROM mcp_grant_levels
-      WHERE grant_id = ? AND removed_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())
+      WHERE grant_id = ? AND removed_at IS NULL AND ${LEVEL_LIVE_SQL}
       ORDER BY id`,
     [grantId]
   );
@@ -468,8 +472,12 @@ async function revokeByToken(db, { token, clientId }) {
  * and ends it through revokeGrant, as a token request would, and the refusal
  * is returned.
  *
- * `levels` are the grant's live ones in LEVELS order; `dev` only while the
- * users row holds the superuser role (§5: judged on every call).
+ * `levels` are the grant's live ones in LEVELS order. `dev` is among them only
+ * while ALL THREE hold, each asked here on every request (§5): the level has
+ * shipped (lib/mcpLevels.isShipped), its own 30-day clock has not run out and
+ * it was not removed (scopeOf), and the person may hold it NOW
+ * (lib/mcpLevels.mayHoldDev, on the row just read). devState() below says
+ * which of them failed, for the refusal a tool gives.
  */
 async function resolveAccess(db, p) {
   if (kindOfToken(p.token) !== 'access') return refuse('token_unknown');
@@ -511,12 +519,144 @@ async function resolveAccess(db, p) {
   const su = require('../lib/auth.superuser').rowIsSuperuser(u);   // lazy require (convention)
   if (p.mode === 'su' && !su) return refuse('mode_closed', out);
   const live = (await scopeOf(db, g.id)).split(' ');
-  const levels = LEVELS.filter((l) => live.includes(l) && (l !== 'dev' || su));
+  const levels = LEVELS.filter((l) => live.includes(l) && (l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))));
   return {
     ok: true,
     grant: { id: g.id, clientId: g.mcp_client_id, clientUrl: g.client_url, clientName: g.client_name || null, levels },
     user: { id: u.user, username: u.username, user_type: u.user_type, user_auth: u.user_auth, roles: String(u.roles || '').split(',').filter(Boolean), su },
   };
+}
+
+// ── the developer level (P1c-3a) ────────────────────────────────────────────
+// Its row is mcp_grant_levels (grant_id, 'dev'): `expires_at` is its own clock
+// — DEV_DAYS after the last password-confirmed tick, by MySQL's clock — and
+// `removed_at` a narrowing. A lapsed or removed level ends nothing: the grant
+// and its other levels go on; the level just stops opening its tools
+// (resolveAccess). Who may hold it and whether it has shipped: lib/mcpLevels.js.
+
+/**
+ * Why `dev` is, or is not, live on this grant NOW — for the refusal a tool
+ * gives and its log row. The DECISION is resolveAccess's; this only names it.
+ * → 'not_shipped' | 'not_allowed' | 'not_held' | 'removed' | 'lapsed' | 'live'
+ */
+async function devState(db, { grantId, userId }) {
+  if (!mcpLevels.isShipped(mcpLevels.DEV)) return 'not_shipped';
+  const [[u]] = await db.query(`SELECT user_auth, roles FROM users WHERE user = ?`, [userId]);
+  if (!mcpLevels.mayHoldDev(u)) return 'not_allowed';
+  const [[l]] = await db.query(
+    `SELECT removed_at, (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live
+       FROM mcp_grant_levels WHERE grant_id = ? AND level = 'dev'`,
+    [grantId]
+  );
+  if (!l) return 'not_held';
+  if (l.removed_at) return 'removed';
+  return Number(l.live) ? 'live' : 'lapsed';
+}
+
+/**
+ * One connection, as its OWNER may see it — for the routes that change a
+ * level. Someone else's grant is null, the same as no grant.
+ * → null | { id, host, redirectUri, clientId, clientName, ended }
+ */
+async function ownGrant(db, grantId, userId) {
+  if (!Number.isInteger(grantId) || grantId < 1 || !Number.isInteger(userId)) return null;
+  const [[g]] = await db.query(
+    `SELECT g.id, g.host, g.redirect_uri, g.revoked_at, c.client_id, c.client_name
+       FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id
+      WHERE g.id = ? AND g.user_id = ?`,
+    [grantId, userId]
+  );
+  if (!g) return null;
+  return { id: g.id, host: String(g.host), redirectUri: String(g.redirect_uri), clientId: String(g.client_id), clientName: g.client_name == null ? null : String(g.client_name), ended: !!g.revoked_at };
+}
+
+/**
+ * Tick, or tick again, the developer level on one of a person's OWN live
+ * connections: the clock starts over — DEV_DAYS from now.
+ *
+ * WHO may ask is the caller's rule (a real sign-in, the password step-up, the
+ * reset-address rule: routes/api.mcpOauthConsent.js). What is refused HERE,
+ * under the locks, whatever the caller checked: a level that has not shipped;
+ * a grant that is not this person's (not_found — the same as no grant), that
+ * has ended, or that belongs to another app host; everyone logged out since;
+ * a person no longer authorized or who may not hold the level NOW; and a
+ * password that is no longer theirs — `passwordVersion` is the
+ * users.password_version the step-up (or the sign-in) behind this was checked
+ * against, and must equal the row's.
+ *
+ * Locks: the grant's row, FOR UPDATE, and no other. That one lock is what
+ * orders a tick against a password change, because replacePassword ends EVERY
+ * live grant of the person under the same lock and a tick needs a live grant:
+ * whichever takes the row first, the grant ends — a tick that won it commits
+ * and is ended with its grant; one that lost it reads the grant as ended and
+ * is refused. (approveRequest locks the users row instead because it makes a
+ * NEW grant, which a password change already under way would not list.) The
+ * users row is read after the lock is held, without one of its own.
+ *
+ * p: { grantId, userId, host, passwordVersion?: integer (absent = 0) }
+ * → { ok: true, grantId, expiresAt, renewed } | { ok: false, reason }
+ *   renewed: the level was live already (a re-tick); false for a first tick,
+ *   or one after it lapsed or was removed.
+ */
+async function tickDev(db, p) {
+  if (!mcpLevels.isShipped(mcpLevels.DEV)) return refuse('not_shipped');
+  if (!Number.isInteger(p.grantId) || p.grantId < 1) return refuse('not_found');
+  if (!Number.isInteger(p.userId)) return refuse('user');
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    const [[g]] = await conn.query(`SELECT id, user_id, host, jwt_version, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [p.grantId]);
+    const [[u]] = await conn.query(`SELECT user_auth, roles, password_version FROM users WHERE user = ?`, [p.userId]);
+    if (!u || !String(u.user_auth || '').startsWith('authorized')) return refuse('user');
+    if (!g || g.user_id !== p.userId) return refuse('not_found');
+    if (g.revoked_at) return refuse('grant_revoked');
+    if (p.host !== g.host) return refuse('host_mismatch');
+    const ver = currentJwtVersion();
+    if (ver !== null && Number(g.jwt_version) !== ver) return refuse('jwt_version');
+    if (!mcpLevels.mayHoldDev(u)) return refuse('not_allowed');
+    const proven = p.passwordVersion === undefined ? 0 : p.passwordVersion;
+    if (!Number.isInteger(proven) || proven !== Number(u.password_version)) return refuse('password_changed');
+
+    const [[was]] = await conn.query(
+      `SELECT id, removed_at, (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live
+         FROM mcp_grant_levels WHERE grant_id = ? AND level = 'dev' FOR UPDATE`,
+      [g.id]
+    );
+    if (was) {
+      await conn.query(
+        `UPDATE mcp_grant_levels
+            SET granted_at = UTC_TIMESTAMP(), expires_at = UTC_TIMESTAMP() + INTERVAL ? DAY, granted_by = ?, expiry_warned_at = NULL, removed_at = NULL
+          WHERE id = ?`,
+        [DEV_DAYS, p.userId, was.id]
+      );
+    } else {
+      await conn.query(
+        `INSERT INTO mcp_grant_levels (grant_id, level, granted_at, granted_by, expires_at) VALUES (?, 'dev', UTC_TIMESTAMP(), ?, UTC_TIMESTAMP() + INTERVAL ? DAY)`,
+        [g.id, p.userId, DEV_DAYS]
+      );
+    }
+    const [[now]] = await conn.query(`SELECT expires_at FROM mcp_grant_levels WHERE grant_id = ? AND level = 'dev'`, [g.id]);
+    return { ok: true, grantId: g.id, expiresAt: now ? now.expires_at : null, renewed: !!(was && !was.removed_at && Number(was.live)) };
+  }, { retries: 1 }));
+}
+
+/**
+ * Narrow one's OWN connection by one level: the level is off until it is
+ * ticked again. No password is asked — taking access away is always safe.
+ * → { ok: true, grantId, already } | { ok: false, reason: 'not_found' }
+ * Someone else's grant, an ended one and a level the grant never held are all
+ * not_found. A level already removed is ok (already: true).
+ */
+async function removeLevel(db, p) {
+  if (!Number.isInteger(p.grantId) || p.grantId < 1 || !Number.isInteger(p.userId)) return refuse('not_found');
+  if (typeof p.level !== 'string' || !LEVELS.includes(p.level)) return refuse('not_found');
+  return retryOnDeadlock(() => withTransaction(db, async (conn) => {
+    const [[g]] = await conn.query(`SELECT id, user_id, revoked_at FROM mcp_grants WHERE id = ? FOR UPDATE`, [p.grantId]);
+    if (!g || g.user_id !== p.userId || g.revoked_at) return refuse('not_found');
+    const [[l]] = await conn.query(`SELECT id, removed_at FROM mcp_grant_levels WHERE grant_id = ? AND level = ? FOR UPDATE`, [g.id, p.level]);
+    if (!l) return refuse('not_found');
+    if (l.removed_at) return { ok: true, grantId: g.id, already: true };
+    await conn.query(`UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE id = ?`, [l.id]);
+    return { ok: true, grantId: g.id, already: false };
+  }, { retries: 1 }));
 }
 
 // ── consent (called by P1a-3's routes) ──────────────────────────────────────
@@ -578,7 +718,10 @@ async function readRequest(db, requestId) {
  */
 async function approveRequest(db, p) {
   const levels = Array.isArray(p.levels) ? p.levels : [];
-  if (!levels.length || new Set(levels).size !== levels.length || !levels.every((l) => LEVELS.includes(l))) return refuse('levels');
+  if (!levels.length || new Set(levels).size !== levels.length || !levels.every((l) => typeof l === 'string' && LEVELS.includes(l))) return refuse('levels');
+  // The developer level is never part of an approval, whoever calls and whatever has shipped: its row is
+  // written by tickDev alone, which asks who may hold it and for the current password (P1c-3a).
+  if (levels.includes(mcpLevels.DEV)) return refuse('levels');
   if (!Number.isInteger(p.userId)) return refuse('user');
   return withTransaction(db, async (conn) => {
     const r = await lockRequest(conn, p.requestId);
@@ -603,8 +746,8 @@ async function approveRequest(db, p) {
     );
     for (const level of levels) {
       await conn.query(
-        `INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, ${level === 'dev' ? 'UTC_TIMESTAMP() + INTERVAL ? DAY' : 'NULL'})`,
-        level === 'dev' ? [g.insertId, level, p.userId, DEV_DAYS] : [g.insertId, level, p.userId]
+        `INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, NULL)`,
+        [g.insertId, level, p.userId]
       );
     }
     const code = mint('code');
@@ -637,5 +780,6 @@ module.exports = {
   PREFIX, LEVELS, TOKEN_RE, VERIFIER_RE,
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
+  devState, ownGrant, tickDev, removeLevel,
   exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

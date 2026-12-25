@@ -59,7 +59,7 @@ const SQL = {
   grant: 'SELECT g.id, g.user_id, g.mcp_client_id, g.resource, g.host, g.jwt_version, g.revoked_at, c.client_id AS client_url, c.client_name FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id WHERE g.id = ?',
   userAuth: 'SELECT user_auth FROM users WHERE user = ?',
   user: 'SELECT user, username, user_type, user_auth, roles FROM users WHERE user = ?',
-  levels: 'SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) ORDER BY id',
+  levels: "SELECT level FROM mcp_grant_levels WHERE grant_id = ? AND removed_at IS NULL AND (expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev')) ORDER BY id",
   lock: 'SELECT * FROM mcp_grants WHERE id = ? FOR UPDATE',
   client: 'SELECT client_id FROM mcp_clients WHERE id = ?',
   revoke: 'UPDATE mcp_grants SET revoked_at = UTC_TIMESTAMP(), revoked_reason = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL',
@@ -366,7 +366,7 @@ describe('/mcp for a connected AI app', () => {
       const me = dataOf(r);
       expect(me).toMatchObject({
         identity: 'connection', user_id: 6, username: 'root.person', roles: ['it', 'admin', 'staff'],
-        connection: { grant_id: 41, app: 'Example AI', app_id: CLIENT, levels: ['read', 'dev'] },
+        connection: { grant_id: 41, app: 'Example AI', app_id: CLIENT, levels: ['read'] },   // the grant holds a `dev` row too: the level has not shipped (lib/mcpLevels.js), so it is not live — tests/mcpDevTools.test.js holds it shipped
         tools: ['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read'],
       });
       expect(me.note).toMatch(/More than one person may use the AI account/);
@@ -386,7 +386,7 @@ describe('/mcp for a connected AI app', () => {
       expect(data.note).toMatch(/whether THIS connection may call the route/);
       expect(seenCtx).toHaveLength(1);
       const { ctx, context } = seenCtx[0];
-      expect(ctx.auth).toEqual({ type: 'jwt', userId: 6, username: 'root.person', user_type: 1, user_auth: 'authorized', roles: ['it', 'admin', 'staff'], mcpGrant: { id: 41, clientId: 3, levels: ['read', 'dev'] } });
+      expect(ctx.auth).toEqual({ type: 'jwt', userId: 6, username: 'root.person', user_type: 1, user_auth: 'authorized', roles: ['it', 'admin', 'staff'], mcpGrant: { id: 41, clientId: 3, levels: ['read'] } });
       expect(Object.isFrozen(ctx.auth.mcpGrant) && Object.isFrozen(ctx.auth.mcpGrant.levels)).toBe(true);
       expect(context).toBe(ctx.auth.mcpGrant);             // the request runs inside lib/mcpGrantContext
       expect(ctx.headers).toEqual({});
@@ -505,8 +505,8 @@ describe('/mcp for a connected AI app', () => {
       // what the route's own gate made of it
       expect(loop).toHaveLength(1);
       const got = loop[0];
-      expect(got.auth).toMatchObject({ type: 'jwt', userId: 6, username: 'root.person', roles: ['it', 'admin', 'staff'], mcpGrant: { id: 41, levels: ['read', 'dev'] } });
-      expect(got.context).toEqual({ id: 41, levels: ['read', 'dev'] });
+      expect(got.auth).toMatchObject({ type: 'jwt', userId: 6, username: 'root.person', roles: ['it', 'admin', 'staff'], mcpGrant: { id: 41, levels: ['read'] } });
+      expect(got.context).toEqual({ id: 41, levels: ['read'] });
       expect(require('../lib/auth.superuser').isSuperuser(got.auth)).toBe(false);
       // the request it travelled in: built from nothing
       expect(Object.keys(got.headers).sort()).toEqual(['accept', 'accept-encoding', 'accept-language', 'authorization', 'connection', 'host', 'sec-fetch-mode', 'user-agent', 'x-casey-via', 'x-forwarded-for', 'x-yc-tenant', 'x-yc-tenant-proof'].filter((k) => k in got.headers).sort());   // the last two: whose self-call it is (T8c) — this harness mounts no front-door gate, which deletes both
@@ -516,7 +516,7 @@ describe('/mcp for a connected AI app', () => {
       expect(internal).toMatch(JWT_RE);
       expect(internal).not.toBe(TOK.su);
       const claims = jwt.verify(internal, process.env.JWT_SECRET, { audience: 'staff' });
-      expect(claims).toMatchObject({ sub: 6, username: 'root.person', user_auth: 'authorized', roles: ['it', 'admin', 'staff'], ver: 1, mcp_grant: { id: 41, levels: ['read', 'dev'] } });
+      expect(claims).toMatchObject({ sub: 6, username: 'root.person', user_auth: 'authorized', roles: ['it', 'admin', 'staff'], ver: 1, mcp_grant: { id: 41, levels: ['read'] } });
       expect([claims.exp - claims.iat, 'pwv' in claims]).toEqual([120, false]);
       // …and it is in no answer and no row
       expect(r.raw).not.toMatch(JWT_RE);

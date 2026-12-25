@@ -25,6 +25,18 @@
 // lib/capabilities.keyAllows: it reads absent scopes as the legacy surface,
 // and a connection has no scopes. Left out (undefined), the column is not
 // named and takes its default, 0 — what the scratch routes always wrote.
+//
+// A CONNECTION'S ROW IS WRITTEN FIRST (P1c-3a). A session key's row is
+// note()d beside the work, as it always was: started, never awaited, a failure
+// one console line. A connection reads the whole database as a person, and a
+// read that leaves no row must not happen: begin() opens the row for a
+// connection — INSERTed at `started` and AWAITED — before the shared body
+// touches anything, and the body does not run when that fails (a table the
+// migration has not reached has no grant_id column: every such call is
+// refused, none goes unlogged). The same row is then closed with the outcome
+// (an UPDATE that never throws: the work is done; a row left at `started`
+// says the report was lost, as in mcp_call_log). For a session key begin()
+// does nothing and writes nothing — its statements are the ones it always sent.
 'use strict';
 
 const TABLE = 'readonly_query_log';
@@ -108,4 +120,47 @@ function note(tag, db, caller, client, fields) {
   write(db, caller, client, fields).catch((err) => console.error(tag, err && err.message));
 }
 
-module.exports = { TABLE, USER_AGENT_MAX, callerOf, statementFor, write, note };
+const NOT_LOGGED = Object.freeze({ status: 503, body: Object.freeze({ error: 'This call could not be logged, so it was not run. Try again; if it keeps failing, tell IT.', code: 'NOT_LOGGED' }) });
+
+/**
+ * The log of ONE call of a shared body, for either caller.
+ *   const entry = await begin(tag, db, caller, client, fields);
+ *   if (!entry.ok) return entry.refusal;       // a connection whose row could not be written: { status: 503, body }
+ *   … the work …
+ *   await entry.end({ row_count, duration_ms, status, error_text });
+ *
+ * A session key: begin() resolves at once, having written nothing, and end()
+ * is note() with the `fields` of begin() and of end() together — one INSERT,
+ * the one the routes always made, at the moment they made it.
+ * A connection: begin() INSERTs the row at `started` and awaits it; end()
+ * UPDATEs that row and never rejects.
+ * A caller of neither shape rejects (callerOf), before anything is written.
+ */
+async function begin(tag, db, caller, client, fields) {
+  const who = callerOf(caller);
+  if (who.kind === 'key') {
+    return { ok: true, end: (more) => { note(tag, db, caller, client, { ...fields, ...more }); } };
+  }
+  let id;
+  try {
+    const [r] = await write(db, caller, client, { ...fields, status: 'started' });
+    id = r && r.insertId;
+    if (!isId(Number(id))) throw new Error(`${TABLE}: the row was not written`);
+  } catch (err) {
+    console.error(tag, err && err.message);
+    return { ok: false, refusal: { status: NOT_LOGGED.status, body: { ...NOT_LOGGED.body } } };
+  }
+  return {
+    ok: true,
+    end: (more) => {
+      const m = more || {};
+      return Promise.resolve()
+        .then(() => db.query(
+          `UPDATE ${TABLE} SET row_count = ?, duration_ms = ?, status = ?, error_text = ? WHERE id = ?`,
+          [m.row_count ?? null, m.duration_ms ?? null, m.status, m.error_text ?? null, id]))
+        .then(() => undefined, (err) => { console.error(tag, err && err.message); });
+    },
+  };
+}
+
+module.exports = { TABLE, USER_AGENT_MAX, NOT_LOGGED, callerOf, statementFor, write, note, begin };

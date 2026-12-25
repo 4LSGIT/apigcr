@@ -150,6 +150,7 @@ lib/masterCredentials.js
 lib/mcpGrantContext.js
 lib/mcpGrantRule.js
 lib/mcpInternalToken.js
+lib/mcpLevels.js
 lib/mcpOauthClients.js
 lib/mcpOauthUserRevoke.js
 lib/multipartBody.js
@@ -2378,6 +2379,10 @@ tests/masterCredentials.test.js
 tests/mcpAudit.mysql.test.js
 tests/mcpConnectPane.test.js
 tests/mcpConnectionsPane.test.js
+tests/mcpDevConsent.test.js
+tests/mcpDevLevel.mysql.test.js
+tests/mcpDevLevel.test.js
+tests/mcpDevTools.test.js
 tests/mcpGrantContext.test.js
 tests/mcpGrantGate.mysql.test.js
 tests/mcpGrantGate.test.js

@@ -297,7 +297,7 @@ the grant rule.
 | `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs` | any staff user |
 | `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
-| `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — scratch notes, alerts to IT." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_*`, `alert_it`, `casey_review_*` (P1c); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** |
+| `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c — built, not offered: §12 P1c-3a); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** |
 
 - **The user's ticks decide.** Claude asks only for what our 401 names
   (`read`), so the consent screen — not the request — sets the levels, and the
@@ -346,10 +346,13 @@ timeout, pool and log of `routes/api.readonly.js`; scratch; the IT alert) into
 a function the route and the grant tool both call — one code path by sharing
 the function, where S5a shared it by HTTP. `readonly_query_log.api_key_id`
 becomes nullable beside a new `grant_id`. The alert budget (10 an hour) keys on
-the user. Three `dev` tools write without `write`, stated here as the
+the user. Two `dev` tools write without `write`, stated here as the
 exception: `scratch_put` and `scratch_delete` touch only `rw_scratch`, never an
-app table; `alert_it` under a grant sends `info` and `warn` (email to IT) and
-refuses `critical` (the SMS), which stays a session key's.
+app table. A connection with `dev` can write and delete a key in ANY scratch
+namespace — the same reach a session key with the `scratch` scope has, the
+namespaces other sessions keep their state in included. There is no
+`alert_it` for a connection: the alert's body is still in its route, and a
+connection has no alert tool (§12 P1c-3a).
 
 ## 6. Approvals by tier
 
@@ -437,10 +440,16 @@ superuser database console.
   signed-in user and the levels.
 - `POST /api/mcp-oauth/consent { request, levels, approve, resetRiskAck }` — a staff JWT
   from a real login only: no machine key, no View-as, no grant token (§4.3). A
-  `dev` tick goes to its own route, `POST /api/mcp-oauth/consent-dev`, mounted
-  `superuserOnlyFor('mcpOauth')` (role and step-up) so the catalog sees it as a
-  superuser route; the pending request is spent only after the step-up passes,
-  because `apiSend` replays the call after the password prompt. Consent
+  `dev` tick goes to its own route, `POST /api/mcp-oauth/consent-dev { grant }`,
+  which ticks the level on a connection the person already has — never on a
+  pending request, so `/consent` cannot grant `dev` whatever has shipped. It
+  is a staff route like `/consent` and checks in its handler, on the fresh
+  `users` row: who may hold the level, the reset-address rule, then the
+  password step-up from the current password — asked last, because `apiSend`
+  replays the call after the password prompt, and the chain of
+  `superuserOnlyFor(…)` would ask for the password before any refusal (§12
+  P1c-3a). The catalog lists it as a staff route; a connection and Casey are
+  closed to it by its path. Consent
   creates the grant and a single-use code (60 s) and returns the redirect URL
   (`code`, `state`, `iss`); a decline returns `error=access_denied`.
 - `/api/mcp-oauth/*`, the connections routes and the approval routes join
@@ -545,7 +554,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built in part: **P1c-2** and **P1c-2b**, §12, which say what is left). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built: **P1c-2**, **P1c-2b** and **P1c-3a**, §12; the level's backend is there and not offered — its screens and the line that offers it are P1c-3b). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1615,10 +1624,11 @@ account mail is (`ref/plans.md`).
     so the new column needs no report grant.
 
 - **P1c-2b — the read-only SQL and the settings read are shared functions,
-  proven for a connection.** Still no `dev` level: no tool, level, scope,
-  consent text or screen changes, and nothing under `services/mcp/` reaches
-  the new callers (`tests/devToolsGrantCallers.test.js` fails when something
-  does). A session key's three routes answer as they did: the recording
+  proven for a connection.** This slice adds no tool, level, scope, consent
+  text or screen. The new callers are reached only by the developer level's
+  tools, through `routes/mcp.js` `devCalls` (P1c-3a, below;
+  `tests/devToolsGrantCallers.test.js` pins the lines that call them). A
+  session key's three routes answer as they did: the recording
   `tests/devToolsRoutes.capture.test.js` replays grew by 36 requests, all
   made on the commit before any route changed — a second tenant by host, the
   read-only upkeep, every refusal, the alert's operator path and budgets.
@@ -1665,17 +1675,19 @@ account mail is (`ref/plans.md`).
     refused).
   - **The log row.** A connection's row has `grant_id` and a NULL
     `api_key_id`. On a table `scripts/readonlyQueryLogGrant.js` has not run
-    on, the engine refuses that row (no such column): the connection still
-    gets its answer and the server logs one line — what a session key gets
-    whenever its row cannot be written, because the log INSERT is started
-    before the answer is sent and has never been awaited. An answer the
+    on, the engine refuses that row (no such column). A connection's row is
+    written before anything runs and the call is refused without it (503
+    `NOT_LOGGED` — P1c-3a, below). A session key is still answered and the
+    server logs one line, because a key's log INSERT is started before the
+    answer is sent and has never been awaited. An answer the
     route cannot write as JSON is the route's own failure: the session-key
     routes catch it, add an `error` row after the `success` one the body
     wrote, and answer 400 (SQL) or 500 (settings), as they did before the
     bodies moved; a caller of `grantSql` / `grantSettings` gets the body as
-    data and owes the same care when it writes it. So the level that offers
-    these tools must not be turned on for a database the script has not run
-    on, or whole-database reads go unlogged there.
+    data and owes the same care when it writes it
+    (`services/mcp/grantTools.js` `answerOf`). On a database the script has
+    not run on, every developer call of a connection is refused — so the
+    script runs before the level is offered.
   - **Tenancy.** The connection's host is the claim: `lib/auth.mcp.js` hands
     `services/mcpOauthTokens.js` `resolveAccess` the request's app host, and
     a connection made on another host is `host_mismatch`, a 401 before any
@@ -1694,6 +1706,132 @@ account mail is (`ref/plans.md`).
     `routes/api.alertIt.js`, with its operator path (`lib/operatorNotice.js`)
     and its two budgets; no shared function and no connection caller exists
     for it. The recording above holds its behaviour for the move.
+
+- **P1c-3a — the developer level's backend, built and NOT offered.** `dev`
+  is not a shipped level: no consent screen can tick it, no tool of it is
+  listed or answers, and a `dev` row that exists anyway opens nothing. A
+  session key's routes and tools answer as they did
+  (`tests/devToolsRoutes.capture.test.js` replays unchanged, nothing
+  re-recorded). No migration: `mcp_grant_levels` already holds the level's
+  row, its clock and its removal.
+  - **One list says what has shipped: `lib/mcpLevels.js` `LEVELS_SHIPPED`**
+    (`['read']`), asked through `isShipped(level)` by the gate
+    (`services/mcpOauthTokens.js` `resolveAccess`), the tool layer, both
+    consent routes and the connections page; `routes/mcpOauth.js` re-exports
+    it for the metadata. There is no setting, environment variable or setter:
+    the level is offered by adding `dev` to that list, in the slice that adds
+    its screen. `tests/mcpDevLevel.test.js` pins that it is out, that every
+    reader asks the module each time, and that no file spells a list of its
+    own. A test that needs the level shipped replaces `isShipped` inside
+    jest's module registry.
+  - **Who may hold it is one function: `lib/mcpLevels.js` `mayHoldDev(row)`**
+    — today `rowIsSuperuser` on a `users` row read then. It is asked on every
+    `/mcp` request (`resolveAccess`), at the tick (route and service) and for
+    a refusal's wording. When the power becomes a capability a firm grants,
+    that function is the edit — and `/admin/elevate`, which mints the
+    password step-up only for a superuser, is the second place to change.
+  - **The gate.** `resolveAccess` hands `dev` on only while all three hold,
+    each asked on that request: the level has shipped, its row is live
+    (`removed_at` NULL and `expires_at` after MySQL's `UTC_TIMESTAMP()` — a
+    `dev` row with no end date is not live, where any other level's is), and
+    `mayHoldDev` of the fresh row. A lapsed or removed level ends nothing: the
+    connection and its other levels go on. `routes/mcp.js` `grantCtx` hands a
+    request the developer calls (`dev`) only when the gate's levels hold
+    `dev`; a tool that finds none fails closed.
+  - **The clock.** `services/mcpOauthTokens.js` `tickDev` is the only writer
+    of a developer row: `approveRequest` refuses `dev` in any list it is
+    handed, whoever calls it and whatever has shipped, and
+    `tests/mcpDevLevel.test.js` lists every statement in the server that
+    writes `mcp_grant_levels` (four, all in that file). `tickDev` writes the one
+    row for (`grant_id`, `dev`): `granted_at` now,
+    `expires_at` 30 days on (`DEV_DAYS`), `expiry_warned_at` and `removed_at`
+    cleared — a first tick and every later one alike, so a re-tick starts the
+    30 days over. `removeLevel` sets `removed_at`; `devState` names the state
+    (`not_shipped`, `not_allowed`, `not_held`, `removed`, `lapsed`, `live`) for
+    a refusal. `tests/mcpDevLevel.mysql.test.js` holds the second the level
+    lapses, on a session whose clock the test sets. **Owed:** the email a week
+    before the level runs out (`expiry_warned_at` is cleared and never set),
+    and the connections list showing a lapsed level so it can be ticked again
+    (`listGrants` returns live levels only).
+  - **`POST /api/mcp-oauth/consent-dev { grant }`** ticks, or ticks again, the
+    level on one of the caller's own live connections. It is a staff route
+    with the consent route's gate (the setting, a real sign-in — no machine
+    key, no View-as, no connection's own token — and the fresh row), then, in
+    order: not shipped → `400 bad_request` with the sentence `/consent` gives
+    for a level that has not shipped, before the body is read (the route is
+    inert today); `mayHoldDev` → `403 dev_not_allowed`; `grant` a whole
+    number in the body, never text or a list → `400`; not the caller's
+    connection → `404 not_found` (someone else's reads as none); ended →
+    `409 connection_ended`; made on another app host → `409 wrong_host`; the
+    reset-address rule (R7: the forgotten-password link would be mailed to an
+    address YisraCase reads) → `403 reset_address`; the password step-up from
+    the CURRENT password → `401 elevation_required` (the shell's cue; a
+    step-up made under an older password is answered like none).
+    `tickDev` repeats what matters under the grant's row lock — the one lock
+    that orders a tick against a password change, because a password change
+    ends every live connection of the person under that same lock: a tick
+    that takes the row first commits and is ended with its connection, one
+    that takes it second finds the connection ended — and refuses a
+    grant that is not the person's, has ended, is another host's or predates a
+    log-everyone-out, a person no longer authorized or allowed, and a
+    password version that is not the row's. A refusal for who the person is
+    or what they proved — not allowed, the reset address, the step-up,
+    anything the service refuses — and every tick are audited (`mcpOauth`:
+    `dev_refused`, `dev_ticked`, `dev_reticked`); a tick sends the new-connection mail in its "given more
+    access" form. `SU_STEPUP=0` lifts this step-up with every other; the
+    sign-in's password version is then what is checked.
+    It is NOT mounted `superuserOnlyFor(…)`: that chain asks for the password
+    before any of the refusals above, reads the role from the sign-in token
+    rather than the row, and does not ask that the step-up was made under the
+    current password. The catalog so lists the route as staff; the grant rule and Casey are closed to it by
+    its path. `/consent` never grants `dev`, whatever the list says
+    (`CONSENT_LEVELS`).
+  - **Narrowing.** `POST /api/mcp-oauth/connections/:id/levels/:level/remove`
+    takes `dev` off one's own live connection — no password; `404` for any
+    other level, for another person's connection and while `dev` has not
+    shipped. Turning it back on is `consent-dev`.
+  - **The tools** (`services/mcp/grantTools.js`, level `dev`): `readonly_sql`
+    (the shared body with `sensitive: true`, the session key's ceilings of
+    5,000 rows and 60 s), `settings_read`, `scratch_get` (one fixed statement
+    through the same logged SQL body), `scratch_put`, `scratch_delete`, and
+    `casey_review_list` / `casey_review_chat` — the session key's own checks
+    and bodies called in-process; no route changed for them. The key's tool
+    reads the chats and then writes its row; for a connection the row is
+    opened first (`routes/mcp.js` `grantLogOpen`, the same `queryLog.begin`)
+    and the body's own log call closes it, so nothing is read when it cannot
+    be logged. `scratch_put`'s `mcp_call_log` row keeps the key's two names
+    and the sizes of the value and the meta, never the value. `sensitive: true` is written in
+    `routes/mcp.js` `devCalls` and nowhere a tool's arguments reach; the
+    secret tier stays refused by the body. A tool whose level has not shipped
+    does not exist: it is not listed, and a call by name is answered exactly
+    as an unknown tool is (the `mcp_call_log` row adds that its level is not
+    offered). Once shipped, a call the level does not open is refused in
+    plain words that say what to do — the level ran out, was never turned on,
+    or the person may not use it — and the row holds the state's name. An
+    answer JSON cannot hold is an error to the caller, never a call left
+    waiting. **Not built: `alert_it` for a connection** — its body is still in
+    its route.
+  - **Fail closed on the log, for a connection.**
+    `services/devTools/queryLog.js` `begin` writes a connection's
+    `readonly_query_log` row BEFORE the statement, the settings read or the
+    scratch write runs, and awaits it; a row that cannot be written refuses
+    the call — `503 NOT_LOGGED`, nothing read, stored or deleted — and `end`
+    closes that row by its id (a close that fails leaves it at `started`, as
+    in `mcp_call_log`). A session key's row is written where it always was,
+    beside the answer and never awaited. A statement refused before anything
+    runs keeps its fire-and-forget row for both callers; a connection's
+    refusal is in `mcp_call_log` either way, whose row is written first for
+    every tool. So on a database `scripts/readonlyQueryLogGrant.js` has not
+    run on, every developer call of a connection is refused: the script runs
+    before the level is offered.
+  - **Rate limits.** The session-key routes these bodies came from carry no
+    per-route limiter (the one in `routes/api.readonly.js` is the front-door
+    probe's), so a connection loses none: it has `/mcp`'s 60 requests a minute
+    per connection, the consent routes' 30 a minute per person and the
+    connections page's 60.
+  - **What the next slice does.** The consent and connections screens for the
+    level, `dev` added to `LEVELS_SHIPPED`, and the two owed items above —
+    after `scripts/readonlyQueryLogGrant.js` has run on production.
 
 ### Review record
 

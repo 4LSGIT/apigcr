@@ -210,6 +210,13 @@ test('scratch_get / scratch_put / scratch_delete and settings_read through their
     const bad = await call(tool, args);
     expect([tool, bad.json.result.isError, textOf(bad)]).toEqual([tool, true, 'BAD_INPUT: ns and k must match [A-Za-z0-9_-]{1,64}']);
   }
+  // a name that is not text is refused, for all three tools: nothing is looped back or written
+  for (const tool of ['scratch_get', 'scratch_put', 'scratch_delete']) {
+    for (const args of [{ ns: 0, k: 'x' }, { ns: 'fred', k: 7 }, { ns: ['fred'], k: 'x' }, { ns: 'fred', k: ['x'] }, { ns: true, k: 'x' }, { ns: 'fred' }, { ns: null, k: 'x' }]) {
+      const bad = await call(tool, { ...args, v: '1' });
+      expect([tool, args, bad.json.result.isError, textOf(bad)]).toEqual([tool, args, true, 'BAD_INPUT: ns and k must match [A-Za-z0-9_-]{1,64}']);
+    }
+  }
   expect(hits.filter((p) => p !== '/mcp')).toEqual(['/api/readonly/sql']);   // only the good get looped back
   expect(writes).toEqual([]);
   const p = await call('scratch_put', { ns: 'fred', k: 'y', v: '{"b":2}', meta: { by: 'mcp' } });

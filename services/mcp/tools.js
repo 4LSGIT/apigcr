@@ -202,7 +202,7 @@ const TOOLS = [
 ];
 
 /** The scratch route's ns / k rule, applied before the path is built. */
-function nsK(input) { return NS_K_RE.test(String(input.ns)) && NS_K_RE.test(String(input.k)) ? null : 'ns and k must match [A-Za-z0-9_-]{1,64}'; }
+function nsK(input) { return typeof input.ns === 'string' && typeof input.k === 'string' && NS_K_RE.test(input.ns) && NS_K_RE.test(input.k) ? null : 'ns and k must match [A-Za-z0-9_-]{1,64}'; }   // text, then the pattern: a name that is not text is refused
 
 /** May this key call the tool? A null scope = any key; otherwise lib/capabilities keyAllows (NULL scopes = the legacy surface, explicit scopes excluded). */
 function allowed(tool, auth) {

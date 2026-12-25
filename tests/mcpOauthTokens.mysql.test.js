@@ -111,7 +111,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   // ── consent ───────────────────────────────────────────────────────────────
   test('approve: the grant, its levels, a 60-second code, the request spent; the browser goes back with code, state and iss', async () => {
     const requestId = await pending();
-    const a = await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read', 'dev'], resetRiskAck: true });
+    const a = await T.approveRequest(pool, { host: APP, requestId, userId: 6, levels: ['read', 'write'], resetRiskAck: true });
     const u = back(a.redirectUrl);
     expect(u.base).toBe(CB);
     expect([u.searchParams.get('state'), u.searchParams.get('iss'), T.kindOfToken(u.searchParams.get('code'))]).toEqual(['st-1', `https://${APP}`, 'code']);
@@ -122,10 +122,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     const [rq] = await q('SELECT id, used_at, outcome, user_id FROM mcp_auth_requests');
     expect([rq.outcome, rq.user_id, rq.used_at !== null, g.auth_request_id]).toEqual(['approved', 6, true, rq.id]);
     const levels = await q('SELECT level, granted_by, TIMESTAMPDIFF(HOUR, UTC_TIMESTAMP(), expires_at) AS hrs FROM mcp_grant_levels WHERE grant_id = ? ORDER BY id', [a.grantId]);
-    expect(levels.map((l) => [l.level, l.granted_by])).toEqual([['read', 6], ['dev', 6]]);
-    expect(levels[0].hrs).toBe(null);
-    expect(levels[1].hrs).toBeGreaterThanOrEqual(30 * 24 - 1);
-    expect(levels[1].hrs).toBeLessThanOrEqual(30 * 24);
+    expect(levels.map((l) => [l.level, l.granted_by, l.hrs])).toEqual([['read', 6, null], ['write', 6, null]]);   // an approval's levels have no end date; the developer level is never one of them (tests/mcpDevLevel.mysql.test.js)
     const code = await tok(u.searchParams.get('code'));
     expect([code.kind, code.grant_id, code.auth_request_id, code.spent_at]).toEqual(['code', a.grantId, rq.id, null]);
     expect(code.ttl).toBeGreaterThan(50);
@@ -612,11 +609,15 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   });
 
   test('scope is what the grant holds NOW: a removed or lapsed level is left out', async () => {
-    const c = await connected(['read', 'write', 'dev']);
-    expect(c.scope).toBe('read write dev');
+    const c = await connected(['read', 'write']);
+    expect(c.scope).toBe('read write');
+    // A FIXTURE row, written by hand: consent never writes this level — services/mcpOauthTokens.tickDev is its only writer.
+    await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 6, UTC_TIMESTAMP() + INTERVAL 30 DAY)", [c.grantId]);
+    const all = await ref(c.refresh_token);
+    expect(all.body.scope).toBe('read write dev');
     await q("UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE grant_id = ? AND level = 'write'", [c.grantId]);
     await q("UPDATE mcp_grant_levels SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE grant_id = ? AND level = 'dev'", [c.grantId]);
-    expect((await ref(c.refresh_token)).body.scope).toBe('read');
+    expect((await ref(all.body.refresh_token)).body.scope).toBe('read');
   });
 
   test('refresh sets last used and clears the idle warning', async () => {
