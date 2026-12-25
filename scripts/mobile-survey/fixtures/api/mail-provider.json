@@ -1,0 +1,9 @@
+{
+  "status": "success",
+  "provider": "Migadu",
+  "domains": [
+    { "name": "example-firm.test", "active": true, "canSend": true, "canReceive": true, "catchAll": ["billing@example-firm.test"] },
+    { "name": "retired-example.test", "active": false, "canSend": false, "canReceive": true, "catchAll": [] },
+    { "name": "a-very-long-domain-name-for-the-overflow-check.another-long-domain-name.test", "active": true, "canSend": true, "canReceive": true, "catchAll": ["a-very-long-intake-address-for-overflow@another-long-domain-name.test", "billing@example-firm.test"] }
+  ]
+}

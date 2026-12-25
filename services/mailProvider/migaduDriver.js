@@ -15,6 +15,9 @@
  *   GET                …/identities                   → {identities: [{address, local_part, password_use, …}]}
  *   GET | PUT | DELETE …/identities/{id}
  *   PUT    domains/{d}/mailboxes/{l}                  {password} — and nothing else, ever
+ *   GET    domains                                    → {domains: [{name, state, can_send, …}]}
+ *   GET    domains/{d}/mailboxes                      → {mailboxes: [{address, forwardings, identities, …}]}
+ *   GET    domains/{d}/aliases                        → {address_aliases: [{address, destinations, …}]}
  * Errors are opaque: 400 {"error":"bad request"} for a duplicate, a weak
  * password or a missing field alike; 404 no such mailbox / identity; 401 a bad token.
  *
@@ -28,6 +31,9 @@
  *     the MAILBOX) impossible. Nothing here deletes a mailbox.
  *   - The mailbox itself is written by setMailboxPassword alone, whose body is
  *     built here from the password only: no caller can pass another field.
+ *   - The lists return the contract's keys and nothing else of the answer (it
+ *     also holds recovery addresses, allow / deny lists and limits). A field that
+ *     is missing or of another type reads as the cautious value, never as fine.
  *   - No request without an Authorization header; no redirect is followed.
  *   - A request body or a password is never logged, returned or put in an
  *     error: an error carries the status and the provider's `error` string.
@@ -47,10 +53,15 @@ const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const validLocal = (v) => typeof v === 'string' && LOCAL_RE.test(v) && !v.includes('..');
 const validDomain = (v) => typeof v === 'string' && v.length <= 253 && v.includes('.') && v.split('.').every((p) => LABEL_RE.test(p));
 
-function mailboxPath({ domain, local }) {
+function domainPath(domain) {
   if (!validDomain(domain)) throw providerError('PROVIDER_BAD_ADDRESS', 'not a mail domain the provider can hold');
+  return ['domains', domain];
+}
+
+function mailboxPath({ domain, local }) {
+  const at = domainPath(domain);
   if (!validLocal(local)) throw providerError('PROVIDER_BAD_ADDRESS', 'not a mailbox name the provider can hold');
-  return ['domains', domain, 'mailboxes', local];
+  return [...at, 'mailboxes', local];
 }
 
 function loginPath({ domain, local, loginLocal }) {
@@ -118,17 +129,70 @@ async function call(db, method, segments, body) {
   try { return JSON.parse(text); } catch (_) { return null; }
 }
 
+const unreadable = () => providerError('PROVIDER_FAILED', `${LABEL} sent an answer YisraCase could not read`);
+
+/** A mailbox's extra logins, from the `identities` of its record. */
+const loginsOf = (box, domain) => (Array.isArray(box.identities) ? box.identities : [])
+  .filter((i) => i && typeof i.local_part === 'string')
+  .map((i) => ({ address: `${i.local_part}@${domain}`.toLowerCase(), local: i.local_part.toLowerCase() }));
+
 async function getMailbox(db, { domain, local }) {
   const box = await call(db, 'GET', mailboxPath({ domain, local }));
-  if (!box || typeof box !== 'object' || Array.isArray(box)) {
-    throw providerError('PROVIDER_FAILED', `${LABEL} sent an answer YisraCase could not read`);
-  }
-  return {
-    address: `${local}@${domain}`,
-    logins: (Array.isArray(box.identities) ? box.identities : [])
-      .filter((i) => i && typeof i.local_part === 'string')
-      .map((i) => ({ address: `${i.local_part}@${domain}`.toLowerCase(), local: i.local_part.toLowerCase() })),
-  };
+  if (!box || typeof box !== 'object' || Array.isArray(box)) throw unreadable();
+  return { address: `${local}@${domain}`, logins: loginsOf(box, domain) };
+}
+
+/** GET a list; `key` holds it. Each item is an object ({} for one that is not). */
+async function list(db, path, key) {
+  const got = await call(db, 'GET', path);
+  if (!got || !Array.isArray(got[key])) throw unreadable();
+  return got[key].map((i) => (i && typeof i === 'object' ? i : {}));
+}
+
+const text = (v) => (typeof v === 'string' ? v : '');
+const lower = (v) => text(v).trim().toLowerCase();
+const addresses = (v) => (Array.isArray(v) ? v.map(lower).filter(Boolean) : []);
+/** {address, local} of a mailbox or an alias; '' when the provider sent neither. */
+function named(i, domain) {
+  const local = lower(i.local_part) || lower(i.address).split('@')[0];
+  return { address: lower(i.address) || (local && `${local}@${domain}`), local };
+}
+
+function forwardState(f) {
+  if (f.blocked_at) return 'blocked';
+  if (f.is_active === false) return 'off';
+  // Confirmed only when every field says so; anything missing or odd is not.
+  return f.is_active === true && f.blocked_at === null && text(f.confirmed_at) ? 'confirmed' : 'waiting';
+}
+
+async function listDomains(db) {
+  return (await list(db, ['domains'], 'domains')).map((d) => ({
+    name: lower(d.name),
+    active: d.state === 'active',
+    canSend: d.can_send === true,
+    canReceive: d.can_receive === true,
+    catchAll: addresses(d.catchall_destinations),
+  }));
+}
+
+async function listMailboxes(db, { domain }) {
+  return (await list(db, [...domainPath(domain), 'mailboxes'], 'mailboxes')).map((m) => ({
+    ...named(m, domain),
+    name: text(m.name),
+    active: m.is_active === true,
+    maySend: m.may_send === true,
+    mayReceive: m.may_receive === true,
+    mayReadImap: m.may_access_imap === true,
+    forwards: (Array.isArray(m.forwardings) ? m.forwardings : [])
+      .map((f) => (f && typeof f === 'object' ? f : {}))
+      .map((f) => ({ address: lower(f.address), state: forwardState(f) })),
+    logins: loginsOf(m, domain),
+  }));
+}
+
+async function listAliases(db, { domain }) {
+  return (await list(db, [...domainPath(domain), 'aliases'], 'address_aliases'))
+    .map((a) => ({ ...named(a, domain), destinations: addresses(a.destinations) }));
 }
 
 async function loginExists(db, path) {
@@ -228,6 +292,9 @@ module.exports = Object.freeze({
   imapHosts: Object.freeze(['imap.migadu.com']),
   smtp: Object.freeze({ host: 'smtp.migadu.com', port: 465, secure: true }),
   loginLocalFor,
+  listDomains,
+  listMailboxes,
+  listAliases,
   getMailbox,
   ensureLogin,
   removeLogin,

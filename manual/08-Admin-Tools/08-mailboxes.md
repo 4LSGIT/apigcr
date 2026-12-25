@@ -122,7 +122,8 @@ Only one press at a time runs on a mailbox; a second one is refused.
 Basic: the Migadu admin's address and an API key; allowed URL
 `https://api.migadu.com/*`), chosen in YisraCase Config → System →
 Integrations → **Mail provider credential**. Until then the button says no
-credential is chosen.
+credential is chosen, and [the provider's section](#at-the-mail-provider) is
+not there.
 
 ### Changing a mailbox's password
 
@@ -165,6 +166,35 @@ Each change is recorded in `admin_audit_log` (tool `mailboxes`) with who and
 which mailbox, never the password. That is why neither this nor **Give
 YisraCase its own login** works while viewing as someone else: sign in as
 yourself.
+
+## At the mail provider
+
+Under the list, a superuser sees what exists at **Migadu** without opening its
+own site. The section is there only when a **Mail provider credential** is
+chosen (the one-time setup above), and not while viewing as someone else.
+**It only reads**: nothing in it changes anything, here or at Migadu.
+
+Each domain has a line: active or not, whether it cannot send or receive, and
+where mail to an address that does not exist goes. **Show** asks Migadu again
+every time and opens:
+
+- **Mailboxes**: what each may do, how many extra logins it has, and its
+  forwards. A forward **waiting for confirmation** has not been accepted yet by
+  the person at that address.
+- **Aliases**: addresses that only pass mail on, and to where.
+- **In YisraCase, not at the provider**: mailboxes here that sign in at Migadu
+  but that Migadu does not list, retired ones included. Usually the address was
+  renamed or removed there, or typed wrong here. Not shown when there are none.
+
+**In YisraCase** names the mailbox here with the same address. When YisraCase
+reads it, the line says whether it signs in with [its own login](#yisracases-own-login)
+or with the mailbox's. Otherwise it says **not active here**, or **not read here**
+when Ingest enabled is off. **Not in YisraCase** means the address exists at Migadu and no
+mailbox here has it: YisraCase does not read it. That is fine for an address
+nobody needs in Comms; otherwise add it.
+
+"Could not read from Migadu" says why; the rest of the page is not affected. A person
+can look 30 times in five minutes.
 
 ## Folders
 

@@ -40,6 +40,7 @@ async function boot({ rows, su = true, answer }) {
     if (/\/provider-login$/.test(url)) return answer();
     if (url === '/api/mailboxes' && method === 'GET') return { mailboxes: rows, viewer: { su } };
     if (url === '/api/users') return { users: [] };
+    if (url === '/api/mail-provider') return { status: 'success', provider: null };
     if (url === '/api/email-credentials') return { email_credentials: [{ id: 3, email: 'box1@firm.test', provider: 'smtp' }, { id: 4, email: 'x@firm.test', provider: 'smtp' }] };
     if (method === 'PATCH') return { status: 'success', mailbox: {} };
     throw new Error(`unexpected ${method} ${url}`);
@@ -103,7 +104,7 @@ describe('when the button is there', () => {
 
   test('no call beyond the page\'s own at load; label and hint by class, no inline style', async () => {
     const p = await boot({ rows: [box(1)] });
-    expect(p.calls.map((c) => c.url)).toEqual(['/api/mailboxes', '/api/users', '/api/email-credentials']);
+    expect(p.calls.map((c) => c.url)).toEqual(['/api/mailboxes', '/api/users', '/api/email-credentials', '/api/mail-provider']);
     const wrap = p.E('mb-own-login');
     expect(wrap.querySelector('.yc-flabel')).not.toBeNull();
     expect(p.E('mb-own-login-state').className).toBe('yc-hint');

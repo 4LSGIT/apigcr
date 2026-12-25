@@ -186,8 +186,22 @@
   .color-row input[type="color"] { width: 42px; height: 30px; padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); cursor: pointer; }
   .color-prev { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); min-width: 0; }
 
+  /* ── At the mail provider (read-only) ──────────────────────── */
+  .mp-domain { border-top: 1px solid var(--border); padding: 8px 0; }
+  .mp-head { display: flex; align-items: flex-start; gap: 8px; }
+  .mp-what { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .mp-name { font-weight: 600; }
+  .mp-view h4 { margin: 10px 0 6px; font-size: var(--fs-sm); font-weight: 700; }
+  .mp-view ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+  .mp-view .mp-addr { overflow-wrap: anywhere; }
+
   /* ── Phone (≤768px, the shell's one breakpoint) ────────────── */
   @media (max-width: 768px) {
+    /* The provider's tables stack: a row is a block, each cell named by its column. */
+    .mp-view table.list thead { display: none; }
+    .mp-view table.list tr { display: block; border-bottom: 1px solid var(--border); padding: 4px 0; }
+    .mp-view table.list tbody td { display: block; border-bottom: 0; padding: 2px 7px; overflow-wrap: anywhere; }
+    .mp-view table.list td[data-col]::before { content: attr(data-col) ": "; color: var(--text-muted); }
     .panel { padding: 10px; }
     .col-wide { display: none; }
     /* Secret + Grants ride a sub-line under the address; actions stack. */
@@ -210,8 +224,8 @@
       <p>
         A <b>mailbox</b> is one email address YisraCase reads over IMAP (and, when a send credential is
         set, sends from). The row holds only connection data — host, user, secret — so moving a box to
-        another provider is just editing it. <b>Ingest is not live yet</b>: this slice (S0) only sets up
-        mailboxes and who may use them; polling arrives with S1.
+        another provider is just editing it. An active mailbox with <b>Ingest enabled</b> is read every few
+        minutes, and people with <i>Read</i> see its mail in Comms.
       </p>
       <p>
         <b>Access</b> is per mailbox and per person: <i>read</i>, <i>send</i>, <i>manage</i> (grant
@@ -291,6 +305,13 @@
       <button class="btn primary small" type="button" id="gr-add">Add</button>
     </div>
     <span class="yc-hint">Changes save as you tick. A grant keeps at least one box ticked — use Remove to take access away.</span>
+  </div>
+
+  <!-- ── What exists at the mail provider (SU, read-only). Shown by loadProvider(). ── -->
+  <div class="section" id="mp-section" hidden>
+    <div class="section-head"><h3 id="mp-title">At the mail provider</h3></div>
+    <span class="yc-hint">What the provider's own site lists, lined up with the mailboxes above. Nothing here changes anything.</span>
+    <div id="mp-body"></div>
   </div>
 
 </div>
@@ -445,6 +466,8 @@ const state = {
   colorNone: false, // the open form's box has no colour and the picker is untouched
   grantsFor: null,  // mailbox row whose grants are open
   grants: [],
+  providerLabel: '', // the mail provider's name once it has answered
+  providerLoad: 0,   // counts loadProvider() calls: only the last one draws
 };
 
 function esc(s) {
@@ -513,6 +536,8 @@ async function loadList({ silent = false } = {}) {
       const fresh = state.rows.find((r) => r.id === state.grantsFor.id);
       if (fresh) { state.grantsFor = fresh; renderGrantsHead(); } else closeGrants();
     }
+    // Not awaited: the list never waits for the provider. A quiet reload keeps the panel as it is.
+    if (!silent) loadProvider();
   } catch (err) {
     E('status').textContent = '';
     E('list-error').innerHTML = `<div class="inline-error">Couldn't load mailboxes: ${esc(err.message)}</div>`;
@@ -599,6 +624,147 @@ async function saveColor(row, input) {
   } finally {
     input.disabled = false;
   }
+}
+
+// ── At the mail provider (GET /api/mail-provider[/domains/:domain]) ──
+// Every string here comes from outside: text nodes only, never markup.
+function mk(tag, cls, ...kids) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.append(...kids);
+  return n;
+}
+const NO_ADDRESS = '(no address sent)';
+
+function providerButton(text, onPress) {
+  const b = mk('button', 'btn small', text);
+  b.type = 'button';
+  b.addEventListener('click', onPress);
+  return b;
+}
+
+/** The provider's name: as it answered, else as a mailbox it serves carries it. */
+function providerName() {
+  const row = state.rows.find((r) => r.provider_login);
+  return state.providerLabel || (row ? row.provider_login.provider : 'the mail provider');
+}
+
+/** One line saying what went wrong, and "Try again". */
+function providerFailure(err, retry) {
+  const again = providerButton('Try again', () => { again.disabled = true; retry(); });
+  return mk('div', '', mk('div', 'inline-error', `Could not read from ${providerName()}: ${err.message}`), again);
+}
+
+/** Never throws: whatever happens here, the mailbox list above stays as it is. */
+async function loadProvider() {
+  const mine = ++state.providerLoad;
+  const section = E('mp-section');
+  if (!state.su) { section.hidden = true; return; }
+  const none = () => { section.hidden = true; E('mp-body').replaceChildren(); };
+  try {
+    const data = await api('/api/mail-provider', 'GET');
+    if (mine !== state.providerLoad) return;
+    if (!(data && data.provider)) return none();   // no provider is set up: no panel at all
+    state.providerLabel = data.provider;
+    if (!Array.isArray(data.domains)) throw new Error('the answer had no list of domains');
+    E('mp-body').replaceChildren(...(data.domains.length ? data.domains.map(providerDomain) : [mk('p', 'muted', 'No domains.')]));
+  } catch (err) {
+    if (mine !== state.providerLoad) return;
+    if (err.body && err.body.code === 'not_as_someone_else') return none();
+    E('mp-body').replaceChildren(providerFailure(err, loadProvider));
+  }
+  const name = providerName();
+  E('mp-title').textContent = name === 'the mail provider' ? 'At the mail provider' : `At the mail provider — ${name}`;
+  section.hidden = false;
+}
+
+/** "Active · cannot send": what is false is said, what is fine is not. */
+function providerState(active, ...cannot) {
+  return [active ? 'Active' : 'Not active', ...cannot.filter(([can]) => !can).map(([, words]) => words)].join(' · ');
+}
+
+/** One domain: its line, and "Show", which asks the provider each time. */
+function providerDomain(d) {
+  const what = mk('div', 'mp-what', mk('span', 'mp-name', d.name || '(no name sent)'),
+    mk('span', 'sub', providerState(d.active, [d.canSend, 'cannot send'], [d.canReceive, 'cannot receive'])));
+  if (d.catchAll.length) what.append(mk('span', 'sub', `Mail to any other address goes to ${d.catchAll.join(', ')}`));
+  const head = mk('div', 'mp-head', what);
+  const view = mk('div', 'mp-view');
+  view.hidden = true;
+  if (d.name) {
+    let asked = 0;
+    const label = () => {
+      btn.textContent = view.hidden ? 'Show' : 'Hide';
+      btn.setAttribute('aria-expanded', String(!view.hidden));
+      btn.setAttribute('aria-label', `${btn.textContent} ${d.name}`);
+    };
+    const show = async () => {
+      const mine = ++asked;
+      view.replaceChildren(mk('p', 'muted', 'Loading…'));
+      let drawn;
+      try {
+        drawn = providerView(await api(`/api/mail-provider/domains/${encodeURIComponent(d.name)}`, 'GET'));
+      } catch (err) {
+        drawn = [providerFailure(err, show)];
+      }
+      if (mine === asked) view.replaceChildren(...drawn);
+    };
+    const btn = providerButton('Show', () => {
+      view.hidden = !view.hidden;
+      label();
+      if (view.hidden) { asked++; view.replaceChildren(); } else show();
+    });
+    label();
+    head.append(btn);
+  }
+  return mk('div', 'mp-domain', head, view);
+}
+
+const FORWARD_WORDS = { confirmed: 'confirmed', waiting: 'waiting for confirmation', blocked: 'blocked', off: 'switched off' };
+
+function providerTable(columns, rows, none) {
+  const head = mk('tr', '', ...columns.map((c) => mk('th', '', c)));
+  const body = rows.length
+    ? rows.map((cells) => mk('tr', '', ...cells.map((td, i) => { td.dataset.col = columns[i]; return td; })))
+    : [mk('tr', 'empty-row', mk('td', '', none))];
+  if (!rows.length) body[0].firstChild.colSpan = columns.length;
+  return mk('div', 'table-box', mk('table', 'list', mk('thead', '', head), mk('tbody', '', ...body)));
+}
+
+/** Whether YisraCase reads its mailbox of that address, and as whom. */
+function providerReading(yc) {
+  if (!yc.active) return 'not active here';
+  if (!yc.reads) return 'not read here (reading is switched off)';
+  if (yc.own_login === null) return 'read at another mail host';
+  return yc.own_login ? 'signs in with a login of its own' : "signs in with the mailbox's own login";
+}
+
+function providerView(v) {
+  const lines = (list) => (list.length ? list.map((t) => mk('div', '', t)) : ['—']);
+  const out = [
+    mk('h4', '', 'Mailboxes'),
+    providerTable(['Address', 'Name', 'State', 'Forwards', 'In YisraCase'], v.mailboxes.map((m) => [
+      mk('td', 'mp-addr', m.address || NO_ADDRESS),
+      mk('td', 'mp-addr', m.name || '—'),
+      mk('td', '', providerState(m.active, [m.maySend, 'cannot send'], [m.mayReceive, 'cannot receive'], [m.mayReadImap, 'cannot be read over IMAP']),
+        mk('span', 'sub', `Extra logins: ${m.logins.length}`)),
+      mk('td', 'mp-addr', ...lines(m.forwards.map((f) => `${f.address || NO_ADDRESS} (${FORWARD_WORDS[f.state] || f.state})`))),
+      m.yc ? mk('td', 'mp-addr', `#${m.yc.id} ${m.yc.label}`, mk('span', 'sub',
+        providerReading(m.yc)))
+        : mk('td', '', 'Not in YisraCase'),
+    ]), 'No mailboxes.'),
+    mk('h4', '', 'Aliases'),
+    providerTable(['Address', 'Delivers to', 'In YisraCase'], v.aliases.map((a) => [
+      mk('td', 'mp-addr', a.address || NO_ADDRESS),
+      mk('td', 'mp-addr', ...lines(a.destinations)),
+      mk('td', '', a.yc ? `#${a.yc.id}, ${a.yc.alias_of === null ? 'as a mailbox' : 'as a send-as address'}` : 'Not in YisraCase'),
+    ]), 'No aliases.'),
+  ];
+  if (v.missing.length) {
+    out.push(mk('h4', '', 'In YisraCase, not at the provider'),
+      mk('ul', '', ...v.missing.map((r) => mk('li', '', `${r.address} (#${r.id}${r.alias ? ', a send-as address' : ''}${r.active ? '' : ', not active here'})`))));
+  }
+  return out;
 }
 
 // ── Create / edit ───────────────────────────────────────────

@@ -1738,11 +1738,12 @@ body. Governing migrations in `ref/migrations/`.*
     cannot be looked up, nothing is touched at the provider. Alerts: kind
     `mailbox_login`, `error` only for that unknown outcome, else `warning`.
   - **Never reachable from automations:** no internal function, CTA link or
-    Casey tool may load a driver or the login service
+    Casey tool may load a driver, the login service or the view service
     (`tests/mailProvider.reach.test.js`); the route is `NEVER_PROPOSABLE`.
-    That covers this code, NOT the key: the stored provider credential is an
-    ordinary Connections credential, which an automation's webhook step can
-    use against the provider's API until credentials have a system-only marker.
+    That covers this code; the key is covered by its mark: the provider
+    credential is system only (a superuser ticks it on Connections; "System-only
+    credentials" below), so an automation's webhook step that names it is
+    refused, and the driver gets it by passing `{ system: true }`.
   - **The mailbox's own password** (`changeProviderPassword`, `POST
     /api/mailboxes/:id/provider-password` `{password}`, SU + step-up or
     `can_manage`; audit action `mailbox_provider_password`): refused while any
@@ -1755,6 +1756,14 @@ body. Governing migrations in `ref/migrations/`.*
     `public/js/mailboxPassword.js`. `provider_password` on `GET
     /api/mailboxes` (SU, and managers) only says whether to offer it; host and
     login name never reach a non-SU.
+  - **What exists at the provider** (`services/mailProviderViewService.js` behind
+    `GET /api/mail-provider` and `…/domains/:domain`): the driver's three lists,
+    lined up with the `mailboxes` rows; `provider: null` when no credential is
+    chosen, and the page then shows nothing. Reads only, nothing kept between
+    calls. SU by the users row, no step-up, refused under View-as; the chain is
+    `staff`, so `NEVER_AUTO_GET` is what keeps Casey and connected AI apps off
+    it. A field the provider left out reads as the cautious value, and either
+    list failing fails the view (half of it would call boxes missing).
   - The driver **never calls an `…/activate` address** (a GET there changes a
     domain's state) and **never deletes a mailbox**; path parts are checked
     for shape because `identities/..` would fold into the mailbox's address.

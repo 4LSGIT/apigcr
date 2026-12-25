@@ -4396,13 +4396,6 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   firm to its own domains (the key is account-wide — it cannot sit in a tenant's
   data); and an answer to the account-wide daily in/out limits and shared sending
   reputation.
-- **The provider credential is not yet marked system only.** The marker exists
-  (`credentials.system_only`, the System only checkbox on Connections;
-  AI_CONTEXT "System-only credentials"), and until it is set any webhook step
-  can name the credential the `mail_provider_credential_id` setting names. The
-  driver passes `{ system: true }` (`services/mailProvider/migaduDriver.js`), so
-  what is left is one act: tick the box on that credential, after the driver's
-  change is live. Delete this bullet then.
 - **A slow press behind a proxy.** `POST /api/mailboxes/:id/provider-login` holds
   its request open through the sign-in checks and a 15-second pause (minutes at
   worst). The app's host answers from Google directly today; behind a proxy with
@@ -4411,13 +4404,19 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   background. `POST /api/mailboxes/:id/provider-password` holds its request too:
   about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
   pause). There is no early commit to answer at; it would need a background check.
-- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): a read-only provider
-  panel (domains, boxes at the provider vs in YisraCase, forwards awaiting
-  confirmation, usage); a watch on usage, unconfirmed forwards and DNS drift;
-  creating and retiring mailboxes; aliases, forwards and catch-all; domain
+- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): a watch on
+  usage, unconfirmed forwards and DNS drift; creating and retiring mailboxes; aliases, forwards and catch-all; domain
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
+- **Left out of the provider panel** (Admin → Mailboxes): usage and limits,
+  because the units of the provider's usage figures are not established, and a
+  number shown in the wrong unit is worse than none; DNS records and
+  diagnostics, because a domain drifts while nobody is looking — that belongs
+  with the watch.
+- **Whether the provider's lists are ever paginated is not established.** The
+  panel takes each answer as the whole list; a cut-off one would make boxes look
+  missing at the provider. Settle it before anything acts on `missing`.
 
 ## Casey reads contact SSN and date of birth through api_get (found 2026-12-24)
 

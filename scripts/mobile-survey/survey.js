@@ -728,6 +728,28 @@ async function walk(page, W, record) {
           await fr.evaluate(() => closeForm());
         }
         if (!dialogs) throw new Error('mailboxesDiv: no fixture mailbox offers "Change password…"');
+        // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
+        // (fixtures/api/mail-provider/domains/example-firm.test.json): both tables and the
+        // "not at the provider" list. Pressed on the rendered button; not showing is a failure.
+        const pressed = await fr.evaluate(() => {
+          const section = document.getElementById('mp-section');
+          const btn = section && !section.hidden && section.querySelector('.mp-domain button');
+          if (!btn || section.querySelectorAll('.mp-domain').length < 3) return false;
+          btn.click();
+          return true;
+        });
+        if (!pressed) throw new Error('mailboxesDiv: the mail provider section is not showing its domains');
+        await sleep(1000);
+        const drawn = await fr.evaluate(() => {
+          const view = document.querySelector('#mp-section .mp-view:not([hidden])');
+          if (!view) return null;
+          view.scrollIntoView({ block: 'start' });
+          const tall = (n) => n.getBoundingClientRect().height > 0;
+          return { tables: [...view.querySelectorAll('table.list')].filter((t) => tall(t) && t.querySelectorAll('tbody td[data-col]').length).length, missing: [...view.querySelectorAll('ul li')].filter(tall).length };
+        });
+        if (!drawn || drawn.tables !== 2 || drawn.missing !== 1) throw new Error(`mailboxesDiv: the shown domain did not draw its two tables and its missing row (${JSON.stringify(drawn)})`);
+        await sleep(300);
+        await record('panel:mailboxesDiv:provider', await measure(page, fr), await shot('panel_mailboxes_provider'));
       }
       // Manuals (manuals-ui S1): the real routes/manuals.js serves the repo's
       // manual/ (server.js), so these are real chapters. The pane's whole body

@@ -324,7 +324,7 @@ describe('snapshots — a change here is a deliberate review', () => {
   test('closed staff GETs (not auto, not a card) — credential-returning reads and plumbing', () => {
     expect(rows.filter(r => STAFF.has(r.authClass) && r.authClass !== 'su' && r.method === 'GET' && !r.autoGet).map(at)).toEqual([
       'GET /api/auth/recovery-email', 'GET /api/casey/boot', 'GET /api/casey/cards/:id', 'GET /api/casey/chats', 'GET /api/casey/chats/:id', 'GET /api/casey/notes', 'GET /api/casey/notes/version', 'GET /api/casey/notes/versions', 'GET /api/cause_error', 'GET /api/comms-archive/media/:id/url', 'GET /api/comms-eval/items/:id/audio', 'GET /api/credentials', 'GET /api/email-credentials',
-      'GET /api/hooks', 'GET /api/hooks/:hookId/targets', 'GET /api/hooks/:id', 'GET /api/hooks/executions/:id', 'GET /api/impersonation/users', 'GET /api/mcp-oauth/connections', 'GET /api/mcp-oauth/request/:id', 'GET /auth/validate', 'GET /clio-code',
+      'GET /api/hooks', 'GET /api/hooks/:hookId/targets', 'GET /api/hooks/:id', 'GET /api/hooks/executions/:id', 'GET /api/impersonation/users', 'GET /api/mail-provider', 'GET /api/mail-provider/domains/:domain', 'GET /api/mcp-oauth/connections', 'GET /api/mcp-oauth/request/:id', 'GET /auth/validate', 'GET /clio-code',
       'GET /internal/email-test/credentials', 'GET /internal/email-test/credentials/oauth',
     ]);
     for (const r of rows.filter(r => STAFF.has(r.authClass) && r.authClass !== 'su' && r.method === 'GET' && !r.autoGet)) expect(r.proposable).toBe(false);

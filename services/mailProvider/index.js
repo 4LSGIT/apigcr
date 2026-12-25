@@ -4,7 +4,8 @@
  * The mail-provider driver seam (ref/MAILBOX_SYSTEM_DESIGN.md D2 / D3 / S5).
  *
  * A driver talks to a mail host's ADMIN API to give YisraCase its own login on
- * a mailbox, and to set the mailbox's password for a person. Using that login stays plain IMAP / SMTP: the transports never
+ * a mailbox, to set the mailbox's password for a person, and to show a
+ * superuser what exists there. Using that login stays plain IMAP / SMTP: the transports never
  * know a driver exists. A mailbox whose IMAP host no driver serves has none,
  * and everything else about it works as before.
  *
@@ -14,6 +15,17 @@
  *   smtp {host, port, secure}   where its logins send
  *   loginLocalFor(local, tail?) the local part of YisraCase's login for a mailbox;
  *                               `tail` = a few characters that make another one
+ *   listDomains(db)
+ *        → [{name, active, canSend, canReceive, catchAll: [address…]}]
+ *   listMailboxes(db, {domain})
+ *        → [{address, local, name, active, maySend, mayReceive, mayReadImap,
+ *            forwards: [{address, state}], logins: [{address, local}]}]
+ *          state = 'confirmed' | 'waiting' (for its confirmation) | 'blocked' | 'off'
+ *   listAliases(db, {domain})
+ *        → [{address, local, destinations: [address…]}]
+ *          The three lists only read, and return these keys alone. What the
+ *          provider did not say, or said oddly, reads as the cautious value
+ *          (false, 'waiting'; an address it did not send is '')
  *   getMailbox(db, {domain, local})
  *        → {address, logins: [{address, local}]}  (logins = extra logins on it)
  *   ensureLogin(db, {domain, local, loginLocal, name, password})
@@ -28,8 +40,11 @@
  *        the mailbox's own password, no other field. err.ambiguous = it may have changed
  * Failures are providerCommon.providerError.
  *
- * REACH. The drivers are called by services/mailboxLoginService.js alone,
- * behind two signed-in routes (routes/api.mailboxes.js). Nothing under lib/internal_functions/ may wrap
+ * REACH. The drivers are called by two services: services/mailboxLoginService.js
+ * (what changes something), behind two signed-in routes of
+ * routes/api.mailboxes.js, and services/mailProviderViewService.js (the three
+ * lists and nothing else), behind the superuser's reads in
+ * routes/api.mailProvider.js. Nothing under lib/internal_functions/ may wrap
  * one: a provider call must stay out of reach of workflows, CTA links and
  * Casey (tests/mailProvider.reach.test.js pins who requires these files).
  */

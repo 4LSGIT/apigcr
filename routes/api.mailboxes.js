@@ -159,13 +159,14 @@ function rejectNoElevation(req, res) {
  * A login or password at the mail host is changed only by the person themselves:
  * under live View-as the audit row would name the one being viewed, and a
  * superuser's step-up would be skipped (auth.password.js, api.mcpOauthConsent.js).
- * Sends the 403 itself; true = refused.
+ * Sends the 403 itself; true = refused. `message` = what was asked for, when it
+ * is not a login or password (routes/api.mailProvider.js).
  */
-function refusedViewAs(req, res) {
+function refusedViewAs(req, res, message = "A mailbox's login or password cannot be changed while you are viewing as someone else. Sign in as yourself.") {
   if (!req.auth.viewAs && !req.auth.impersonator) return false;
   res.status(403).json({
     status: 'error', code: 'not_as_someone_else',
-    message: "A mailbox's login or password cannot be changed while you are viewing as someone else. Sign in as yourself.",
+    message,
   });
   return true;
 }
@@ -785,5 +786,8 @@ router.post('/api/mailboxes/:id/provider-password', jwtOrApiKey, requireJwt, asy
 
 // Test hook: a fresh window, so tests do not share one.
 router._resetPasswordRateLimit = () => { passwordLimited = makeLimiter(PASSWORD_WINDOW_MS, PASSWORD_MAX); };
+
+// The gates routes/api.mailProvider.js shares: one rule and one answer shape; it words its own View-as refusal.
+router.gates = Object.freeze({ requireJwt, refusedViewAs, sendError });
 
 module.exports = router;

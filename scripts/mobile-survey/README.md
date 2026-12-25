@@ -179,7 +179,10 @@ as the staff persona (`tab:tabSettings:my-access` / `:manage-access` — a
 Manage grant, an attorney *via role* row, an inactive box, the card's grants
 from `mailboxes/1/grants.json`) and the mailbox password dialog opened from the
 card (`:mailbox-password`; its twin in Admin → Mailboxes is
-`panel:mailboxesDiv:password-<i>` — no button is a failure); the Firm tab's setting History
+`panel:mailboxesDiv:password-<i>` — no button is a failure); the mail provider's
+section of that page with one domain shown (`panel:mailboxesDiv:provider`, from
+`mail-provider.json` and `mail-provider/domains/example-firm.test.json` — a section,
+table or "not at the provider" row that is not showing is a failure); the Firm tab's setting History
 (`panel:caseConfigDiv:firm-setting-history`); every other Config sub-tab as
 the holder (`panel:caseConfigDiv:<id>` — Contact Roles, Lists, System and the
 vocabulary tabs; a tab that does not open is a failure); the vocabulary tabs
