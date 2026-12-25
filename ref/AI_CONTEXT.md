@@ -5710,8 +5710,15 @@ runs which command, step by step: `ref/TENANCY_RUNBOOK.md`.
   `activate` require at least one active row there.
 - **Accounts are printed, never created.** `accountStatements` returns the
   `CREATE USER` / `GRANT` text of `<prefix><id>_app|ro|report` on the tenant's
-  schema only (`_` and `%` escaped in the schema name — in a database-level
-  GRANT they are wildcards). The `ro` account's grants are
+  schema only. The schema name of a database-level GRANT is written as the
+  SERVER reads one, asked each time (`SELECT @@partial_revokes`,
+  `scripts/ycMasterCreate.js` `grantNaming` / `grantDb` — the registry
+  account's GRANT too): at 0 `_` and `%` are wildcards and are escaped, at 1
+  (Cloud SQL) the name is literal and the escaped text names no schema; no
+  answer → nothing is printed. `store-credentials`' login proof
+  (`scripts/tenants.js` `connectLogin`) refuses an account that holds a
+  database-level grant on a pattern. A CHECK run by an account that cannot
+  see the registry says so (`cannotSee`), never that it is absent. The `ro` account's grants are
   `lib/roGrants.js`'s own — `classify()` over the schema as it is,
   `grantStatements()` for the text: SELECT table by table, nothing on the
   schema, the withheld tables and their look-alikes left out — and the app

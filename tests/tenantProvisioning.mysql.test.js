@@ -12,6 +12,16 @@
  * 3306, a database ending in _test): on a dev machine 127.0.0.1:3306 is
  * production. Scratch server: MySQL 8.4, root, named time zones loaded.
  *
+ * ── THE WHOLE SUITE RUNS TWICE: partial_revokes = 0, THEN 1 ────────────────
+ * The setting decides how the server reads the schema name of a
+ * database-level GRANT (scripts/ycMasterCreate.js grantNaming), and a server
+ * may have either: a managed MySQL keeps it at 1. Each pass SETs the GLOBAL in
+ * its beforeAll and puts the server's own value back in its afterAll, read
+ * back to prove it (bounded; a failure there fails the suite). It is a
+ * setting of the WHOLE scratch server while a pass runs: NO OTHER TWIN MAY
+ * RUN ON THAT SERVER MEANWHILE — one that prints or reads database-level
+ * grants would meet the other setting.
+ *
  * Databases, each CREATED and DROPPED by the suite, all named from the URL's
  * (`<p>_master_test` → prefix `<p>`): the registry schema (the URL's), built
  * by scripts/ycMasterCreate.js and scripts/ycMasterProvisioningLedger.js;
@@ -65,7 +75,7 @@ jest.mock('../startup/dbReport', () => { throw new Error('not in this suite'); }
 
 jest.setTimeout(180000);
 
-gated('provisioning a tenant on a real engine', () => {
+gated.each([[0], [1]])('provisioning a tenant on a real engine, the server at partial_revokes = %i', (PR) => {
   const mysql = require('mysql2/promise');
   const master = require('../scripts/ycMasterCreate');
   const ledger = require('../scripts/ycMasterProvisioningLedger');
@@ -82,6 +92,13 @@ gated('provisioning a tenant on a real engine', () => {
   const W = db('w_x'); const WS = db('wyx'); const NEVER = db('e'); const F = db('f'); const G = db('g');
   const ALL_DBS = [MASTER, SRC, A, B, C, D, CLI_DB, W, WS, NEVER, F, G];
   const PFX = `${P}_t`;
+  // the schema name of a database-level GRANT that is exact on a server at this pass's setting, and the other one
+  const exact = (name) => (PR ? name : name.replace(/_/g, '\\_'));
+  const inexact = (name) => (PR ? name.replace(/_/g, '\\_') : name);
+  const NAMING = PR
+    ? 'this server has partial_revokes = 1: a database-level GRANT names its schema as written, so the name is printed as it is (with a backslash before _ it would name no schema). Run the statements on THIS server'
+    : 'this server has partial_revokes = 0: in a database-level GRANT _ and % in the schema name are wildcards, so each is printed with a backslash before it (without it the grant would also cover any schema whose name fits). Run the statements on THIS server';
+  let serversOwn = null;                // the server's partial_revokes before this pass set it
   const ZONE = 'platform.example.test';
   const DUMP_PATH = path.join(__dirname, '..', 'ref', 'database.sql');
   const DUMP = fs.readFileSync(DUMP_PATH, 'utf8');
@@ -174,9 +191,13 @@ gated('provisioning a tenant on a real engine', () => {
   async function dropAccounts() {
     for (let id = 2; id <= 9; id += 1) for (const role of prov.CREDENTIAL_ROLES) await root.query(`DROP USER IF EXISTS '${PFX}${id}_${role}'@'%'`);
   }
+  const setting = async () => Number((await root.query({ sql: 'SELECT @@GLOBAL.partial_revokes AS v', timeout: 10000 }))[0][0].v);
 
   beforeAll(async () => {
     root = await mysql.createConnection(server);
+    serversOwn = await setting();
+    await root.query({ sql: `SET GLOBAL partial_revokes = ${PR ? 'ON' : 'OFF'}`, timeout: 10000 });
+    expect(await setting()).toBe(PR);
     for (const d of ALL_DBS) await root.query(`DROP DATABASE IF EXISTS \`${d}\``);
     await dropAccounts();
     await root.query(`CREATE DATABASE \`${SRC}\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
@@ -197,7 +218,15 @@ gated('provisioning a tenant on a real engine', () => {
     if (!root) return;
     await dropAccounts().catch(() => {});
     for (const d of ALL_DBS) await root.query(`DROP DATABASE IF EXISTS \`${d}\``).catch(() => {});
-    await root.end();
+    // the server's own setting back (the accounts are gone first: one that holds a partial revoke keeps it from going OFF)
+    let back = null;
+    try {
+      if (serversOwn !== null) {
+        await root.query({ sql: `SET GLOBAL partial_revokes = ${serversOwn ? 'ON' : 'OFF'}`, timeout: 10000 });
+        back = await setting();
+      }
+    } finally { await root.end(); }
+    if (serversOwn !== null && back !== serversOwn) throw new Error(`partial_revokes was ${serversOwn} and is left at ${back}: put it back by hand`);
   });
 
   beforeEach(() => { lines = []; });
@@ -208,6 +237,53 @@ gated('provisioning a tenant on a real engine', () => {
     expect(r).toMatchObject({ ok: false, problem: 'the registry is not ready', ran: [] });
     expect(lines.join('\n')).toMatch(/has no ledger table — create it first: node scripts\/ycMasterProvisioningLedger\.js/);
     expect(w.sent.filter((s) => !READ.test(s))).toEqual([]);
+  });
+
+  test('an account that cannot see the registry is told so — never that the registry, its ledger or a tenant is absent', async () => {
+    // the .env account of a developer's machine: rights on tenant 1's database, none on the registry or the server
+    const pw = crypto.randomBytes(12).toString('hex');
+    const blindA = `'${PFX}7_app'@'%'`;
+    await root.query(`CREATE USER ${blindA} IDENTIFIED BY '${pw}'`);
+    await root.query(`GRANT ALL PRIVILEGES ON \`${exact(SRC)}\`.* TO ${blindA}`);
+    const blind = await mysql.createConnection({ ...server, user: `${PFX}7_app`, password: pw, database: SRC });
+    const SAID = `this account cannot see ${MASTER}: it holds no right on it and none on the whole server, so it cannot tell whether ${MASTER} exists — run as an account that can (root through the Auth Proxy: admin_user / admin_password in the environment)`;
+    try {
+      // the registry is there, and root sees it
+      expect(await count('SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [MASTER, 'tenants'])).toBe(1);
+      expect(await master.cannotSee(root, MASTER)).toBeNull();
+      expect(await master.cannotSee(root, NEVER)).toBeNull();               // absent, and root can say so
+      expect(await master.cannotSee(blind, MASTER)).toBe(SAID);
+      expect(await master.cannotSee(blind, SRC)).toBeNull();                // its own schema it sees
+      let w = wire(blind);
+      let r = await master.run(w, { masterDb: MASTER, sourceDb: SRC, slug: '4lsg', platformZone: ZONE, log });
+      expect(r).toEqual({ ok: false, applied: 0, pending: 0 });
+      expect(lines.filter((l) => /✗|would|host row/.test(l))).toEqual([`  ✗ ${SAID}`]);
+      expect(lines[lines.length - 1]).toMatch(/^\nNO-GO — 1 problem\(s\) above; nothing was changed/);
+      expect(w.sent.filter((s) => !READ.test(s))).toEqual([]);
+      lines = [];
+      w = wire(blind);
+      r = await ledger.run(w, { masterDb: MASTER, log });
+      expect(r.ok).toBe(false);
+      expect(lines.filter((l) => /✗/.test(l))).toEqual([`  ✗ ${SAID}`]);
+      expect(lines.join('\n')).not.toMatch(/does not exist/);
+      expect(w.sent.filter((s) => !READ.test(s))).toEqual([]);
+      lines = [];
+      w = wire(blind);
+      r = await prov.provision(w, REQ_A, opts({ apply: true, allowSecondRow: true }));
+      expect(r).toMatchObject({ ok: false, problem: 'the registry is not ready', ran: [] });
+      expect(lines.filter((l) => /✗/.test(l))).toEqual([`  ✗ ${SAID}`]);
+      expect(w.sent.filter((s) => !READ.test(s))).toEqual([]);
+      for (const argv of [['list'], ['status', 'acme'], ['store-credentials', 'acme', '--apply'], ['activate', 'acme', '--apply'], ['suspend', 'acme', '--apply']]) {
+        lines = [];
+        w = wire(blind);
+        r = await cli.main([...argv, '--master', MASTER], { conn: w, log, env: {}, cipher: null });
+        expect([argv[0], r.ok, lines[lines.length - 1]]).toEqual([argv[0], false, `\nNO-GO — ${SAID}. Nothing was changed.`]);
+        expect(w.sent).toEqual(['SELECT schema_name AS s FROM information_schema.schemata WHERE schema_name IN (?, ?)']);
+      }
+    } finally {
+      await blind.end();
+      await root.query(`DROP USER ${blindA}`);
+    }
   });
 
   test('the ledger script: no registry → NO-GO; CHECK reads only; --apply creates and verifies; again → nothing; a drifted table → NO-GO', async () => {
@@ -812,9 +888,9 @@ gated('provisioning a tenant on a real engine', () => {
     const liveTables = (await rows('SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name', [A])).map((r) => r.t);
     for (const t of [...HELD, 'app_settings', 'users', 'ai_calls', 'ai_spend', 'cta_links']) expect([t, liveTables.includes(t)]).toEqual([t, true]);
     const roTables = liveTables.filter((t) => !HELD.includes(t));
-    expect(a.notes).toEqual([`the ro account is granted ${roTables.length} table(s) and view(s) one by one; not granted (lib/roGrants.js): app_settings_versions, email_ingest_sources, mcp_auth_requests, mcp_tokens, user_secrets. A table added to ${A} later is granted by the service itself, as the app account`]);
+    expect(a.notes).toEqual([NAMING, `the ro account is granted ${roTables.length} table(s) and view(s) one by one; not granted (lib/roGrants.js): app_settings_versions, email_ingest_sources, mcp_auth_requests, mcp_tokens, user_secrets. A table added to ${A} later is granted by the service itself, as the app account`]);
     expect(a.names).toEqual({ app: `${PFX}2_app`, ro: `${PFX}2_ro`, report: `${PFX}2_report` });
-    const esc = A.replace(/_/g, '\\_');
+    const esc = exact(A);
     expect(a.statements.slice(0, 4)).toEqual([
       `CREATE USER '${PFX}2_app'@'%' IDENTIFIED BY '<a new password for the app account>';`,
       `CREATE USER '${PFX}2_ro'@'%' IDENTIFIED BY '<a new password for the ro account>';`,
@@ -928,7 +1004,7 @@ gated('provisioning a tenant on a real engine', () => {
       // printed again, the text is that state: the later table in, the look-alike out and named
       const again = await prov.accountStatements(root, { tenantId: 2, dbName: A, prefix: PFX });
       expect(again.statements.filter((x) => !a.statements.includes(x))).toEqual([`GRANT SELECT ON \`${A}\`.\`t8e_later\` TO ${roA};`]);
-      expect(again.notes[0]).toContain('mcp_tokens, t8e_copy (column token_hash), user_secrets. A table added');
+      expect(again.notes[1]).toContain('mcp_tokens, t8e_copy (column token_hash), user_secrets. A table added');
       // one grant too many (here root's own hand): the upkeep says so and grants NOTHING until root takes it back
       await root.query(`GRANT SELECT ON \`${A}\`.t8e_copy TO ${roA}`);
       await root.query(`CREATE TABLE \`${A}\`.t8e_more (i int)`);
@@ -957,6 +1033,7 @@ gated('provisioning a tenant on a real engine', () => {
     for (const d of [W, WS]) { await root.query(`CREATE DATABASE \`${d}\``); await root.query(`CREATE TABLE \`${d}\`.t (i int)`); }
     const w9 = await prov.accountStatements(root, { tenantId: 9, dbName: W, prefix: PFX });
     expect(w9.notes).toEqual([
+      NAMING,
       `the ro account is granted 1 table(s) and view(s) one by one; not granted (lib/roGrants.js): none. A table added to ${W} later is granted by the service itself, as the app account`,
       `${W} has no table ${roGrants.WITHHELD.join(', ')} — the schema step is not done: print again once it is`,
       expect.stringMatching(/report account's grants are NOT complete/),
@@ -966,17 +1043,41 @@ gated('provisioning a tenant on a real engine', () => {
     await root.query(`CREATE DATABASE \`${NEVER}\``);
     try {
       const none = await prov.accountStatements(root, { tenantId: 9, dbName: NEVER, prefix: PFX });
-      expect(none.notes[0]).toBe(`the ro account has NO grant yet: ${NEVER} has no tables — print again once the schema step is done`);
+      expect(none.notes[1]).toBe(`the ro account has NO grant yet: ${NEVER} has no tables — print again once the schema step is done`);
       expect(none.statements.filter((x) => /_ro'@/.test(x))).toEqual([`CREATE USER '${PFX}9_ro'@'%' IDENTIFIED BY '<a new password for the ro account>';`]);
     } finally { await root.query(`DROP DATABASE \`${NEVER}\``); }
     const p9 = crypto.randomBytes(12).toString('hex');
     await root.query(w9.statements[0].replace(/;$/, '').replace(/'<[^>]+>'/, `'${p9}'`));
     await root.query(w9.statements.find((s) => /^GRANT ALL/.test(s)).replace(/;$/, ''));
     const nine = await mysql.createConnection({ ...server, user: w9.names.app, password: p9 });
+    const nineA = `'${w9.names.app}'@'%'`;
+    const grantsOfNine = async () => (await rows(`SHOW GRANTS FOR ${nineA}`)).map((r) => Object.values(r)[0]).sort();
     try {
+      expect(w9.statements.find((s) => /^GRANT ALL/.test(s))).toBe(`GRANT ALL PRIVILEGES ON \`${exact(W)}\`.* TO ${nineA} WITH GRANT OPTION;`);
       expect(await denied(nine, `SELECT COUNT(*) FROM \`${W}\`.t`)).toBe('allowed');
       expect(await denied(nine, `SELECT COUNT(*) FROM \`${WS}\`.t`)).toMatch(/^ER_(TABLEACCESS|DBACCESS)_DENIED_ERROR$/);
+      // …and its GRANT OPTION stops at its own schema: not the neighbour's table, not the neighbour, under either setting
+      expect(await denied(nine, `GRANT SELECT ON \`${W}\`.t TO '${PFX}2_ro'@'%'`)).toBe('allowed');
+      await root.query(`REVOKE SELECT ON \`${W}\`.t FROM '${PFX}2_ro'@'%'`);
+      expect(await denied(nine, `GRANT SELECT ON \`${WS}\`.t TO '${PFX}2_ro'@'%'`)).toMatch(/^ER_(TABLEACCESS|DBACCESS)_DENIED_ERROR$/);
+      expect(await denied(nine, `GRANT SELECT ON \`${WS}\`.* TO '${PFX}2_ro'@'%'`)).toMatch(/^ER_(TABLEACCESS|DBACCESS)_DENIED_ERROR$/);
+      // the server gives the text back as it was written — it cannot be told from the line which way it is read
+      expect(await grantsOfNine()).toEqual([`GRANT ALL PRIVILEGES ON \`${exact(W)}\`.* TO \`${w9.names.app}\`@\`%\` WITH GRANT OPTION`, `GRANT USAGE ON *.* TO \`${w9.names.app}\`@\`%\``]);
+      await expect(login({ user: w9.names.app, password: p9, database: W })).resolves.toBeUndefined();
     } finally { await nine.end(); }
+    // THE OTHER TEXT on this server — what a person gets who types the grant, or runs text printed on a server that
+    // reads names the other way. At 0 it is a pattern: the account reaches the neighbour, and the login proof refuses
+    // it. At 1 it names no schema: the account opens nothing, and the login proof fails.
+    await root.query(`REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${nineA}`);
+    await root.query(`GRANT ALL PRIVILEGES ON \`${inexact(W)}\`.* TO ${nineA} WITH GRANT OPTION`);
+    expect(await grantsOfNine()).toEqual([`GRANT ALL PRIVILEGES ON \`${inexact(W)}\`.* TO \`${w9.names.app}\`@\`%\` WITH GRANT OPTION`, `GRANT USAGE ON *.* TO \`${w9.names.app}\`@\`%\``]);
+    const typed9 = await mysql.createConnection({ ...server, user: w9.names.app, password: p9 });
+    try {
+      expect([await denied(typed9, `SELECT COUNT(*) FROM \`${W}\`.t`), await denied(typed9, `SELECT COUNT(*) FROM \`${WS}\`.t`)])
+        .toEqual(PR ? ['ER_TABLEACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR'] : ['allowed', 'allowed']);
+    } finally { await typed9.end(); }
+    await expect(login({ user: w9.names.app, password: p9, database: W })).rejects.toMatchObject(PR ? { code: 'ER_DBACCESS_DENIED_ERROR' } : { code: 'GRANT_IS_A_PATTERN', scope: W });
+    await root.query(`DROP USER ${nineA}`);
 
     // scripts/reportGrantUserProvision.js run() for a tenant's schema plans that schema and that account, and changes nothing in CHECK
     const said = [];
@@ -1107,6 +1208,19 @@ gated('provisioning a tenant on a real engine', () => {
         expect(w.sent.filter((x) => !READ.test(x))).toEqual([]);
       }
     }
+    // an account that ALSO holds a database-level grant typed the other way (root, by hand). At 0 that text is a
+    // pattern — it reaches every schema whose name fits — and the credentials are refused, whatever --apply; at 1
+    // it names no schema, the account reaches what it did, and nothing is wrong with it.
+    await root.query(`GRANT SELECT ON \`${inexact(A)}\`.* TO '${PFX}2_ro'@'%'`);
+    try {
+      for (const apply of PR ? [false] : [false, true]) {
+        const w = wire(root);
+        const r = await store({ conn: w, apply });
+        if (PR) expect(r).toMatchObject({ ok: true, pending: 1 });
+        else expect(r).toMatchObject({ ok: false, problem: `the ro account ${PFX}2_ro holds a database-level grant whose schema name this server reads as a PATTERN (${A}): it reaches every schema whose name fits, not ${A} alone — as root, revoke it and grant again from the text provision prints on this server; nothing was written` });
+        expect(w.sent.filter((x) => !READ.test(x))).toEqual([]);
+      }
+    } finally { await root.query(`REVOKE SELECT ON \`${inexact(A)}\`.* FROM '${PFX}2_ro'@'%'`); }
     const broken = { ...CIPHER, encrypt() { throw Object.assign(new Error(`SENTINEL-cipher-text ${SECRETS.app}`), { code: 'MASTER_CREDENTIALS_KEY_UNSET' }); } };
     expect(await store({ cipher: broken })).toMatchObject({ ok: false, problem: 'the cipher refused (MASTER_CREDENTIALS_KEY_UNSET)' });
     expect(await none()).toBe(0);
@@ -1335,7 +1449,8 @@ gated('provisioning a tenant on a real engine', () => {
     expect(o.text).toContain(`  GRANT SELECT ON \`${B}\`.\`users\` TO '${PFX}3_ro'@'%';`);
     expect(o.text).not.toMatch(new RegExp(`\\.\\* TO '${PFX}3_ro'`));
     expect(o.text).not.toMatch(new RegExp(`user_secrets\` TO '${PFX}3_ro'`));
-    expect(o.text).toContain(`  GRANT ALL PRIVILEGES ON \`${B.replace(/_/g, '\\_')}\`.* TO '${PFX}3_app'@'%' WITH GRANT OPTION;`);
+    expect(o.text).toContain(`  GRANT ALL PRIVILEGES ON \`${exact(B)}\`.* TO '${PFX}3_app'@'%' WITH GRANT OPTION;`);
+    expect(o.text).toContain(`  note: ${NAMING}`);
     expect(o.text).toMatch(/ {2}note: the ro account is granted \d+ table\(s\) and view\(s\) one by one; not granted \(lib\/roGrants\.js\): app_settings_versions, email_ingest_sources, mcp_auth_requests, mcp_tokens, user_secrets\. A table added to \S+ later is granted by the service itself, as the app account/);
     expect(o.sent.filter((s) => !READ.test(s))).toEqual([]);
 
@@ -1343,7 +1458,7 @@ gated('provisioning a tenant on a real engine', () => {
     await makeAccounts(3, B, SECRETS);
     await makeAccounts(4, C, SECRETS);
     await root.query(`CREATE USER '${PFX}8_ro'@'%' IDENTIFIED BY ?`, [SECRETS.ro]);
-    await root.query(`GRANT SELECT ON \`${C.replace(/_/g, '\\_')}\`.* TO '${PFX}8_ro'@'%'`);
+    await root.query(`GRANT SELECT ON \`${exact(C)}\`.* TO '${PFX}8_ro'@'%'`);
     const io = { login };
     o = await run(['store-credentials', 'birch', '--apply'], { ...io, env: { ...env, TENANT_APP_PASSWORD: SECRETS.app } });
     expect(o.last).toBe(`NO-GO — the ro account's password is missing. Set TENANT_APP_PASSWORD, TENANT_RO_PASSWORD and TENANT_REPORT_PASSWORD (or --stdin: three lines), then: ${base} store-credentials birch --master ${MASTER}`);

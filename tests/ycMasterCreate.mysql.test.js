@@ -16,7 +16,11 @@
  * stand-in for tenant 1's database holding a `hosts` table of the production
  * shape (the CREATE TABLE is lifted from ref/database.sql). One account,
  * `yc_t8a_reg_test`@localhost + @127.0.0.1, created from the statements the
- * script PRINTS and dropped at the end.
+ * script PRINTS and dropped at the end. And `<the URL's name, its first _
+ * an x>`, the neighbour schema a database-level GRANT must not reach: the
+ * grant is printed for the server's own partial_revokes (grantNaming), which
+ * this suite reads and does not set — tests/tenantProvisioning.mysql.test.js
+ * runs under both.
  *
  * Proven here: CHECK changes nothing and says what it would do; CHECK without
  * the platform zone is a NO-GO naming the env var; --apply creates and
@@ -567,13 +571,22 @@ gated('yc_master on a real engine', () => {
   describe('the registry account, created from the statements the script prints', () => {
     let asAccount;
     const PASSWORD = 'scratch-only-' + 'registry';
+    const NEIGHBOUR = MASTER.replace('_', 'x');          // fits `MASTER` read as a pattern
+    let grantName = null;                                // the registry's name as the server's setting has it written
 
     beforeAll(async () => {
+      await root.query(`DROP DATABASE IF EXISTS \`${NEIGHBOUR}\``);
+      await root.query(`CREATE DATABASE \`${NEIGHBOUR}\``);
+      await root.query(`CREATE TABLE \`${NEIGHBOUR}\`.t (i int)`);
+      const naming = await script.grantNaming(root);
+      const [[own]] = await root.query('SELECT @@GLOBAL.partial_revokes AS v');
+      expect(naming.literal).toBe(Number(own.v) === 1);
+      grantName = naming.literal ? MASTER : MASTER.replace(/_/g, '\\_');
       for (const h of ['localhost', '127.0.0.1']) {
-        const stmts = script.accountStatements({ masterDb: MASTER, userName: ACCOUNT, userHost: h });
+        const stmts = script.accountStatements({ masterDb: MASTER, userName: ACCOUNT, userHost: h, literal: naming.literal });
         expect(stmts).toEqual([
           `CREATE USER '${ACCOUNT}'@'${h}' IDENTIFIED BY '<a new password — the value of MASTER_DB_PASSWORD>';`,
-          `GRANT SELECT ON \`${MASTER}\`.* TO '${ACCOUNT}'@'${h}';`,
+          `GRANT SELECT ON \`${grantName}\`.* TO '${ACCOUNT}'@'${h}';`,
         ]);
         await root.query(stmts[0].replace(/'<[^']*>'/, `'${PASSWORD}'`).replace(/;$/, ''));
         await root.query(stmts[1].replace(/;$/, ''));
@@ -581,9 +594,31 @@ gated('yc_master on a real engine', () => {
       asAccount = await mysql.createConnection({ host: server.host, port: server.port, user: ACCOUNT, password: PASSWORD, database: MASTER });
     });
 
-    afterAll(async () => { if (asAccount) await asAccount.end(); });
+    afterAll(async () => {
+      if (asAccount) await asAccount.end();
+      await root.query(`DROP DATABASE IF EXISTS \`${NEIGHBOUR}\``).catch(() => {});
+    });
 
     const code = async (sql) => { try { await asAccount.query(sql); } catch (e) { return e.code; } return 'ok'; };
+
+    test('a run prints those statements for this server, and says which way it read the name', async () => {
+      const said = [];
+      const r = await script.run(root, { masterDb: MASTER, sourceDb: SOURCE, slug: '4lsg', platformZone: ZONE, userName: ACCOUNT, userHost: '127.0.0.1', log: (l) => said.push(String(l)) });
+      expect(r.ok).toBe(true);
+      const at = said.indexOf('\nThe registry account (run as root, once; this script does not):');
+      expect(said.slice(at + 1, at + 4)).toEqual([
+        `  CREATE USER '${ACCOUNT}'@'127.0.0.1' IDENTIFIED BY '<a new password — the value of MASTER_DB_PASSWORD>';`,
+        `  GRANT SELECT ON \`${grantName}\`.* TO '${ACCOUNT}'@'127.0.0.1';`,
+        `  note: ${(await script.grantNaming(root)).text}`,
+      ]);
+      expect(said[at + 3]).toMatch(grantName === MASTER ? /partial_revokes = 1: .* printed as it is/ : /partial_revokes = 0: .* printed with a backslash before it/);
+    });
+
+    test('the schema whose name fits the registry\'s read as a pattern stays closed', async () => {
+      expect(NEIGHBOUR).not.toBe(MASTER);
+      expect(await code(`SELECT * FROM \`${NEIGHBOUR}\`.t`)).toBe('ER_TABLEACCESS_DENIED_ERROR');
+      expect(await code(`USE \`${NEIGHBOUR}\``)).toBe('ER_DBACCESS_DENIED_ERROR');
+    });
 
     test('it reads the three tables', async () => {
       for (const t of ['tenants', 'tenant_hosts', 'tenant_credentials']) expect(await code(`SELECT * FROM \`${MASTER}\`.\`${t}\` LIMIT 1`)).toBe('ok');
@@ -602,7 +637,7 @@ gated('yc_master on a real engine', () => {
       expect(dbs.map((d) => d.Database).filter((d) => !['information_schema', 'performance_schema'].includes(d))).toEqual([MASTER]);
       const [grants] = await asAccount.query('SHOW GRANTS');
       expect(grants.map((g) => Object.values(g)[0]).sort()).toEqual([
-        expect.stringMatching(/^GRANT SELECT ON `[a-z0-9_]+`\.\* TO /), expect.stringMatching(/^GRANT USAGE ON \*\.\* TO /),
+        `GRANT SELECT ON \`${grantName}\`.* TO \`${ACCOUNT}\`@\`127.0.0.1\``, `GRANT USAGE ON *.* TO \`${ACCOUNT}\`@\`127.0.0.1\``,
       ]);
     });
   });

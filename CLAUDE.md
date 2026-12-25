@@ -226,6 +226,13 @@ Gates beyond Commands & gates below, every model:
   whole `ref/database.sql` (`logCommDate.mysql`) breaks after a twin that
   drops and rebuilds its own tables (`log`, `events`, …), and passes alone
   (A7c, 2026-11-02). Give each family its own `*_test` DB.
+  A twin that changes a SERVER GLOBAL is run alone on the scratch server:
+  `tests/tenantProvisioning.mysql.test.js` sets `partial_revokes` to 1 for its
+  second pass and restores it, and while it is 1 every other session's
+  database-level grant written with an escaped `_` opens nothing — their runs
+  fail for no visible reason. After a KILLED run read
+  `SELECT @@GLOBAL.partial_revokes` and put the server's own value back (T8e-2,
+  2026-12-25).
   A twin whose tables carry the real `contacts` / `tasks` triggers also needs
   the server's NAMED time zones loaded (`mysql_tzinfo_to_sql /usr/share/zoneinfo
   | mysql mysql`): the `contacts` trigger `CONVERT_TZ`s to a named zone (`America/New_York`), which is NULL

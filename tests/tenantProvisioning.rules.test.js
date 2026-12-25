@@ -261,12 +261,13 @@ describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked f
   const SRC = fs.readFileSync(path.join(ROOT, 'services/platform/provisionTenant.js'), 'utf8');
 
   /** A server with one schema `firm_db`, nothing selected: answers lib/roGrants.js seenBy()'s four reads. */
-  const server = (tables, { columns = [], views = [], sent = [] } = {}) => ({
+  const server = (tables, { columns = [], views = [], sent = [], partialRevokes = [{ v: 0 }] } = {}) => ({
     sent,
     query: async (a) => {
       const sql = typeof a === 'string' ? a : a.sql;
       const values = typeof a === 'string' ? [] : a.values || [];
       sent.push([sql, values]);
+      if (sql === 'SELECT @@partial_revokes AS v') { if (partialRevokes instanceof Error) throw partialRevokes; return [partialRevokes]; }
       if (sql === 'SELECT DATABASE() AS db, CURRENT_USER() AS user') return [[{ db: null, user: 'root@%' }]];
       if (sql === 'SELECT CURRENT_USER() AS user') return [[{ user: 'root@%' }]];
       if (/FROM information_schema\.TABLES /.test(sql)) return [values[0] === 'firm_db' ? tables.map((name) => ({ name })) : []];
@@ -292,8 +293,8 @@ describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked f
       ...roGrants.grantStatements(['app_settings', 'cases', 'users'], 'firm_db', "'yc_t7_ro'@'%'").map((x) => `${x};`),
     ]);
     expect(a.statements).toContain("GRANT SELECT ON `firm_db`.`cases` TO 'yc_t7_ro'@'%';");
-    expect(a.notes[0]).toBe('the ro account is granted 3 table(s) and view(s) one by one; not granted (lib/roGrants.js): cases_copy (column token_hash), user_secrets. A table added to firm_db later is granted by the service itself, as the app account');
-    expect(a.notes[1]).toBe(`firm_db has no table ${roGrants.WITHHELD.filter((t) => t !== 'user_secrets').join(', ')} — the schema step is not done: print again once it is`);
+    expect(a.notes[1]).toBe('the ro account is granted 3 table(s) and view(s) one by one; not granted (lib/roGrants.js): cases_copy (column token_hash), user_secrets. A table added to firm_db later is granted by the service itself, as the app account');
+    expect(a.notes[2]).toBe(`firm_db has no table ${roGrants.WITHHELD.filter((t) => t !== 'user_secrets').join(', ')} — the schema step is not done: print again once it is`);
     // every read named the schema asked for, and nothing but SELECTs went out
     expect(c.sent.filter(([sql]) => !/^\s*SELECT\b/.test(sql))).toEqual([]);
     expect(c.sent.filter(([sql]) => /information_schema\.(TABLES|COLUMNS|VIEWS) /.test(sql)).map(([, v]) => v[0])).toEqual(['firm_db', 'firm_db', 'firm_db']);
@@ -305,8 +306,155 @@ describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked f
 
   test('a schema with no table: said, and no grant printed for the ro account', async () => {
     const a = await prov.accountStatements(server([]), { tenantId: 7, dbName: 'firm_db' });
-    expect(a.notes[0]).toBe('the ro account has NO grant yet: firm_db has no tables — print again once the schema step is done');
+    expect(a.notes[1]).toBe('the ro account has NO grant yet: firm_db has no tables — print again once the schema step is done');
     expect(a.statements.filter((x) => /_ro'@/.test(x))).toEqual(["CREATE USER 'yc_t7_ro'@'%' IDENTIFIED BY '<a new password for the ro account>';"]);
+  });
+
+  test('the database-level grant is written as THE SERVER reads a schema name: asked first, exact under either answer, and said', async () => {
+    const TABLES = ['app_settings', 'cases', 'user_secrets', 'users'];
+    const dbLevel = (a) => a.statements.filter((x) => /\.\* TO /.test(x));
+    const at0 = server(TABLES);
+    const a0 = await prov.accountStatements(at0, { tenantId: 7, dbName: 'firm_db' });
+    expect(dbLevel(a0)).toEqual(["GRANT ALL PRIVILEGES ON `firm\\_db`.* TO 'yc_t7_app'@'%' WITH GRANT OPTION;"]);
+    expect(a0.notes[0]).toBe('this server has partial_revokes = 0: in a database-level GRANT _ and % in the schema name are wildcards, so each is printed with a backslash before it (without it the grant would also cover any schema whose name fits). Run the statements on THIS server');
+    expect(at0.sent[0][0]).toBe('SELECT @@partial_revokes AS v');             // before anything is built
+    for (const one of [[{ v: 1 }], [{ v: '1' }]]) {
+      const a1 = await prov.accountStatements(server(TABLES, { partialRevokes: one }), { tenantId: 7, dbName: 'firm_db' });
+      expect(dbLevel(a1)).toEqual(["GRANT ALL PRIVILEGES ON `firm_db`.* TO 'yc_t7_app'@'%' WITH GRANT OPTION;"]);
+      expect(a1.notes[0]).toBe('this server has partial_revokes = 1: a database-level GRANT names its schema as written, so the name is printed as it is (with a backslash before _ it would name no schema). Run the statements on THIS server');
+      // nothing else differs: the table grants name the schema as it is under either
+      expect(a1.statements.filter((x) => !/\.\* TO /.test(x))).toEqual(a0.statements.filter((x) => !/\.\* TO /.test(x)));
+      expect(a1.notes.slice(1)).toEqual(a0.notes.slice(1));
+    }
+    expect((await prov.accountStatements(server(TABLES, { partialRevokes: [{ v: '0' }] }), { tenantId: 7, dbName: 'firm_db' })).statements).toEqual(a0.statements);
+  });
+
+  test('a server that does not say → nothing is printed: no statement, no note, a refusal with a code', async () => {
+    const lost = Object.assign(new Error('gone'), { code: 'PROTOCOL_CONNECTION_LOST' });
+    for (const answer of [[], [{}], [{ v: null }], [{ v: 2 }], [{ v: 'ON' }], [{ v: true }], [{ v: '' }], [{ v: -1 }], [{ v: 0.5 }], lost]) {
+      const c = server(['users'], { partialRevokes: answer });
+      const r = await prov.accountStatements(c, { tenantId: 7, dbName: 'firm_db' }).then((x) => x, (e) => e);
+      expect([JSON.stringify(answer), r instanceof Error, r.code, r.statements]).toEqual([JSON.stringify(answer), true, 'PARTIAL_REVOKES_UNREAD', undefined]);
+      expect(r.message).toMatch(answer === lost ? /SELECT @@partial_revokes failed: PROTOCOL_CONNECTION_LOST\) — no GRANT is printed on a guess$/ : /did not answer 0 or 1\) — no GRANT is printed on a guess$/);
+      expect(c.sent.map(([sql]) => sql)).toEqual(['SELECT @@partial_revokes AS v']);     // and nothing was read after it
+    }
+  });
+
+  test('the two texts, the pattern test and the registry account: one rule (scripts/ycMasterCreate.js), no form without the server\'s answer', async () => {
+    const master = require('../scripts/ycMasterCreate');
+    expect([master.grantDb('a_b', false), master.grantDb('a_b', true)]).toEqual(['`a\\_b`', '`a_b`']);
+    expect([master.grantDb('a%b`c', false), master.grantDb('a%b`c', true)]).toEqual(['`a\\%b``c`', '`a%b``c`']);
+    expect(master.grantDb('plain', false)).toBe('`plain`');
+    for (const none of [undefined, null, 0, 1, 'ON']) {
+      expect(() => master.grantDb('a_b', none)).toThrow('ask the server first');
+      expect(() => master.patternGrants([], none)).toThrow('ask the server first');
+      expect(() => master.accountStatements({ masterDb: 'yc_master', userName: 'yc_registry', userHost: '%', literal: none })).toThrow('ask the server first');
+    }
+    expect(master.accountStatements({ masterDb: 'yc_master', userName: 'yc_registry', userHost: '%', literal: false })[1]).toBe("GRANT SELECT ON `yc\\_master`.* TO 'yc_registry'@'%';");
+    expect(master.accountStatements({ masterDb: 'yc_master', userName: 'yc_registry', userHost: '%', literal: true })[1]).toBe("GRANT SELECT ON `yc_master`.* TO 'yc_registry'@'%';");
+    // SHOW GRANTS lines: a database-level one whose name is a pattern where names are patterns
+    const LINES = [
+      'GRANT USAGE ON *.* TO `u`@`%`',
+      'GRANT SELECT ON *.* TO `u`@`%`',
+      'GRANT ALL PRIVILEGES ON `a\\_b`.* TO `u`@`%` WITH GRANT OPTION',
+      'GRANT SELECT ON `a_b`.`t_1` TO `u`@`%`',
+      'GRANT SELECT (`c_1`) ON `a_b`.`t_1` TO `u`@`%`',
+      'GRANT SELECT ON `plain`.* TO `u`@`%`',
+    ];
+    expect(master.patternGrants(LINES, false)).toEqual([]);
+    expect(master.patternGrants([...LINES, 'GRANT SELECT ON `a_b`.* TO `u`@`%`', 'GRANT ALL PRIVILEGES ON `a\\_b%`.* TO `u`@`%` WITH GRANT OPTION', 'GRANT SELECT ON `a\\\\_b`.* TO `u`@`%`'], false)).toEqual(['a_b', 'a\\_b%', 'a\\\\_b']);
+    expect(master.patternGrants([...LINES, 'GRANT SELECT ON `a_b`.* TO `u`@`%`'], true)).toEqual([]);
+    // the registry script asks before it prints, and prints nothing on no answer
+    const said = [];
+    const never = { query: async (sql) => { if (/partial_revokes/.test(sql)) return [[{ v: 'ON' }]]; throw new Error(`not expected: ${sql}`); } };
+    expect(await master.run(never, { masterDb: 'yc_master', sourceDb: 'firm_db', log: (l) => said.push(String(l)) })).toEqual({ ok: false, applied: 0, pending: 0 });
+    expect(said.filter((l) => /GRANT |CREATE USER/.test(l) && !/no GRANT is printed/.test(l))).toEqual([]);
+    expect(said.join('\n')).toMatch(/✗ this server did not say how it reads a schema name in a GRANT \(SELECT @@partial_revokes did not answer 0 or 1\)/);
+    expect(said[said.length - 1]).toMatch(/^\nNO-GO — 1 problem\(s\) above; nothing was changed/);
+  });
+
+  test('if lib/roGrants.js ever looks at another database than the one asked for, nothing is printed', async () => {
+    // one registry for the two modules: provisioning requires lib/roGrants.js lazily, at the call
+    jest.resetModules();
+    const fresh = require('../services/platform/provisionTenant');
+    const spy = jest.spyOn(require('../lib/roGrants'), 'seenBy').mockResolvedValue({ db: 'other_db', user: 'root@%', tables: ['users'], secretColumns: {}, settingsLike: {}, views: {} });
+    try {
+      const r = await fresh.accountStatements(server(['users']), { tenantId: 7, dbName: 'firm_db' }).then((x) => x, (e) => e);
+      expect([r instanceof Error, r.code, r.message, r.statements]).toEqual([true, 'RO_GRANTS_OTHER_DATABASE', 'lib/roGrants.js looked at other_db, not firm_db', undefined]);
+    } finally { spy.mockRestore(); }
+    // and when it asks where it is in other words, the server's own answer (no database) reaches it and it refuses
+    const c = server(['users']);
+    const asIs = { sent: c.sent, query: async (a) => { const sql = typeof a === 'string' ? a : a.sql; return sql === 'SELECT DATABASE() AS db, CURRENT_USER() AS user' ? [[{ db: null, user: 'root@%' }]] : c.query(a); } };
+    await expect(roGrants.seenBy(asIs)).rejects.toThrow('roGrants: the connection has no database selected');
+  });
+
+  test('the login proof reads the account\'s own grants as the server reads them: no answer → refused, a pattern → refused, the connection closed each time', async () => {
+    jest.resetModules();
+    const opened = [];
+    let answer = [{ v: 0 }];
+    let grants = [];
+    jest.doMock('mysql2/promise', () => ({
+      createConnection: async (o) => {
+        const c = { o, sent: [], destroyed: false, destroy() { c.destroyed = true; },
+          query: async ({ sql, timeout }) => {
+            c.sent.push([sql, timeout]);
+            if (sql === 'SELECT 1') return [[{ 1: 1 }]];
+            if (sql === 'SELECT @@partial_revokes AS v') return [answer];
+            if (sql === 'SHOW GRANTS') return [grants.map((g) => ({ 'Grants for u@%': g }))];
+            throw new Error(`not expected: ${sql}`);
+          } };
+        opened.push(c);
+        return c;
+      },
+    }));
+    try {
+      const login = require('../scripts/tenants').connectLogin({ host: 'db.example.test', port: 3399 });
+      const who = { user: 'yc_t7_app', password: 'x', database: 'firm_db' };
+      const EXACT0 = ['GRANT USAGE ON *.* TO `yc_t7_app`@`%`', 'GRANT ALL PRIVILEGES ON `firm\\_db`.* TO `yc_t7_app`@`%` WITH GRANT OPTION'];
+      const BARE = ['GRANT USAGE ON *.* TO `yc_t7_app`@`%`', 'GRANT ALL PRIVILEGES ON `firm_db`.* TO `yc_t7_app`@`%` WITH GRANT OPTION'];
+      grants = EXACT0;
+      await expect(login(who)).resolves.toBeUndefined();
+      expect(opened[0].o).toMatchObject({ host: 'db.example.test', port: 3399, user: 'yc_t7_app', database: 'firm_db' });
+      expect(opened[0].sent).toEqual([['SELECT 1', 10000], ['SELECT @@partial_revokes AS v', 10000], ['SHOW GRANTS', 10000]]);
+      grants = BARE;
+      await expect(login(who)).rejects.toMatchObject({ code: 'GRANT_IS_A_PATTERN', scope: 'firm_db' });
+      answer = [{ v: 1 }];
+      await expect(login(who)).resolves.toBeUndefined();               // the same line names that schema alone there
+      for (const none of [[], [{ v: 'ON' }], [{ v: null }]]) {
+        answer = none;
+        grants = EXACT0;
+        await expect(login(who)).rejects.toMatchObject({ code: 'PARTIAL_REVOKES_UNREAD' });
+      }
+      expect(opened).toHaveLength(6);
+      expect(opened.map((c) => c.destroyed)).toEqual([true, true, true, true, true, true]);
+    } finally { jest.dontMock('mysql2/promise'); jest.resetModules(); }
+  });
+
+  test('not seen is not absent: cannotSee() says so only of an account that sees neither the schema nor the server\'s own', async () => {
+    const master = require('../scripts/ycMasterCreate');
+    const ledger = require('../scripts/ycMasterProvisioningLedger');
+    const asked = [];
+    const conn = (seen) => ({ query: async (a, v) => {
+      const sql = typeof a === 'string' ? a : a.sql;
+      const values = (typeof a === 'string' ? v : a.values) || [];
+      asked.push([sql, values]);
+      if (/FROM information_schema\.schemata WHERE schema_name IN/.test(sql)) return [seen.filter((s) => values.includes(s)).map((s) => ({ s }))];
+      if (/FROM information_schema\.(columns|tables)/.test(sql)) return [[]];
+      throw new Error(`not expected: ${sql}`);
+    } });
+    const SAID = 'this account cannot see yc_master: it holds no right on it and none on the whole server, so it cannot tell whether yc_master exists — run as an account that can (root through the Auth Proxy: admin_user / admin_password in the environment)';
+    expect(await master.cannotSee(conn([]), 'yc_master')).toBe(SAID);
+    expect(asked).toEqual([['SELECT schema_name AS s FROM information_schema.schemata WHERE schema_name IN (?, ?)', ['yc_master', 'mysql']]]);
+    expect(await master.cannotSee(conn(['firm_db']), 'yc_master')).toBe(SAID);
+    expect(await master.cannotSee(conn(['mysql']), 'yc_master')).toBeNull();          // sees the server: absent means absent
+    expect(await master.cannotSee(conn(['yc_master']), 'yc_master')).toBeNull();      // sees the schema itself
+    // the ledger script: "does not exist" only from an account that could have seen it
+    expect((await ledger.inspect(conn(['firm_db']), { masterDb: 'yc_master' })).problems).toEqual([SAID]);
+    expect((await ledger.inspect(conn(['mysql']), { masterDb: 'yc_master' })).problems).toEqual(['yc_master.tenants does not exist — create the registry first: node scripts/ycMasterCreate.js']);
+    // provisioning, the same
+    expect(await prov.registryUnseen(conn(['firm_db']), {})).toBe(SAID);
+    expect(await prov.registryUnseen(conn(['mysql', 'firm_db']), {})).toBeNull();
+    await expect(prov.registryUnseen(conn([]), { masterDb: 'Bad Name' })).rejects.toMatchObject({ code: 'BAD_MASTER' });
   });
 
   test('who reads on that pool, exactly: the read-only routes — the upkeep before a query, the guarded statement, the settings list', () => {

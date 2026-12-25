@@ -115,13 +115,26 @@ function nextFor(st, provisioning, base, tail, accountsPrinted) {
  * The login proof storeCredentials() uses: → async ({ user, password,
  * database }) that connects to the server at host:port AS that account, on
  * that database, reads one row and closes; it throws when the account cannot.
+ * It also reads the account's own grants (SHOW GRANTS needs no right): a
+ * database-level grant whose schema name THIS server reads as a pattern — an
+ * unescaped `_` with partial_revokes = 0 — reaches a neighbour schema too, and
+ * is refused (GRANT_IS_A_PATTERN). The printed text never is one; a grant typed
+ * by hand, or printed on a server that reads names the other way, can be.
  * Here and not in the service: nothing under services/ opens a connection of
  * its own (tests/tenantSpine.sweep.test.js).
  */
 function connectLogin({ host, port } = {}) {
   return async ({ user, password, database }) => {
     const c = await require('mysql2/promise').createConnection({ host, ...(port ? { port } : {}), user, password, database, connectTimeout: 10_000 });
-    try { await c.query({ sql: 'SELECT 1', timeout: 10_000 }); } finally { c.destroy(); }
+    try {
+      const ask = { query: (sql) => c.query({ sql, timeout: 10_000 }) };
+      await ask.query('SELECT 1');
+      const { grantNaming, patternGrants } = require('./ycMasterCreate');
+      const naming = await grantNaming(ask);
+      const [held] = await ask.query('SHOW GRANTS');
+      const wide = patternGrants(held.map((r) => String(Object.values(r)[0])), naming.literal);
+      if (wide.length) throw Object.assign(new Error('a database-level grant on a pattern'), { code: 'GRANT_IS_A_PATTERN', scope: wide[0] });
+    } finally { c.destroy(); }
   };
 }
 
@@ -143,6 +156,12 @@ async function main(argv, io) {
   const base = 'node scripts/tenants.js';
   const tail = masterDb === provisioning.DEFAULT_MASTER ? '' : ` --master ${show(masterDb)}`;
   const apply = !!flags['--apply'];
+  // every verb reads the registry: an account that cannot see it must not be told a tenant, or the registry, is absent
+  // (provision asks the same itself, after it has judged the request)
+  if (verb !== 'provision') {
+    const blind = await provisioning.registryUnseen(conn, { masterDb });
+    if (blind) return noGo(`${blind}. Nothing was changed.`);
+  }
 
   if (verb === 'list') {
     const rows = await provisioning.list(conn, { masterDb });

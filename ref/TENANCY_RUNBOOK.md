@@ -29,14 +29,25 @@ deliberately in no committed file.
    server itself whether it can convert to the tenant's zone and refuses
    when it cannot, before anything is written; the seed and `verify` steps
    ask again.
-6. **`SELECT @@partial_revokes;` answers 0.** The printed database-level
-   `GRANT`s escape `_` in the schema name (unescaped, `_` is a wildcard and the
-   grant also covers a neighbour whose name fits the pattern). With
-   `partial_revokes` on, a server reads the name literally and the escaped
-   grant matches no schema. The proof either way is P6: `store-credentials`
-   logs in as each account on the tenant's database and refuses to store a
-   password that does not open it — a NO-GO there means stop, not edit the
-   grant by hand.
+6. **The server answers `SELECT @@partial_revokes;` — with 0 or with 1;
+   either works, and the code asks.** The setting decides how a server reads
+   the schema name of a database-level `GRANT` (`` `db`.* ``). At 0, `_` and
+   `%` in the name are wildcards — `` `a_b`.* `` also covers a schema `axb` —
+   and the exact text escapes them (`` `a\_b`.* ``). At 1 (a managed MySQL
+   keeps it there) the name is read as written: `` `a_b`.* `` is that schema
+   alone, and the escaped text names no schema at all. Every command that
+   prints such a `GRANT` (`provision`, `scripts/ycMasterCreate.js`) asks the
+   server first, prints the text that is exact for THAT server, and says in a
+   note which one it printed and why; a server that does not answer is a
+   NO-GO with nothing printed. So: run the printed statements on the server
+   that printed them, never text kept from another one. `SHOW GRANTS` gives a
+   grant back as it was typed under either setting, so the wrong text cannot
+   be seen in it — the proof is P6: `store-credentials` logs in as each
+   account on the tenant's database, refuses a password that does not open
+   it (the escaped text on a server at 1), and refuses an account whose
+   database-level grant is a pattern on this server (the bare text on a
+   server at 0). A NO-GO there means stop: revoke, and grant again from a
+   fresh print — never edit a grant by hand.
 7. **The whole run has been rehearsed on a clone of the production
    instance.** Its flags (sql_mode, the flags above, its version) differ from
    any scratch server; the schema load, the three accounts and the login
@@ -50,7 +61,11 @@ Proxy). The request-serving service holds no such account and never runs this
 code. The connection comes from `admin_host`, `admin_port`, `admin_user`,
 `admin_password` in the environment — exported in the shell session, not typed
 on the command line — else the `.env` login. The first line each command
-prints names the server it is talking to: read it.
+prints names the server it is talking to: read it. The `.env` login is the
+app's account, which holds no right on the registry: MySQL shows it nothing
+of a schema it has no right on, present or not, so every command answers it
+`NO-GO — this account cannot see <registry>` and never "does not exist" or
+"would create".
 
 Every verb is CHECK (read-only) unless `--apply` is given, asks nothing, puts
 a time limit on every statement, sets `lock_wait_timeout` low before it
@@ -167,7 +182,9 @@ is who does it now.
 - **What is printed:** three accounts named `<prefix><id>_<role>`
   (`TENANT_ACCOUNT_PREFIX`, default `yc_t`; host `TENANT_ACCOUNT_HOST`,
   default `%`): `app` — all privileges on the tenant's schema only, WITH
-  GRANT OPTION (below); `ro` — SELECT on each table and view BY NAME, one
+  GRANT OPTION (below), the schema's name written as this server reads one
+  in a database-level `GRANT` (prerequisite 6; the first note under the
+  statements says which way); `ro` — SELECT on each table and view BY NAME, one
   `GRANT` a table, whole, and nothing on the schema: the list is
   `lib/roGrants.js`'s (`classify`), built from the schema as it is — every
   table and view except the ones it withholds (`user_secrets`,
@@ -195,11 +212,19 @@ is who does it now.
   `reconcile`: at every boot and before a read-only query, per tenant, on
   the production service only) finds nothing to do. That script handles ONE
   database, named by its environment; for a tenant it is run with the
-  tenant's names in front of it (as root through the Auth Proxy):
+  tenant's names in front of it (as root through the Auth Proxy). The two
+  passwords are exported in the shell session first, as in "The connection"
+  — `password_ro` (the tenant's read-only account's) and `admin_password`
+  (root's) — never typed on the command line; a value already in the
+  environment wins over `.env`:
   ```
-  database=<schema> user_ro=<prefix><id>_ro password_ro=<its password> APP_DB_USER=<prefix><id>_app \
-    admin_user=root admin_password=<root pw> node scripts/roGrantsProvision.js            # CHECK
+  database=<schema> user_ro=<prefix><id>_ro APP_DB_USER=<prefix><id>_app admin_user=root \
+    node scripts/roGrantsProvision.js            # CHECK
   ```
+  It reads a grant's text, not what the grant reaches: an app account whose
+  database-level grant was typed in the form this server does not read
+  (prerequisite 6) is still reported as holding its rights. P6 is the check
+  of that, not this script.
   After the accounts are created its CHECK ends `GO — … the grants are in
   place`; with `--apply` it also proves, signed in as the read-only
   account, that every withheld table is refused. It is not needed to create

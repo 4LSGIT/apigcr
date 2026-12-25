@@ -31,7 +31,12 @@
  *      not the service's. Blank everywhere, not an http(s) URL, or a host
  *      already among the copied rows: no row, and the reason is printed;
  *   4. it PRINTS — never runs — the CREATE USER / GRANT SELECT statements of
- *      the registry account the app reads the schema with.
+ *      the registry account the app reads the schema with. The GRANT is on
+ *      the schema, and its name is written as THIS server reads one
+ *      (grantNaming below: asked of the server, never assumed).
+ * Run by an account that cannot see the registry schema (the app's own: it
+ * holds no right on it) the answer is NO-GO "cannot see" — such an account is
+ * shown nothing of the schema, so it must not say "would create".
  * `tenant_credentials` is created EMPTY (lib/tenantRegistry.js reads it with
  * every load since T8b; tenant 1 never has a row).
  *
@@ -243,6 +248,67 @@ async function shapeFaults(conn, masterDb, table, want = SHAPE[table]) {
 const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
 
 /**
+ * How THIS server reads the schema name of a database-level GRANT (`db`.*). It has two ways, and a text that is
+ * exact under one is wrong under the other (measured on MySQL 8.4, both settings):
+ *   partial_revokes = 0   `_` and `%` in the name are wildcards — `a_b`.* also covers `axb` — and a backslash
+ *                         before one makes it itself: the exact text is `a\_b`.*
+ *   partial_revokes = 1   the name is read as it is written, a backslash included: `a_b`.* is that schema alone,
+ *                         and `a\_b`.* names no schema, so the account holds nothing
+ * SHOW GRANTS gives the text back as it was written under either, so it cannot be told from a grant line.
+ * → { literal, text }. Throws PARTIAL_REVOKES_UNREAD when the server does not answer 0 or 1: nothing may be
+ * printed on a guess.
+ */
+async function grantNaming(conn) {
+  let v;
+  let code = null;
+  try {
+    const [rows] = await conn.query('SELECT @@partial_revokes AS v');
+    v = rows && rows[0] ? rows[0].v : undefined;
+  } catch (err) {
+    code = String((err && err.code) || 'ERROR').slice(0, 64);
+  }
+  const n = v === 0 || v === 1 ? v : v === '0' || v === '1' ? Number(v) : null;
+  if (n === null) {
+    throw Object.assign(new Error(`this server did not say how it reads a schema name in a GRANT (SELECT @@partial_revokes${code ? ` failed: ${code}` : ' did not answer 0 or 1'}) — no GRANT is printed on a guess`), { code: 'PARTIAL_REVOKES_UNREAD' });
+  }
+  return n === 1
+    ? { literal: true, text: 'this server has partial_revokes = 1: a database-level GRANT names its schema as written, so the name is printed as it is (with a backslash before _ it would name no schema). Run the statements on THIS server' }
+    : { literal: false, text: 'this server has partial_revokes = 0: in a database-level GRANT _ and % in the schema name are wildcards, so each is printed with a backslash before it (without it the grant would also cover any schema whose name fits). Run the statements on THIS server' };
+}
+
+/** The schema name of a database-level GRANT, exact for a server that reads it `literal`ly or not (grantNaming). */
+function grantDb(name, literal) {
+  if (typeof literal !== 'boolean') throw new Error('grantDb: ask the server first (grantNaming)');
+  return literal ? q(name) : '`' + String(name).replace(/`/g, '``').replace(/([_%])/g, '\\$1') + '`';
+}
+
+/**
+ * SHOW GRANTS lines → the database-level ones whose schema name is a PATTERN on a server that reads names as
+ * patterns (`literal` false): an unescaped `_` or `%`. On a literal server there are none.
+ */
+function patternGrants(lines, literal) {
+  if (typeof literal !== 'boolean') throw new Error('patternGrants: ask the server first (grantNaming)');
+  if (literal) return [];
+  const out = [];
+  for (const line of lines) {
+    const m = /^GRANT .+ ON `((?:[^`]|``)*)`\.\* TO /.exec(String(line));
+    if (m && /[_%]/.test(m[1].replace(/\\./g, ''))) out.push(m[1]);
+  }
+  return out;
+}
+
+/**
+ * null, or why this account cannot say whether `schema` exists. An account sees a schema it holds a right on, and
+ * every schema when it holds a right on the whole server; MySQL shows the others to nobody, absent or not. So
+ * "not in information_schema" means "absent" only from an account that sees the server's own `mysql` schema.
+ */
+async function cannotSee(conn, schema) {
+  const [rows] = await conn.query('SELECT schema_name AS s FROM information_schema.schemata WHERE schema_name IN (?, ?)', [schema, 'mysql']);
+  if (rows.length) return null;
+  return `this account cannot see ${schema}: it holds no right on it and none on the whole server, so it cannot tell whether ${schema} exists — run as an account that can (root through the Auth Proxy: admin_user / admin_password in the environment)`;
+}
+
+/**
  * The host of an app_url value: lower-case, no port. → { host } or { reason }.
  * Only a whole http(s) URL is read; nothing is guessed from a bare name.
  */
@@ -277,6 +343,8 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
   if (!SLUG_RE.test(String(slug))) problems.push(`the slug "${slug}" is not a slug`);
   if (masterDb === sourceDb) problems.push('the registry schema and tenant 1\'s database are the same name');
   if (problems.length) return { problems, actions, notes, hosts: [], skipped: [] };
+  const blind = await cannotSee(conn, masterDb);
+  if (blind) return { problems: [blind], actions, notes, hosts: [], skipped: [] };
 
   // ── the source: tenant 1's hosts, as the app itself selects and reads them ──
   const { SELECT_SQL, normalize } = require('../lib/publicHosts');   // lazy: opens no pool
@@ -388,14 +456,17 @@ async function inspect(conn, { masterDb, sourceDb, slug, platformZone, appUrlEnv
   return { problems, actions, notes, hosts, skipped };
 }
 
-/** The registry account's statements — printed, never run. No password is known here. */
-function accountStatements({ masterDb, userName, userHost }) {
+/**
+ * The registry account's statements — printed, never run. No password is known here. `literal`: how the server
+ * reads the schema name of the database-level GRANT (grantNaming) — the name is printed exact for it.
+ */
+function accountStatements({ masterDb, userName, userHost, literal }) {
   if (!ACCOUNT_RE.test(userName)) throw new Error('MASTER_DB_USER must be 1-32 characters of [A-Za-z0-9_]');
   if (!ACCOUNT_HOST_RE.test(userHost)) throw new Error('MASTER_DB_HOST is not an account host');
   const account = `'${userName}'@'${userHost}'`;
   return [
     `CREATE USER ${account} IDENTIFIED BY '<a new password — the value of MASTER_DB_PASSWORD>';`,
-    `GRANT SELECT ON ${q(masterDb)}.* TO ${account};`,
+    `GRANT SELECT ON ${grantDb(masterDb, literal)}.* TO ${account};`,
   ];
 }
 
@@ -411,8 +482,11 @@ async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, s
   // The account name is checked BEFORE anything is read or written: a bad one
   // must not surface after --apply has already created the schema.
   let account;
+  let naming;
   try {
-    account = accountStatements({ masterDb, userName, userHost });
+    accountStatements({ masterDb, userName, userHost, literal: true });
+    naming = await grantNaming(conn);
+    account = accountStatements({ masterDb, userName, userHost, literal: naming.literal });
   } catch (err) {
     log(`  ✗ ${err.message}`);
     log(`\nNO-GO — 1 problem(s) above; nothing was changed. Fix them, then: ${rerun}`);
@@ -453,6 +527,7 @@ async function run(conn, { apply = false, masterDb = DEFAULT_MASTER, sourceDb, s
 
   log('\nThe registry account (run as root, once; this script does not):');
   for (const s of account) log(`  ${s}`);
+  log(`  note: ${naming.text}`);
 
   if (state.actions.length) {
     log(`\nGO — ${state.actions.length} step(s) to run, nothing changed yet. Next: ${rerun} --apply`);
@@ -512,4 +587,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { run, inspect, ddl, shapeFaults, accountStatements, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER };
+module.exports = { run, inspect, ddl, shapeFaults, accountStatements, grantNaming, grantDb, patternGrants, cannotSee, kindOf, appUrlHost, COLUMNS, SHAPE, HOST_RE, HOST_CHECK, DEFAULT_MASTER };

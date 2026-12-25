@@ -668,10 +668,17 @@ time-limited), never a bypass account.
   the read-only upkeep's switch reads tenant 1's env (`user_ro` /
   `password_ro` unset skips every tenant's upkeep — `lib/roGrants.js`
   `reconcile`, the MCP session's file);
-  the three runbook prerequisites — `SELECT @@partial_revokes` answers 0 on
-  the instance, a full rehearsal on a clone of the production instance, and
-  the printed `CREATE USER` run in the `mysql` command-line client only
-  (never the SU console, which records statements); a way to prove the
+  the two runbook prerequisites still owed — a full rehearsal on a clone of
+  the production instance, and the printed `CREATE USER` run in the `mysql`
+  command-line client only (never the SU console, which records
+  statements); `lib/roGrants.js` `parseGrants` and
+  `scripts/roGrantsProvision.js` read a database-level grant by its text
+  with `\_` taken for `_` whatever the server's `partial_revokes`, so at 1
+  an account granted on the escaped name (it reaches nothing) reads as
+  holding its rights on the schema, and at 0 one granted on the bare name
+  (a pattern) reads as holding them on that schema alone — the MCP
+  session's files; provisioning prints the exact text for the server and
+  `store-credentials` refuses both mistakes; a way to prove the
   operator's `MASTER_CREDENTIALS_KEY` is the service's before `activate`
   (today a wrong key stores rows the service cannot decrypt and shows only
   after activation, as `tenant_db_bad_credentials` — runbook stage P6b; the

@@ -90,7 +90,11 @@ async function inspect(conn, { masterDb }) {
     [masterDb, 'tenants', TABLE]);
   const have = {};
   for (const { t, c } of cols) (have[t] = have[t] || []).push(c);
-  if (!have.tenants) return { problems: [`${masterDb}.tenants does not exist — create the registry first: node scripts/ycMasterCreate.js`], action: null };
+  if (!have.tenants) {
+    // not seen is not absent: an account without a right on the registry is shown none of it
+    const blind = await master.cannotSee(conn, masterDb);
+    return { problems: [blind || `${masterDb}.tenants does not exist — create the registry first: node scripts/ycMasterCreate.js`], action: null };
+  }
   if (!have[TABLE]) return { problems, action: { what: `create table ${TABLE}`, sql: ddl(q(masterDb)) } };
   if (have[TABLE].join(',') !== COLUMNS.join(',')) {
     problems.push(`table ${masterDb}.${TABLE} exists with other columns (${have[TABLE].join(', ')}) — this script never alters a table`);

@@ -73,7 +73,7 @@ const { rules } = require('../../lib/tenant');
 const { createCredentials } = require('../../lib/userSecrets');
 const { buildTemplate, TIMEZONE_KEY, SYSTEM_USER, LEFT_OUT_TABLE } = require('./schemaTemplate');
 // platform | custom for a host name: the registry script's own rule (it loads nothing but `path`)
-const { kindOf } = require('../../scripts/ycMasterCreate');
+const { kindOf, grantNaming, grantDb, cannotSee } = require('../../scripts/ycMasterCreate');
 
 const LEDGER = 'tenant_provisioning_steps';
 const STEP_NAMES = Object.freeze(['validate', 'registry', 'database', 'schema', 'seed', 'verify']);
@@ -94,12 +94,13 @@ const ALREADY_THERE = Object.freeze(['ER_TABLE_EXISTS_ERROR', 'ER_TRG_ALREADY_EX
 const SECOND_ROW_WARNING = 'this would be the registry\'s SECOND tenant row: within about a minute every running instance stops answering tenant 1 to code that names no tenant (NO_TENANT at every no-ambient site, for the life of each process). The no-ambient list must be empty first (AI_CONTEXT §40). To go on knowingly: --i-know-second-row';
 
 const q = (name) => '`' + String(name).replace(/`/g, '``') + '`';
-// In a database-level GRANT, `_` and `%` in the name are wildcards: `a_b`.* also covers `axb`.
+// A database-level GRANT's schema name is written as THIS server reads it — asked of the server each time
+// (scripts/ycMasterCreate.js grantNaming / grantDb), never assumed: with partial_revokes = 0 `_` is a wildcard
+// (`a_b`.* also covers `axb`) and is escaped; with 1 the name is literal and the escaped text names no schema.
 // The read-only account's grants are lib/roGrants.js's, and its alone: which tables it reads (classify), how a grant is
 // written (grantStatements). The accounts printed here leave a tenant's database in the state
 // scripts/roGrantsProvision.js --apply leaves the service's own, so the service's upkeep (roGrants.reconcile, at
 // boot and before a read-only query) finds nothing to do and nothing too much.
-const grantDb = (name) => '`' + String(name).replace(/`/g, '``').replace(/([_%])/g, '\\$1') + '`';
 const failure = (code, text) => Object.assign(new Error(text), { code });
 const LOCKED = 'another run holds the provisioning lock of this registry — wait for it, then run again';
 
@@ -235,13 +236,22 @@ async function mark(ctx, step, status, detail = null) {
     [ctx.tenantId, step, status, done, detail == null ? null : JSON.stringify(detail)]);
 }
 
+/** null, or the sentence that says this connection's account cannot see the registry (so cannot say it is absent). Read-only. */
+async function registryUnseen(conn, { masterDb = DEFAULT_MASTER } = {}) {
+  context(conn, { masterDb });                                            // the name's shape
+  return cannotSee({ query: (sql, values) => conn.query({ sql, values, timeout: STATEMENT_MS }) }, masterDb);
+}
+
 /** The registry's tables this code needs, or the reason it cannot work. Read-only. */
 async function registryFault(ctx) {
   const rows = await ctx.send(
     'SELECT table_name AS t FROM information_schema.tables WHERE table_schema = ? AND table_name IN (?)',
     [ctx.masterDb, ['tenants', 'tenant_hosts', 'tenant_credentials', LEDGER]]);
   const have = rows.map((r) => r.t);
-  if (!have.includes('tenants') || !have.includes('tenant_hosts') || !have.includes('tenant_credentials')) return `the registry ${ctx.masterDb} is not there — create it first: node scripts/ycMasterCreate.js`;
+  if (!have.includes('tenants') || !have.includes('tenant_hosts') || !have.includes('tenant_credentials')) {
+    // not seen is not absent: an account without a right on the registry is shown none of it
+    return await registryUnseen(ctx.conn, { masterDb: ctx.masterDb }) || `the registry ${ctx.masterDb} is not there — create it first: node scripts/ycMasterCreate.js`;
+  }
   if (!have.includes(LEDGER)) return `the registry ${ctx.masterDb} has no ledger table — create it first: node scripts/ycMasterProvisioningLedger.js`;
   return null;
 }
@@ -744,12 +754,15 @@ async function accountStatements(conn, { tenantId, dbName, userHost = '%', prefi
   const names = accountNames(tenantId, prefix);
   const account = (role) => `'${names[role]}'@'${userHost}'`;
   const statements = [];
-  const notes = [];
+  // first, and before anything is built: how this server reads a schema name in a GRANT. Unread → it throws
+  // (PARTIAL_REVOKES_UNREAD) and nothing is printed.
+  const naming = await grantNaming({ query: (sql) => conn.query({ sql, timeout: STATEMENT_MS }) });
+  const notes = [naming.text];
   for (const role of CREDENTIAL_ROLES) statements.push(`CREATE USER ${account(role)} IDENTIFIED BY '<a new password for the ${role} account>';`);
   // app: WITH GRANT OPTION — the service, signed in as this account, grants the read-only account a table a later
   // migration adds (lib/roGrants.js reconcile). MySQL cannot limit the option to SELECT: the account can pass on any
   // right it holds on THIS database, and holds none on another.
-  statements.push(`GRANT ALL PRIVILEGES ON ${grantDb(dbName)}.* TO ${account('app')} WITH GRANT OPTION;`);
+  statements.push(`GRANT ALL PRIVILEGES ON ${grantDb(dbName, naming.literal)}.* TO ${account('app')} WITH GRANT OPTION;`);
   // ro: SELECT on each table and view lib/roGrants.js classifies as readable, whole, from the schema AS IT IS (the
   // classification reads column names and view definitions, which only a built schema has). Nothing on the database.
   const roGrants = require('../../lib/roGrants');                         // lazy: its own requires load the guard's lists
@@ -806,6 +819,7 @@ async function storeCredentials(conn, { slug, credentials, cipher, login, apply 
     try {
       await login({ user: given[role].username, password: given[role].password, database: t.db_name });
     } catch (err) {
+      if (err && err.code === 'GRANT_IS_A_PATTERN') return { ok: false, problem: `the ${role} account ${given[role].username} holds a database-level grant whose schema name this server reads as a PATTERN (${String(err.scope || '').slice(0, 80)}): it reaches every schema whose name fits, not ${t.db_name} alone — as root, revoke it and grant again from the text provision prints on this server; nothing was written`, tenantId: t.id };
       return { ok: false, problem: `the ${role} account ${given[role].username} does not log in to ${t.db_name} with the password given (${err && err.code ? String(err.code).slice(0, 64) : 'ERROR'}) — nothing was written`, tenantId: t.id };
     }
     log(`  ✓ ${role}: account ${given[role].username} logs in to ${t.db_name}`);
@@ -966,6 +980,6 @@ async function status(conn, { slug, masterDb = DEFAULT_MASTER } = {}) {
 }
 
 module.exports = Object.freeze({
-  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, list, status,
+  provision, validateRequest, accountStatements, accountNames, storeCredentials, activate, suspend, list, status, registryUnseen,
   STEPS, STEP_NAMES, CREDENTIAL_ROLES, LEDGER, DEFAULT_MASTER, SECOND_ROW_WARNING, SEED_USERS, OPERATOR_USER, OPERATOR_USERNAME, kindOf,
 });
