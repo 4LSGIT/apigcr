@@ -30,6 +30,16 @@ const { enrollContact, enrollContactByTemplateId, previewEnrollmentSteps, cancel
 const { diffSequenceSteps, validateSequenceDraftShape, canonical, parseMaybeJson, sequenceStepFingerprint, sequenceDraftFingerprint } = require('../lib/versionDiff');
 const internalFunctions = require('../lib/internal_functions'); // __validateSequenceFunctionStep (P11)
 const { refusePromotionalStep } = require('../lib/promotionalSendGate'); // C7: promotional send_email needs campaigns.bulk
+const { credentialUses, usesOfRows, refuseCredentialUse } = require('../lib/credentialUseGate');
+
+// The credential uses already stored in a sequence, every version — what a
+// caller without automations.manage may keep (lib/credentialUseGate.js).
+async function storedSequenceCredentialUses(db, templateId) {
+  const [rows] = await db.query(
+    `SELECT action_type, action_config FROM sequence_steps WHERE template_id = ?`, [templateId]
+  );
+  return usesOfRows(rows, 'action_type', 'action_config');
+}
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require('../lib/requestIdempotency'); // POST steps (A18.2), POST enroll (A18.4a)
 const toJson = v => v == null ? null : (typeof v === 'string' ? v : JSON.stringify(v));
 
@@ -1324,6 +1334,9 @@ router.post('/sequences/templates/:id/steps', jwtOrApiKey, async (req, res) => {
   {
     const promoRefusal = refusePromotionalStep(req.auth, action_type, action_config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(action_type, action_config),
+      () => storedSequenceCredentialUses(db, templateId));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, action_type, action_config);
     if (v) return res.status(v.status).json({ error: v.error, message: v.message });
   }
@@ -1422,6 +1435,9 @@ router.put('/sequences/templates/:id/steps/:stepNumber', jwtOrApiKey, async (req
   {
     const promoRefusal = refusePromotionalStep(req.auth, action_type, action_config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(action_type, action_config),
+      () => storedSequenceCredentialUses(db, templateId));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, action_type, action_config);
     if (v) return res.status(v.status).json({ error: v.error, message: v.message });
   }
@@ -1665,6 +1681,9 @@ router.patch('/sequences/templates/:id/steps/:stepNumber', jwtOrApiKey, async (r
 
     const promoRefusal = refusePromotionalStep(req.auth, typeToCheck, configToCheck);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(typeToCheck, configToCheck),
+      () => storedSequenceCredentialUses(db, templateId));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = await validateStepWrite(db, typeToCheck, configToCheck);
     if (v) return res.status(v.status).json({ error: v.error, message: v.message });
   }

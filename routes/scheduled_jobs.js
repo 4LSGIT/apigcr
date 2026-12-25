@@ -7,6 +7,7 @@ const { CronExpressionParser } = require("cron-parser"); // resume → next futu
 const internalFunctions = require("../lib/internal_functions"); // __validateFunctionParams (Slice 5)
 const { refusePromotionalWithoutCapability } = require('../lib/promotionalSendGate'); // C7
 const { can } = require("../lib/capabilities");
+const { credentialUses, refuseCredentialUse } = require('../lib/credentialUseGate');
 const { escapeLike } = require("../lib/escapeLike");
 const { idempotentRequest, sendIdempotencyError } = require("../lib/requestIdempotency");
 
@@ -94,6 +95,8 @@ async function validateWebhookJobData(db, data) {
 // STANDARD (absent or 'standard') is arbitrary server-side execution and
 // needs automations.manage. Only the literal 'safe' passes ungated; an
 // unknown value is a 400, so the gate fails closed.
+const ENGINE_JOB_TYPES = new Set(['sequence_step', 'workflow_resume', 'hook_retry']);
+
 function refuseStandardCodeJob(auth, code_mode) {
   if (code_mode !== undefined && code_mode !== 'standard' && code_mode !== 'safe') {
     return { status: 400, error: 'code_mode must be "standard" or "safe"' };
@@ -197,6 +200,13 @@ router.post("/scheduled-jobs", jwtOrApiKey, async (req, res) => {
     jobData.code = code;
     jobData.input = input;
     if (code_mode !== undefined) jobData.code_mode = code_mode;
+  }
+
+  // Naming a credential needs automations.manage (lib/credentialUseGate.js);
+  // a new job has nothing stored to keep.
+  {
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(job_type, jobData));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
   }
 
   // --------------
@@ -629,9 +639,43 @@ router.patch("/scheduled-jobs/:id", jwtOrApiKey, async (req, res) => {
     if (max_attempts     !== undefined) { updates.push("max_attempts = ?");     params.push(parseInt(max_attempts)); }
     if (backoff_seconds  !== undefined) { updates.push("backoff_seconds = ?");  params.push(parseInt(backoff_seconds)); }
     if (data             !== undefined) {
+      // A plain object only. Every check below reads the object form, and a
+      // JSON string was stored as written and parsed back by the runner — so
+      // '{"type":"custom_code",…}' sent as text passed every gate here
+      // (found in review, 2026-12-25).
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        return res.status(400).json({ error: "data must be a JSON object" });
+      }
+
+      // An engine row's data (a sequence step, a workflow resume, a hook retry)
+      // names what the engine will run — a hook retry's target_id is delivered
+      // to with that target's credential, whichever hook it belongs to.
+      // Rewriting it is not an edit staff make in the jobs manager; moving its
+      // time stays open.
+      if (ENGINE_JOB_TYPES.has(job.type) && !can(req.auth, 'automations.manage')) {
+        return res.status(403).json({
+          error: `editing the data of a ${job.type} job requires the automations.manage capability`,
+          missingCapability: 'automations.manage',
+          message: 'This job belongs to a running automation. Its time can be moved; what it runs can only be changed by an administrator.',
+        });
+      }
+
       // Validate webhook job-data shape if the new data IS a webhook payload.
       const v = await validateWebhookJobData(db, data);
       if (v) return res.status(v.status).json({ error: v.error });
+
+      // A PATCH replaces the whole data object: a caller without
+      // automations.manage keeps the job's stored credential use or names none.
+      {
+        const credRefusal = await refuseCredentialUse(
+          req.auth, credentialUses(data && data.type, data),
+          async () => {
+            const [[stored]] = await db.query(`SELECT data FROM scheduled_jobs WHERE id = ?`, [id]);
+            const sd = stored && (typeof stored.data === 'string' ? JSON.parse(stored.data) : stored.data);
+            return credentialUses(sd && sd.type, sd);
+          });
+        if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
+      }
 
       // custom_code data payloads are gated like the create route: a PATCH
       // replaces the whole data object, so it is a code writer too.

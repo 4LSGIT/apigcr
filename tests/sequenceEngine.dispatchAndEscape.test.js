@@ -177,16 +177,21 @@ describe('no dispatch payload lets config override the step type', () => {
   });
 });
 
-describe('both serialized-config call sites stay escaped', () => {
+describe('both config-resolving call sites stay escaped', () => {
   // The preview path (POST /sequences/preview) mirrors executeStep's resolve
-  // block by design, and has no dedicated runtime test here. This source guard
-  // is what stops it drifting back: every resolve() over a stringified
-  // action_config in the engine must pass escape:'json'.
-  test('every resolve() of a serialized config in sequenceEngine passes escape', () => {
+  // by design, and has no dedicated runtime test here. This source guard is
+  // what stops it drifting back: both go through resolveConfigValues, which
+  // resolves each string VALUE as serialized JSON with escape:'json' — the one
+  // resolve() call in the engine (values only, never keys or structure:
+  // tests/credentialUseGate.routes.test.js runs it).
+  test('executeStep and the preview both call resolveConfigValues, which passes escape', () => {
     const src = require('fs').readFileSync(require.resolve('../lib/sequenceEngine'), 'utf8');
-    const calls = src.match(/await resolve\(\{[^}]*text:\s*configStr[^}]*\}\)/g) || [];
-    expect(calls.length).toBe(2);           // executeStep + previewEnrollment
-    for (const call of calls) expect(call).toContain("escape: 'json'");
+    expect((src.match(/await resolveConfigValues\(db, step\.action_config, refs\)/g) || []).length).toBe(2);
+    const calls = src.match(/await resolve\(\{[^}]*\}\)/g) || [];
+    expect(calls.length).toBe(1);
+    expect(calls[0]).toContain('text: JSON.stringify(node)');
+    expect(calls[0]).toContain("escape: 'json'");
+    expect(src).not.toMatch(/JSON\.stringify\(step\.action_config\)/);
   });
 });
 

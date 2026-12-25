@@ -50,6 +50,16 @@ const SCAN_DIRS = ['routes', 'lib', 'services', 'scripts'];
 // Every entry needs an audit class + reason (see
 // ref/archive/AUTOMATION_VERSIONING_AUDIT.md).
 const EXEMPT = [
+  { // routes/workflows.js storedWorkflowCredentialUses — the credential-use gate
+    match: 'SELECT type, config FROM workflow_steps WHERE workflow_id = ?',
+    klass: 'ALL-VERSIONS',
+    reason: 'a caller without automations.manage may keep a credential use stored in ANY version of the workflow (lib/credentialUseGate.js); read-only',
+  },
+  { // routes/sequences.js storedSequenceCredentialUses — same gate
+    match: 'SELECT action_type, action_config FROM sequence_steps WHERE template_id = ?',
+    klass: 'ALL-VERSIONS',
+    reason: 'as above, for a sequence; read-only',
+  },
   { // routes/workflows.js DELETE /workflows/:id — whole-entity delete
     match: 'DELETE FROM workflow_steps WHERE workflow_id = ?',
     klass: 'ALL-VERSIONS',

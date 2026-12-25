@@ -354,7 +354,7 @@ describe('snapshots — a change here is a deliberate review', () => {
 
   test('LOCAL_GATES is the pinned name table, and every name in it is still mounted somewhere', () => {
     expect(Object.keys(catalog.LOCAL_GATES).sort()).toEqual([
-      'adminAuth', 'checkApiKey', 'gate', 'gateByScope', 'limitDraft', 'limitPreview', 'memberAuth', 'multerMiddleware',
+      'adminAuth', 'checkApiKey', 'credentialOverrideGate', 'gate', 'gateByScope', 'limitDraft', 'limitPreview', 'memberAuth', 'multerMiddleware',
       'perKeyGate', 'requireAdmin', 'requireJwt', 'requireUser', 'requireViewAsSession', 'staffOnly', 'textParser', 'tplUploadSingle', 'uploadSingle',
     ]);
     // routes/_aitest.js and routes/_errtest.js register their `gate` only when
@@ -372,6 +372,7 @@ describe('snapshots — a change here is a deliberate review', () => {
     const DEFINED_IN = {
       adminAuth: ['api.streak.js'], memberAuth: ['api.streak.js'], checkApiKey: ['ringcentral.js'],
       staffOnly: ['api.casey.js'],
+      credentialOverrideGate: ['api.dropbox.js', 'api.gcal.js'], // refusal-only (tests/credentialUseGate.routes.test.js drives it)
       gate: ['_aitest.js', '_courtexec.js', '_errtest.js'],
       gateByScope: ['api.uiConfig.js'], perKeyGate: ['api.appSettings.js'],
       limitDraft: ['api.reports.js'], limitPreview: ['api.reports.js'], requireUser: ['api.reports.js'],

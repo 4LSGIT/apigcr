@@ -40,6 +40,25 @@ Each credential lists the addresses its secret may be sent to, one pattern per l
 - A credential whose secret is missing (no token, no key, no username) produces no header, and the step fails.
 - A webhook step, sequence step or scheduled job that names a credential it may not use for its URL **fails without sending anything** — it is not sent without the credential.
 
+### Who may choose a credential
+
+Allowed URLs say where a credential may be sent. **Who** may put one on an automation is a separate rule: it needs the *Manage workflows, sequences and trigger rules* capability (`automations.manage` — admin, IT, superuser; an API key by its scopes).
+
+Staff without it can still work on an automation that uses a credential:
+
+| Without the capability, you may | You may not |
+|---|---|
+| Edit a credentialed step's body, headers, label, timing or conditions | Add a credential to a step, job or action |
+| Save a step whose credential, URL and method are exactly what the same workflow, sequence, job or rule already holds | Change its credential, URL or method |
+| Dry-run it in the step tester | Run it live from the step tester |
+| Run, enroll in or trigger the automation as before | Pass `credential_id` / `credentialId` to the Dropbox or Calendar API routes (leave it out and the bound credential is used) |
+
+A duplicate of a workflow, sequence or rule keeps the uses of its original. A job that belongs to a running automation (a sequence step, a workflow resume, a hook retry) can have its time moved by anyone who may edit jobs, but what it runs only with the capability.
+
+A refused save answers 403 and names the capability; nothing is written. This covers workflow steps, sequence steps, scheduled jobs, trigger rule actions, and email / phone ingest rule actions — both a webhook / HTTP credential and a function's `credential_id` parameter. Hooks already need the capability for every edit.
+
+Two things the rule does not do. A step whose URL holds a placeholder (`{{some_url}}`) is sent wherever that variable points at run time, within the credential's allowed URLs — whoever starts the workflow supplies it. And anyone who may edit a rule can point it at an existing hook, which then delivers with that hook's own credential.
+
 ### `email_credentials` — SMTP senders
 
 Per-sender config (`host`/`port`/`user`/`pass`/`secure`/`from_name`) plus `provider` (`smtp` | `pabbly` | `gmail` — the `services/emailService` ADAPTERS map). Pabbly senders bypass SMTP entirely — they route through Pabbly's webhook, configured at pabbly.com. Gmail senders send through the Gmail API on an OAuth2 `credentials` row (`credential_id`); many rows — one per verified Send-as alias — can share one credential, and most live rows are gmail. The row exists here for routing in `services/emailService.sendEmail`.

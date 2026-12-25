@@ -229,6 +229,16 @@ const validateInternalFunctionParams = internalFunctions.__validateFunctionParam
 // ─────────────────────────────────────────────────────────────
 const { refuseCodeStepWithoutCapability } = require("../lib/codeStepGate");
 const { refusePromotionalStep } = require("../lib/promotionalSendGate");
+const { credentialUses, usesOfRows, refuseCredentialUse, refuseCredentialTest } = require("../lib/credentialUseGate");
+
+// The credential uses already stored in a workflow, every version — what a
+// caller without automations.manage may keep (lib/credentialUseGate.js).
+async function storedWorkflowCredentialUses(conn, workflowId) {
+  const [rows] = await conn.query(
+    `SELECT type, config FROM workflow_steps WHERE workflow_id = ?`, [workflowId]
+  );
+  return usesOfRows(rows, 'type', 'config');
+}
 const { idempotentRequest, sendIdempotencyError, releaseOnRefusalOnly } = require("../lib/requestIdempotency");
 
 function validateInternalFunctionConfig(stepType, config) {
@@ -1782,6 +1792,9 @@ router.post("/workflows/:id/steps", jwtOrApiKey, async (req, res) => {
     if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
     const promoRefusal = refusePromotionalStep(req.auth, type, config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(type, config),
+      () => storedWorkflowCredentialUses(db, workflowId));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = validateInternalFunctionConfig(type, config);
     if (v) return res.status(v.status).json({ error: v.error, message: v.message });
   }
@@ -1959,6 +1972,9 @@ router.post("/workflows/bulk", jwtOrApiKey, async (req, res) => {
       if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
       const promoRefusal = refusePromotionalStep(req.auth, step.type, step.config);
       if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+      // A new workflow has nothing stored: naming a credential needs the capability.
+      const credRefusal = await refuseCredentialUse(req.auth, credentialUses(step.type, step.config));
+      if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
       const v = validateInternalFunctionConfig(step.type, step.config);
       if (v) return res.status(v.status).json({
         error: `Step ${i + 1}: ${v.error}`,
@@ -2550,6 +2566,9 @@ router.put("/workflows/:id/steps/:stepNumber", jwtOrApiKey, async (req, res) => 
     if (codeRefusal) return res.status(codeRefusal.status).json(codeRefusal);
     const promoRefusal = refusePromotionalStep(req.auth, type, config);
     if (promoRefusal) return res.status(promoRefusal.status).json(promoRefusal);
+    const credRefusal = await refuseCredentialUse(req.auth, credentialUses(type, config),
+      () => storedWorkflowCredentialUses(db, workflowId));
+    if (credRefusal) return res.status(credRefusal.status).json(credRefusal);
     const v = validateInternalFunctionConfig(type, config);
     if (v) return res.status(v.status).json({ error: v.error, message: v.message });
   }
@@ -2732,6 +2751,11 @@ router.patch("/workflows/:id/steps/:stepNumber", jwtOrApiKey, async (req, res) =
       const codeRefusal = refuseCodeStepWithoutCapability(req.auth, typeToCheck, configToCheck);
       if (codeRefusal) {
         return { respond: { status: codeRefusal.status, body: { error: codeRefusal.error, message: codeRefusal.message } } };
+      }
+      const credRefusal = await refuseCredentialUse(req.auth, credentialUses(typeToCheck, configToCheck),
+        () => storedWorkflowCredentialUses(connection, workflowId));
+      if (credRefusal) {
+        return { respond: { status: credRefusal.status, body: { error: credRefusal.error, message: credRefusal.message, missingCapability: credRefusal.missingCapability } } };
       }
       const v = validateInternalFunctionConfig(typeToCheck, configToCheck);
       if (v) {
@@ -3262,6 +3286,19 @@ router.post("/workflows/test-step", jwtOrApiKey, async (req, res) => {
   // Build job data. `type` LAST — see lib/workflow_engine.js: a config.type
   // would otherwise override the declared step type, which also means any
   // gate keyed on step.type could be side-stepped through the config.
+  // A live test of a credentialed step is a use of the credential
+  // (lib/credentialUseGate.js); a dry run, answered above, sends nothing and
+  // shows no credential header. Judged on the config as WRITTEN and as
+  // RESOLVED, because each shows what the other can hide: a placeholder that
+  // is a whole value resolves to whatever the caller's variables hold, an
+  // object too ("params": "{{p}}" with p = { credential_id: 1 }); and a key
+  // the resolver drops or moves is only in the written one.
+  {
+    const credRunRefusal = refuseCredentialTest(req.auth,
+      [...credentialUses(step.type, config), ...credentialUses(step.type, resolvedConfig)]);
+    if (credRunRefusal) return res.status(credRunRefusal.status).json(credRunRefusal);
+  }
+
   const jobData = { ...resolvedConfig, type: step.type };
 
   // Inject _variables for evaluate_condition

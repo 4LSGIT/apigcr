@@ -33,6 +33,14 @@ const metaService          = require('../services/phoneIngestMetaService');
 const sampleService        = require('../services/phoneIngestSampleService');
 const rulePreview          = require('../services/ingestRulePreviewService');
 const ingestCodeGate = require('../lib/ingestCodeGate');
+const credentialUseGate = require('../lib/credentialUseGate');
+
+// The credential uses already stored on a rule's actions — what a caller
+// without automations.manage may keep (lib/credentialUseGate.js).
+async function storedRuleCredentialUses(db, ruleId) {
+  const rule = await ruleService.getById(db, ruleId);
+  return credentialUseGate.usesOfRows(rule ? rule.actions : [], 'action_type', 'config');
+}
 const { refusePromotionalIngestRule, refusePromotionalIngestAction, refusePromotionalIngestActionUpdate } = require('../lib/promotionalSendGate'); // C7 re-review B1b + round 3
 // The rule edit stamp + change log + stale-edit precondition (A20 slice 1):
 // services/ingestRuleChangeLog.js. Every rule / rule-action writer passes the
@@ -221,6 +229,11 @@ router.post('/api/phone-ingest/rules', jwtOrApiKey, async (req, res) => {
   try {
     if (ingestCodeGate.sendRefusal(res, ingestCodeGate.refuseIngestCodeWithoutCapability(
       req.auth, ingestCodeGate.ruleWriteCarriesCode(req.body, null)))) return;
+    // Inline actions of a create: nothing is stored, so naming a credential
+    // needs the capability.
+    if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
+      req.auth, credentialUseGate.usesOfRows(
+        req.body && Array.isArray(req.body.actions) ? req.body.actions : [], 'action_type', 'config')))) return;
     const promo = refusePromotionalIngestRule(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', message: promo.message });
     // Optional Idempotency-Key (A20.2 — Ask Casey's rule card sends its
@@ -304,6 +317,9 @@ router.post('/api/phone-ingest/rules/:id/actions', jwtOrApiKey, async (req, res)
   try {
     const promoA = refusePromotionalIngestAction(req.auth, req.body);
     if (promoA) return res.status(promoA.status).json({ status: 'error', message: promoA.message });
+    if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
+      req.auth, credentialUseGate.credentialUses(req.body && req.body.action_type, req.body && req.body.config),
+      () => storedRuleCredentialUses(req.db, req.params.id)))) return;
     const opts = _ruleWriteOpts(req, res);
     if (!opts) return;
     const action = await ruleService.addAction(req.db, req.params.id, req.body, opts);
@@ -326,6 +342,16 @@ router.put('/api/phone-ingest/rule-actions/:id', jwtOrApiKey, async (req, res) =
     // with no config, or a config change with no type, both land here.
     const promoU = refusePromotionalIngestActionUpdate(req.auth, before, req.body);
     if (promoU) return res.status(promoU.status).json({ status: 'error', message: promoU.message });
+    // The EFFECTIVE action again (stored + body merged), as the gate above.
+    {
+      const b = req.body || {};
+      if (ingestCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
+        req.auth,
+        credentialUseGate.credentialUses(
+          b.action_type !== undefined ? b.action_type : before.action_type,
+          b.config !== undefined ? b.config : before.config),
+        () => storedRuleCredentialUses(req.db, before.rule_id)))) return;
+    }
     const opts = _ruleWriteOpts(req, res);
     if (!opts) return;
 

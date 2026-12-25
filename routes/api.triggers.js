@@ -38,6 +38,14 @@ const jwtOrApiKey    = require('../lib/auth.jwtOrApiKey');
 const triggerService = require('../services/triggerService');
 const domainEvents   = require('../lib/domainEvents');
 const triggerCodeGate = require('../lib/triggerCodeGate');
+const credentialUseGate = require('../lib/credentialUseGate');
+
+// The credential uses of a rule body's actions ([] when it sends none — an
+// update that leaves the actions alone is not judged for the stored ones).
+function actionCredentialUses(body) {
+  const actions = body && Array.isArray(body.actions) ? body.actions : [];
+  return credentialUseGate.usesOfRows(actions, 'action_type', 'config');
+}
 const { refusePromotionalMapping } = require('../lib/promotionalSendGate'); // C7: promotional send_email actions need campaigns.bulk
 
 /** C7: refuse any internal_function send_email action mapping `promotional` without campaigns.bulk. */
@@ -138,6 +146,8 @@ router.post('/api/triggers/rules', jwtOrApiKey, async (req, res) => {
   try {
     if (triggerCodeGate.sendRefusal(res, triggerCodeGate.refuseTriggerCodeWithoutCapability(
       req.auth, triggerCodeGate.ruleWriteCarriesCode(req.body, null)))) return;
+    if (triggerCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
+      req.auth, actionCredentialUses(req.body)))) return;
     const promo = refusePromotionalActions(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', error: promo.error, message: promo.message });
     const rule = await triggerService.createRule(req.db, req.body || {}, {
@@ -154,6 +164,9 @@ router.put('/api/triggers/rules/:id', jwtOrApiKey, async (req, res) => {
     const before = await triggerService.getRule(req.db, req.params.id);
     if (triggerCodeGate.sendRefusal(res, triggerCodeGate.refuseTriggerCodeWithoutCapability(
       req.auth, triggerCodeGate.ruleWriteCarriesCode(req.body, before)))) return;
+    if (triggerCodeGate.sendRefusal(res, await credentialUseGate.refuseCredentialUse(
+      req.auth, actionCredentialUses(req.body),
+      async () => credentialUseGate.usesOfRows(before.actions, 'action_type', 'config')))) return;
     const promo = refusePromotionalActions(req.auth, req.body);
     if (promo) return res.status(promo.status).json({ status: 'error', error: promo.error, message: promo.message });
     const rule = await triggerService.updateRule(req.db, req.params.id, req.body || {}, {

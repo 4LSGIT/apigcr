@@ -1,6 +1,6 @@
 # Routes
 
-_Generated 2026-12-24T22:21:48.960Z_  
+_Generated 2026-12-25T00:23:21.368Z_  
 _916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL: 3_
 
 ## Global middleware chain
@@ -308,18 +308,18 @@ _916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL:
 | POST | `/api/documents/sync-roots/:id/sync` | `jwtOrApiKey` | — |
 | POST | `/api/documents/upload-commit` | `jwtOrApiKey` | — |
 | POST | `/api/documents/upload-link` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/create-folder` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/delete` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/download` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/list` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/move` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/rename` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/save-url` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/save-url-status` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/shared-link` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/shared-link-metadata` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/upload` | `jwtOrApiKey` | — |
-| POST | `/api/dropbox/upload-link` | `jwtOrApiKey` | — |
+| POST | `/api/dropbox/create-folder` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/delete` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/download` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/list` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/move` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/rename` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/save-url` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/save-url-status` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/shared-link` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/shared-link-metadata` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/upload` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/dropbox/upload-link` | `jwtOrApiKey`, `credentialOverrideGate` | — |
 | GET | `/api/email-credentials` | `jwtOrApiKey` | — |
 | POST | `/api/email-credentials` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
 | DELETE | `/api/email-credentials/:id` | `jwtOrApiKey`, `superuserCheck`, `elevationCheck`, `rateLimitMiddleware` | — |
@@ -439,12 +439,12 @@ _916 routes total — DELETE: 73, GET: 379, PATCH: 61, POST: 356, PUT: 44, _ALL:
 | GET | `/api/forms/submissions/:id/render` | `jwtOrApiKey` | — |
 | POST | `/api/forms/submissions/submit-draft` | `jwtOrApiKey`, `requireJwt` | — |
 | POST | `/api/forms/submit` | `jwtOrApiKey` | — |
-| GET | `/api/gcal/calendars` | `jwtOrApiKey` | — |
-| GET | `/api/gcal/events` | `jwtOrApiKey` | — |
-| POST | `/api/gcal/events` | `jwtOrApiKey` | — |
-| DELETE | `/api/gcal/events/:id` | `jwtOrApiKey` | — |
-| GET | `/api/gcal/events/:id` | `jwtOrApiKey` | — |
-| PATCH | `/api/gcal/events/:id` | `jwtOrApiKey` | — |
+| GET | `/api/gcal/calendars` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| GET | `/api/gcal/events` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| POST | `/api/gcal/events` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| DELETE | `/api/gcal/events/:id` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| GET | `/api/gcal/events/:id` | `jwtOrApiKey`, `credentialOverrideGate` | — |
+| PATCH | `/api/gcal/events/:id` | `jwtOrApiKey`, `credentialOverrideGate` | — |
 | GET | `/api/gcontacts/connections` | `jwtOrApiKey` | — |
 | POST | `/api/gcontacts/ensure-group` | `jwtOrApiKey` | — |
 | POST | `/api/gcontacts/import-links` | `jwtOrApiKey` | — |

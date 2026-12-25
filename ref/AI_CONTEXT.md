@@ -3280,6 +3280,38 @@ gmail, dropbox, RC, Quo, AI) do not use `fetchWithCredential` yet —
 `ref/plans.md`. The SU API Tester does, when follow_redirects is on and a
 credential is in the request.
 
+**Who may choose a credential** (`lib/credentialUseGate.js`, 2026-12-25):
+naming a credential on an automation needs `automations.manage`. A caller
+without it may save a definition whose credential uses are all already
+stored in the SAME workflow / sequence / job / rule (any version), and may
+not live-test a credentialed step (dry run stays). A "use" is a string:
+webhook / http = credential + method + URL (top-level `credential_id` only —
+the body is payload); any other type = every `credential_id` /
+`credentialId` key at any depth, with its path and function name, so a new
+shape fails closed. Called by every writer that stores one — workflow step
+POST / PUT / PATCH / bulk and test-step, sequence step POST / PUT / PATCH,
+scheduled-jobs POST / PATCH, trigger rule POST / PUT, email + phone ingest
+rule POST and action POST / PUT — and by the Dropbox and Calendar routers
+(`refuseCredentialOverride`, body and query). Hooks are capability-gated
+whole. `tests/credentialUseGate.routes.test.js` runs one matrix over all 17
+writers; a new writer joins the gate and that table in the same slice.
+The gate reads the config AS STORED, so no engine may turn a stored config
+into another at run time: the sequence engine resolves placeholders in
+string VALUES only (`resolveConfigValues` — it used to resolve over the JSON
+text, where a key like `"{{x|default:credential_id}}"` became a credential
+the gate never saw); the workflow engine never resolved keys, but a
+whole-value placeholder resolves to an OBJECT, so test-step judges the
+config as written AND as resolved. Both resolvers copy keys with
+`defineProperty`: assigned, an own `__proto__` key became the resolved
+config's prototype, unseen by any gate that reads own keys. A new engine or resolver keeps both properties.
+`PATCH /scheduled-jobs/:id` takes `data` as a plain object only (a JSON
+string skipped every gate there and was parsed back by the runner) and
+needs the capability to change the data of an engine row (`sequence_step`,
+`workflow_resume`, `hook_retry` — a retry's `target_id` picks any hook
+target).
+Not covered: a templated URL resolved from run-time variables, and a rule
+action of type `hook` reusing a hook's credentialed targets (`ref/plans.md`).
+
 **OAuth2** (`services/oauthService.js`): auth-code + PKCE(S256), state
 lookup, refresh-token rotation handled. Refresh is hybrid: lazy
 (`getValidAccessToken`, refreshes within 120s of expiry) + daily 03:00

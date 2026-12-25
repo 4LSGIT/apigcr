@@ -29,7 +29,20 @@
 
 const express     = require('express');
 const router      = express.Router();
-const jwtOrApiKey = require('../lib/auth.jwtOrApiKey');
+const authenticate = require('../lib/auth.jwtOrApiKey');
+const { refuseCredentialOverride } = require('../lib/credentialUseGate');
+
+// Every route here takes an optional credential override. Choosing which
+// stored credential a request uses needs automations.manage
+// (lib/credentialUseGate.js); without one the bound credential is used, by
+// anyone who may call the route.
+function credentialOverrideGate(req, res, next) {
+  const refusal = refuseCredentialOverride(req.auth, req.body, req.query);
+  if (!refusal) return next();
+  const { status, ...body } = refusal;
+  return res.status(status).json({ status: 'error', ...body });
+}
+const jwtOrApiKey = [authenticate, credentialOverrideGate];
 const gcal        = require('../services/gcalService');
 
 // ─────────────────────────────────────────────────────────────

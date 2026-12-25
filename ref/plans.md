@@ -4311,6 +4311,35 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   Quo and Assembly AI put their key in `Authorization`).
   `commsTranscribeVendor` already sets `redirect: 'error'`. Their URLs are
   fixed provider addresses, not user input; move them when one is next touched.
+- **A templated URL on a credentialed step is aimed at run time.** The
+  credential-use gate (`lib/credentialUseGate.js`) compares the URL as
+  written, so `{{rc_fetch_url}}` (workflow steps on credential 9) is fixed
+  text to it; whoever starts the workflow with that variable picks the path,
+  inside the credential's allowed URLs. Same for a trigger / ingest action of
+  type `hook`: any rule editor can deliver to an existing hook's credentialed
+  targets. Closing either means judging who may START a credentialed
+  automation, not who may edit it.
+- **`hookService.executeRetry` loads its target by id alone.** It does not
+  check that the target belongs to the execution's hook. Staff can no longer
+  rewrite a `hook_retry` job's data (S3), so only a holder reaches it; the
+  check belongs in the service all the same.
+- **test-step's promotional-send gate reads the config as written.**
+  `refusePromotionalStep` in `POST /workflows/test-step` runs before
+  placeholders resolve, so `"params": "{{p}}"` may carry a promotional send
+  past it the way it carried a credential (closed for credentials in S3).
+  Reported by the S3 reviewer from reading; not reproduced.
+- **A scheduled job's `data.type` can be set to an engine-only type.** On a
+  `one_time` row a `PATCH` may set `data` to `{"type":"held_call", …}`; the
+  promotional and parameter checks there run only for `internal_function`.
+  Credential keys are still caught (the deep scan reads any type). Allowlist
+  the three user-facing types for callers without `automations.manage`.
+  Reported by the S3 reviewer from reading.
+- **The gate keeps a use stored in ANY version of the same definition.** A
+  duplicate of the definition keeps them too.
+  caller without `automations.manage` can copy a credentialed step to another
+  position, or bring one back from an old version, with a new body. It is a
+  use a holder once approved for that workflow; narrowing it to the edited
+  step alone would also refuse a plain reorder-by-rewrite.
 - **Double-encoded dot-segments** (`%252e%252e`) pass the URL scope check: it
   undoes one layer of percent-encoding, as a server does. A provider that
   decodes twice is its own bug; noted so nobody assumes it is covered. Same

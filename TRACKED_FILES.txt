@@ -63,6 +63,7 @@ lib/courtDocName.js
 lib/courtResolve.js
 lib/credentialCrypto.js
 lib/credentialInjection.js
+lib/credentialUseGate.js
 lib/ctaLinks.js
 lib/customCodeHarden.js
 lib/customCodeRunner.js
@@ -1848,6 +1849,7 @@ tests/courtexecutor.update.test.js
 tests/createRoutes.idempotency.test.js
 tests/createTaskDedupe.test.js
 tests/credentialUrlScope.test.js
+tests/credentialUseGate.routes.test.js
 tests/csvSafe.test.js
 tests/ctaActions.routes.test.js
 tests/ctaCreateFn.test.js
