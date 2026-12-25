@@ -1552,6 +1552,20 @@ body. Governing migrations in `ref/migrations/`.*
   (+ dead-pool `event_ids`), no review; no match with a Scheduled event
   present still queues `cancel_no_match`. Manual:
   `manual/05-Subsystems/10-court-pipeline.md`.
+- **Court stated filing deadlines (12-25):** `court_extract` v11 classifies a
+  notice whose only content is a stated due date (deficiency notice, response
+  notice, Order Directing Official Forms, Requirement to File Designation) as
+  `filing_deadline` → `create_event`, `event_type` exactly `Deadline`,
+  all-day, one per distinct date. Missing Documents, fee installments and the
+  Trustee's Final Report stay `none` (tracked elsewhere). Executor: a
+  `Deadline` gets a reminder task for `deadline_tasks_to` (read by code here,
+  not only by automations), due 2 days before, none when the date has passed;
+  unset → the event stands and `event_reminder_no_assignee` is raised. A
+  `Deadline` dedupes on the exact natural key ONLY — `slot_type` /
+  `slot_title` would fold two different things due the same day — plus one
+  lookup: a live Deadline the SAME message already created on that date
+  (`ai_change_log`, a Re-extract) is a repeat. Manual:
+  `manual/05-Subsystems/10-court-pipeline.md`.
 
 - **Comms S2P (10-13):** `mail_sends` is the hub-send ATTRIBUTION source (one
   row per send, best-effort post-dispatch; thread reads join it by

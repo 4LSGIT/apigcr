@@ -4285,6 +4285,22 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   same case (26-47542), noticed, then re-noticed as corrected, around a motion
   to reinstate. The chapter landed by itself from the Chapter 7 meeting notice.
 
+- **A rescheduled event keeps its old reminder task (found 2026-12-25).** The
+  executor's `update_event`, when it moves the one matching event, calls
+  `eventService.updateEvent` without a `reminder`, so the task made at creation
+  keeps its due date and its title. True of Show Cause since the show-cause
+  arc; since stated filing deadlines (court_extract v11) it also holds for a
+  `Deadline` an order moves. Fix: re-derive the reminder in that branch for the
+  two types that have one.
+- **`deadline_extension` names no action.** The prompt classifies it and says
+  nothing about what to emit; with `Deadline` events now on the calendar an
+  extension order should move the matching one. Needs real notices to write
+  the rule against (none seen since 2026-09).
+- **The Deadline reminders to description** (Config → Firm) does not list the
+  stated filing deadlines among what that person receives. UI text: change it
+  in a bundle that runs the survey.
+
+
 ## From the automation credential security arc (2026-12-24) — deferred
 
 - **A self-call made from a test should carry the tester's access, not the

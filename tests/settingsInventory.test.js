@@ -112,7 +112,6 @@ const SCAN_BLIND = {
   // Read only by automation definitions through {{setting.KEY…}}
   // (lib/settingRefs.js — keys come from the definitions, never from code;
   // RG→SB routing arc, 2026-11-30).
-  deadline_tasks_to: 'read by the court deadline workflows + approaching-deadline rules ({{setting…}}), not by code',
   lead_followup_assignee: 'read by the website-lead workflow ({{setting…}}), not by code',
   appt_report_to: 'read by the Daily Appointment Report workflow ({{setting…}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',
@@ -134,7 +133,6 @@ const EXEMPT = {
   quo_api_key: 'no code reads it since services/quoService.js was deleted (2026-10-28); the phone driver uses its Connections credential',
   rc_token: 'no code reads it since services/ringcentralService.js was deleted (2026-12-20); the phone driver uses its Connections credential',
   payment_failed_cooldown_days: 'read by the payment-failed workflow (get_settings), not by code',
-  deadline_tasks_to: 'read by automation definitions only ({{setting.deadline_tasks_to.id}}), not by code',
   lead_followup_assignee: 'read by automation definitions only ({{setting.lead_followup_assignee.*}}), not by code',
   appt_report_to: 'read by automation definitions only ({{setting.appt_report_to.*}}), not by code',
   it_tasks_to: 'read by automation definitions only ({{setting.it_tasks_to.id}}), not by code',

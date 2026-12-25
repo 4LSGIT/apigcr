@@ -326,6 +326,190 @@ describe('live court create → createEvent', () => {
     expect(taskService.createTask).not.toHaveBeenCalled();
   });
 
+  // ── A stated filing deadline (court_extract v11, event_type 'Deadline') ──
+  // The assignee is app_settings deadline_tasks_to; the stub answers that one
+  // read and hands everything else to makeDb.
+  const withDeadlineAssignee = (db, value) => {
+    const inner = db.query;
+    db.query = jest.fn(async (sql, params) => (
+      /FROM app_settings WHERE `key`='deadline_tasks_to'/.test(sql)
+        ? [value == null ? [] : [{ value }]]
+        : inner(sql, params)));
+    return db;
+  };
+  const firmDay = (plusDays) => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: process.env.FIRM_TIMEZONE || 'America/Detroit' }).format(new Date());
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + plusDays);
+    return d.toISOString().slice(0, 10);
+  };
+  const DEADLINE = (date) => ({ event_type: 'Deadline', event_title: 'Proof of Service due (re 121 Cover Sheet for Amendments)', date });
+
+  test('a stated deadline: all-day event, reminder task to deadline_tasks_to two days before', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    const res = await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(10))), dryRun: false });
+    await flushAsync();
+    expect(res.outcome).toBe('executed');
+    expect(db.eventInserts[0].params[I.all_day]).toBe(1);
+    expect(db.eventInserts[0].params[I.calendar_id]).toBeNull();
+    expect(taskService.createTask).toHaveBeenCalledTimes(1);
+    const t = taskService.createTask.mock.calls[0][1];
+    expect(t.to).toBe(22);
+    expect(t.due).toBe(firmDay(8));
+    expect(t.link_type).toBe('event');
+    expect(t.title.startsWith(`Deadline ${firmDay(10)} — `)).toBe(true);
+    expect(t.title.length).toBeLessThanOrEqual(100);
+  });
+
+  test('a deadline tomorrow: the reminder is due today, never in the past', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(1))), dryRun: false });
+    await flushAsync();
+    expect(taskService.createTask.mock.calls[0][1].due).toBe(firmDay(0));
+  });
+
+  test.each([[null], ['0'], ['nobody']])('deadline_tasks_to %p: calendared, no task, and the no-assignee alert is raised', async (value) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const alerting = require('../lib/alerting');
+    const alert = jest.spyOn(alerting, 'alert').mockImplementation(async () => {});
+    const db = withDeadlineAssignee(makeDb([]), value);
+    const res = await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(10))), dryRun: false });
+    await flushAsync();
+    expect(res.outcome).toBe('executed');
+    expect(db.eventInserts).toHaveLength(1);
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][1]).toMatchObject({ kind: 'event_reminder_no_assignee', ref_table: 'events' });
+    alert.mockRestore(); warn.mockRestore();
+  });
+
+  test('a deadline due today still gets its task, due today', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(0))), dryRun: false });
+    await flushAsync();
+    expect(taskService.createTask).toHaveBeenCalledTimes(1);
+    expect(taskService.createTask.mock.calls[0][1].due).toBe(firmDay(0));
+  });
+
+  test('a date that is not YYYY-MM-DD: calendared, no task, no alert, and the log says why', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const alert = jest.spyOn(require('../lib/alerting'), 'alert').mockImplementation(async () => {});
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE('1/4/2031')), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(1);
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    expect(warn.mock.calls.some(([m]) => /is not YYYY-MM-DD/.test(String(m)))).toBe(true);
+    alert.mockRestore(); warn.mockRestore();
+  });
+
+  test('dry run: no setting read, no event, no task', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(10))), dryRun: true });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(0);
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    expect(db.query.mock.calls.some(([sql]) => /deadline_tasks_to/.test(sql))).toBe(false);
+  });
+
+  test('a deadline already past: calendared, no task', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(-3))), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(1);
+    expect(taskService.createTask).not.toHaveBeenCalled();
+  });
+
+  // Two things due the same day are two deadlines. The slot rules (same type,
+  // or a loosely similar title) would fold them: only the exact title is a repeat.
+  const SEEDED = (title) => ({
+    event_id: 610, event_link_type: 'case_number', event_link_id: '26-47542',
+    event_type: 'Deadline', event_title: title, event_date: firmDay(10), event_time: null,
+  });
+  const OTHER_TITLE = 'Appellant Designation due (re 113 Notice of Appeal and Statement of Election)';
+  const THIS_TITLE  = 'Official Forms due (re 113 Notice of Appeal and Statement of Election)';
+
+  test('a second, different deadline on the same day is created, not folded into the first', async () => {
+    const db = withDeadlineAssignee(makeDb([SEEDED(OTHER_TITLE)]), '22');
+    const res = await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Deadline', event_title: THIS_TITLE, date: firmDay(10) }), dryRun: false });
+    await flushAsync();
+    expect(res.skipped.find(s => s.type === 'create_event')).toBeUndefined();
+    expect(db.eventInserts).toHaveLength(1);
+    expect(taskService.createTask).toHaveBeenCalledTimes(1);
+  });
+
+  test('the same deadline noticed twice (same title) is skipped as event_exists', async () => {
+    const db = withDeadlineAssignee(makeDb([SEEDED(THIS_TITLE)]), '22');
+    const res = await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Deadline', event_title: THIS_TITLE, date: firmDay(10) }), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(0);
+    expect(res.skipped.find(s => s.type === 'create_event')).toMatchObject({ reason: 'event_exists', event_id: 610 });
+    expect(taskService.createTask).not.toHaveBeenCalled();
+  });
+
+  test('a different deadline the same day survives the loose-title rule too (seeded under another type)', async () => {
+    // The seeded row is typed 'Milestone', so slot_type misses and slot_title
+    // is the rule that hits: the titles share the related document.
+    const db = withDeadlineAssignee(makeDb([{ ...SEEDED(OTHER_TITLE), event_type: 'Milestone' }]), '22');
+    const res = await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Deadline', event_title: THIS_TITLE, date: firmDay(10) }), dryRun: false });
+    await flushAsync();
+    expect(res.skipped.find(s => s.type === 'create_event')).toBeUndefined();
+    expect(db.eventInserts).toHaveLength(1);
+  });
+
+  // Re-extract of one message: the model may word the title differently. The
+  // change log says this message already made a Deadline on that date.
+  const withOwnDeadline = (db, eventId) => {
+    const inner = db.query;
+    db.query = jest.fn(async (sql, params) => {
+      if (/FROM ai_change_log a\s+JOIN events e/.test(sql)) {
+        db.ownLookups = (db.ownLookups || []).concat([params]);
+        return [eventId ? [{ event_id: eventId }] : []];
+      }
+      return inner(sql, params);
+    });
+    return db;
+  };
+
+  test('the same message extracted again with a reworded title: skipped, not doubled', async () => {
+    const db = withOwnDeadline(withDeadlineAssignee(makeDb([SEEDED(OTHER_TITLE)]), '22'), 610);
+    const res = await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Deadline', event_title: THIS_TITLE, date: firmDay(10) }, { messageId: 'msg-A' }), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(0);
+    expect(taskService.createTask).not.toHaveBeenCalled();
+    expect(res.skipped.find(s => s.type === 'create_event')).toMatchObject({ reason: 'event_slot_exists', event_id: 610 });
+    expect(db.ownLookups).toEqual([['msg-A', 'case_number', '26-47542', firmDay(10)]]);
+  });
+
+  test('the own-message lookup is asked only when a slot rule hit a Deadline', async () => {
+    const db = withOwnDeadline(withDeadlineAssignee(makeDb([]), '22'), 610);
+    await executeCourtActions(db, { ...createEventPayload(DEADLINE(firmDay(10))), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(1);
+    expect(db.ownLookups).toBeUndefined();
+  });
+
+  test('a named deadline type keeps the slot rule: a second Docs Deadline that day is a duplicate', async () => {
+    const db = makeDb([{ ...SEEDED('Docs due'), event_type: 'Docs Deadline' }]);
+    const res = await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Docs Deadline', event_title: 'Schedules and statements due', date: firmDay(10) }), dryRun: false });
+    await flushAsync();
+    expect(db.eventInserts).toHaveLength(0);
+    expect(res.skipped.find(s => s.type === 'create_event')).toMatchObject({ reason: 'event_slot_exists' });
+  });
+
+  test('a named deadline type (Docs Deadline) is not ours: no task from the executor', async () => {
+    const db = withDeadlineAssignee(makeDb([]), '22');
+    await executeCourtActions(db, {
+      ...createEventPayload({ event_type: 'Docs Deadline', event_title: 'Docs Due to Trustee', date: firmDay(10) }), dryRun: false });
+    await flushAsync();
+    expect(taskService.createTask).not.toHaveBeenCalled();
+  });
+
   test('timed event persists calendar_id "primary" + event_with 1, and GCal sync fires', async () => {
     const db = makeDb([]);
     await executeCourtActions(db, { ...createEventPayload(FIELDS), dryRun: false });

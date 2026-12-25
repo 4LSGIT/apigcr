@@ -158,6 +158,56 @@ there is nothing a reviewer could cancel, so it skips as
 When a Scheduled event exists but none match, it still queues as
 `cancel_no_match`.
 
+#### A stated due date becomes a deadline
+
+Some notices set no hearing but state a date by which something is due: a
+deficiency notice ("Proof of Service Due on 9/29/2026"), a motion served with a
+response notice ("Response due by 01/4/2027"), a Notice and Opportunity for
+Hearing, an Order Directing the Filing of Official Form(s), a Notice of
+Requirement to File Designation. The extractor classifies these
+`filing_deadline` and emits one `create_event` per distinct due date:
+`event_type` exactly `Deadline`, all-day, the title naming what is due, the
+document it relates to and who filed it. Several items due the same day in one
+notice share one event; different dates get one event each. A notice that also
+sets a hearing keeps its own classification and actions, and its due dates are
+added beside them.
+
+The extractor does not decide whose deadline it is. A response date on the
+firm's own motion is calendared too: read the title.
+
+Left alone, on purpose, because other parts of the system track them: Notice of
+Missing Documents (the schedules and docs deadlines come from the case-opening
+workflows), filing-fee installment orders, the Chapter 13 Trustee's Final
+Report, the dates inside a 341 notice, and any date by which creditors must
+file proofs of claim.
+
+For each `Deadline` the executor also creates a reminder task for the person in
+**Deadline reminders to** (`deadline_tasks_to`), due two days before the date,
+or today when that is already past. A deadline whose date has passed gets no
+task. With the setting unset the deadline is still calendared and the
+`event_reminder_no_assignee` alert is raised, as it is for a court workflow's
+reminder. Cancelling the event deletes the task. This task is in addition to
+the 7-day and 1-day approaching-deadline tasks every `deadline` type gets; a
+deficiency is often due in less than a week, so the 7-day one may never fire.
+
+Like every deadline, one still `Scheduled` the day after its date is closed as
+missed by the nightly sweep. That includes dates that were never the firm's to
+meet (a response date on its own motion): mark the event complete or cancel it
+when it does not apply.
+
+An order that moves a deadline (`update_event`) moves the event but not its
+reminder task, whose date and title stay as first written (`ref/plans.md`).
+
+Duplicates: a `Deadline` is skipped as `event_exists` only on the exact natural
+key: the same docket link, type, date and title. The two slot rules that fold
+other event types are not applied, because two different things are often due
+the same day and their titles share the related document and the filer. One
+exception: when the same message is extracted a second time (Re-extract) and
+the change log shows it already created a live `Deadline` on that date, the new
+one is skipped as `event_slot_exists` even if the title is worded differently.
+A deadline a person entered by hand, or the same notice arriving as a second
+message with different text, is not recognized and gets a second entry.
+
 #### Entity defaults
 
 Verified against live data:

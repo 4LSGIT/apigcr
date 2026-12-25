@@ -197,6 +197,12 @@ const SHOW_CAUSE_TASK_FALLBACK_USER = 5;
 // Reminder due date = hearing date minus this many days (clamped to today so
 // spawnReminderTask's past-due guard never silently refuses a short-notice OSC).
 const SHOW_CAUSE_TASK_LEAD_DAYS = 7;
+// A stated filing deadline (court_extract v11: event_type 'Deadline' — a
+// deficiency notice's "Proof of Service Due on …", a motion's "Response due by
+// …") gets a reminder task for app_settings 'deadline_tasks_to', due this many
+// days before the date, clamped to today. No assignee set, or a date already
+// past: the deadline is calendared without a task.
+const DEADLINE_TASK_LEAD_DAYS = 2;
 
 const { firmTz } = require('../lib/firmTime');
 
@@ -204,6 +210,13 @@ const { firmTz } = require('../lib/firmTime');
  *  already in production ('Show Cause' vs 'Show Cause Hearing'). */
 function isShowCauseType(eventType) {
   return /show\s*cause/i.test(String(eventType || ''));
+}
+
+/** Is this create target a stated filing deadline? The generic 'Deadline'
+ *  type only — the named deadline types (Docs Deadline, poc_due, …) belong to
+ *  the workflows that create them with their own reminders. */
+function isDeadlineType(eventType) {
+  return _normType(eventType) === _normType('Deadline');
 }
 
 /** 'YYYY-MM-DD' minus n days (pure date math, UTC-safe for date-only). */
@@ -887,7 +900,7 @@ async function executeCourtActions(db, { payload, subject, body, dryRun, preview
     // digest's "Covered Elsewhere" section both key off them:
     //   rule natural_key            → 'event_exists'
     //   rules slot_type/slot_title  → 'event_slot_exists'
-    const dupe = await findDuplicateEvent(db, {
+    let dupe = await findDuplicateEvent(db, {
       event_link_type: ev.event_link_type,
       event_link_id:   ev.event_link_id,
       event_type:      ev.event_type,
@@ -896,7 +909,35 @@ async function executeCourtActions(db, { payload, subject, body, dryRun, preview
       event_time:      ev.event_time,
       identity_tokens: identityTokens,
     });
-    if (dupe) {
+    // A generic "Deadline" is a duplicate only on the exact natural key (same
+    // title). The slot rules would fold two DIFFERENT things due the same day
+    // into one: live, 25-04172 had "Official Forms due" and "Appellant
+    // Designation due" both on 12/2/2026, and their titles share the related
+    // document and the filer, so the loose-title rule matches them too. A
+    // second calendar entry costs nothing; a dropped deadline does.
+    //
+    // One repeat the exact title cannot catch: the SAME message extracted a
+    // second time (Re-extract from the review queue, after a run that wrote
+    // its events and then queued or errored). The model composes the title, so
+    // the second pass may word it differently. A notice makes one Deadline per
+    // date, so a live Deadline this message already created on this date IS
+    // this one.
+    let distinctDeadline = !!dupe && dupe._dedupe_rule !== 'natural_key' && isDeadlineType(ev.event_type);
+    if (distinctDeadline && messageId) {
+      const [mine] = await db.query(
+        `SELECT e.event_id FROM ai_change_log a
+           JOIN events e ON e.event_id = CAST(a.entity_id AS UNSIGNED)
+          WHERE a.source_message_id = ? AND a.entity_type = 'event' AND a.field = 'create'
+            AND a.dry_run = 0 AND a.undone_at IS NULL
+            AND e.event_link_type = ? AND e.event_link_id = ? AND e.event_date = ?
+            AND LOWER(e.event_type) = 'deadline'
+            AND e.event_status = 'Scheduled' AND e.superseded_by_event_id IS NULL
+          ORDER BY e.event_id LIMIT 1`,
+        [messageId, ev.event_link_type, ev.event_link_id, ev.event_date]
+      );
+      if (mine && mine.length) { dupe = { ...mine[0], _dedupe_rule: 'slot_type' }; distinctDeadline = false; }
+    }
+    if (dupe && !distinctDeadline) {
       const reason = dupe._dedupe_rule === 'natural_key' ? 'event_exists' : 'event_slot_exists';
       skipped.push({ action_index: idx, type: 'create_event', reason, event_id: dupe.event_id });
       return null;
@@ -924,8 +965,10 @@ async function executeCourtActions(db, { payload, subject, body, dryRun, preview
       //     due LEAD_DAYS before the hearing, clamped to today so a
       //     short-notice OSC never trips spawnReminderTask's past-due refusal.
       //     cancelEvent → cancelReminderTasks deletes it automatically when the
-      //     OSC is dissolved (Slice B) or the event is reverted. Every other
-      //     court event type still gets NO reminder.
+      //     OSC is dissolved (Slice B) or the event is reverted. A stated
+      //     filing deadline (event_type 'Deadline') gets one for
+      //     deadline_tasks_to, DEADLINE_TASK_LEAD_DAYS before the date. Every
+      //     other court event type still gets NO reminder.
       //   - Dedupe: dedupe:false. doCreateEvent already ran findDuplicateEvent
       //     ABOVE and owns the 'event_exists'/'event_slot_exists' skip-reason
       //     contract that court.js DEDUP_SKIP_REASONS + the weekly digest depend
@@ -956,6 +999,31 @@ async function executeCourtActions(db, { payload, subject, body, dryRun, preview
           date: due,
           // spawnReminderTask clamps >100 chars; keep it tight anyway.
           title: `Filing fee — Show Cause ${ev.event_date}${t} — ${caseName || resolved.case_number}`,
+        };
+      } else if (isDeadlineType(ev.event_type) && !toDatePart(ev.event_date)) {
+        // The prompt asks for YYYY-MM-DD; anything else cannot be compared or
+        // counted back from. createEvent may still accept it — say so.
+        console.warn(`[courtExecutor] deadline date "${ev.event_date}" on ${resolved.case_number} is not YYYY-MM-DD: no reminder task`);
+      } else if (isDeadlineType(ev.event_type) && toDatePart(ev.event_date) >= firmToday()) {
+        const deadlineDate = toDatePart(ev.event_date);
+        let to = 0;
+        try {
+          const [[s]] = await db.query(
+            `SELECT \`value\` FROM app_settings WHERE \`key\`='deadline_tasks_to' LIMIT 1`);
+          if (s && Number(s.value) > 0) to = Number(s.value);
+        } catch (_) { /* setting read failure → no reminder; the event is still created */ }
+        const today = firmToday();
+        let due = dateMinusDays(deadlineDate, DEADLINE_TASK_LEAD_DAYS);
+        if (due < today) due = today;
+        // Unset: the reminder still goes to createEvent with nobody named, so
+        // spawnReminderTask raises its event_reminder_no_assignee alert — the
+        // same thing a court workflow's blank {{setting.deadline_tasks_to.id}}
+        // does. A deadline without its reminder is never only a log line.
+        reminder = {
+          to: to > 0 ? to : null,
+          date: due,
+          // Case first: a long title is clamped at 100 characters, from the end.
+          title: `Deadline ${deadlineDate} — ${caseName || resolved.case_number} — ${ev.event_title}`,
         };
       }
       const created = await eventService.createEvent(db, {
