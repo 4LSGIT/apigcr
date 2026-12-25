@@ -118,6 +118,7 @@ const STATE = {
   'services/commsArchiveService.js': { _storageOverride: 'P' },
   'services/ctaService.js': { patternCache: 'P' },
   'services/documentSourceService.js': { providers: 'P', _configuredBy: 'T' },
+  'services/gcsDocumentProvider.js': { _storageOverride: 'P' },   // the test seam for the library client; the bucket NAME is read per call for the handle's tenant, else the ambient one (strict)
   'services/documentSyncService.js': { _inventoryCache: 'T' },
   // NO_SETTING (T8d-1): a sentinel for "the setting is blank", never handed out and never written to
   // _domainsRaw / _domainsSet: as routes/logs.js above

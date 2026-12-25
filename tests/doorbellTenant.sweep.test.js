@@ -182,8 +182,10 @@ describe('who names a task\'s tenant', () => {
     expect(src.match(/resolveConfig\(/g)).toHaveLength(3);          // the definition, put(t), warmup()
   });
 
-  test('firmConfig.cfgFor is called by the two task modules alone', () => {
-    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/hookSpool.js', 'lib/taskQueue.js']);
+  test('firmConfig.cfgFor is called by the two task modules and the bucket provider alone — each names its tenant first', () => {
+    // storage-seam D5a: services/gcsDocumentProvider.js reads the bucket of the tenant tenantFor(db, …, { strict: true }) named
+    expect(filesWhere(/cfgFor\(/)).toEqual(['lib/firmConfig.js', 'lib/hookSpool.js', 'lib/taskQueue.js', 'services/gcsDocumentProvider.js']);
+    expect(codeOf('services/gcsDocumentProvider.js').match(/cfgFor\(t, BUCKET_KEY\)/g)).toHaveLength(1);
   });
 
   test('task names are built in lib/doorbellTenant.js alone: no other file spells a d-/de-/he-/hs- task id', () => {

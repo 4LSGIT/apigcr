@@ -1471,6 +1471,7 @@ services/formSubmitService.js
 services/formTemplateService.js
 services/gContactsService.js
 services/gcalService.js
+services/gcsDocumentProvider.js
 services/hookFilter.js
 services/hookMapper.js
 services/hookService.js
@@ -2129,6 +2130,7 @@ tests/frontDoorLimiterKeys.test.js
 tests/frontDoorScript.mysql.test.js
 tests/frontDoorScript.test.js
 tests/frontDoorWorker.test.js
+tests/gcsDocumentProvider.test.js
 tests/genTypeKeyBackfill.test.js
 tests/guestCode.test.js
 tests/guestCodeAlertSink.test.js

@@ -94,6 +94,8 @@ describe('lib/tenantDb.tenantFor', () => {
         "const _who = (db, what) => require('../lib/tenantDb').tenantFor(db, 'fieldDefService.' + what, { from: __filename });",
         "const t = require('../lib/tenantDb').tenantFor(null, 'fieldDefService.bump', { tenant });",
       ],
+      // storage-seam D5a: whose BUCKET — the handle's tenant, else the ambient one, asked strictly; read before the first await of every provider call
+      'services/gcsDocumentProvider.js': ["const t = require('../lib/tenantDb').tenantFor(db, 'gcsDocumentProvider.bucket', { strict: true });"],
       'services/hostRouteService.js': ["try { t = require('../lib/tenantDb').tenantFor(db, 'hostRouteService.lookup'); }"],
       'services/oauthService.js': ["const slot = `${require('../lib/tenantDb').tenantFor(db, 'oauthService.refreshTokens').id}:${credentialId}`;"],
       'services/phoneIngestService.js': ["const tid = require('../lib/tenantDb').tenantFor(db, 'phoneIngest.firmNumbers').id;"],
@@ -110,8 +112,8 @@ describe('lib/tenantDb.tenantFor', () => {
     expect(fn.indexOf('tenantFor(')).toBeLessThan(fn.indexOf('(async () =>'));       // never inside the single-flight loader
   });
 
-  test('only strict callers skip the one-tenant answer: reportService.js', () => {
-    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['services/reportService.js']);
+  test('only strict callers skip the one-tenant answer: gcsDocumentProvider.js, reportService.js', () => {
+    expect(Object.keys(callers(/tenantFor\([^\n]*strict:\s*true/))).toEqual(['services/gcsDocumentProvider.js', 'services/reportService.js']);
   });
 });
 
