@@ -75,8 +75,8 @@ Deferred from the arc:
   credentialInjection's 'internal' type, firmConfig + the INTERNAL_API_KEY env
   fallback — a rolling deploy reading two shapes can 401 the Cloud Tasks
   doorbells), `esign_webhook_secret`, `esign_webhook_token`,
-  `pabbly_internal_url`. Do NOT move them to `credentials`: any staff member
-  can select a credential in a webhook step, so inbound verifiers and the
+  `pabbly_internal_url`. Do NOT move them to `credentials`: anyone holding
+  `automations.manage` can name a credential in a webhook step, so inbound verifiers and the
   app's own key would become sendable to whatever its `allowed_urls` cover.
   Only an OUTBOUND secret belongs there, with `allowed_urls` set
   (`pabbly_internal_url` qualifies, but Pabbly is retiring). Reviewer required.
@@ -4325,7 +4325,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   in a bundle that runs the survey.
 
 
-## From the automation credential security arc (2026-12-24) — deferred
+## From the automation credential security arc (closed 2026-12-25) — deferred
 
 - **A self-call made from a test should carry the tester's access, not the
   machine's.** The `internal` credential turns a webhook step aimed at this
@@ -4375,7 +4375,7 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   the three user-facing types for callers without `automations.manage`.
   Reported by the S3 reviewer from reading.
 - **The gate keeps a use stored in ANY version of the same definition.** A
-  duplicate of the definition keeps them too.
+  duplicate of the definition keeps them too. A
   caller without `automations.manage` can copy a credentialed step to another
   position, or bring one back from an old version, with a new body. It is a
   use a holder once approved for that workflow; narrowing it to the edited
@@ -4384,6 +4384,31 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   undoes one layer of percent-encoding, as a server does. A provider that
   decodes twice is its own bug; noted so nobody assumes it is covered. Same
   for `..;/` (a path parameter some Java servers strip before resolving).
+- **A read-only session key reads the `credentials` table.** It is not in
+  `lib/sqlGuard.js` `SECRET_TABLES`, so any `sql.ro` key sees names, types,
+  allowed URLs and OAuth status of every credential, system-only ones
+  included. The secrets are ciphertext (`ENCv1:`; verified live 2026-12-25:
+  every stored config and token). The staff list is narrower than this now;
+  deciding whether the table joins the sensitive tier is a call for whoever
+  owns the key surface.
+- **`GET /api/email-credentials` shows each sender's linked credential id and
+  name to any staff login** (it is `jwtOrApiKey`; see the YisraMail entry on
+  the same list). No secret, and the names of ordinary credentials are staff-
+  visible anyway; a system-only credential linked to a sender would be named
+  there.
+- **A deleted credential is refused at save in some editors and not others.**
+  Workflows, sequences, scheduled jobs and email / phone rule actions answer
+  400; a trigger rule saves and fails when it fires
+  (`triggerService._validateActions` checks only the URL). One rule, in the
+  credential-use gate, would do.
+- **Casey and stored credentials were not examined.** Whether a Casey card may
+  propose a write that names a credential, and with whose capability it then
+  runs, was left open in S3 (the override gate is listed as a refusal in the
+  route catalog's local gates; nothing more was checked).
+- **The reader inventory cannot see a second picker on a known page.**
+  `tests/credentialListVisibility.test.js` finds FILES under `public/` that
+  name the credential list; a new `<select>` in a page already listed is
+  caught only by review.
 
 ## From the Migadu-native arc — M3 (2026-12-24) — deferred
 
