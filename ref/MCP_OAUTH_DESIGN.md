@@ -545,7 +545,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built in part: **P1c-2**, §12, which says what is left). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built in part: **P1c-2** and **P1c-2b**, §12, which say what is left). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1605,19 +1605,95 @@ account mail is (`ref/plans.md`).
     route keeps the key auth and the `scratch` scope; a caller of the
     functions decides its own permission before calling. The namespace wipe
     stays in the route (no tool reaches it).
-  - **Not built, and why.** The read-only SQL and settings bodies are still
-    in `routes/api.readonly.js`, and the IT alert's in `routes/api.alertIt.js`:
-    the tenancy sweeps pin, by exact line and file, where the read-only pool
-    is taken (`tests/tenantSpine.sweep.test.js`,
-    `tests/tenantProvisioning.rules.test.js`) and where the alert budget is
-    keyed (`tests/tenantCaches.sweep.test.js`,
-    `tests/tenantState.sweep.test.js`); moving those bodies moves the pinned
-    lines, which is a change in those tests' owner's lane. `services/mcp/tools.js`
-    is unchanged — every tool with a route still calls it over loopback.
+  - **Not built here.** The read-only SQL and settings bodies (P1c-2b,
+    below) and the IT alert's, which is still in `routes/api.alertIt.js`.
+    `services/mcp/tools.js` is unchanged — every tool with a route still
+    calls it over loopback.
     The readers of the table: `GET /api/readonly-keys/:id/log` filters on
     `api_key_id`, so a connection's rows never appear in a key's log, and no
     screen lists them yet. `lib/reportSchema/manifest.js` denies the table,
     so the new column needs no report grant.
+
+- **P1c-2b — the read-only SQL and the settings read are shared functions,
+  proven for a connection.** Still no `dev` level: no tool, level, scope,
+  consent text or screen changes, and nothing under `services/mcp/` reaches
+  the new callers (`tests/devToolsGrantCallers.test.js` fails when something
+  does). A session key's three routes answer as they did: the recording
+  `tests/devToolsRoutes.capture.test.js` replays grew by 36 requests, all
+  made on the commit before any route changed — a second tenant by host, the
+  read-only upkeep, every refusal, the alert's operator path and budgets.
+  - **`services/devTools/readonlySql.js` `run({ db, roDb, caller, sensitive,
+    client, sql, params, maxRows, timeoutMs })` → `{ status, body }`** is all
+    of `POST /api/readonly/sql` between the key check and the response: the
+    request's shape, the statement with its values written in, the read-only
+    check, the two table tiers, `lib/roGrants` `reconcileSoon` then
+    `freshRights` on the connection it takes, the time limit, the row cap,
+    the engine's refusal with the account's name taken out, and the log row.
+    **`services/devTools/settings.js` `read({ db, roDb, caller, sensitive,
+    client })`** is `GET /api/readonly/settings`: `SETTINGS_SQL` — the one
+    statement in the server that reads `app_settings` on the read-only pool,
+    secret values blanked by the engine — then the registry's filter.
+  - **The pools are arguments.** `db` is the tenant's read-write handle (the
+    log row) and `roDb` a function that returns its read-only pool, called
+    only once every check has passed: a refused statement opens no pool, and
+    a tenant whose pool cannot be had gets the logged 400 it always got.
+    Nothing under `services/devTools/` requires `lib/tenantDb` or any
+    `lib/tenant*`, reads a request, or asks `lib/capabilities`
+    (`tests/devToolsQueryLog.test.js` sweeps the directory).
+    `routes/api.readonly.js` is still the only file that asks for the
+    read-only pool at request time: its `poolsOf(req)` is
+    `{ db: getDb(req.tenant), roDb: () => getRoDb(req.tenant) }`.
+  - **`sensitive` is an explicit `true` or it is no.** The route passes
+    `keyAllows(req.auth, 'sql.ro.sensitive')`; a connection's caller will
+    pass what the connection's level allows. The secret tier
+    (`app_settings`, `user_secrets`, the connector's token tables) is
+    refused to every caller whatever it passes. A session key without the
+    tier is told the scope to ask for, as before; a connection is told
+    `<table> is not readable on this connection` — it has no scopes to name.
+  - **The second caller, built and not offered: `routes/mcp.js` `grantSql(req,
+    { sensitive, sql, params, maxRows, timeoutMs })` and `grantSettings(req,
+    { sensitive })`.** The caller is `{ grantId, userId }` from the gate's
+    own `req.auth` — never from an argument; a request that is not a
+    connection's throws. The pools are `poolsOf(req)`: the tenant of the
+    request, which is the tenant whose database the gate found the token in.
+    The address logged is `getClientIp(req)`, as in `mcp_call_log`. Both
+    callers get the upkeep and the fresh rights
+    (`tests/devToolsGrantCallers.test.js` asserts each per caller;
+    `tests/devToolsP1c2b.mysql.test.js` shows on MySQL 8.4 that a
+    database-wide right taken away stays with an open connection until its
+    next `USE`, and that both callers' next query on that connection is
+    refused).
+  - **The log row.** A connection's row has `grant_id` and a NULL
+    `api_key_id`. On a table `scripts/readonlyQueryLogGrant.js` has not run
+    on, the engine refuses that row (no such column): the connection still
+    gets its answer and the server logs one line — what a session key gets
+    whenever its row cannot be written, because the log INSERT is started
+    before the answer is sent and has never been awaited. An answer the
+    route cannot write as JSON is the route's own failure: the session-key
+    routes catch it, add an `error` row after the `success` one the body
+    wrote, and answer 400 (SQL) or 500 (settings), as they did before the
+    bodies moved; a caller of `grantSql` / `grantSettings` gets the body as
+    data and owes the same care when it writes it. So the level that offers
+    these tools must not be turned on for a database the script has not run
+    on, or whole-database reads go unlogged there.
+  - **Tenancy.** The connection's host is the claim: `lib/auth.mcp.js` hands
+    `services/mcpOauthTokens.js` `resolveAccess` the request's app host, and
+    a connection made on another host is `host_mismatch`, a 401 before any
+    route code runs — so before any pool is asked for. The token is looked
+    up in `req.db`, the database of the tenant the entry resolved from the
+    host, so another tenant's token is unknown there. **On a second tenant's
+    host the gate answers no connection at all today:** it believes a host
+    through `routes/mcpOauth.js` `appHostOf` → `lib/frontDoor.js`
+    `kindOfHost`, which knows the first tenant's host names only, so every
+    request there goes to the session-key path. That is closed, not open;
+    the slice that offers the connector to a second tenant has to change it,
+    and `tests/devToolsGrantCallers.test.js` pins it until then. The same
+    file shows the second tenant's chain behind a stand-in for the gate: its
+    host, its read-only pool, its log, nothing of the first tenant's.
+  - **Not built: the IT alert.** Its body is still in
+    `routes/api.alertIt.js`, with its operator path (`lib/operatorNotice.js`)
+    and its two budgets; no shared function and no connection caller exists
+    for it. The recording above holds its behaviour for the move.
 
 ### Review record
 

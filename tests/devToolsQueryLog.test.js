@@ -341,12 +341,15 @@ describe('sweeps', () => {
     expect(code(read('routes/mcp.js'))).toMatch(/await queryLog\.write\(\s*req\.db,\s*\{ apiKeyId: req\.auth\.keyId \},/);
   });
 
-  test('nothing under services/devTools/ asks lib/capabilities: a permission arrives as an argument', () => {
+  test('nothing under services/devTools/ asks lib/capabilities, a tenant or a request: a permission and a pool arrive as arguments', () => {
     const files = walk('services/devTools');
-    expect(files).toEqual(['services/devTools/queryLog.js', 'services/devTools/scratch.js']);
+    expect(files).toEqual(['services/devTools/queryLog.js', 'services/devTools/readonlySql.js', 'services/devTools/scratch.js', 'services/devTools/settings.js']);
     for (const f of files) {
       const src = code(read(f));
       expect([f, /capabilities|keyAllows|KEY_SCOPES|requireKeyScope|req\.auth/.test(src)]).toEqual([f, false]);
+      // P1c-2b: whose database it is, is the caller's to say — no tenant module, no pool module, no request
+      expect([f, (src.match(/require\(\s*['"`][^'"`]*['"`]\s*\)/g) || []).filter((r) => /lib\/tenant|platformDb|loopbackTenant|operatorNotice|auth\.readonly|auth\.mcp|startup\//.test(r))]).toEqual([f, []]);
+      expect([f, /req\.tenant|\.tenant\b|currentOrOnly|getRoDb|getDb\(|\breq\b/.test(src)]).toEqual([f, false]);
     }
   });
 });

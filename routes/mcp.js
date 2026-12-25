@@ -43,6 +43,8 @@ const appBuild = require('../lib/appBuild');
 const mcpTools = require('../services/mcp/tools');
 const grantTools = require('../services/mcp/grantTools');
 const queryLog = require('../services/devTools/queryLog');
+const readonlySql = require('../services/devTools/readonlySql');
+const settingsRead = require('../services/devTools/settings');
 
 const router = express.Router();
 const SERVER_INFO = Object.freeze({ name: 'yisracase', version: '0.5.0' });
@@ -83,6 +85,42 @@ function grantCtx(req) {
   };
 }
 
+// ── A CONNECTION's developer reads (MCP OAuth P1c-2b) — BUILT, NOT OFFERED ──
+// The second caller of services/devTools/readonlySql.js and settings.js. No
+// tool calls these and no level names them yet (tests/devToolsGrantCallers
+// .test.js fails when services/mcp/ starts to): they exist so the shared
+// bodies are proven for a connection before one can reach them.
+//   who     the connection and the person it acts as, from the gate's own
+//           req.auth (lib/auth.mcp.js) — never from an argument;
+//   pools   the request's tenant's, from the one place the read-only pool is
+//           asked for (routes/api.readonly.js poolsOf);
+//   sensitive   an explicit `true` from the caller of these functions, which
+//           is what will know the connection's level. Anything else is no.
+//   answer  { status, body } as data — nothing here writes it anywhere. The
+//           body's rows are the pool's own values, and one JSON cannot hold
+//           (a BigInt; an answer past the engine's string limit) makes the
+//           writer throw: whoever turns the body into text does it inside its
+//           own try and answers the caller with an error, as the session-key
+//           routes do (routes/api.readonly.js) — never a call left waiting.
+function grantCaller(req) {
+  const grant = req.auth && req.auth.mcpGrant;
+  if (!grant) throw new TypeError('mcp: not a connection\'s request');
+  return { grantId: grant.id, userId: req.auth.userId };
+}
+const grantClient = (req) => ({ ip: getClientIp(req) || null, userAgent: req.headers['user-agent'] });
+
+/** One read-only statement for a connection. → { status, body } (services/devTools/readonlySql.js run). */
+function grantSql(req, { sensitive, sql, params, maxRows, timeoutMs } = {}) {
+  const caller = grantCaller(req);
+  return readonlySql.run({ ...require('./api.readonly').poolsOf(req), caller, sensitive: sensitive === true, client: grantClient(req), sql, params, maxRows, timeoutMs });
+}
+
+/** The settings list without its secrets, for a connection. → { status, body } (services/devTools/settings.js read). */
+function grantSettings(req, { sensitive } = {}) {
+  const caller = grantCaller(req);
+  return settingsRead.read({ ...require('./api.readonly').poolsOf(req), caller, sensitive: sensitive === true, client: grantClient(req) });
+}
+
 router.post("/mcp", mcpAuth, async (req, res) => {
   const grant = req.auth.mcpGrant || null;   // set only by lib/auth.mcp.js, for a connected AI app
   if (limited(tenantKey(req, grant ? `g:${grant.id}` : `k:${req.auth.rootKeyId ?? req.auth.keyId}`))) return res.status(429).json({ error: `Too many MCP requests — 60 a minute per ${grant ? 'connection' : 'key'}` });
@@ -108,4 +146,6 @@ router.get("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status
 router.delete("/mcp", mcpAuth, (req, res) => { res.set('Allow', 'POST'); res.status(405).json({ error: 'The MCP server is stateless: no session to end.' }); });
 
 module.exports = router;
+module.exports.grantSql = grantSql;             // not wired to a tool (above)
+module.exports.grantSettings = grantSettings;
 module.exports.logTool = logTool;   // tests/mcpAudit.mysql.test.js runs it against the real readonly_query_log

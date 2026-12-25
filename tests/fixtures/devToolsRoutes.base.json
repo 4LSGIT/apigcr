@@ -47,6 +47,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -119,6 +122,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -197,6 +203,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -266,6 +275,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -330,6 +342,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -387,6 +402,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -451,6 +469,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1003,6 +1024,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -1053,6 +1077,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1105,6 +1132,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -1155,6 +1185,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1207,6 +1240,9 @@
   ],
   "ro": [
    [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
    [
@@ -1256,7 +1292,11 @@
     }
    }
   ],
-  "ro": [],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ]
+  ],
   "sends": [],
   "console": []
  },
@@ -1307,6 +1347,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1400,6 +1443,716 @@
   "sends": [],
   "console": []
  },
+ "sql: the engine refuses a withheld table (1142, the 8.4 wording)": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "SELECT command denied for table `firm_db`.`settings_copy` — a table created in the last minute becomes readable shortly; a withheld table never does",
+   "code": "ER_TABLEACCESS_DENIED_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT * FROM settings_copy",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "SELECT command denied to user 'yc_ro'@'%' for table `firm_db`.`settings_copy`"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT * FROM settings_copy"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the rights cannot be refreshed (USE fails)": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Access denied to database 'firm_db'",
+   "code": "ER_DBACCESS_DENIED_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Access denied for user 'yc_ro'@'%' to database 'firm_db'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: the time limit cannot be set": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Unknown system variable 'MAX_EXECUTION_TIME'",
+   "code": "ER_UNKNOWN_SYSTEM_VARIABLE"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Unknown system variable 'MAX_EXECUTION_TIME'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a legacy key reads an ordinary table": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    },
+    {
+     "id": 2,
+     "name": "Example Matter 2"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 2,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 93,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 2,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: a sensitive key, a refusal": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 92,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "UPDATE cases SET name = 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_not_readonly",
+     "sensitive_key": 1,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: a sensitive table inside a subquery, an ordinary key": {
+  "status": 403,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "casey_messages needs the 'sql.ro.sensitive' scope — a short-lived sensitive session key (Admin → Session Keys)",
+   "missingScope": "sql.ro.sensitive",
+   "table": "casey_messages"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id FROM cases WHERE id IN (SELECT chat_id FROM casey_messages)",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_sensitive_table",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "sql: fields that are not a list": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    }
+   ],
+   "fields": null,
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT 1"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: an answer that cannot be written as JSON": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Do not know how to serialize a BigInt",
+   "code": null
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Do not know how to serialize a BigInt"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: exactly the row cap": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    },
+    {
+     "id": 2,
+     "name": "Example Matter 2"
+    },
+    {
+     "id": 3,
+     "name": "Example Matter 3"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 3,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases",
+     "params_json": null,
+     "row_count": 3,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
+   [
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "USE `firm_db`"
+   ],
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT id, name FROM cases"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "sql: another tenant — its own ro pool, its own log": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "rows": [
+    {
+     "id": 1,
+     "name": "Example Matter 1"
+    }
+   ],
+   "fields": [
+    {
+     "name": "id",
+     "type": 3
+    },
+    {
+     "name": "name",
+     "type": 253
+    }
+   ],
+   "rowCount": 1,
+   "truncated": false,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT id, name FROM cases WHERE id = ?",
+     "params_json": "[7]",
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, B's ro pool>"
+   ],
+   [
+    "<B>",
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "<B>",
+    "USE `second_db`"
+   ],
+   [
+    "<B>",
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "<B>",
+    "SELECT id, name FROM cases WHERE id = 7"
+   ],
+   [
+    "<B>",
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
+ "sql: another tenant — its engine refuses": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Unknown column 'nope' in 'field list'",
+   "code": "ER_BAD_FIELD_ERROR"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT nope FROM cases",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Unknown column 'nope' in 'field list'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<reconcileSoon: the request db, B's ro pool>"
+   ],
+   [
+    "<B>",
+    "SELECT DATABASE() AS db, CURRENT_USER() AS user"
+   ],
+   [
+    "<B>",
+    "USE `second_db`"
+   ],
+   [
+    "<B>",
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "<B>",
+    "SELECT nope FROM cases"
+   ],
+   [
+    "<B>",
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
+ "sql: another tenant — its ro pool cannot be had": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "capture: no credentials for tenant 2",
+   "code": "TENANT_DB_UNAVAILABLE"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "SELECT 1",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "capture: no credentials for tenant 2"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
+ "sql: another tenant — a refused statement asks for no pool": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN."
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "DELETE FROM cases",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "rejected_not_readonly",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
  "sql: a child key": {
   "status": 200,
   "headers": {
@@ -1442,6 +2195,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1506,6 +2262,9 @@
    }
   ],
   "ro": [
+   [
+    "<reconcileSoon: the request db, A's ro pool>"
+   ],
    [
     "SELECT DATABASE() AS db, CURRENT_USER() AS user"
    ],
@@ -1752,6 +2511,313 @@
   "ro": [],
   "sends": [],
   "console": []
+ },
+ "settings: rows the registry withholds whatever the row says": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "settings": [
+    {
+     "key": "firm_timezone",
+     "value": "America/Detroit",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": true,
+     "kind": "system",
+     "home": "system"
+    }
+   ],
+   "count": 1,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "203.0.113.7",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: an answer that cannot be written as JSON": {
+  "status": 500,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "settings read failed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   },
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Do not know how to serialize a BigInt"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: the time limit cannot be set": {
+  "status": 500,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "settings read failed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "Unknown system variable 'MAX_EXECUTION_TIME'"
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: a child key": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "settings": [
+    {
+     "key": "firm_timezone",
+     "value": "America/Detroit",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": true,
+     "kind": "system",
+     "home": "system"
+    }
+   ],
+   "count": 1,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 96,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": []
+ },
+ "settings: another tenant — its own ro pool": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "settings": [
+    {
+     "key": "firm_timezone",
+     "value": "America/Chicago",
+     "updated_at": "2031-02-03T04:05:06.000Z",
+     "registered": true,
+     "kind": "system",
+     "home": "system"
+    }
+   ],
+   "count": 1,
+   "durationMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": 1,
+     "duration_ms": "<ms>",
+     "status": "success",
+     "sensitive_key": 0,
+     "error_text": null
+    }
+   }
+  ],
+  "ro": [
+   [
+    "<B>",
+    "SET SESSION MAX_EXECUTION_TIME = ?",
+    [
+     30000
+    ]
+   ],
+   [
+    "<B>",
+    "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at FROM app_settings ORDER BY `key`"
+   ],
+   [
+    "<B>",
+    "<release>"
+   ]
+  ],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
+ "settings: another tenant — its ro pool cannot be had": {
+  "status": 500,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "settings read failed"
+  },
+  "db": [
+   {
+    "table": "readonly_query_log",
+    "statement": "INSERT INTO readonly_query_log (api_key_id, ip, user_agent, sql_text, params_json, row_count, duration_ms, status, sensitive_key, error_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "row": {
+     "api_key_id": 91,
+     "ip": "127.0.0.1",
+     "user_agent": "capture-agent/1.0",
+     "sql_text": "GET /api/readonly/settings",
+     "params_json": null,
+     "row_count": null,
+     "duration_ms": "<ms>",
+     "status": "error",
+     "sensitive_key": 0,
+     "error_text": "capture: no credentials for tenant 2"
+    }
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": []
  },
  "settings: a key without sql.ro": {
   "status": 403,
@@ -3978,6 +5044,1173 @@
   "ro": [],
   "sends": [],
   "console": []
+ },
+ "alert: from a forwarded address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "203.0.113.7",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: a refusal from a forwarded address, by a child": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "subject is required (non-empty string)"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_validation",
+     null,
+     "<ms>",
+     "203.0.113.9",
+     "capture-agent/1.0",
+     {
+      "keyId": 96,
+      "keyLabel": "capture child",
+      "errors": [
+       "subject is required (non-empty string)"
+      ],
+      "subject": ""
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: the audit row cannot be written": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "refused": true
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [
+   "[api.alertIt] audit write failed: capture: the audit table refused the row"
+  ]
+ },
+ "alert: a message at its limit, a subject at its limit": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "warn",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "warn",
+      "subject": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:WARN] ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+     "text": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: a message over its limit": {
+  "status": 400,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "message exceeds 10000 chars"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_validation",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "errors": [
+       "message exceeds 10000 chars"
+      ],
+      "subject": "ok"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": []
+ },
+ "alert: critical, a long text is cut": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": true
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "fire",
+      "sent": {
+       "email": true,
+       "sms": true
+      },
+      "sms": "sent"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] fire",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[YC-ALERT:CRITICAL] fire — xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: critical, the phone setting cannot be read": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "error": "sms: capture: alert_critical_sms_to could not be read"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "sms: capture: alert_critical_sms_to could not be read",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "failed",
+      "failures": [
+       "sms: capture: alert_critical_sms_to could not be read"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:CRITICAL] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: the sender falls back to the automations address": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "robot@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[YC-ALERT:INFO] disk filling",
+     "text": "ingest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": []
+ },
+ "alert: another tenant, info": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:INFO] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: another tenant, critical": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": true
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": true
+      },
+      "sms": "sent"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:CRITICAL] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[tenant 2 capture-two] [YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "sms",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: another tenant, critical, the phone fails": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "error": "sms to the operator failed"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "sms to the operator failed",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "failed",
+      "failures": [
+       "sms to the operator failed"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:CRITICAL] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   },
+   {
+    "sms": {
+     "from": "+15550100009",
+     "to": "+15550100001",
+     "text": "[tenant 2 capture-two] [YC-ALERT:CRITICAL] disk filling — ingest volume at 92%",
+     "opts": {
+      "sentBy": 0,
+      "purpose": "alert"
+     }
+    }
+   }
+  ],
+  "console": [
+   "[api.alertIt] sms to the operator failed: sms: +15550100001: capture: carrier refused +15550100001"
+  ],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: another tenant, critical, no phone set": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "critical",
+   "sent": {
+    "email": true,
+    "sms": false
+   },
+   "notes": [
+    "sms to the operator skipped"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "critical",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "skipped",
+      "notes": [
+       "sms to the operator skipped"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:CRITICAL] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "alert"
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: another tenant, the mail fails": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "error": "email to the operator failed"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "email to the operator failed",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "failures": [
+       "email to the operator failed"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:INFO] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [
+   "[api.alertIt] email to the operator failed: email: capture: relay refused operator-alerts@example.test"
+  ],
+  "platform": [],
+  "via": []
+ },
+ "alert: another tenant, held": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "notes": [
+    "held"
+   ]
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "held",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "notes": [
+       "held"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:INFO] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": []
+ },
+ "alert: another tenant, the operator's hourly budget is spent": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "error": "too many notices to the operator this hour"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "too many notices to the operator this hour",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "failures": [
+       "too many notices to the operator this hour"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [
+   "warn: [operatorNotice] tenant 2: more than 30 \"alert\" notices in an hour — not sent until the window clears",
+   "[api.alertIt] the operator could not be reached: too many notices to the platform operator this hour"
+  ],
+  "platform": [],
+  "via": []
+ },
+ "alert: another tenant, another kind of notice does not spend the alert budget": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:INFO] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: another tenant, the operator cannot be reached": {
+  "status": 502,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": false,
+   "sent": {
+    "email": false,
+    "sms": false
+   },
+   "error": "the operator could not be reached"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "send_failed",
+     "the operator could not be reached",
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": false,
+       "sms": false
+      },
+      "sms": "not_applicable",
+      "failures": [
+       "the operator could not be reached"
+      ]
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [
+   "[api.alertIt] the operator could not be reached: capture: the platform pool is down"
+  ],
+  "platform": [],
+  "via": []
+ },
+ "alert: another tenant, the eleventh in an hour is its own key's": {
+  "status": 429,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "error": "Rate limit: 10 IT alerts per hour per key — a child key shares its parent's budget. Fold further findings into a single digest alert instead of sending more.",
+   "retryInMs": "<ms>"
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "rejected_rate_limit",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "rootKeyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   },
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
+ },
+ "alert: the same key id on two tenants spends two budgets": {
+  "status": 200,
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "x-powered-by": "Express"
+  },
+  "body": {
+   "ok": true,
+   "severity": "info",
+   "sent": {
+    "email": true,
+    "sms": false
+   }
+  },
+  "db": [
+   {
+    "table": "admin_audit_log",
+    "row": [
+     "it_alert",
+     null,
+     null,
+     "/api/alert/it",
+     "POST",
+     "sent",
+     null,
+     "<ms>",
+     "127.0.0.1",
+     "capture-agent/1.0",
+     {
+      "keyId": 91,
+      "keyLabel": "capture key",
+      "severity": "info",
+      "subject": "disk filling",
+      "sent": {
+       "email": true,
+       "sms": false
+      },
+      "sms": "not_applicable"
+     }
+    ]
+   }
+  ],
+  "ro": [],
+  "sends": [
+   {
+    "mail": {
+     "from": "operator-alerts@example.test",
+     "to": "it-desk@example.test",
+     "subject": "[tenant 2 capture-two] [YC-ALERT:INFO] disk filling",
+     "text": "From tenant 2 (capture-two).\n\ningest volume at 92%",
+     "sent_by": 0,
+     "purpose": "later"
+    }
+   }
+  ],
+  "console": [],
+  "platform": [],
+  "via": [
+   {
+    "what": "mail",
+    "db": "the platform db",
+    "as": 1
+   }
+  ]
  },
  "alert: a key without the alert scope": {
   "status": 403,

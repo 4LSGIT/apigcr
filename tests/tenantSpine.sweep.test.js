@@ -137,9 +137,9 @@ const PROP_READERS = {
     "async function render(req, filePath, { getDb = (r) => require('./tenantDb').getDb(r.tenant) } = {}) {",
   ],
   'routes/api.readonly.js': [
-    'await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));',
-    'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
-    'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+    'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
+    'const poolsOf = (req) => ({ db: tenantDb.getDb(req.tenant), roDb: () => tenantDb.getRoDb(req.tenant) });',
+    'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
     'tenant: tenant.isTenant(req.tenant) ? { id: req.tenant.id, slug: req.tenant.slug } : null,',
   ],
   // T8d-3: one place raises a 5xx for both emitters (raise5xx) — whose request it was decides what the platform sink is told

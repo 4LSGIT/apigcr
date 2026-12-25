@@ -76,6 +76,8 @@ jest.mock('../startup/dbReadonly', () => ({
       query: async (sql, params) => {
         mockRoSent.push(params === undefined ? [String(sql)] : [String(sql), params]);
         if (/^SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'firm_db', user: 'yc_ro@%' }]];
+        if (/^USE /.test(sql) && mockRo.useFails) throw mockRo.useFails;
+        if (/^SET SESSION/.test(sql) && mockRo.setFails) throw mockRo.setFails;
         if (/^(SET SESSION|USE )/.test(sql)) return [{}];
         if (mockRo.fail) throw mockRo.fail;
         return mockRo.result || [[], []];
@@ -84,12 +86,49 @@ jest.mock('../startup/dbReadonly', () => ({
     };
   },
 }));
+// P1c-2b: a second registry tenant ("B") with pools of its own, the platform handle an
+// operator notice is sent through, and the request's own handle as lib/tenantDb hands it
+// out (server.js: req.db = tenantDb.getDb(req.tenant)).
+const mockState = { db: null, platform: null, platformFails: null, roB: {} };
+const mockRoBPool = {
+  getConnection: async () => {
+    if (mockState.roB.noConnection) throw mockState.roB.noConnection;
+    return {
+      query: async (sql, params) => {
+        mockRoSent.push(params === undefined ? ['<B>', String(sql)] : ['<B>', String(sql), params]);
+        if (/^SELECT DATABASE\(\)/.test(sql)) return [[{ db: 'second_db', user: 'yc_t2_ro@%' }]];
+        if (/^(SET SESSION|USE )/.test(sql)) return [{}];
+        if (mockState.roB.fail) throw mockState.roB.fail;
+        return mockState.roB.result || [[], []];
+      },
+      release() { mockRoSent.push(['<B>', '<release>']); },
+    };
+  },
+};
+jest.mock('../lib/tenantDb', () => {
+  const real = jest.requireActual('../lib/tenantDb');
+  return Object.freeze({ ...real, getDb: () => mockState.db, getRoDb: (t) => { if (t && t.id === 2 && mockState.roB.noPool) throw mockState.roB.noPool; return t && t.id === 2 ? mockRoBPool : real.getRoDb(t); } });
+});
+jest.mock('../lib/platformDb', () => ({
+  ...jest.requireActual('../lib/platformDb'),
+  platformDb: () => { if (mockState.platformFails) throw new Error(mockState.platformFails); return mockState.platform; },
+}));
 jest.mock('../services/emailService', () => ({ sendEmail: jest.fn() }));
 jest.mock('../services/phoneService', () => ({ sendSms: jest.fn() }));
 
 const emailService = require('../services/emailService');
 const phoneService = require('../services/phoneService');
 const tenant = require('../lib/tenant');
+const A = tenant.implicit();
+const B = tenant._test({ add: { id: 2, slug: 'capture-two' } });
+const operatorNotice = require('../lib/operatorNotice');
+const roGrants = require('../lib/roGrants');
+const mockRoA = require('../startup/dbReadonly');
+// The upkeep before a query (lib/roGrants.reconcileSoon): WHICH handles it is given, in its place among the statements.
+const whichDb = (d) => (d === mockState.db ? 'the request db' : d === mockState.platform ? 'the platform db' : 'ANOTHER db');
+const whichRo = (p) => (p === mockRoBPool ? "B's ro pool" : p === mockRoA ? "A's ro pool" : 'ANOTHER pool');
+const realReconcileSoon = roGrants.reconcileSoon;
+jest.spyOn(roGrants, 'reconcileSoon').mockImplementation((db, roDb, ...rest) => { mockRoSent.push([`<reconcileSoon: ${whichDb(db)}, ${whichRo(roDb)}>`]); return realReconcileSoon(db, roDb, ...rest); });
 const readonlyRouter = require('../routes/api.readonly');
 const scratchRouter = require('../routes/api.scratch');
 const alertRouter = require('../routes/api.alertIt');
@@ -127,6 +166,7 @@ function makeDb(c) {
         return [{}];
       }
       if (/^INSERT INTO admin_audit_log/.test(s)) {
+        if (c.auditFails) { writes.push({ table: 'admin_audit_log', refused: true }); throw new Error('capture: the audit table refused the row'); }
         const p = params.slice();
         if (typeof p[7] === 'number') p[7] = '<ms>';
         if (typeof p[10] === 'string') p[10] = JSON.parse(p[10]);
@@ -134,6 +174,7 @@ function makeDb(c) {
         return [{ insertId: 1 }];
       }
       if (/FROM app_settings/.test(s)) {
+        if (c.settingFails === params[0]) throw new Error(`capture: ${params[0]} could not be read`);
         const v = settings[params[0]];
         return [v != null && v !== '' ? [{ value: v }] : []];
       }
@@ -150,14 +191,16 @@ function makeDb(c) {
 let currentDb = null;
 const app = express();
 app.use(express.json());
-app.use((req, _res, next) => { req.db = currentDb; req.tenant = tenant.implicit(); next(); });   // as server.js enters every request
+let currentTenant = A;
+app.use((req, _res, next) => { req.db = currentDb; req.tenant = currentTenant; tenant.run(currentTenant, next); });   // as server.js enters every request: its tenant, that tenant's handle, the ambient
 app.use(readonlyRouter);
 app.use(scratchRouter);
 app.use(alertRouter);
 
 let server;
 beforeAll(async () => { await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); }); });
-afterAll(async () => { await new Promise((resolve) => server.close(resolve)); });
+// A request the app never answered must not hold the run open: its socket is closed with the server.
+afterAll(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
 
 const SKIP_HEADERS = new Set(['date', 'etag', 'content-length', 'connection', 'keep-alive']);
 function call(method, urlPath, { key = 'ycro_capture', body, headers = {} } = {}) {
@@ -181,6 +224,8 @@ function call(method, urlPath, { key = 'ycro_capture', body, headers = {} } = {}
       });
     });
     req.on('error', reject);
+    // Every wait is bounded: a route that never answers fails its row instead of hanging the run.
+    req.setTimeout(4000, () => req.destroy(new Error(`capture: no answer in 4 s — ${method} ${urlPath}`)));
     if (payload !== null) req.write(payload);
     req.end();
   });
@@ -241,6 +286,19 @@ const CASES = {
   'sql: the log row cannot be written': { method: 'POST', path: SQL, body: { sql: 'SELECT id, name FROM cases' }, ro: { result: [rowsOf(1), CASE_FIELDS] }, logFails: true },
   'sql: a key without sql.ro': { method: 'POST', path: SQL, key: 'scratchOnly', body: { sql: 'SELECT 1' } },
   'sql: no key': { method: 'POST', path: SQL, key: null, body: { sql: 'SELECT 1' } },
+  'sql: the engine refuses a withheld table (1142, the 8.4 wording)': { method: 'POST', path: SQL, body: { sql: 'SELECT * FROM settings_copy' }, ro: { fail: engineError(1142, 'ER_TABLEACCESS_DENIED_ERROR', "SELECT command denied to user 'yc_ro'@'%' for table `firm_db`.`settings_copy`") } },
+  'sql: the rights cannot be refreshed (USE fails)': { method: 'POST', path: SQL, body: { sql: 'SELECT 1' }, ro: { useFails: engineError(1044, 'ER_DBACCESS_DENIED_ERROR', "Access denied for user 'yc_ro'@'%' to database 'firm_db'") } },
+  'sql: the time limit cannot be set': { method: 'POST', path: SQL, body: { sql: 'SELECT 1' }, ro: { setFails: engineError(1193, 'ER_UNKNOWN_SYSTEM_VARIABLE', "Unknown system variable 'MAX_EXECUTION_TIME'") } },
+  'sql: a legacy key reads an ordinary table': { method: 'POST', path: SQL, key: 'legacy', body: { sql: 'SELECT id, name FROM cases' }, ro: { result: [rowsOf(2), CASE_FIELDS] } },
+  'sql: a sensitive key, a refusal': { method: 'POST', path: SQL, key: 'sensitive', body: { sql: 'UPDATE cases SET name = 1' } },
+  'sql: a sensitive table inside a subquery, an ordinary key': { method: 'POST', path: SQL, body: { sql: 'SELECT id FROM cases WHERE id IN (SELECT chat_id FROM casey_messages)' } },
+  'sql: fields that are not a list': { method: 'POST', path: SQL, body: { sql: 'SELECT 1' }, ro: { result: [rowsOf(1), null] } },
+  'sql: an answer that cannot be written as JSON': { method: 'POST', path: SQL, body: { sql: 'SELECT id, name FROM cases' }, ro: { result: [[{ id: 10n, name: 'made up' }], CASE_FIELDS] } },
+  'sql: exactly the row cap': { method: 'POST', path: SQL, body: { sql: 'SELECT id, name FROM cases', maxRows: 3 }, ro: { result: [rowsOf(3), CASE_FIELDS] } },
+  'sql: another tenant — its own ro pool, its own log': { method: 'POST', path: SQL, tenant: 'B', body: { sql: 'SELECT id, name FROM cases WHERE id = ?', params: [7] }, roB: { result: [rowsOf(1), CASE_FIELDS] } },
+  'sql: another tenant — its engine refuses': { method: 'POST', path: SQL, tenant: 'B', body: { sql: 'SELECT nope FROM cases' }, roB: { fail: engineError(1054, 'ER_BAD_FIELD_ERROR', "Unknown column 'nope' in 'field list'") } },
+  'sql: another tenant — its ro pool cannot be had': { method: 'POST', path: SQL, tenant: 'B', body: { sql: 'SELECT 1' }, roB: { noPool: Object.assign(new Error('capture: no credentials for tenant 2'), { code: 'TENANT_DB_UNAVAILABLE' }) } },
+  'sql: another tenant — a refused statement asks for no pool': { method: 'POST', path: SQL, tenant: 'B', body: { sql: 'DELETE FROM cases' }, roB: { noPool: new Error('capture: must not be asked') } },
   'sql: a child key': { method: 'POST', path: SQL, key: 'child', body: { sql: 'SELECT 1' }, ro: { result: [[{ 1: 1 }], [{ name: '1', columnType: 8 }]] } },
   // the address logged is the first of x-forwarded-for, not the socket's and not req.ip
   'sql: a forwarded address': { method: 'POST', path: SQL, body: { sql: 'SELECT 1' }, headers: { 'x-forwarded-for': '203.0.113.7, 198.51.100.2' }, ro: { result: [[{ 1: 1 }], [{ name: '1', columnType: 8 }]] } },
@@ -261,6 +319,22 @@ const CASES = {
   'settings: a sensitive key': { method: 'GET', path: '/api/readonly/settings', key: 'sensitive', ro: { result: [[], []] } },
   'settings: the read fails': { method: 'GET', path: '/api/readonly/settings', ro: { fail: engineError(1142, 'ER_TABLEACCESS_DENIED_ERROR', "SELECT command denied to user 'yc_ro'@'%' for table 'app_settings'") } },
   'settings: the pool gives no connection': { method: 'GET', path: '/api/readonly/settings', ro: { noConnection: new Error('capture: connect refused') } },
+  'settings: rows the registry withholds whatever the row says': {
+    method: 'GET', path: '/api/readonly/settings', headers: { 'x-forwarded-for': '203.0.113.7, 198.51.100.2' },
+    ro: { result: [[
+      { key: null, value: 'no key', is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' },
+      { key: 'Quo_Api_Key ', value: 'folds-onto-a-registered-secret', is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' },
+      { key: 'quo_api_key', value: 'not-a-real-value', is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' },
+      { key: 'capture_flagged_secret', value: 'arrived-anyway', is_secret: 1, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' },
+      { key: 'firm_timezone', value: 'America/Detroit', is_secret: 0, is_editable: 0, updated_at: '2031-02-03T04:05:06.000Z' },
+    ], []] },
+  },
+  // An answer JSON cannot hold (a BigInt stands in for any value res.json refuses): the success row is already written, then an error row, and the caller is still answered.
+  'settings: an answer that cannot be written as JSON': { method: 'GET', path: '/api/readonly/settings', ro: { result: [[{ key: 'firm_timezone', value: 10n, is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' }], []] } },
+  'settings: the time limit cannot be set': { method: 'GET', path: '/api/readonly/settings', ro: { setFails: engineError(1193, 'ER_UNKNOWN_SYSTEM_VARIABLE', "Unknown system variable 'MAX_EXECUTION_TIME'") } },
+  'settings: a child key': { method: 'GET', path: '/api/readonly/settings', key: 'child', ro: { result: [[{ key: 'firm_timezone', value: 'America/Detroit', is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' }], []] } },
+  'settings: another tenant — its own ro pool': { method: 'GET', path: '/api/readonly/settings', tenant: 'B', roB: { result: [[{ key: 'firm_timezone', value: 'America/Chicago', is_secret: 0, is_editable: 1, updated_at: '2031-02-03T04:05:06.000Z' }], []] } },
+  'settings: another tenant — its ro pool cannot be had': { method: 'GET', path: '/api/readonly/settings', tenant: 'B', roB: { noPool: new Error('capture: no credentials for tenant 2') } },
   'settings: a key without sql.ro': { method: 'GET', path: '/api/readonly/settings', key: 'scratchOnly' },
 
   // ── the routes that only log ──
@@ -324,7 +398,39 @@ const CASES = {
   'alert: the eleventh in an hour': { method: 'POST', path: '/api/alert/it', body: good, repeat: 11 },
   'alert: a child spends its parent\'s budget': {
     method: 'POST', path: '/api/alert/it', key: 'child', body: good,
-    async before() { currentDb = makeDb({}); for (let i = 0; i < 10; i += 1) await call('POST', '/api/alert/it', { body: good }); },   // ten by the parent (key 91), then the child
+    async before() { currentDb = makeDb({}); mockState.db = currentDb; for (let i = 0; i < 10; i += 1) await call('POST', '/api/alert/it', { body: good }); },   // ten by the parent (key 91), then the child
+  },
+  'alert: from a forwarded address': { method: 'POST', path: '/api/alert/it', body: good, headers: { 'x-forwarded-for': '203.0.113.7, 198.51.100.2' } },
+  'alert: a refusal from a forwarded address, by a child': { method: 'POST', path: '/api/alert/it', key: 'child', body: { subject: '', message: 'm' }, headers: { 'x-forwarded-for': '203.0.113.9' } },
+  'alert: the audit row cannot be written': { method: 'POST', path: '/api/alert/it', body: good, auditFails: true },
+  'alert: a message at its limit, a subject at its limit': { method: 'POST', path: '/api/alert/it', body: { subject: 's'.repeat(200), message: 'm'.repeat(10000), severity: 'warn' } },
+  'alert: a message over its limit': { method: 'POST', path: '/api/alert/it', body: { subject: 'ok', message: 'm'.repeat(10001) } },
+  'alert: critical, a long text is cut': { method: 'POST', path: '/api/alert/it', body: { subject: 'fire', message: 'x'.repeat(900), severity: 'critical' }, settings: { alert_critical_sms_to: '+15550100001', sms_staff_from: '+15550100009' } },
+  'alert: critical, the phone setting cannot be read': { method: 'POST', path: '/api/alert/it', body: { ...good, severity: 'critical' }, settingFails: 'alert_critical_sms_to' },
+  'alert: the sender falls back to the automations address': { method: 'POST', path: '/api/alert/it', body: good, settings: { alert_from_email: '' }, before() { process.env.AUTO_EMAIL = 'robot@example.test'; return () => { delete process.env.AUTO_EMAIL; }; } },
+  // another tenant's key: the operator is told, through the platform handle, as the operator
+  'alert: another tenant, info': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: good, settings: { alert_from_email: 'tenant-two-own@example.test' } },
+  'alert: another tenant, critical': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: { ...good, severity: 'critical' }, platformSettings: { alert_critical_sms_to: '+15550100001', sms_staff_from: '+15550100009' } },
+  'alert: another tenant, critical, the phone fails': {
+    method: 'POST', path: '/api/alert/it', tenant: 'B', body: { ...good, severity: 'critical' }, platformSettings: { alert_critical_sms_to: '+15550100001', sms_staff_from: '+15550100009' },
+    before() { phoneService.sendSms.mockRejectedValue(new Error('capture: carrier refused +15550100001')); },
+  },
+  'alert: another tenant, critical, no phone set': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: { ...good, severity: 'critical' } },
+  'alert: another tenant, the mail fails': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: good, before() { emailService.sendEmail.mockRejectedValue(new Error('capture: relay refused operator-alerts@example.test')); } },
+  'alert: another tenant, held': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: good, before() { emailService.sendEmail.mockResolvedValue({ held: true, reason: 'the operator is closed', until: '2031-01-06T13:00:00.000Z' }); } },
+  'alert: another tenant, the operator\'s hourly budget is spent': {
+    method: 'POST', path: '/api/alert/it', tenant: 'B', body: good,
+    before() { for (let i = 0; i < operatorNotice._test().BUDGET; i += 1) tenant.run(B, () => operatorNotice.asOperator({}, () => 1, { kind: 'alert' })); },
+  },
+  'alert: another tenant, another kind of notice does not spend the alert budget': {
+    method: 'POST', path: '/api/alert/it', tenant: 'B', body: good,
+    before() { for (let i = 0; i < operatorNotice._test().BUDGET; i += 1) tenant.run(B, () => operatorNotice.asOperator({}, () => 1, { kind: 'issue' })); },
+  },
+  'alert: another tenant, the operator cannot be reached': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: good, platformFails: 'capture: the platform pool is down' },
+  'alert: another tenant, the eleventh in an hour is its own key\'s': { method: 'POST', path: '/api/alert/it', tenant: 'B', body: good, repeat: 11 },
+  'alert: the same key id on two tenants spends two budgets': {
+    method: 'POST', path: '/api/alert/it', tenant: 'B', body: good,
+    async before() { currentTenant = A; currentDb = makeDb({}); mockState.db = currentDb; for (let i = 0; i < 10; i += 1) await call('POST', '/api/alert/it', { body: good }); currentTenant = B; },   // ten by tenant A's key 91
   },
   'alert: a key without the alert scope': { method: 'POST', path: '/api/alert/it', key: 'sqlOnly', body: good },
   'alert: an unknown key': { method: 'POST', path: '/api/alert/it', body: good, noRow: true },
@@ -333,19 +439,30 @@ const CASES = {
 async function run(name) {
   const c = CASES[name];
   mockRo = c.ro || {};
+  mockState.roB = c.roB || {};
+  currentTenant = c.tenant === 'B' ? B : A;
+  mockState.platform = makeDb({ settings: { alert_from_email: 'operator-alerts@example.test', ...(c.platformSettings || {}) } });
+  mockState.platformFails = c.platformFails || null;
+  operatorNotice._test({ reset: true });
   mockRoSent.length = 0;
   jest.clearAllMocks();
-  emailService.sendEmail.mockReset().mockResolvedValue({ ok: true });
-  phoneService.sendSms.mockReset().mockResolvedValue({ ok: true });
+  const via = [];   // per send: the handle it went through and the tenant it was sent as
+  const seen = (what) => async (db) => { via.push({ what, db: whichDb(db), as: (tenant.current() || {}).id ?? null }); return { ok: true }; };
+  emailService.sendEmail.mockReset().mockImplementation(seen('mail'));
+  phoneService.sendSms.mockReset().mockImplementation(seen('sms'));
   alertRouter._test.resetRateLimit();
   const errors = [];
+  const warn = jest.spyOn(console, 'warn').mockImplementation((...a) => { errors.push('warn: ' + a.map(String).join(' ')); });
   const spy = jest.spyOn(console, 'error').mockImplementation((...a) => { errors.push(a.map((x) => (x instanceof Error ? `Error: ${x.message}` : String(x))).join(' ')); });
   currentDb = makeDb(c);
+  mockState.db = currentDb;
   let after = null;
   let out;
   try {
     if (c.before) after = await c.before();
     currentDb = makeDb(c);   // what `before` sent is not part of the row
+    mockState.db = currentDb;
+    via.length = 0;
     emailService.sendEmail.mockClear(); phoneService.sendSms.mockClear();
     mockRoSent.length = 0;
     const key = c.key === null ? null : 'ycro_capture';
@@ -357,6 +474,7 @@ async function run(name) {
   } finally {
     if (typeof after === 'function') after();
     spy.mockRestore();
+    warn.mockRestore();
   }
   return {
     status: out.status, headers: out.headers, body: maskMs(out.body),
@@ -366,6 +484,8 @@ async function run(name) {
       ...phoneService.sendSms.mock.calls.map(([, from, to, text, opts]) => ({ sms: { from, to, text, opts } })),
     ],
     console: errors,
+    // another tenant's rows also say where its notice went: the platform handle's writes, and each send's handle and tenant
+    ...(c.tenant === 'B' ? { platform: mockState.platform.writes, via } : {}),
   };
 }
 

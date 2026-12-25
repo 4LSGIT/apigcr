@@ -462,14 +462,11 @@ describe('a tenant\'s read-only account: the list is lib/roGrants.js\'s, asked f
     expect(callers).toEqual(['routes/api.readonly.js']);
     const src = fs.readFileSync(path.join(ROOT, 'routes/api.readonly.js'), 'utf8');
     expect(src.split('\n').filter((l) => /\bgetRoDb\(/.test(l)).map((l) => l.trim())).toEqual([
-      'await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));',
-      'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
-      'conn = await tenantDb.getRoDb(req.tenant).getConnection();',
+      'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
+      'const poolsOf = (req) => ({ db: tenantDb.getDb(req.tenant), roDb: () => tenantDb.getRoDb(req.tenant) });',
+      'db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),',
     ]);
-    // the guarded statement's connection takes the rights the account holds NOW, on the line after it is taken
-    expect(src).toContain('conn = await tenantDb.getRoDb(req.tenant).getConnection();\n    await require("../lib/roGrants").freshRights(conn);');
-    // the one table of the guard's secret list the pool reads, secrets blanked in SQL — and lib/roGrants.js grants it for that
-    expect(src).toContain('"SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at " +\n  "FROM app_settings ORDER BY `key`"');
+    // what is done ON the pool — the upkeep, the rights taken fresh, the one settings statement — is services/devTools/ (tests/devToolsGrantCallers.test.js pins it there)
     expect(roGrants.TEXT_CHECK_ONLY).toEqual(['app_settings']);
     for (const t of roGrants.WITHHELD) expect([t, new RegExp(`\\b(?:FROM|JOIN)\\s+\`?${t}\\b`, 'i').test(src)]).toEqual([t, false]);
     // the boot upkeep is per tenant too

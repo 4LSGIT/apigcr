@@ -51,31 +51,26 @@ const router  = express.Router();
 const tenantDb = require("../lib/tenantDb");   // the read-only pool is asked for per request, by tenant
 const tenant = require("../lib/tenant");
 const { readonlyApiKeyAuth, requireKeyScope } = require("../lib/auth.readonly");
-const { isReadOnlyQuery, hasFileExfilClause, unsafeForm, finalText, executableComment, deniedTable } = require("../lib/sqlGuard");
 const { KEY_SCOPES, keyAllows } = require("../lib/capabilities");
-const reg = require("../lib/settingsRegistry");
 const frontDoor = require("../lib/frontDoor");
 const appBuild = require("../lib/appBuild");
 const { makeLimiter, tenantKey } = require("../lib/rateLimiter");
 const queryLog = require("../services/devTools/queryLog");
+const readonlySql = require("../services/devTools/readonlySql");
+const settingsRead = require("../services/devTools/settings");
 
-const SENSITIVE_SCOPE = "sql.ro.sensitive";
+const { SENSITIVE_SCOPE } = readonlySql;
 // Explicit scope: a legacy NULL-scopes key does not hold it (lib/capabilities).
 const holdsSensitive = (req) => keyAllows(req.auth, SENSITIVE_SCOPE);
-
-const DEFAULT_MAX_ROWS  = 5000;
-const HARD_MAX_ROWS     = 20000;
-const DEFAULT_TIMEOUT   = 30_000;
-const HARD_MAX_TIMEOUT  = 120_000;
 
 const ipOf = (req) =>
   req.headers["x-forwarded-for"]?.split(",").shift() || req.socket?.remoteAddress;
 
-function clamp(n, min, max, fallback) {
-  const x = Number(n);
-  if (!Number.isFinite(x)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(x)));
-}
+// Who is calling and from where, as the shared functions and the log take it
+// (services/devTools/): the key auth just loaded, the request's address and
+// user-agent text.
+const callerOf = (req) => ({ apiKeyId: req.auth.keyId });
+const clientOf = (req) => ({ ip: ipOf(req), userAgent: req.headers["user-agent"] });
 
 // Fire-and-forget log to readonly_query_log. Uses the main pool
 // (req.db) — the RO pool physically can't INSERT. The INSERT itself is
@@ -92,195 +87,59 @@ function logQuery(req, fields) {
   );
 }
 
+// The body is services/devTools/readonlySql.js (MCP OAuth P1c-2b): this route
+// is its key auth, its scope, and the three things only the edge knows — who
+// is calling (the session key), whether it holds the sensitive scope
+// (keyAllows, here), and WHOSE read-only pool it runs on (the request's
+// tenant's, asked for only once a statement has passed every check).
 router.post("/api/readonly/sql", readonlyApiKeyAuth, requireKeyScope("sql.ro"), async (req, res) => {
   const started = Date.now();
   const { sql, params, maxRows, timeoutMs } = req.body || {};
-
-  if (!sql || typeof sql !== "string" || !sql.trim()) {
-    logQuery(req, {
-      sql_text: String(sql || ""), params_json: params,
-      status: "rejected_empty", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: "Missing sql" });
-  }
-
-  // The request's shape first (lib/sqlGuard): then every check below reads
-  // `text` — the statement with its values written in — and `text` is what
-  // runs. Never check `sql` and send `sql` + params: the two can differ.
-  const form = unsafeForm(sql, params);
-  if (form) {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_unsafe_form", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: form });
-  }
-  let text;
-  try { text = finalText(sql, params); }
-  catch (e) {   // the driver refuses to write some values where they stand
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_unsafe_form", duration_ms: Date.now() - started, error_text: String(e && e.message || e).slice(0, 500),
-    });
-    return res.status(400).json({ error: "a parameter cannot be written into the statement where its placeholder stands" });
-  }
-
-  if (!isReadOnlyQuery(text)) {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_not_readonly", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({
-      error: "Read-only required. First keyword must be SELECT / SHOW / DESCRIBE / DESC / EXPLAIN.",
-    });
-  }
-  if (hasFileExfilClause(text)) {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_file_exfil", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: "INTO OUTFILE / INTO DUMPFILE not allowed" });
-  }
-  if (executableComment(text)) {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_unsafe_form", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: "/*! … */ (a comment the server executes) is not allowed" });
-  }
-  // Withheld tables (lib/sqlGuard): SECRET (credentials — no key, ever; RO
-  // keys must not escalate to internal-API or ingest authority) and
-  // SENSITIVE (content — only under sql.ro.sensitive).
-  const denied = deniedTable(text, { sensitive: holdsSensitive(req) });
-  if (denied && denied.tier === "secret") {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_secret_table", duration_ms: Date.now() - started,
-    });
-    return res.status(400).json({ error: `${denied.table} is not readable through this endpoint (use the SU db console)` });
-  }
-  if (denied) {
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      status: "rejected_sensitive_table", duration_ms: Date.now() - started,
-    });
-    return res.status(403).json({
-      error: `${denied.table} needs the '${SENSITIVE_SCOPE}' scope — a short-lived sensitive session key (Admin → Session Keys)`,
-      missingScope: SENSITIVE_SCOPE,
-      table: denied.table,
-    });
-  }
-
-  const rowCap  = clamp(maxRows,  1, HARD_MAX_ROWS,    DEFAULT_MAX_ROWS);
-  const timeout = clamp(timeoutMs, 1, HARD_MAX_TIMEOUT, DEFAULT_TIMEOUT);
-
-  let conn;
+  const out = await readonlySql.run({
+    db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),
+    caller: callerOf(req), sensitive: holdsSensitive(req), client: clientOf(req),
+    sql, params, maxRows, timeoutMs,
+  });
+  // An answer res.json cannot write (a value JSON refuses, a string past the
+  // engine's limit) is this route's failure, as it was when the body lived
+  // here: the row the body wrote stands, an error row follows it, and the
+  // caller is answered — never left waiting on a rejection nobody handles.
   try {
-    // A table a migration just added is granted first (lib/roGrants.js: at most once a minute, bounded, never rejects).
-    await require("../lib/roGrants").reconcileSoon(tenantDb.getDb(req.tenant), tenantDb.getRoDb(req.tenant));
-    conn = await tenantDb.getRoDb(req.tenant).getConnection();
-    await require("../lib/roGrants").freshRights(conn);   // the rights the account has now, not when the connection was opened
-    await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [timeout]);
-    const [rows, fields] = await conn.query(text);   // the checked text, no values
-
-    const isArrayResult = Array.isArray(rows);
-    const fullRowCount  = isArrayResult ? rows.length : null;
-    const truncated     = isArrayResult && fullRowCount > rowCap;
-    const payloadRows   = isArrayResult && truncated ? rows.slice(0, rowCap) : rows;
-
-    const fieldMeta = Array.isArray(fields)
-      ? fields.map(f => ({ name: f.name, type: f.columnType }))
-      : null;
-
-    logQuery(req, {
-      sql_text: sql, params_json: params,
-      row_count: fullRowCount, duration_ms: Date.now() - started,
-      status: "success",
-    });
-
-    res.json({
-      ok: true,
-      rows: payloadRows,
-      fields: fieldMeta,
-      rowCount: fullRowCount,
-      truncated,
-      durationMs: Date.now() - started,
-    });
+    res.status(out.status).json(out.body);
   } catch (err) {
     logQuery(req, {
       sql_text: sql, params_json: params,
       duration_ms: Date.now() - started,
       status: "error", error_text: err.message,
     });
-    res.status(400).json({ error: callerText(err), code: err.code || null });
-  } finally {
-    if (conn) conn.release();
+    res.status(400).json({ error: readonlySql.callerText(err), code: err.code || null });
   }
 });
 
-/** MySQL's own words (the caller wrote the SQL), without the account it names; the log keeps the original. */
-function callerText(err) {
-  const s = String(err.message).replace(/ (?:to|for) user '[^']*'(?:@'[^']*')?/g, "");
-  return err.errno === 1142 ? `${s} — a table created in the last minute becomes readable shortly; a withheld table never does` : s;
-}
+/**
+ * The same two pools for a CONNECTION's call (routes/mcp.js grantSql /
+ * grantSettings — no tool reaches them yet): the read-write handle and the
+ * read-only pool of the tenant the request was entered as, never another's.
+ * Here because this file is where the read-only pool is asked for
+ * (tests/tenantProvisioning.rules.test.js pins every caller of getRoDb).
+ */
+const poolsOf = (req) => ({ db: tenantDb.getDb(req.tenant), roDb: () => tenantDb.getRoDb(req.tenant) });
 
 // ─── GET /api/readonly/settings ──────────────────────────────────────
-// app_settings is a SECRET table to POST /api/readonly/sql (lib/sqlGuard):
-// it holds live credentials, and a statement regex cannot split it by row.
-// This endpoint serves the rest, judged by the settings registry in code, so
-// a key registered kind 'secret' is withheld the moment it is registered —
-// no list to keep in step (a view would need one: a row's is_secret flag is
-// not reliable — RingCentral's renewal REPLACEs rc_subscriptions without it).
-//
-// Served (fail closed — anything not matched is withheld):
-//   - a REGISTERED key whose kind is not secret / access / retired
-//     (reg.NEVER_SERVED), except AI_WITHHELD below;
-//   - an UNREGISTERED row with is_editable = 1 that does not fold onto a
-//     registered key (the collation: app_settings.key ignores case and
-//     trailing spaces, so 'Quo_Api_Key ' would read as quo_api_key);
-//   and in both cases never a row that is secret by either source
-//   (reg.isSecret: registry kind or the row's is_secret = 1).
-// A secret row's value is also NULLed inside MySQL, so it never reaches
-// this process from the read-only pool; the registry filter is the boundary.
+// app_settings without its secrets, judged by the settings registry in code.
+// The body, the one statement that reads the table on the read-only pool
+// (SETTINGS_SQL) and the rule of what is served (aiReadableSetting) are
+// services/devTools/settings.js (MCP OAuth P1c-2b).
 // → { ok, settings: [{ key, value, updated_at, registered, kind, home }],
 //     count, durationMs }  ordered by key.
-
-// Not credentials by kind, but not for AI sessions: the live Clio 2FA code
-// (staff read it through GET /clio-code).
-const AI_WITHHELD = Object.freeze(["clio_login_code"]);
-
-function aiReadableSetting(row) {
-  const key = row && row.key;
-  if (typeof key !== "string") return null;
-  if (reg.isSecret(key, row.is_secret)) return null;
-  const entry = reg.get(key);
-  if (entry) {
-    if (reg.NEVER_SERVED.includes(entry.kind) || AI_WITHHELD.includes(key)) return null;
-    return { key, value: row.value, updated_at: row.updated_at, registered: true, kind: entry.kind, home: entry.home };
-  }
-  if (reg.registeredSpelling(key)) return null;
-  if (Number(row.is_editable) !== 1) return null;
-  return { key, value: row.value, updated_at: row.updated_at, registered: false, kind: "variable", home: "firm" };
-}
-
-const SETTINGS_SQL =
-  "SELECT `key`, IF(is_secret = 0, `value`, NULL) AS `value`, is_secret, is_editable, updated_at " +
-  "FROM app_settings ORDER BY `key`";
-
 router.get("/api/readonly/settings", readonlyApiKeyAuth, requireKeyScope("sql.ro"), async (req, res) => {
   const started = Date.now();
-  let conn;
-  try {
-    conn = await tenantDb.getRoDb(req.tenant).getConnection();
-    await conn.query("SET SESSION MAX_EXECUTION_TIME = ?", [DEFAULT_TIMEOUT]);
-    const [rows] = await conn.query(SETTINGS_SQL);
-    const settings = rows.map(aiReadableSetting).filter(Boolean);
-    logQuery(req, {
-      sql_text: "GET /api/readonly/settings",
-      row_count: settings.length, duration_ms: Date.now() - started,
-      status: "success",
-    });
-    res.json({ ok: true, settings, count: settings.length, durationMs: Date.now() - started });
+  const out = await settingsRead.read({
+    db: req.db, roDb: () => tenantDb.getRoDb(req.tenant),
+    caller: callerOf(req), sensitive: holdsSensitive(req), client: clientOf(req),
+  });
+  try {   // an answer that cannot be written: as the SQL route above
+    res.status(out.status).json(out.body);
   } catch (err) {
     logQuery(req, {
       sql_text: "GET /api/readonly/settings",
@@ -288,8 +147,6 @@ router.get("/api/readonly/settings", readonlyApiKeyAuth, requireKeyScope("sql.ro
       status: "error", error_text: err.message,
     });
     res.status(500).json({ error: "settings read failed" });
-  } finally {
-    if (conn) conn.release();
   }
 });
 
@@ -572,6 +429,7 @@ function noAmbientProbe(req, res) {
 router.post("/api/readonly/no-ambient-probe", readonlyApiKeyAuth, requireKeyScope("sql.ro"), noAmbientProbe);
 
 module.exports = router;
-module.exports.aiReadableSetting = aiReadableSetting;
+module.exports.aiReadableSetting = settingsRead.aiReadableSetting;
+module.exports.poolsOf = poolsOf;               // routes/mcp.js: a connection's pools (no tool reaches them yet)
 module.exports.ECHO_LIMITS = ECHO_LIMITS;      // test seam (tests/frontDoorEcho.test.js)
 module.exports.ECHO_PROOF_TYPE = ECHO_PROOF_TYPE;

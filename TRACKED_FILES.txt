@@ -1413,7 +1413,9 @@ services/courtRerun.js
 services/credentialService.js
 services/ctaService.js
 services/devTools/queryLog.js
+services/devTools/readonlySql.js
 services/devTools/scratch.js
+services/devTools/settings.js
 services/docsIntakeLog.js
 services/docsReviewerService.js
 services/documentGenerateService.js
@@ -1892,7 +1894,9 @@ tests/dbmigrateParity.test.js
 tests/decisionResume.order.test.js
 tests/decisionsExecutionUrl.test.js
 tests/deepLinks.test.js
+tests/devToolsGrantCallers.test.js
 tests/devToolsP1c2.mysql.test.js
+tests/devToolsP1c2b.mysql.test.js
 tests/devToolsQueryLog.test.js
 tests/devToolsRoutes.capture.test.js
 tests/docReqBrand.test.js
