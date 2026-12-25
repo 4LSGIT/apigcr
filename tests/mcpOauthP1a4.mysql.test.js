@@ -95,7 +95,7 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     await buildMcp();
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, username varchar(50) DEFAULT NULL, user_auth varchar(20) NOT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
+    await q("CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, username varchar(50) DEFAULT NULL, user_auth varchar(20) NOT NULL, user_type int DEFAULT NULL, email varchar(50) DEFAULT NULL, roles set('it','admin','staff','attorney','automation','form_dev','su') NOT NULL DEFAULT '', password_version int unsigned NOT NULL DEFAULT 0)");
     const jobs = schemaFor(['scheduled_jobs', 'app_settings', 'app_settings_versions']);
     expect(jobs.creates).toHaveLength(3);
     for (const s of [...jobs.creates, ...jobs.alters]) await q(s);
@@ -110,7 +110,7 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
   });
   beforeEach(async () => {
     for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users', 'scheduled_jobs', 'app_settings_versions', 'app_settings']) await q(`DELETE FROM ${t}`);
-    await q("INSERT INTO users (user, username, user_auth) VALUES (6, 'root.person', 'authorized - SU'), (7, 'staff.person', 'authorized')");
+    await q("INSERT INTO users (user, username, user_auth, roles) VALUES (6, 'root.person', 'authorized - SU', 'it,admin,staff,su'), (7, 'staff.person', 'authorized', 'staff')");
     const r = await q("INSERT INTO mcp_clients (client_id, client_name, redirect_uris, fetched_at) VALUES (?, 'Example AI', ?, UTC_TIMESTAMP())", [CLIENT, JSON.stringify([CB])]);
     clientRow = r.insertId;
   });
@@ -280,8 +280,10 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
       const live = await grant(7);
       await token('access', live, { expiredAgo: 2 * DAY });
       const log = jest.spyOn(console, 'log').mockImplementation(() => {});
-      expect(await fn({}, pool)).toEqual({ success: true, output: { ...ZERO, access_deleted: 1 } });
-      expect(await fn({}, pool)).toEqual({ success: true, output: ZERO });
+      // the same run then looks for developer levels about to end (tests/mcpDevWarn.mysql.test.js): none here
+      const NONE = { dev_expiry_warned: 0, dev_expiry_not_mailed: 0 };
+      expect(await fn({}, pool)).toEqual({ success: true, output: { ...ZERO, access_deleted: 1, ...NONE } });
+      expect(await fn({}, pool)).toEqual({ success: true, output: { ...ZERO, ...NONE } });
       log.mockRestore();
       // The third statement of five fails: the first two have run, nothing is reported as done.
       let n = 0;
@@ -448,7 +450,7 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
       expect(mine[0]).toEqual({
         id: a.grantId, userId: 7, username: 'staff.person', clientName: 'Example AI', clientId: CLIENT, redirectUri: CB, host: APP,
         createdAt: expect.any(Date), lastUsedAt: expect.any(Date), endedAt: null, endedReason: null, live: true, lapsed: false,
-        levels: [{ level: 'read', expiresAt: null }],
+        levels: [{ level: 'read', expiresAt: null }], dev: null,
       });
       expect([mine[1].live, mine[1].lapsed, mine[1].endedReason, mine[1].endedAt instanceof Date, mine[1].levels]).toEqual([false, false, 'user', true, []]);
 
@@ -472,11 +474,64 @@ d('MCP OAuth P1a-4 on real MySQL', () => {
       try { expect((await T.listGrants(pool, 7))[0].live).toBe(false); } finally { delete process.env.JWT_VERSION; }
       expect((await T.listGrants(pool, 7))[0].live).toBe(true);
 
-      await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 7, UTC_TIMESTAMP() + INTERVAL 5 DAY)", [a.grantId]);
-      expect((await T.listGrants(pool, 7))[0].levels).toEqual([{ level: 'read', expiresAt: null }, { level: 'dev', expiresAt: expect.any(Date) }]);
-      await q("UPDATE mcp_grant_levels SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE grant_id = ? AND level = 'dev'", [a.grantId]);
+      // a level of another kind that is removed is simply not shown — no state is reported for it
       await q("UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE grant_id = ? AND level = 'read'", [a.grantId]);
-      expect((await T.listGrants(pool, 7))[0].levels).toEqual([]);
+      const [g] = await T.listGrants(pool, 7);
+      expect([g.levels, g.dev]).toEqual([[], null]);
+      expect(Object.keys(g).sort()).toEqual(['clientId', 'clientName', 'createdAt', 'dev', 'endedAt', 'endedReason', 'host', 'id', 'lapsed', 'lastUsedAt', 'levels', 'live', 'redirectUri', 'userId', 'username']);
+    });
+
+    test('the developer level: `levels` holds it only while it opens something; `dev` says what became of its row — never on, on, ran out, removed', async () => {
+      const a = await connected(6);
+      const one = async (who = 6) => { const [g] = await T.listGrants(pool, who); return [g.levels.map((l) => l.level), g.dev && g.dev.state, g.dev && g.dev.expiresAt]; };
+      const set = (sql) => q(`UPDATE mcp_grant_levels SET ${sql} WHERE grant_id = ? AND level = 'dev'`, [a.grantId]);
+      expect(await one()).toEqual([['read'], null, null]);                                             // never on
+
+      // a FIXTURE row (tickDev is the level's only writer: tests/mcpDevLevel.mysql.test.js)
+      await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 6, UTC_TIMESTAMP() + INTERVAL 5 DAY)", [a.grantId]);
+      expect(await one()).toEqual([['read', 'dev'], 'live', expect.any(Date)]);
+      const [g] = await T.listGrants(pool, 6);
+      expect(g.levels[1]).toEqual({ level: 'dev', expiresAt: g.dev.expiresAt });
+      expect(await one(null)).toEqual([['read', 'dev'], 'live', expect.any(Date)]);                    // the same in everyone's list
+
+      // the last second it is on, and the second it is not: MySQL's clock, as the gate reads it
+      await set('expires_at = UTC_TIMESTAMP() + INTERVAL 2 SECOND');
+      expect((await one()).slice(0, 2)).toEqual([['read', 'dev'], 'live']);
+      await set('expires_at = UTC_TIMESTAMP()');
+      expect(await one()).toEqual([['read'], 'lapsed', expect.any(Date)]);
+      await set('expires_at = UTC_TIMESTAMP() - INTERVAL 40 DAY');
+      expect(await one()).toEqual([['read'], 'lapsed', expect.any(Date)]);
+
+      // no end date — not a row this code writes: it opens nothing, and reads as ran out with no date
+      await set('expires_at = NULL');
+      expect(await one()).toEqual([['read'], 'lapsed', null]);
+
+      // removed wins over the clock, live or not
+      await set('expires_at = UTC_TIMESTAMP() + INTERVAL 5 DAY, removed_at = UTC_TIMESTAMP()');
+      expect(await one()).toEqual([['read'], 'removed', expect.any(Date)]);
+      await set('expires_at = UTC_TIMESTAMP() - INTERVAL 1 DAY');
+      expect((await one()).slice(0, 2)).toEqual([['read'], 'removed']);
+
+      // a person who may not hold it: a live row is reported as a row and is NOT among the levels
+      await set('expires_at = UTC_TIMESTAMP() + INTERVAL 5 DAY, removed_at = NULL');
+      expect((await one()).slice(0, 2)).toEqual([['read', 'dev'], 'live']);
+      await q("UPDATE users SET roles = 'it,admin,staff' WHERE user = 6");
+      expect((await one()).slice(0, 2)).toEqual([['read'], 'live']);
+      await q("UPDATE users SET roles = 'it,admin,staff,su', user_auth = 'disabled' WHERE user = 6");
+      expect((await one()).slice(0, 2)).toEqual([['read'], 'live']);
+      await q("UPDATE users SET user_auth = 'authorized - SU' WHERE user = 6");
+
+      // what the list says is what the gate does — and the list changed nothing the gate reads
+      const levelsNow = async () => (await T.resolveAccess(pool, { token: a.access_token, host: APP, mode: 'su' })).grant.levels;
+      expect([await levelsNow(), (await one())[0]]).toEqual([['read', 'dev'], ['read', 'dev']]);
+      await set('expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND');
+      expect([await levelsNow(), (await one())[0]]).toEqual([['read'], ['read']]);
+      await set('expires_at = NULL');
+      expect([await levelsNow(), (await one())[0]]).toEqual([['read'], ['read']]);
+
+      // the row of another connection is never this one's
+      const b = await connected(6);
+      expect((await T.listGrants(pool, 6)).map((x) => [x.id, x.dev && x.dev.state])).toEqual([[b.grantId, null], [a.grantId, 'lapsed']]);
     });
 
     test('`lapsed`: no key of it is left to present — the refresh token ran out, or the code was never exchanged; an ended one is never lapsed', async () => {

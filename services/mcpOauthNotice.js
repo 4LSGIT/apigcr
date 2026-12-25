@@ -33,6 +33,10 @@ const IT_EMAIL = () => cfg('email_it') || implicitOnly('IT@4lsg.com', 'email_it'
 // One line, no control characters: the client's name and id are a stranger's text.
 const oneLine = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 
+// Everything the developer level opens, named in the mail about a tick (the tools: services/mcp/grantTools.js).
+const DEV_OPENS = 'dev (developer tools, for 30 days: read-only SQL over the whole database, the sensitive tables included — audit logs, AI call records, everyone\'s Casey chats; '
+  + 'reading the settings; and scratch notes in any namespace — read, write and delete)';
+
 /** The message body, shared by both recipients. Pure. `g.widened`: an existing connection was given more (the developer level), not a new one made. */
 function bodyOf(g) {
   return [
@@ -43,7 +47,7 @@ function bodyOf(g) {
     `Sends the person back to: ${oneLine(g.redirectUri, 500)}`,
     `App's address:            ${oneLine(g.clientId, 500)}`,
     `App's own name (unverified): ${oneLine(g.clientName, 128) || '(none given)'}`,
-    `${g.widened ? 'What was added' : 'What it may do'}: ${g.levels.map((l) => (l === 'dev' ? 'dev (developer tools: read-only SQL over the whole database, for 30 days)' : oneLine(l, 16))).join(', ')}`,
+    `${g.widened ? 'What was added' : 'What it may do'}: ${g.levels.map((l) => (l === 'dev' ? DEV_OPENS : oneLine(l, 16))).join(', ')}`,
     `YisraCase address: ${oneLine(g.host, 255)}`,
     `Connection number: ${g.grantId}`,
     '',
@@ -96,4 +100,45 @@ function notifyNewGrant(db, g) {
   }).catch((err) => console.error('[mcpOauth] new-connection email to IT failed:', err && err.message));
 }
 
-module.exports = { notifyNewGrant, bodyOf };
+/** The week-before warning's body. Pure. `w`: a row of services/mcpOauthTokens.devExpiring. */
+function devExpiryBodyOf(w) {
+  const days = Math.floor(Number(w.hoursLeft) / 24);
+  const left = days >= 2 ? `in ${days} days` : days === 1 ? 'in 1 day' : 'in less than a day';
+  return [
+    `The developer tools on one of your AI app connections to YisraCase end ${left}: ${oneLine(w.endsUtc, 16)} UTC.`,
+    '',
+    `Sends the person back to: ${oneLine(w.redirectUri, 500)}`,
+    `App's address:            ${oneLine(w.clientId, 500)}`,
+    `App's own name (unverified): ${oneLine(w.clientName, 128) || '(none given)'}`,
+    `YisraCase address: ${oneLine(w.host, 255)}`,
+    `Connection number: ${w.grantId}`,
+    '',
+    'To keep them: open YisraCase, go to AI connections, and choose "Renew for 30 days" on that connection. You will be asked for your password. Nothing has to be connected again.',
+    'If you do nothing, only the developer tools stop on that date. The connection and its other tools go on working.',
+  ].join('\n');
+}
+
+/**
+ * Email the holder that the developer level on a connection ends within a
+ * week (§5; the daily job, services/mcpOauthSweep.js warnDevExpiry). To the
+ * person's staff address only — it tells them what they already agreed to.
+ * AWAITED, unlike the new-connection mail: the caller keeps its mark only for
+ * a mail that was handed over.
+ * → true (handed to the mail service, or held by it for the firm's opening
+ *   hours) | false (this tenant names no sender, or the person has no
+ *   address: nothing was sent). A send that fails THROWS.
+ */
+async function sendDevExpiryWarning(db, w) {
+  const from = FROM_EMAIL();
+  if (!from || !w.email) return false;
+  await require('./emailService').sendEmail(db, {   // lazy (convention)
+    from,
+    to: w.email,
+    subject: 'The developer tools on your AI app connection end soon',
+    text: devExpiryBodyOf(w),
+    sent_by: 0,
+  });
+  return true;
+}
+
+module.exports = { notifyNewGrant, bodyOf, sendDevExpiryWarning, devExpiryBodyOf };

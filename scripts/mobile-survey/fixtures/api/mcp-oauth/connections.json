@@ -2,16 +2,18 @@
   "status": "ok",
   "me": {
     "userId": 6,
-    "superuser": true
+    "superuser": true,
+    "mayHoldDev": true
   },
   "everyone": true,
+  "devDays": 30,
   "endedDays": 30,
   "idleDays": 30,
   "connections": [
     {
       "id": 44,
-      "userId": 7,
-      "username": "a.long.staff.username",
+      "userId": 6,
+      "username": "root.person",
       "clientName": "An Example Desktop App With A Rather Long Self-Given Name (unbrokenunbrokenunbrokenunbrokenunbroken)",
       "clientId": "https://a-very-long-client-host-name.subdomain.example.test/oauth/client-metadata-document-with-a-long-unbroken-name.json",
       "redirectUri": "http://localhost:53124/callback/a-long-path-segment-with-no-break-anywhere-in-it-at-all-0123456789",
@@ -25,8 +27,16 @@
         {
           "level": "read",
           "expiresAt": null
+        },
+        {
+          "level": "dev",
+          "expiresAt": "2027-01-20T10:00:00.000Z"
         }
       ],
+      "dev": {
+        "state": "live",
+        "expiresAt": "2027-01-20T10:00:00.000Z"
+      },
       "lapsed": false
     },
     {

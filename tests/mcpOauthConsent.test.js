@@ -189,6 +189,7 @@ describe('the consent routes', () => {
       user: { username: 'staff.person', email: 'staff.person@outside.example.test' },
       levels: [{ id: 'read', label: 'Look things up', text: 'Cases, contacts, appointments, tasks, the manual. It sees what you can see.' }],
       reset: { inside: false, to: 'staff.person@outside.example.test', refused: false, fix: null },
+      devLater: false,                                             // the app did not ask for developer tools (tests/mcpDevConsent.test.js holds the rest)
     });
     expect(tokens.readRequest).toHaveBeenCalledWith(db, REQ);
     expect(calls()).toEqual([1, 0, 0, 0]);
@@ -322,7 +323,7 @@ describe('the consent routes', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/api.mcpOauthConsent.js'), 'utf8').replace(/\/\/.*$/gm, '');
     expect(src).not.toMatch(/fail\(res,\s*401/);
     const lines = src.split('\n').filter((l) => /status\(\s*401\s*\)/.test(l));
-    expect(lines).toHaveLength(2);   // /consent's and consent-dev's (tests/mcpDevConsent.test.js)
+    expect(lines).toHaveLength(1);   // /consent's alone: consent-dev takes the password in its request and never answers 401 (tests/mcpDevConsent.test.js)
     for (const l of lines) expect(l).toMatch(/code: 'elevation_required'/);
     expect(src).not.toMatch(/\.redirect\(/);
   });

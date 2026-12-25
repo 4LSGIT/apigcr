@@ -17,7 +17,18 @@
  *   - staff see no settings and no "everyone" box; a superuser sees both;
  *   - the settings: each button sends exactly one setting — the switch as
  *     text, a list as the trimmed non-empty lines, "built-in" as null — and a
- *     refusal's words are shown.
+ *     refusal's words are shown;
+ *   - the developer tools (P1c-3b): drawn only on the server's word
+ *     (me.mayHoldDev === true) and only on one's own working connection —
+ *     for anyone else the page holds no control of them at all; each state
+ *     of the level (never on, on, ran out, removed) and its controls; what
+ *     they open is shown, in the design's words, before anything is sent;
+ *     the tick posts the connection's NUMBER to consent-dev and repaints
+ *     from the answer; every refusal that route can answer has its sentence;
+ *     the password is typed in the panel's own contained form, each time,
+ *     goes into that one request and is emptied at once (the shell's real
+ *     apiSend, lifted from public/index.html, shows its own password dialog
+ *     plays no part); removing asks nothing and repaints from the answer.
  *
  * Every name and address is made up (example.test).
  */
@@ -47,7 +58,7 @@ const asRoot = (over = {}) => answer({ me: { userId: 6, superuser: true }, setti
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 
-async function page({ get = answer(), send = { status: 'ok', changed: true, settings: SETTINGS }, framed = false, noParent = false } = {}) {
+async function page({ get = answer(), send = { status: 'ok', changed: true, settings: SETTINGS }, framed = false, noParent = false, apiSend = null } = {}) {
   const dom = new JSDOM(HTML.replace('<script src="/themeSync.js"></script>', ''), { runScripts: 'outside-only', url: 'https://app.example.test/mcpConnections.html', pretendToBeVisual: true });
   const w = dom.window; const d = w.document;
   const calls = [];
@@ -55,6 +66,7 @@ async function page({ get = answer(), send = { status: 'ok', changed: true, sett
   const parent = {
     apiSend: async (p, method = 'GET', body) => {
       calls.push({ p, method, body });
+      if (apiSend && method !== 'GET') return apiSend(p, method, body);
       const out = method === 'GET' ? state.get : state.send;
       if (out instanceof Error) throw out;
       return typeof out === 'function' ? out(p) : out;
@@ -86,7 +98,7 @@ describe('where it may run', () => {
     expect(SCRIPT.split('const P = window.parent;').length).toBe(2);
     expect(SCRIPT.split('const TOP = window.top;').length).toBe(2);
     expect(HTML).toContain("if (!P || P === window || P !== TOP) { say('status', 'Open this page from inside YisraCase.', true); return; }");
-    expect(HTML).not.toMatch(/type="password"/);
+    expect((HTML.match(/type="password"/g) || []).length).toBe(1);               // the developer tools' form, in its template — and no other
   });
 });
 
@@ -238,5 +250,411 @@ describe('a superuser', () => {
     p.E('everyone').dispatchEvent(new p.w.Event('change', { bubbles: true }));
     await settle();
     expect([p.E('redirects').value, p.E('hosts').value]).toEqual(['https://half.example.test/', 'again.example.test']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('developer tools (P1c-3b)', () => {
+  const DESIGN = fs.readFileSync(path.join(__dirname, '../ref/MCP_OAUTH_DESIGN.md'), 'utf8');
+  const OFFER = 'Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone\'s Casey chats included — and the scratch notes, which it can also write.';
+  const TERMS = 'It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time.';
+  const ENDS = '2027-01-24T15:00:00.000Z';
+  const holder = (connections, over = {}) => answer({ me: { userId: 7, superuser: true, mayHoldDev: true }, devDays: 30, connections, ...over });
+  const dev = (state, expiresAt = ENDS) => ({ state, expiresAt });
+  const liveConn = (over = {}) => conn({ levels: [{ level: 'read', expiresAt: null }, { level: 'dev', expiresAt: ENDS }], dev: dev('live'), ...over });
+  const devBox = (p, i = 0) => p.boxes()[i].querySelector('.dev');
+  const devState = (p, i = 0) => devBox(p, i).querySelector('.state').textContent;
+  const btn = (p, text, i = 0) => [...p.boxes()[i].querySelectorAll('button')].find((b) => b.textContent === text && !b.hidden && !(b.closest('[hidden]')));
+  const shown = (p, i = 0) => [...p.boxes()[i].querySelectorAll('button')].filter((b) => !b.hidden && !b.closest('[hidden]')).map((b) => b.textContent);
+  const apiError = (status, code, message) => Object.assign(new Error(message || `HTTP ${status}`), { name: 'ApiError', status, body: code ? { status: 'error', code, message } : { status: 'error', message } });
+  const gets = (p) => p.calls.filter((c) => c.method === 'GET').length;
+  const TYPED = 'a-typed-word';                                  // what the person types; no account's password
+  const field = (p, i = 0) => devBox(p, i).querySelector('.devPw');
+  /** Type into the panel's password field, then click its submit button — the rendered controls. */
+  const yesWith = async (p, label, typed = TYPED, i = 0) => { field(p, i).value = typed; await p.click(btn(p, label, i)); };
+
+  test('the mobile survey\'s fixture draws what its devask step clicks: one developer block, Renew first, the question with "Yes, renew" and "Not now"', async () => {
+    // scripts/mobile-survey/survey.js, state panel:mcpConnectionsDiv:devask — the survey is not run by jest; its selectors are, here.
+    const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/fixtures/api/mcp-oauth/connections.json'), 'utf8'));
+    const survey = fs.readFileSync(path.join(__dirname, '../scripts/mobile-survey/survey.js'), 'utf8');
+    for (const sel of ["document.querySelector('#list .dev .row button').click()", "document.querySelector('#list .dev .devAsk')", "b.textContent === 'Yes, renew'", "b.textContent === 'Not now'", "'panel:mcpConnectionsDiv:devask'"]) expect([sel, survey.split(sel).length - 1]).toEqual([sel, 1]);
+    const p = await page({ get: fixture });
+    expect(p.boxes()).toHaveLength(4);
+    expect(p.d.querySelectorAll('#list .dev')).toHaveLength(1);
+    const first = p.d.querySelector('#list .dev .row button');
+    expect(first.textContent).toBe('Renew for 30 days');
+    expect(p.d.querySelectorAll('#list .dev .row button').length).toBeGreaterThanOrEqual(2);   // the step's own check before its click
+    expect(p.d.querySelector('#list .dev .devAsk')).toBeNull();                               // not in the document until asked for
+    await p.click(first);
+    const ask = p.d.querySelector('#list .dev .devAsk');
+    expect(ask.hidden).toBe(false);
+    expect([...ask.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Yes, renew', 'Not now']);
+    await p.click([...ask.querySelectorAll('button')].find((b) => b.textContent === 'Not now'));
+    expect(p.d.querySelector('#list .dev .devAsk')).toBeNull();
+    // and the step after it still finds its End button
+    expect(p.d.querySelector('#list .conn button.end')).not.toBeNull();
+    expect(p.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+  });
+
+  test('the wording shown before the tick is the design\'s consent text for the level, word for word', () => {
+    expect(SCRIPT).toContain(`const DEV_OFFER = '${OFFER.replace("'", "\\'")}';`);
+    expect(SCRIPT).toContain(`const DEV_TERMS = '${TERMS}';`);
+    const row = DESIGN.split('\n').find((l) => l.startsWith('| `dev` |'));
+    expect(row).toContain(`"${OFFER} ${TERMS}"`);
+    // and it says, plainly, the four things a person must know before saying yes
+    const said = `${OFFER} ${TERMS}`;
+    for (const part of ['the whole database', 'audit logs', 'AI call records', 'everyone\'s Casey chats', 'read, write and delete scratch notes in any namespace', '30 days', 'remove it here at any time']) expect([part, said.includes(part)]).toEqual([part, true]);
+  });
+
+  test('a person who may not hold the level sees no control of it at all — whatever the rows, the role on the page, or a near-miss of the server\'s word', async () => {
+    const rows = [conn(), liveConn({ id: 39 }), conn({ id: 38, dev: dev('lapsed') }), conn({ id: 37, dev: dev('removed') })];
+    for (const me of [
+      { userId: 7, superuser: false }, { userId: 7, superuser: true }, { userId: 7, superuser: true, mayHoldDev: false },
+      { userId: 7, superuser: true, mayHoldDev: 'true' }, { userId: 7, superuser: true, mayHoldDev: 1 }, { userId: 7, superuser: true, mayHoldDev: {} },
+    ]) {
+      const p = await page({ get: answer({ me, devDays: 30, connections: rows, ...(me.superuser ? { settings: JSON.parse(JSON.stringify(SETTINGS)) } : {}) }) });
+      expect(p.boxes()).toHaveLength(4);
+      expect([me, p.d.querySelectorAll('.dev, .devAsk').length]).toEqual([me, 0]);
+      const texts = [...p.d.querySelectorAll('#list button')].map((b) => b.textContent);
+      expect(texts).toEqual(['End this connection', 'Keep it', 'Yes, end it', 'End this connection', 'Keep it', 'Yes, end it', 'End this connection', 'Keep it', 'Yes, end it', 'End this connection', 'Keep it', 'Yes, end it']);
+      expect(p.E('list').textContent).not.toMatch(/Add developer tools|Renew for|Remove developer tools|scratch notes/);
+      expect(p.calls).toHaveLength(1);
+    }
+  });
+
+  test('each state of the level on one\'s own working connection: never on, removed, on, ran out, ran out with no date', async () => {
+    const p = await page({ get: holder([conn(), conn({ id: 40, dev: dev('removed') }), liveConn({ id: 39 }), conn({ id: 38, dev: dev('lapsed', '2026-12-01T10:00:00.000Z') }), conn({ id: 37, dev: dev('lapsed', null) }), conn({ id: 36, dev: dev('something_new') })]) });
+    const when = (v) => new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    expect([0, 1, 2, 3, 4, 5].map((i) => [devState(p, i), devBox(p, i).querySelector('.state').className, shown(p, i)])).toEqual([
+      ['Developer tools: off', 'state off', ['Add developer tools', 'End this connection']],
+      ['Developer tools: off', 'state off', ['Add developer tools', 'End this connection']],
+      [`Developer tools: on until ${when(ENDS)}`, 'state', ['Renew for 30 days', 'Remove developer tools', 'End this connection']],
+      [`Developer tools: ran out ${when('2026-12-01T10:00:00.000Z')}`, 'state off', ['Renew for 30 days', 'End this connection']],
+      ['Developer tools: no longer on', 'state off', ['Renew for 30 days', 'End this connection']],
+      ['Developer tools: off', 'state off', ['Add developer tools', 'End this connection']],
+    ]);
+    expect(p.boxes()[2].textContent).toContain(`May: Look things up, Developer tools (until ${when(ENDS)})`);
+    expect(p.boxes()[3].textContent).toContain('May: Look things up');
+    expect(p.boxes()[3].textContent).not.toContain('May: Look things up, Developer');
+    expect(p.calls).toHaveLength(1);                             // drawing asks nothing
+    // drawing the list puts NO password field, no form and no username input in the document — for any state of the level
+    expect(p.d.querySelectorAll('.dev')).toHaveLength(6);
+    expect(p.d.querySelectorAll('input[type="password"], form, input[autocomplete="username"], .devAsk').length).toBe(0);
+  });
+
+  test('the password form is in the document only while the person has it open: none after the list draws; exactly one after Add / Renew — new-password, its own username filled then; none after Not now, and none of an old one after success', async () => {
+    const p = await page({ get: holder([conn({ username: 'root.person' }), liveConn({ id: 40, username: 'root.person' })]), send: () => ({ status: 'ok', grant: 41, level: 'dev', expiresAt: ENDS, renewed: false }) });
+    const fields = () => [...p.d.querySelectorAll('input[type="password"]')];
+    expect(fields()).toEqual([]);
+    const opener = btn(p, 'Add developer tools');
+    await p.click(opener);
+    await p.click(opener);                                       // a second click (the button is hidden by then) makes no second form
+    expect(fields()).toHaveLength(1);
+    const form = fields()[0].closest('form.devAsk');
+    expect([form.hidden, form.parentNode === devBox(p), fields()[0].getAttribute('autocomplete'), fields()[0].value]).toEqual([false, true, 'new-password', '']);
+    const user = form.querySelector('input[autocomplete="username"]');
+    expect([user.hidden, user.value, p.d.querySelectorAll('input[autocomplete="username"]').length]).toEqual([true, 'root.person', 1]);
+    await p.click(btn(p, 'Not now'));
+    expect([fields().length, form.isConnected, p.d.querySelectorAll('form, input[autocomplete="username"]').length]).toEqual([0, false, 0]);
+    // the other connection's Renew: its own one form, and only that one
+    await p.click(btn(p, 'Renew for 30 days', 1));
+    expect([fields().length, fields()[0].closest('.dev') === devBox(p, 1)]).toEqual([1, true]);
+    await p.click(btn(p, 'Not now', 1));
+    // opened again and sent: after success the document holds none, and the form that was used is out of it
+    await p.click(btn(p, 'Add developer tools'));
+    const used = fields()[0];
+    expect(used).not.toBe(form.querySelector('.devPw'));          // a fresh clone each time
+    await yesWith(p, 'Yes, turn them on');
+    expect(devState(p)).toMatch(/^Developer tools: on until /);
+    expect([fields().length, used.isConnected, used.value]).toEqual([0, false, '']);
+  });
+
+  test('a refusal that reads the list again (the page was out of date) takes the form out with it; one that leaves the panel open keeps exactly that one', async () => {
+    const stale = await page({ get: holder([conn()]), send: () => { throw apiError(409, 'connection_lapsed', 'x'); } });
+    await stale.click(btn(stale, 'Add developer tools'));
+    await yesWith(stale, 'Yes, turn them on');
+    expect([gets(stale), stale.d.querySelectorAll('input[type="password"], form').length]).toEqual([2, 0]);
+    const wrong = await page({ get: holder([conn()]), send: () => { throw apiError(403, 'bad_password', 'x'); } });
+    await wrong.click(btn(wrong, 'Add developer tools'));
+    await yesWith(wrong, 'Yes, turn them on');
+    expect([gets(wrong), wrong.d.querySelectorAll('input[type="password"]').length, wrong.d.querySelectorAll('form').length]).toEqual([1, 1, 1]);
+  });
+
+  test('no control on a connection that is not one\'s own, has ended, or no longer works', async () => {
+    const p = await page({ get: holder([
+      liveConn({ id: 50, userId: 9, username: 'other.root' }),
+      liveConn({ id: 49, endedAt: '2026-12-21T09:00:00.000Z', endedReason: 'user', live: false }),
+      liveConn({ id: 48, live: false }),
+      liveConn({ id: 47, live: false, lapsed: true }),
+      liveConn({ id: 46 }),
+    ], { everyone: true }) });
+    expect(p.boxes().map((b) => b.querySelectorAll('.dev').length)).toEqual([0, 0, 0, 0, 1]);
+    expect(p.boxes()[0].textContent).toContain('Whose: other.root');
+  });
+
+  test('adding: what it opens is shown first and nothing is sent; "Not now" backs out; yes posts the connection\'s NUMBER and the page repaints from the answer', async () => {
+    const p = await page({ get: holder([conn(), conn({ id: 40 })]), send: (path) => (path === '/api/mcp-oauth/consent-dev' ? { status: 'ok', grant: 41, level: 'dev', expiresAt: ENDS, renewed: false } : null) });
+    const ask = () => devBox(p).querySelector('.devAsk');
+    expect(ask()).toBeNull();
+    await p.click(btn(p, 'Add developer tools'));
+    expect(ask().hidden).toBe(false);
+    expect([...ask().querySelectorAll('p')].map((n) => n.textContent)).toEqual([OFFER, TERMS, 'Your password is asked for each time. You and IT are emailed each time it is turned on or renewed.']);
+    expect(ask().querySelector('label.pwLabel').textContent.trim()).toBe('Your YisraCase password');
+    expect(ask().querySelector('label.pwLabel').contains(field(p))).toBe(true);
+    expect(shown(p)).toEqual(['Yes, turn them on', 'Not now', 'End this connection']);
+    expect(p.calls).toHaveLength(1);
+
+    await p.click(btn(p, 'Not now'));
+    expect([ask(), shown(p)]).toEqual([null, ['Add developer tools', 'End this connection']]);
+    expect(p.calls).toHaveLength(1);
+
+    await p.click(btn(p, 'Add developer tools'));
+    await yesWith(p, 'Yes, turn them on');
+    expect(p.calls.slice(1)).toEqual([{ p: '/api/mcp-oauth/consent-dev', method: 'POST', body: { grant: 41, password: TYPED } }]);   // a number, the password as typed, and no second read of the list
+    expect(typeof p.calls[1].body.grant).toBe('number');
+    const when = new Date(ENDS).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    expect([devState(p), shown(p)]).toEqual([`Developer tools: on until ${when}`, ['Renew for 30 days', 'Remove developer tools', 'End this connection']]);
+    expect(p.boxes()[0].textContent).toContain(`May: Look things up, Developer tools (until ${when})`);
+    expect([p.E('status').textContent, p.E('status').className]).toEqual([`Developer tools are on for this connection until ${when}.`, 'status']);
+    expect([devState(p, 1), shown(p, 1)]).toEqual(['Developer tools: off', ['Add developer tools', 'End this connection']]);   // the other connection is untouched
+  });
+
+  test('renewing a live level, and one that ran out: the same question, its own words on the button, the new date from the answer', async () => {
+    const LATER = '2027-02-20T15:00:00.000Z';
+    const when = (v) => new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    for (const start of [liveConn(), conn({ dev: dev('lapsed', '2026-12-01T10:00:00.000Z') })]) {
+      const p = await page({ get: holder([start]), send: () => ({ status: 'ok', grant: 41, level: 'dev', expiresAt: LATER, renewed: true }) });
+      await p.click(btn(p, 'Renew for 30 days'));
+      expect(shown(p)).toEqual(['Yes, renew', 'Not now', 'End this connection']);
+      expect(devBox(p).querySelector('.devAsk').textContent).toContain(OFFER);
+      await yesWith(p, 'Yes, renew');
+      expect(p.calls.slice(1)).toEqual([{ p: '/api/mcp-oauth/consent-dev', method: 'POST', body: { grant: 41, password: TYPED } }]);
+      expect(devState(p)).toBe(`Developer tools: on until ${when(LATER)}`);
+      expect((p.boxes()[0].textContent.match(/Developer tools \(until/g) || []).length).toBe(1);     // listed once, with the new date
+      expect(p.boxes()[0].textContent).toContain(`Developer tools (until ${when(LATER)})`);
+    }
+  });
+
+  // Every refusal POST /api/mcp-oauth/consent-dev can answer, from its source: consentGate's, the handler's, the service's.
+  const REFUSALS = [
+    [400, 'password_required', 'Enter your password to turn developer tools on.', false],
+    [403, 'bad_password', 'That is not your current password. Developer tools were not turned on.', false],
+    [403, 'dev_not_allowed', 'Your account may not use developer tools.', true],
+    [403, 'reset_address', 'Developer tools cannot be turned on while your forgotten-password link is emailed to an address YisraCase itself reads. Add a recovery address under My Settings → Password recovery, then try again.', false],
+    [404, 'not_found', 'This connection was not found among yours.', true],
+    [409, 'connection_ended', 'This connection has ended. Connect the AI app again, then add developer tools.', true],
+    [409, 'connection_lapsed', 'This connection no longer works. Connect the AI app again, then add developer tools.', true],
+    [409, 'wrong_host', 'This connection was made on another YisraCase address. Open YisraCase there to add developer tools.', false],
+    [403, 'sign_in_again', 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then try again.', false],
+    [403, 'not_authorized', 'Your account may not connect an AI app.', false],
+    [403, 'not_open_yet', 'Connecting an AI app is not open to your account yet.', false],
+    [403, 'login_required', 'Sign in to YisraCase as yourself to add developer tools.', false],
+    [403, 'not_as_someone_else', 'Developer tools cannot be added while you are viewing as someone else. Sign in as yourself.', false],
+    [429, 'slow_down', 'Too many tries. Wait 15 minutes, then try again.', false],                             // the password's budget (lib/ownPassword.js)
+    [429, 'slow_down', 'Too many tries. Wait a minute.', false, 'Too many tries. Wait a minute.'],              // the consent routes' own limit, told apart by its sentence
+    [400, 'bad_request', 'Developer tools are not offered right now.', false],
+    [404, null, 'The AI connector is turned off, so developer tools cannot be added.', false],                  // the consent routes while the switch is off
+    [500, null, 'the server\'s own words', false],
+    [403, 'a_code_from_the_future', 'the server\'s own words', false],
+    [403, 'constructor', 'the server\'s own words', false],                                                      // a code is looked up as a key of the page's own table only
+  ];
+  test.each(REFUSALS)('refused %i %s → "%s"', async (status, code, sentence, reread, said = 'the server\'s own words') => {
+    const p = await page({ get: holder([conn()]), send: () => { throw apiError(status, code, said); } });
+    await p.click(btn(p, 'Add developer tools'));
+    const yes = btn(p, 'Yes, turn them on');
+    const typedInto = field(p);
+    await yesWith(p, 'Yes, turn them on');
+    expect(p.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+    expect(typedInto.value).toBe('');                            // emptied, whatever the answer
+    expect([p.E('status').textContent, p.E('status').className]).toEqual([sentence, 'status err']);
+    expect(gets(p)).toBe(reread ? 2 : 1);                        // what the page showed was out of date: it reads the list again
+    if (!reread) expect([yes.disabled, devState(p)]).toEqual([false, 'Developer tools: off']);
+    expect(p.d.querySelectorAll('.dev .state:not(.off)').length).toBe(0);     // nothing reads as on
+  });
+
+  test('every code the route\'s source can answer has a sentence on the page', () => {
+    const route = fs.readFileSync(path.join(__dirname, '../routes/api.mcpOauthConsent.js'), 'utf8');
+    const from = route.indexOf('async function consentGate(');
+    const gate = route.slice(from, route.indexOf('\n}\n', from));
+    const handler = route.slice(route.indexOf("router.post('/api/mcp-oauth/consent-dev'"));
+    const codes = [...new Set([...(gate + handler).matchAll(/fail\(res, \d+, '([a-z_]+)'/g)].map((m) => m[1]))].sort();
+    expect(handler).not.toMatch(/code: '/);                      // no answer of the handler is written any other way
+    expect(codes).toEqual(['bad_password', 'bad_request', 'connection_ended', 'connection_lapsed', 'dev_not_allowed', 'login_required', 'not_as_someone_else', 'not_authorized', 'not_found', 'not_open_yet', 'password_required', 'reset_address', 'sign_in_again', 'slow_down', 'wrong_host']);
+    expect([...new Set(REFUSALS.map((r) => r[1]).filter((c) => codes.includes(c)))].sort()).toEqual(codes);
+    const table = /const DEV_REFUSED = \{([\s\S]*?)\n {2}\};/.exec(SCRIPT)[1];
+    expect([...table.matchAll(/^ {4}([a-z_]+): '/gm)].map((m) => m[1]).sort()).toEqual(codes);
+  });
+
+  test('an answer that is not the one asked for is not believed: nothing reads as on', async () => {
+    for (const out of [null, { status: 'ok' }, { status: 'ok', grant: 40, level: 'dev', expiresAt: ENDS }, { status: 'ok', grant: 41, level: 'read', expiresAt: ENDS }, { status: 'error', grant: 41, level: 'dev' }, { status: 'ok', grant: '41', level: 'dev', expiresAt: ENDS }]) {
+      const p = await page({ get: holder([conn()]), send: () => out });
+      await p.click(btn(p, 'Add developer tools'));
+      await yesWith(p, 'Yes, turn them on');
+      expect([out, p.E('status').textContent, p.E('status').className, devState(p)]).toEqual([out, 'It could not be turned on.', 'status err', 'Developer tools: off']);
+    }
+  });
+
+  describe('the password is typed in the panel\'s own form, each time', () => {
+    const OK = { status: 'ok', grant: 41, level: 'dev', expiresAt: ENDS, renewed: false };
+
+    test('the form\'s submit event sends it (Enter in the field): one POST with the connection\'s number and the password as typed; the page shows the level on', async () => {
+      const p = await page({ get: holder([conn()]), send: () => OK });
+      await p.click(btn(p, 'Add developer tools'));
+      const form = devBox(p).querySelector('form.devAsk');
+      const typedInto = field(p);
+      typedInto.value = TYPED;
+      const ev = new p.w.Event('submit', { bubbles: true, cancelable: true });
+      form.dispatchEvent(ev);
+      await settle();
+      expect(ev.defaultPrevented).toBe(true);                    // the page never navigates
+      expect(p.calls.slice(1)).toEqual([{ p: '/api/mcp-oauth/consent-dev', method: 'POST', body: { grant: 41, password: TYPED } }]);
+      expect(typedInto.value).toBe('');
+      expect(devState(p)).toMatch(/^Developer tools: on until /);
+      expect(p.d.querySelectorAll('input[type="password"]').length).toBe(0);     // and the form is out of the document
+    });
+
+    test('nothing typed: nothing is sent, and the page says to enter it', async () => {
+      const p = await page({ get: holder([conn()]), send: () => OK });
+      await p.click(btn(p, 'Add developer tools'));
+      await yesWith(p, 'Yes, turn them on', '');
+      expect(p.calls).toHaveLength(1);
+      expect([p.E('status').textContent, p.E('status').className, devState(p)]).toEqual(['Enter your password to turn developer tools on.', 'status err', 'Developer tools: off']);
+    });
+
+    test('the field is emptied the moment the request is made — before any answer — and again when the panel closes or opens', async () => {
+      let answer; const waiting = new Promise((r) => { answer = r; });
+      let atSend = null;
+      const p = await page({ get: holder([conn()]), apiSend: async () => { await settle(); atSend = field(p).value; return waiting; } });
+      await p.click(btn(p, 'Add developer tools'));
+      await yesWith(p, 'Yes, turn them on');
+      expect([field(p).value, atSend]).toEqual(['', '']);       // empty while the server has not answered
+      answer(OK); await settle();
+      // closing and opening
+      const q = await page({ get: holder([conn()]), send: () => OK });
+      await q.click(btn(q, 'Add developer tools'));
+      const first = field(q);
+      first.value = TYPED;
+      await q.click(btn(q, 'Not now'));
+      expect([first.value, first.isConnected, field(q)]).toEqual(['', false, null]);   // emptied, then out of the document
+      await q.click(btn(q, 'Add developer tools'));
+      expect([field(q).value, field(q) === first]).toEqual(['', false]);
+      expect(q.calls).toHaveLength(1);
+    });
+
+    test('a wrong password: said so, the field emptied, the button usable, nothing reads as on — and the next try sends only what is typed then', async () => {
+      let n = 0;
+      const p = await page({ get: holder([conn()]), apiSend: async () => { n += 1; if (n === 1) throw apiError(403, 'bad_password', 'That is not your current password.'); return OK; } });
+      await p.click(btn(p, 'Add developer tools'));
+      await yesWith(p, 'Yes, turn them on', 'a-first-try');
+      expect([p.E('status').textContent, field(p).value, btn(p, 'Yes, turn them on').disabled, devState(p)]).toEqual(['That is not your current password. Developer tools were not turned on.', '', false, 'Developer tools: off']);
+      await yesWith(p, 'Yes, turn them on', 'a-second-try');
+      expect(p.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ grant: 41, password: 'a-first-try' }, { grant: 41, password: 'a-second-try' }]);
+      expect(devState(p)).toMatch(/^Developer tools: on until /);
+    });
+
+    // The shell's real apiSend (public/index.html), lifted: the page no longer leans on its password dialog for this.
+    const vm = require('vm');
+    const SHELL = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+    const head = 'async function apiSend(';
+    function lifted() {
+      const i = SHELL.indexOf(head); expect(SHELL.split(head).length).toBe(2);
+      const indent = SHELL.slice(SHELL.lastIndexOf('\n', i) + 1, i);
+      return SHELL.slice(i, SHELL.indexOf(`\n${indent}}\n`, i) + indent.length + 2);
+    }
+    const res = (status, body) => ({ status, ok: status < 400, statusText: '', headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body), clone() { return this; } });
+    function shell(answerOf) {
+      const sent = []; const asked = [];
+      const ctx = vm.createContext({
+        console, URLSearchParams, setTimeout, Date, JSON, Error,
+        window: { AUTH_STATE: { jwt: 'made-up-session' } }, isJwtExpired: () => false, activeViewAs: () => null, loginBlocking: async () => { throw new Error('a re-login was asked for'); },
+        getSuElevToken: () => null,
+        elevateBlocking: async () => { asked.push(1); return null; },
+        fetch: async (url, o) => { sent.push({ url, method: o.method, body: o.body, elev: o.headers['X-SU-Elevation'] || null }); return answerOf(JSON.parse(o.body)); },
+      });
+      vm.runInContext(lifted(), ctx);
+      return { apiSend: (...a) => ctx.apiSend(...a), sent, asked };
+    }
+
+    test('through the shell\'s real apiSend: ONE request carrying the password, the shell\'s own password dialog never opened — right or wrong', async () => {
+      for (const [typed, status, body, state] of [
+        [TYPED, 200, OK, /^Developer tools: on until /],
+        ['a-wrong-word', 403, { status: 'error', code: 'bad_password', message: 'That is not your current password.' }, /^Developer tools: off$/],
+        [TYPED, 429, { status: 'error', code: 'slow_down', message: 'Too many tries. Wait 15 minutes.' }, /^Developer tools: off$/],
+      ]) {
+        const s = shell(() => res(status, body));
+        const p = await page({ get: holder([conn()]), apiSend: s.apiSend });
+        await p.click(btn(p, 'Add developer tools'));
+        const typedInto = field(p);
+        await yesWith(p, 'Yes, turn them on', typed);
+        for (let i = 0; i < 5; i++) await settle();
+        expect(s.sent).toEqual([{ url: '/api/mcp-oauth/consent-dev', method: 'POST', body: JSON.stringify({ grant: 41, password: typed }), elev: null }]);
+        expect(s.asked).toEqual([]);
+        expect(devState(p)).toMatch(state);
+        expect(typedInto.value).toBe('');
+      }
+    });
+
+    test('the source: one password field, in a real form with its own hidden username input; the value goes into the one call and is kept nowhere', () => {
+      const tpl = /<template id="devAskTpl">([\s\S]*?)<\/template>/.exec(HTML)[1];
+      expect(tpl).toMatch(/^\s*<form class="devAsk" hidden novalidate>[\s\S]*<\/form>\s*$/);
+      expect((tpl.match(/<input\b/g) || []).length).toBe(2);
+      expect(tpl).toContain('<input type="text" class="devUser" autocomplete="username" hidden>');
+      expect(tpl).toContain('<input type="password" class="devPw" autocomplete="new-password" maxlength="1024">');   // the browser is asked not to fill it
+      expect(HTML).not.toMatch(/current-password/);
+      expect(tpl.indexOf('autocomplete="username"')).toBeLessThan(tpl.indexOf('type="password"'));
+      expect(tpl).toContain('<button type="submit" class="go devYes"></button>');
+      expect(HTML.replace(tpl, '')).not.toMatch(/type=["']?password|<form\b/);
+      expect(HTML).not.toMatch(/Swal\.|prompt\(/);
+      expect((SCRIPT.match(/consent-dev/g) || []).length).toBe(2);                 // the comment of its table, and the one call
+      expect(SCRIPT).toContain("const asked = P.apiSend('/api/mcp-oauth/consent-dev', 'POST', { grant: id, password: field.value });\n      field.value = '';\n      const r = await asked;");
+      expect((SCRIPT.match(/field\.value/g) || []).length).toBe(3);                // the empty check, the call, the emptying — read into nothing else
+      expect((SCRIPT.match(/pw\.value/g) || []).length).toBe(1);                   // emptied on "Not now", as the form leaves the document
+      expect(SCRIPT).toContain("ask.querySelector('.devNo').addEventListener('click', () => { pw.value = ''; ask.remove(); row.hidden = false; });");
+      expect((SCRIPT.match(/devAskTpl/g) || []).length).toBe(2);                   // cloned in ONE place — inside the Add / Renew click (and named in its comment)
+      expect(SCRIPT).toMatch(/open\.addEventListener\('click', \(\) => \{\n {6}if \(box\.querySelector\('\.devAsk'\)\) return;\n {6}const ask = E\('devAskTpl'\)\.content\.firstElementChild\.cloneNode\(true\);/);
+      expect(SCRIPT).toContain("ask.addEventListener('submit', (ev) => { ev.preventDefault(); addDevTools(c.id, yes, pw); });");
+      expect(SCRIPT).not.toMatch(/fetch\(|XMLHttpRequest|X-SU-Elevation|elevat|sessionStorage|localStorage/);
+    });
+  });
+
+  test('removing: one click, no question, no password — posts to that connection\'s own route and repaints from the answer', async () => {
+    const p = await page({ get: holder([liveConn(), liveConn({ id: 40 })]), send: (path) => ({ status: 'ok', id: Number(/connections\/(\d+)\//.exec(path)[1]), level: 'dev', already: false }) });
+    await p.click(btn(p, 'Remove developer tools'));
+    expect(p.calls.slice(1)).toEqual([{ p: '/api/mcp-oauth/connections/41/levels/dev/remove', method: 'POST', body: {} }]);   // and no second read of the list
+    expect([devState(p), shown(p)]).toEqual(['Developer tools: off', ['Add developer tools', 'End this connection']]);
+    expect(p.boxes()[0].textContent).toContain('May: Look things up');
+    expect(p.boxes()[0].textContent).not.toContain('Developer tools (until');
+    expect([p.E('status').textContent, p.E('status').className]).toEqual(['Developer tools are off for this connection. The rest of it still works.', 'status']);
+    expect(p.boxes()[0].querySelector('.state').textContent).toBe('Connected');                // the connection itself goes on
+    expect(devState(p, 1)).toMatch(/^Developer tools: on until /);                             // the other one is untouched
+  });
+
+  test('removing refused: not on any more → said, and the list is read again; anything else → the server\'s words, the button usable; a wrong answer is not believed', async () => {
+    const gone = await page({ get: holder([liveConn()]), send: () => { throw apiError(404, 'not_found', 'No such connection or level.'); } });
+    await gone.click(btn(gone, 'Remove developer tools'));
+    expect([gone.E('status').textContent, gone.E('status').className, gets(gone)]).toEqual(['Developer tools were not on for this connection.', 'status err', 2]);
+
+    const slow = await page({ get: holder([liveConn()]), send: () => { throw apiError(429, 'slow_down', 'Too many tries. Wait a minute.'); } });
+    const b = btn(slow, 'Remove developer tools');
+    await slow.click(b);
+    expect([slow.E('status').textContent, slow.E('status').className, gets(slow), b.disabled, devState(slow).slice(0, 25)]).toEqual(['Too many tries. Wait a minute.', 'status err', 1, false, 'Developer tools: on until']);
+
+    for (const out of [null, { status: 'ok', id: 40, level: 'dev' }, { status: 'ok', id: 41, level: 'read' }]) {
+      const odd = await page({ get: holder([liveConn()]), send: () => out });
+      await odd.click(btn(odd, 'Remove developer tools'));
+      expect([out, odd.E('status').textContent, devState(odd).slice(0, 25)]).toEqual([out, 'They could not be removed.', 'Developer tools: on until']);
+    }
+  });
+
+  test('labels and hints by class, handlers by listener: no inline font or colour, no handler a document member could shadow', () => {
+    const added = SCRIPT.slice(SCRIPT.indexOf('function drawDevTools('), SCRIPT.indexOf('function draw() {'));
+    expect(added).not.toMatch(/\.style\b|style=|color:|font-/);
+    expect(HTML).not.toMatch(/\son[a-z]+\s*=/i);
+    const { JSDOM: J } = require('jsdom');
+    const doc = new J('<!DOCTYPE html><form></form>').window.document;
+    for (const name of ['drawDevTools', 'addDevTools', 'removeDevTools']) {
+      expect(SCRIPT).toContain(`function ${name}(`);
+      expect([name, name in doc, name in doc.createElement('button'), name in doc.querySelector('form')]).toEqual([name, false, false, false]);
+    }
   });
 });

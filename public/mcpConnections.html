@@ -19,7 +19,21 @@
     - no inline handlers — listeners only;
     - it acts only when the shell is the top window;
     - ending a connection takes a second click in another place: "Keep it" is the button
-      that appears under the pointer.
+      that appears under the pointer;
+    - the developer tools (the `dev` level, §5): their controls are drawn only
+      when the SERVER says this person may hold them (me.mayHoldDev), only on
+      one's own working connection. Turning them on or renewing shows what
+      they open and asks for the person's password in the same panel, each
+      time: the password goes in that one request (consent-dev, through the
+      shell's apiSend) and nowhere else — the field is emptied after every
+      try. The password is typed each time; the browser is asked not to
+      fill it (autocomplete="new-password"), and the form is in the document
+      only while the person has it open: cloned from the template below on
+      the Add / Renew click, its username input filled then, and removed on
+      "Not now", on success and on a refusal that redraws the list. The field
+      is CONTAINED (CLAUDE.md, the password rule;
+      tests/passwordAutofill.test.js): a real form with its own hidden
+      username input. Removing asks nothing. Both repaint from the answer.
 -->
 <style>
   body { margin: 0; padding: 16px; background: var(--page-bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px; line-height: 1.45; }
@@ -36,6 +50,11 @@
   .facts { margin: 8px 0 0; font-size: 14px; }
   .facts div { margin: 2px 0; }
   .stop { border: 1px solid var(--danger); border-radius: 6px; padding: 10px 12px; margin: 14px 0 0; }
+  .dev { border-top: 1px solid var(--border); margin: 12px 0 0; padding: 10px 0 0; font-size: 14px; }
+  .devAsk { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 12px; margin: 10px 0 0; }
+  .devAsk[hidden] { display: none; }
+  .pwLabel { display: block; margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+  .pwLabel input { display: block; width: 100%; max-width: 320px; box-sizing: border-box; min-height: var(--ctl-h-lg, 40px); margin: 4px 0 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page-bg); color: var(--text); font-size: 15px; font-weight: 400; }
   .pick { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
   .pick input { margin-top: 3px; flex: 0 0 auto; width: auto; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
@@ -62,6 +81,26 @@
 
   <div class="status" id="status" role="status" aria-live="polite"></div>
 </div>
+
+<!-- The developer tools' question. Not in the document until the person asks (drawDevTools clones it on the Add /
+     Renew click and removes it when the panel closes). A real form:
+     the password field's own username input sits inside it, so a password manager pairs the two and
+     reaches nothing else on the page. -->
+<template id="devAskTpl">
+  <form class="devAsk" hidden novalidate>
+    <p class="devOffer"></p>
+    <p class="devTerms"></p>
+    <input type="text" class="devUser" autocomplete="username" hidden>
+    <label class="pwLabel">Your YisraCase password
+      <input type="password" class="devPw" autocomplete="new-password" maxlength="1024">
+    </label>
+    <p class="muted devNote"></p>
+    <div class="row">
+      <button type="submit" class="go devYes"></button>
+      <button type="button" class="devNo">Not now</button>
+    </div>
+  </form>
+</template>
 
 <div class="card" id="settings" hidden>
   <h1>The connector</h1>
@@ -112,7 +151,35 @@
     refresh_reuse: 'ended for safety: an old key was used again',
     jwt_version: 'ended when everyone was signed out',
   };
-  const LEVEL_WORDS = { read: 'Look things up', write: 'Make changes', send: 'Send messages', dev: 'Developer' };
+  const LEVEL_WORDS = { read: 'Look things up', write: 'Make changes', send: 'Send messages', dev: 'Developer tools' };
+
+  // What the developer tools open — the consent wording of ref/MCP_OAUTH_DESIGN.md §5, word for word
+  // (tests/mcpConnectionsPane.test.js holds the two together).
+  const DEV_OFFER = 'Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone\'s Casey chats included — and the scratch notes, which it can also write.';
+  const DEV_TERMS = 'It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time.';
+
+  // Every refusal POST /api/mcp-oauth/consent-dev can answer (routes/api.mcpOauthConsent.js), by its code.
+  const DEV_REFUSED = {
+    password_required: 'Enter your password to turn developer tools on.',
+    bad_password: 'That is not your current password. Developer tools were not turned on.',
+    dev_not_allowed: 'Your account may not use developer tools.',
+    reset_address: 'Developer tools cannot be turned on while your forgotten-password link is emailed to an address YisraCase itself reads. Add a recovery address under My Settings → Password recovery, then try again.',
+    not_found: 'This connection was not found among yours.',
+    connection_ended: 'This connection has ended. Connect the AI app again, then add developer tools.',
+    connection_lapsed: 'This connection no longer works. Connect the AI app again, then add developer tools.',
+    wrong_host: 'This connection was made on another YisraCase address. Open YisraCase there to add developer tools.',
+    sign_in_again: 'Your password has changed since you signed in. Sign out of YisraCase, sign in again, then try again.',
+    not_authorized: 'Your account may not connect an AI app.',
+    not_open_yet: 'Connecting an AI app is not open to your account yet.',
+    login_required: 'Sign in to YisraCase as yourself to add developer tools.',
+    not_as_someone_else: 'Developer tools cannot be added while you are viewing as someone else. Sign in as yourself.',
+    slow_down: 'Too many tries. Wait 15 minutes, then try again.',
+    bad_request: 'Developer tools are not offered right now.',
+  };
+  const DEV_NOTE = 'Your password is asked for each time. You and IT are emailed each time it is turned on or renewed.';
+  const DEV_SLOW = 'Too many tries. Wait a minute.';   // the consent routes' own limit; slow_down with any other message is the password's budget
+  const DEV_OFF = 'The AI connector is turned off, so developer tools cannot be added.';   // the consent routes are 404 while it is off
+  const DEV_STALE = ['dev_not_allowed', 'not_found', 'connection_ended', 'connection_lapsed'];                  // what the page shows is out of date: read the list again
 
   let state = null;          // the last answer of GET /api/mcp-oauth/connections
   let busy = false;
@@ -169,6 +236,8 @@
     fact(facts, 'On:', c.host);
     box.appendChild(facts);
 
+    if (state.me.mayHoldDev === true && c.userId === state.me.userId && !off) box.appendChild(drawDevTools(c));
+
     if (!c.endedAt) {
       const row = el('div', 'row');
       const end = el('button', 'end', 'End this connection');
@@ -187,6 +256,53 @@
       row.appendChild(end); row.appendChild(keep); row.appendChild(sure);
       box.appendChild(row);
     }
+    return box;
+  }
+
+  // The developer tools of one's own working connection: what state they are in, and the controls for it.
+  function drawDevTools(c) {
+    const dev = c.dev && typeof c.dev === 'object' ? c.dev : null;
+    const on = !!dev && dev.state === 'live';
+    const ranOut = !!dev && dev.state === 'lapsed';
+    const box = el('div', 'dev');
+    box.appendChild(el('div', on ? 'state' : 'state off',
+      on ? 'Developer tools: on until ' + (when(dev.expiresAt) || 'a date that could not be read')
+        : ranOut ? (when(dev.expiresAt) ? 'Developer tools: ran out ' + when(dev.expiresAt) : 'Developer tools: no longer on')
+          : 'Developer tools: off'));
+
+    const row = el('div', 'row');
+    const open = el('button', '', on || ranOut ? 'Renew for ' + state.devDays + ' days' : 'Add developer tools');
+    open.type = 'button';
+    row.appendChild(open);
+    let remove = null;
+    if (on) {
+      remove = el('button', '', 'Remove developer tools');
+      remove.type = 'button';
+      remove.addEventListener('click', () => removeDevTools(c.id, remove));
+      row.appendChild(remove);
+    }
+    box.appendChild(row);
+
+    // What it opens, and the password — asked here, each time. The form (#devAskTpl) is made and put in the
+    // document only now, on the person's click, and taken out again when the panel closes; a redraw of the
+    // list (success, or a refusal that reads the list again) drops it with its block.
+    open.addEventListener('click', () => {
+      if (box.querySelector('.devAsk')) return;
+      const ask = E('devAskTpl').content.firstElementChild.cloneNode(true);
+      const pw = ask.querySelector('.devPw');
+      const yes = ask.querySelector('.devYes');
+      ask.querySelector('.devOffer').textContent = DEV_OFFER;
+      ask.querySelector('.devTerms').textContent = DEV_TERMS;
+      ask.querySelector('.devNote').textContent = DEV_NOTE;
+      ask.querySelector('.devUser').value = c.username == null ? '' : String(c.username);   // one's own connection: the signed-in person's
+      yes.textContent = on || ranOut ? 'Yes, renew' : 'Yes, turn them on';
+      ask.querySelector('.devNo').addEventListener('click', () => { pw.value = ''; ask.remove(); row.hidden = false; });
+      ask.addEventListener('submit', (ev) => { ev.preventDefault(); addDevTools(c.id, yes, pw); });
+      ask.hidden = false;
+      row.hidden = true;
+      box.appendChild(ask);
+      pw.focus();
+    });
     return box;
   }
 
@@ -247,6 +363,59 @@
     } catch (e) {
       btn.disabled = false;
       say('status', (e && e.message) || 'It could not be ended. Try again.', true);
+    } finally { busy = false; }
+  }
+
+  const mine = (id) => state.connections.find((c) => c.id === id);
+
+  // Turn the developer tools on, or renew them, with the password typed in the panel. The field is emptied as
+  // the request is made — whatever its answer — and its value is held nowhere but in that request's body.
+  async function addDevTools(id, btn, field) {
+    if (busy) return;
+    if (!field.value) { say('status', DEV_REFUSED.password_required, true); field.focus(); return; }
+    busy = true; btn.disabled = true;
+    say('status', 'Asking…');
+    try {
+      const asked = P.apiSend('/api/mcp-oauth/consent-dev', 'POST', { grant: id, password: field.value });
+      field.value = '';
+      const r = await asked;
+      if (!r || r.status !== 'ok' || r.grant !== id || r.level !== 'dev') throw new Error('It could not be turned on.');
+      const c = mine(id);
+      c.dev = { state: 'live', expiresAt: r.expiresAt };
+      c.levels = c.levels.filter((l) => l.level !== 'dev').concat([{ level: 'dev', expiresAt: r.expiresAt }]);
+      draw();
+      say('status', 'Developer tools are on for this connection until ' + (when(r.expiresAt) || 'the date shown') + '.');
+    } catch (e) {
+      btn.disabled = false;
+      const code = e && e.body && typeof e.body.code === 'string' ? e.body.code : null;
+      const words = code === 'slow_down' && e.body.message === DEV_SLOW ? DEV_SLOW
+        : Object.prototype.hasOwnProperty.call(DEV_REFUSED, code) ? DEV_REFUSED[code]
+        : e && e.status === 404 ? DEV_OFF
+          : (e && e.message) || 'It could not be turned on. Try again.';
+      if (DEV_STALE.includes(code)) await load(state.everyone);
+      else if (field.isConnected) field.focus();
+      say('status', words, true);
+    } finally { busy = false; }
+  }
+
+  // Take them off: no password, and nothing else of the connection changes.
+  async function removeDevTools(id, btn) {
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    say('status', 'Removing…');
+    try {
+      const r = await P.apiSend('/api/mcp-oauth/connections/' + id + '/levels/dev/remove', 'POST', {});
+      if (!r || r.status !== 'ok' || r.id !== id || r.level !== 'dev') throw new Error('They could not be removed.');
+      const c = mine(id);
+      c.dev = { state: 'removed', expiresAt: c.dev ? c.dev.expiresAt : null };
+      c.levels = c.levels.filter((l) => l.level !== 'dev');
+      draw();
+      say('status', 'Developer tools are off for this connection. The rest of it still works.');
+    } catch (e) {
+      btn.disabled = false;
+      const gone = e && e.status === 404;
+      if (gone) await load(state.everyone);
+      say('status', gone ? 'Developer tools were not on for this connection.' : (e && e.message) || 'They could not be removed. Try again.', true);
     } finally { busy = false; }
   }
 

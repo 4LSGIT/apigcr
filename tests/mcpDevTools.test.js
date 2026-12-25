@@ -5,15 +5,16 @@
  * and the REAL gate (lib/auth.mcp.js → services/mcpOauthTokens.resolveAccess),
  * on a scripted database and a scripted read-only pool.
  *
- * THE LEVEL IS NOT OFFERED. lib/mcpLevels.js does not list `dev`, and the
- * first block here runs with the module AS IT IS: the tools do not exist for
+ * THE LEVEL IS OFFERED (P1c-3b: lib/mcpLevels.js lists `dev`), and every block
+ * but the first runs with that module AS IT IS. The first takes the level OFF
+ * the list by replacing lib/mcpLevels.isShipped inside jest's module registry
+ * (jest.spyOn) — the only way there is: the module has no setter and reads no
+ * setting or environment (tests/mcpDevLevel.test.js pins that) — and shows
+ * what a later edit to that one line would leave: the tools do not exist for
  * any connection — not in tools/list, not in whoami, and a call by name is
- * answered exactly like a tool that was never built. Every other block holds
- * the level shipped by replacing lib/mcpLevels.isShipped inside jest's module
- * registry (jest.spyOn) — the only way there is: the module has no setter and
- * reads no setting or environment (tests/mcpDevLevel.test.js pins that).
+ * answered exactly like a tool that was never built.
  *
- * WHAT IS LOCKED, with the level held shipped
+ * WHAT IS LOCKED, with the level shipped
  *   - the tools open only while the gate found the level LIVE on that request:
  *     the level's row live, AND the person may hold it now — both read on
  *     every call, so a role taken away closes the next call;
@@ -177,7 +178,9 @@ describe('the developer level\'s tools, through /mcp', () => {
   afterEach(async () => { jest.restoreAllMocks(); delete process.env.JWT_VERSION; await new Promise((r) => server.close(r)); });
 
   /** Hold the level shipped — in jest's registry only. */
-  const ship = () => jest.spyOn(levelsMod, 'isShipped').mockImplementation((l) => l === 'read' || l === 'dev');
+  // The level is shipped in the source: nothing is replaced, and the test would say so if that line changed.
+  const ship = () => { expect([levelsMod.isShipped('dev'), levelsMod.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'dev']]); };
+  const unship = () => jest.spyOn(levelsMod, 'isShipped').mockImplementation((l) => l === 'read');
 
   function send(body, { bearer = TOK.su } = {}) {
     return new Promise((resolve, reject) => {
@@ -198,7 +201,9 @@ describe('the developer level\'s tools, through /mcp', () => {
   const lastCall = () => db.calls[db.calls.length - 1];
 
   // ─────────────────────────────────────────────────────────────────────────
-  describe('as the code stands: the level is not offered', () => {
+  describe('were the level taken off the list: its tools do not exist', () => {
+    beforeEach(() => { unship(); });
+
     test('no developer tool is listed, for a connection whose row and person would both hold the level', async () => {
       expect(levelsMod.isShipped('dev')).toBe(false);
       expect((await list()).map((t) => t.name)).toEqual(READ_TOOLS);

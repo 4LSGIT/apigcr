@@ -12,8 +12,9 @@
  *                                              lists (stepped-up superuser)
  *   POST /api/mcp-oauth/connections/:id/levels/:level/remove
  *                                              narrow one's OWN connection by a
- *                                              level (P1c-3a: `dev` only, and
- *                                              404 until that level ships). No
+ *                                              level (`dev` only; 404 for any
+ *                                              other, and were `dev` not a
+ *                                              shipped level). No
  *                                              password: taking access away is
  *                                              always safe. Turning it back on
  *                                              is consent-dev's, with the
@@ -117,12 +118,14 @@ router.get('/api/mcp-oauth/connections', staff, async (req, res, next) => {
     const connections = await tokens.listGrants(req.db, everyone ? null : gate.user.user);
     const out = {
       status: 'ok',
-      me: { userId: gate.user.user, superuser: gate.superuser },
+      // mayHoldDev: the page draws the developer level's controls only on this word — the server's, from the row read now.
+      me: { userId: gate.user.user, superuser: gate.superuser, mayHoldDev: mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(gate.user) },
       everyone,
       connections,
       capped: connections.length >= tokens.LIST_MAX,
       endedDays: tokens.LIST_ENDED_DAYS,
       idleDays: tokens.REFRESH_IDLE_DAYS,
+      devDays: tokens.DEV_DAYS,
     };
     if (gate.superuser) {
       out.settings = {

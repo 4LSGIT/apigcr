@@ -1,0 +1,92 @@
+# 14 — AI connections and developer tools (AI connections)
+
+The **AI connections** page lists the AI apps (Claude, for example) that can use YisraCase **as you**, and lets you end any of them. For a superuser it also holds the connector's switch, its two approved lists, and the **developer tools** described below.
+
+The page is listed under "More actions" in All and in Ctrl-K ("AI connections"). While the connector is open to superusers only, only superusers see it.
+
+---
+
+## Your connections
+
+Each connection shows:
+
+- where the app sends you back to after you approve it — the address the firm has approved;
+- the app's site and the name it gives itself (the name is the app's own claim, marked *unverified*);
+- what it may do, when it was connected, when it was last used, and which YisraCase address it was made on.
+
+**End this connection** stops it at once. It takes two clicks, and it cannot be undone: the app has to be connected again from its own side. A connection nobody uses for 30 days stops working by itself, and changing your password ends all of yours.
+
+A superuser can tick **Show everyone's connections** and end anyone's (with the password step-up).
+
+---
+
+## Developer tools
+
+Developer tools are an extra that can be added to a connection you already have. They are for the people who maintain YisraCase, not for everyday work.
+
+### What they open
+
+With developer tools on, the AI app can:
+
+- run **read-only SQL over the whole database** — audit logs, AI call records and **everyone's Casey chats** included;
+- read the system settings;
+- read, **write and delete scratch notes in any namespace** — the working notes that AI sessions keep, other sessions' included.
+
+It cannot change a case, a contact, a task or any other record: nothing in the developer tools writes anything but scratch notes. Every statement it runs is logged under your name.
+
+### Who can add them
+
+Only a person allowed to hold them — today, a superuser. Everyone else sees no developer-tools control on the page at all. The check is made again on every call the AI app makes: if you stop being a superuser, the developer tools stop on the next call, though the connection itself goes on.
+
+Your forgotten-password link must go to an address outside the firm's own mail. If it does not, the page tells you to add a recovery address under **My Settings → Password recovery** first.
+
+### Adding them
+
+1. Connect the AI app as usual. (The approval screen has no box for developer tools. If the app asked for them and you may hold them, it tells you to add them here afterwards.)
+2. Open **AI connections** and find the connection.
+3. Click **Add developer tools**. The page shows what they open, and asks for your YisraCase password.
+4. Type your password and click **Yes, turn them on**. The password is typed each time, even if you confirmed it for something else a moment ago; the browser is asked not to fill it in for you.
+
+You and IT are emailed each time developer tools are turned on or renewed. Nothing has to be done on the AI app's side.
+
+### The 30 days
+
+Developer tools last **30 days** from the moment you turn them on. The connection shows the date they end.
+
+- **Renew for 30 days** starts the 30 days over, from today. It asks for your password the same way.
+- About **a week before** they end, you get one email naming the connection and the date. If you renew, you will get one again before the new date.
+- If you do nothing, only the developer tools stop on that date. The connection and its other tools go on working. The page then shows **ran out**, and **Renew for 30 days** turns them back on.
+
+### Removing them
+
+**Remove developer tools** takes them off at once — no password, no second click. The rest of the connection is untouched. To get them back, add them again.
+
+Ending the whole connection removes them too.
+
+### If it says no
+
+| The page says | What to do |
+|---|---|
+| Enter your password | The password box was empty. Type it and click again. |
+| That is not your current password | Type it again. After ten wrong or right tries in fifteen minutes the page says **Too many tries**: wait fifteen minutes. The same count covers changing your password, your staff email and your recovery address. |
+| Your account may not use developer tools | You are not allowed to hold them. Ask a superuser. |
+| Your forgotten-password link is emailed to an address YisraCase itself reads | Add a recovery address under My Settings → Password recovery, then try again. |
+| This connection has ended | Connect the AI app again, then add developer tools. |
+| This connection no longer works | The app has not used it for too long. Connect the AI app again, then add developer tools. |
+| This connection was made on another YisraCase address | Open YisraCase at the address shown on the connection, and add them there. |
+| Your password has changed since you signed in | Sign out, sign in again, then try again. |
+| You are viewing as someone else | Leave View-as and sign in as yourself. |
+| The AI connector is turned off | A superuser turns it on, lower on the same page. |
+| Too many tries | Wait the time the page says (a minute, or fifteen after too many password tries). |
+
+---
+
+## The connector (superusers)
+
+Lower on the page, a superuser sets:
+
+- **Who may connect an AI app** — superusers only, or off. Off means no AI app can sign anyone in; it does not end the connections already made.
+- **Approved return addresses** — where a person may be sent back to after approving, one per line, exactly as the AI app gives it. An app is connected only if its address is on this list.
+- **Approved app hosts** — the sites an AI app's own description may be fetched from.
+
+Each change asks for your password (again after 15 minutes) and is recorded.

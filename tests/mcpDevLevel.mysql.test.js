@@ -19,9 +19,11 @@
  * own, named for this process with a password made at run time, and drops it.
  * It takes no server-wide lock and changes no global.
  *
- * The level HAS NOT SHIPPED (lib/mcpLevels.js). The first block runs on the
- * code as it stands; every other block replaces lib/mcpLevels.isShipped inside
- * jest's own module registry for the length of a test — the only way there is.
+ * The level HAS SHIPPED (P1c-3b: lib/mcpLevels.js lists `dev`). Every block
+ * but the first runs on the code as it stands; the first takes the level off
+ * the list — replacing lib/mcpLevels.isShipped inside jest's own module
+ * registry for the length of a test, the only way there is — and shows what
+ * an edit to that one line would leave.
  *
  * THE CLOCK is MySQL's. The clock block runs on a pool of ONE connection whose
  * session `timestamp` the test sets, so "exactly 30 days" is an exact second
@@ -211,7 +213,9 @@ d('the developer level of a connection on real MySQL', () => {
   });
   afterEach(() => { jest.restoreAllMocks(); });
 
-  const ship = () => jest.spyOn(levels, 'isShipped').mockImplementation((l) => l === 'read' || l === 'dev');
+  // The level is shipped in the source: nothing is replaced, and the test would say so if that line changed.
+  const ship = () => { expect([levels.isShipped('dev'), levels.LEVELS_SHIPPED.slice()]).toEqual([true, ['read', 'dev']]); };
+  const unship = () => jest.spyOn(levels, 'isShipped').mockImplementation((l) => l === 'read');
 
   /** A real connection of `userId` holding `read`: consent → code → the token pair. */
   async function connected(userId = 6, passwordVersion = 0) {
@@ -220,10 +224,12 @@ d('the developer level of a connection on real MySQL', () => {
     expect(a.ok).toBe(true);
     const x = await T.exchangeCode(pool, { code: back(a.redirectUrl).searchParams.get('code'), clientId: CLIENT, host: APP, redirectUri: CB, codeVerifier: VERIFIER, resource: RESOURCE });
     expect(x.ok).toBe(true);
+    // its keys outlive every clock a test sets (the tests that measure a key's own time set it themselves)
+    await q("UPDATE mcp_tokens SET expires_at = '2099-01-01 00:00:00' WHERE grant_id = ? AND spent_at IS NULL", [a.grantId]);
     return { grantId: a.grantId, userId, ...x.body };
   }
   const tick = (c, over = {}) => T.tickDev(pool, { grantId: c.grantId, userId: c.userId, host: APP, passwordVersion: 0, ...over });
-  /** A connection of `userId` with the developer level ticked (needs ship()). */
+  /** A connection of `userId` with the developer level ticked. */
   async function opened(userId = 6) {
     const c = await connected(userId);
     expect(await tick(c)).toMatchObject({ ok: true, renewed: false });
@@ -273,15 +279,18 @@ d('the developer level of a connection on real MySQL', () => {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  describe('as the code stands: the level is not offered', () => {
+  describe('were the level taken off the list: a tick is refused and a row opens nothing', () => {
     test('this run is on the scratch server, as the suite\'s own accounts', async () => {
       const [[who]] = await mockRoPool.query('SELECT CURRENT_USER() AS u, DATABASE() AS db, @@port AS port');
       expect(who).toEqual({ u: `${account}@%`, db: TWIN.config.database, port: String(TWIN.config.port) });
       expect(who.port).not.toBe('3306');
+      expect(levels.isShipped('dev')).toBe(true);     // the code as it stands
+      unship();
       expect(levels.isShipped('dev')).toBe(false);
     });
 
     test('a tick is refused and writes nothing; a row that is there anyway opens nothing', async () => {
+      unship();
       const c = await connected(6);
       expect(await tick(c)).toEqual({ ok: false, reason: 'not_shipped' });
       expect(await levelRow(c)).toBeUndefined();
@@ -493,11 +502,29 @@ d('the developer level of a connection on real MySQL', () => {
 
     test('ownGrant: the owner\'s view of one connection; anyone else\'s is nothing', async () => {
       const c = await connected(6);
-      expect(await T.ownGrant(pool, c.grantId, 6)).toEqual({ id: c.grantId, host: APP, redirectUri: CB, clientId: CLIENT, clientName: 'Example AI', ended: false });
+      expect(await T.ownGrant(pool, c.grantId, 6)).toEqual({ id: c.grantId, host: APP, redirectUri: CB, clientId: CLIENT, clientName: 'Example AI', ended: false, lapsed: false });
       expect(await T.ownGrant(pool, c.grantId, 9)).toBeNull();
       for (const bad of [String(c.grantId), [c.grantId], 0, null]) expect(await T.ownGrant(pool, bad, 6)).toBeNull();
       await T.revokeOne(pool, c.grantId, { userId: 6, su: false });
-      expect(await T.ownGrant(pool, c.grantId, 6)).toMatchObject({ id: c.grantId, ended: true });
+      expect(await T.ownGrant(pool, c.grantId, 6)).toMatchObject({ id: c.grantId, ended: true, lapsed: false });
+    });
+
+    test('a LAPSED connection (not ended, no key left to use): the tick is refused and writes nothing; a key back, it is ticked', async () => {
+      const c = await connected(6);
+      // every key past its time, to the second; then spent instead
+      for (const lapse of ["UPDATE mcp_tokens SET expires_at = UTC_TIMESTAMP() WHERE grant_id = ?", "UPDATE mcp_tokens SET expires_at = '2099-01-01 00:00:00', spent_at = UTC_TIMESTAMP() WHERE grant_id = ?"]) {
+        await q(lapse, [c.grantId]);
+        expect(await T.ownGrant(pool, c.grantId, 6)).toMatchObject({ ended: false, lapsed: true });
+        expect(await tick(c)).toEqual({ ok: false, reason: 'grant_lapsed' });
+        expect(await levelRow(c)).toBeUndefined();
+      }
+      // one unspent key inside its time is enough — and another connection's key is not this one's
+      const other = await connected(6);
+      expect(await tick(c)).toEqual({ ok: false, reason: 'grant_lapsed' });
+      await q("UPDATE mcp_tokens SET spent_at = NULL WHERE grant_id = ? AND kind = 'refresh'", [c.grantId]);
+      expect(await T.ownGrant(pool, c.grantId, 6)).toMatchObject({ lapsed: false });
+      expect((await tick(c)).ok).toBe(true);
+      expect((await tick(other)).ok).toBe(true);
     });
   });
 

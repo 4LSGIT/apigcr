@@ -5,9 +5,9 @@
  * a CONNECTION (services/devTools/readonlySql.js, settings.js; routes/mcp.js
  * grantSql / grantSettings; routes/api.readonly.js poolsOf).
  *
- * The developer level's tools reach these functions (P1c-3a; the level is
- * not offered — tests/mcpDevTools.test.js drives them through /mcp with the
- * level held shipped). This file calls them the way the tool layer does.
+ * The developer level's tools reach these functions (P1c-3a;
+ * tests/mcpDevTools.test.js drives them through /mcp). This file calls them
+ * the way the tool layer does.
  *
  *   1. BY HAND — the exported functions on scripted pools: the log row names
  *      the connection (grant_id, never api_key_id); `sensitive` is an explicit

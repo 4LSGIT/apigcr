@@ -71,6 +71,7 @@
 
     <h2>What it may do</h2>
     <div id="levels"></div>
+    <p class="muted" id="devLater" hidden>This app also asked for developer tools. They are not turned on here: after connecting, add them on the “AI connections” page.</p>
     <p class="muted" id="sharedNote">Anyone who uses this AI account will act as you: whatever it does in YisraCase is recorded under your name.</p>
 
     <div class="warn" id="resetWarn" hidden>
@@ -163,6 +164,8 @@
       label.appendChild(span);
       box.appendChild(label);
     });
+
+    E('devLater').hidden = d.devLater !== true;     // the server's word: the app asked, and this person may hold them
 
     needsAck = !!d.reset.inside && !d.reset.refused;
     E('resetWarn').hidden = !needsAck;

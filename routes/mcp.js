@@ -94,7 +94,7 @@ function grantCtx(req) {
 // ── A CONNECTION's developer calls (MCP OAuth P1c-2b, P1c-3a) ───────────────
 // The second caller of services/devTools/. Reached only through grantCtx's
 // `dev`, by the developer level's tools (services/mcp/grantTools.js) — a level
-// that is NOT OFFERED until lib/mcpLevels.js lists it.
+// offered only while lib/mcpLevels.js lists it (it does, since P1c-3b).
 //   who     the connection and the person it acts as, from the gate's own
 //           req.auth (lib/auth.mcp.js) — never from an argument;
 //   pools   the request's tenant's, from the one place the read-only pool is

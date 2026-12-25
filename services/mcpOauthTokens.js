@@ -54,6 +54,8 @@ const DEV_DAYS = 30;
 // (tickDev is its only writer): a `dev` row with no end date was not written by this code and opens nothing.
 const LEVEL_LIVE_SQL = `(expires_at > UTC_TIMESTAMP() OR (expires_at IS NULL AND level <> 'dev'))`;
 const LEVELS = Object.freeze(['read', 'write', 'send', 'dev']);
+// Has the grant `g` a key left to use — an unspent token inside its time? Without one the connection has lapsed.
+const HAS_KEY_SQL = `EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.grant_id = g.id AND t.spent_at IS NULL AND t.expires_at > UTC_TIMESTAMP())`;
 
 const TOKEN_RE = /^yco[car]_[A-Za-z0-9]{22}$/;
 // RFC 7636 §4.1: 43–128 unreserved characters.
@@ -224,15 +226,23 @@ const LIST_MAX = 200;
  * it left that could be presented — `lapsed`: its refresh token ran out
  * unused, or its code was never exchanged. A lapsed grant row is not marked
  * ended (§12 P1a-4a), so the page says so itself.
+ *
+ * `levels` are the levels that open something NOW by the rows — the test the
+ * gate makes (LEVEL_LIVE_SQL, not removed) — and `dev` is among them only for
+ * a person who may hold it (lib/mcpLevels.mayHoldDev), as at the gate.
+ * `dev` says what became of the developer level's row, so the page can tell
+ * "never on" from "ran out": null (no row) | { state: 'live' | 'lapsed' |
+ * 'removed', expiresAt }. It is read beside `levels` and decides nothing: the
+ * gate is resolveAccess, which this function does not feed. No other level's
+ * dead row is reported.
  */
 async function listGrants(db, userId = null) {
   if (userId !== null && !Number.isInteger(userId)) throw new Error('listGrants: userId is a whole number or null');
   const [rows] = await db.query(
-    `SELECT g.id, g.user_id, u.username, u.user_auth, g.host, g.redirect_uri, g.jwt_version,
+    `SELECT g.id, g.user_id, u.username, u.user_auth, u.roles, g.host, g.redirect_uri, g.jwt_version,
             g.created_at, g.last_used_at, g.revoked_at, g.revoked_reason,
             c.client_id, c.client_name,
-            EXISTS (SELECT 1 FROM mcp_tokens t WHERE t.grant_id = g.id AND t.spent_at IS NULL
-                       AND t.expires_at > UTC_TIMESTAMP()) AS has_key
+            ${HAS_KEY_SQL} AS has_key
        FROM mcp_grants g
        JOIN mcp_clients c ON c.id = g.mcp_client_id
        LEFT JOIN users u ON u.user = g.user_id
@@ -246,6 +256,17 @@ async function listGrants(db, userId = null) {
     `SELECT grant_id, level, expires_at FROM mcp_grant_levels
       WHERE grant_id IN (?) AND removed_at IS NULL AND ${LEVEL_LIVE_SQL}
       ORDER BY grant_id, id`, [rows.map((r) => r.id)]);
+  // The developer level's row whatever its state (the same test of "live" devState makes).
+  const [devRows] = await db.query(
+    `SELECT grant_id, expires_at, (removed_at IS NOT NULL) AS removed,
+            (expires_at IS NOT NULL AND expires_at > UTC_TIMESTAMP()) AS live
+       FROM mcp_grant_levels WHERE grant_id IN (?) AND level = 'dev'`, [rows.map((r) => r.id)]);
+  const devOf = (id) => {
+    const l = devRows.find((x) => x.grant_id === id);
+    if (!l) return null;
+    return { state: Number(l.removed) ? 'removed' : Number(l.live) ? 'live' : 'lapsed', expiresAt: l.expires_at };
+  };
+  const mayDev = (r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles });
   const version = currentJwtVersion();
   return rows.map((r) => ({
     id: r.id,
@@ -261,7 +282,8 @@ async function listGrants(db, userId = null) {
     endedReason: r.revoked_reason,
     live: !r.revoked_at && !!r.has_key && (version === null || Number(r.jwt_version) === version) && String(r.user_auth || '').startsWith('authorized'),
     lapsed: !r.revoked_at && !r.has_key,
-    levels: levels.filter((l) => l.grant_id === r.id).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
+    levels: levels.filter((l) => l.grant_id === r.id && (l.level !== mcpLevels.DEV || mayDev(r))).map((l) => ({ level: String(l.level), expiresAt: l.expires_at })),
+    dev: devOf(r.id),
   }));
 }
 
@@ -300,6 +322,19 @@ async function scopeOf(conn, grantId) {
     [grantId]
   );
   return rows.map((r) => r.level).join(' ');
+}
+
+/**
+ * The `scope` a token answer STATES: the live levels, with `dev` among them
+ * only while it would open something at the gate — the level has shipped and
+ * the grant's person may hold it now (the test resolveAccess makes). The
+ * string decides nothing; it is kept from saying more than the gate gives.
+ */
+async function scopeToSay(conn, g) {
+  const live = (await scopeOf(conn, g.id)).split(' ').filter(Boolean);
+  if (!live.includes(mcpLevels.DEV)) return live.join(' ');
+  const [[u]] = await conn.query(`SELECT user_auth, roles FROM users WHERE user = ?`, [g.user_id]);
+  return live.filter((l) => l !== mcpLevels.DEV || (mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev(u))).join(' ');
 }
 
 /** A new access + refresh pair for a grant. `rotatedFrom` = the refresh row it replaces, or null. */
@@ -364,7 +399,7 @@ async function exchangeCode(db, p) {
 
     await conn.query(`UPDATE mcp_tokens SET spent_at = UTC_TIMESTAMP() WHERE id = ?`, [t.id]);
     const pair = await issuePair(conn, g.id, null);
-    return { ...answer(pair, await scopeOf(conn, g.id)), ...out };
+    return { ...answer(pair, await scopeToSay(conn, g)), ...out };
   }, { retries: 1 });
 }
 
@@ -420,7 +455,7 @@ async function refresh(db, p) {
     }
     if (what === 'replay') {
       const pair = unseal(t.successor_enc);
-      return { ...answer(pair, await scopeOf(conn, g.id), Math.max(1, ACCESS_SECONDS - Number(t.since_spent || 0))), ...out, replayed: true };
+      return { ...answer(pair, await scopeToSay(conn, g), Math.max(1, ACCESS_SECONDS - Number(t.since_spent || 0))), ...out, replayed: true };
     }
     // rotate
     const pair = await issuePair(conn, g.id, t.id);
@@ -431,7 +466,7 @@ async function refresh(db, p) {
     );
     // The successor of the row before this one has now been used: its window is over.
     if (t.rotated_from != null) await conn.query(`UPDATE mcp_tokens SET successor_enc = NULL WHERE id = ?`, [t.rotated_from]);
-    return { ...answer(pair, await scopeOf(conn, g.id)), ...out };
+    return { ...answer(pair, await scopeToSay(conn, g)), ...out };
   }, { retries: 1 });
 }
 
@@ -556,18 +591,21 @@ async function devState(db, { grantId, userId }) {
 /**
  * One connection, as its OWNER may see it — for the routes that change a
  * level. Someone else's grant is null, the same as no grant.
- * → null | { id, host, redirectUri, clientId, clientName, ended }
+ * `lapsed`: not ended, but no key of it is left to use (the test listGrants
+ * makes) — the app has to connect again before anything is added to it.
+ * → null | { id, host, redirectUri, clientId, clientName, ended, lapsed }
  */
 async function ownGrant(db, grantId, userId) {
   if (!Number.isInteger(grantId) || grantId < 1 || !Number.isInteger(userId)) return null;
   const [[g]] = await db.query(
-    `SELECT g.id, g.host, g.redirect_uri, g.revoked_at, c.client_id, c.client_name
+    `SELECT g.id, g.host, g.redirect_uri, g.revoked_at, c.client_id, c.client_name,
+            ${HAS_KEY_SQL} AS has_key
        FROM mcp_grants g JOIN mcp_clients c ON c.id = g.mcp_client_id
       WHERE g.id = ? AND g.user_id = ?`,
     [grantId, userId]
   );
   if (!g) return null;
-  return { id: g.id, host: String(g.host), redirectUri: String(g.redirect_uri), clientId: String(g.client_id), clientName: g.client_name == null ? null : String(g.client_name), ended: !!g.revoked_at };
+  return { id: g.id, host: String(g.host), redirectUri: String(g.redirect_uri), clientId: String(g.client_id), clientName: g.client_name == null ? null : String(g.client_name), ended: !!g.revoked_at, lapsed: !g.revoked_at && !Number(g.has_key) };
 }
 
 /**
@@ -578,7 +616,8 @@ async function ownGrant(db, grantId, userId) {
  * reset-address rule: routes/api.mcpOauthConsent.js). What is refused HERE,
  * under the locks, whatever the caller checked: a level that has not shipped;
  * a grant that is not this person's (not_found — the same as no grant), that
- * has ended, or that belongs to another app host; everyone logged out since;
+ * has ended, has lapsed (no key left to use), or that belongs to another app
+ * host; everyone logged out since;
  * a person no longer authorized or who may not hold the level NOW; and a
  * password that is no longer theirs — `passwordVersion` is the
  * users.password_version the step-up (or the sign-in) behind this was checked
@@ -611,6 +650,8 @@ async function tickDev(db, p) {
     if (p.host !== g.host) return refuse('host_mismatch');
     const ver = currentJwtVersion();
     if (ver !== null && Number(g.jwt_version) !== ver) return refuse('jwt_version');
+    const [[k]] = await conn.query(`SELECT ${HAS_KEY_SQL} AS has_key FROM mcp_grants g WHERE g.id = ?`, [g.id]);
+    if (!k || !Number(k.has_key)) return refuse('grant_lapsed');   // no key left: nothing is added to a connection that no longer works
     if (!mcpLevels.mayHoldDev(u)) return refuse('not_allowed');
     const proven = p.passwordVersion === undefined ? 0 : p.passwordVersion;
     if (!Number.isInteger(proven) || proven !== Number(u.password_version)) return refuse('password_changed');
@@ -657,6 +698,88 @@ async function removeLevel(db, p) {
     await conn.query(`UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE id = ?`, [l.id]);
     return { ok: true, grantId: g.id, already: false };
   }, { retries: 1 }));
+}
+
+// ── the week-before email of the developer level (P1c-3b) ───────────────────
+// The mark is mcp_grant_levels.expiry_warned_at: NULL = nobody has been told
+// about THIS expires_at. tickDev clears it with every tick (and is the only
+// writer of expires_at), so a mark never outlives the date it was made for.
+// The three functions below are everything that touches it; the daily job
+// (services/mcpOauthSweep.js warnDevExpiry) calls them in this order, and
+// services/mcpOauthNotice.js sends between the claim and the release.
+const DEV_WARN_DAYS = 7;
+const DEV_WARN_BATCH = 200;
+
+/**
+ * The developer levels that end within DEV_WARN_DAYS and have had no warning:
+ * the row is not removed, not yet lapsed, on a connection that has not ended.
+ * Whether its person may still hold the level, and whether the connection
+ * predates a log-everyone-out, are judged here on the rows read (a level that
+ * opens nothing needs no warning). Read without a lock; claimDevWarning
+ * restates the test under the row's lock. All times are MySQL's:
+ * `endsUtc` and `expiresKey` are text made by MySQL, never a Date of this
+ * process, and `hoursLeft` is counted there.
+ * → [{ levelId, grantId, userId, username, email, host, clientId, clientName, redirectUri, endsUtc, hoursLeft, expiresKey }]
+ */
+async function devExpiring(db) {
+  const [rows] = await db.query(
+    `SELECT l.id AS level_id, l.grant_id, g.user_id, g.host, g.redirect_uri, g.jwt_version,
+            u.username, u.email, u.user_auth, u.roles, c.client_id, c.client_name,
+            DATE_FORMAT(l.expires_at, '%Y-%m-%d %H:%i') AS ends_utc,
+            DATE_FORMAT(l.expires_at, '%Y-%m-%d %H:%i:%s') AS expires_key,
+            TIMESTAMPDIFF(HOUR, UTC_TIMESTAMP(), l.expires_at) AS hours_left
+       FROM mcp_grant_levels l
+       JOIN mcp_grants g ON g.id = l.grant_id
+       JOIN mcp_clients c ON c.id = g.mcp_client_id
+       JOIN users u ON u.user = g.user_id
+      WHERE l.level = 'dev' AND l.removed_at IS NULL AND l.expiry_warned_at IS NULL
+        AND l.expires_at > UTC_TIMESTAMP() AND l.expires_at <= UTC_TIMESTAMP() + INTERVAL ? DAY
+        AND g.revoked_at IS NULL
+      ORDER BY l.id
+      LIMIT ${DEV_WARN_BATCH}`,
+    [DEV_WARN_DAYS]
+  );
+  const version = currentJwtVersion();
+  return rows
+    .filter((r) => mcpLevels.isShipped(mcpLevels.DEV) && mcpLevels.mayHoldDev({ user_auth: r.user_auth, roles: r.roles })
+      && (version === null || Number(r.jwt_version) === version))
+    .map((r) => ({
+      levelId: r.level_id, grantId: r.grant_id, userId: r.user_id,
+      username: r.username == null ? null : String(r.username), email: r.email ? String(r.email) : null,
+      host: String(r.host), clientId: String(r.client_id), clientName: r.client_name == null ? null : String(r.client_name),
+      redirectUri: String(r.redirect_uri), endsUtc: String(r.ends_utc), hoursLeft: Number(r.hours_left), expiresKey: String(r.expires_key),
+    }));
+}
+
+/**
+ * Take the warning of one level for THIS run: one conditional UPDATE, the
+ * whole test restated, so of two runs at once exactly one is answered true
+ * (the row's lock orders them; the second finds the mark set). False too when
+ * the level was ticked again, removed or ran out since it was read.
+ */
+async function claimDevWarning(db, levelId) {
+  const [r] = await db.query(
+    `UPDATE mcp_grant_levels SET expiry_warned_at = UTC_TIMESTAMP()
+      WHERE id = ? AND level = 'dev' AND removed_at IS NULL AND expiry_warned_at IS NULL
+        AND expires_at > UTC_TIMESTAMP() AND expires_at <= UTC_TIMESTAMP() + INTERVAL ? DAY`,
+    [levelId, DEV_WARN_DAYS]
+  );
+  return r.affectedRows === 1;
+}
+
+/**
+ * Give a claimed warning back — the mail could not be sent, so the next run
+ * tries again. Only while the row still holds the date the claim was made
+ * for (`expiresKey`, from devExpiring): a tick in between has cleared the
+ * mark and set a new date, and is left alone.
+ */
+async function releaseDevWarning(db, levelId, expiresKey) {
+  const [r] = await db.query(
+    `UPDATE mcp_grant_levels SET expiry_warned_at = NULL
+      WHERE id = ? AND level = 'dev' AND expiry_warned_at IS NOT NULL AND expires_at = ?`,
+    [levelId, expiresKey]
+  );
+  return r.affectedRows === 1;
 }
 
 // ── consent (called by P1a-3's routes) ──────────────────────────────────────
@@ -781,5 +904,6 @@ module.exports = {
   CODE_SECONDS, ACCESS_SECONDS, REFRESH_IDLE_DAYS, GRACE_SECONDS, DEV_DAYS,
   kindOfToken, pkceOk, decideRefresh, currentJwtVersion,
   devState, ownGrant, tickDev, removeLevel,
+  DEV_WARN_DAYS, DEV_WARN_BATCH, devExpiring, claimDevWarning, releaseDevWarning,
   exchangeCode, refresh, revokeByToken, resolveAccess, revokeGrant, revokeUserGrants, replacePassword, revokeOne, listGrants, LIST_ENDED_DAYS, LIST_MAX, readRequest, approveRequest, declineRequest,
 };

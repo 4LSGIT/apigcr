@@ -141,7 +141,7 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
   function scripted(over = {}) {
     const st = {
       grant: { id: 5, user_id: 6, mcp_client_id: 2, host: HOST, resource: `https://${HOST}/mcp`, jwt_version: 1, revoked_at: null },
-      clientUrl: CID, user: { user_auth: 'authorized' },
+      clientUrl: CID, user: { user_auth: 'authorized' }, levels: ['read'], roles: 'staff',
       token: { id: 40, auth_request_id: 9, rotated_from: null, spent_at: null, successor_enc: null, expired: 0, in_window: 0, since_spent: null },
       request: { redirect_uri: 'https://ai.example.test/callback', code_challenge: CHALLENGE },
       successor: null, ...over,
@@ -159,7 +159,8 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
         if (f.startsWith('SELECT user_auth FROM users')) return one(st.user);
         if (f.startsWith('SELECT redirect_uri, code_challenge FROM mcp_auth_requests')) return one(st.request);
         if (f.startsWith('SELECT spent_at FROM mcp_tokens WHERE rotated_from = ? FOR UPDATE')) return one(st.successor);
-        if (f.startsWith('SELECT level FROM mcp_grant_levels')) return [[{ level: 'read' }], []];
+        if (f.startsWith('SELECT level FROM mcp_grant_levels')) return [st.levels.map((level) => ({ level })), []];
+        if (f === 'SELECT user_auth, roles FROM users WHERE user = ?') { expect(params).toEqual([st.grant.user_id]); return one({ user_auth: st.user.user_auth, roles: st.roles }); }
         if (/^(UPDATE|INSERT)/.test(f)) { log.writes.push({ sql: f, params }); return [{ insertId: 77, affectedRows: 1 }, []]; }
         throw new Error('unscripted SQL: ' + f.slice(0, 90));
       },
@@ -242,6 +243,23 @@ describe('exchangeCode / refresh — checks and writes (scripted connection)', (
       expect((await rf(scripted(grantV(3)))).ok).toBe(true);
       expect((await rf(scripted(grantV('3')))).ok).toBe(true);     // however the driver hands the column back
     });
+  });
+
+  test('the scope a token answer STATES holds dev only while the gate would give it: the grant\'s person may hold it now — at the exchange, a refresh and a replayed refresh', async () => {
+    const levels = ['read', 'dev'];
+    const pair = { access_token: 'ycoa_not_a_real_token', refresh_token: 'ycor_not_a_real_token' };
+    const replay = () => ({ id: 40, rotated_from: null, spent_at: 'x', successor_enc: require('../lib/credentialCrypto').encrypt(JSON.stringify(pair)), expired: 0, in_window: 1, since_spent: 5 });
+    for (const [roles, scope] of [['su', 'read dev'], ['staff', 'read'], ['', 'read']]) {
+      expect([roles, (await ex(scripted({ levels, roles }))).body.scope]).toEqual([roles, scope]);
+      expect([roles, (await rf(scripted({ levels, roles, token: { id: 40, rotated_from: null, spent_at: null, successor_enc: null, expired: 0, in_window: 0 } }))).body.scope]).toEqual([roles, scope]);
+      expect([roles, (await rf(scripted({ levels, roles, token: replay(), successor: { spent_at: null } }))).body.scope]).toEqual([roles, scope]);
+    }
+    // a disabled superuser's row never may (and such a grant is refused before any answer); a level off the list is not stated either
+    jest.spyOn(require('../lib/mcpLevels'), 'isShipped').mockImplementation((l) => l === 'read');
+    try { expect((await ex(scripted({ levels, roles: 'su' }))).body.scope).toBe('read'); } finally { jest.restoreAllMocks(); }
+    // read alone: the users row is not asked for at all
+    const plain = scripted();
+    expect((await ex(plain)).body.scope).toBe('read');
   });
 
   test('refresh, unspent and live: a new pair; the old row spent and holding the pair ENCRYPTED', async () => {

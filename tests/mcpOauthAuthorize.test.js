@@ -188,11 +188,11 @@ describe('the host is believed only in its plain form', () => {
 });
 
 describe('metadata', () => {
-  test('the protected resource, both paths: this host, its own issuer, read only', async () => {
+  test('the protected resource, both paths: this host, its own issuer, the shipped levels', async () => {
     for (const p of PATHS.slice(0, 2)) {
       const r = await get(p);
       expect(r.headers.get('cache-control')).toBe('no-store');
-      expect(JSON.parse(r.text)).toEqual({ resource: RESOURCE, authorization_servers: [`https://${APP}`], scopes_supported: ['read'], bearer_methods_supported: ['header'] });
+      expect(JSON.parse(r.text)).toEqual({ resource: RESOURCE, authorization_servers: [`https://${APP}`], scopes_supported: ['read', 'dev'], bearer_methods_supported: ['header'] });
     }
   });
 
@@ -210,7 +210,7 @@ describe('metadata', () => {
       revocation_endpoint_auth_methods_supported: ['none'],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
-      scopes_supported: ['read', 'offline_access'],
+      scopes_supported: ['read', 'dev', 'offline_access'],
     });
     expect('registration_endpoint' in m).toBe(false);
   });
@@ -417,6 +417,18 @@ describe('/oauth/authorize — a verified client with a faulty request is sent b
     back(r, 'invalid_request', null);
     back(await authorize({ state: ['a', 'b'] }), 'invalid_request', null);
     expect((await authorize({ state: 's'.repeat(2048) })).location).toMatch(/^\/\?open=/);
+  });
+
+  test('an app that asks for the dev scope is sent to the consent pane like any other: the request keeps what was asked, and grants nothing', async () => {
+    // /oauth/authorize is public and knows no person: who may hold the level is the consent routes' question
+    // (tests/mcpDevConsent.test.js — the pane offers `read` alone, and /consent refuses `dev` in the ticks).
+    for (const scope of ['dev', 'read dev', 'read dev offline_access']) {
+      const before = db.requests.length;
+      const r = await authorize({ scope });
+      expect([scope, r.status, /^\/\?open=tabPanel~mcpConnect~req-[A-Za-z0-9]{22}$/.test(r.location)]).toEqual([scope, 302, true]);
+      expect(db.requests.slice(before).map((q) => q.scope)).toEqual([scope]);
+    }
+    expect(db.statements.filter((f) => /mcp_grants|mcp_grant_levels|mcp_tokens/.test(f))).toEqual([]);
   });
 
   test('exactly at the limits is accepted: scope 255', async () => {

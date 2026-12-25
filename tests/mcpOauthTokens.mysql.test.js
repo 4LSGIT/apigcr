@@ -74,7 +74,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     await q('ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci');
     await dropAll();
     for (const { sql } of M.plan()) await q(sql);
-    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, password_version int unsigned NOT NULL DEFAULT 0)');
+    await q('CREATE TABLE users (user tinyint NOT NULL PRIMARY KEY, user_auth varchar(20) NOT NULL, roles varchar(64) NOT NULL DEFAULT \'\', password_version int unsigned NOT NULL DEFAULT 0)');
     await q(require('../scripts/userSecretsCreate').DDL);   // replacePassword writes both
     svc = require('../services/mcpOauthService');
     T = require('../services/mcpOauthTokens');
@@ -87,7 +87,7 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
   beforeEach(async () => {
     delete process.env.JWT_VERSION;
     for (const t of ['mcp_tokens', 'mcp_grant_levels', 'mcp_grants', 'mcp_auth_requests', 'mcp_clients', 'users', 'user_secrets']) await q(`DELETE FROM ${t}`);
-    await q("INSERT INTO users (user, user_auth) VALUES (6, 'authorized - SU'), (7, 'authorized'), (8, 'unauthorized')");
+    await q("INSERT INTO users (user, user_auth, roles) VALUES (6, 'authorized - SU', 'su'), (7, 'authorized', ''), (8, 'unauthorized', '')");
     const r = await q("INSERT INTO mcp_clients (client_id, client_name, redirect_uris, fetched_at) VALUES (?, 'Example AI', ?, UTC_TIMESTAMP())", [CLIENT, JSON.stringify([CB])]);
     clientRow = r.insertId;
   });
@@ -615,6 +615,12 @@ d('MCP OAuth grants and tokens on real MySQL', () => {
     await q("INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, 'dev', 6, UTC_TIMESTAMP() + INTERVAL 30 DAY)", [c.grantId]);
     const all = await ref(c.refresh_token);
     expect(all.body.scope).toBe('read write dev');
+    // dev is stated only while the gate would give it: the same live row, a person who may not hold the level now
+    await q("UPDATE users SET roles = '' WHERE user = 6");
+    const staff = await ref(all.body.refresh_token);
+    expect(staff.body.scope).toBe('read write');
+    await q("UPDATE users SET roles = 'su' WHERE user = 6");
+    all.body.refresh_token = staff.body.refresh_token;
     await q("UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE grant_id = ? AND level = 'write'", [c.grantId]);
     await q("UPDATE mcp_grant_levels SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE grant_id = ? AND level = 'dev'", [c.grantId]);
     expect((await ref(all.body.refresh_token)).body.scope).toBe('read');

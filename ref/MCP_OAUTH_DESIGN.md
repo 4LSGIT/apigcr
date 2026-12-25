@@ -1,6 +1,6 @@
 # MCP OAuth connector — design
 
-Status: **P1a in progress — the six tables exist; metadata, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke` and the consent pane with its routes are written and dark (§12); the recovery address (P1a-3b) and the password on a staff-email change (P1a-3c) are live for everyone. With the setting on, a person can approve a request and a token is issued — it opens nothing, because `/mcp` is unchanged until P1b.** Manager: the MCP OAuth arc; state in
+Status: **Built through P1c; §12 records each slice as built and what it left out. A person can connect an AI app and, through `/mcp`, look things up as themselves (`read`); the developer tools (`dev`) are offered on the connections page to whoever may hold them — a superuser, for now — for 30 days at a time. `write` (P3), `send` (P4) and `mint_session_key` (P2) are not built: nothing a connection calls writes an app table. All of it answers only while `mcp_oauth_enabled` is set; the connections page can set it to off or to superusers only.** Manager: the MCP OAuth arc; state in
 scratch `fred/mcp_oauth_state`. The code is authoritative over this document.
 
 This arc is access-control Phase B's user-bound credential
@@ -297,13 +297,16 @@ the grant rule.
 | `read` | "Look things up: cases, contacts, appointments, tasks, the manual. It sees what you can see." | `whoami`, `sql_read` (the curated report pool), `api_get`, `lookup_routes`, `read_source`, `search_docs` | any staff user |
 | `write` | "Make ordinary changes as you: notes, tasks, edits. Each one is logged under your name. Some Claude modes do this without asking you first." | `api_write` for T1 (P3) | any staff user |
 | `send` | "Prepare messages, deletions and bulk changes. Nothing happens until you approve it inside YisraCase." | proposing T2/T3 actions into the queue (P4) | any staff user |
-| `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c — built, not offered: §12 P1c-3a); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** |
+| `dev` | "Developer tools: read-only SQL over the whole database — audit logs, AI call records and everyone's Casey chats included — and the scratch notes, which it can also write. It can read the system settings, and read, write and delete scratch notes in any namespace. It lasts 30 days from when you confirm it with your password; you can renew it or remove it here at any time." | `readonly_sql` with the sensitive tier, `settings_read`, `scratch_get` / `scratch_put` / `scratch_delete`, `casey_review_list` / `casey_review_chat` (P1c: §12 P1c-3a, offered since P1c-3b); `mint_session_key` (P2, ruling R5) | a user who holds the developer grant, **with the password step-up** — on the connections page, never on the consent screen |
 
 - **The user's ticks decide.** Claude asks only for what our 401 names
   (`read`), so the consent screen — not the request — sets the levels, and the
   token response states the granted `scope`. `read` starts ticked; the rest
-  start unticked; the `dev` rows are shown only to a superuser.
-- **`dev` is a grant a person holds, and needs the password at consent.**
+  start unticked. `dev` has no tick box on the consent screen: it is turned
+  on afterwards, on the connections page, and its controls are drawn only
+  for a person who may hold it (§12 P1c-3b). An app that asks for the `dev`
+  scope gets what the person ticks.
+- **`dev` is a grant a person holds, and needs the password when it is turned on.**
   `readonly_sql` runs as `yc_ro` over every table but the credential and token
   ones (`lib/roGrants.js`, once its script has run), SSNs included.
   Who may tick it: today a holder of the `su` role, which is the only place
@@ -313,8 +316,10 @@ the grant rule.
   second firm exists: a firm's owner or admin gives it to a person on the Users
   page, the grant is audited and emailed like a new connection, and holding
   `admin` does not by itself include it. Whoever may give it can give it to
-  themselves — that is intended, and visible. The consent pane runs in the
-  shell, so `apiSend` raises the password prompt either way.
+  themselves — that is intended, and visible. Turning it on takes the
+  person's current password in that request, each time, typed on the
+  connections page: a password already confirmed for something else in the
+  same tab does not count.
 - **The developer level reads; it cannot break anything.** No tool in it writes
   an app table. What could damage a firm's system is `write` and `send`, which
   is why those are an allow-list and a queue (§6) whoever holds them.
@@ -325,7 +330,7 @@ the grant rule.
   `casey.review` was made for a static key pasted into sessions and stays on
   session keys; a grant's token rotates hourly, is tied to one client and is
   re-checked against the user on every call. Re-ticking is done on the connections
-  page with the step-up; the Claude side does not sign in again. A lapsed level
+  page with the password; the Claude side does not sign in again. A lapsed level
   simply stops opening its tools.
 - **`dev` is judged on every call**, not only at consent: the fresh user row
   no longer holds the developer grant, no `dev`. A key minted under `dev` (P2) is refused at auth under
@@ -408,8 +413,10 @@ superuser database console.
 
 - `GET /.well-known/oauth-protected-resource` and
   `/.well-known/oauth-protected-resource/mcp` → `{ resource,
-  authorization_servers:[issuer], scopes_supported:["read"],
-  bearer_methods_supported:["header"] }`.
+  authorization_servers:[issuer], scopes_supported (the shipped levels:
+  `["read","dev"]`), bearer_methods_supported:["header"] }`. Listing a
+  scope grants nothing: what a connection holds is what its person ticked
+  (§5), and the challenge on `/mcp` names `read` alone.
 - `GET /.well-known/oauth-authorization-server` → issuer, the endpoints below,
   `response_types_supported:["code"]`,
   `grant_types_supported:["authorization_code","refresh_token"]`,
@@ -512,8 +519,9 @@ Ruling R1 decides. As designed:
 ### 7.5 Connections page
 
 In the shell: each user lists and revokes their own grants (client, return
-address, levels and their expiries, created, last used, host), narrows levels,
-and re-ticks an expired one (both once a second level ships — §12, P1a-4b). A
+address, levels and their expiries, created, last used, host), and — a person
+who may hold the developer level — turns it on, renews it, takes it off, and
+turns it on again after it ran out (§12 P1c-3b). A
 superuser sees everyone's and edits the switch and the approved lists. Revoking is terminal, as for keys. Changing, resetting or admin-setting
 a user's password, and disabling a user, revoke that user's grants in the same
 request — first, so a password is never changed while its connections stand.
@@ -554,7 +562,7 @@ Fred lands it.
 | P0 | This document. |
 | P1a | No `/mcp` change; four slices, each dark. **P1a-1** the six tables (migration), their `lib/sqlGuard` tiers, the routes closed to Casey. **P1a-2** in two: **2a** the setting `mcp_oauth_enabled`, the approved lists, metadata, authorize and the client-document fetch; **2b** token and revoke, and the one function that turns an approved request into a grant and a code. **P1a-3** in two: **3a** the consent pane and its routes, the new-grant email, the R7 warning on the consent pane and R7's refusal of a superuser whose reset address is an inside one; **3b** the recovery address (`users.recovery_email`: where the forgotten-password link goes when set), its password-confirmed field and standing notice in My Settings, and the password step-up on a superuser's consent; **3c** R7's rule checked at each elevation (made a superuser; a `dev` tick, when `dev` ships) and whenever a superuser's staff address changes; a person's own staff-address or password change takes their current password, on one shared budget of tries. The `dev` route `consent-dev` is built with the `dev` level in P1c: until then there is no level it could grant. **P1a-4** in two: **4a** grant revocation on password change and user disable, the daily sweep of dead token rows, `frame-ancestors` on the shell; **4b** the connections page. |
 | P1b | The `/mcp` gate takes grants; the internal token; the grant rule in the tool layer and the staff gate; the grant passed into the row-read superuser checks; account mail kept out of the stores; `whoami` as the person; the `read` tools; the call log. Duet test (§10). |
-| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built: **P1c-2**, **P1c-2b** and **P1c-3a**, §12; the level's backend is there and not offered — its screens and the line that offers it are P1c-3b). Retires Fred's daily key in claude.ai and Claude Code. |
+| P1c | First, once `scripts/usersCredentialColumnsDrop.js` has run (`ref/plans.md`): per-table grants for `yc_ro` that leave `user_secrets` and the connector's token tables out (built: **P1c-1**, §12; in force once `scripts/roGrantsProvision.js` has run), and the check that whole-database SQL runs on the firm's own database account (`lib/tenantDb.getRoDb`). Then the `dev` tools in-process (the shared functions, the log columns — built: **P1c-2**, **P1c-2b** and **P1c-3a**, §12), and the level's screens, its week-before email and the line that offers it (**P1c-3b**, §12). Retires Fred's daily key in claude.ai and Claude Code. |
 | P2 | `mint_session_key` under `dev` (ruling R5): a ≤ 24 h key with the child trio of scopes that dies with the grant. |
 | P3 | `api_write` under `write`, for the allow-listed routes only. |
 | P4 | The pending-actions queue for T2 and T3 under `send`. |
@@ -1143,9 +1151,8 @@ account mail is (`ref/plans.md`).
   - The mobile survey opens it by its deep link with a worst-case fixture
     (`panel:mcpConnectionsDiv:list`, `…:confirm`).
   - **Not in this slice:** narrowing a grant's levels and re-ticking an
-    expired one (§5, §7.5) — only `read` has shipped and it never expires,
-    so there is nothing to narrow to or re-tick; they come with the second
-    level. A page for what a superuser did here (the audit rows are in
+    expired one (§5, §7.5) — they came with the second level (P1c-3b,
+    below). A page for what a superuser did here (the audit rows are in
     `admin_audit_log`, tool `mcpOauth`). An open Config → System tab does
     not repaint when these settings change here (no `yc-sync` matcher).
 
@@ -1730,7 +1737,7 @@ account mail is (`ref/plans.md`).
     refused to every caller whatever it passes. A session key without the
     tier is told the scope to ask for, as before; a connection is told
     `<table> is not readable on this connection` — it has no scopes to name.
-  - **The second caller, built and not offered: `routes/mcp.js` `grantSql(req,
+  - **The second caller (the developer level's, offered since P1c-3b): `routes/mcp.js` `grantSql(req,
     { sensitive, sql, params, maxRows, timeoutMs })` and `grantSettings(req,
     { sensitive })`.** The caller is `{ grantId, userId }` from the gate's
     own `req.auth` — never from an argument; a request that is not a
@@ -1777,23 +1784,23 @@ account mail is (`ref/plans.md`).
     and its two budgets; no shared function and no connection caller exists
     for it. The recording above holds its behaviour for the move.
 
-- **P1c-3a — the developer level's backend, built and NOT offered.** `dev`
-  is not a shipped level: no consent screen can tick it, no tool of it is
-  listed or answers, and a `dev` row that exists anyway opens nothing. A
+- **P1c-3a — the developer level's backend.** It was built closed — `dev`
+  was not a shipped level — and is offered since P1c-3b (below), which
+  changed one line of it. A
   session key's routes and tools answer as they did
   (`tests/devToolsRoutes.capture.test.js` replays unchanged, nothing
   re-recorded). No migration: `mcp_grant_levels` already holds the level's
   row, its clock and its removal.
   - **One list says what has shipped: `lib/mcpLevels.js` `LEVELS_SHIPPED`**
-    (`['read']`), asked through `isShipped(level)` by the gate
+    (`['read', 'dev']`), asked through `isShipped(level)` by the gate
     (`services/mcpOauthTokens.js` `resolveAccess`), the tool layer, both
     consent routes and the connections page; `routes/mcpOauth.js` re-exports
     it for the metadata. There is no setting, environment variable or setter:
-    the level is offered by adding `dev` to that list, in the slice that adds
-    its screen. `tests/mcpDevLevel.test.js` pins that it is out, that every
+    a level is offered by being on that list, and taking it off closes it
+    everywhere at once. `tests/mcpDevLevel.test.js` pins the list, that every
     reader asks the module each time, and that no file spells a list of its
-    own. A test that needs the level shipped replaces `isShipped` inside
-    jest's module registry.
+    own. A test that needs the level off the list replaces `isShipped` inside
+    jest's module registry, and shows each reader inert.
   - **Who may hold it is one function: `lib/mcpLevels.js` `mayHoldDev(row)`**
     — today `rowIsSuperuser` on a `users` row read then. It is asked on every
     `/mcp` request (`resolveAccess`), at the tick (route and service) and for
@@ -1819,24 +1826,34 @@ account mail is (`ref/plans.md`).
     30 days over. `removeLevel` sets `removed_at`; `devState` names the state
     (`not_shipped`, `not_allowed`, `not_held`, `removed`, `lapsed`, `live`) for
     a refusal. `tests/mcpDevLevel.mysql.test.js` holds the second the level
-    lapses, on a session whose clock the test sets. **Owed:** the email a week
-    before the level runs out (`expiry_warned_at` is cleared and never set),
-    and the connections list showing a lapsed level so it can be ticked again
-    (`listGrants` returns live levels only).
-  - **`POST /api/mcp-oauth/consent-dev { grant }`** ticks, or ticks again, the
+    lapses, on a session whose clock the test sets. The email a week before
+    the level runs out, and the connections list showing a level that ran
+    out, are P1c-3b's (below).
+  - **`POST /api/mcp-oauth/consent-dev { grant, password }`** ticks, or ticks again, the
     level on one of the caller's own live connections. It is a staff route
     with the consent route's gate (the setting, a real sign-in — no machine
     key, no View-as, no connection's own token — and the fresh row), then, in
     order: not shipped → `400 bad_request` with the sentence `/consent` gives
-    for a level that has not shipped, before the body is read (the route is
-    inert today); `mayHoldDev` → `403 dev_not_allowed`; `grant` a whole
-    number in the body, never text or a list → `400`; not the caller's
-    connection → `404 not_found` (someone else's reads as none); ended →
-    `409 connection_ended`; made on another app host → `409 wrong_host`; the
+    for a level that has not shipped, before the body is read (what the route
+    answers were `dev` taken off the list); `mayHoldDev` → `403 dev_not_allowed`; `grant` a whole
+    number in the body, never text or a list → `400`; `password` text, not
+    empty → `400 password_required`, and at most 1024 characters → `400`; the
     reset-address rule (R7: the forgotten-password link would be mailed to an
-    address YisraCase reads) → `403 reset_address`; the password step-up from
-    the CURRENT password → `401 elevation_required` (the shell's cue; a
-    step-up made under an older password is answered like none).
+    address YisraCase reads) → `403 reset_address`; **the password** — the
+    person's current one, in this request, each time, checked by
+    `lib/ownPassword.js` on the one budget of tries it shares with the
+    recovery address, a staff-email change and a password change (ten per
+    person per fifteen minutes, right or wrong → `429 slow_down`; wrong →
+    `403 bad_password`, audited). A password already confirmed for something
+    else in the same tab does not count: the route does not read the step-up
+    token, and `SU_STEPUP` has no say. Only then the connection: not the
+    caller's → `404 not_found` (someone else's reads as none); ended →
+    `409 connection_ended`; lapsed → `409 connection_lapsed`; made on another
+    app host → `409 wrong_host`. Nothing about any connection is answered
+    before the password is right. The password is never logged, audited or
+    answered back, and the route never answers `401`. The password version
+    handed to `tickDev` is the one read with the hash the password was
+    checked against.
     `tickDev` repeats what matters under the grant's row lock — the one lock
     that orders a tick against a password change, because a password change
     ends every live connection of the person under that same lock: a tick
@@ -1845,21 +1862,19 @@ account mail is (`ref/plans.md`).
     grant that is not the person's, has ended, is another host's or predates a
     log-everyone-out, a person no longer authorized or allowed, and a
     password version that is not the row's. A refusal for who the person is
-    or what they proved — not allowed, the reset address, the step-up,
+    or what they proved — not allowed, the reset address, a wrong password,
     anything the service refuses — and every tick are audited (`mcpOauth`:
     `dev_refused`, `dev_ticked`, `dev_reticked`); a tick sends the new-connection mail in its "given more
-    access" form. `SU_STEPUP=0` lifts this step-up with every other; the
-    sign-in's password version is then what is checked.
-    It is NOT mounted `superuserOnlyFor(…)`: that chain asks for the password
-    before any of the refusals above, reads the role from the sign-in token
-    rather than the row, and does not ask that the step-up was made under the
-    current password. The catalog so lists the route as staff; the grant rule and Casey are closed to it by
+    access" form.
+    It is NOT mounted `superuserOnlyFor(…)`: that chain reads the role from
+    the sign-in token rather than the row, and takes a step-up in place of
+    the password. The catalog so lists the route as staff; the grant rule and Casey are closed to it by
     its path. `/consent` never grants `dev`, whatever the list says
     (`CONSENT_LEVELS`).
   - **Narrowing.** `POST /api/mcp-oauth/connections/:id/levels/:level/remove`
     takes `dev` off one's own live connection — no password; `404` for any
-    other level, for another person's connection and while `dev` has not
-    shipped. Turning it back on is `consent-dev`.
+    other level, for another person's connection and were `dev` not a shipped
+    level. Turning it back on is `consent-dev`.
   - **The tools** (`services/mcp/grantTools.js`, level `dev`): `readonly_sql`
     (the shared body with `sensitive: true`, the session key's ceilings of
     5,000 rows and 60 s), `settings_read`, `scratch_get` (one fixed statement
@@ -1899,9 +1914,97 @@ account mail is (`ref/plans.md`).
     probe's), so a connection loses none: it has `/mcp`'s 60 requests a minute
     per connection, the consent routes' 30 a minute per person and the
     connections page's 60.
-  - **What the next slice does.** The consent and connections screens for the
-    level, `dev` added to `LEVELS_SHIPPED`, and the two owed items above —
-    after `scripts/readonlyQueryLogGrant.js` has run on production.
+
+- **P1c-3b — the developer level's screens, its week-before email, and the
+  line that offers it.** `lib/mcpLevels.js` `LEVELS_SHIPPED` is
+  `['read', 'dev']`. No migration, no new setting: the mark the email needs
+  was in `mcp_grant_levels` from the start.
+  - **What the list opening does, reader by reader.** The metadata lists
+    `dev` among `scopes_supported` (it reads the list; listing grants
+    nothing). `/oauth/authorize` never read the list: it stores whatever
+    scope an app asks for, as before, and knows no person. The consent
+    screen offers `read` alone (`CONSENT_LEVELS` leaves `dev` out) and
+    `/consent` answers `400` to a tick list that names `dev`, for a superuser
+    and for staff alike; `approveRequest` refuses it again in the service. So
+    an app that asked for `dev` gets a working `read` connection, and the
+    token response states `read`. Once the level is ticked, a refresh states
+    `dev` too — only while the gate would give it: the `scope` of every token
+    answer leaves `dev` out unless the level is shipped and the grant's
+    person may hold it now (`scopeToSay`, the test `resolveAccess` makes).
+    `consent-dev` and the remove route answer. `consent-dev` asks for the
+    password in the request each time, and refuses a connection that
+    has lapsed — not ended, but with no key left to use — in the route and
+    again in `tickDev` under the grant's lock (`connection_lapsed`): the app
+    connects again first.
+    The gate hands `dev` on while the row is live and `mayHoldDev` of the
+    fresh row — a person without the role holds nothing, whatever row their
+    connection has: no developer tool is listed for them, and a call by name
+    is refused in words (`tests/mcpGrantGate.test.js`).
+  - **The consent screen (`public/mcpConnect.html`).** No tick box for the
+    level. `GET /api/mcp-oauth/request/:id` adds `devLater`: true only when
+    the app's scope names `dev` exactly, the level is shipped and the person
+    may hold it. The pane then shows one line under the levels — developer
+    tools are added afterwards on the "AI connections" page. Anyone else is
+    shown nothing.
+  - **The connections page (`public/mcpConnections.html`) is where the level
+    is turned on.** `GET /api/mcp-oauth/connections` adds `me.mayHoldDev`
+    (the row read for that request) and `devDays`; the page draws the level's
+    controls only when that word is exactly `true`, only on the person's own
+    connection that still works. For anyone else the page holds no control of
+    it. States: off → "Add developer tools"; on → the date it ends, "Renew
+    for 30 days", "Remove developer tools"; ran out → said so, with "Renew
+    for 30 days". Adding and renewing first show what the level opens — the
+    wording of §5's table, word for word (`tests/mcpConnectionsPane.test.js`
+    holds the page and this document together) — with a password field in
+    the same panel, and post `consent-dev { grant, password }` on the form's
+    submit. The password is typed each time; the browser is asked not to
+    fill it (`autocomplete="new-password"`). The field sits in a real form
+    with its own hidden username input (the page's only password field;
+    `tests/passwordAutofill.test.js`); the form is in the document only
+    while the person has the panel open, the field is emptied as the request
+    is made, and its value is held nowhere but that request. The shell's
+    password dialog plays no part. Each refusal the
+    route can answer has a sentence on the page, and a test lists the route's
+    codes from its source so a new one cannot be missed. Removing posts to
+    the remove route with no question asked. Both repaint from the answer.
+  - **`listGrants`** (`services/mcpOauthTokens.js`) adds `dev` to each
+    connection: `null` when it has no developer row, else
+    `{ state: 'live' | 'lapsed' | 'removed', expiresAt }` — so the page can
+    tell "never on" from "ran out". A row with no end date reads `lapsed`.
+    `levels` stays what opens something now, and holds `dev` only for a
+    person who may hold it, as at the gate. The gate does not read this
+    function. No other level's dead row is reported.
+  - **The email a week before.** The daily job "MCP OAuth Sweep"
+    (`mcp_oauth_sweep`) runs a second step after its cleanup:
+    `services/mcpOauthSweep.js` `warnDevExpiry`. Due: a developer row not
+    removed, ending within 7 days and not yet ended, never warned for this
+    date, on a connection that has not ended, whose person may still hold the
+    level (`devExpiring`; every time is MySQL's). The mark is
+    `mcp_grant_levels.expiry_warned_at`: `tickDev` clears it with every tick
+    and is the only writer of `expires_at`, so a mark never outlives its date
+    and a renewed level is warned of again in its turn. Order, per row:
+    **claim** (`claimDevWarning` — one conditional `UPDATE` on the level's
+    row, restating what that row alone can say: it is the `dev` level, not
+    removed, not yet warned, not yet ended and ending within 7 days — so of
+    two instances running at once exactly one gets the row. It does not
+    restate the connection's state or the person's: those were read by
+    `devExpiring` a moment before), **send** (awaited: `services/mcpOauthNotice.js`
+    `sendDevExpiryWarning`, to the person's staff address, plain text), and a
+    **release** of the claim when the mail was not handed over
+    (`releaseDevWarning`, only while the row still holds the date the claim
+    was made for — a tick in between is left alone). A failed mail is logged,
+    counted in the job's output and tried again the next day; it does not
+    fail the job. A person with no address, or a tenant that names no sender,
+    is not mailed and not marked. Accepted: a run that dies between the claim
+    and the send leaves the mark and no mail — that one warning is lost, and
+    the page still shows the date. `tests/mcpDevWarn.mysql.test.js` holds the
+    window to the second, the mark and two runs at once on MySQL 8.4.
+  - **Before it is used on a database:** `scripts/readonlyQueryLogGrant.js`
+    has run there (P1c-3a: until then every developer call of a connection is
+    refused, nothing read).
+  - **Not built:** `alert_it` and tasks for a connection; `mint_session_key`
+    (P2); an alert when the week-before mail keeps failing (the job's output
+    and the log carry it).
 
 ### Review record
 

@@ -249,3 +249,37 @@ test('the boot is the script\'s last statement (init runs synchronously when the
   expect(SCRIPT.trim().endsWith('})();')).toBe(true);
   expect(SCRIPT.lastIndexOf('(function waitForParent()')).toBeGreaterThan(SCRIPT.lastIndexOf('async function init()'));
 });
+
+// ── P1c-3b: an app that asked for developer tools ────────────────────────────
+describe('developer tools are never ticked here', () => {
+  const LINE = 'This app also asked for developer tools. They are not turned on here: after connecting, add them on the “AI connections” page.';
+
+  test('the server says the app asked and this person may hold them: one line under the levels, naming the page as the shell names it — and still no tick box for it', async () => {
+    const p = await pane({ get: { ...shown(), devLater: true } });
+    expect([p.E('devLater').hidden, p.E('devLater').textContent, p.E('devLater').className]).toEqual([false, LINE, 'muted']);
+    const order = (id) => HTML.indexOf(`id="${id}"`);
+    expect(order('levels') < order('devLater') && order('devLater') < order('sharedNote')).toBe(true);
+    expect([...p.d.querySelectorAll('#levels input')].map((b) => b.value)).toEqual(['read']);
+    expect(p.d.querySelectorAll('input[value="dev"]').length).toBe(0);
+    // the name is the shell's own for that page (public/js/featureRegistry.js)
+    const registry = fs.readFileSync(path.join(__dirname, '../public/js/featureRegistry.js'), 'utf8');
+    expect(/mcpConnections: \{\s*label: 'AI connections'/.test(registry)).toBe(true);
+    // approving sends what was ticked — read — whatever the app asked for
+    await p.click('btnApprove');
+    expect(p.calls[1]).toEqual({ p: '/api/mcp-oauth/consent', method: 'POST', body: { request: REQ, approve: true, levels: ['read'], resetRiskAck: false } });
+    expect(p.went).toEqual([BACK]);
+  });
+
+  test('anyone else is shown nothing of it: the word absent, false, or anything but true', async () => {
+    for (const devLater of [undefined, false, null, 0, 1, 'true', 'yes', {}, []]) {
+      const p = await pane({ get: { ...shown(), ...(devLater === undefined ? {} : { devLater }) } });
+      expect([devLater, p.E('devLater').hidden]).toEqual([devLater, true]);
+      expect(p.E('ask').hidden).toBe(false);
+    }
+  });
+
+  test('the levels the pane draws are the server\'s list alone: the page spells no level of its own', () => {
+    expect(SCRIPT).not.toMatch(/['"]dev['"]/);
+    expect(HTML.match(/developer tools/gi)).toHaveLength(1);
+  });
+});

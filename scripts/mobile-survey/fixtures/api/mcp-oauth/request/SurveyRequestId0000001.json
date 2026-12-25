@@ -11,5 +11,6 @@
   },
   "user": { "username": "a.long.staff.username", "email": "a.rather.long.staff.address@a-long-firm-domain.example.test" },
   "levels": [ { "id": "read", "label": "Look things up", "text": "Cases, contacts, appointments, tasks, the manual. It sees what you can see." } ],
+  "devLater": true,
   "reset": { "inside": true, "refused": false, "fix": null }
 }

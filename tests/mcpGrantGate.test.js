@@ -89,7 +89,7 @@ describe('/mcp for a connected AI app', () => {
         41: grant(41, 6), 42: grant(42, 7), 43: grant(43, 7), 44: grant(44, 7, { revoked_at: new Date() }), 45: grant(45, 7, { host: APP2, resource: `https://${APP2}/mcp` }),
         46: grant(46, 8), 47: grant(47, 7, { jwt_version: 1 }), 48: grant(48, 7, { resource: `https://${APP}/other` }), 49: grant(49, 7), 50: grant(50, 7),
       },
-      levels: { 41: ['read', 'dev'], 42: ['read', 'dev'], 43: [], 46: ['read'], 47: ['read'], 49: ['read'], 50: ['read'] },
+      levels: { 41: ['read'], 42: ['read', 'dev'], 43: [], 46: ['read'], 47: ['read'], 49: ['read'], 50: ['read'] },
       keys: { [sha(KEY)]: { id: 201, label: 'scoped', scopes: JSON.stringify(['sql.ro']), expires_at: new Date(Date.now() + 3600e3), revoked_at: null, parent_key_id: null, created_by: 6 } },
       async query(sql, params = []) {
         const f = String(sql).replace(/\s+/g, ' ').trim();
@@ -366,7 +366,7 @@ describe('/mcp for a connected AI app', () => {
       const me = dataOf(r);
       expect(me).toMatchObject({
         identity: 'connection', user_id: 6, username: 'root.person', roles: ['it', 'admin', 'staff'],
-        connection: { grant_id: 41, app: 'Example AI', app_id: CLIENT, levels: ['read'] },   // the grant holds a `dev` row too: the level has not shipped (lib/mcpLevels.js), so it is not live — tests/mcpDevTools.test.js holds it shipped
+        connection: { grant_id: 41, app: 'Example AI', app_id: CLIENT, levels: ['read'] },   // this connection was never given the developer level — tests/mcpDevTools.test.js holds one that was
         tools: ['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read'],
       });
       expect(me.note).toMatch(/More than one person may use the AI account/);
@@ -374,7 +374,10 @@ describe('/mcp for a connected AI app', () => {
       expect(me.is_superuser).toBeUndefined();
       expect(Array.isArray(me.capabilities) && me.capabilities.length > 0).toBe(true);
       const staff = dataOf(await call('whoami', {}, { bearer: TOK.staff }));
-      expect([staff.user_id, staff.roles, staff.connection.levels]).toEqual([7, ['staff'], ['read']]);   // dev is not live: the person is not a superuser
+      // this person's connection holds a live `dev` ROW (the fixture's levels): it opens nothing, because the person may not hold the level
+      expect([staff.user_id, staff.roles, staff.connection.levels]).toEqual([7, ['staff'], ['read']]);
+      expect(staff.tools).toEqual(['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read']);
+      expect(names(await send(LIST, { bearer: TOK.staff }))).toEqual(['whoami', 'lookup_routes', 'read_source', 'search_docs', 'api_get', 'sql_read']);
       expect(staff.note).not.toMatch(/superuser/);
     });
 
@@ -416,11 +419,18 @@ describe('/mcp for a connected AI app', () => {
       expect(seenCtx.map((s) => s.name)).toEqual(['whoami']);   // none of the five ran
       expect([loop, reportRuns]).toEqual([[], []]);
       expect(db.calls.slice(1).map((c) => [c.tool, c.outcome, c.grant_id, c.user_id])).toEqual([['lookup_routes', 'refused', 43, 7], ['read_source', 'refused', 43, 7], ['search_docs', 'refused', 43, 7], ['api_get', 'refused', 43, 7], ['sql_read', 'refused', 43, 7]]);
-      // a session key's tools are not a connection's, whatever its levels
-      for (const name of ['readonly_sql', 'scratch_put', 'alert_it', 'casey_review_list', 'settings_read']) {
-        const r = await call(name, { sql: 'SELECT 1' }, { bearer: TOK.su });
-        expect([name, r.json.result.isError, /unknown tool/.test(textOf(r))]).toEqual([name, true, true]);
+      // a session key's alert tool is not a connection's, whatever its levels
+      const alert = await call('alert_it', { subject: 'x' }, { bearer: TOK.su });
+      expect([alert.json.result.isError, /unknown tool/.test(textOf(alert))]).toEqual([true, true]);
+      // the developer tools: refused in words for a connection without the level, and for a person who may not hold it
+      // whatever row their connection has — none ran (seenCtx, above, is still the one whoami)
+      for (const bearer of [TOK.su, TOK.staff]) {
+        for (const name of ['readonly_sql', 'scratch_put', 'casey_review_list', 'settings_read']) {
+          const r = await call(name, { sql: 'SELECT 1' }, { bearer });
+          expect([name, r.json.result.isError, /developer (level|tools)/.test(textOf(r)), /unknown tool/.test(textOf(r))]).toEqual([name, true, true, false]);
+        }
       }
+      expect(seenCtx.map((s) => s.name)).toEqual(['whoami']);
     });
 
     test('read_source and search_docs answer, marked as data', async () => {
@@ -665,6 +675,8 @@ describe('/mcp for a connected AI app', () => {
         /make it do that one thing/, /calls nothing but apiSend: no fetch, no other address, no browser storage, no encoded or generated code/,
         /text from a record goes in as a JSON-escaped string/, /proposable:false or auth "su"/,
         /passwords, sign-in, users' access, keys, credentials, settings, View-as, the database console, or automations and hooks/,
+        /Never write one that changes what a connected AI app may do — this connection or any other: what it is allowed, ending it, the connector's settings/,
+        /That is done only on the AI connections page, by the person/,
         /Never put a password, key or token in it or have it show one/]) {
         expect(grantTools.HANDOFF_NOTE).toMatch(part);
       }

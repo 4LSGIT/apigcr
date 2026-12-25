@@ -37,6 +37,21 @@
 // (BATCH ids, a few rounds), so two runs at once, or a run cut short, are
 // harmless. All times are MySQL's (UTC_TIMESTAMP()). A failure THROWS — the
 // job runner alerts on a failed job, never on a returned {success:false}.
+//
+// THE SAME JOB, A SECOND STEP (P1c-3b): warnDevExpiry — the email a week
+// before a connection's developer level runs out (§5). It deletes nothing.
+// For each level that ends within 7 days and has had no warning for that
+// date (services/mcpOauthTokens.js devExpiring):
+//   1. CLAIM it — one conditional UPDATE sets expiry_warned_at; of two runs
+//      at once (two instances) exactly one gets the row, the other skips it;
+//   2. SEND, awaited (services/mcpOauthNotice.js sendDevExpiryWarning);
+//   3. a send that failed, or could not be made, gives the claim BACK, so
+//      the next day's run tries again. A row is left marked only when the
+//      mail was handed over.
+// A run killed between 1 and 2 leaves a mark and no mail: that one warning
+// is lost (the connections page still shows the date). The other order would
+// mail twice from two instances. One failed mail never fails the job or the
+// other rows; the counts go to the job's output and the log.
 'use strict';
 
 const { retryOnDeadlock } = require('../lib/withTransaction');
@@ -94,4 +109,29 @@ async function sweep(db) {
   return out;
 }
 
-module.exports = { sweep, BATCH, ROUNDS, REVOKED_KEEP_DAYS };
+/**
+ * warnDevExpiry(db) → { dev_expiry_warned, dev_expiry_not_mailed }
+ * warned: mailed (or held for the firm's opening hours) and marked.
+ * not_mailed: no address or no sender, or the send failed — left unmarked.
+ * Rows another run claimed first are in neither count.
+ */
+async function warnDevExpiry(db) {
+  const tokens = require('./mcpOauthTokens');   // lazy require (convention)
+  const notice = require('./mcpOauthNotice');   // lazy require (convention)
+  const out = { dev_expiry_warned: 0, dev_expiry_not_mailed: 0 };
+  for (const w of await tokens.devExpiring(db)) {
+    if (!(await tokens.claimDevWarning(db, w.levelId))) continue;
+    let sent = false;
+    try {
+      sent = (await notice.sendDevExpiryWarning(db, w)) === true;
+    } catch (err) {
+      console.error(`[MCP OAUTH SWEEP] the developer level's warning for connection ${w.grantId} was not sent:`, err && err.message);
+    }
+    if (sent) { out.dev_expiry_warned += 1; continue; }
+    out.dev_expiry_not_mailed += 1;
+    await tokens.releaseDevWarning(db, w.levelId, w.expiresKey);
+  }
+  return out;
+}
+
+module.exports = { sweep, warnDevExpiry, BATCH, ROUNDS, REVOKED_KEEP_DAYS };

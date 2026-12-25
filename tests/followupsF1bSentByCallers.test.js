@@ -176,7 +176,7 @@ const INVENTORY = {
   'routes/api.phoneLines.js': [S('sendSms', 'SU test SMS: the SU types it')],
   'routes/auth.recovery.js': [A('sendEmail', 'recovery address: the code to the address being confirmed'), A('sendEmail', 'recovery address change asked for: the staff address, the reset address, IT (one loop)'), A('sendEmail', 'recovery address changed: the staff address, the old reset address, IT (one loop)')],
   'routes/auth.profile.js': [A('sendEmail', 'staff address changed: the old address, IT (one loop)')],
-  'services/mcpOauthNotice.js': [A('sendEmail', 'new AI-app connection: the user'), A('sendEmail', 'new AI-app connection: IT')],
+  'services/mcpOauthNotice.js': [A('sendEmail', 'new AI-app connection: the user'), A('sendEmail', 'new AI-app connection: IT'), A('sendEmail', 'developer tools ending within a week: the holder')],
   'routes/auth.password.js': [A('sendEmail', 'password reset'), A('sendEmail', 'IT notice of a reset')],
   'routes/booking.js': [A('sendSms', 'booking confirmation'), A('sendEmail', 'booking confirmation')],
   'routes/internal/email.js': [S('sendEmail', 'Communicate tab / sending forms')],
@@ -307,9 +307,9 @@ describe('the caller inventory', () => {
     expect(rowProblem(call("phoneService.sendSms(db, f, t, m);"), { v: null, fn: 'sendSms' })).toBeNull();
   });
 
-  test('the scan sees the calls a grep sees (the scanner is not blind): 86 calls, every value class used', () => {
+  test('the scan sees the calls a grep sees (the scanner is not blind): 87 calls, every value class used', () => {
     const n = Object.values(found).reduce((a, c) => a + c.length, 0);
-    expect(n).toBe(86);   // (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
+    expect(n).toBe(87);   // (+1 MCP OAuth P1c-3b: the week-before notice of the developer tools) (-3 2026-12-24: the legacy /ringcentral shims deleted) (+1 court-docs S3a: the review email) (-1 T8d-3: the feature-request route's two operator notices share one wrapper call, notifyOperator) (+2 2026-12-24: the recovery address's code and its asked-for notice) = grep -rnE '\b(sendSms|sendMms|sendEmail|sendEmailDirect)\s*\(' minus definitions / comments, 2026-12-10 (F3 digest: +1)
     const classes = new Set(Object.values(INVENTORY).flat().map((r) => String(r.v)));
     // 'null' (a send that states nothing) had one user, the legacy /ringcentral shims, deleted 2026-12-24;
     // a new row with v: null is a ruling to record here, never a default.

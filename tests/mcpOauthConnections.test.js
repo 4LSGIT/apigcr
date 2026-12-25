@@ -145,7 +145,7 @@ describe('the connections routes', () => {
   test('one\'s own list; the settings are not in a staff answer, even asked for', async () => {
     const r = await list();
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ status: 'ok', me: { userId: 7, superuser: false }, everyone: false, connections: [ROW], capped: false, endedDays: 30, idleDays: 30 });
+    expect(r.json).toEqual({ status: 'ok', me: { userId: 7, superuser: false, mayHoldDev: false }, everyone: false, connections: [ROW], capped: false, endedDays: 30, idleDays: 30, devDays: 30 });
     expect(tokens.listGrants.mock.calls).toEqual([[db, 7]]);
     const all = await list(undefined, '?all=1');
     expect([all.status, all.json.code]).toEqual([403, 'superuser_only']);
@@ -155,17 +155,28 @@ describe('the connections routes', () => {
 
   test('a superuser: their own by default, everyone\'s only on all=1 exactly, and the settings ride along — no step-up to look', async () => {
     const mine = await list(root);
-    expect(mine.json.me).toEqual({ userId: 6, superuser: true });
+    expect(mine.json.me).toEqual({ userId: 6, superuser: true, mayHoldDev: true });
     expect(mine.json.settings).toEqual({ ...VIEW, modes: ['0', 'su'], defaultRedirectUris: expect.any(Array), defaultClientHosts: ['claude.ai'], maxEntries: 50 });
     for (const q of ['?all=true', '?all=1&all=1', '?all[]=1', '?all=01']) expect((await list(root, q)).json.everyone).toBe(false);
     expect((await list(root, '?all=1')).json.everyone).toBe(true);
     expect(tokens.listGrants.mock.calls.map((c) => c[1])).toEqual([6, 6, 6, 6, 6, null]);
   });
 
+  test('who may hold the developer level is the server\'s word on the row read now — a token\'s claim does not make it, and neither does the level being off the list', async () => {
+    const levels = require('../lib/mcpLevels');
+    expect((await list({ token: login(7, { roles: ['su'], user_auth: 'authorized - SU' }) })).json.me.mayHoldDev).toBe(false);
+    expect((await list(root)).json.me.mayHoldDev).toBe(true);
+    const holds = jest.spyOn(levels, 'mayHoldDev');
+    await list(root);
+    expect(holds.mock.calls.map((c) => [c[0].user, c[0].roles])).toEqual([[6, db.users[6].roles]]);   // asked of the row, each time
+    jest.spyOn(levels, 'isShipped').mockImplementation((l) => l === 'read');
+    expect((await list(root)).json.me.mayHoldDev).toBe(false);
+  });
+
   test('"superuser" is the users row, not the token\'s claim — both ways', async () => {
     expect((await list({ token: login(7, { roles: ['su'], user_auth: 'authorized - SU' }) }, '?all=1')).status).toBe(403);
     db.users[6].roles = 'it,admin';
-    expect((await list({ token: login(6, { roles: ['su'] }) })).json.me.superuser).toBe(false);
+    expect((await list({ token: login(6, { roles: ['su'] }) })).json.me).toEqual({ userId: 6, superuser: false, mayHoldDev: false });
     expect((await set({ setting: 'mode', value: '0' }, rootUp())).status).toBe(403);
     expect(svc.writeSetting).not.toHaveBeenCalled();
   });

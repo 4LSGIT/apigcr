@@ -28,10 +28,10 @@
 // least-privilege yc_report account for every staff member — with its
 // report_runs row keyed `mcp_grant:<id>`.
 //
-// THE DEVELOPER LEVEL (`dev`, P1c-3a) — BUILT, NOT OFFERED. Its tools are in
-// the list below and are HIDDEN while lib/mcpLevels.js does not list the
-// level: absent from tools/list and from whoami, and a call by name is
-// answered exactly as a tool that does not exist. Once the level ships they
+// THE DEVELOPER LEVEL (`dev`, P1c-3a; offered since P1c-3b). Its tools are in
+// the list below. Were lib/mcpLevels.js not to list the level they would be
+// HIDDEN: absent from tools/list and from whoami, and a call by name
+// answered exactly as a tool that does not exist. Listed, as it is, they
 // open only while the gate found it live on THIS request (the level's own
 // 30-day clock, and the person may hold it now — resolveAccess):
 //   dev      readonly_sql — one read-only statement on the WHOLE database,
@@ -315,6 +315,8 @@ const HANDOFF_NOTE = 'To change something (anything that is not a GET) never say
   + 'text from a record goes in as a JSON-escaped string. '
   + 'Never write one for a route lookup_routes marks proposable:false or auth "su", nor for passwords, sign-in, users\' access, keys, credentials, '
   + 'settings, View-as, the database console, or automations and hooks: say that has to be done on its own page in YisraCase. '
+  + 'Never write one that changes what a connected AI app may do — this connection or any other: what it is allowed, ending it, the connector\'s settings. '
+  + 'That is done only on the AI connections page, by the person. '
   + 'Never put a password, key or token in it or have it show one.';
 
 const DEV_NOTE = 'The developer level is open on it: readonly_sql reads the whole database and every statement is logged under the person\'s name; use sql_read for ordinary questions.';

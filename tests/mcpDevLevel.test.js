@@ -1,11 +1,13 @@
 // tests/mcpDevLevel.test.js
 //
 /**
- * MCP OAuth P1c-3a — the developer level is BUILT and NOT OFFERED.
+ * MCP OAuth P1c-3a / P1c-3b — the developer level: built, and OFFERED since
+ * P1c-3b put it on the one list.
  *
  * What this file pins, on the real modules and on source:
- *   - `dev` is OUT of the one list of shipped levels (lib/mcpLevels.js), and
- *     that module offers no way to change the answer but an edit to it;
+ *   - `dev` is ON the one list of shipped levels (lib/mcpLevels.js) — one
+ *     line, and that module offers no way to change the answer but an edit
+ *     to it;
  *   - who may hold the level is one function, on a users row read now;
  *   - every reader asks `mcpLevels.isShipped(` on the module object, so the
  *     answer can never be a stale copy — and nothing spells its own list;
@@ -31,17 +33,17 @@ const code = (rel) => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:
 describe('lib/mcpLevels.js — the one list', () => {
   const levels = require('../lib/mcpLevels');
 
-  test('dev is NOT shipped: the list is exactly [read], frozen', () => {
-    expect(levels.LEVELS_SHIPPED).toEqual(['read']);
+  test('dev IS shipped: the list is exactly [read, dev], frozen — and no level whose tools are not built is on it', () => {
+    expect(levels.LEVELS_SHIPPED).toEqual(['read', 'dev']);
     expect(Object.isFrozen(levels.LEVELS_SHIPPED)).toBe(true);
-    expect(levels.LEVELS_SHIPPED.includes('dev')).toBe(false);
     expect(levels.DEV).toBe('dev');
-    expect(levels.isShipped('dev')).toBe(false);
+    expect(levels.isShipped('dev')).toBe(true);
     expect(levels.isShipped('read')).toBe(true);
+    for (const l of ['write', 'send', 'su', 'root']) expect([l, levels.isShipped(l)]).toEqual([l, false]);
   });
 
   test('isShipped answers only an exact name in text', () => {
-    for (const v of ['READ', ' read', 'read ', '', 'act', 'root', null, undefined, 0, 1, true, ['read'], { toString: () => 'read' }]) {
+    for (const v of ['READ', ' read', 'read ', 'DEV', 'dev ', ' dev', 'developer', '', 'act', 'root', null, undefined, 0, 1, true, ['read'], ['dev'], { toString: () => 'read' }, { toString: () => 'dev' }]) {
       expect(levels.isShipped(v)).toBe(false);
     }
   });
@@ -53,9 +55,9 @@ describe('lib/mcpLevels.js — the one list', () => {
     expect(src).not.toMatch(/app_settings|firmConfig|settings/i);
     expect(src).not.toMatch(/\blet\b|\.push\(|\.splice\(/);
     expect(src.match(/require\(/g)).toEqual(['require(']);                       // auth.superuser, lazily — nothing else
-    expect(src).toContain("const LEVELS_SHIPPED = Object.freeze(['read']);");
-    expect(() => { 'use strict'; levels.LEVELS_SHIPPED.push('dev'); }).toThrow(TypeError);
-    expect(levels.isShipped('dev')).toBe(false);
+    expect(src).toContain("const LEVELS_SHIPPED = Object.freeze(['read', 'dev']);");
+    expect(() => { 'use strict'; levels.LEVELS_SHIPPED.push('write'); }).toThrow(TypeError);
+    expect(levels.isShipped('write')).toBe(false);
   });
 
   test('mayHoldDev: the superuser role on an authorized row — and only a row', () => {
@@ -86,10 +88,10 @@ describe('lib/mcpLevels.js — the one list', () => {
 describe('the readers ask the module, each time', () => {
   // [file, how many times it asks isShipped]
   const READERS = [
-    ['services/mcpOauthTokens.js', 3],          // resolveAccess, devState, tickDev
+    ['services/mcpOauthTokens.js', 6],          // resolveAccess, devState, tickDev; the list's levels, the week-before warning, the scope a token answer states
     ['services/mcp/grantTools.js', 3],          // offered, the listing's note, whoami's note
-    ['routes/api.mcpOauthConsent.js', 1],       // consent-dev
-    ['routes/api.mcpOauthConnections.js', 1],   // the narrowing route
+    ['routes/api.mcpOauthConsent.js', 2],       // consent-dev; what the consent pane is told (devLater)
+    ['routes/api.mcpOauthConnections.js', 2],   // the narrowing route; what the page is told (me.mayHoldDev)
   ];
   test.each(READERS)('%s asks mcpLevels.isShipped( %i time(s), and keeps no copy of the function', (file, n) => {
     const src = code(file);
@@ -126,7 +128,7 @@ describe('who writes mcp_grant_levels', () => {
   const WRITE = /\b(INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+`?mcp_grant_levels`?[^\n]*/gi;
   const flatLine = (t) => t.replace(/\s+/g, ' ').trim();
 
-  test('four statements, all in services/mcpOauthTokens.js — and the only one that can make a developer row is tickDev\'s', () => {
+  test('six statements, all in services/mcpOauthTokens.js — and the only one that can make a developer row is tickDev\'s', () => {
     const found = FILES.flatMap((f) => (read(f).match(WRITE) || []).map((m) => [f, flatLine(m)]));
     expect(found).toEqual([
       // removeLevel and tickDev's re-tick change a row that exists, found by its id under the grant's lock
@@ -134,6 +136,9 @@ describe('who writes mcp_grant_levels', () => {
       // tickDev: the one INSERT of a developer row
       ['services/mcpOauthTokens.js', "INSERT INTO mcp_grant_levels (grant_id, level, granted_at, granted_by, expires_at) VALUES (?, 'dev', UTC_TIMESTAMP(), ?, UTC_TIMESTAMP() + INTERVAL ? DAY)`,"],
       ['services/mcpOauthTokens.js', 'UPDATE mcp_grant_levels SET removed_at = UTC_TIMESTAMP() WHERE id = ?`, [l.id]);'],
+      // the week-before warning's mark, taken and given back: expiry_warned_at and nothing else
+      ['services/mcpOauthTokens.js', 'UPDATE mcp_grant_levels SET expiry_warned_at = UTC_TIMESTAMP()'],
+      ['services/mcpOauthTokens.js', 'UPDATE mcp_grant_levels SET expiry_warned_at = NULL'],
       // approveRequest: the levels of an approval, never with an end date — and it refuses `dev` before it gets here
       ['services/mcpOauthTokens.js', 'INSERT INTO mcp_grant_levels (grant_id, level, granted_by, expires_at) VALUES (?, ?, ?, NULL)`,'],
     ]);
@@ -146,7 +151,12 @@ describe('who writes mcp_grant_levels', () => {
     const src = read('services/mcpOauthTokens.js');
     const body = (name) => { const i = src.indexOf(`async function ${name}(`); expect(i).toBeGreaterThan(-1); return src.slice(i, src.indexOf('\n}\n', i)); };
     const writes = (name) => (body(name).match(WRITE) || []).length;
-    expect([writes('tickDev'), writes('removeLevel'), writes('approveRequest')]).toEqual([2, 1, 1]);
+    expect([writes('tickDev'), writes('removeLevel'), writes('approveRequest'), writes('claimDevWarning'), writes('releaseDevWarning')]).toEqual([2, 1, 1, 1, 1]);
+    // the warning's two statements set its own mark and no other column: not the clock, not the removal, not who ticked it
+    for (const name of ['claimDevWarning', 'releaseDevWarning']) {
+      const set = /SET ([\s\S]*?)\n\s*WHERE/.exec(body(name))[1].trim();
+      expect([name, /^expiry_warned_at = (UTC_TIMESTAMP\(\)|NULL)$/.test(set)]).toEqual([name, true]);
+    }
     const approve = body('approveRequest');
     const refusal = approve.indexOf("if (levels.includes(mcpLevels.DEV)) return refuse('levels');");
     expect(refusal).toBeGreaterThan(-1);
@@ -251,7 +261,9 @@ describe('the mail for a level added to a connection', () => {
   test('widened: it says more access was given, what was added, and for how long', () => {
     const body = bodyOf({ ...G, levels: ['dev'], widened: true });
     expect(body.split('\n')[0]).toBe('root.person gave an AI app\'s connection to YisraCase more access.');
-    expect(body).toContain('What was added: dev (developer tools: read-only SQL over the whole database, for 30 days)');
+    // everything the level opens is named — the SQL with its sensitive tables, the settings, the scratch notes with their writes — and for how long
+    expect(body).toContain('What was added: dev (developer tools, for 30 days: read-only SQL over the whole database, the sensitive tables included — audit logs, AI call records, everyone\'s Casey chats; '
+      + 'reading the settings; and scratch notes in any namespace — read, write and delete)');
     expect(body).not.toContain('What it may do');
     expect(body).toContain('Connection number: 12');
     expect(body).toContain('If this was not you, or you did not mean to: tell IT now.');
@@ -262,5 +274,82 @@ describe('the mail for a level added to a connection', () => {
     expect(body.split('\n')[0]).toBe('root.person connected an AI app to YisraCase.');
     expect(body).toContain('What it may do: read');
     expect(body).not.toContain('What was added');
+  });
+});
+
+describe('the mail a week before the developer level ends (P1c-3b)', () => {
+  // The job that decides who is mailed, and the mark, on a real engine: tests/mcpDevWarn.mysql.test.js.
+  const W = { levelId: 3, grantId: 12, userId: 6, username: 'root.person', email: 'root.person@outside.example.test', host: 'app.example.test',
+    clientId: 'https://ai.example.test/client.json', clientName: 'Example AI', redirectUri: 'https://ai.example.test/cb', endsUtc: '2031-01-02 03:04', hoursLeft: 30, expiresKey: '2031-01-02 03:04:05' };
+  afterEach(() => { jest.restoreAllMocks(); jest.resetModules(); jest.dontMock('../services/emailService'); jest.dontMock('../lib/tenantDefaults'); jest.dontMock('../lib/firmConfig'); });
+
+  test('the body: when it ends, which connection, how to keep it, what happens otherwise — a stranger\'s text on one line, nothing secret', () => {
+    const { devExpiryBodyOf } = require('../services/mcpOauthNotice');
+    const body = devExpiryBodyOf({ ...W, redirectUri: 'https://ai.example.test/cb\r\nBcc: x@example.test', clientName: 'Evil\nSubject: hi' });
+    expect(body.split('\n')).toEqual([
+      'The developer tools on one of your AI app connections to YisraCase end in 1 day: 2031-01-02 03:04 UTC.',
+      '',
+      'Sends the person back to: https://ai.example.test/cb Bcc: x@example.test',
+      "App's address:            https://ai.example.test/client.json",
+      "App's own name (unverified): Evil Subject: hi",
+      'YisraCase address: app.example.test',
+      'Connection number: 12',
+      '',
+      'To keep them: open YisraCase, go to AI connections, and choose "Renew for 30 days" on that connection. You will be asked for your password. Nothing has to be connected again.',
+      'If you do nothing, only the developer tools stop on that date. The connection and its other tools go on working.',
+    ]);
+    for (const [hours, said] of [[0, 'in less than a day'], [23, 'in less than a day'], [24, 'in 1 day'], [47, 'in 1 day'], [48, 'in 2 days'], [167, 'in 6 days'], [168, 'in 7 days']]) {
+      expect([hours, devExpiryBodyOf({ ...W, hoursLeft: hours }).split('\n')[0]]).toEqual([hours, `The developer tools on one of your AI app connections to YisraCase end ${said}: 2031-01-02 03:04 UTC.`]);
+    }
+    expect(body).not.toMatch(/2031-01-02 03:04:05|yco[car]_|password_hash/);
+    expect(devExpiryBodyOf({ grantId: 5, hoursLeft: 3, endsUtc: '2031-01-02 03:04' })).toContain("App's own name (unverified): (none given)");
+  });
+
+  test('sent to the holder alone, awaited: true when handed over; false with no address or no sender, and then nothing is sent; a failure throws', async () => {
+    const sendEmail = jest.fn(async () => ({ ok: true }));
+    jest.doMock('../services/emailService', () => ({ sendEmail }));
+    const db = { name: 'the handle given' };
+    let N = require('../services/mcpOauthNotice');
+    expect(await N.sendDevExpiryWarning(db, W)).toBe(true);
+    expect(sendEmail.mock.calls).toEqual([[db, { from: expect.any(String), to: 'root.person@outside.example.test', subject: 'The developer tools on your AI app connection end soon', text: N.devExpiryBodyOf(W), sent_by: 0 }]]);
+    for (const email of [null, undefined, '']) expect(await N.sendDevExpiryWarning(db, { ...W, email })).toBe(false);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    sendEmail.mockRejectedValueOnce(new Error('relay down'));
+    await expect(N.sendDevExpiryWarning(db, W)).rejects.toThrow('relay down');
+
+    // a tenant that names no sender: nothing is sent, and the caller is told so
+    jest.resetModules();
+    const send2 = jest.fn(async () => ({ ok: true }));
+    jest.doMock('../services/emailService', () => ({ sendEmail: send2 }));
+    jest.doMock('../lib/firmConfig', () => ({ ...jest.requireActual('../lib/firmConfig'), cfg: () => undefined }));
+    jest.doMock('../lib/tenantDefaults', () => ({ ...jest.requireActual('../lib/tenantDefaults'), implicitOnly: () => null }));
+    N = require('../services/mcpOauthNotice');
+    expect(await N.sendDevExpiryWarning(db, W)).toBe(false);
+    expect(send2).not.toHaveBeenCalled();
+  });
+
+  test('the job: claim, send, and a release only when the mail was not handed over — in that order, row by row', async () => {
+    const order = [];
+    const tokens = require('../services/mcpOauthTokens');
+    const notice = require('../services/mcpOauthNotice');
+    const rows = [{ ...W, levelId: 1, grantId: 11 }, { ...W, levelId: 2, grantId: 12 }, { ...W, levelId: 3, grantId: 13 }, { ...W, levelId: 4, grantId: 14, expiresKey: 'K4' }, { ...W, levelId: 5, grantId: 15, expiresKey: 'K5' }];
+    jest.spyOn(tokens, 'devExpiring').mockResolvedValue(rows);
+    jest.spyOn(tokens, 'claimDevWarning').mockImplementation(async (_db, id) => { order.push(`claim ${id}`); return id !== 2; });      // 2: another run has it
+    jest.spyOn(tokens, 'releaseDevWarning').mockImplementation(async (_db, id, key) => { order.push(`release ${id} ${key}`); return true; });
+    jest.spyOn(notice, 'sendDevExpiryWarning').mockImplementation(async (_db, w) => {
+      order.push(`send ${w.levelId}`);
+      if (w.levelId === 4) throw new Error('relay down');
+      return w.levelId === 5 ? false : true;
+    });
+    const errors = [];
+    jest.spyOn(console, 'error').mockImplementation((...a) => { errors.push(a.map(String).join(' ')); });
+    const { warnDevExpiry } = require('../services/mcpOauthSweep');
+    expect(await warnDevExpiry({})).toEqual({ dev_expiry_warned: 2, dev_expiry_not_mailed: 2 });
+    expect(order).toEqual(['claim 1', 'send 1', 'claim 2', 'claim 3', 'send 3', 'claim 4', 'send 4', 'release 4 K4', 'claim 5', 'send 5', 'release 5 K5']);
+    expect(errors).toEqual([expect.stringContaining('connection 14 was not sent: relay down')]);
+    // an answer that is not exactly true is not "sent"
+    order.length = 0;
+    notice.sendDevExpiryWarning.mockImplementation(async () => ({ ok: true }));
+    expect(await warnDevExpiry({})).toEqual({ dev_expiry_warned: 0, dev_expiry_not_mailed: 4 });
   });
 });

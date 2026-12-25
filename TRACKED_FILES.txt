@@ -322,6 +322,7 @@ manual/08-Admin-Tools/10-comms-archive.md
 manual/08-Admin-Tools/11-tool-actions.md
 manual/08-Admin-Tools/12-shared-values.md
 manual/08-Admin-Tools/13-casey-admin.md
+manual/08-Admin-Tools/14-ai-connections.md
 manual/08-Admin-Tools/README.md
 manual/README.md
 package-lock.json
@@ -2385,7 +2386,9 @@ tests/mcpConnectionsPane.test.js
 tests/mcpDevConsent.test.js
 tests/mcpDevLevel.mysql.test.js
 tests/mcpDevLevel.test.js
+tests/mcpDevRules.test.js
 tests/mcpDevTools.test.js
+tests/mcpDevWarn.mysql.test.js
 tests/mcpGrantContext.test.js
 tests/mcpGrantGate.mysql.test.js
 tests/mcpGrantGate.test.js
