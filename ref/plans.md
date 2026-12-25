@@ -735,7 +735,7 @@ deferred until the budget shows it's needed.
 
 1. **RESOLVED 2026-10-05** (SHOW TRIGGERS pasted): 13 triggers definer
    `sgkmtgfarbwxw@localhost` (SiteGround primary user, still extant or writes
-   would fail), 2 definer `uai6bp5cbi4ij@35.227.91.145` (`contact_name_*`,
+   would fail), 2 definer `uai6bp5cbi4ij@<address withheld>` (`contact_name_*`,
    2026-09-08); per-trigger saved sql_mode is heterogeneous (3 variants) —
    harmless, but provisioning stamps the session mode at creation. Ruling:
    strip DEFINER on every dump/import; the migration account becomes definer
