@@ -189,6 +189,7 @@ lib/ssrfGuard.js
 lib/staffName.js
 lib/staffRef.js
 lib/storageDefaults.js
+lib/storageFolderCheck.js
 lib/taskEmailMode.js
 lib/taskQueue.js
 lib/tenant.js
@@ -2546,6 +2547,7 @@ tests/startupInit.maintenance.test.js
 tests/startupInit.tenants.test.js
 tests/storageConfigDump.test.js
 tests/storageDefaults.test.js
+tests/storageFolderCheck.test.js
 tests/storageReaders.test.js
 tests/storageReplay.mysql.test.js
 tests/storageReplay.routes.test.js

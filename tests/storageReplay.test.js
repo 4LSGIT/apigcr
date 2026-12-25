@@ -391,7 +391,7 @@ scenario('13 documentSourceService D1a: upload, ensureFolder, directUpload, list
   e('d1f.importUrl', await p.importUrl(db, { humanLink: link, name: ' Order.pdf', subfolder: 'court docs' }, 'https://court.example/doc1/0007.pdf', { wait: true, timeoutMs: 90000 }));
   e('d1f.importUrl', await p.importUrl(db, { path: `${W.BINS.uploads}/ slow.pdf` }, 'https://example.invalid/slow.pdf', { wait: false }));
   e('d1g.download', { bytes: (await p.download(db, { humanLink: fake.linkFor(`${W.CASE_A_FOLDER}/Forms/Form 121.pdf`) }, { credentialId: 8 })).buffer.length });
-  e('d1a.declarations', { capabilities: p.capabilities, nameRules: { ...p.nameRules, validateName: undefined } });
+  e('d1a.declarations', { capabilities: p.capabilities, nameRules: { ...p.nameRules, validateName: undefined, canStore: undefined, trimEnd: undefined } });   // the DATA is the record; the three functions have their own suites
 });
 
 // ── 15. D1g readers: registering what a browser landed in a folder (docReq / portal) ──

@@ -100,7 +100,10 @@
  *                 maxSegmentChars, duplicateNames } + validateName(name) -> { ok, reason? }
  *                 — what a name may be on this provider, as the writers already
  *                 enforce it (the e-sign convention's ILLEGAL_IN_NAME, caseService's
- *                 _trimPathSegments). D4 wires validateName into template save.
+ *                 _trimPathSegments). The storage_folders save checks every template
+ *                 name against canStore(name) -> { ok, reason? } — what the
+ *                 provider itself can hold, after trimEnd(name), the end the
+ *                 folder writers strip (lib/storageFolderCheck.js, D4b).
  *   attribution   'path' | 'ancestry' — how a synced file finds its owning
  *                 folder (design §5); the sync engine's _matchCase dispatches
  *                 on it and throws on a value it has no strategy for.
@@ -287,6 +290,26 @@ const dropboxNameRules = Object.freeze({
     if (TRIM_SEGMENT_END.test(name)) return { ok: false, reason: 'ends with a period or a space' };
     if (name.length > MAX_SEGMENT_CHARS) return { ok: false, reason: `longer than ${MAX_SEGMENT_CHARS} characters` };
     return { ok: true };
+  },
+  /**
+   * What the PROVIDER itself can hold as one path segment — not the writers'
+   * file-name convention above. Dropbox stores `: * ? " |` in names (hundreds
+   * of the firm's own paths carry them, counted live 2026-12-25), so a folder
+   * template naming one is the firm's choice, and the template save
+   * (lib/storageFolderCheck.js) refuses only this. Linear in the name.
+   * @returns {{ok: boolean, reason?: string}}
+   */
+  canStore(name) {
+    if (typeof name !== 'string' || name === '') return { ok: false, reason: 'empty' };
+    if (name.length > MAX_SEGMENT_CHARS) return { ok: false, reason: `longer than ${MAX_SEGMENT_CHARS} characters` };
+    return { ok: true };
+  },
+  /** A segment as the folder writers leave it (caseService._trimPathSegments): trailing periods and spaces off. Linear — a walk back from the end, never the regex. */
+  trimEnd(name) {
+    const s = String(name);
+    let end = s.length;
+    while (end > 0 && (s[end - 1] === '.' || s[end - 1] === ' ')) end--;
+    return s.slice(0, end);
   },
 });
 
