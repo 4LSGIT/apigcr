@@ -205,6 +205,26 @@ describe('the domains', () => {
     expect([...p.view().querySelectorAll('h4')].pop().textContent).toBe('In YisraCase, not at the provider');
     expect([...p.view().querySelectorAll('li')].map((li) => li.textContent)).toEqual(['a-box-yisracase-has-and-the-provider-does-not@example-firm.test (#7, not active here)']);
   });
+  test('the DNS checks come first: all passing, what fails and what it said, not read', async () => {
+    const first = async (checks) => {
+      const p = await boot({ [DOMAIN_URL]: { ...VIEW(), checks } });
+      p.button().click();
+      await p.tick();
+      const n = p.view().firstElementChild;
+      expect(n.nextElementSibling.textContent).toBe('Mailboxes');
+      return n;
+    };
+    expect((await first({ ok: true, failing: [] })).textContent).toBe('DNS checks: all passing');
+    expect((await first(null)).textContent).toBe('DNS checks could not be read');
+    const n = await first({ ok: false, failing: [{ check: 'spf', value: '<img src=x>' }, { check: 'dkim', value: 'missing' }] });
+    expect([...n.children].map((c) => [c.className, c.textContent])).toEqual([
+      ['inline-error', 'DNS checks failing: spf, dkim'], ['sub', 'spf: <img src=x>'], ['sub', 'dkim: missing'],
+    ]);
+    expect(n.querySelector('img')).toBeNull();
+    const many = await first({ ok: false, failing: Array.from({ length: 12 }, (_, i) => ({ check: `c${i}`, value: 'x' })) });
+    expect(many.firstChild.textContent).toBe('DNS checks failing: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9 and 2 more');
+    expect(many.querySelectorAll('.sub')).toHaveLength(10);
+  });
   test('the other ways a row here can match, and every forward state', async () => {
     const v = VIEW();
     v.mailboxes = [false, null].map((own_login) => ({ ...v.mailboxes[0], yc: { id: 1, label: 'x', own_login, active: true, reads: true } }));
@@ -258,6 +278,7 @@ test('markup in anything the provider sent is text', async () => {
     '/api/mail-provider': { provider: X, domains: [{ name: X, active: true, canSend: true, canReceive: true, catchAll: [X] }] },
     [`/api/mail-provider/domains/${encodeURIComponent(X)}`]: {
       domain: X,
+      checks: { ok: false, failing: [{ check: X, value: X }] },
       mailboxes: [{ address: X, local: X, name: X, active: true, maySend: true, mayReceive: true, mayReadImap: true, forwards: [{ address: X, state: X }], logins: [], yc: { id: 1, label: X, own_login: true, active: true, reads: true } }],
       aliases: [{ address: X, local: X, destinations: [X], yc: null }],
       missing: [{ id: 2, address: X, alias: false, active: true }],
@@ -267,7 +288,7 @@ test('markup in anything the provider sent is text', async () => {
   await p.tick();
   const section = p.E('mp-section');
   expect(section.querySelectorAll('img, b')).toHaveLength(0);
-  expect(section.textContent.split(X).length - 1).toBe(11);   // provider, domain, catch-all; address, name, forward + state, label; alias, destination; missing
+  expect(section.textContent.split(X).length - 1).toBe(14);   // provider, domain, catch-all; the DNS check twice and what it said; address, name, forward + state, label; alias, destination; missing
   expect(p.window.pwned).toBeUndefined();
 });
 
@@ -282,7 +303,8 @@ test('nothing on the panel writes; no inline style on it', async () => {
 
 test('the answers used here (the survey\'s fixtures) have the shape the real service gives', async () => {
   const { overview, domainView } = require('../services/mailProviderViewService');
-  const CAPTURE = require('./fixtures/mailProviderPanel.capture.json');
+  const { INVENTED, ok } = require('./helpers/mailProviderDiagnostics');
+  const CAPTURE = { ...require('./fixtures/mailProviderPanel.capture.json'), ...ok, 'domains/firm4.test/diagnostics': INVENTED.failing };
   const rows = [
     { id: 1, address: 'box14@firm4.test', display_name: 'x', alias_of: null, imap_host: 'imap.migadu.com', imap_user: 'x' },
     { id: 2, address: 'box6@firm4.test', display_name: null, alias_of: 1, imap_host: 'imap.migadu.com', imap_user: 'x' },
@@ -304,6 +326,8 @@ test('the answers used here (the survey\'s fixtures) have the shape the real ser
   expect(keys(fixAll)).toEqual(keys(all));
   for (const d of fixAll.domains) expect(keys(d)).toEqual(keys(all.domains[0]));
   expect(keys(fixOne)).toEqual(keys(one));
+  expect(keys(fixOne.checks)).toEqual(keys(one.checks));
+  for (const f of fixOne.checks.failing) expect(keys(f)).toEqual(keys(one.checks.failing[0]));
   const real = one.mailboxes.find((m) => m.yc);
   for (const m of fixOne.mailboxes) expect(keys(m)).toEqual(keys(real));
   const known = fixOne.mailboxes.filter((m) => m.yc);

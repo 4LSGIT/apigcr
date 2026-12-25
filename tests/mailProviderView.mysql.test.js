@@ -92,14 +92,14 @@ maybe('the mailboxes of a domain on real MySQL', () => {
     there = [{ local_part: 'a_b', address: 'a_b@firm1.test' }, { local_part: '50%off', address: '50%off@firm1.test' }];
     const got = await domainView(pool, 'firm1.test');
     expect(got.mailboxes.map((m) => m.yc)).toEqual([{ id: 1, label: 'a_b@firm1.test', own_login: true, active: true, reads: true }, { id: 3, label: '50%off@firm1.test', own_login: false, active: true, reads: true }]);
-    expect(got.missing).toEqual([{ id: 2, address: 'axb@firm1.test', alias: false, active: true }]);
+    expect(got.missing).toEqual([{ id: 2, address: 'axb@firm1.test', alias: false, active: true, reads: true }]);
   });
 
   test('a send-as row and the types; a retired row counts and is not read, nor is one with reading off; another host is not missing', async () => {
     await addBox(1, 'a@firm1.test', { active: 0, display_name: 'Old desk' });
     await addBox(2, 'b@firm1.test', { alias_of: 1, ingest_enabled: 0 });
     await addBox(3, 'c@firm1.test', { imap_host: 'imap.gmail.com' });
-    expect((await domainView(pool, 'firm1.test')).missing).toEqual([{ id: 1, address: 'a@firm1.test', alias: false, active: false }, { id: 2, address: 'b@firm1.test', alias: true, active: true }]);
+    expect((await domainView(pool, 'firm1.test')).missing).toEqual([{ id: 1, address: 'a@firm1.test', alias: false, active: false, reads: false }, { id: 2, address: 'b@firm1.test', alias: true, active: true, reads: false }]);
     there = [{ address: 'A@firm1.test' }, { address: 'b@firm1.test' }];
     expect((await domainView(pool, 'firm1.test')).mailboxes.map((m) => m.yc)).toEqual([{ id: 1, label: 'Old desk', own_login: false, active: false, reads: false }, { id: 2, label: 'b@firm1.test', own_login: null, active: true, reads: false }]);
   });

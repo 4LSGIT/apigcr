@@ -180,7 +180,7 @@ describe('every gated MySQL twin is judged by tests/helpers/twinUrl.js — or is
       'keyTasks.mysql.test.js', 'keyWhoami.mysql.test.js', 'launcherC3.mysql.test.js',
       'launcherL5.migration.mysql.test.js', 'launcherL5.pickers.mysql.test.js', 'leadSummary.mysql.test.js',
       'leadsService.mysql.test.js', 'listSorting.mysql.test.js', 'logCommDate.mysql.test.js', 'loginLinkPasswordScrub.mysql.test.js',
-      'mailEventIngest.mysql.test.js', 'mailProviderView.mysql.test.js', 'mailboxContentKey.mysql.test.js', 'mailboxLogin.mysql.test.js', 'mailboxPassword.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js',
+      'mailEventIngest.mysql.test.js', 'mailProviderView.mysql.test.js', 'mailProviderWatch.mysql.test.js', 'mailboxContentKey.mysql.test.js', 'mailboxLogin.mysql.test.js', 'mailboxPassword.mysql.test.js', 'mailboxRepairShellRows.mysql.test.js',
       'mailboxS2.mysql.test.js', 'mailboxS2L.mysql.test.js', 'mailboxS2P.mysql.test.js', 'mailboxS3.mysql.test.js',
       'mailboxS3R.mysql.test.js', 'mailboxSendExtras.mysql.test.js', 'mcpActTools.mysql.test.js', 'mcpAudit.mysql.test.js', 'mcpDevLevel.mysql.test.js', 'mcpDevWarn.mysql.test.js', 'mcpGrantGate.mysql.test.js', 'mcpOauthAuthorize.mysql.test.js', 'mcpOauthP1a1Migrate.mysql.test.js', 'mcpOauthP1a4.mysql.test.js', 'mcpOauthTokens.mysql.test.js', 'optout.mysql.test.js',
       'pageLandingSubmit.mysql.test.js', 'pagesHostPathDrop.mysql.test.js', 'paymentFailed.mysql.test.js', 'petitionIntake.mysql.test.js', 'phoneConsent.mysql.test.js',

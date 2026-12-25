@@ -32,6 +32,11 @@
  * The two config caches' own background reads are not part of a scenario
  * (they are timed, not caused by the call).
  *
+ * ONE STATEMENT LATER THAN THE RECORDING, declared rather than re-recorded
+ * (SINCE below): every sweep that is not a dry run asks whether a mail provider
+ * credential is chosen (services/mailProviderWatchService.js). None is here, so
+ * that read, at the very end, is all the watch may do.
+ *
  * Clock values are masked (<iso>, <ts>, <day>, <date>); a text over 300
  * characters is kept as its length, SHA-256 and first 120 characters. Every name, address
  * and number is invented; the webhook URL is a fake. Nothing here reaches a
@@ -224,6 +229,13 @@ afterAll(() => {
   if (RECORD) fs.writeFileSync(FIXTURE, JSON.stringify(recorded, null, 1) + '\n');
 });
 
+/** The recording with the statement added since it was made: the last of all, after the digest and the heartbeat. */
+const SINCE = "SELECT `value` FROM app_settings WHERE `key` = 'mail_provider_credential_id' LIMIT 1";
+function withWatch(name, events) {
+  if (!name.startsWith('sweep | ') || name.includes('dry run')) return events;
+  return [...events, ['q', 'platform', SINCE, []]];
+}
+
 /**
  * Run one scenario; compare its events with the base's, or record them.
  * `as`: the label the scenario's handle carries. The fixture holds each
@@ -240,7 +252,7 @@ async function scenario(name, as, run) {
   if (RECORD && !recorded[name]) { expect(as).toBe('platform'); recorded[name] = got; return; }
   expect(Object.keys(base)).toContain(name);
   const relabel = (e) => (['q', 'email', 'sms', 'mint', 'gate'].includes(e[0]) && e[1] === 'platform' ? [e[0], as, ...e.slice(2)] : e);
-  expect(got).toEqual({ returned: base[name].returned, events: base[name].events.map(relabel) });
+  expect(got).toEqual({ returned: base[name].returned, events: withWatch(name, base[name].events).map(relabel) });
 }
 
 const HANDLES = [

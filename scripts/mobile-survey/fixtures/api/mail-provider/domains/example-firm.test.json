@@ -1,15 +1,23 @@
 {
   "status": "success",
   "domain": "example-firm.test",
+  "checks": {
+    "ok": false,
+    "failing": [
+      { "check": "spf", "value": "a-long-made-up-answer-without-a-space-for-the-overflow-check-v=spf1-include:spf.mail-host.test-is-missing" },
+      { "check": "dkim", "value": "missing" }
+    ],
+    "passing": ["verify", "nameservers", "mx"]
+  },
   "mailboxes": [
     {
       "address": "billing@example-firm.test", "local": "billing", "name": "Billing",
       "active": true, "maySend": true, "mayReceive": true, "mayReadImap": true,
       "forwards": [
-        { "address": "bookkeeper-with-a-long-forwarding-address@an-outside-accounting-company.test", "state": "waiting" },
-        { "address": "owner@elsewhere.test", "state": "confirmed" }
+        { "address": "bookkeeper-with-a-long-forwarding-address@an-outside-accounting-company.test", "state": "waiting", "askedAt": "2026-12-20T09:00:00Z" },
+        { "address": "owner@elsewhere.test", "state": "confirmed", "askedAt": null }
       ],
-      "logins": [{ "address": "yc-billing@example-firm.test", "local": "yc-billing" }],
+      "logins": [{ "address": "yc-billing@example-firm.test", "local": "yc-billing" }], "whole": true,
       "yc": { "id": 1, "label": "Billing", "own_login": true, "active": true, "reads": true }
     },
     {
@@ -17,18 +25,18 @@
       "local": "a-very-long-mailbox-name-nobody-told-yisracase-about-yet",
       "name": "A long display name for the wrapping check",
       "active": false, "maySend": false, "mayReceive": true, "mayReadImap": false,
-      "forwards": [], "logins": [], "yc": null
+      "forwards": [], "logins": [], "whole": true, "yc": null
     },
     {
       "address": "switched-off@example-firm.test", "local": "switched-off", "name": "",
       "active": true, "maySend": true, "mayReceive": true, "mayReadImap": true,
-      "forwards": [], "logins": [],
+      "forwards": [], "logins": [], "whole": true,
       "yc": { "id": 5, "label": "A long label on a mailbox that is not read here", "own_login": false, "active": true, "reads": false }
     }
   ],
   "aliases": [
-    { "address": "accounts@example-firm.test", "local": "accounts", "destinations": ["billing@example-firm.test"], "yc": { "id": 4, "alias_of": 1 } },
+    { "address": "accounts@example-firm.test", "local": "accounts", "destinations": ["billing@example-firm.test"], "yc": { "id": 4, "alias_of": 1, "own_login": null, "reads": false } },
     { "address": "a-long-alias-address-for-the-overflow-check@example-firm.test", "local": "a-long-alias-address-for-the-overflow-check", "destinations": ["billing@example-firm.test", "a-very-long-mailbox-name-nobody-told-yisracase-about-yet@example-firm.test"], "yc": null }
   ],
-  "missing": [{ "id": 7, "address": "a-box-yisracase-has-and-the-provider-does-not@example-firm.test", "alias": false, "active": false }]
+  "missing": [{ "id": 7, "address": "a-box-yisracase-has-and-the-provider-does-not@example-firm.test", "alias": false, "active": false, "reads": false }]
 }

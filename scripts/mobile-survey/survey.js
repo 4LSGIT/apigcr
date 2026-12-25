@@ -729,7 +729,7 @@ async function walk(page, W, record) {
         }
         if (!dialogs) throw new Error('mailboxesDiv: no fixture mailbox offers "Change password…"');
         // "At the mail provider" (fixtures/api/mail-provider.json) with one domain shown
-        // (fixtures/api/mail-provider/domains/example-firm.test.json): both tables and the
+        // (fixtures/api/mail-provider/domains/example-firm.test.json): the failing DNS checks, both tables and the
         // "not at the provider" list. Pressed on the rendered button; not showing is a failure.
         const pressed = await fr.evaluate(() => {
           const section = document.getElementById('mp-section');
@@ -745,9 +745,9 @@ async function walk(page, W, record) {
           if (!view) return null;
           view.scrollIntoView({ block: 'start' });
           const tall = (n) => n.getBoundingClientRect().height > 0;
-          return { tables: [...view.querySelectorAll('table.list')].filter((t) => tall(t) && t.querySelectorAll('tbody td[data-col]').length).length, missing: [...view.querySelectorAll('ul li')].filter(tall).length };
+          return { tables: [...view.querySelectorAll('table.list')].filter((t) => tall(t) && t.querySelectorAll('tbody td[data-col]').length).length, missing: [...view.querySelectorAll('ul li')].filter(tall).length, dns: [...view.querySelectorAll(':scope > div:first-child .sub')].filter(tall).length };
         });
-        if (!drawn || drawn.tables !== 2 || drawn.missing !== 1) throw new Error(`mailboxesDiv: the shown domain did not draw its two tables and its missing row (${JSON.stringify(drawn)})`);
+        if (!drawn || drawn.tables !== 2 || drawn.missing !== 1 || drawn.dns !== 2) throw new Error(`mailboxesDiv: the shown domain did not draw its failing DNS checks, its two tables and its missing row (${JSON.stringify(drawn)})`);
         await sleep(300);
         await record('panel:mailboxesDiv:provider', await measure(page, fr), await shot('panel_mailboxes_provider'));
       }

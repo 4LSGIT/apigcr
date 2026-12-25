@@ -218,6 +218,8 @@ describe('classification snapshot', () => {
     "lead_summary_to": "firm firm routing ui csv",
     "lead_workflow_ids": "firm firm routing ui csv",
     "mail_provider_credential_id": "system system integrations ui credential",
+    "mail_provider_watch": "system system integrations ui bool",
+    "mail_provider_watch_state": "state system state console json",
     "mail_send_daily_budget": "system system platform ui json",
     "manage_allow_cancel": "firm firm booking ui bool",
     "manage_allow_rebook": "firm firm booking ui bool",

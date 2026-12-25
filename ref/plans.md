@@ -4430,19 +4430,37 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   background. `POST /api/mailboxes/:id/provider-password` holds its request too:
   about 95 s at worst (two provider calls of 15 s, two sign-ins of 30 s, a 3 s
   pause). There is no early commit to answer at; it would need a background check.
-- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): a watch on
-  usage, unconfirmed forwards and DNS drift; creating and retiring mailboxes; aliases, forwards and catch-all; domain
+- **Later slices of the arc** (state: scratch `fred/migadu_native_state`): creating
+  and retiring mailboxes; aliases, forwards and catch-all; domain
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
-- **Left out of the provider panel** (Admin → Mailboxes): usage and limits,
-  because the units of the provider's usage figures are not established, and a
-  number shown in the wrong unit is worse than none; DNS records and
-  diagnostics, because a domain drifts while nobody is looking — that belongs
-  with the watch.
+- **Usage is neither shown nor watched** (Admin → Mailboxes; `services/mailProviderWatchService.js`).
+  Measured 2026-12-25: one domain reports outgoing 1 / incoming 2 / storage 18
+  while its ten mailboxes sum to outgoing 0 / incoming 2 / storage 0; the figures
+  are not realtime; the units are not documented; and no cap is set on any domain
+  or mailbox (every limit is 0, the account default). An alert on a number nobody
+  can interpret is one nobody can act on. Reopen when the provider documents the
+  units, or a cap is set.
+- **A failing DNS check has never been seen.** Every value of the provider's
+  `diagnostics` answer was the string `ok` (2026-12-25), so the driver's
+  `domainChecks` takes anything else as failing and quotes it. When the first real
+  one arrives, put its scrubbed body in `tests/helpers/mailProviderDiagnostics.js`
+  in place of the invented ones and check that the alert reads well.
 - **Whether the provider's lists are ever paginated is not established.** The
-  panel takes each answer as the whole list; a cut-off one would make boxes look
-  missing at the provider. Settle it before anything acts on `missing`.
+  panel takes each answer as the whole list, so a cut-off one would make boxes look
+  missing there. The watch asks for each missing mailbox by itself before it acts, and
+  leaves the domain unjudged when one turns out to be there. A cut-off list can still
+  hide a forward (its alert would not open, or would close): that is caught only when a
+  mailbox YisraCase reads is cut off too. Settle it before anything CHANGES something
+  on `missing`.
+- **A slow or hung provider and the watch.** Domains are read one after the other,
+  always in the same order, inside a budget of 2 minutes per look, so a provider that
+  stays slow can starve the later ones; the `domain_unread` warning (4 looks in a row)
+  is what reports it. A provider that hangs can hold the error sweep's job batch for
+  about 3 minutes, since a call already started runs to its own time limit. If either
+  is ever seen: start each look where the last one stopped, or take the watch out of
+  the sweep's job.
 
 ## Casey reads contact SSN and date of birth through api_get (found 2026-12-24)
 

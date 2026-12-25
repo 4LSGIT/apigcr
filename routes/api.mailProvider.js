@@ -5,7 +5,7 @@
  *
  *   GET /api/mail-provider                  → {status, provider: null}   none is set up
  *                                             {status, provider, domains}
- *   GET /api/mail-provider/domains/:domain  → {status, domain, mailboxes, aliases, missing}
+ *   GET /api/mail-provider/domains/:domain  → {status, domain, checks, mailboxes, aliases, missing}
  * Shapes and rules: services/mailProviderViewService.js. Nothing here writes.
  *
  * SUPERUSER ONLY, read from the users row like the SU-only reads of

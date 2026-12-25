@@ -1738,8 +1738,10 @@ body. Governing migrations in `ref/migrations/`.*
     cannot be looked up, nothing is touched at the provider. Alerts: kind
     `mailbox_login`, `error` only for that unknown outcome, else `warning`.
   - **Never reachable from automations:** no internal function, CTA link or
-    Casey tool may load a driver, the login service or the view service
-    (`tests/mailProvider.reach.test.js`); the route is `NEVER_PROPOSABLE`.
+    Casey tool may load a driver, the login service, the view service or the
+    watch (`tests/mailProvider.reach.test.js`); the route is `NEVER_PROPOSABLE`.
+    `run_error_sweep` can set off the watch: reads only, at most one look per 6
+    hours whoever starts it, no input reaches the provider.
     That covers this code; the key is covered by its mark: the provider
     credential is system only (a superuser ticks it on Connections; "System-only
     credentials" below), so an automation's webhook step that names it is
@@ -1758,12 +1760,36 @@ body. Governing migrations in `ref/migrations/`.*
     login name never reach a non-SU.
   - **What exists at the provider** (`services/mailProviderViewService.js` behind
     `GET /api/mail-provider` and `…/domains/:domain`): the driver's three lists,
-    lined up with the `mailboxes` rows; `provider: null` when no credential is
+    lined up with the `mailboxes` rows, and its DNS checks (`checks`, null when that
+    one read failed); `provider: null` when no credential is
     chosen, and the page then shows nothing. Reads only, nothing kept between
     calls. SU by the users row, no step-up, refused under View-as; the chain is
     `staff`, so `NEVER_AUTO_GET` is what keeps Casey and connected AI apps off
     it. A field the provider left out reads as the cautious value, and either
     list failing fails the view (half of it would call boxes missing).
+  - **The provider, watched** (`services/mailProviderWatchService.js`, a state check of
+    the error sweep, per tenant on the sweep's own handle): `system_alerts` rows of source
+    `mail_provider`, one open per group key: `mailprov:dns:<domain>`,
+    `mailprov:fwd:<mailbox>:<forward>` (blocked, or waiting > 3 days),
+    `mailprov:read:<mailboxes.id>` (read here, unreadable there), `mailprov:unread:<domain>`
+    (not read on 4 looks in a row; a warning, never raised), `mailprov:auth`
+    (a key over 200 characters ends in a hash). **Unknown is not fixed, nor broken:** a domain
+    not read whole (a failed read, a mailbox entry with a field left out, no DNS
+    checks in the answer) opens and closes nothing, like one no longer listed; an empty
+    list of domains is no answer. "Not a mailbox there" (in no list, or only an alias)
+    is confirmed per box with `getMailbox`; one that is there after all makes its domain
+    unread (one whose name the driver refuses is skipped alone). A waiting forward's row
+    never closes while the forward still waits, dated or not. A `read` row also closes when YisraCase itself no longer reads the box.
+    `mailprov:auth` = the list of domains refused, or a 401 anywhere (a 403 on one
+    domain = that domain unread); it touches no other row. DNS and waiting open as
+    `warning` and are raised to `error` in place by the next look. `digested_at` is cleared
+    then and when a row got worse (waiting → blocked, a DNS check that did not fail
+    before), or the digest would never mail it. Runs last in the sweep, after digest and
+    heartbeat. At most one look per 6 hours, taken before the first call by one
+    conditional UPDATE on the watch's own row, `mail_provider_watch_state` (`at`,
+    where anything but a time in the last 6 hours means due; `waiting` = first sight of a
+    waiting forward with no date; `unread` = looks in a row per unread domain): never keep
+    another writer's state inside `error_sweep_state`, which each sweep writes back whole. Off: `mail_provider_watch` = `'0'`, or no credential.
   - The driver **never calls an `…/activate` address** (a GET there changes a
     domain's state) and **never deletes a mailbox**; path parts are checked
     for shape because `identities/..` would fold into the mailbox's address.

@@ -3,10 +3,11 @@
 // Super-user-only management API for system_alerts. Companion UI:
 // public/systemAlerts.html (iframed in index.html's Admin tab).
 //
-// Background: the sweep (lib/alerting.js) only ever auto-resolves oauth
-// alerts; everything else (uncaught_exception, action_failed, route_500, …)
-// stays open forever and keeps the shell banner up until a human clears it.
-// Until this route existed, that meant manual SQL. Now:
+// Background: the sweep (lib/alerting.js) resolves by itself only the alerts
+// of its state checks (oauth, stuck runs, start latency, the mail provider);
+// everything else (uncaught_exception, action_failed, route_500, …) stays open
+// forever and keeps the shell banner up until a human clears it. Until this
+// route existed, that meant manual SQL. Now:
 //
 //   GET  /admin/system-alerts            list + filter + summary counts
 //        ?status=open|acked|resolved|all   (default open)

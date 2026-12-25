@@ -19,13 +19,22 @@
  *        → [{name, active, canSend, canReceive, catchAll: [address…]}]
  *   listMailboxes(db, {domain})
  *        → [{address, local, name, active, maySend, mayReceive, mayReadImap,
- *            forwards: [{address, state}], logins: [{address, local}]}]
+ *            forwards: [{address, state, askedAt}], logins: [{address, local}], whole}]
  *          state = 'confirmed' | 'waiting' (for its confirmation) | 'blocked' | 'off'
+ *          whole = the provider said all of: its address, active, mayReadImap, forwards,
+ *          logins. false = a value above is only the cautious one, and nothing may be
+ *          concluded from it
+ *          askedAt = when that address was asked to confirm, the provider's text; null = it did not say
  *   listAliases(db, {domain})
  *        → [{address, local, destinations: [address…]}]
  *          The three lists only read, and return these keys alone. What the
  *          provider did not say, or said oddly, reads as the cautious value
  *          (false, 'waiting'; an address it did not send is '')
+ *   domainChecks(db, domain)
+ *        → {ok, failing: [{check, value}], passing: [check…]}   the provider's checks of
+ *          the domain's DNS records. Reads only. ok = its answer says so and no check
+ *          fails; a value is text, at most 200 characters. An answer that cannot be
+ *          read, or holds no checks, is an error
  *   getMailbox(db, {domain, local})
  *        → {address, logins: [{address, local}]}  (logins = extra logins on it)
  *   ensureLogin(db, {domain, local, loginLocal, name, password})
@@ -40,13 +49,18 @@
  *        the mailbox's own password, no other field. err.ambiguous = it may have changed
  * Failures are providerCommon.providerError.
  *
- * REACH. The drivers are called by two services: services/mailboxLoginService.js
+ * REACH. The drivers are called by three services: services/mailboxLoginService.js
  * (what changes something), behind two signed-in routes of
- * routes/api.mailboxes.js, and services/mailProviderViewService.js (the three
- * lists and nothing else), behind the superuser's reads in
- * routes/api.mailProvider.js. Nothing under lib/internal_functions/ may wrap
- * one: a provider call must stay out of reach of workflows, CTA links and
- * Casey (tests/mailProvider.reach.test.js pins who requires these files).
+ * routes/api.mailboxes.js; services/mailProviderViewService.js (the three
+ * lists and the DNS checks, nothing else), behind the superuser's reads in
+ * routes/api.mailProvider.js; and services/mailProviderWatchService.js (the
+ * same reads, and getMailbox to make sure one is really gone), from the error sweep
+ * in lib/alerting.js. Nothing under
+ * lib/internal_functions/ may wrap one: a provider call must stay out of reach
+ * of workflows, CTA links and Casey (tests/mailProvider.reach.test.js pins who
+ * requires these files). The one thing they can set off is the sweep itself
+ * (`run_error_sweep`): it takes no address, only reads, asks the provider at most
+ * once in 6 hours per tenant whoever starts it, two at once included, and returns counts and domain names.
  */
 'use strict';
 

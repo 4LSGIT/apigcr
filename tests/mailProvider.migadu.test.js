@@ -308,10 +308,10 @@ describe('the mailbox\'s own password', () => {
   });
   test('the driver can do these things and no others: nothing deletes a mailbox', () => {
     expect(Object.keys(driver).filter((k) => typeof driver[k] === 'function').sort())
-      .toEqual(['ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
+      .toEqual(['domainChecks', 'ensureLogin', 'getMailbox', 'listAliases', 'listDomains', 'listLogins', 'listMailboxes', 'loginLocalFor', 'removeLogin', 'setMailboxPassword']);
     const src = require('fs').readFileSync(require.resolve('../services/mailProvider/migaduDriver'), 'utf8');
     expect([...src.matchAll(/call\(db, '(\w+)', ([^,)]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort()).toEqual([
-      'DELETE loginPath({ domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
+      'DELETE loginPath({ domain', 'GET [...domainPath(domain', 'GET [...mailboxPath({ domain', 'GET mailboxPath({ domain', 'GET path', 'GET path', 'POST path.slice(0', 'PUT mailboxPath({ domain', 'PUT path',
     ]);
   });
 });

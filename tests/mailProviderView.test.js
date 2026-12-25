@@ -20,7 +20,8 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const router = require('../routes/api.mailProvider');
 const { overview, domainView } = require('../services/mailProviderViewService');
-const CAPTURE = require('./fixtures/mailProviderPanel.capture.json');
+const { ok: DNS_OK, INVENTED } = require('./helpers/mailProviderDiagnostics');
+const CAPTURE = { ...require('./fixtures/mailProviderPanel.capture.json'), ...DNS_OK };
 
 const API = 'https://api.migadu.com/v1/';
 const row = (id, address, over = {}) => ({ id, address, display_name: null, alias_of: null, imap_host: 'imap.migadu.com', imap_user: address, active: 1, ingest_enabled: 1, ...over });
@@ -76,11 +77,12 @@ describe('overview', () => {
 });
 
 describe('domainView', () => {
-  test('two provider calls, one read of ours with the domain bound; the domain lower-cased', async () => {
+  test('three provider calls, one read of ours with the domain bound; the domain lower-cased', async () => {
     const got = await domainView(db, ' Firm1.TEST ');
-    expect(Object.keys(got)).toEqual(['domain', 'mailboxes', 'aliases', 'missing']);
+    expect(Object.keys(got)).toEqual(['domain', 'checks', 'mailboxes', 'aliases', 'missing']);
+    expect(got.checks).toEqual({ ok: true, failing: [], passing: ['verify', 'nameservers', 'spf', 'mx', 'dkim'] });
     expect(got.domain).toBe('firm1.test');
-    expect(provider.sort()).toEqual(['GET domains/firm1.test/aliases', 'GET domains/firm1.test/mailboxes']);
+    expect(provider.sort()).toEqual(['GET domains/firm1.test/aliases', 'GET domains/firm1.test/diagnostics', 'GET domains/firm1.test/mailboxes']);
     const ours = queries.filter(([sql]) => /FROM mailboxes/.test(sql));
     expect(ours).toHaveLength(1);
     expect(ours[0][1]).toEqual(['firm1.test']);
@@ -119,9 +121,11 @@ describe('domainView', () => {
     const alias = async () => (await domainView(db, 'firm1.test')).aliases;
     expect(await alias()).toEqual([{ address: 'box6@firm1.test', local: 'box6', destinations: ['box3@firm1.test'], yc: null }]);
     rows = [row(5, 'Box6@Firm1.test', { alias_of: 1 })];
-    expect((await alias())[0].yc).toEqual({ id: 5, alias_of: 1 });
+    expect((await alias())[0].yc).toEqual({ id: 5, alias_of: 1, own_login: null, reads: true });
     rows = [row(5, 'box6@firm1.test')];
-    expect((await alias())[0].yc).toEqual({ id: 5, alias_of: null });
+    expect((await alias())[0].yc).toEqual({ id: 5, alias_of: null, own_login: false, reads: true });
+    rows = [row(5, 'box6@firm1.test', { ingest_enabled: 0, imap_host: 'imap.gmail.com' })];
+    expect((await alias())[0].yc).toEqual({ id: 5, alias_of: null, own_login: null, reads: false });
   });
 
   test('missing: ours the provider does not list as mailbox, alias or extra login; not a box at another host', async () => {
@@ -132,7 +136,7 @@ describe('domainView', () => {
       row(6, 'elsewhere@firm4.test', { imap_host: 'imap.gmail.com' }),
     ];
     expect((await domainView(db, 'firm4.test')).missing).toEqual([
-      { id: 2, address: 'Gone@firm4.test', alias: false, active: true }, { id: 3, address: 'gone-too@firm4.test', alias: true, active: false },
+      { id: 2, address: 'Gone@firm4.test', alias: false, active: true, reads: true }, { id: 3, address: 'gone-too@firm4.test', alias: true, active: false, reads: false },
     ]);
   });
 
@@ -141,7 +145,30 @@ describe('domainView', () => {
     rows = [row(1, 'box3@firm1.test')];
     const got = await domainView(db, 'firm1.test');
     expect(got.mailboxes).toEqual([expect.objectContaining({ address: '', yc: null })]);
-    expect(got.missing).toEqual([{ id: 1, address: 'box3@firm1.test', alias: false, active: true }]);
+    expect(got.missing).toEqual([{ id: 1, address: 'box3@firm1.test', alias: false, active: true, reads: true }]);
+  });
+
+  test('missing says whether it is read here: the poller\'s rule again', async () => {
+    rows = [row(1, 'a@firm1.test'), row(2, 'b@firm1.test', { ingest_enabled: 0 }), row(3, 'c@firm1.test', { active: 0 })];
+    expect((await domainView(db, 'firm1.test')).missing.map((r) => r.reads)).toEqual([true, false, false]);
+  });
+
+  test('the DNS checks: what fails, with what it said; unread = null and the lists stand', async () => {
+    const at = 'domains/firm1.test/diagnostics';
+    answers[at] = INVENTED.failing;
+    expect((await domainView(db, 'firm1.test')).checks).toMatchObject({ ok: false, failing: [{ check: 'spf', value: 'record not found' }] });
+    for (const bad of [{ status: 500, body: {} }, { status: 401, body: {} }, { status: 200, body: 'x' }, INVENTED.noChecks, INVENTED.emptyChecks, undefined]) {
+      answers[at] = bad;
+      const got = await domainView(db, 'firm1.test');
+      expect(got.checks).toBeNull();
+      expect(got.mailboxes).toHaveLength(4);
+    }
+  });
+
+  test('our own database failing in the DNS read is not "could not be read there"', async () => {
+    let n = 0;
+    const flaky = { query: async (sql, p) => { if (/FROM credentials/.test(sql) && ++n === 3) throw new Error('the database went away'); return db.query(sql, p); } };
+    await expect(domainView(flaky, 'firm1.test')).rejects.toThrow('the database went away');
   });
 
   test('either list failing fails the view: half a picture would call boxes missing', async () => {
@@ -177,7 +204,7 @@ describe('the routes', () => {
     expect(Object.keys(all.json)).toEqual(['status', 'provider', 'domains']);
     const one = await call(PATHS[1]);
     expect(one.status).toBe(200);
-    expect(Object.keys(one.json)).toEqual(['status', 'domain', 'mailboxes', 'aliases', 'missing']);
+    expect(Object.keys(one.json)).toEqual(['status', 'domain', 'checks', 'mailboxes', 'aliases', 'missing']);
     expect(JSON.stringify([all.json, one.json])).not.toContain('api-key-value');
   });
 

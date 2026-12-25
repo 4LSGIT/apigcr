@@ -178,6 +178,8 @@ Each domain has a line: active or not, whether it cannot send or receive, and
 where mail to an address that does not exist goes. **Show** asks Migadu again
 every time and opens:
 
+- **DNS checks**: whether Migadu's own checks of the domain's DNS records pass,
+  and what it says about one that does not.
 - **Mailboxes**: what each may do, how many extra logins it has, and its
   forwards. A forward **waiting for confirmation** has not been accepted yet by
   the person at that address.
@@ -195,6 +197,56 @@ nobody needs in Comms; otherwise add it.
 
 "Could not read from Migadu" says why; the rest of the page is not affected. A person
 can look 30 times in five minutes.
+
+### When something goes wrong there
+
+Nobody has to open the section to find out. Every 6 hours YisraCase looks at
+Migadu by itself and opens a [system alert](04-system-alerts.md) (source
+`mail_provider`) when it finds one of these:
+
+| Alert | What it means | What to do |
+|---|---|---|
+| **DNS checks failing** | Migadu's check of a domain's DNS records does not pass. Mail to or from that domain may be lost or marked as spam | Correct the named records where the domain's DNS is kept |
+| **Forward was never confirmed** | The person a mailbox forwards to has not accepted within 3 days, so nothing is passed on to them | Ask them to use the link in Migadu's message, have it sent again at Migadu, or remove the forward |
+| **Forward is blocked** | Migadu has stopped a forward | Remove or replace it at Migadu |
+| **YisraCase cannot read this mailbox** | A mailbox YisraCase is set to read is no mailbox at Migadu (an alias with its address does not count), is not active there, or may not be read over IMAP there | Put it right at Migadu, or untick **Ingest enabled** here |
+| **Not checked since…** | YisraCase could not check that domain at Migadu four times in a row (about a day), so trouble there would not be reported. The alert says which part could not be read | Open the domain in this section to see whether it can be read now. If it goes on, tell whoever looks after YisraCase |
+| **No longer accepts YisraCase's credential** | The key was withdrawn, or the chosen credential is gone or not allowed for Migadu's address. Nothing at Migadu is watched until it works | Check the credential in Connections |
+
+The first two start as a warning, which sends no email of its own, and become an
+error if the next look finds them again. "Not checked since" is a warning and stays
+one. The others are errors at once. **An
+alert closes by itself** when a later look finds the trouble gone, so it can
+stay up to 6 hours after the repair. The "cannot read" alert also closes when
+YisraCase no longer reads the mailbox.
+
+What Migadu did not say changes nothing: when it cannot be reached, or its
+answer for a domain cannot be read or has something left out, that domain's
+alerts stay as they are and no new one opens, except "Not checked since" when it
+goes on. Two kinds of alert can therefore stay open until someone resolves them
+by hand:
+
+- **DNS checks failing**, when Migadu no longer reports the check that failed.
+  The alert closes when that check is seen to pass, not when it is gone from
+  Migadu's answer.
+- The DNS, forward and "Not checked since" alerts of a domain Migadu no longer
+  lists. Resolve them once the domain is meant to be gone.
+
+A forward's "never confirmed" alert closes when the forward is confirmed,
+switched off or removed. A mailbox whose name Migadu cannot be asked about (one
+with a `%` in it, say) is left out; the rest of its domain is checked.
+
+New alerts go out with the digest of the next sweep, about 15 minutes later. An
+open error is emailed again only when it gets worse: another DNS check fails, or
+a forward that was waiting is now blocked. One you acknowledged stays
+acknowledged and is not emailed again, even when it gets worse; its text on the
+System Alerts page still says what is wrong now.
+
+How much mail is sent or stored is not watched.
+
+**To switch it off:** YisraCase Config → System → Integrations → **Mail provider
+watch** = 0. Without a **Mail provider credential** there is no watch at all.
+Either way, alerts already open stay open until someone resolves them.
 
 ## Folders
 

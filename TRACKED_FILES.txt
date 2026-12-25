@@ -1509,6 +1509,7 @@ services/mailProvider/index.js
 services/mailProvider/migaduDriver.js
 services/mailProvider/providerCommon.js
 services/mailProviderViewService.js
+services/mailProviderWatchService.js
 services/mailbox/imapTransport.js
 services/mailbox/mailAttachmentService.js
 services/mailbox/mailReadService.js
@@ -2193,6 +2194,7 @@ tests/helpers/ingestNativeSequence.js
 tests/helpers/isolationServer.js
 tests/helpers/isolationWorld.js
 tests/helpers/lockSessions.js
+tests/helpers/mailProviderDiagnostics.js
 tests/helpers/mailRenderBrowser.js
 tests/helpers/mailboxLoginWorld.js
 tests/helpers/mailboxS1World.js
@@ -2348,6 +2350,8 @@ tests/mailProvider.reach.test.js
 tests/mailProviderView.mysql.test.js
 tests/mailProviderView.pane.test.js
 tests/mailProviderView.test.js
+tests/mailProviderWatch.mysql.test.js
+tests/mailProviderWatch.test.js
 tests/mailboxContentKey.mysql.test.js
 tests/mailboxFetchMerge.test.js
 tests/mailboxGmailParity.console.test.js

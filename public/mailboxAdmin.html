@@ -739,9 +739,20 @@ function providerReading(yc) {
   return yc.own_login ? 'signs in with a login of its own' : "signs in with the mailbox's own login";
 }
 
+/** The provider's own checks of the domain's DNS records, in one line; a failing one with what it said. */
+function providerChecks(checks) {
+  if (!checks) return mk('p', 'muted', 'DNS checks could not be read');
+  if (checks.ok) return mk('p', 'muted', 'DNS checks: all passing');
+  const shown = checks.failing.slice(0, 10);
+  const more = checks.failing.length > shown.length ? ` and ${checks.failing.length - shown.length} more` : '';
+  return mk('div', 'mp-addr', mk('div', 'inline-error', `DNS checks failing: ${shown.map((f) => f.check).join(', ')}${more}`),
+    ...shown.map((f) => mk('span', 'sub', `${f.check}: ${f.value}`)));
+}
+
 function providerView(v) {
   const lines = (list) => (list.length ? list.map((t) => mk('div', '', t)) : ['—']);
   const out = [
+    providerChecks(v.checks),
     mk('h4', '', 'Mailboxes'),
     providerTable(['Address', 'Name', 'State', 'Forwards', 'In YisraCase'], v.mailboxes.map((m) => [
       mk('td', 'mp-addr', m.address || NO_ADDRESS),

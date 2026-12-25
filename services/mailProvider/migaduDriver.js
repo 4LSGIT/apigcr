@@ -18,6 +18,8 @@
  *   GET    domains                                    → {domains: [{name, state, can_send, …}]}
  *   GET    domains/{d}/mailboxes                      → {mailboxes: [{address, forwardings, identities, …}]}
  *   GET    domains/{d}/aliases                        → {address_aliases: [{address, destinations, …}]}
+ *   GET    domains/{d}/diagnostics                    → {status: 'ok', checks: {verify, nameservers, spf, mx, dkim: 'ok'}}
+ *          (a value other than 'ok' has never been seen: what a failing one looks like is not known)
  * Errors are opaque: 400 {"error":"bad request"} for a duplicate, a weak
  * password or a missing field alike; 404 no such mailbox / identity; 401 a bad token.
  *
@@ -46,6 +48,7 @@ const API = 'https://api.migadu.com/v1/';
 const LABEL = 'Migadu';
 const CALL_TIMEOUT_MS = 15_000;
 const MAX_LOCAL = 64;
+const MAX_SAID = 200;   // the longest piece of an answer that is quoted anywhere
 
 const LOCAL_RE = /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -94,7 +97,7 @@ function providerText(text, body) {
   try { said = JSON.parse(text).error; } catch (_) { /* not JSON: nothing is quoted */ }
   if (typeof said !== 'string') return '';
   if (body && body.password) said = said.split(body.password).join('[REDACTED]');
-  return said.slice(0, 200);
+  return said.slice(0, MAX_SAID);
 }
 
 /** One request → the parsed JSON of a 2xx (null when it holds none), or a providerError. */
@@ -165,6 +168,18 @@ function forwardState(f) {
   return f.is_active === true && f.blocked_at === null && text(f.confirmed_at) ? 'confirmed' : 'waiting';
 }
 
+const textOrNull = (v) => v === null || typeof v === 'string';
+
+/**
+ * Did the provider say everything a judgement of this mailbox rests on? A list
+ * entry shows what it did not say as the cautious value, which is right for
+ * reading it and wrong for concluding that something there broke, or was fixed.
+ */
+const saidWhole = (m, domain) => !!named(m, domain).address
+  && typeof m.is_active === 'boolean' && typeof m.may_access_imap === 'boolean'
+  && Array.isArray(m.identities) && Array.isArray(m.forwardings)
+  && m.forwardings.every((f) => f && lower(f.address) && typeof f.is_active === 'boolean' && textOrNull(f.blocked_at) && textOrNull(f.confirmed_at));
+
 async function listDomains(db) {
   return (await list(db, ['domains'], 'domains')).map((d) => ({
     name: lower(d.name),
@@ -185,14 +200,37 @@ async function listMailboxes(db, { domain }) {
     mayReadImap: m.may_access_imap === true,
     forwards: (Array.isArray(m.forwardings) ? m.forwardings : [])
       .map((f) => (f && typeof f === 'object' ? f : {}))
-      .map((f) => ({ address: lower(f.address), state: forwardState(f) })),
+      .map((f) => ({ address: lower(f.address), state: forwardState(f), askedAt: text(f.confirmation_sent_at) || null })),
     logins: loginsOf(m, domain),
+    whole: saidWhole(m, domain),
   }));
 }
 
 async function listAliases(db, { domain }) {
   return (await list(db, [...domainPath(domain), 'aliases'], 'address_aliases'))
     .map((a) => ({ ...named(a, domain), destinations: addresses(a.destinations) }));
+}
+
+/** A check's value as text, cut to length. */
+const quoted = (v) => String(typeof v === 'string' ? v : JSON.stringify(v)).slice(0, MAX_SAID);
+
+/**
+ * The provider's own checks of a domain's DNS records. Only 'ok' passes; any
+ * other value fails and is quoted. An answer that says "not ok" and names no
+ * failing check fails as `status`, so what failed is never blank. One that holds
+ * no checks, or passes them all without a status, did not say: an error.
+ */
+async function domainChecks(db, domain) {
+  const got = await call(db, 'GET', [...domainPath(domain), 'diagnostics']);
+  const { status, checks } = got || {};
+  if (!checks || typeof checks !== 'object' || Array.isArray(checks) || !Object.keys(checks).length) throw unreadable();
+  const all = Object.entries(checks).map(([check, v]) => ({ check: quoted(check), value: quoted(v), ok: v === 'ok' }));
+  const failing = all.filter((c) => !c.ok).map(({ check, value }) => ({ check, value }));
+  if (!failing.length && status !== 'ok') {
+    if (typeof status !== 'string') throw unreadable();
+    failing.push({ check: 'status', value: quoted(status) });
+  }
+  return { ok: !failing.length, failing, passing: all.filter((c) => c.ok).map((c) => c.check) };
 }
 
 async function loginExists(db, path) {
@@ -295,6 +333,7 @@ module.exports = Object.freeze({
   listDomains,
   listMailboxes,
   listAliases,
+  domainChecks,
   getMailbox,
   ensureLogin,
   removeLogin,

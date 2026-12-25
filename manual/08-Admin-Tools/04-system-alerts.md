@@ -7,9 +7,11 @@ This screen is where you clear it: **Admin → System Alerts (SU)**.
 
 ### Why it doesn't clear itself
 
-The sweep only ever auto-resolves **OAuth** alerts. Everything else —
-`uncaught_exception`, `action_failed`, `route_500` — stays open forever and
-keeps the banner up until a human deals with it.
+The sweep only resolves by itself the alerts of its own
+[state checks](#the-sweep) (OAuth, stuck runs, the mail provider…), when it sees
+the condition gone. Everything else — `uncaught_exception`, `action_failed`,
+`route_500` — stays open forever and keeps the banner up until a human deals
+with it.
 
 That is deliberate. An uncaught exception that resolved itself on a timer would
 be an uncaught exception nobody ever looked at. Before this screen existed, the
@@ -85,6 +87,7 @@ their settings from it, so both go quiet together.
 lib/alerting.js                  alert() + runErrorSweep()
 lib/alertLastResort.js           The last-resort webhook (critical, nothing delivered)
 scripts/alertLastResortTest.js   Operator test fire (--dry-run sends nothing)
+services/mailProviderWatchService.js  The mail provider state check
 routes/admin.systemAlerts.js     This screen's API
 routes/api.systemStatus.js       The banner's counts
 public/systemAlerts.html         UI (iframed in the Admin tab)
@@ -117,7 +120,7 @@ recurring job, and is exposed as the `run_error_sweep`
   latest row names one. A critical alert's immediate email carries the same
   link.
 
-Phase A also runs four **state checks**. These are for things that are broken
+Phase A also runs **state checks**. These are for things that are broken
 without any row saying "failed". Each opens one alert while the condition
 holds and resolves it by itself when the condition clears:
 
@@ -128,6 +131,7 @@ holds and resolves it by itself when the condition clears:
 | Stuck sequence enrollment | an enrollment is `active` with no pending step for 15 minutes — see [Sequences](../03-YisraFlow/03-sequences.md), "When something doesn't fire when you expected" | `enrollment_stuck` |
 | Unfilled placeholder in a sequence step | a step ran with a literal `{{...}}` left in it (the data was blank and the placeholder has no `\|default:`). The message was still sent; the alert names the placeholder, the step and the enrollment | `unresolved_placeholder` |
 | Workflow start latency | more than a quarter of the last hour's workflow starts took over 20 seconds | `start_latency` |
+| Mail provider (asked at the end of a sweep, at most every 6 hours, so its alerts ride the next sweep's digest; only with a mail provider credential) | a domain's DNS checks fail, a forward is blocked or was never confirmed, a mailbox read here cannot be read there, a domain could not be checked four times in a row, or the credential is refused — see [Mailboxes](08-mailboxes.md#when-something-goes-wrong-there) | `dns_failing`, `forward_blocked`, `forward_waiting`, `cannot_read`, `domain_unread`, `not_authorized` |
 
 ### Acknowledge / Resolve buttons in the digest
 
