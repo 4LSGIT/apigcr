@@ -659,26 +659,20 @@ time-limited), never a bypass account.
   grants it no new table); the GRANT OPTION a tenant's app account holds on
   its own schema (it must, for `lib/roGrants.js` to grant a later table; it
   can therefore grant or revoke any right on that schema to any existing
-  account, and a grant handed to another tenant's read-only account stops
-  THAT tenant's upkeep with `RO_GRANTS_OVER`. A narrower grantor account
-  per tenant would not be enough: a grant line that another account can
-  impose on a read-only account stops that account's upkeep, and it must
-  alert without stopping it — `lib/roGrants.js`, the MCP session's lane,
-  accepted there as owed before a real second tenant);
-  the read-only upkeep's switch reads tenant 1's env (`user_ro` /
-  `password_ro` unset skips every tenant's upkeep — `lib/roGrants.js`
-  `reconcile`, the MCP session's file);
-  the two runbook prerequisites still owed — a full rehearsal on a clone of
-  the production instance, and the printed `CREATE USER` run in the `mysql`
-  command-line client only (never the SU console, which records
-  statements); `lib/roGrants.js` `parseGrants` and
-  `scripts/roGrantsProvision.js` read a database-level grant by its text
-  with `\_` taken for `_` whatever the server's `partial_revokes`, so at 1
-  an account granted on the escaped name (it reaches nothing) reads as
-  holding its rights on the schema, and at 0 one granted on the bare name
-  (a pattern) reads as holding them on that schema alone — the MCP
-  session's files; provisioning prints the exact text for the server and
-  `store-credentials` refuses both mistakes; a way to prove the
+  account. A grant handed to another tenant's read-only account on THIS
+  schema is alerted there, `ro_grants_imposed`, and that tenant's upkeep
+  goes on — with one exception that stops it, `RO_GRANTS_OVER`: a grant on
+  the whole of a schema whose name, read as a pattern, covers the other
+  tenant's schema name, `_` standing for any byte);
+  a naming rule at provisioning that closes that exception — refuse a
+  database name that pattern-covers, or is covered by, a name another
+  tenant holds (not built: `provisionTenant.js` checks equality only; two
+  names collide only when they have the same length and differ at a `_`);
+  the runbook prerequisite still owed — the printed `CREATE USER` run in
+  the `mysql` command-line client only (never the SU console, which
+  records statements; the rehearsal on a clone was declined for the `demo`
+  tenant, Fred 2026-12-25, and is still asked before a firm's);
+  a way to prove the
   operator's `MASTER_CREDENTIALS_KEY` is the service's before `activate`
   (today a wrong key stores rows the service cannot decrypt and shows only
   after activation, as `tenant_db_bad_credentials` — runbook stage P6b; the

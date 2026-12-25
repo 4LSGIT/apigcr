@@ -221,10 +221,11 @@ is who does it now.
   database=<schema> user_ro=<prefix><id>_ro APP_DB_USER=<prefix><id>_app admin_user=root \
     node scripts/roGrantsProvision.js            # CHECK
   ```
-  It reads a grant's text, not what the grant reaches: an app account whose
-  database-level grant was typed in the form this server does not read
-  (prerequisite 6) is still reported as holding its rights. P6 is the check
-  of that, not this script.
+  It asks the server how it reads a schema name (prerequisite 6) and says
+  what each database-wide grant reaches: an app account whose grant was
+  typed in the form this server does not read, or reads as a pattern, is a
+  NO-GO that names the form root should grant in. P6 proves the same from
+  the other side, by logging in.
   After the accounts are created its CHECK ends `GO — … the grants are in
   place`; with `--apply` it also proves, signed in as the read-only
   account, that every withheld table is refused. It is not needed to create
@@ -234,10 +235,13 @@ is who does it now.
   cannot limit the option to SELECT: the tenant's app account can grant, and
   revoke, ANY right it holds on ITS OWN schema to any account that exists on
   the server (another tenant's account included — that hands the tenant's
-  own data out, never another tenant's in — though a grant on this schema
-  handed to ANOTHER tenant's read-only account is, for that tenant, a grant
-  on another database: its upkeep reports `RO_GRANTS_OVER` and stops until
-  root revokes it), and can revoke its own rights (a
+  own data out, never another tenant's in. A grant on this schema handed to
+  ANOTHER tenant's read-only account is, for that tenant, a grant on
+  another database: its service raises `ro_grants_imposed` and its upkeep
+  goes on; root revokes the line. The one case that stops that tenant's
+  upkeep, `RO_GRANTS_OVER`, is a grant on the whole of a schema whose name,
+  read as a pattern, covers that tenant's schema name), and can revoke its
+  own rights (a
   mistyped REVOKE in the SU database console locks the tenant's service out;
   root grants them again from the printed text). It holds no right on any
   other schema, so the option reaches no other tenant's schema and not the
