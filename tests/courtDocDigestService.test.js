@@ -210,10 +210,12 @@ describe('report mode (filing is off)', () => {
     expect(new Set(out.text.split('\n').filter((l) => /^[a-z_]+: /.test(l)).map((l) => l.replace(/^[a-z_]+: /, ''))).size).toBe(11);
   });
 
-  test('a section lists 60 rows, then says how many more', async () => {
-    const many = Array.from({ length: 61 }, (_, i) => rev(`n${i}.pdf`, 'no_stamp'));
-    const exact = Array.from({ length: 60 }, (_, i) => rev(`e${i}.pdf`, 'empty_file'));
-    const files = Array.from({ length: 59 }, (_, i) => filed(`f${i}.pdf`, i + 1, 'Order'));
+  test('a section lists SECTION_CAP rows, then says how many more', async () => {
+    const C = svc.SECTION_CAP;
+    expect(C).toBe(300);
+    const many = Array.from({ length: C + 1 }, (_, i) => rev(`n${i}.pdf`, 'no_stamp'));
+    const exact = Array.from({ length: C }, (_, i) => rev(`e${i}.pdf`, 'empty_file'));
+    const files = Array.from({ length: C - 1 }, (_, i) => filed(`f${i}.pdf`, i + 1, 'Order'));
     const dups = Array.from({ length: 3 }, (_, i) => ({ name: `d${i}.pdf`, action: 'duplicate', docketKey: '99-40786#1' }));
     const w = world({ sweepResult: sweepOf([...many, ...exact, ...files, ...dups]) });
     const out = await svc.build(w.db, { now: NOW }, w.deps);
@@ -221,24 +223,24 @@ describe('report mode (filing is off)', () => {
     const section = (title) => { const a = lines.indexOf(title); const b = lines.indexOf('', a); return lines.slice(a, b === -1 ? lines.length : b); };
 
     const noStamp = section('NO COURT STAMP');
-    expect(noStamp.filter((l) => l.startsWith('- '))).toHaveLength(60);
+    expect(noStamp.filter((l) => l.startsWith('- '))).toHaveLength(C);
     expect(noStamp[noStamp.length - 1]).toBe('…and 1 more');
-    expect(noStamp).toContain('- n59.pdf');
-    expect(out.text).not.toContain('n60.pdf');
-    expect(out.html).not.toContain('n60.pdf');
-    expect(noStamp).toContain('61 files have no court filing stamp, so the sweep cannot tell what they are.');   // the count is the real one
+    expect(noStamp).toContain(`- n${C - 1}.pdf`);
+    expect(out.text).not.toContain(`n${C}.pdf`);
+    expect(out.html).not.toContain(`n${C}.pdf`);
+    expect(noStamp).toContain(`${C + 1} files have no court filing stamp, so the sweep cannot tell what they are.`);   // the count is the real one
 
-    const empty = section('EMPTY DOWNLOADS');                           // exactly 60: all listed, no "more"
-    expect(empty.filter((l) => l.startsWith('- '))).toHaveLength(60);
+    const empty = section('EMPTY DOWNLOADS');                           // exactly the cap: all listed, no "more"
+    expect(empty.filter((l) => l.startsWith('- '))).toHaveLength(C);
     expect(empty.join('\n')).not.toContain('more');
 
-    const would = section('WOULD BE FILED');                            // 59 files + 3 copies share the 60
-    expect(would.filter((l) => l.startsWith('- '))).toHaveLength(60);
+    const would = section('WOULD BE FILED');                            // C-1 files + 3 copies share the cap
+    expect(would.filter((l) => l.startsWith('- '))).toHaveLength(C);
     expect(would).toContain('- d0.pdf — 99-40786#1');
     expect(would.join('\n')).not.toContain('d1.pdf');
     expect(would[would.length - 1]).toBe('…and 2 more');
     expect(out.html).toContain('…and 2 more');
-    expect(out.counts).toMatchObject({ noStamp: 61, empty: 60, filed: 59, duplicate: 3, review: 121 });
+    expect(out.counts).toMatchObject({ noStamp: C + 1, empty: C, filed: C - 1, duplicate: 3, review: 2 * C + 1 });
   });
 
   const NOTE = 'There are more files in the folder than this email covers.';
@@ -428,12 +430,12 @@ describe('proposals and what the AI read saw', () => {
   });
 
   test('the section is capped like the others, and a long detail is clipped', async () => {
-    const w = world({ sweepResult: sweepOf([named('wordy.pdf', { detail: 'y'.repeat(400) }), ...Array.from({ length: 61 }, (_v, i) => named(`n${i}.pdf`)), rev('long.pdf', 'no_stamp', { detail: 'x'.repeat(400) })]) });
+    const w = world({ sweepResult: sweepOf([named('wordy.pdf', { detail: 'y'.repeat(400) }), ...Array.from({ length: svc.SECTION_CAP + 1 }, (_v, i) => named(`n${i}.pdf`)), rev('long.pdf', 'no_stamp', { detail: 'x'.repeat(400) })]) });
     const out = await svc.build(w.db, { now: NOW }, w.deps);
     const lines = out.text.split('\n');
     const from = lines.indexOf('NAMED, NOT FILED — NO DESTINATION YET');
     const to = lines.indexOf('NO COURT STAMP');
-    expect(lines.slice(from, to).filter((l) => l.startsWith('- '))).toHaveLength(60);
+    expect(lines.slice(from, to).filter((l) => l.startsWith('- '))).toHaveLength(svc.SECTION_CAP);
     expect(lines.slice(from, to)).toContain('…and 2 more');
     expect(out.text).toContain(`    ${'x'.repeat(199)}…`);
     expect(out.text).not.toContain('x'.repeat(200));

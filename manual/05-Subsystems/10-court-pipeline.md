@@ -355,7 +355,7 @@ The sections, in order. One with nothing in it is left out:
 | **No court stamp** | `no_stamp` — a count and the file names, each with what the AI read saw when that setting is on | File these by hand; the sweep cannot tell what they are. |
 | **Filed** (or **Would be filed**) | Each document's new name and the folder it went to (the folder and the one above it). Copies of something already filed are listed under it. | Nothing — this is the record. |
 
-Each section lists at most 60 files and then says how many more there are.
+Each section lists at most 300 files and then says how many more there are, so in ordinary use every file is listed.
 While filing is off, the email reads the folder 100 files at a time, up to 500,
 and starts no further hundred once it has been reading for four minutes;
 with more than that waiting it says "There are more files in the folder than

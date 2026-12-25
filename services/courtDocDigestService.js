@@ -35,7 +35,9 @@ const KEY_ENABLED = 'court_docs_filing_enabled';
 const KEY_INBOX = 'court_docs_inbox_path';
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
-const SECTION_CAP = 60;
+// A reviewer has to be able to see every file: the cap only keeps a runaway folder from
+// producing an email too large to open (Gmail clips a message near 100 KB).
+const SECTION_CAP = 300;
 const DEFAULT_LIMIT = 100;
 const REPORT_PAGES = 5;
 // A page of 100 took ~5 min on the real folder (2026-12-25: a download and a parse per
