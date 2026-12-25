@@ -279,6 +279,7 @@ describe('report mode (filing is off)', () => {
     w.sweep.mockImplementation(async () => sweepOf([idd(`f${n++}.pdf`, 'no_stamp')], { more: true }));
     const out = await svc.build(w.db, { now: NOW, limit: 1 }, w.deps);
     expect(svc.REPORT_PAGES).toBe(5);
+    expect(svc.REPORT_BUDGET_MS).toBe(8 * 60 * 1000);   // under the 15 min stuck-job recovery and the 900 s request limit
     expect(w.sweep).toHaveBeenCalledTimes(5);
     expect(w.sweep.mock.calls[4][1].skip).toEqual(['id:f0.pdf', 'id:f1.pdf', 'id:f2.pdf', 'id:f3.pdf']);
     expect(out.counts).toMatchObject({ review: 5, noStamp: 5 });

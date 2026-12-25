@@ -43,7 +43,8 @@ const REPORT_PAGES = 5;
 // A page of 100 took ~5 min on the real folder (2026-12-25: a download and a parse per
 // file). No further page starts after this long, so a run ends well inside the 15 min
 // after which routes/process_jobs takes a running job for stuck.
-const REPORT_BUDGET_MS = 4 * 60 * 1000;
+// The first live run read 124 files in the 4 min this used to be and left ~19 unread.
+const REPORT_BUDGET_MS = 8 * 60 * 1000;
 const CUT_SHORT = 'There are more files in the folder than this email covers.';
 const ROW_MAX = 2000;
 const DETAIL_SHOWN = 200;

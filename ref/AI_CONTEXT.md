@@ -83,7 +83,7 @@ body. Governing migrations in `ref/migrations/`.*
   A thin-text scan is attached only up to 15 MB and 30 pages; longer = no call.
   `unifyStateCaseNumbers` never changes a printed two-letter suffix (only an OCR slip takes
   its case's). `sweep()` takes `skip` (external ids) and `deadlineMs` (no file started at or
-  after it; the digest passes its 4 min budget) and returns `more: true` when either left files.
+  after it; the digest passes its 8 min budget) and returns `more: true` when either left files.
   `cleanTitle` drops a trailing clerk-initials tail (`(qrs)`, `(ADI xyz)` — capitals then
   lower-case only); `cleanName` (creditors, case numbers) does not; both remove zero-width
   and bidi characters and never cut a surrogate pair. Tests: `tests/courtDocName.test.js`, `tests/courtDocFilingService.test.js`,
@@ -91,7 +91,7 @@ body. Governing migrations in `ref/migrations/`.*
   (fakes), `tests/courtDocFiling.mysql.test.js` (the SQL on a real engine, gated).
   The daily review email (S3a) is `services/courtDocDigestService.js` (internal function
   `court_docs_digest`, CTA-denied, no job seeded), to the one user in `court_docs_reviewer`:
-  REPORT mode (switch not `'1'`) renders `dryRun:true` sweeps' results — up to 5 pages (none started after 4 min), each
+  REPORT mode (switch not `'1'`) renders `dryRun:true` sweeps' results — up to 5 pages (none started after 8 min), each
   skipping what the earlier ones reported, saying so when files remain — and never reads
   `court_doc_files`; LIVE mode reads `court_doc_files` (filings with `filed_at` in the 24 h
   before `now`, plus every `review` / `moving` row) and never runs a sweep. Every value is

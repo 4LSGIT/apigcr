@@ -357,7 +357,7 @@ The sections, in order. One with nothing in it is left out:
 
 Each section lists at most 300 files and then says how many more there are, so in ordinary use every file is listed.
 While filing is off, the email reads the folder 100 files at a time, up to 500,
-and starts no further hundred once it has been reading for four minutes;
+and starts no further hundred once it has been reading for eight minutes;
 with more than that waiting it says "There are more files in the folder than
 this email covers", and the counts in the subject are of the files it read. If
 nothing is filed and nothing is waiting, no email is sent that day. If no
@@ -383,7 +383,7 @@ A sweep evaluates at most `limit` files (100 at most) and returns `more: true`
 when it stopped with files left. A report-only sweep records nothing, so the
 next page is asked for with `skip` — the `externalId`s already reported. A
 caller with a time budget passes `deadlineMs`: no file is started at or after
-it and the sweep ends with `more: true` (the review email does, 4 minutes
+it and the sweep ends with `more: true` (the review email does, 8 minutes
 from its start).
 
 The AI read is `services/courtDocNamingService.js` `nameFromText()` (prompt
