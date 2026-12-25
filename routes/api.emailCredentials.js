@@ -1064,7 +1064,9 @@ router.post('/api/email-credentials/:id/test', superuserOnlyFor(TOOL), async (re
           error: sendErr.message,
         },
       });
-      return res.status(500).json({ status: 'error', message: sendErr.message });
+      // 422, not 500: a sender that cannot send is this button's answer, not an
+      // app fault, and every 5xx raises an alert (lib/responseObserver.js).
+      return res.status(422).json({ status: 'error', message: sendErr.message });
     }
 
     audit(req.db, {

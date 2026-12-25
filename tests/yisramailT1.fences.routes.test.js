@@ -288,6 +288,19 @@ describe('the sender editor', () => {
     r = await call('POST', '/api/email-credentials/4/test', { to: 'x@y.test' });
     expect(r.status).toBe(200);
   });
+
+  test('a test send the mail server refuses answers 422 with its reason (a 5xx would raise an alert)', async () => {
+    mockSendMail.mockRejectedValueOnce(Object.assign(new Error('Invalid login: 535 5.7.8'), { code: 'EAUTH', responseCode: 535 }));
+    const r = await call('POST', '/api/email-credentials/4/test', { to: 'x@y.test' });
+    expect(r.status).toBe(422);
+    expect(r.json).toEqual({ status: 'error', message: 'Invalid login: 535 5.7.8' });
+  });
+
+  test('a fault of the app itself on the test route is still a 500', async () => {
+    currentDb.query.mockRejectedValueOnce(new Error('db down'));
+    const r = await call('POST', '/api/email-credentials/4/test', { to: 'x@y.test' });
+    expect(r.status).toBe(500);
+  });
 });
 
 describe('createCampaign checks an email sender (new in T1)', () => {

@@ -63,7 +63,7 @@ Two things the rule does not do. A step whose URL holds a placeholder (`{{some_u
 
 Per-sender config (`host`/`port`/`user`/`pass`/`secure`/`from_name`) plus `provider` (`smtp` | `pabbly` | `gmail` — the `services/emailService` ADAPTERS map). Pabbly senders bypass SMTP entirely — they route through Pabbly's webhook, configured at pabbly.com. Gmail senders send through the Gmail API on an OAuth2 `credentials` row (`credential_id`); many rows — one per verified Send-as alias — can share one credential, and most live rows are gmail. The row exists here for routing in `services/emailService.sendEmail`.
 
-`smtp_pass` is ENCv1-encrypted: the API encrypts on write, and the SMTP adapter refuses a non-encrypted value outright (`services/adapters/email/smtp.js`). Gmail rows don't use it. The comms hub's "Google senders" (03-YisraFlow sending chapter) are these `provider='gmail'` rows.
+`smtp_pass` is ENCv1-encrypted: the API encrypts on write, and the SMTP adapter refuses a non-encrypted value outright (`services/adapters/email/smtp.js`). Gmail rows don't use it. An SMTP send gives up after 20 seconds when the mail server does not answer, and after 2 minutes of silence once connected; the failure is logged in `email_log`. The comms hub's "Google senders" (03-YisraFlow sending chapter) are these `provider='gmail'` rows.
 
 #### Marketing transport (SMTP senders only)
 
@@ -193,7 +193,7 @@ Reveal endpoint (`GET /api/credentials/:id/reveal`) decrypts and returns plainte
 | `GET /api/email-credentials` | any auth user | the editor's list and the mailbox admin's send-credential picker — every row, bulk ones included (compose pickers read `firmData.emailFrom`, which leaves bulk rows out) |
 | `GET /api/email-credentials/:id` | admin | full row with `smtp_pass` scrubbed — `GET /api/email-credentials/:id/reveal` (admin, audited) returns it decrypted |
 | `POST/PUT/DELETE /api/email-credentials` | admin | CRUD |
-| `POST /api/email-credentials/:id/test` | admin | send test email |
+| `POST /api/email-credentials/:id/test` | admin | send test email; a send that fails answers 422 with the mail server's reason (no alert is raised) |
 
 ## PUT semantics — deep merge
 

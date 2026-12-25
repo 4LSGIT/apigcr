@@ -70,6 +70,22 @@
 
 const nodemailer = require('nodemailer');
 
+/**
+ * Time limits, read at call time (tests shrink them). nodemailer's own are 2 min
+ * to connect and 10 min of silence, so a dead server held every send for 2 min.
+ *   connection — all of connecting: DNS, every address tried, TLS, the greeting.
+ *   greeting   — the wait for the server's first line, inside the above.
+ *   socket     — silence once connected. Kept long on purpose: the server may be
+ *                slow to answer after it has the message, and giving up there
+ *                leaves a send that may have gone out (ETIMEDOUT = ambiguous,
+ *                campaignService.isAmbiguousSendError).
+ */
+const limits = {
+  connectionTimeoutMs: 20_000,
+  greetingTimeoutMs: 15_000,
+  socketTimeoutMs: 120_000,
+};
+
 /** email_log.body of a marketing send (logBody:false) — the body is not stored. */
 const LOG_BODY_OMITTED = '[marketing send: body not stored; campaigns.send_snapshot holds the copy]';
 const { decrypt, isEncrypted } = require('../../../lib/credentialCrypto');
@@ -216,6 +232,9 @@ async function sendEmail(db, {
         user: emailRow.smtp_user,
         pass: smtpPassPlain,
       },
+      connectionTimeout: limits.connectionTimeoutMs,
+      greetingTimeout:   limits.greetingTimeoutMs,
+      socketTimeout:     limits.socketTimeoutMs,
       // NEVER read a local file (YisraMail C2 security fix): nodemailer reads
       // any attachment `path` that is not a URL from disk, so a caller-chosen
       // '/proc/self/environ' would mail the server's secrets. Set on the
@@ -262,4 +281,5 @@ module.exports = {
   },
   sendEmail,
   LOG_BODY_OMITTED,
+  limits,
 };

@@ -2532,6 +2532,7 @@ tests/sharedValuesPage.test.js
 tests/shellFraming.test.js
 tests/slugPhrase.test.js
 tests/smtpAdapter.deliveryInfo.test.js
+tests/smtpAdapter.timeouts.test.js
 tests/sqlGuard.secretTables.test.js
 tests/ssnModifiers.test.js
 tests/staffGreetings.test.js
