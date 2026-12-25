@@ -107,7 +107,7 @@ Two read-only lists side by side:
 
 - All template-sourced strings reach the DOM via `textContent`/`setAttribute` — no `innerHTML` path exists for model data (in the builder and the renderer both).
 - Preview is quadruple-guarded against writes; Live is honest about being real and gated on published + explicit link id.
-- **Custom code** (Form settings) stores per-form JavaScript in the definition — syntax-checked as you type (never executed in the builder), ≤ 32 KB, mutually exclusive with a hooks file (each editor disables while the other is set). It runs on the live form only, never in Preview; publishing a template that carries code is superuser-gated. Shared multi-form code still lives in repo hook files (`/forms/hooks/`). Internal surfaces only — see contract §8/§9.
+- **Custom code** (Form settings) stores per-form JavaScript in the definition — syntax-checked as you type (never executed in the builder), ≤ 32 KB, mutually exclusive with a hooks file (each editor disables while the other is set). It runs on the live form only, never in Preview. Writing or changing that code needs form-developer authorization (the `form_dev` role, IT or a superuser); publishing has no gate of its own, so a template whose code was already saved is published like any other. Shared multi-form code still lives in repo hook files (`/forms/hooks/`). Internal surfaces only — see contract §8/§9.
 - If the SortableJS CDN is unreachable, the builder degrades to click-to-add: palette clicks insert at the selection, "+ row" still works. Nothing breaks.
 
 ---

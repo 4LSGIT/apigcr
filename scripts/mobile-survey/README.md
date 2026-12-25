@@ -353,6 +353,14 @@ survey a surface with real-shaped data, add a fixture at the endpoint's path.
 - Only the staff shell is opened. The client-facing pages — the client
   portal (`public/portal/`), the unsubscribe page (`/u/`), booking and manage
   pages — are not surveyed.
-- The builder editors under Automations, YisraCase Config and Portal Manager
-  are surveyed for overflow, but they are desktop editors by decision; their
+- The builder editors under YisraCase Config and Portal Manager are opened
+  and surveyed for overflow, but they are desktop editors by decision; their
   screenshots on a phone are expected to be cramped.
+- Automations is surveyed as its manager page on the default sub-page
+  (Workflows) only. No workflow, sequence, trigger, scheduled-job, hook or
+  ingest editor is opened, so a change inside one of those is not covered:
+  probe it by hand at the six widths.
+- Text that runs past its own box without widening the document (one
+  unbreakable word, such as a long address, in a paragraph) is caught only on
+  the manual surfaces, where `#content` is measured. On every other pane it
+  shows in the screenshot and nowhere in the result.

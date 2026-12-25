@@ -128,9 +128,11 @@ function stripSensitiveHeaders(headers, hook, configured) {
 // If a POST arrives for a slug with no active hook, the receiver falls back
 // to the hook with this slug (if it exists and is active) instead of 404ing.
 // The execution row records the ATTEMPTED slug (executeHook inserts the slug
-// argument, not hook.slug), so unmatched traffic is reviewable per-slug in
-// the executions views, and raw_input preserves the full payload even when
-// the catch-all's filter suppresses its alert targets.
+// argument, not hook.slug) in hook_executions.slug, and raw_input preserves
+// the full payload even when the catch-all's filter suppresses its alert
+// targets. No screen shows that column: the hook's Logs table and the
+// Activity feed name the catch-all hook, so the attempted slug is read from
+// the execution's raw input (meta.slug; _page for a landing post) or by SQL.
 //
 // Keep the catch-all hook's auth_type = 'none' — senders aimed at a real
 // slug won't carry the catch-all's credentials, and a 401 here would drop

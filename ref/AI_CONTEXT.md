@@ -1877,9 +1877,11 @@ reasons that are NOT secrecy from staff — do not "fix" these:
 `lib/portalCardEngine.js` (its own deny-by-default whitelist; values reach a
 CLIENT browser), `lib/domainEvents.js` envelopes (persist apart from the
 contact row, §26), the external-forms prefill ceiling
-(`services/extFormService.js`, a public unauthenticated endpoint) and Ask
-Casey's conversational reads (§33). `listContacts` omits it — payload size,
-not secrecy.
+(`services/extFormService.js`, a public unauthenticated endpoint) and
+Casey's `sql_read` (§33; `lib/caseySqlRules.js`). Casey's `api_get` is not on
+this list: `GET /api/contacts/:id` returns `contact_ssn` and `contact_dob` to
+her as to any staff caller, and `lib/caseyRedact.js` does not key on them
+(`ref/plans.md`). `listContacts` omits it — payload size, not secrecy.
 
 **Captions:** `case_caption` is the court's name for a case, so it is blank
 until a docket exists. Rules: `lib/caseCaption.js`; staff table: manual

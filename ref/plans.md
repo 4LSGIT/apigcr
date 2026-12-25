@@ -4375,3 +4375,15 @@ citation check" tool; a DB-held, versioned prompt belongs there.
   onboarding. A provider DELETE of a mailbox or domain is never offered:
   re-creating a deleted address minutes later showed the old mail in the new box
   (2026-12-24, cause not established).
+
+## Casey reads contact SSN and date of birth through api_get (found 2026-12-24)
+
+- Casey's `sql_read` refuses `contact_ssn` and `contact_dob` (`lib/caseySqlRules.js`),
+  but her `api_get` does not: `GET /api/contacts/:id` returns both with the rest
+  of the contact, and `lib/caseyRedact.js` does not key on them. Only the prompt
+  tells her not to print them. The 2026-09-24 ruling keeps the SSN out of Casey's
+  conversational reads, so this is a gap against it, found by the MCP OAuth P1b-5
+  review. Closing it is a Casey slice: add the two keys to the redaction of
+  `api_get` results, decide whether a staff user may still ask Casey for a date
+  of birth, and pin both tools in one test. The MCP connector's `api_get` runs
+  the same redaction (`services/mcp/grantTools.js`), so one fix covers both.
