@@ -220,3 +220,103 @@ describe('the handle is lib/platformDb, whatever the ambient', () => {
     expect(warnSpy.mock.calls[0][0]).not.toContain('10.20.30.40');
   });
 });
+
+describe('check(db): a handle that is not the platform\'s is probed itself, with an answer of its own (T8d-3)', () => {
+  beforeEach(() => healthProbe._test({ viaPlatformDb: true }));
+
+  test('the platform\'s own handle (the implicit tenant\'s request) is the platform answer: one cache, one probe', async () => {
+    const platform = require('../lib/platformDb').platformDb();
+    expect(platform).toBe(mockMain);
+    await expect(healthProbe.check(platform)).resolves.toBe(true);
+    await expect(healthProbe.check()).resolves.toBe(true);
+    await expect(healthProbe.check(platform)).resolves.toBe(true);
+    expect(mockMain.query).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([[undefined], [null], [0], ['a string'], [true]])('%p is no handle: the platform answer', async (v) => {
+    await expect(healthProbe.check(v)).resolves.toBe(true);
+    expect(mockMain.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('another handle: ITS query, ITS answer — the platform\'s pool is not asked, and neither answer is the other\'s', async () => {
+    const theirs = failDb();
+    await expect(healthProbe.check(theirs)).resolves.toBe(false);
+    expect(theirs.calls).toEqual([{ sql: 'SELECT 1 AS ok', timeout: 3000 }]);
+    expect(mockMain.query).not.toHaveBeenCalled();
+    await expect(healthProbe.check()).resolves.toBe(true);          // the platform is up, and says so
+    await expect(healthProbe.check(theirs)).resolves.toBe(false);   // …while theirs stays down, from its cache
+    expect(theirs.query).toHaveBeenCalledTimes(1);
+    mockMain.mode = 'fail';
+    healthProbe._test({ resetCache: true });
+    const up = okDb();
+    await expect(healthProbe.check()).resolves.toBe(false);
+    await expect(healthProbe.check(up)).resolves.toBe(true);
+  });
+
+  test('its own 15 s cache and one probe in flight; two handles never share', async () => {
+    let release;
+    let n = 0;
+    const a = stubDb(() => ((n += 1) === 1 ? new Promise((r) => { release = r; }) : Promise.resolve([[{ ok: 1 }], []])));   // only the first answer waits
+    const b = okDb();
+    const calls = [healthProbe.check(a), healthProbe.check(a), healthProbe.check(a)];
+    await expect(healthProbe.check(b)).resolves.toBe(true);
+    release([[{ ok: 1 }], []]);
+    await expect(Promise.all(calls)).resolves.toEqual([true, true, true]);
+    expect([a.query.mock.calls.length, b.query.mock.calls.length]).toEqual([1, 1]);
+    jest.advanceTimersByTime(healthProbe.TTL_MS - 1);
+    await healthProbe.check(a);
+    expect(a.query).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1);
+    await healthProbe.check(a);
+    expect(a.query).toHaveBeenCalledTimes(2);
+    expect(b.query).toHaveBeenCalledTimes(1);
+  });
+
+  test('bounded: a handle that never answers is down at 3 s; one that throws is down at once', async () => {
+    const p = healthProbe.check(hangDb());
+    let done = null; p.then((v) => { done = v; });
+    await jest.advanceTimersByTimeAsync(healthProbe.TIMEOUT_MS - 1);
+    expect(done).toBe(null);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(done).toBe(false);
+    await expect(healthProbe.check(stubDb(() => { throw new Error('no pool'); }))).resolves.toBe(false);
+  });
+
+  test('the logs: one warn when it turns down, one log when it is back, a code and never a message or a tenant', async () => {
+    let mode = 'fail';
+    const db = stubDb(() => (mode === 'fail' ? Promise.reject(Object.assign(new Error('connect ECONNREFUSED 10.20.30.40:3306'), { code: 'ECONNREFUSED' })) : Promise.resolve([[{ ok: 1 }], []])));
+    await healthProbe.check(db); await healthProbe.check(db);
+    jest.advanceTimersByTime(healthProbe.TTL_MS); await healthProbe.check(db);
+    expect(warnSpy.mock.calls).toEqual([['[healthz] a tenant\'s database probe failed (ECONNREFUSED) — /api/healthz answers down on its host']]);
+    mode = 'ok';
+    jest.advanceTimersByTime(healthProbe.TTL_MS); await healthProbe.check(db);
+    expect(logSpy.mock.calls).toEqual([['[healthz] a tenant\'s database probe ok again — /api/healthz answers ok on its host']]);
+  });
+
+  test('the handle a test injected is the platform\'s stand-in, not "another"', async () => {
+    const injected = okDb();
+    healthProbe._test({ db: injected, viaPlatformDb: false });
+    await healthProbe.check(injected); await healthProbe.check();
+    expect(injected.query).toHaveBeenCalledTimes(1);
+  });
+});
+
+// LAST in the file: it replaces lib/platformDb in a fresh module registry.
+describe('check(db) when whose handle it is cannot be told (T8d-3)', () => {
+  afterAll(() => { jest.dontMock('../lib/platformDb'); jest.resetModules(); });
+  test('the ownership read throws: the handle itself is asked — never the platform in its place', async () => {
+    jest.resetModules();
+    const platformQuery = jest.fn(async () => [[{ ok: 1 }], []]);
+    jest.doMock('../lib/platformDb', () => ({
+      platformDb: () => ({ query: platformQuery }),
+      owns: () => { throw new Error('registry not readable'); },
+    }));
+    const probe = require('../lib/healthProbe');   // required inside the test: the late require of platformDb resolves in this registry
+    const theirs = { query: jest.fn(async () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); }) };
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(probe.check(theirs)).resolves.toBe(false);
+    expect(theirs.query).toHaveBeenCalledTimes(1);
+    expect(platformQuery).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

@@ -610,8 +610,12 @@ function syncCallDirection() {
 
 // Firm-local "now" as a datetime-local value (YYYY-MM-DDTHH:MM). The firm
 // zone, not the browser's: the server reads a naive value as firm time.
+// '' when the firm has no time zone set: no When is offered, and what is
+// logged is stamped by the server as of now.
+const FIRM_ZONE_UNSET = "This firm's time zone is not set";
 function firmNowLocal() {
-  const tz = P.firmData?.firmTimezone || 'America/Detroit';
+  const tz = P.firmData?.firmTimezone || null;
+  if (!tz) return '';
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -625,6 +629,8 @@ function firmNowLocal() {
 function resetCallWhen(force = true) {
   const el = E('call-when');
   const now = firmNowLocal();
+  el.disabled = !now;
+  el.title = now ? '' : `${FIRM_ZONE_UNSET}, so the call is logged as of now`;
   el.max = now;
   if (force || !el.dataset.touched) {
     el.value = now;
@@ -637,6 +643,10 @@ function resetCallWhen(force = true) {
 // value.
 async function askLoggedWhen() {
   const now = firmNowLocal();
+  if (!now) {
+    const r0 = await Swal.fire({ title: 'When did this happen?', text: `${FIRM_ZONE_UNSET}, so this is logged as of now.`, showCancelButton: true, confirmButtonText: 'Log' });
+    return r0.isConfirmed ? null : undefined;
+  }
   const r = await Swal.fire({
     title: 'When did this happen?',
     input: 'datetime-local',

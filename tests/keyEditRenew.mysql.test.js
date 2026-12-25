@@ -406,6 +406,42 @@ d('D2 edit + renew on real MySQL', () => {
     expect((await mkRow(k.id)).scopes).toEqual(['route:/process-jobs', 'firm.settings']);
   });
 
+  // T8d-3: the page builds the list from the boxes it knows; a machine-key scope has none.
+  test('machine: a held machine-key scope the list leaves out is a 409 with nothing written; sent back it stays; named in remove it goes', async () => {
+    const k = await apiKeys.createKey(pool, 'Scheduler', 6, ['route:/process-jobs']);
+    await q('UPDATE api_keys SET scopes = ? WHERE id = ?', [JSON.stringify(['route:/process-jobs', 'tick.fanout']), k.id]);   // as the platform's own mint stores it
+    const audits = async () => (await q("SELECT COUNT(*) AS n FROM admin_audit_log WHERE tool = 'api_keys' AND status = 'scopes_edited'"))[0].n;
+    const before = await audits();
+    // what a page that does not know the scope sends: its boxes and chips only
+    let r = await mkPatch(k.id, { scopes: ['route:/process-jobs', 'firm.settings'] });
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ status: 'error', message: 'this key holds tick.fanout, and the list sent leaves it out — nothing was changed. Send it back in scopes to keep it, or name it in remove to take it off' });
+    expect((await mkRow(k.id)).scopes).toEqual(['route:/process-jobs', 'tick.fanout']);
+    expect(await audits()).toBe(before);
+    // remove must be a list of names; naming something else does not cover it
+    for (const remove of ['tick.fanout', [0], { 0: 'tick.fanout' }, null]) {
+      r = await mkPatch(k.id, { scopes: ['route:/process-jobs'], remove });
+      expect([JSON.stringify(remove), r.status, r.body.message]).toEqual([JSON.stringify(remove), 400, 'remove must be a list of scope names']);
+    }
+    expect((await mkPatch(k.id, { scopes: ['route:/process-jobs'], remove: ['firm.settings'] })).status).toBe(409);
+    expect((await mkRow(k.id)).scopes).toEqual(['route:/process-jobs', 'tick.fanout']);
+    // sent back: kept, and the edit beside it lands
+    r = await mkPatch(k.id, { scopes: ['route:/process-jobs', 'firm.settings', 'tick.fanout'] });
+    expect([r.status, r.body.after]).toEqual([200, { scopes: ['route:/process-jobs', 'firm.settings', 'tick.fanout'] }]);
+    expect((await mkRow(k.id)).scopes).toEqual(['route:/process-jobs', 'firm.settings', 'tick.fanout']);
+    // named in remove: it goes, and the audit row shows it going
+    r = await mkPatch(k.id, { scopes: ['route:/process-jobs'], remove: ['tick.fanout'] });
+    expect([r.status, r.body.before, r.body.after]).toEqual([200, { scopes: ['route:/process-jobs', 'firm.settings', 'tick.fanout'] }, { scopes: ['route:/process-jobs'] }]);
+    expect((await mkRow(k.id)).scopes).toEqual(['route:/process-jobs']);
+    // a key that holds none is edited as it always was, remove or not
+    expect((await mkPatch(k.id, { scopes: ['firm.settings'] })).status).toBe(200);
+    expect((await mkPatch(k.id, { scopes: ['route:/process-jobs'], remove: ['tick.fanout'] })).status).toBe(200);
+    // a legacy (NULL) key and a missing one: the guard has nothing to say
+    const legacy = await apiKeys.createKey(pool, 'legacy', 6);
+    expect((await mkPatch(legacy.id, { scopes: ['route:/process-jobs'] })).status).toBe(200);
+    expect((await mkPatch(999999, { scopes: ['route:/process-jobs'] })).status).toBe(404);
+  });
+
   test('machine: expiry set, cleared, refused; audited before/after', async () => {
     const k = await apiKeys.createKey(pool, 'scheduler', 6, ['route:/process-jobs']);
     let r = await mkExpiry(k.id, { ttlMinutes: 60 });

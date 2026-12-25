@@ -91,10 +91,11 @@ instance has outgrown the commitment).
 
 `GET /api/healthz` (`routes/api.healthz.js`, `lib/healthProbe.js`) is the route that
 fails when the database is down: no auth, `Cache-Control: no-store`, **200
-`{"status":"ok"}`** when `SELECT 1` on the platform database answers within 3 s, **503
+`{"status":"ok"}`** when `SELECT 1` on the database of the firm whose host was asked (the
+platform's own on the platform's app host) answers within 3 s, **503
 `{"status":"down"}`** otherwise — nothing else in either body, so a reader may go by the
 status code or by a substring match on `"status":"ok"`. The answer is cached 15 s per
-instance with one probe in flight, so polling is never database load. It answers on the
+instance and per database with one probe in flight for each, so polling is never database load. It answers on the
 app host only (a landing host gets its dead end, a portal host a 404, and a brand host on
 someone else's site does not route the path to us); under `MAINTENANCE_MODE=1` it still
 answers its own 200 / 503 (§9). Its 503 records no alert — the uptime check is the alert.

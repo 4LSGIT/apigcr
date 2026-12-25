@@ -5,6 +5,11 @@
 //   200 {"status":"ok"}     the database answered SELECT 1 (lib/healthProbe.js)
 //   503 {"status":"down"}   it did not, within 3 s
 //
+// WHOSE DATABASE: the one this request is served from (req.db). For the
+// implicit tenant — every host today — that is the platform's pool, asked as
+// it always was. On another tenant's own host it is THAT tenant's database and
+// no other: the answer never says anything about a different firm's.
+//
 // Nothing else is ever in the body — no error text, host, revision, tenant or
 // timing — so a reader may go by the status code alone or by a substring
 // match on "status":"ok". Readers: the Cloud Monitoring uptime check
@@ -14,7 +19,7 @@
 //
 // Deliberately UNAUTHENTICATED, like /api/version: a yes/no about our own
 // database is not sensitive, and the uptime check holds no credential. The
-// answer is cached for 15 s per process with one probe in flight, so polling
+// answer is cached for 15 s per process and database with one probe in flight, so polling
 // is never database load (lib/healthProbe.js).
 //
 // Where it answers: the app host only. On a landing host the path is not on
@@ -35,7 +40,7 @@ const healthProbe = require("../lib/healthProbe");
 router.get("/api/healthz", async (req, res) => {
   let ok = false;
   try {
-    ok = (await healthProbe.check()) === true;
+    ok = (await healthProbe.check(req.db)) === true;
   } catch (_) {
     ok = false; // check() never rejects; belt and braces
   }

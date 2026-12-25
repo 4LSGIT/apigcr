@@ -297,7 +297,7 @@ describe('tick.fanout is a machine-key scope', () => {
     expect(linesWhere('routes/api.readonlyKeys.js', /scope_vocabulary/)).toEqual([
       'scope_vocabulary: Object.entries(KEY_SCOPES).map(([name, v]) => ({ name, desc: v.desc, ...(v.explicit ? { explicit: true } : {}) })),',
     ]);
-    expect(SERVER_FILES.filter((f) => /MACHINE_KEY_SCOPES/.test(read(f)))).toEqual(['lib/capabilities.js', 'lib/tickFanOut.js', 'routes/api.readonlyKeys.js']);   // tickFanOut names it in a comment only
+    expect(SERVER_FILES.filter((f) => /MACHINE_KEY_SCOPES/.test(read(f)))).toEqual(['lib/capabilities.js', 'lib/tickFanOut.js', 'routes/admin.apiKeys.js', 'routes/api.readonlyKeys.js']);   // tickFanOut names it in a comment only; admin.apiKeys keeps a machine scope through a scope save
     // raw source here: lib/capabilities.js has '/api/temp/clio/*' in a string, which a comment stripper eats from
     expect(SERVER_FILES.filter((f) => /['"`]tick\.fanout['"`]/.test(read(f)))).toEqual(['lib/capabilities.js', 'lib/tickFanOut.js']);
   });

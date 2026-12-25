@@ -6,6 +6,9 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const SHELL = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+// The dialog's time is in the firm's zone, through scripts.js's two readers (T8d-3); the shell loads that file.
+const SCRIPTS = fs.readFileSync(path.join(__dirname, '../public/scripts.js'), 'utf8');
+const ZONE_FNS = ['firmZone', 'firmZoneOpts'].map((n) => { const i = SCRIPTS.indexOf(`\nfunction ${n}(`); expect(i).toBeGreaterThan(0); return SCRIPTS.slice(i, SCRIPTS.indexOf('\n}\n', i) + 3); }).join('\n');
 /** From `head` to the closing brace at its own indentation. */
 function lift(head) {
   const i = SHELL.indexOf(head); expect(SHELL.split(head).length).toBe(2);
@@ -19,14 +22,14 @@ function shell(answer) {
   const sent = [], asked = [];
   const ctx = vm.createContext({
     console, URLSearchParams, setTimeout, Date, sent,
-    window: { AUTH_STATE: { jwt: 'j' } }, isJwtExpired: () => false, getSuElevToken: () => null, activeViewAs: () => null, loginBlocking: async () => {},
+    window: { AUTH_STATE: { jwt: 'j' }, firmData: { firmTimezone: 'America/Detroit' } }, isJwtExpired: () => false, getSuElevToken: () => null, activeViewAs: () => null, loginBlocking: async () => {},
     Swal: { fire: async (o) => { asked.push(o); return { isConfirmed: answer }; } },
     fetch: async (url, o) => {
       sent.push({ url, body: o.body, yes: o.headers['X-Send-While-Closed'] });
       return /send/.test(url) && !o.headers['X-Send-While-Closed'] ? res(409, CLOSED) : /taken/.test(url) ? res(409, { message: 'taken' }) : res(200, { status: 'success' });
     },
   });
-  vm.runInContext(`${lift('async function apiSend(')}\n${lift('function confirmSendWhileClosed(')}`, ctx);
+  vm.runInContext(`${ZONE_FNS}\n${lift('async function apiSend(')}\n${lift('function confirmSendWhileClosed(')}`, ctx);
   return { ctx, sent, asked, vars: () => vm.runInContext('let sendWhileClosedAsk = null;', ctx) };
 }
 

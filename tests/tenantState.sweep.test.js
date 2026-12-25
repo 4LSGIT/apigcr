@@ -65,7 +65,7 @@ const STATE = {
   // refusalLogged — the throttle of the gate's own refusal log line
   'lib/frontDoor.js': { lastMode: 'P', warnedAt: 'P', noted: 'P', notShown: 'P', notShownAt: 'P', overlapAlerted: 'P', refusalLogged: 'P' },
   'lib/guestCode.js': { activeTotal: 'P', alertSink: 'P' },   // T8d-3: a resolver asked at each alert, not a handle kept from boot; the alert is the platform's fact — lane, counts, thresholds (tests/guestCodeAlertSink.test.js)
-  'lib/healthProbe.js': { last: 'P', inflight: 'P', testDb: 'P', viaPlatformDb: 'P' },
+  'lib/healthProbe.js': { last: 'P', inflight: 'P', others: 'T', testDb: 'P', viaPlatformDb: 'P' },
   'lib/hookCredentialHeaders.js': { unions: 'T' },
   'lib/hookSpool.js': { client: 'P', projectIdPromise: 'P' },
   // T8c: nonce — this PROCESS's proof for its calls to itself, the same for every tenant by design

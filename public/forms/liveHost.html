@@ -175,7 +175,7 @@
         currentUser:  (data && data.currentUser) || null,
         users:        (data && data.users)       || [],
         settings:     (data && data.settings)    || {},
-        firmTimezone: (data && data.firmTimezone) || 'America/Detroit'
+        firmTimezone: (data && data.firmTimezone) || null   // null = not set; readers say so (scripts.js firmZone)
       };
     })
     .catch(function (e) {

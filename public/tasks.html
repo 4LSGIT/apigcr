@@ -285,6 +285,7 @@
     <a href="#" onclick="clearSelection();return false" style="font-size:12px">clear</a>
   </div>
 
+  <div id="tasksZoneNote" class="yc-hint" hidden>This firm's time zone is not set: Overdue, Due Today and Scheduled are worked out by the UTC day until it is.</div>
   <table id="tasksTable" class="logTable">
     <tr>
       <th class="col-sel"><input type="checkbox" id="tkSelAll" title="Select all open tasks on this page" onchange="toggleSelectAll(this.checked)"></th>
@@ -469,8 +470,13 @@ function esc(s) {
 }
 
 // Firm-tz "today" as YYYY-MM-DD. en-CA gives ISO ordering for free.
+// A firm with no time zone set: the UTC day, and the note above the table
+// says so (the shell's Tasks badge counts the same way).
 function firmTodayISO() {
-  const tz = firm().firmTimezone || 'America/Detroit';
+  const tz = firm().firmTimezone || null;
+  const note = document.getElementById('tasksZoneNote');
+  if (note) note.hidden = !!tz;
+  if (!tz) return new Date().toISOString().slice(0, 10);
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date()); }
   catch (_) { return new Intl.DateTimeFormat('en-CA').format(new Date()); }
 }

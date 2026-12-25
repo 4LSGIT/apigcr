@@ -752,18 +752,25 @@ function errText(err) {
   const msg = b.message || b.error || err.message || 'Request failed';
   return b.code && b.code !== 'invalid' ? `${msg} (${b.code})` : msg;
 }
+/** The zone, or null when the firm has none set — never a default (the rule of
+ *  scripts.js firmZone / firmZoneOpts, kept here so the pane stands on the
+ *  shell's firm data alone). zoneOpts: with none, UTC named in the text. */
 function firmTz() {
-  return (P.firmData && P.firmData.firmTimezone) || 'America/Detroit';
+  return (P.firmData && P.firmData.firmTimezone) || null;
+}
+function zoneOpts(o) {
+  const z = firmTz();
+  return z ? { timeZone: z, ...o } : { ...o, timeZone: 'UTC', timeZoneName: 'short' };
 }
 function fmtFirm(v, short) {
   const d = toDate(v);
   if (!d) return '';
   // Short form drops the year only when it is this year (in firm time).
-  const yr = (x) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: firmTz(), year: 'numeric' }).format(x); } catch { return ''; } };
+  const yr = (x) => { try { return new Intl.DateTimeFormat('en-US', zoneOpts({ year: 'numeric' })).format(x); } catch { return ''; } };
   const o = short
     ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(yr(d) !== yr(new Date()) ? { year: 'numeric' } : {}) }
     : { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' };
-  try { return new Intl.DateTimeFormat('en-US', { timeZone: firmTz(), ...o }).format(d); }
+  try { return new Intl.DateTimeFormat('en-US', zoneOpts(o)).format(d); }   // no zone set: UTC, named in the text
   catch { return d.toISOString(); }
 }
 function relTime(v, now = new Date()) {
@@ -782,7 +789,7 @@ function relTime(v, now = new Date()) {
 /** An instant → the firm-local naive "YYYY-MM-DDTHH:mm" a datetime-local holds. */
 function firmNaive(v) {
   const d = toDate(v);
-  if (!d) return '';
+  if (!d || !firmTz()) return '';   // no zone set: no firm wall clock to offer
   const parts = {};
   for (const p of new Intl.DateTimeFormat('en-US', {
     timeZone: firmTz(), year: 'numeric', month: '2-digit', day: '2-digit',
@@ -1378,7 +1385,7 @@ function openPatch(mode) {
         <button class="btn small" type="button" data-plus="7">+7 days</button>
         <button class="btn small" type="button" data-plus="30">+30 days</button>
       </div>
-      <span class="yc-hint">Naive date-times are read as firm time (${esc(firmTz())}), whatever your own timezone.
+      <span class="yc-hint">Naive date-times are read as firm time (${esc(firmTz() || 'not set')}), whatever your own timezone.
         At most 365 days from now. Currently ${esc(fmtFirm(c.expires_at))} (${esc(relTime(c.expires_at, now))}).</span>
     </div>
     ${rep ? `
@@ -2015,7 +2022,7 @@ function renderMint() {
         <div class="fld"${d.expiry_kind === 'at' ? '' : ' hidden'}>
           <label class="yc-flabel" for="m-expires">Expires at (firm time)</label>
           <input type="datetime-local" id="m-expires" data-bind="expires_at" value="${esc(d.expires_at)}">
-          <span class="yc-hint">Read as firm time (${esc(firmTz())}), whatever your own timezone.</span>
+          <span class="yc-hint">Read as firm time (${esc(firmTz() || 'not set')}), whatever your own timezone.</span>
         </div>
       </div>
     </div>

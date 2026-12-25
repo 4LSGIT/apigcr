@@ -84,6 +84,8 @@
     padding: 2px 4px 2px 8px; font-family: ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11px; word-break: break-all;
   }
+  .chip-fixed { border-style: dashed; padding-right: 8px; }
+  .chip-gone { text-decoration: line-through; color: var(--text-muted); padding-right: 8px; }
   .chip button { background: transparent; color: var(--text-muted); padding: 0 4px; font-size: 13px; line-height: 1; }
   .badge.expired { background: var(--warn-soft, var(--surface-2)); color: var(--warn); }
   .scope-cell { font-size: 11px; white-space: nowrap; }
@@ -372,7 +374,10 @@
   const routeScopes = [];   // the create picker's paths, in the order added
   const PICKERS = {
     create: { routes: routeScopes, box: "cap-box", cap: "capPicker", fam: "routeFamily", custom: "routeCustom", chips: "routeChips" },
-    edit:   { routes: [], box: "ecap-box", cap: "e-capPicker", fam: "e-routeFamily", custom: "e-routeCustom", chips: "e-routeChips" },
+    // kept: scopes the key holds that this picker has no box or chip for (a
+    // machine-key scope: scope_vocabulary.machine_scopes). They go back with
+    // every save untouched — the list sent REPLACES the key's.
+    edit:   { routes: [], kept: [], box: "ecap-box", cap: "e-capPicker", fam: "e-routeFamily", custom: "e-routeCustom", chips: "e-routeChips" },
   };
   const capBoxes = (vocab, cls, checked = []) => (vocab.capabilities || []).map(c =>
     `<label title="${esc(c.desc)}"><input type="checkbox" class="${cls}" value="${esc(c.name)}"${checked.includes(c.name) ? " checked" : ""}> <code>${esc(c.name)}</code></label>`).join("");
@@ -428,7 +433,7 @@
   function pickedScopes(name = "create") {
     const pk = PICKERS[name];
     const caps = [...document.querySelectorAll("." + pk.box)].filter(b => b.checked).map(b => b.value);
-    return [...pk.routes.map(p => "route:" + p), ...caps];
+    return [...pk.routes.map(p => "route:" + p), ...caps, ...(pk.kept || [])];
   }
   // Expiry: whole days in the field, minutes on the wire (ttlMinutes — the
   // session-key mint's shape). Blank = never.
@@ -509,11 +514,35 @@
     const cur = Array.isArray(row.scopes) ? row.scopes : [];
     const pk = PICKERS.edit;
     pk.routes.length = 0;
-    for (const sc of cur) if (sc.startsWith("route:")) pk.routes.push(sc.slice("route:".length));
+    pk.kept.length = 0;
+    // Every scope the key holds lands somewhere the eye can see: a route chip,
+    // a capability box, a fixed chip (kept), or — a name the server no longer
+    // accepts — a struck-out one that the save leaves behind.
+    const capNames = (vocabCache.capabilities || []).map(c => c.name);
+    const machine = vocabCache.machine_scopes || [];
+    const gone = [];
+    for (const sc of cur) {
+      if (typeof sc !== "string") continue;
+      if (sc.startsWith("route:")) pk.routes.push(sc.slice("route:".length));
+      else if (capNames.includes(sc)) continue;
+      else if (machine.some(m => m.name === sc)) pk.kept.push(sc);
+      else gone.push(sc);
+    }
+    const descOf = (name) => (machine.find(m => m.name === name) || {}).desc || "";
+    const keptHtml = pk.kept.length
+      ? `<div class="scope-row" id="e-keptScopes"><span class="muted">Kept as they are:</span>${pk.kept.map(sc =>
+          `<span class="chip chip-fixed" title="${esc(descOf(sc))}">${esc(sc)}</span>`).join("")}
+          <span class="muted">This page cannot change these; they stay on the key when you save.</span></div>`
+      : "";
+    const goneHtml = gone.length
+      ? `<div class="scope-row" id="e-goneScopes"><span class="muted">No longer valid:</span>${gone.map(sc =>
+          `<span class="chip chip-gone">${esc(sc)}</span>`).join("")}
+          <span class="muted">Saving leaves these off the key.</span></div>`
+      : "";
     const legacy = row.scopes == null
       ? `<div class="warn-text">This key is unscoped: it reaches every route and capability. Saving a list scopes it for good — a key never goes back to unscoped.</div>`
       : "";
-    openDlg(`Scopes — key #${row.id} "${row.label}"`, legacy + pickerHtml(vocabCache, cur) +
+    openDlg(`Scopes — key #${row.id} "${row.label}"`, legacy + pickerHtml(vocabCache, cur) + keptHtml + goneHtml +
       `<div class="muted" style="margin-top:6px;">The whole list is replaced. Other instances pick the change up within ~60s.</div>`,
       () => saveScopes(id));
     renderChips("edit");

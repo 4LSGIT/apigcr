@@ -180,7 +180,8 @@ describe('a second tenant', () => {
       try { await m.tenant.run(m.two, fn); inTwo[name] = 'returned'; } catch (err) { inTwo[name] = err.code || err.message; }
       try { await fn(); bare[name] = 'returned'; } catch (err) { bare[name] = err.code || err.message; }
     }
-    expect(inTwo).toEqual(Object.fromEntries(Object.keys(sites).map((k) => [k, 'FIRM_TZ_UNSET'])));
+    // the key-revoked notice is still written (T8d-3): its time is UTC and says so — tests/tenantZoneSwallows.test.js
+    expect(inTwo).toEqual({ ...Object.fromEntries(Object.keys(sites).map((k) => [k, 'FIRM_TZ_UNSET'])), 'keySelfRevoke.buildEmail': 'returned' });
     expect(bare).toEqual(Object.fromEntries(Object.keys(sites).map((k) => [k, 'NO_TENANT'])));
     expect(db.query).not.toHaveBeenCalled();                           // nothing was read or written on a guessed zone
     // a step that NAMES its zone never asks for the firm's

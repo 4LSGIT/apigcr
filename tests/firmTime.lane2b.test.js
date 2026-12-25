@@ -173,12 +173,11 @@ describe('a second tenant', () => {
       try { fn(); bare[name] = 'returned'; } catch (err) { bare[name] = err.code || err.message; }
     }
     const want = Object.fromEntries(Object.keys(sites).map((k) => [k, 'FIRM_TZ_UNSET']));
-    // fmtStampDate has its own try/catch that falls back to the raw date text
-    // (pre-existing): it must not have RENDERED a date in some zone.
-    want['taskService.fmtStampDate'] = 'SWALLOWED';
+    // fmtStampDate too, since T8d-3: its try/catch used to fall back to the raw
+    // (UTC) date text for these two codes; it now lets them through
+    // (tests/tenantZoneSwallows.test.js holds the rest of that site).
     expect(inTwo).toEqual(want);
     const wantBare = Object.fromEntries(Object.keys(sites).map((k) => [k, 'NO_TENANT']));
-    wantBare['taskService.fmtStampDate'] = 'SWALLOWED';
     expect(bare).toEqual(wantBare);
     // the async site: the reminder is not scheduled, the throw reaches the caller
     const db = { query: jest.fn(async () => [{ insertId: 1 }]) };

@@ -10,8 +10,10 @@
  *   - a 503 here records NO route_500 alert (lib/responseObserver.js skips
  *     res.locals.healthzDown) — while another route's 503 still does, so the
  *     observer is live in this very app;
- *   - a second tenant's host is answered from the PLATFORM pool, and its own
- *     database is never asked;
+ *   - a second tenant's host is answered from ITS OWN pool (T8d-3) and the
+ *     platform's is never asked for it; each answer is the other's secret —
+ *     one database down turns only its own hosts' answer, with separate
+ *     15 s caches; the body is the same two shapes;
  *   - the app host only: a landing host gets its dead end and a portal host
  *     its 404 — neither answers {"status":…}, neither runs the probe;
  *   - MAINTENANCE_MODE=1: the route still answers its own 200 / 503, while
@@ -42,7 +44,7 @@ const mockPool = (name) => {
       const f = String(sql && typeof sql === 'object' ? sql.sql : sql).replace(/\s+/g, ' ').trim();
       pool.queries.push({ sql: f, params, raw: sql });
       if (f === 'SELECT 1 AS ok') {
-        if (mockState.mode === 'fail') throw Object.assign(new Error('connect ECONNREFUSED 10.20.30.40:3306'), { code: 'ECONNREFUSED' });
+        if (mockState.mode === 'fail' || mockState.down === name) throw Object.assign(new Error('connect ECONNREFUSED 10.20.30.40:3306'), { code: 'ECONNREFUSED' });
         return [[{ ok: 1 }], []];
       }
       return [[], []];
@@ -144,6 +146,7 @@ beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   healthProbe._test({ resetCache: true });
   mockState.mode = 'ok';
+  mockState.down = null;
   mockAlert.mockClear();
   for (const p of [mockDb, mockSecondDb, mockRo, mockReport]) p.queries.length = 0;
   delete process.env.MAINTENANCE_MODE;
@@ -192,11 +195,48 @@ describe('the contract on the app host', () => {
     expect(probes(mockDb)).toHaveLength(1);
   });
 
-  test('a second tenant\'s host: answered from the platform pool, its own database never asked', async () => {
+});
+
+describe('a second tenant\'s own host answers for ITS database (T8d-3)', () => {
+  test('up: the same 200 and body, from its own pool — the platform\'s is not asked', async () => {
     const r = await get('two', '/api/healthz');
-    expect([r.status, r.text]).toEqual([200, '{"status":"ok"}']);
+    expect([r.status, r.text, r.headers.get('cache-control')]).toEqual([200, '{"status":"ok"}', 'no-store']);
+    expect(probes(mockSecondDb).map((q) => q.raw)).toEqual([{ sql: 'SELECT 1 AS ok', timeout: 3000 }]);
+    expect(probes(mockDb)).toEqual([]);
+  });
+
+  test('ITS database down, the platform\'s up: its host says down, the app host says ok — and no alert', async () => {
+    mockState.down = 'second';
+    const two = await get('two', '/api/healthz');
+    expect([two.status, two.text]).toEqual([503, '{"status":"down"}']);
+    const app = await get('app', '/api/healthz');
+    expect([app.status, app.text]).toEqual([200, '{"status":"ok"}']);
+    expect(await alertsSoon()).toEqual([]);
+    expect(console.warn.mock.calls.map((c) => c[0])).toEqual(['[healthz] a tenant\'s database probe failed (ECONNREFUSED) — /api/healthz answers down on its host']);
+  });
+
+  test('the platform\'s database down, ITS up: the app host says down, its host still says ok', async () => {
+    mockState.down = 'main';
+    const app = await get('app', '/api/healthz');
+    expect([app.status, app.text]).toEqual([503, '{"status":"down"}']);
+    const two = await get('two', '/api/healthz');
+    expect([two.status, two.text]).toEqual([200, '{"status":"ok"}']);
     expect(probes(mockDb)).toHaveLength(1);
-    expect(probes(mockSecondDb)).toEqual([]);
+    expect(probes(mockSecondDb)).toHaveLength(1);
+  });
+
+  test('a cache of its own: polling either host is one probe of that host\'s pool, whatever order', async () => {
+    for (let i = 0; i < 3; i++) {
+      expect((await get('two', '/api/healthz')).text).toBe('{"status":"ok"}');
+      expect((await get('app', '/api/healthz')).text).toBe('{"status":"ok"}');
+    }
+    expect([probes(mockSecondDb).length, probes(mockDb).length]).toEqual([1, 1]);
+    // …and an answer cached for one is never served to the other
+    mockState.down = 'second';
+    healthProbe._test({ resetCache: true });
+    expect((await get('app', '/api/healthz')).status).toBe(200);
+    expect((await get('two', '/api/healthz')).status).toBe(503);
+    expect((await get('app', '/api/healthz')).status).toBe(200);
   });
 });
 

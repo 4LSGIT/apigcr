@@ -40,6 +40,7 @@ function boot({ views = [viewRow()], total, onViews, secondTitle = 'Other' } = {
     url: 'https://app.4lsg.com/videoManager.html',
     beforeParse(window) {
       window.Swal = { mixin: () => swal, fire: swal.fire };
+      window.firmData = { firmTimezone: 'America/Detroit' };   // the shell's firm data (this window is its own parent)
       window.addFile = addFile;
       window.uploadWithProgress = () => {};
       window.apiSend = async (url, method = 'GET') => {
@@ -291,7 +292,18 @@ describe('rows', () => {
     expect(t.$('td[data-label="Opened"]').textContent).toBe('');
   });
 
-  test('the shell\'s firm zone wins over the default', async () => {
+  test('no firm zone set (T8d-3): the time is UTC and says so — never another firm\'s zone', async () => {
+    const t = boot({ views: [viewRow({ opened_at: '2026-07-02T03:30:00.000Z' })] });
+    t.window.firmData = { firmTimezone: null };
+    await openViews(t);
+    expect(t.$('td[data-label="Opened"]').textContent).toBe('7/2/2026, 3:30:00 AM UTC');
+    delete t.window.firmData;                    // no firm data at all reads the same
+    t.window.document.querySelector('.main-tab[data-main="views"]').click();
+    await t.settle();
+    expect(t.$('td[data-label="Opened"]').textContent).toBe('7/2/2026, 3:30:00 AM UTC');
+  });
+
+  test('the zone is the shell\'s, whatever it is', async () => {
     const t = boot({ views: [viewRow({ opened_at: '2026-07-02T03:30:00.000Z' })] });
     t.window.firmData = { firmTimezone: 'Asia/Jerusalem' };
     await openViews(t);

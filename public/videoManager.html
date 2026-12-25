@@ -2297,8 +2297,9 @@ function viewEl(id) { return document.getElementById(id); }
 // The filters are firm-local days, so the times beside them are too.
 function fmtFirmTime(iso) {
   if (!iso) return '';
-  const timeZone = (P.firmData && P.firmData.firmTimezone) || 'America/Detroit';
-  return new Date(iso).toLocaleString([], { timeZone });
+  // No zone set: UTC, named in the text (this page does not load scripts.js's firmZoneOpts).
+  const timeZone = (P.firmData && P.firmData.firmTimezone) || null;
+  return new Date(iso).toLocaleString([], timeZone ? { timeZone } : { timeZone: 'UTC', timeZoneName: 'short' });
 }
 
 function onMainTab(tab) {

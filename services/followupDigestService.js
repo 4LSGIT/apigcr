@@ -752,7 +752,17 @@ function buttonOptions(r, { digestId, userId }) {
 /** One alert per person per day when buttons could not be minted; warning first, error on a repeat within 7 days. */
 async function alertButtons(db, { user, now, failed, total, err }) {
   try {
-    const date = DateTime.fromJSDate(now, { zone: firmTz() }).toISODate();
+    // A firm whose time zone is not known (lib/firmTime.js; never the implicit
+    // tenant) is still told its buttons are missing: the day is then UTC's, and
+    // the alert says so.
+    let date; let zoneNote = '';
+    try {
+      date = DateTime.fromJSDate(now, { zone: firmTz() }).toISODate();
+    } catch (z) {
+      if (!(z && /^FIRM_TZ_/.test(String(z.code)))) throw z;
+      date = DateTime.fromJSDate(now, { zone: 'utc' }).toISODate();
+      zoneNote = ` This firm's time zone is not known (${z.code}): the date above is UTC.`;
+    }
     const [[prev]] = await db.query(
       "SELECT COUNT(*) AS n FROM system_alerts WHERE kind = 'followup_digest_buttons' AND ref_table = 'users' AND ref_id = ? AND created_at > ? - INTERVAL 7 DAY",
       [Number(user.user), now]);
@@ -762,7 +772,7 @@ async function alertButtons(db, { user, now, failed, total, err }) {
       severity: Number(prev && prev.n) > 0 ? 'error' : 'warning',
       title: 'Follow-ups digest: buttons could not be added',
       message: `User ${Number(user.user)}, ${date}: ${failed} of ${total} item(s) went out without Done / Snooze / Not needed (${errorCode(err)}). ` +
-        'The digest itself was not held back; those lines link to the Follow-ups page only.',
+        'The digest itself was not held back; those lines link to the Follow-ups page only.' + zoneNote,
       ref_table: 'users', ref_id: Number(user.user),
       dedup_key: `followup_digest_buttons:${Number(user.user)}:${date}`,
     });

@@ -43,6 +43,9 @@
  *   'next_day'  the next allowed day at the same hour
  * If the days cannot be known, or the question itself fails, everything but
  * later, alert, reply and person waits, and is tried again every few minutes.
+ * If the firm's TIME ZONE is not known (a tenant other than the implicit one
+ * with no valid firm_timezone), later waits too: only alert, reply and person
+ * go — they never ask.
  */
 'use strict';
 
@@ -139,6 +142,17 @@ async function check(db, { purpose = 'automated', to = null, how = 'reopen', nig
   try {
     at = await calendar.openStates(now, DAYS);
   } catch (err) {
+    // A firm whose time zone is not known (lib/firmTime.js — never the implicit
+    // tenant), or no tenant at all: nothing can be said about its hours, so
+    // EVERY purpose that asks waits, 'later' too — "go when the days are
+    // unknown" is for a calendar that could not be read, not for a firm whose
+    // clock is unknown. Tried again every few minutes; the firm's own alert
+    // list is told once a day (noZone).
+    const zone = err && /^(FIRM_TZ_|NO_TENANT$)/.test(String(err.code)) ? String(err.code) : null;
+    if (zone) {
+      await noZone(db, zone, now);
+      return { state: 'unknown', zone, name: null, until: new Date(now.getTime() + UNKNOWN_RETRY_MS) };
+    }
     if (err.code !== calendar.UNKNOWN) console.error('[sendGate] the closed-day check failed:', err);
     if (purpose === 'later') return null;
     return { state: 'unknown', name: null, until: new Date(now.getTime() + UNKNOWN_RETRY_MS) };
@@ -154,9 +168,29 @@ async function check(db, { purpose = 'automated', to = null, how = 'reopen', nig
   return null;
 }
 
+/**
+ * A send held because the firm's time zone is not known: one log line by code,
+ * and — when it is the firm's setting that is missing — one row a day in that
+ * firm's own alert list (the handle is its own; alert() never throws). With no
+ * tenant at all there is no list to write to.
+ */
+async function noZone(db, code, now) {
+  console.error(`[sendGate] held: the firm's time zone is not known (${code})`);
+  if (code === 'NO_TENANT') return;
+  await require('../lib/alerting').alert(db, {   // lazy require (convention)
+    source: 'send_gate', kind: 'send_held_no_time_zone', group_key: 'send_held_no_time_zone',
+    severity: code === 'FIRM_TZ_NOT_LOADED' ? 'warning' : 'error',
+    title: 'Messages are being held: this firm\'s time zone is not set',
+    message: `A message or a scheduled send asked whether the firm is open and could not be answered (${code}): the firm's time zone is not known, so neither are its hours. ` +
+      'It is held and asked again every few minutes, and so is everything else that waits for open hours. Set the firm\'s time zone (firm_timezone); nothing is lost meanwhile.',
+    context: { code },
+    dedup_key: `send_held_no_time_zone:${code}:${now.toISOString().slice(0, 10)}`,
+  });
+}
+
 /** The words for a log line or a stored result. */
 const why = (held) => (held.state === 'unknown'
-  ? 'the firm\'s closed days could not be read'
+  ? (held.zone ? 'the firm\'s time zone is not set' : 'the firm\'s closed days could not be read')
   : held.state === 'night' ? 'it is night'
   : `the firm ${held.state === 'closed' ? 'is closed' : 'keeps a quiet day'} (${held.name})`);
 

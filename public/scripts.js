@@ -322,10 +322,47 @@ function autoGrow(el, opts) {
   return (el._autoGrow = { fit });
 }
 
-// Function to compare dates in EST with DST consideration
+/* ── The firm's time zone: the ONE place a page reads it ─────────────────────
+   The server sends it with the firm data (GET /api/firm-data `firmTimezone`),
+   or null when the firm has none set; the shell keeps it on window.firmData and
+   a pane reads its parent's. No page names a zone of its own — a fallback zone
+   is another firm's time shown as this one's (tests/publicZone.sweep.test.js).
+     firmZone()        the zone, or null when it is not set (or not loaded yet)
+     firmZoneOpts(o)   Intl options to SHOW an instant: in the firm's zone, or —
+                       with none — in UTC with the zone's name in the text, so
+                       the reader is told and nothing passes for firm time
+     firmWallParts(d)  an instant as firm wall-clock parts, or null with no zone:
+                       a caller that needs firm "now" or "today" has to say it
+                       cannot, never work one out in some other zone
+   Panes that do not load this file (communicate.html, videoManager.html) read
+   P.firmData.firmTimezone with the same null. */
+const FIRM_ZONE_UNSET = "This firm's time zone is not set";
+function firmZone() {
+  let fd = null;
+  try { fd = window.firmData || (typeof P !== 'undefined' && P && P.firmData) || null; } catch (_) { /* a cross-origin parent */ }
+  const z = fd && fd.firmTimezone;
+  return typeof z === 'string' && z ? z : null;
+}
+function firmZoneOpts(o) {
+  const z = firmZone();
+  return z ? { ...o, timeZone: z } : { ...o, timeZone: 'UTC', timeZoneName: 'short' };
+}
+function firmWallParts(d) {
+  const z = firmZone();
+  if (!z) return null;
+  return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  }).formatToParts(d).filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
+}
+
+// A firm-local date-time (an appointment's) against the firm's "now":
+// "future" | "past", or "unknown" when the firm has no time zone set.
 function whenDate(date) {
+  const zone = firmZone();
+  if (!zone) return "unknown";
   const now = new Date(
-    new Date().toLocaleString("en-US", { timeZone: "America/New_York" })
+    new Date().toLocaleString("en-US", { timeZone: zone })
   );
   date = new Date(date);
   if (now < date) {
@@ -770,35 +807,35 @@ function toggleLogDateSort(btn) {
    zone, not the browser's: POST /api/log reads a naive date as firm time.
    communicate.html keeps its own copy (it does not load this file). */
 function firmNowLocalInput() {
-  const fd = window.firmData || (typeof P !== 'undefined' && P.firmData) || {};
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: fd.firmTimezone || 'America/Detroit', year: 'numeric', month: '2-digit',
-    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).formatToParts(new Date()).map(p => [p.type, p.value]));
+  const parts = firmWallParts(new Date());
+  if (!parts) return '';   // no zone: no firm "now" — AddLogDialog offers no When
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
 /* Add Log — the case and contact Log tabs' manual note. A note may be logged
    after the fact: When defaults to now; left as offered, no date is sent and
    the server stamps the row, a changed time goes as `date` (firm-local; the
-   server refuses a future one and keeps the typing time in log_extra.logged_at). */
+   server refuses a future one and keeps the typing time in log_extra.logged_at).
+   A firm with no time zone set gets no When: the note is logged as of now. */
 function AddLogDialog(linkType, linkId, onDone) {
   const now = firmNowLocalInput();
   return Swal.fire({
     title: 'Add Log:',
     customClass: { htmlContainer: 'alg-html' },
-    html: `<textarea id="addLogText" class="alg-text"></textarea>
+    html: `<textarea id="addLogText" class="alg-text"></textarea>` + (now
+      ? `
            <div class="alg-when"><label for="addLogWhen" class="yc-flabel">When</label>
-           <input type="datetime-local" id="addLogWhen" value="${now}" max="${now}"></div>`,
+           <input type="datetime-local" id="addLogWhen" value="${now}" max="${now}"></div>`
+      : `<div class="alg-when"><span class="yc-hint" id="addLogNoZone">${FIRM_ZONE_UNSET}, so this note is logged as of now.</span></div>`),
     showCancelButton: true,
     confirmButtonText: 'Log',
     showLoaderOnConfirm: true,
     preConfirm: async () => {
       const text = E('addLogText').value;
-      const when = E('addLogWhen').value;
+      const when = now ? E('addLogWhen').value : now;
       if (!text) { Swal.showValidationMessage('Please add a log message'); return false; }
-      if (!when) { Swal.showValidationMessage('Pick when this happened'); return false; }
-      if (when > firmNowLocalInput()) { Swal.showValidationMessage('That is in the future'); return false; }
+      if (now && !when) { Swal.showValidationMessage('Pick when this happened'); return false; }
+      if (now && when > firmNowLocalInput()) { Swal.showValidationMessage('That is in the future'); return false; }
       try {
         await P.apiSend('/api/log', 'POST', {
           type: 'note', link_type: linkType, link_id: linkId, data: text,
@@ -824,13 +861,16 @@ function logEnteredAt(entry) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/* An instant as firm-local parts (the log's dates are firm wall clock). */
+/* An instant as firm-local parts (the log's dates are firm wall clock); with
+   no firm zone, UTC parts carrying `utc: true` for the caller to say so. */
 function firmParts(d) {
-  const fd = window.firmData || (typeof P !== 'undefined' && P.firmData) || {};
-  return Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: fd.firmTimezone || 'America/Detroit', year: 'numeric', month: '2-digit',
-    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).formatToParts(d).map(p => [p.type, p.value]));
+  const o = firmZoneOpts({ year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const utc = !firmZone();
+  if (utc) delete o.timeZoneName;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', o).formatToParts(d).map(p => [p.type, p.value]));
+  if (utc) parts.utc = true;
+  return parts;
 }
 
 /* The Date/Time cell of every log table. A backdated row gets a second,
@@ -840,11 +880,9 @@ function logDateHtml(entry) {
   const date = escText(entry.formatted_date);
   const at = logEnteredAt(entry);
   if (!at) return date;
-  const fd = window.firmData || (typeof P !== 'undefined' && P.firmData) || {};
-  const shown = new Intl.DateTimeFormat('en-US', {
-    timeZone: fd.firmTimezone || 'America/Detroit', year: 'numeric', month: 'short',
+  const shown = new Intl.DateTimeFormat('en-US', firmZoneOpts({ year: 'numeric', month: 'short',
     day: 'numeric', hour: 'numeric', minute: '2-digit'
-  }).format(at);
+  })).format(at);
   return `${date}<span class="yc-hint log-entered" title="Its time was set by hand; this is when it was typed into the log">entered ${escText(shown)}</span>`;
 }
 
@@ -853,7 +891,7 @@ function logEnteredCsv(entry) {
   const at = logEnteredAt(entry);
   if (!at) return '';
   const p = firmParts(at);
-  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${p.utc ? ' UTC' : ''}`;
 }
 
 function logExtrasIcon(entry) {
@@ -3014,8 +3052,9 @@ function newContact(prefill = {}, onSuccess = null) {
         return false;
       }
       apptDate = dtRaw.replace("T", " ") + ":00";
-      if (whenDate(apptDate) === "past") {
-        Swal.showValidationMessage("Please choose a future appointment date.");
+      const apptWhen = whenDate(apptDate);
+      if (apptWhen !== "future") {
+        Swal.showValidationMessage(apptWhen === "past" ? "Please choose a future appointment date." : `${FIRM_ZONE_UNSET}, so an appointment time cannot be checked`);
         return false;
       }
     }
@@ -3798,8 +3837,9 @@ function newApptDialog(opts = {}) {
         return false;
       }
       const apptDate = dtRaw.replace('T', ' ') + ':00';
-      if (whenDate(apptDate) === 'past') {
-        Swal.showValidationMessage('Please choose a future date.');
+      const apptWhen = whenDate(apptDate);
+      if (apptWhen !== 'future') {
+        Swal.showValidationMessage(apptWhen === 'past' ? 'Please choose a future date.' : `${FIRM_ZONE_UNSET}, so an appointment time cannot be checked`);
         return false;
       }
 

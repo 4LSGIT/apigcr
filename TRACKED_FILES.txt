@@ -1577,6 +1577,7 @@ tests/apiAppSettings.validate.test.js
 tests/apiCalendarTypes.routes.test.js
 tests/apiCta.routes.test.js
 tests/apiCta.send.test.js
+tests/apiKeysKeptScopes.test.js
 tests/apiTesterCredentialRedirect.test.js
 tests/apiTools.routes.test.js
 tests/apikeys.k1.test.js
@@ -1985,6 +1986,7 @@ tests/firmTime.test.js
 tests/firmTimeSql.mysql.test.js
 tests/firmTimeSql.test.js
 tests/firmZone.sweep.test.js
+tests/firmZoneFrontend.test.js
 tests/fixtures/alertTenant1.delivery.base.json
 tests/fixtures/alertTenant1.sites.base.json
 tests/fixtures/apptColumns.s3b.json
@@ -2040,6 +2042,7 @@ tests/fixtures/tenantSettingsLoad.base.json
 tests/fixtures/tokenTenantChainNoJest.fixture.js
 tests/fixtures/tokenTenantNoJest.fixture.js
 tests/fixtures/wf27_v12_steps.json
+tests/fixtures/zoneSwallow.golden.json
 tests/followupActions.mysql.test.js
 tests/followupActions.test.js
 tests/followupDigest.mysql.test.js
@@ -2173,6 +2176,7 @@ tests/helpers/u6aEventsDb.js
 tests/helpers/uiConfigStore.js
 tests/helpers/unsubWorld.js
 tests/helpers/usersLegacyColumns.js
+tests/helpers/zoneSwallowCapture.js
 tests/hookAsyncReceiverS0.test.js
 tests/hookCredentialHeaders.test.js
 tests/hookDedupPath.routes.test.js
@@ -2458,6 +2462,7 @@ tests/processJobs.targeted.test.js
 tests/providerWorkingName.test.js
 tests/publicHosts.test.js
 tests/publicOriginLinks.test.js
+tests/publicZone.sweep.test.js
 tests/queryAiLoadOrder.test.js
 tests/queryDbBlockedColumns.test.js
 tests/quoMessageTransform.test.js
@@ -2610,6 +2615,7 @@ tests/tenantSpine.sweep.test.js
 tests/tenantState.sweep.test.js
 tests/tenantTicks.chain.test.js
 tests/tenantTicks.oneTenant.test.js
+tests/tenantZoneSwallows.test.js
 tests/test-credential-crypto.js
 tests/test-cron.js
 tests/test-oauthService.js

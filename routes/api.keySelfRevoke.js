@@ -128,8 +128,16 @@ selfKeyAuth.authMeta = Object.freeze({ kind: 'key', allowExpired: false });
 
 function buildEmail({ kind, key, reason, ip, userAgent, at }) {
   const K = KINDS[kind];
-  const tz = firmTz();
-  const when = DateTime.fromJSDate(at).setZone(tz).toFormat("LLL d, yyyy h:mm a ZZZZ");
+  // A firm whose time zone is not known (lib/firmTime.js; never the implicit
+  // tenant): the creator is still told — a key that revoked itself is security
+  // news — with the time given in UTC and SAID to be UTC.
+  let when;
+  try {
+    when = DateTime.fromJSDate(at).setZone(firmTz()).toFormat("LLL d, yyyy h:mm a ZZZZ");
+  } catch (err) {
+    if (!(err && /^FIRM_TZ_/.test(String(err.code)))) throw err;
+    when = `${DateTime.fromJSDate(at, { zone: 'utc' }).toFormat("LLL d, yyyy h:mm a")} UTC (this firm's time zone is not set)`;
+  }
   const subject = `[YisraCase] ${K.noun} #${key.id} "${key.label}" revoked itself`;
   const rows = [
     ['Key', `#${key.id} "${key.label}" (${key.key_prefix}…)${key.parent_key_id ? ` — child of session key #${key.parent_key_id}` : ''}`],

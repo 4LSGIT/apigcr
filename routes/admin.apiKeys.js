@@ -17,7 +17,10 @@
  *    the live router, lib/routeFamilies — so the page carries no copy)
  *   POST /api/api-keys/:id/revoke       — revoke external key (immediate on this
  *                                         instance; ≤60s on others via cache TTL)
- *   PATCH /api/api-keys/:id   {scopes}   — replace a key's scopes (D2): full list,
+ *   PATCH /api/api-keys/:id   {scopes, remove?} — replace a key's scopes (D2): full list,
+ *                                         (a machine-key scope the key holds, tick.fanout,
+ *                                         that the list leaves out is a 409 unless `remove`
+ *                                         names it — keptScopes below),
  *                                         the mint's rules; never back to NULL
  *   POST /api/api-keys/:id/expiry {ttlMinutes} | {never:true}
  *                                       — set / clear a key's expiry (D2), the
@@ -71,7 +74,7 @@ const router = express.Router();
 const { superuserOnlyFor, auditAdminAction } = require('../lib/auth.superuser');
 const apiKeys = require('../lib/apiKeys');
 const firmConfig = require('../lib/firmConfig');
-const { CAPABILITIES } = require('../lib/capabilities');
+const { CAPABILITIES, MACHINE_KEY_SCOPES, scopesFromColumn } = require('../lib/capabilities');
 const { routeFamilies } = require('../lib/routeFamilies');
 
 const TOOL = 'api_keys';
@@ -232,9 +235,13 @@ router.get('/api/api-keys', ...superuserOnlyFor(TOOL), async (req, res) => {
       },
       // The scope picker's source (B6): capability names + descriptions and the
       // route families this instance serves. A menu only — the POST validates.
+      // machine_scopes (T8d-3): the names a key may hold that the picker offers
+      // no box for. The page shows one a key holds as a fixed chip and sends it
+      // back with every save — it never rebuilds a list from its boxes alone.
       scope_vocabulary: {
         capabilities: Object.entries(CAPABILITIES).map(([name, v]) => ({ name, desc: v.desc })),
         route_families: routeFamilies(req.app),
+        machine_scopes: Object.entries(MACHINE_KEY_SCOPES).map(([name, v]) => ({ name, desc: v.desc })),
       },
     });
   } catch (err) {
@@ -296,7 +303,11 @@ router.post('/api/api-keys/:id/revoke', ...superuserOnlyFor(TOOL), async (req, r
 
 // ── PATCH scopes / POST expiry (D2) ──────────────────────────────────────────
 // The internal yci_ key is not an api_keys row and is untouched by both.
-function editHandler(status, apply, shape) {
+function editHandler(status, write, shape, guard) {
+  // a guard runs in the apply step, with the arguments apply gets: before the write, and no second read of the request
+  const apply = guard
+    ? async (db, id, body, tenant) => { await guard(db, id, body, tenant); return write(db, id, body, tenant); }
+    : write;
   return async (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id < 1 || String(id) !== req.params.id) {
@@ -320,9 +331,44 @@ function editHandler(status, apply, shape) {
   };
 }
 
+/**
+ * A scopes edit REPLACES the list, and a page builds that list from the boxes
+ * and route chips it knows. A machine-key scope has neither (MACHINE_KEY_SCOPES:
+ * tick.fanout on the Scheduler's key), so a page that did not carry it — an
+ * older copy in a browser, or any other client — would take it off by saving
+ * anything at all, and every tick would then run for one tenant only. So: a
+ * machine-key scope the key HOLDS and the new list LEAVES OUT is a 409, unless
+ * the body names it in `remove` (a list of scope names) — taking one off is
+ * then something a caller said, never something a form forgot. Nothing else
+ * is judged here: lib/apiKeys.setScopes still validates and writes the list.
+ * ORDER: the list is validated first, with setScopes' own validator (shape,
+ * vocabulary, tick.fanout off the platform tenant), and only a list that
+ * would be accepted reads the row — a request refused for what it ASKS never
+ * reads a key (tests/tenantKeys.chain.test.js pins it for the fan-out scope).
+ * (The read and the write are two statements; a second edit landing between
+ * them is judged on what it read — an admin screen, not a hot path.)
+ */
+async function keptScopes(db, id, body, tenant) {
+  const { scopes, remove } = body;
+  if (remove !== undefined && !(Array.isArray(remove) && remove.every((s) => typeof s === 'string'))) {
+    throw Object.assign(new Error('remove must be a list of scope names'), { status: 400 });
+  }
+  if (!Array.isArray(scopes)) return;   // setScopes refuses it
+  apiKeys.machineKeyScopes(scopes, tenant);   // throws the 400 setScopes would, before any read
+  const [rows] = await db.query('SELECT scopes FROM api_keys WHERE id = ?', [id]);
+  const held = (rows && rows.length ? scopesFromColumn(rows[0].scopes) : null) || [];
+  const lost = held.filter((s) => Object.prototype.hasOwnProperty.call(MACHINE_KEY_SCOPES, s)
+    && !scopes.includes(s) && !(remove || []).includes(s));
+  if (lost.length) {
+    throw Object.assign(new Error(
+      `this key holds ${lost.join(', ')}, and the list sent leaves it out — nothing was changed. ` +
+      `Send it back in scopes to keep it, or name it in remove to take it off`), { status: 409 });
+  }
+}
+
 router.patch('/api/api-keys/:id', ...superuserOnlyFor(TOOL),
   editHandler('scopes_edited', (db, id, body, tenant) => apiKeys.setScopes(db, id, body.scopes, tenant),
-    (scopes) => ({ scopes })));
+    (scopes) => ({ scopes }), keptScopes));
 
 router.post('/api/api-keys/:id/expiry', ...superuserOnlyFor(TOOL),
   editHandler('expiry_set', (db, id, body) => apiKeys.setExpiry(db, id, { ttlMinutes: body.ttlMinutes, never: body.never }),

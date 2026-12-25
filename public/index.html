@@ -6544,7 +6544,7 @@
               return false;
             }
             if (whenDate(newDate) !== "future") {
-              Swal.showValidationMessage("Please select a future date and time");
+              Swal.showValidationMessage(firmZone() ? "Please select a future date and time" : `${FIRM_ZONE_UNSET}, so a new time cannot be checked`);
               return false;
             }
             if ((sms || email) && !msg) {
@@ -6682,14 +6682,20 @@
         if (!user?.user) return;
         const r = await apiSend('/api/tasks', 'GET',
           { assigned_to: user.user, status: 'Incomplete', limit: 500 });
-        const tz = window.firmData?.firmTimezone || 'America/Detroit';
-        const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+        // No firm zone: the UTC day, and the badge says so (tasks.html's
+        // pills do the same, so the two still agree).
+        const tz = firmZone();
+        const today = tz
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date())
+          : new Date().toISOString().slice(0, 10);
         const n = (r.data || [])
           .filter(t => t.due && String(t.due).slice(0, 10) <= today).length;
         for (const id of ['sbTasksBadge', 'hdrTasksBadge']) {
           const b = E(id);
           if (!b) continue;
           b.textContent = n;
+          if (tz) b.removeAttribute('title');
+          else b.title = `${FIRM_ZONE_UNSET}: due today is counted by the UTC day`;
           b.style.display = n ? '' : 'none';
         }
       } catch (_) { /* badge is decoration — never let it break the shell */ }
@@ -8327,7 +8333,7 @@
     Object.defineProperty(window, 'uploadWithProgress', { value: uploadWithProgress, writable: false, configurable: false });
 
     // ── Firm-wide data — loaded once after auth, available to all child iframes ──
-    window.firmData = { phoneLines: [], emailFrom: [], currentUser: null, users: [], settings: {}, firmTimezone: "America/Detroit", denied: [], ui: { firm: {}, user: {} } };
+    window.firmData = { phoneLines: [], emailFrom: [], currentUser: null, users: [], settings: {}, firmTimezone: null, denied: [], ui: { firm: {}, user: {} } };
 
 async function loadFirmData() {
   const data = await apiSend('/api/firm-data', 'GET');  // let it throw
@@ -8336,7 +8342,9 @@ async function loadFirmData() {
   window.firmData.currentUser = data.currentUser || null;
   window.firmData.users       = data.users       || [];
   window.firmData.settings    = data.settings    || {};
-  window.firmData.firmTimezone = data.firmTimezone || "America/Detroit";
+  // null = the firm has no time zone set. Never a default here: every reader
+  // goes through firmZone() (scripts.js) and says so instead.
+  window.firmData.firmTimezone = data.firmTimezone || null;
   // Launcher item ids denied to this user (access-control A5) — the
   // launcher hides them (ycLauncher.applyAccess, from loadUserContext).
   window.firmData.denied      = Array.isArray(data.denied) ? data.denied : [];
@@ -8501,7 +8509,7 @@ window.sendWhileClosedUntil = 0;   // on window: apiSend may run before this lin
 let sendWhileClosedAsk = null;
 function confirmSendWhileClosed(body) {
   if (!sendWhileClosedAsk) {
-    const when = new Date(body.until).toLocaleString("en-US", { timeZone: window.firmData?.firmTimezone || "America/Detroit", weekday: "long", hour: "numeric", minute: "2-digit" });
+    const when = new Date(body.until).toLocaleString("en-US", firmZoneOpts({ weekday: "long", hour: "numeric", minute: "2-digit" }));
     sendWhileClosedAsk = Swal.fire({
       icon: "warning",
       title: "The firm is closed",
@@ -8640,10 +8648,19 @@ async function elevatePrompt() {
 // hidden on mobile via CSS so only the time shows in the narrow bar.
 let firmClockTimer = null;
 function startFirmClock() {
-  const tz = window.firmData?.firmTimezone || "America/Detroit";
+  const tz = firmZone();
   const textEl = E("hdrClockText");
   const clockEl = E("hdrClock");
   if (!textEl || !clockEl) return;
+  if (!tz) {   // no zone set: say so — never another firm's wall clock
+    if (firmClockTimer) clearInterval(firmClockTimer);
+    firmClockTimer = null;
+    textEl.innerHTML = `<span class="hdr-clock-date">Time zone </span>not set`;
+    clockEl.title = `${FIRM_ZONE_UNSET}. Set it in Settings (firm_timezone).`;
+    clockEl.style.display = "flex";
+    return;
+  }
+  clockEl.title = "Firm local time";
   const dateFmt = new Intl.DateTimeFormat("en-US", {
     timeZone: tz, weekday: "short", month: "short", day: "numeric"
   });

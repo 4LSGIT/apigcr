@@ -2155,7 +2155,8 @@ Full inventory: `ref/routes.md` (auto-generated — middleware + handler per
 route). Conventions:
 - `GET /api/firm-data` → `{currentUser, phoneLines, emailFrom, users,
   settings, denied, ui, firmTimezone, publicUrl}` (field notes: the route's
-  header). `publicUrl` is the landing origin: a pane that copies a public link
+  header; `firmTimezone` is null for a firm with none set — §40, the browser
+  is told). `publicUrl` is the landing origin: a pane that copies a public link
   builds on it, never on its own `location.origin` (the staff host). The shell's
   `loadFirmData` copies fields one by one — a new field must be added there too.
   `users` includes user 0 — filtering is the CONSUMER's job (§12 pattern).
@@ -5861,8 +5862,39 @@ configurable), `lib/masterCredentials.js` (the cipher).
   (`FIRM_TZ_UNSET` / `FIRM_TZ_NOT_LOADED`) has its digest HELD — nothing sent,
   no heartbeat, `digest_held_reason` in the result — and the sink gets
   `tenant_digest_held` (code + tenant id, one a day; warning for NOT_LOADED);
-  a digest carrying a critical still goes. The check is in `alerting.closedNow`
-  because `sendGate.check` answers a `later` send "go" when the zone throws.
+  a digest carrying a critical still goes. `alerting.closedNow` checks the
+  zone itself, before it asks `sendGate`.
+- **A zone that is not known is never answered with a default** (T8d-3). The
+  sites that caught `FIRM_TZ_*` and carried on now say so or stop:
+  `sendGate.check` answers `unknown` for EVERY asking purpose, `later`
+  included (and for `NO_TENANT`), so the send is held — callers defer or store
+  a `held_message` and re-check — with a `send_held_no_time_zone` alert row
+  on the tenant's own list (code only, one a day; warning for NOT_LOADED) and
+  `why()` = "the firm's time zone is not set"; `taskService.fmtStampDate`
+  rethrows (no task mail with a UTC date); the Casey card preview, the
+  key-revoked notice and the digest's no-buttons alert print the time in UTC
+  and name it; a triage / expiry crash the sweep cannot grade ("the first
+  today") is raised `error` with `not_graded: <code>` in its context. The
+  implicit tenant never reaches any of it (`tests/tenantZoneSwallows.test.js`,
+  golden recorded on the base).
+- **The browser is told the zone, or told there is none.** `GET
+  /api/firm-data` `firmTimezone` is null for a tenant with no zone and the
+  shell keeps the null: `firmZone()` / `firmZoneOpts()` / `firmWallParts()`
+  in `public/scripts.js` are the readers (panes that do not load that file
+  read `P.firmData.firmTimezone` with the same null). With no zone an instant
+  is SHOWN in UTC with "UTC" in its text, a firm wall-clock INPUT (a log's
+  When, Send later, a new appointment time) is not offered or is refused in
+  words, and "today" (task pills, the Tasks badge) is the UTC day with a note
+  saying so. `tests/publicZone.sweep.test.js` fails on a zone literal or a
+  `|| 'UTC'` fallback anywhere under `public/` (the booking and manage pages
+  are its two listed exceptions: their endpoints return no zone yet).
+- **A machine-key scope survives the scope dialog.** `GET /api/api-keys`
+  serves `scope_vocabulary.machine_scopes` (from `MACHINE_KEY_SCOPES`; the
+  page holds no copy) and `public/apikeys.html` shows a held one as a fixed
+  chip and sends it back. `PATCH /api/api-keys/:id` refuses (409, nothing
+  written) a list that leaves out a machine-key scope the key holds unless
+  the body's `remove` names it — taking `tick.fanout` off is an API call that
+  says so, never a side effect of a save.
 - **Boot, per tenant — `startup/init.js`** takes no pool. Once per
   `tenant.all()`, inside `tenant.run(t, …)`: the read-only and report pools
   are created (`getRoDb(t)`, `getReportDb(t)` — a require, no I/O; this is
@@ -6037,9 +6069,13 @@ host list's time limit are per tenant and unchanged.
 - **The force-update floor** (`min_client_build`, `lib/appBuild.js`) is a
   platform value: one build, one floor. `refreshMinBuild()` / `getMinBuild()`
   take no handle (one passed the old way throws) and read `platformDb()`.
-- **The health probe** (`GET /api/healthz`, `lib/healthProbe.js`) is platform
-  too: `SELECT 1` on `platformDb()`, no ambient read, bounded 3 s (query
-  timeout + race), one answer per process cached 15 s, one probe in flight.
+- **The health probe** (`GET /api/healthz`, `lib/healthProbe.js`) answers
+  for the database of the host it is asked on: `check(req.db)` — the
+  platform's handle (or none: loopback, the maintenance path) is `SELECT 1`
+  on `platformDb()`; another tenant's handle is probed itself, with its own
+  cached answer (a WeakMap by handle), so a tenant's host says `down` when
+  ITS database is and never reports another's. No ambient read, bounded 3 s
+  (query timeout + race), cached 15 s, one probe in flight per database.
   200 `{"status":"ok"}` / 503 `{"status":"down"}`, nothing else; no alert
   (`res.locals.healthzDown` — `lib/responseObserver.js` skips it); open under
   `MAINTENANCE_MODE`; app host only. `/api/version` answers 200 with the

@@ -1059,7 +1059,7 @@ function boardCard(b) {
 }
 
 function renderAdmin() {
-  const tzGuess = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Detroit';
+  const tzGuess = Intl.DateTimeFormat().resolvedOptions().timeZone || '';   // the browser's own; empty → the admin types one
 
   app.innerHTML =
     '<header class="mb-6 flex items-center justify-between">' +

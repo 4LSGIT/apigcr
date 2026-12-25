@@ -204,7 +204,7 @@ function boot(brands) {
     if (url === '/api/availability') return { slots: {} };
     return { status: 'success' };
   };
-  window.firmData = { users: [{ user: 1, user_name: 'Stuart', does_appts: 1 }], settings: {}, currentUser: { user: 1 } };
+  window.firmData = { users: [{ user: 1, user_name: 'Stuart', does_appts: 1 }], settings: {}, currentUser: { user: 1 }, firmTimezone: 'America/Detroit' };   // as the shell holds it: an appointment time is checked against the firm's now
   const swal = { last: null };
   window.Swal = {
     mixin: () => ({ fire: () => {} }),

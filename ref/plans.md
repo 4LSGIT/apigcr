@@ -511,13 +511,14 @@ time-limited), never a bypass account.
   (`lib/tickFanOut.js`). Before a second tenant: the two Cloud Scheduler
   keys are re-scoped with the PAIR (`route:/process-jobs` + `tick.fanout`,
   `route:/mailbox-ingest` + `tick.fanout` — `ref/INFRA_GCP.md`), or only the
-  implicit tenant runs and `tick_no_fanout` is raised every tick; the
-  Admin → API keys scope dialog (`public/apikeys.html`) drops `tick.fanout`
-  on save, because it rebuilds the list from the boxes it knows — it must
-  carry unknown scopes through; the superuser database console can still
+  implicit tenant runs and `tick_no_fanout` is raised every tick; the superuser database console can still
   write `tick.fanout` onto any tenant's key row by SQL (the mint and the
   scope edit refuse it off the implicit tenant, and `tickFanOut.mayFanOut`
-  answers only on the implicit tenant's host); the Scheduler posts to the `run.app` host,
+  answers only on the implicit tenant's host); the scope edit
+  (`PATCH /api/api-keys/:id`) reads the key's scopes and writes the new list
+  in two statements, so a machine scope granted or removed between them by
+  another writer is undone by the save (no lock or version check on the row;
+  one superuser and one dialog today); the Scheduler posts to the `run.app` host,
   which the `yc_master` resolver must map to the implicit tenant or no tick
   fans out; `task_tenant_mismatch` and `tick_no_fanout` write an alert row
   per event with no storm cap (a misrouted queue is two writes per task).
@@ -616,7 +617,11 @@ time-limited), never a bypass account.
   it is decided before another tenant is given `automations.manage`; a
   proven self-call cannot enter a suspended tenant, so an in-flight Casey or
   MCP turn of a tenant suspended that minute fails with a 421;
-  `/api/healthz` on any host probes the platform database; a tenant's 5xx
+  `/api/healthz` is not yet reachable for a tenant with NO database (the
+  request ends in the entry before the route); the
+  panes that do not load `scripts.js` (comms, CTA manager, communicate,
+  video manager, the contact form) each carry their own null-read of the
+  firm zone instead of the shared `firmZone()`; a tenant's 5xx
   alerts go to the platform sink. `POST /api/readonly/no-ambient-probe` is
   the positive control for the no-ambient log. Left: the registry account
   `yc_registry`, which Fred creates. Decided along the way: `yc_master`

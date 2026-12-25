@@ -842,6 +842,27 @@ async function round(db, cfg, firm, out) {
  * holds the lock and its settings read clean, before the first round (the
  * backfill moves the cursors there, so no other tick can interleave).
  */
+/**
+ * A crashed stage's alert grade (the stage's own crashGrade: transient and the
+ * first of the firm-local day → warning, else error). A grading that itself
+ * fails is graded error on the UTC day, as it always was. When it failed
+ * because the firm's time zone is not known (lib/firmTime.js — never the
+ * implicit tenant), `zone` holds that code, and the alert SAYS so
+ * (ungradedNote): the grade and the day in its key are then not the firm's.
+ */
+async function gradeOf(stage, db, err) {
+  const grade = { severity: 'error', day: new Date().toISOString().slice(0, 10) };
+  try {
+    return await stage.crashGrade(db, err, new Date());
+  } catch (g) {
+    if (g && /^(FIRM_TZ_|NO_TENANT$)/.test(String(g.code))) grade.zone = String(g.code);
+    return grade;   // ungraded → error
+  }
+}
+const ungradedNote = (grade) => (grade.zone
+  ? `\n\nNot graded: this firm's time zone is not known (${grade.zone}), so "the first today" cannot be told — set firm_timezone. The day in this alert's key is UTC.`
+  : '');
+
 async function runSweep(db, opts = {}) {
   const t0 = Date.now();
   const out = newOut();
@@ -885,13 +906,12 @@ async function runSweep(db, opts = {}) {
       } catch (err) {
         out.triage = { stop: 'error', error: String(err && err.message || err).slice(0, 300) };
         // Graded: transient and first of the firm-local day → warning; else error.
-        let grade = { severity: 'error', day: new Date().toISOString().slice(0, 10) };
-        try { grade = await require('./followupTriageService').crashGrade(db, err, new Date()); } catch (_) { /* ungraded → error */ } // lazy require (convention)
+        const grade = await gradeOf(require('./followupTriageService'), db, err); // lazy require (convention)
         await common.alert(db, {
           kind: 'followup_triage_error', group_key: 'followup_triage_error', severity: grade.severity,
           title: 'Follow-ups triage failed',
-          message: `${out.triage.error}\n\nThe sweep's own work for this tick is saved; triage runs again next tick.`,
-          context: { error: out.triage.error },
+          message: `${out.triage.error}\n\nThe sweep's own work for this tick is saved; triage runs again next tick.${ungradedNote(grade)}`,
+          context: grade.zone ? { error: out.triage.error, not_graded: grade.zone } : { error: out.triage.error },
           dedup_key: `followup_triage_error:${grade.severity}:${grade.day}`,
         });
       }
@@ -916,16 +936,15 @@ async function runSweep(db, opts = {}) {
         const before = err && Number.isInteger(err.expiredBefore) ? err.expiredBefore : 0;
         out.expiry = { stop: 'error', error: String(err && err.message || err).slice(0, 300), expired: before };
         // Graded like triage's: transient and first of the firm-local day → warning; else error.
-        let grade = { severity: 'error', day: new Date().toISOString().slice(0, 10) };
-        try { grade = await require('./followupExpiryService').crashGrade(db, err, new Date()); } catch (_) { /* ungraded → error */ } // lazy require (convention)
+        const grade = await gradeOf(require('./followupExpiryService'), db, err); // lazy require (convention)
         const severity = grade.severity;
         await common.alert(db, {
           kind: 'followup_expiry_error', group_key: 'followup_expiry_error', severity,
           title: 'Follow-ups expiry failed',
           message: `${out.expiry.error}\n\n${before
             ? `${before} follow-up${before === 1 ? ' was' : 's were'} closed before the failure (ids ${err.expiredIds.join(', ')}); the rest stay open`
-            : 'Nothing was closed by this failure'}; expiry runs again next tick.`,
-          context: { error: out.expiry.error, expired_before: before },
+            : 'Nothing was closed by this failure'}; expiry runs again next tick.${ungradedNote(grade)}`,
+          context: grade.zone ? { error: out.expiry.error, expired_before: before, not_graded: grade.zone } : { error: out.expiry.error, expired_before: before },
           dedup_key: `followup_expiry_error:${severity}:${grade.day}`,
         });
       }
@@ -943,4 +962,5 @@ module.exports = {
   // F2 triage labels each outbound it shows with F1's own attribution:
   readFirm, classifyMail, classifyPhone, mailRecipients, VIA_APP_MAIL_SQL, VIA_APP_PHONE_SQL,
   _writeCursor: writeCursor,   // tests only: the guard is pinned directly on the real engine
+  gradeOf, ungradedNote,       // exported for tests
 };

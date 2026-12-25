@@ -1229,9 +1229,15 @@ function showError(where, msg) {
 }
 
 // ── Formatting ──────────────────────────────────────────────
-function firmTz() { return (P.firmData && P.firmData.firmTimezone) || 'America/Detroit'; }
+// The zone, or null when the firm has none set — never a default (the same
+// rule as scripts.js firmZone / firmZoneOpts, kept here so the pane stands on
+// the shell's firm data alone). With none, a shown time reads in UTC and says
+// so in its text, and Send later is refused.
+const FIRM_ZONE_UNSET = "This firm's time zone is not set";
+function firmTz() { return (P.firmData && P.firmData.firmTimezone) || null; }
 function fmt(d, o) {
-  try { return new Intl.DateTimeFormat('en-US', { timeZone: firmTz(), ...o }).format(d); } catch (_) { return ''; }
+  const z = firmTz();
+  try { return new Intl.DateTimeFormat('en-US', z ? { timeZone: z, ...o } : { ...o, timeZone: 'UTC', timeZoneName: 'short' }).format(d); } catch (_) { return ''; }
 }
 function listDate(iso) {
   if (!iso) return '';
@@ -3157,8 +3163,11 @@ const TASK_DESC_MAX = 1000;
 
 function firmToday() {
   // 'YYYY-MM-DD' in the firm's timezone (en-CA formats exactly that).
+  // No zone set → the UTC day: it is only the default of a date the user can change.
+  const utcDay = () => new Date().toISOString().slice(0, 10);
+  if (!firmTz()) return utcDay();
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: firmTz() }).format(new Date()); }
-  catch (_) { return new Date().toISOString().slice(0, 10); }
+  catch (_) { return utcDay(); }
 }
 /** The next business day after `iso` (Sat/Sun skipped; holidays are not known here). */
 function nextBusinessDay(iso) {
@@ -3609,7 +3618,7 @@ function buildComposer(c) {
   ui.laterBox = h('div', { className: 'cf-later' },
     h('span', { className: 'cf-lbl' }, 'Send at'), ui.when, ui.schedBtn,
     h('button', { className: 'linkish later-off', type: 'button', onclick: () => { c.later = false; paintLater(c); } }, 'Not now'),
-    h('span', { className: 'yc-hint' }, `Firm time (${firmTz()}) — at least ${Math.round(state.schedule.min_ahead_ms / 60_000)} minutes from now, within ` +
+    h('span', { className: 'yc-hint' }, `Firm time (${firmTz() || 'not set'}) — at least ${Math.round(state.schedule.min_ahead_ms / 60_000)} minutes from now, within ` +
       `${Math.round(state.schedule.max_ahead_ms / 86_400_000)} days. The email is checked again when it goes out; you are emailed if it cannot be sent.`));
   ui.laterBox.hidden = true;
   ui.schedLink = h('button', { className: 'linkish sched-link', type: 'button', title: 'Emails you scheduled to go out later', onclick: openScheduled }, schedLabel());
@@ -4012,6 +4021,7 @@ async function scheduleComposer(c) {
   const built = composerPayload(c);
   if (!built) return;
   c.sendAt = c.ui.when.value;
+  if (!firmTz()) { composerError(c, `${FIRM_ZONE_UNSET}, so an email cannot be scheduled.`); return; }
   const iso = firmLocalToIso(c.sendAt);
   if (!iso) { composerError(c, 'Pick a date and time to send it.'); return; }
   const t = Date.parse(iso);
@@ -4193,6 +4203,7 @@ function schedWhen(iso) {
   return Number.isNaN(d.getTime()) ? String(iso) : fmt(d, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 function toggleLater(c) {
+  if (!c.later && !firmTz()) { composerError(c, `${FIRM_ZONE_UNSET}, so an email cannot be scheduled.`); return; }
   c.later = !c.later;
   if (c.later && !c.sendAt) c.sendAt = defaultSendAt();
   paintLater(c);

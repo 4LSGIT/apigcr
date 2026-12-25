@@ -1,0 +1,290 @@
+{
+ "fmtStampDate": [
+  "—",
+  "—",
+  "March 7, 2026",
+  "March 8, 2026",
+  "October 31, 2026",
+  "November 1, 2026",
+  "July 1, 2026",
+  "garbage",
+  "not a date"
+ ],
+ "cardFirmTime": [
+  null,
+  null,
+  "Wed Dec 2, 9:15 AM",
+  "Sun Mar 8, 1:59 AM",
+  "Sun Mar 8, 3:00 AM",
+  "nope"
+ ],
+ "crashGrade": {
+  "triage": [
+   [
+    "transient, first today",
+    {
+     "severity": "warning",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_triage_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "transient, a repeat",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_triage_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "not transient",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    []
+   ],
+   [
+    "transient, the read fails",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_triage_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "transient, late evening",
+    {
+     "severity": "warning",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_triage_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ]
+  ],
+  "expiry": [
+   [
+    "transient, first today",
+    {
+     "severity": "warning",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_expiry_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "transient, a repeat",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_expiry_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "not transient",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    []
+   ],
+   [
+    "transient, the read fails",
+    {
+     "severity": "error",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_expiry_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ],
+   [
+    "transient, late evening",
+    {
+     "severity": "warning",
+     "day": "2026-07-15"
+    },
+    [
+     [
+      "SELECT 1 AS hit FROM system_alerts WHERE group_key = ? AND created_at >= ? LIMIT",
+      [
+       "followup_expiry_error",
+       "2026-07-15T04:00:00.000Z"
+      ]
+     ]
+    ]
+   ]
+  ]
+ },
+ "digestButtons": [
+  {
+   "prevButtons": 0,
+   "links": [],
+   "threw": null,
+   "alerts": [
+    [
+     "followups",
+     "followup_digest_buttons",
+     "followup_digest_buttons",
+     "warning",
+     "Follow-ups digest: buttons could not be added",
+     "User 7, 2026-07-15: 2 of 2 item(s) went out without Done / Snooze / Not needed (Error:no_superuser). The digest itself was not held back; those lines link to the Follow-ups page only.",
+     null,
+     "users",
+     7,
+     "followup_digest_buttons:7:2026-07-15"
+    ]
+   ]
+  },
+  {
+   "prevButtons": 2,
+   "links": [],
+   "threw": null,
+   "alerts": [
+    [
+     "followups",
+     "followup_digest_buttons",
+     "followup_digest_buttons",
+     "error",
+     "Follow-ups digest: buttons could not be added",
+     "User 7, 2026-07-15: 2 of 2 item(s) went out without Done / Snooze / Not needed (Error:no_superuser). The digest itself was not held back; those lines link to the Follow-ups page only.",
+     null,
+     "users",
+     7,
+     "followup_digest_buttons:7:2026-07-15"
+    ]
+   ]
+  }
+ ],
+ "revokeEmail": [
+  {
+   "subject": "[YisraCase] API key #12 \"night sweep\" revoked itself",
+   "text": "A key you created was revoked by a caller holding the key itself. It is dead now and cannot be un-revoked.\n\nKey:      #12 \"night sweep\" (yck_abcd…)\nWhen:     Jul 15, 2026 11:30 PM EDT\nFrom IP:  192.0.2.7\nClient:   curl/8\nReason:   rotation\n\nIf you or a session you run did this, there is nothing to do.\nIf not, somebody else held this key. It can no longer be used — check its usage log (Admin → API keys / Session keys) for what it reached, and mint a replacement for whatever depended on it.",
+   "html": "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.45;color:#111827\">\n  <p style=\"margin:0 0 12px\">A key you created was revoked by a caller holding the key itself. It is dead now and cannot be un-revoked.</p>\n  <table style=\"border-collapse:collapse;margin:0 0 14px\">\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Key</td><td style=\"padding:3px 0\">#12 &quot;night sweep&quot; (yck_abcd…)</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">When</td><td style=\"padding:3px 0\">Jul 15, 2026 11:30 PM EDT</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">From IP</td><td style=\"padding:3px 0\">192.0.2.7</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Client</td><td style=\"padding:3px 0\">curl/8</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Reason</td><td style=\"padding:3px 0\">rotation</td></tr>\n  </table>\n  <p style=\"margin:0 0 8px;color:#374151\">If you or a session you run did this, there is nothing to do.</p>\n  <p style=\"margin:0 0 8px;color:#374151\">If not, somebody else held this key. It can no longer be used — check its usage log (Admin → API keys / Session keys) for what it reached, and mint a replacement for whatever depended on it.</p>\n</div>"
+  },
+  {
+   "subject": "[YisraCase] Session key #12 \"night sweep\" revoked itself",
+   "text": "A key you created was revoked by a caller holding the key itself. It is dead now and cannot be un-revoked.\n\nKey:      #12 \"night sweep\" (yck_abcd…) — child of session key #4\nWhen:     Jul 15, 2026 11:30 PM EDT\nFrom IP:  192.0.2.7\nClient:   curl/8\nReason:   rotation\n\nIf you or a session you run did this, there is nothing to do.\nIf not, somebody else held this key. It can no longer be used — check its usage log (Admin → API keys / Session keys) for what it reached, and mint a replacement for whatever depended on it.",
+   "html": "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.45;color:#111827\">\n  <p style=\"margin:0 0 12px\">A key you created was revoked by a caller holding the key itself. It is dead now and cannot be un-revoked.</p>\n  <table style=\"border-collapse:collapse;margin:0 0 14px\">\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Key</td><td style=\"padding:3px 0\">#12 &quot;night sweep&quot; (yck_abcd…) — child of session key #4</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">When</td><td style=\"padding:3px 0\">Jul 15, 2026 11:30 PM EDT</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">From IP</td><td style=\"padding:3px 0\">192.0.2.7</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Client</td><td style=\"padding:3px 0\">curl/8</td></tr>\n    <tr><td style=\"padding:3px 14px 3px 0;color:#6b7280;white-space:nowrap;vertical-align:top\">Reason</td><td style=\"padding:3px 0\">rotation</td></tr>\n  </table>\n  <p style=\"margin:0 0 8px;color:#374151\">If you or a session you run did this, there is nothing to do.</p>\n  <p style=\"margin:0 0 8px;color:#374151\">If not, somebody else held this key. It can no longer be used — check its usage log (Admin → API keys / Session keys) for what it reached, and mint a replacement for whatever depended on it.</p>\n</div>"
+  }
+ ],
+ "sendGate": {
+  "later": {
+   "unknown": null,
+   "broken": null,
+   "open": null
+  },
+  "automated": {
+   "unknown": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "broken": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "open": null
+  },
+  "staff": {
+   "unknown": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "broken": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "open": null
+  },
+  "reminder": {
+   "unknown": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "broken": {
+    "state": "unknown",
+    "name": null,
+    "until": "2026-07-15T16:10:00.000Z"
+   },
+   "open": null
+  },
+  "alert": {
+   "unknown": null,
+   "broken": null,
+   "open": null
+  },
+  "reply": {
+   "unknown": null,
+   "broken": null,
+   "open": null
+  },
+  "person": {
+   "unknown": null,
+   "broken": null,
+   "open": null
+  }
+ },
+ "why": [
+  "the firm's closed days could not be read",
+  "it is night",
+  "the firm is closed (a day)",
+  "the firm keeps a quiet day (a day)"
+ ]
+}

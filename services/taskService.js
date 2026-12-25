@@ -264,7 +264,13 @@ function fmtStampDate(d) {
       : DateTime.fromISO(String(d).trim().replace(' ', 'T'), { zone: 'utc' });
     if (!dt.isValid) return String(d).slice(0, 10);
     return dt.setZone(firmTz()).toFormat('MMMM d, yyyy');
-  } catch { return String(d).slice(0, 10); }
+  } catch (err) {
+    // A firm whose time zone is not known (lib/firmTime.js: a coded throw, never
+    // for the implicit tenant) gets no date at all rather than a UTC one that is
+    // the wrong day near midnight: the mail this is built for is not built.
+    if (err && /^(FIRM_TZ_|NO_TENANT$)/.test(String(err.code))) throw err;
+    return String(d).slice(0, 10);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

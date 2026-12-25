@@ -1771,11 +1771,13 @@
       if (!iso) return '';
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return String(iso);
-      let tz = 'America/Detroit';
-      try { tz = (P.firmData && P.firmData.firmTimezone) || tz; } catch (_) { /* cross-origin */ }
+      // The firm's zone from the host's firm data; null (not set, or a
+      // cross-origin host) → UTC, named in the text. Never a default zone.
+      let tz = null;
+      try { tz = (P.firmData && P.firmData.firmTimezone) || null; } catch (_) { /* cross-origin */ }
       try {
-        return new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'short', day: 'numeric',
-          hour: 'numeric', minute: '2-digit' }).format(d);
+        return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric',
+          hour: 'numeric', minute: '2-digit', ...(tz ? { timeZone: tz } : { timeZone: 'UTC', timeZoneName: 'short' }) }).format(d);
       } catch (_) {
         return d.toISOString();
       }

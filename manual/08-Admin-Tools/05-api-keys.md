@@ -48,7 +48,7 @@ reaches only those:
 |---|---|
 | `route:/process-jobs` | call `/process-jobs` and any path below it (`/process-jobs/…`) — never a look-alike such as `/process-jobs-evil` |
 | a capability name, e.g. `firm.settings` | pass that capability's gate (here: editing firm settings) — and only that one |
-| `tick.fanout` | make a scheduler tick (`/process-jobs`, `/mailbox-ingest`) called with this key on the platform's own address run for **every** firm on the deployment, not just the first. For the two Cloud Scheduler keys only. It opens no route by itself — the key still needs its `route:` scope — and the picker does not offer it: it is set through the API (`ref/INFRA_GCP.md`, Scheduler setup). Saving a key's scopes from the dialog drops it. Only a key that belongs to the platform's own firm can hold it: on any other firm's address the API answers **400** and saves nothing |
+| `tick.fanout` | make a scheduler tick (`/process-jobs`, `/mailbox-ingest`) called with this key on the platform's own address run for **every** firm on the deployment, not just the first. For the two Cloud Scheduler keys only. It opens no route by itself — the key still needs its `route:` scope — and the picker does not offer it: it is set through the API (`ref/INFRA_GCP.md`, Scheduler setup). The scopes dialog shows it as a fixed chip and keeps it on save; taking it off is an API call that names it in `remove`. Only a key that belongs to the platform's own firm can hold it: on any other firm's address the API answers **400** and saves nothing |
 
 A key needs a `route:` scope for ordinary routes and the capability name for
 capability-gated ones; one doesn't stand in for the other. A scoped key that
